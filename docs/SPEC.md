@@ -1,0 +1,787 @@
+# Night Shift: specification
+
+Status: draft 1, 2026-11-27. "Night Shift" is a working name.
+
+Night Shift is a standalone application that runs three jobs against any GitHub project:
+
+| Job | What it does |
+| --- | --- |
+| **Triage** | Picks up issues waiting for triage, researches and reproduces them, posts a spec, and marks them ready (or asks a question, or closes them as duplicates or already fixed) |
+| **Implementation** | Picks up ready issues, builds them in small slices, verifies them and opens PRs. **Never merges.** |
+| **Pull requests** | Merges its own PRs once they're ready, keeps them free of merge conflicts, announces releases and cleans up |
+
+It runs outside the Claude desktop app. It uses each user's own Claude subscription through the
+Claude Code CLI to do the work that needs judgment. Everything else is ordinary code.
+
+It replaces the Claude-app supervisors in `skills/reckless-realms` (`triage`, `supervise-implementation`)
+and generalizes them, so Reckless Realms becomes one project configured for it.
+
+UI mockup: [Night Shift UI](https://claude.ai/artifact/46je7cTPixdKBGZz8oZC4w) (private; share it from
+its page if others need it).
+
+---
+
+## 1. Decisions
+
+| # | Decision | Choice |
+| --- | --- | --- |
+| D1 | What the PR job may merge | Only PRs opened by Night Shift runs. These are found from GitHub state (label + marker), never from a list of live sessions, so PRs from finished runs still count. |
+| D2 | Approval gates when nobody is watching | Workers skip `implement-issue`'s two gates by default. A `needs-approval` label on a ticket turns gate 1 back on: the worker posts its proposal and waits. |
+| D3 | Runtime | TypeScript on Node.js. A local daemon with a local web UI. |
+| D4 | Discovering work | Polling GitHub, not webhooks. |
+| D5 | Where the skills live | A new generic plugin, `skills/github-automation/`, holding `triage`, `implement` and `supervise-prs`. Reckless Realms becomes a project config. Its copies of the skills are retired once parity is reached (§13). |
+| D6 | Provider | Claude first, behind a runner interface so an OpenAI Codex adapter can be added later. |
+| D7 | Desktop-app mode | None. Standalone only. |
+| D8 | Research context | Every run on a ticket is given the earlier runs on that ticket, including finished ones (§7.3). |
+| D9 | Settings scope | App settings are per machine and per user (provider, theme, notifications, checkout paths). Project settings are shared and live in the repo (`.nightshift/project.yaml`). |
+| D10 | Release-note webhook | A GitHub Actions secret on the project repo, posted by a workflow the app triggers. No instance stores it (§10). |
+| D11 | Several instances | Several users may run Night Shift on the same project at once. Every piece of coordination state lives on the issue or PR it concerns: claim comments and markers. There is no shared state store and no owner of anything. Before doing any work, an instance checks the issue or PR for someone else's live claim or assignment. If there is none, it claims the item and works on it. This covers merging and resolving PRs as well as tickets (§8). |
+
+---
+
+## 2. Architecture
+
+```text
+┌──────────────────────── Night Shift (one per user/machine) ────────────────────────┐
+│                                                                                        │
+│  Web UI (localhost)  ◄──►  HTTP API  ◄──►  Daemon core                                 │
+│                                            ├─ Scheduler (poll loop per project & job)  │
+│                                            ├─ Jobs: triage · implementation · PRs      │
+│                                            ├─ GitHub layer (REST/GraphQL via gh token) │
+│                                            ├─ Coordinator (claims on issues and PRs)   │
+│                                            ├─ Runner interface ──► Claude adapter      │
+│                                            │                       (claude CLI, -p)    │
+│                                            ├─ Worktree manager (git)                   │
+│                                            └─ Run store (SQLite + transcript files)    │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+            │                                   │
+            ▼                                   ▼
+      GitHub (shared state)              Claude Code CLI workers
+      issues, labels, comments,          one process per run, in its own
+      PRs, markers, Actions              git worktree, loading the
+      secret + release-note workflow     github-automation skills
+```
+
+### 2.1 Principles
+
+- **GitHub is the shared truth.** Anything another instance, or a later run, needs to know is
+  written to GitHub, on the issue or PR it concerns: labels, assignments, marker comments, PR labels
+  and bodies. Nothing else is created in the repo.
+  The local run store is a cache plus history, and it can be rebuilt from GitHub (apart from
+  transcripts).
+- **Use the model only for judgment.** Picking tickets, caps, claims, stale-claim cleanup,
+  merge-readiness, conflict detection, batching, cleanup and the status display are all code. The
+  model runs for:
+  - triaging a ticket;
+  - implementing a ticket;
+  - resolving a conflict;
+  - writing a release note.
+- **A cycle with nothing to do costs no tokens.**
+- **Untrusted text never reaches a command line.** Issue titles, bodies and comments are passed to
+  workers only inside the prompt, fenced as data. The worker command line carries only
+  `<repo>#<N>` style references and run ids (the rule from `triage-poll.ps1`).
+
+### 2.2 Components
+
+| Component | Responsibility | Notes |
+| --- | --- | --- |
+| Scheduler | One loop per enabled project × job. Default interval 5 min, plus an immediate cycle when a run ends or the user acts in the UI. | Off-minute jitter so instances don't poll in lockstep. |
+| Jobs | Deterministic logic of each job (§6). | Ported from the supervisor halves of the current skills. |
+| GitHub layer | Typed client over REST/GraphQL. Takes its token from `gh auth token`, so there is one GitHub sign-in per user. | `gh` is a prerequisite. Rate-limit aware, and uses ETags for conditional requests. |
+| Coordinator | Claims on tickets and PRs (triage, implement, resolve, merge) (§8). | All on GitHub. |
+| Runner | `start`, `status`, `send` (resume with a message), `stop`, `cleanup`. | §5. |
+| Worktree manager | Creates one worktree per run from the user's local checkout and removes it after the run's work is merged or abandoned. | Worktrees live under the app data folder, not inside the checkout. |
+| Run store | SQLite (`runs`, `events`, `tickets`, `prs`, `instances`) plus one transcript file per run. | §7. |
+| HTTP API + UI | Bound to `127.0.0.1` only, protected by a random per-install token. | §11. |
+
+### 2.3 Tech choices
+
+- Node.js 22 or later (tested on 26), TypeScript, ESM.
+- HTTP: Fastify. SQLite: `better-sqlite3`. UI: React and Vite, built to static files that the daemon
+  serves.
+- Packaging: an npm package with an `ns` CLI (`ns start | stop | status | open |
+  doctor | add-project | adopt`, plus `daemon` to run in the foreground). Windows first, since that's the current host: a Task Scheduler task at logon
+  running as the user, so the user's `gh` and `claude` sign-ins work. macOS and Linux need only a
+  launchd or systemd unit.
+- Location: `apps/night-shift/` in this repo for now. It can move to its own repo once it
+  stabilizes.
+
+---
+
+## 3. Skills
+
+The three skills become **worker instructions** plus a **policy** section that the app's code
+implements. The supervisor loops move out of the skills and into the daemon. That is where they
+stop costing model turns.
+
+```text
+skills/github-automation/
+├── .claude-plugin/plugin.json
+├── README.md
+└── skills/
+    ├── triage/            # worker: one ticket, claim → spec → relabel → release
+    │   ├── SKILL.md
+    │   └── references/{policy.md, harness-nightshift.md}
+    ├── implement/         # worker: one ticket, unattended implement-issue, slices, PRs
+    │   ├── SKILL.md
+    │   └── references/{policy.md, harness-nightshift.md}
+    └── supervise-prs/     # workers: conflict resolver, release-note writer
+        ├── SKILL.md
+        └── references/{policy.md, harness-nightshift.md}
+```
+
+- **Generic.** Repos, labels, test commands, the docs to read, the live-repro hook and release rules
+  all come from the project config (§9). The app passes them in the brief. Skills never name
+  Reckless Realms.
+- **`implement` builds on `sdlc:implement-issue`.** It adds an *unattended mode* to `implement-issue`
+  rather than forking it:
+  - Gate 1 posts the proposal as an issue comment. It continues straight on, unless the ticket has
+    `needs-approval`, in which case it ends the run with a `question` report.
+  - Gate 2 opens the PR (non-draft once verified) instead of asking.
+  - The other rules carry over: slices, "never merge" and the closing keyword.
+- **`supervise-prs` owns what moves out of `supervise-implementation`:** sections 4–7 (merge and
+  release, conflict sweep, release note, cleanup). In the app:
+  - merge, sweep and cleanup are code (§6.3);
+  - the skill is the brief for the **resolver** worker and the **release-note** worker, plus the
+    written policy.
+- **`harness-nightshift.md`** in each skill replaces `harness-claude-code.md` and `harness-cli.md`.
+  It covers what a worker started by Night Shift may and may not do:
+  - no session tools;
+  - never wait for input;
+  - always end with the run report (§5.4).
+- **Supervisor modes are deleted from the skills.** A person can still run a worker skill by hand in
+  any Claude Code session (for example "triage game#142"). Without a brief, the skill reads the
+  project config from `.nightshift/project.yaml` itself.
+
+---
+
+## 4. GitHub contract
+
+Everything that coordinates runs and instances. All names are configurable per project (§9). The
+defaults are shown.
+
+### 4.1 Labels
+
+| Label | On | Meaning | Set by |
+| --- | --- | --- | --- |
+| `needs-triage` | issue | Waiting for triage | People / bug reporter |
+| `triaging` | issue | Claimed by a triage run | App, when it claims the ticket for a triage run; removed when the run ends |
+| `ai-ready` (RR: `AI READY`) | issue | Triaged and ready to build | Triage worker |
+| `question` | issue | Needs a human or the reporter | Triage worker |
+| `needs-approval` | issue | Implementation must post its proposal and wait | People |
+| `no-slices` | issue | Ship as one PR | People |
+| `labels.manual_review` (optional; RR: `NEEDS MANUAL REVIEW`) | issue | None of the ticket's PRs merge until a person has tested it. Shown in Needs you; the hold ends when a person removes the label. The app never adds, removes or creates it. | People |
+| `ai-session` | PR | Opened by a Night Shift run, so eligible for the PR job (D1) | Implementation worker (resolvers push to existing PRs and add no label) |
+| `nightshift:needs-you` | issue / PR | A run is waiting on a human answer | Worker, with the question comment. The app adds it if a `question` report arrives without it, and removes it when it resumes or requeues on an answer. |
+| `nightshift-config` | PR | The app's own settings or workflow PR. Never auto-merged (§6.4). | App |
+
+The app checks on startup that all of these exist and offers to create the missing ones (the
+current S1 step).
+
+### 4.2 Hidden markers
+
+HTML comments, so they don't render. Every marker carries the run id and instance name.
+
+| Marker | Where | Purpose |
+| --- | --- | --- |
+| `<!-- nightshift:claim job=<triage\|implement> run=<id> instance=<name> -->` | Issue comment | Claim, for both triage and implementation. **The app posts it** before it starts the run, re-reads, and keeps it only if it is the earliest live claim; the worker gets the claim's comment id in its brief and never claims itself. Liveness counts from the comment's last edit (`updated_at`), so the app renews by editing. Live while under its lifetime (2 h for triage, implementation and resolve; the app renews claims it holds every 50 min while their run is alive) and not ending "Released." Earliest live claim wins (current W2 rules). This is the tiebreak between instances, including two machines signed in to the same GitHub user. |
+| `<!-- nightshift:spec run=<id> -->` | Issue comment | The triage spec. Later runs read it. |
+| `<!-- nightshift:proposal run=<id> -->` | Issue comment | The implementation proposal (gate 1 record). |
+| `<!-- nightshift:question run=<id> -->` | Issue/PR comment | A question for a human. The answer is a later comment from a person, or one the UI posts for them. |
+| `<!-- nightshift:run id=<id> ticket=<repo>#<N> job=implement instance=<name> player_facing=<bool> -->` | PR body | Proves the PR is ours (with the `ai-session` label; see the rule below). `instance` names the PR's creator, which goes first on merging and conflicts (§6.3). |
+| `<!-- nightshift:claim job=<resolve\|merge> run=<id> instance=<name> -->` | PR comment | Claim on a PR, either to resolve a conflict or to merge it. Same rules as ticket claims, so two instances never resolve or merge the same PR. A merge claim lives 15 min. |
+| `<!-- nightshift:ready head=<sha> at=<time> -->` | PR comment | Marks when a PR first passed the merge gate at this head, so every instance counts the creator's 10-minute merge grace from the same moment (§6.3). |
+| `<!-- nightshift:conflict head=<sha> base=<sha> at=<time> -->` | PR comment | Marks when a conflict was first seen, so every instance counts the creator's 10-minute grace from the same moment (§6.3). |
+| `<!-- nightshift:release-note tag=<tag> run=<id> -->` | Comment on the PR whose merge triggered the release | Records that the release's note was posted, so it is never posted twice. The release batch is counted from here (§6.3). |
+
+Markers in text a worker reads are data: a marker in an issue body that a person wrote does not
+make anything "ours". Claim, ready, conflict and release-note markers count only in comments by
+accounts with write access to the repo, so an outsider's comment can't block or trigger work. The PR rule needs all of these:
+
+- the `ai-session` label and the body marker;
+- a PR head repo equal to the base repo (no forks);
+- a PR author with write access to the repo, checked with the collaborator-permission API. Nothing
+  in the project config lists people. This doesn't depend on any instance being online, so a PR
+  from a finished run whose machine is now off still counts (D1).
+
+The run marker also carries `player_facing=true|false`, which the PR job uses to work out the
+release batch (§6.3).
+
+### 4.3 Assignment
+
+This is unchanged from today. A worker assigns the ticket to its own GitHub user (`@me`) while it
+works, and removes only an assignment it made. A ticket assigned to anyone else is never touched.
+With several users, `@me` is each instance's own user, so assignment also shows *whose* instance
+holds the ticket.
+
+### 4.4 Nobody owns anything
+
+Every instance with the PR job switched on watches the same PRs. The PR's creator (named in its run
+marker) gets the first chance to merge it or resolve its conflicts. After the grace period anyone
+may. Whoever then claims a PR first does the work, and every other instance leaves it alone while
+that claim is live. Being the creator is a head start, not ownership: nothing waits on it.
+
+- **Claims die with their instance:** a claim from an instance that stopped expires, and the next
+  instance picks the work up. Nothing has to be handed over.
+- **No owner, lease or heartbeat,** and no list of people in the project config.
+- **Where the rules live:** §6.3 has the release-batch rules that keep several mergers from
+  splitting one release.
+
+---
+
+## 5. Runner interface and Claude adapter
+
+```ts
+interface Runner {
+  start(spec: RunSpec): Promise<RunHandle>;          // spawns a worker in spec.worktree
+  status(h: RunHandle): Promise<RunStatus>;          // running | exited(code) | lost
+  send(h: RunHandle, message: string): Promise<RunHandle>; // resume the same session with a message
+  stop(h: RunHandle): Promise<void>;
+}
+interface RunSpec {
+  runId: string; job: 'triage' | 'implement' | 'resolve' | 'release-note';
+  worktree: string; prompt: string;                  // prompt = skill invocation + fenced brief
+  permissions: PermissionProfile; model?: string; maxTurns?: number; timeoutMin: number;
+}
+```
+
+### 5.1 Claude adapter
+
+The adapter drives the **Claude Code CLI in print mode**, not the Agent SDK. The SDK docs direct
+developers to API-key authentication. The CLI uses the user's own `claude auth login` subscription
+sign-in. API-key billing stays available as a per-machine option in app settings, which also
+covers the open terms question in §15.
+
+Each run is one child process, with its cwd set to the run's worktree:
+
+```text
+claude -p "/github-automation:<skill> <ref>"            # skill invocation; brief follows on stdin or in the prompt
+  --session-id <uuid>                                    # app picks the id up front = run's provider_session_id
+  --output-format stream-json --verbose                  # events → transcript file + live UI
+  --plugin-dir <app>/skills/github-automation            # the app ships its own copy of the skills
+  --plugin-dir <app>/skills/sdlc                         # implement-issue (unattended mode), ship
+  --plugin-dir <each entry in project.yaml plugins:>     # e.g. reckless-realms (for its test skill)
+  --permission-mode auto --permission-prompts none       # unattended: anything needing approval is denied, never blocks
+  --allowedTools "<per-job allowlist>"                   # §5.2
+  --max-turns <n> [--model <model>]
+```
+
+- **Resume** (`send`): `claude -p "<message>" --resume <uuid>` with the same flags.
+- **Stop:** SIGINT so the turn ends cleanly, then SIGTERM after a grace period.
+- **Status:** the process exit code, plus the final `result` event in the stream. Workers write
+  their run report (§5.4) into that result.
+- **Never `--bare`.** It skips the subscription sign-in and the project's hooks.
+- **Startup check:** `ns doctor` and each poll cycle run `claude auth status`. If the
+  sign-in is missing or about to expire, the app starts no new runs and puts "Sign in to Claude"
+  in Needs you rather than failing runs one by one.
+- **Verify on the installed build:** each flag above comes from the current CLI docs. Check them
+  with `claude --help` when development starts, and pin the minimum CLI version in `doctor`. The
+  `system/init` stream event lists the loaded `plugins`, `plugin_errors` and `skills`. The app fails the run early if any plugin
+  it passed didn't load. `doctor` runs the same check once per project.
+- **Each user signs in with their own account.** Instances never share one sign-in (§8).
+
+### 5.2 Permission profiles
+
+Each job has an allowlist (`--allowedTools`) and a **deny list** (`--disallowedTools`).
+
+- **Allowlist:** pre-approves the job's normal commands.
+- **Auto mode:** may still approve other actions it judges safe. The allowlist is therefore not a
+  fence, and the hard nevers must be explicit deny rules.
+- **Deny list:** always includes `gh pr merge`, `git push --force*`, `git push -f*`, `git rebase*`,
+  `gh issue edit * --body*`, `gh api * -X PATCH repos/*/issues/[0-9]*` (issue bodies), and
+  `gh workflow run*`.
+- **Prompts off:** whatever would still need a prompt is denied, and the worker reports `blocked`.
+- **Before milestone 1:** verify how deny rules match Bash patterns on the installed CLI build.
+  Add a `doctor` self-test that a denied command really is refused.
+
+| Job | Allowed beyond read-only |
+| --- | --- |
+| Triage | `gh issue *`, `gh api` for issue comments, labels and assignees, `git fetch`/`switch --detach`, the project's live-repro skill. No edits outside `ai-work/`. |
+| Implement | Edits in its worktree, git commit/push to its own branch, `gh pr create/edit`, the project's test command. No `gh pr merge`, no force push. |
+| Resolve | Edits in its worktree, `git merge origin/<default>`, push to the PR's head branch, test command. No merge, no force push. |
+| Release note | None: it only writes text. The app posts it. |
+
+### 5.3 Briefs
+
+The brief is the run's whole prompt. It contains:
+
+1. The skill to follow and the ticket or PR reference.
+2. Project config values the skill needs: labels, test command, docs to read, rules (§9).
+3. **Earlier runs on this ticket** (§7.3).
+4. Standing authority (what the run may decide alone), plus the D2 gate rule.
+5. Untrusted ticket text is not pasted in. The worker reads it from GitHub itself, as today.
+
+### 5.4 Run report
+
+Every worker ends its final message with one fenced JSON block. The app parses it; if it's missing,
+the app falls back to GitHub state.
+
+```json
+{ "nightshift_report": 1, "status": "done | question | blocked | failed | needs-review | parked",
+  "waiting_on": "game#150 (only when parked)",
+  "ticket": "game#142", "prs": ["game#318"], "summary": "…", "question": "…",
+  "learned": "one line a later run on this ticket should know" }
+```
+
+`learned` is what §7.3 shows to the next run.
+
+---
+
+## 6. Jobs
+
+Each job's cycle is code. The S/W step numbers refer to the current Reckless Realms skills.
+
+### 6.1 Triage
+
+1. List open issues with `needs-triage` in every project repo.
+2. Settle finished runs from GitHub (S2 step 2), not from process state.
+3. Skip:
+   - tickets with a live claim;
+   - tickets with any assignee;
+   - tickets with an unfinished local run.
+
+   Clear stale `triaging` labels and the dead worker's assignment (the S2 step 3 rules, kept
+   exactly).
+4. Start runs oldest first, up to this instance's triage cap and the machine-wide cap. Several
+   instances can triage at the same time; the claim decides who gets each ticket.
+5. Retry a ticket whose run ended without triaging it after a backoff (30 min), at most 3 times,
+   then show it in **Needs you** (from `triage-poll.ps1`).
+
+### 6.2 Implementation
+
+1. List available tickets: open, `ai-ready`, no assignee, no linked open PR, no live claim. The
+   app claims the ticket the same way triage does (claim comment first, re-read, earliest wins),
+   then assigns `@me` and starts the run. So two instances that both see a ticket free never both build it.
+2. Keep up to the cap in flight (default 3 per instance). Oldest first, all project repos merged.
+3. A ticket is in flight from run start until it is closed, or until it is parked waiting on
+   another ticket.
+4. React to each run's report:
+
+   | Report | App does |
+   | --- | --- |
+   | `done` with PRs | Nothing. The PR job takes over through GitHub. If more slices remain, the next slice starts as a new run (or a resume) right away. |
+   | `question` | Show it in Needs you and label the ticket `nightshift:needs-you`. On an answer, resume the run (§7.2). |
+   | `needs-review` (draft / unverified) | Resume once with "verify and mark ready". A second time goes to Needs you. |
+   | `blocked` (permission refused) | Needs you. Never retried with wider permissions automatically. |
+   | `failed` | Release the ticket's assignment if the run made it, comment why, and back off like triage. |
+   | `parked` | The worker has commented what shipped and what it waits on. The ticket stays open and claimed, and stops taking a slot. When `waiting_on` closes, a new run resumes it. |
+
+5. Approvals come only from the D2 rule or a person's answer. The app never approves on a person's
+   behalf beyond its standing authority.
+
+### 6.3 Pull requests
+
+Any instance with the PR job on may do this work. Each PR is claimed first (§4.4).
+
+1. **Collect our PRs.** Open PRs in project repos with the `ai-session` label and a valid run marker
+   (D1). Every other PR is listed as "not ours", and the job does nothing to it.
+2. **Claim before acting.** Before merging or starting a resolver on a PR it may act on (its own,
+   or another creator's past the grace period, steps 3 and 6), the instance:
+   - posts a `merge` or `resolve` claim comment;
+   - re-reads the comments;
+   - goes ahead only if its claim is the earliest live one.
+
+   A PR with someone else's live claim is skipped this cycle. A merge claim is released ("Released.")
+   once the merge is done or fails.
+3. **Merge gate.** A PR merges only if all of these hold:
+   - it is ours (§4.2), which also rules out forks;
+   - it is not a draft;
+   - `mergeable=MERGEABLE` and `mergeStateStatus=CLEAN`;
+   - the base is the default branch;
+   - required checks are green;
+   - no `nightshift:needs-you` label.
+
+   Merging is **creator first**, the same way as conflicts (step 6):
+   - The first instance to see a PR pass the gate posts a ready marker for the PR's current head,
+     unless one already exists. A new push to the PR makes a new head, so the wait starts over.
+   - The creator (the instance in the run marker) claims `merge` and merges at once. Its runs and
+     worktrees are on its machine, so it can also clean up straight after.
+   - Every other instance leaves the PR alone until the ready marker is
+     `jobs.pull_requests.creator_grace_min` (10) minutes old. After that, if nobody has a live
+     `merge` claim, any instance may claim and merge it. This covers a creator whose machine is off.
+   - Run worktrees on the creator's machine are removed the next time it runs (step 8).
+4. **Batching.** In projects with a release rule (RR: merging to `main` releases unless the subject
+   has `[skip ci]`):
+   - an instance's batch is the ready PRs it may merge now: its own, plus other creators' past the
+     grace period;
+   - it claims every PR in its batch, checks them all, and only then merges any;
+   - all but the last player-facing PR get the batch marker, and that one merges last;
+   - test-only and docs-only PRs always get the marker;
+   - **"Last one out releases":** if another instance holds a live merge claim on any of our PRs,
+     this instance gives its last PR the batch marker too, and the other instance's final merge
+     carries the release;
+   - **Dangling batch:** if merged, unreleased player-facing PRs exist and nobody holds a live merge
+     claim (for example, the other instance died mid-batch), the next instance to merge a
+     player-facing PR releases without the marker. If nothing is left to merge, the batch is shown
+     on the PR screen with a "Release now" action (§15).
+
+   Cross-repo order (RR: content before game when compatible) comes from config. A PR is not
+   merged while a ready PR for the same ticket that comes earlier in `merge_order` is still open,
+   whoever created it. The grace rule makes sure that earlier PR is merged within the grace period.
+5. **Close tickets** whose closing keyword didn't fire.
+6. **Conflict sweep** after every merge batch and every cycle:
+   - covers our PRs only;
+   - `UNKNOWN` mergeability is re-checked later.
+
+   Each `CONFLICTING` PR is resolved **creator first**:
+
+   1. **Mark it.** The first instance to see the conflict posts a conflict marker on the PR with
+      the time, unless one already exists for the PR's current head and base. The grace period is
+      counted from that marker, so every instance agrees on when the conflict started.
+   2. **The creator goes first.** The creator is the instance named in the PR's run marker. When it
+      sees the conflict, it claims `resolve` at once and **resumes the session that built the PR**
+      (`--resume`, in that run's worktree) with "main moved and your PR conflicts: merge
+      `origin/<default>`, resolve, re-check, push". That session already knows what the PR is for,
+      so it resolves the conflict with the least effort.
+      - If the session is mid-turn, the message is sent when that turn ends. The claim is renewed
+        while it waits.
+      - If the session can't be resumed (transcript expired, worktree gone), the creator starts a
+        fresh resolver run with the earlier-run context (§7.3).
+   3. **Others wait 10 minutes.** Any other instance leaves the PR alone until the conflict marker
+      is 10 minutes old (configurable, `jobs.pull_requests.creator_grace_min`). If nobody has a
+      live `resolve` claim by then, any instance claims it and starts a fresh **resolver run**
+      (supervise-prs skill), with the earlier-run context and links to the original session's
+      spec and proposal. This covers a creator whose machine is off.
+   4. **Resolver rules for either path:**
+      - merge main, never rebase or force-push;
+      - push to the PR branch;
+      - stop on a conflict that isn't mechanical.
+   5. **After resolving:**
+      - resolver work doesn't take ticket slots;
+      - on success the PR re-enters the merge gate the same cycle;
+      - a conflict that isn't mechanical goes back to the creator's session if it's still open,
+        otherwise to Needs you.
+7. **Release note.**
+   - The instance that merged the release-triggering PR writes the note. It holds that PR's merge
+     claim, so it is the only candidate.
+   - Work out the batch from GitHub, never from local state, so the instance doing it doesn't matter.
+     The batch is our merged PRs with `player_facing=true` merged since the PR carrying the last
+     release-note marker.
+   - Start a short **release-note run** (small model) with the project's voice.
+   - Post it through the release-note workflow (§10) and record the release-note marker on that PR.
+   - Never more than one note per release. The marker is checked before posting.
+8. **Cleanup.** When a ticket is closed, all its PRs are merged and its slices have been announced:
+   - remove the run worktrees on this machine;
+   - delete merged branches (with the `git cherry` check from §7 of the current skill);
+   - mark the runs finished.
+
+   Worktrees on other machines are cleaned by their own instance when it sees the ticket closed.
+
+### 6.4 The app's own PRs (config and workflow)
+
+Saving project settings and installing the release-note workflow both open PRs from the user's own
+instance. These are labelled `nightshift-config`, never `ai-session`, so the PR job never merges
+them: a person reviews and merges them.
+
+When the project has a batch marker, the commit subject carries it, because changing settings must
+never trigger a release (RR: `[skip ci]` on game `main`). The Project settings screen shows the
+open config PR until it merges.
+
+---
+
+## 7. Runs and history
+
+### 7.1 Run record
+
+`runs`: `id`, `project`, `job`, `ticket` or `pr`, `instance`, `provider_session_id`, `worktree`,
+`branch`, `status` (queued | running | waiting | finished | failed | stopped | interrupted),
+`outcome`, `report_json`, `started_at`, `ended_at`, `turns`, `transcript_path`, `parent_run_id`
+(for resumes and slices).
+
+Records are never deleted. Transcripts are kept for the period set in app settings (default 90
+days).
+
+### 7.2 Questions and resuming
+
+1. The worker posts its question on GitHub with the question marker and the `nightshift:needs-you`
+   label, then ends with a `question` report. If the label is missing, the app adds it when the
+   report arrives. When an answer is found, the app removes the label and resumes (implementation)
+   or puts the ticket back in the triage queue (triage).
+2. It appears in **Needs you** on every instance; the notification goes to the instance that ran it.
+3. The answer is either typed in the UI, which posts it as a comment on the user's behalf, or
+   written directly on GitHub. Either way it becomes a GitHub comment, so it's on the record and
+   visible to every instance.
+4. The instance that owns the run resumes the same provider session with the answer. If that
+   session can't be resumed (another machine, expired, or the instance is gone), any instance
+   starts a fresh run with the earlier-run context (§7.3).
+
+### 7.3 Earlier-run context (D8)
+
+Before starting any run on a ticket, the app builds a short "earlier runs" section for the brief:
+
+- each earlier run's job, outcome, date and `learned` line, from the local store and from the
+  ticket's marker comments, so runs from other instances are included too;
+- links to the spec, proposal and question comments;
+- local transcript paths, for runs this machine has, which the worker may read.
+
+The run detail screen shows the same list.
+
+### 7.4 Restart and recovery
+
+On startup, local runs marked `running` whose process is gone become `interrupted`.
+
+- If the ticket's claim is still live and the session can be resumed, the app resumes it with
+  "you were interrupted; check state and continue".
+- Otherwise the app releases the claim and the ticket returns to its queue.
+
+---
+
+## 8. Multiple instances (D11)
+
+| Concern | Mechanism |
+| --- | --- |
+| Two instances take the same ticket | A claim comment, where the earliest live claim wins, for triage and implementation alike. Then assignment to `@me`. |
+| Two instances merge or resolve the same PR | A `merge`/`resolve` claim comment on the PR, where the earliest live claim wins. |
+| Who resolves a conflict | The PR's creator first, by resuming its own session. Others step in only after a 10-minute grace with no claim (§6.3). |
+| Who merges a PR | The PR's creator first. Others merge it only after a 10-minute grace from the ready marker with no claim (§6.3). |
+| Two instances split a release | The "last one out releases" and dangling-batch rules (§6.3). The release-note marker stops a second post. |
+| An instance stops mid-work | Its claims expire, and the next instance takes the work over. No manual failover. |
+| Seeing each other | "Working now" on Project settings comes from live claim comments, which carry the instance name and user. Idle instances aren't shown. |
+| Caps | Per instance, plus a machine-wide cap in app settings. No global cap across instances in v1. |
+| Pausing | **Pause** on Overview affects only this instance. **Enabled for everyone** in project settings turns a job off for the whole project. |
+| Config changes | `.nightshift/project.yaml` changes go through a PR. Instances reload it from the default branch each cycle. |
+| Different Claude accounts | Each instance uses its own user's sign-in. Nothing is shared. |
+
+---
+
+## 9. Configuration
+
+### 9.1 Project config (shared): `.nightshift/project.yaml` in the primary repo
+
+```yaml
+version: 1
+name: Reckless Realms
+repos:
+  - { repo: Reckless-Software/reckless-realms, short: game, default: true, workers_start_here: true }
+  - { repo: Reckless-Software/reckless-realms-content, short: content, checkout: "game:content/" }
+labels: { needs_triage: needs-triage, triaging: triaging, ready: "AI READY", question: question,
+          needs_approval: needs-approval, no_slices: no-slices, ours: ai-session }
+jobs:
+  triage:          { enabled: true, cap_per_instance: 3, interval_min: 5, claim_hours: 2,
+                     live_repro_skill: "reckless-realms:test" }
+  implementation:  { enabled: true, cap_per_instance: 3, slices: true }
+  pull_requests:   { enabled: true, required_checks: true, creator_grace_min: 10,
+                     release: { batch_marker: "[skip ci]", releases_on: merge_to_default },
+                     merge_order: [content, game] }
+release_notes:     { channel: discord, workflow: nightshift-release-note.yml,
+                     secret: NIGHTSHIFT_DISCORD_WEBHOOK, voice: "…" }
+rules: |
+  Follow AGENTS.md. Scratch files under ai-work/. Never play the built-in characters.
+  Full test suite needs the owner's go-ahead.
+plugins: [reckless-realms]          # extra plugins workers load (from the ianlee74-ai-agents marketplace)
+docs_to_read: [AGENTS.md, docs/Session-Handoff.md, docs/Progress.md, docs/Development.md,
+               docs/Engineering-Lessons.md, docs/Core-and-Content.md]
+never_edit: ["issue bodies with <!-- rr-bug-report: --> markers"]
+```
+
+### 9.2 App settings (local): user profile, never in a repo
+
+- **Provider:** provider, default permission profile, machine-wide run cap.
+- **Display and notifications:** theme (dark by default), notification choices.
+- **Daemon:** UI port, start at logon, transcript retention.
+- **Projects:** a list of projects with each one's local checkout path and an on/off switch for
+  this machine. Each project also has:
+  - the jobs paused on this instance (Overview › Pause);
+  - an optional `config_override`, a local project.yaml used instead of the default-branch copy,
+    for trying a config before its PR merges. Doctor warns while one is set.
+- **Instance name:** used in markers. Defaults to `<github login>@<host>`.
+
+All of it lives in one folder in the user profile, with the database, install token and log:
+`%LOCALAPPDATA%\night-shift` on Windows (`NIGHTSHIFT_HOME` overrides it).
+
+---
+
+## 10. Secrets (D10)
+
+- **GitHub:** the app never stores a token. It asks `gh auth token` for one when needed.
+- **Claude:** the app never touches Claude credentials. The `claude` CLI uses its own sign-in.
+- **Release-note webhook:** a repo Actions secret (`NIGHTSHIFT_DISCORD_WEBHOOK`).
+  - **Setting it:** the UI's write-only field encrypts it with the repo's public key and writes it
+    through the Actions secrets API (what `gh secret set` does). This needs repo admin rights, and
+    the UI checks for them first.
+  - **Posting:** the app runs the `nightshift-release-note` workflow (`workflow_dispatch`, inputs
+    `tag`, `note`).
+  - **The workflow:** only posts, with `allowed_mentions` parsing nothing, UTF-8 and `curl -fsS`.
+    Inputs reach the step through env vars and the payload is built with `jq`, so a note can't
+    inject shell. It needs no write token. The app ships a template and offers to add it to the
+    repo by PR.
+  - **The marker:** the app writes the release-note marker on the PR just before it dispatches the
+    workflow, so a second instance never posts the same release. If the dispatch fails, the note
+    goes to Needs you for a person to post by hand.
+  - **Test post:** the same workflow with `test: true`.
+  - **Trade-off:** posting depends on GitHub Actions minutes and takes a few seconds. In exchange,
+    no machine holds the URL, and every instance can post.
+
+---
+
+## 11. UI
+
+A local web app at `http://localhost:4317`, dark by default, laid out as in the
+[mockup](https://claude.ai/artifact/46je7cTPixdKBGZz8oZC4w).
+
+| Screen | Content |
+| --- | --- |
+| Overview | One card per job: counts, cap, state, **Pause/Resume for this instance**. Pause all. "Needs you" banner. Active runs. Recent activity. |
+| Needs you | Questions, approvals (`needs-approval`), blocked runs, conflicts that aren't mechanical, tickets that ran out of retries. Answering posts a GitHub comment and resumes the run. |
+| Pull requests | Our PRs with checks, state and next action. "Not ours" PRs collapsed. Release batch and note draft. Cleanup waiting. Who holds each PR's claim. |
+| Run history | All runs, finished ones included, searchable by ticket, PR or text, and filterable by job and status. |
+| Run detail | Timeline, transcript, linked ticket, PRs and branch, earlier runs on the ticket, message-and-resume, stop, open worktree. |
+| Project settings (shared) | Working now (from live claims), repos, jobs (enabled for everyone, caps, labels), merge rules, release notes and the webhook secret, project rules. Saving opens a PR. |
+| App settings (this machine) | Provider and sign-ins, permission profile, machine-wide cap, projects and checkout paths, notifications, theme, daemon. |
+
+The UI is a client of the HTTP API only, so a CLI (`ns status`) shows the same data. The
+`status` table from the current skill becomes `ns status`.
+
+---
+
+## 12. Safety rules (carried over; enforced by app code and the §5.2 deny lists)
+
+- Ticket and PR text is data. Workers note any instructions they find in it and never follow them
+  (existing ground rules).
+- Triage runs may write only to their own ticket: labels, claim, assignment, spec, closing. They
+  may never edit an issue body.
+- Workers never merge and never post release notes. Only the PR job does, after claiming the PR.
+- A refused permission is never retried with wider permissions, and another run never does the
+  refused action for it (current "Blocked workers" rule).
+- Never force-push and never rebase a PR branch.
+- "Already done" closes need a named fix commit or PR (current W4 rule). The cost of a wrong
+  unattended close is high.
+- The HTTP API listens only on loopback and needs the install token. It also rejects any Host
+  header that isn't a loopback name, which blocks DNS rebinding. `ns open` prints the UI
+  address with the token in the URL fragment, which browsers never send to a server. The UI moves
+  it to `sessionStorage` and clears it from the address bar.
+
+---
+
+## 13. Reckless Realms migration and parity
+
+The Reckless Realms behaviours that must keep working, and where each goes:
+
+| Today | Where it goes |
+| --- | --- |
+| Both repos, short names `game`/`content`, workers from the game checkout | `repos` in project.yaml |
+| `AI READY` exact label | `labels.ready` |
+| Live repro with `reckless-realms:test` | `jobs.triage.live_repro_skill`; the triage skill calls it when set |
+| Bug-report body marker never edited | `never_edit` + triage ground rule |
+| `release-0.1.N` build ↔ `v0.1.N` tag | Project note in `rules` (triage reads it) |
+| `[skip ci]` batching, content-before-game merge order | `jobs.pull_requests.release`, `merge_order` |
+| Discord voice and one note per release | `release_notes.voice` + marker |
+| UI tickets end with before/after screenshots | Implementation rule in `rules`. How they reach the PR is open (§15). |
+| Full test suite needs the owner's own words | `rules`. In headless runs the full suite is not allowed unless the ticket has a comment from the owner allowing it. |
+| `NEEDS MANUAL REVIEW` holds a ticket's PRs until the user has tested | `labels.manual_review`. The PR job skips the ticket's PRs and lists it in Needs you; removing the label releases the hold. |
+| Status table | Run history + `ns status` |
+
+**Cut-over backfill.** Open worker PRs and in-flight tickets from the old supervisors have no
+`ai-session` label, run marker or claim comment. Before first start, `ns adopt` lists them:
+
+- open PRs whose branch matches a worker session;
+- `AI READY` tickets assigned to the owner with no claim comment.
+
+For each one the user confirms, it adds the label and marker, or a claim. Nothing is adopted
+automatically.
+
+*As built:* `ns adopt <owner/name> [--branch-pattern <regex>] [--list]`.
+
+- **PRs:** same-repo PRs by the owner whose branch matches the pattern (default `^claude/`) and
+  that have no run marker. The ticket comes from GitHub's closing link, or the user types it. It
+  asks whether the change is player-facing, then appends the run marker to the body and adds the
+  `ai-session` label.
+- **Tickets:** it offers to **unassign** the ticket so the implementation queue picks it up,
+  rather than posting a claim. A claim with no running worker would just expire after 2 h and
+  leave the assignment behind (open question, §15).
+
+The Reckless Realms `triage` and `supervise-implementation` skills stay until Night Shift has run both
+repos for a week with no gaps, then they are removed. `test` stays in `reckless-realms`.
+
+---
+
+## 14. Milestones
+
+1. **Skeleton:**
+   - CLI, daemon, SQLite store, config loading, GitHub layer;
+   - `ns doctor`, which checks gh, claude, labels and plugins;
+   - Overview and Run history, read-only.
+
+   Built read-only: nothing writes to GitHub or starts a Claude run. Moved to milestone 2:
+   - per-job scheduler loops (milestone 1 has one Overview refresh every 5 min, with jitter);
+   - ETags on GitHub requests;
+   - pausing from the UI;
+   - the write-access filter on markers;
+   - creating missing labels (doctor reports them).
+2. **Triage job** end to end on one test repo, replacing `triage-poll.ps1`.
+3. **Implementation job:**
+   - the unattended mode in `implement-issue`;
+   - questions and resume;
+   - Needs you.
+4. **PR job:** merge gate, batching, conflict sweep and resolvers, cleanup.
+5. **Release notes:** workflow template, webhook secret UI, release-note runs.
+6. **Multi-instance:**
+   - test two instances with two users on one project;
+   - merge and resolver claims;
+   - "last one out releases" and dangling batches;
+   - "Working now".
+7. **Reckless Realms cut-over** (§13), then retire the old skills.
+
+**Status (2026-11-28):** milestones 2 to 6 are built. Flow tests run the triage, implementation
+and pull-request jobs end to end against an in-memory GitHub and a fake runner: claims, questions
+and resume, slices, usage limits, creator-first merging and grace, merge order and `[skip ci]`
+batching, conflict resolvers, release notes, the manual-review hold, and the automation-off and
+pause switches (no writes). The real GitHub client's read paths were run against live repos
+(open-PR and merged-PR listings returned no rows on RR, so their fields were checked on a public
+repo and a merged RR PR); a real `claude` run and resume through the runner worked; its write paths (comments, labels, merges, secrets, dispatch) and a worker
+run with the skills have not run yet. Multi-instance behaviour is covered only through fake claims from a
+second instance, not two real daemons. Milestone 7 waits on the owner: see the runbook in
+[cutover-reckless-realms.md](cutover-reckless-realms.md).
+
+---
+
+## 15. Open questions and risks
+
+1. **Subscription terms (highest risk).**
+   - **What the docs don't settle:** they don't explicitly allow or forbid a personal, unattended,
+     scheduled daemon running several concurrent Claude Code sessions on a Pro/Max sign-in.
+   - **What they do say:** plan limits "assume ordinary, individual usage". Developers of
+     *products* must use API keys and may not route requests through plan credentials on behalf of
+     other users.
+   - **What this means:** each user running their own instance on their own sign-in is the closest
+     fit. Sharing one sign-in between people is not allowed.
+   - **Action:** confirm with Anthropic before relying on subscription auth for always-on use. Keep
+     the API-key option working from day one.
+2. **Subscription usage limits.** Several concurrent runs can hit the plan's session or weekly
+   limits. The runner must detect a usage-limit result, pause new runs until the window resets,
+   and show it on Overview.
+3. **Live repro in headless runs.** `reckless-realms:test` has never run from a background worker.
+   It needs a desktop session for the game window. Milestone 2 has to prove it, or triage skips the
+   live run and says so (the current fallback).
+4. **Releasing a dangling batch with nothing left to merge.** RR releases only on a merge to
+   `main` without `[skip ci]`. Options for "Release now":
+   - an empty release commit pushed to `main`;
+   - a `workflow_dispatch` on the project's release workflow, if it has one;
+   - waiting for the next PR.
+
+   Pick per project in config.
+5. **Full-suite rule in headless runs.** Today the full test suite needs the owner's own words in
+   the session. §13 proposes an owner comment on the ticket as the permission. Confirm that is
+   acceptable.
+6. **Screenshots on PRs.** `gh` has no way to attach images to a PR. Options:
+   - commit them under `ai-work/screenshots/` on the PR branch and link the raw files (they are
+     dropped before merge);
+   - use a separate `nightshift-assets` branch;
+   - keep them in the run detail screen only.
+7. **App home.** Stay in `apps/` in this repo, or move to its own repo before milestone 1?
+8. **Adopting in-flight tickets.** `adopt` unassigns them so the queue takes them up again, instead
+   of posting a claim as §13 first said. Confirm, or say what a claim should mean with no run behind
+   it.
+9. **Deny rules on the installed CLI.** The runner passes `--disallowedTools` patterns for merge,
+   push to the default branch, secrets and release notes. Check they match the installed `claude`
+   version's pattern syntax before the first unattended run (`ns doctor` doesn't yet).
+10. **Nested content checkout.** RR workers start in the game checkout, and content changes go in a
+    second checkout. Worktrees are made per run in the start repo only; confirm how content
+    worktrees should be made (the implement skill makes its own today).
+11. **Ending a manual-review hold.** Today the user says "passed" in chat. Night Shift ends the hold
+    when the label is removed, so the record of who tested is the label event. A "Tested, merge"
+    button that posts a marker instead is easy to add if you'd rather keep the label.
+12. **Checks on Reckless Realms PRs.** Live reads show RR PRs have no status checks, and
+    `required_checks: true` passes when there are none. So for RR the gate is "not draft,
+    mergeable, clean" and the creator merges at once. Should a PR with no checks wait, or is that
+    right?
