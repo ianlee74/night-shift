@@ -29,8 +29,9 @@ repo, and no real worker has run the skills yet. Automation is off per project u
 
 ## Setup
 
-Needs Node 22 or later, `gh` (signed in) and `claude` (signed in), and the `github-automation`
-plugin installed for `claude`.
+Needs Node 22 or later, `gh` (signed in) and `claude` (signed in). Runs load the app's own copies
+of the `github-automation` and `sdlc` plugins, so they need no install; plugins a project lists
+under `plugins:` must be installed for `claude`.
 
 ```powershell
 cd apps/night-shift

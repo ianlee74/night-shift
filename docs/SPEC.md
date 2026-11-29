@@ -278,12 +278,17 @@ claude -p "/github-automation:<skill> <ref>"            # skill invocation; brie
   --output-format stream-json --verbose                  # events → transcript file + live UI
   --plugin-dir <app>/skills/github-automation            # the app ships its own copy of the skills
   --plugin-dir <app>/skills/sdlc                         # implement-issue (unattended mode), ship
-  --plugin-dir <each entry in project.yaml plugins:>     # e.g. harbor-lights (for its test skill)
+  [--settings '{"enabledPlugins":{"sdlc@<market>":false}}']  # installed copies of the bundled plugins, off for this run
   --permission-mode auto --permission-prompts none       # unattended: anything needing approval is denied, never blocks
   --allowedTools "<per-job allowlist>"                   # §5.2
   --max-turns <n> [--model <model>]
 ```
 
+- **Plugins.** `github-automation` and `sdlc` come from the app's own folder, so they need no
+  install. If the user has also installed either one (for example `sdlc` from a marketplace), the
+  run turns that copy off for itself so it doesn't load the same skills twice; the user's own
+  sessions keep it. Plugins named in project.yaml `plugins:` (e.g. `harbor-lights`) must be
+  installed for `claude`; `ns doctor` checks.
 - **Resume** (`send`): `claude -p "<message>" --resume <uuid>` with the same flags.
 - **Stop:** SIGINT so the turn ends cleanly, then SIGTERM after a grace period.
 - **Status:** the process exit code, plus the final `result` event in the stream. Workers write
