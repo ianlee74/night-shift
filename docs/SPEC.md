@@ -35,7 +35,7 @@ its page if others need it).
 | D8 | Research context | Every run on a ticket is given the earlier runs on that ticket, including finished ones (§7.3). |
 | D9 | Settings scope | App settings are per machine and per user (provider, theme, notifications, checkout paths). Project settings are shared and live in the repo (`.nightshift/project.yaml`). |
 | D10 | Release-note webhook | A GitHub Actions secret on the project repo, posted by a workflow the app triggers. No instance stores it (§10). |
-| D12 | Labels | As few as possible, none of them Night Shift's own, so the app suits open-source projects: `needs_triage`, `ready`, `question` and `manual_review`, each optional. All bookkeeping is in hidden markers (§4). |
+| D12 | Labels | As few as possible, none of them Night Shift's own, so the app suits open-source projects: `needs_triage`, `ready`, `question` and `manual_review`, each optional. All bookkeeping is in hidden markers (§4). Names are set per project and can differ per repo (§4.1). |
 | D13 | Where runs work | One session folder per run, with a worktree for each repo it changes; repos it only reads come from shared checkouts that the app alone moves, by fast-forward (§6.5). |
 | D11 | Several instances | Several users may run Night Shift on the same project at once. Every piece of coordination state lives on the issue or PR it concerns: claim comments and markers. There is no shared state store and no owner of anything. Before doing any work, an instance checks the issue or PR for someone else's live claim or assignment. If there is none, it claims the item and works on it. This covers merging and resolving PRs as well as tickets (§8). |
 
@@ -175,8 +175,24 @@ The app needs no label of its own. A project uses up to four, all optional (`nul
 | `question` (`question`) | issue | Waiting on a person: read the comments. | The app, from a `question` report; it removes it when the question is answered |
 | `manual_review` (`null`; HL: `NEEDS MANUAL REVIEW`) | issue | None of the ticket's PRs merge until a person has tested it. Shown in Needs you; ends when a person removes the label or presses "Tested, merge". The app never adds or creates it. | People |
 
-`ns doctor` lists the ones that are missing. Unknown keys from older configs (`triaging`,
-`needs_you`, `ours`, …) are ignored.
+**Per repo.** `labels` names them for the whole project. A repo whose names differ sets its own
+under `repos[].labels`, with the same keys; a key it leaves out uses the project's name, and `null`
+turns that label off for that repo only. Queues work the same way: `repos[].queues.triage` and
+`.implementation` override `jobs.*.queue`. For one repo the app uses, in order: the repo's queue
+search, a queue label the repo names itself, the project's queue search, the project's label. Every
+job, count, label check and brief uses the names of the ticket's own repo; the brief also lists
+each repo's labels under `project.repos`.
+
+```yaml
+labels: { needs_triage: needs-triage, ready: "AI READY", question: question }
+repos:
+  - { repo: acme/app, short: app, default: true }
+  - { repo: acme/docs, short: docs, labels: { ready: ready, question: null } }
+```
+
+`ns doctor` lists the ones that are missing in each repo. Unknown keys from older configs
+(`triaging`, `needs_you`, `ours`, …) are ignored; an unknown key under `repos[].labels` is an
+error.
 
 ### 4.2 Hidden markers
 
@@ -635,7 +651,8 @@ never_edit: ["issue bodies with <!-- rr-bug-report: --> markers"]
 
 Other keys: `jobs.triage.queue` and `jobs.implementation.queue` (search qualifiers used
 instead of a label), `jobs.implementation.approval: never|always` (D2), `repos[].path_env`
-(§6.5), and any label set to `null`. The full schema is `src/projectConfig.ts`; this example is
+(§6.5), `repos[].labels` and `repos[].queues` (per-repo names, §4.1), and any label set to
+`null`. The full schema is `src/projectConfig.ts`; this example is
 `examples/harbor-lights.project.yaml`.
 
 ### 9.2 App settings (local): user profile, never in a repo
