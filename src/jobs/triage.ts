@@ -3,7 +3,7 @@ import { parseRef } from "../engine.js";
 import { refOf, shortOf, type Engine, type ProjectCtx } from "../engine.js";
 import type { Comment, Issue } from "../github.js";
 import type { Claim } from "../markers.js";
-import { listQueue, triageQueue } from "../queue.js";
+import { labelsFor, listQueue, triageQueue } from "../queue.js";
 import type { RunRow } from "../store.js";
 
 /** Triage job (SPEC §6.1). */
@@ -39,7 +39,7 @@ export class TriageJob {
       const claim = this.e.claimFor(run.ticket!, "triage");
       if (p) {
         const { repo, number } = parseRef(run.ticket!);
-        const L = p.cfg.labels;
+        const L = labelsFor(p.cfg, repo);
         try {
           const issue = await this.e.d.gh.getIssue(repo, number);
           // Remove only the assignment the app made.
@@ -81,13 +81,11 @@ export class TriageJob {
     if (!job.enabled || p.entry.paused.includes("triage")) return;
     if (!this.e.due(p.key, "triage", job.interval_min, opts.force)) return;
     const gh = this.e.d.gh;
-    const L = p.cfg.labels;
     const now = this.e.now();
     await this.requeueAnswered(p);
-    const queue = triageQueue(p.cfg);
     const waiting: Issue[] = [];
     for (const r of p.cfg.repos) {
-      waiting.push(...(await listQueue(gh, r.repo, queue)));
+      waiting.push(...(await listQueue(gh, r.repo, triageQueue(p.cfg, r.repo))));
     }
     waiting.sort((a, b) => a.created_at.localeCompare(b.created_at));
     const active = new Set(this.e.d.store.activeRuns().map((r) => r.ticket));
@@ -95,6 +93,8 @@ export class TriageJob {
     for (const issue of waiting) {
       const ref = refOf(issue.repo, issue.number);
       if (active.has(ref)) continue;
+      const L = labelsFor(p.cfg, issue.repo);
+      const queue = triageQueue(p.cfg, issue.repo);
       const comments = await gh.listComments(issue.repo, issue.number);
       const claims = await claimsOn(gh, issue.repo, issue.number, comments);
       const live = liveClaim(claims, "triage", now);
@@ -176,24 +176,23 @@ export class TriageJob {
    */
   private async requeueAnswered(p: ProjectCtx) {
     const gh = this.e.d.gh;
-    const L = p.cfg.labels;
     const store = this.e.d.store;
     for (const n of store.openNeedsYou(p.key).filter((x) => x.kind === "question" && x.run_id)) {
       if (store.getRun(n.run_id!)?.job !== "triage") continue;
       const { repo, number } = parseRef(n.ref);
-      const issue = await gh.getIssue(repo, number);
-      if (issue.state === "closed" || (L.question && !issue.labels.includes(L.question))) store.resolveNeedsYou({ id: n.id });
-    }
-    if (!L.question) {
-      // No label to watch: answered questions show up through stillWaiting; clear the local items.
-      for (const n of store.openNeedsYou(p.key).filter((x) => x.kind === "question" && x.run_id)) {
-        if (store.getRun(n.run_id!)?.job !== "triage") continue;
-        const { repo, number } = parseRef(n.ref);
+      const L = labelsFor(p.cfg, repo);
+      if (!L.question) {
+        // No label to watch in this repo: answered questions show up through stillWaiting.
         if (await findAnswer(gh, repo, number)) store.resolveNeedsYou({ id: n.id });
+        continue;
       }
-      return;
+      const issue = await gh.getIssue(repo, number);
+      if (issue.state === "closed" || !issue.labels.includes(L.question)) store.resolveNeedsYou({ id: n.id });
     }
     for (const r of p.cfg.repos) {
+      const L = labelsFor(p.cfg, r.repo);
+      if (!L.question) continue;
+      const queue = triageQueue(p.cfg, r.repo);
       for (const issue of await gh.listIssues(r.repo, { label: L.question })) {
         const ref = refOf(issue.repo, issue.number);
         const markers = await trustedMarkers(gh, issue.repo, issue.number);
@@ -204,8 +203,8 @@ export class TriageJob {
         if (markers.some((m) => m.marker.kind === "spec" && m.comment.created_at > q.comment.created_at)) continue;
         if (!(await findAnswer(gh, issue.repo, issue.number))) continue;
         await gh.removeLabel(issue.repo, issue.number, L.question).catch(() => {});
-        if (L.needs_triage && !p.cfg.jobs.triage.queue && !issue.labels.includes(L.needs_triage)) {
-          await gh.addLabels(issue.repo, issue.number, [L.needs_triage]);
+        if ("label" in queue && !issue.labels.includes(queue.label)) {
+          await gh.addLabels(issue.repo, issue.number, [queue.label]);
         }
         store.resolveNeedsYou({ project: p.key, kind: "question", ref });
         store.addEvent({ project: p.key, kind: "requeued", message: `${shortOf(p.cfg, ref)} was answered and is back in triage` });

@@ -6,6 +6,24 @@ import { parse as parseYaml } from "yaml";
 const repoName = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/name");
 const short = z.string().regex(/^[a-z0-9_-]+$/, "lowercase letters, digits, - and _ only");
 
+/** GitHub issue search qualifiers, e.g. `no:label` or `label:bug -label:wontfix`. */
+const queue = z.string().min(1).max(300).refine((v) => !/[\r\n]/.test(v), "one line").optional();
+
+const labelName = z.string().min(1).max(50).nullable();
+
+/**
+ * One repo's own label names, overriding the project's `labels` for that repo only. A key left out
+ * uses the project's name; null means this repo doesn't use that label.
+ */
+const RepoLabels = z
+  .object({
+    needs_triage: labelName.optional(),
+    ready: labelName.optional(),
+    question: labelName.optional(),
+    manual_review: labelName.optional(),
+  })
+  .strict();
+
 const Repo = z.object({
   repo: repoName,
   short,
@@ -21,6 +39,10 @@ const Repo = z.object({
    * the run's worktree of the repo, or the shared checkout when the run doesn't change it.
    */
   path_env: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default([]),
+  /** This repo's label names where they differ from the project's `labels`. */
+  labels: RepoLabels.optional(),
+  /** This repo's queue searches where they differ from `jobs.*.queue`. */
+  queues: z.object({ triage: queue, implementation: queue }).strict().optional(),
 });
 
 /**
@@ -31,18 +53,15 @@ const Repo = z.object({
 const Labels = z
   .object({
     /** Triage queue. When null, set jobs.triage.queue. */
-    needs_triage: z.string().nullable().default("needs-triage"),
+    needs_triage: labelName.default("needs-triage"),
     /** Implementation queue; triage adds it to a ready ticket. When null, set jobs.implementation.queue. */
-    ready: z.string().nullable().default("ai-ready"),
+    ready: labelName.default("ai-ready"),
     /** Marks a ticket waiting on a person's answer, from triage or implementation. */
-    question: z.string().nullable().default("question"),
+    question: labelName.default("question"),
     /** A ticket with this label waits for a person to test it before any of its PRs merge. */
-    manual_review: z.string().nullable().default(null),
+    manual_review: labelName.default(null),
   })
   .prefault({});
-
-/** GitHub issue search qualifiers, e.g. `no:label` or `label:bug -label:wontfix`. */
-const queue = z.string().min(1).max(300).refine((v) => !/[\r\n]/.test(v), "one line").optional();
 
 const Triage = z
   .object({
@@ -134,11 +153,15 @@ export const ProjectConfigSchema = z
         ctx.addIssue({ code: "custom", path: ["repos", i, "checkout"], message: `unknown repo ${parent}` });
       }
     }
-    if (!cfg.labels.needs_triage && !cfg.jobs.triage.queue && cfg.jobs.triage.enabled) {
-      ctx.addIssue({ code: "custom", path: ["jobs", "triage", "queue"], message: "set labels.needs_triage or jobs.triage.queue" });
-    }
-    if (!cfg.labels.ready && !cfg.jobs.implementation.queue && cfg.jobs.implementation.enabled) {
-      ctx.addIssue({ code: "custom", path: ["jobs", "implementation", "queue"], message: "set labels.ready or jobs.implementation.queue" });
+    for (const [i, r] of cfg.repos.entries()) {
+      const L = { ...cfg.labels, ...r.labels };
+      const where = cfg.repos.length > 1 ? ` for ${r.short}` : "";
+      if (cfg.jobs.triage.enabled && !L.needs_triage && !r.queues?.triage && !cfg.jobs.triage.queue) {
+        ctx.addIssue({ code: "custom", path: ["repos", i, "queues", "triage"], message: `set labels.needs_triage or a triage queue${where}` });
+      }
+      if (cfg.jobs.implementation.enabled && !L.ready && !r.queues?.implementation && !cfg.jobs.implementation.queue) {
+        ctx.addIssue({ code: "custom", path: ["repos", i, "queues", "implementation"], message: `set labels.ready or an implementation queue${where}` });
+      }
     }
     for (const [i, s] of cfg.jobs.pull_requests.merge_order.entries()) {
       if (!shorts.has(s)) {

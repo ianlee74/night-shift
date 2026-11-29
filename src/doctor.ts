@@ -4,6 +4,7 @@ import { loadAppSettings } from "./appSettings.js";
 import { run, runClaude } from "./exec.js";
 import { createGitHub, type GitHub } from "./github.js";
 import { loadProject } from "./projects.js";
+import { labelsFor } from "./queue.js";
 import { sharedCheckout } from "./worktrees.js";
 
 /**
@@ -128,8 +129,8 @@ export async function doctor(): Promise<Check[]> {
     }
     add(group, "config", entry.config_override ? "warn" : "ok", entry.config_override ? `using local override ${project.source}` : project.source);
     const cfg = project.config;
-    const wanted = Object.values(cfg.labels).filter((l): l is string => !!l);
     for (const r of cfg.repos) {
+      const wanted = Object.values(labelsFor(cfg, r.repo)).filter((l): l is string => !!l);
       const shared = sharedCheckout(cfg, entry, r.repo);
       if (path.resolve(shared) !== path.resolve(entry.checkout)) {
         if (!fs.existsSync(path.join(shared, ".git"))) {

@@ -3,6 +3,7 @@ import { claimsOn, firstMarker, liveClaim, trustedMarkers, tryClaim, type HeldCl
 import { parseRef, refOf, shortOf, type Engine, type ProjectCtx } from "../engine.js";
 import type { Comment, PullRequest } from "../github.js";
 import { formatMarker, parseMarkers, type Claim } from "../markers.js";
+import { labelsFor } from "../queue.js";
 import type { RunRow } from "../store.js";
 import { branchMerged, deleteLocalBranch, sharedCheckout } from "../worktrees.js";
 
@@ -309,9 +310,7 @@ export class PullRequestsJob {
    * their PRs merge; each one with a ready-looking PR shows in Needs you until the label is gone.
    */
   private async manualReviewHolds(p: ProjectCtx, ours: Seen[]): Promise<Set<string>> {
-    const label = p.cfg.labels.manual_review;
     const out = new Set<string>();
-    if (!label) return out;
     const tickets = new Map<string, Seen[]>();
     for (const s of ours) {
       const t = this.fullTicket(p, s.c.marker.ticket);
@@ -319,6 +318,8 @@ export class PullRequestsJob {
     }
     for (const [t, prs] of tickets) {
       const { repo, number } = parseRef(t);
+      const label = labelsFor(p.cfg, repo).manual_review;
+      if (!label) continue;
       let issue;
       try {
         issue = await this.e.d.gh.getIssue(repo, number);
@@ -346,9 +347,9 @@ export class PullRequestsJob {
    * off (as them) with a comment saying so, and the next cycle merges as usual.
    */
   async markTested(p: ProjectCtx, ticket: string): Promise<void> {
-    const label = p.cfg.labels.manual_review;
-    if (!label) throw new Error("this project has no manual-review label");
     const { repo, number } = parseRef(ticket);
+    const label = labelsFor(p.cfg, repo).manual_review;
+    if (!label) throw new Error(`${repo} has no manual-review label`);
     const gh = this.e.d.gh;
     const issue = await gh.getIssue(repo, number);
     const have = issue.labels.find((l) => l.toLowerCase() === label.toLowerCase());

@@ -2,7 +2,7 @@ import { claimsOn, findAnswer, liveClaim, trustedMarkers, tryClaim } from "../co
 import { parseRef, refOf, shortOf, type Engine, type ProjectCtx } from "../engine.js";
 import type { Issue, PullRequest } from "../github.js";
 import { parseMarkers } from "../markers.js";
-import { listQueue, readyQueue } from "../queue.js";
+import { labelsFor, listQueue, readyQueue } from "../queue.js";
 import type { RunReport } from "../report.js";
 import type { RunRow } from "../store.js";
 import { backoffState, MAX_ATTEMPTS } from "./triage.js";
@@ -67,7 +67,10 @@ export class ImplementationJob {
       }
       case "question":
         store.addNeedsYou({ project: p.key, kind: "question", ref: run.ticket, run_id: run.id, message: report!.question ?? report!.summary, url: issue.url });
-        if (p.cfg.labels.question && !issue.labels.includes(p.cfg.labels.question)) await gh.addLabels(repo, number, [p.cfg.labels.question]).catch(() => {});
+        {
+          const q = labelsFor(p.cfg, repo).question;
+          if (q && !issue.labels.includes(q)) await gh.addLabels(repo, number, [q]).catch(() => {});
+        }
         return;
       case "needs-review": {
         const parent = run.parent_run_id ? store.getRun(run.parent_run_id) : undefined;
@@ -129,7 +132,8 @@ export class ImplementationJob {
         const resumed = await this.e.resume({ run, message: `Your question was answered: ${url}. Read it and continue, then end with a run report.` });
         if (resumed) {
           store.resolveNeedsYou({ project: p.key, kind: "question", ref: run.ticket });
-          if (p.cfg.labels.question && issue.labels.includes(p.cfg.labels.question)) await gh.removeLabel(repo, number, p.cfg.labels.question).catch(() => {});
+          const q = labelsFor(p.cfg, repo).question;
+          if (q && issue.labels.includes(q)) await gh.removeLabel(repo, number, q).catch(() => {});
         }
       } else if (run.outcome === "parked") {
         let report: RunReport | null = null;
@@ -165,7 +169,6 @@ export class ImplementationJob {
     if (!job.enabled || p.entry.paused.includes("implementation")) return;
     if (!this.e.due(p.key, "implementation", job.interval_min, opts.force)) return;
     const gh = this.e.d.gh;
-    const L = p.cfg.labels;
     const now = this.e.now();
     await this.releaseClosed(p);
     await this.wakeWaiting(p);
@@ -174,9 +177,8 @@ export class ImplementationJob {
     if (slots <= 0) return;
     const ready: Issue[] = [];
     const prs: PullRequest[] = [];
-    const queue = readyQueue(p.cfg);
     for (const r of p.cfg.repos) {
-      ready.push(...(await listQueue(gh, r.repo, queue)));
+      ready.push(...(await listQueue(gh, r.repo, readyQueue(p.cfg, r.repo))));
       prs.push(...(await gh.listOpenPRs(r.repo)));
     }
     ready.sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -186,6 +188,7 @@ export class ImplementationJob {
       if (slots <= 0) break;
       const ref = refOf(issue.repo, issue.number);
       if (issue.assignees.length || linked.has(ref.toLowerCase()) || mine.has(ref)) continue;
+      const L = labelsFor(p.cfg, issue.repo);
       if (L.question && issue.labels.includes(L.question)) continue;
       const state = backoffState(this.e.d.store.runsFor({ ticket: ref }), "implement", now);
       if (state === "wait") continue;
@@ -200,7 +203,7 @@ export class ImplementationJob {
       const spec = markers.filter((m) => m.marker.kind === "spec").at(-1);
       // A search queue may list tickets triage hasn't finished: with triage on, only a ready spec
       // with no later open question counts.
-      if ((!L.ready || job.queue) && p.cfg.jobs.triage.enabled) {
+      if ("search" in readyQueue(p.cfg, issue.repo) && p.cfg.jobs.triage.enabled) {
         if (!spec || spec.marker.fields.outcome !== "ready") continue;
         const q = markers.filter((m) => m.marker.kind === "question").at(-1);
         if (q && q.comment.created_at > spec.comment.created_at && !(await findAnswer(gh, issue.repo, issue.number))) continue;

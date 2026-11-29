@@ -3,7 +3,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { stringify } from "yaml";
 import { AppSettingsSchema } from "./appSettings.js";
-import { listQueue, readyQueue, triageQueue } from "./queue.js";
+import { labelsFor, listQueue, readyQueue, triageQueue } from "./queue.js";
 import type { NightShift, JobKey } from "./nightShift.js";
 import { claimsOn, liveClaim } from "./coordinator.js";
 import { parseRef, shortOf } from "./engine.js";
@@ -228,11 +228,11 @@ export function registerActionRoutes(app: FastifyInstance, ap: NightShift) {
     // "Working now" from live claims on in-progress tickets.
     if (p) {
       for (const r of p.cfg.repos) {
-        for (const issue of (await listQueue(gh, r.repo, triageQueue(p.cfg)).catch(() => [])).filter((i) => i.assignees.length)) {
+        for (const issue of (await listQueue(gh, r.repo, triageQueue(p.cfg, r.repo)).catch(() => [])).filter((i) => i.assignees.length)) {
           const c = liveClaim(await claimsOn(gh, issue.repo, issue.number), "triage");
           if (c) working.push({ ticket: shortOf(p.cfg, `${issue.repo}#${issue.number}`), job: "triage", instance: c.instance, since: c.createdAt.toISOString() });
         }
-        for (const issue of (await listQueue(gh, r.repo, readyQueue(p.cfg)).catch(() => [])).filter((i) => i.assignees.length)) {
+        for (const issue of (await listQueue(gh, r.repo, readyQueue(p.cfg, r.repo)).catch(() => [])).filter((i) => i.assignees.length)) {
           const c = liveClaim(await claimsOn(gh, issue.repo, issue.number), "implement");
           if (c) working.push({ ticket: shortOf(p.cfg, `${issue.repo}#${issue.number}`), job: "implement", instance: c.instance, since: c.createdAt.toISOString() });
         }
@@ -315,7 +315,7 @@ export function registerActionRoutes(app: FastifyInstance, ap: NightShift) {
     const created: string[] = [];
     for (const r of p.cfg.repos) {
       const have = new Set((await gh.labelNames(r.repo)).map((l) => l.toLowerCase()));
-      for (const [k, name] of Object.entries(p.cfg.labels)) {
+      for (const [k, name] of Object.entries(labelsFor(p.cfg, r.repo))) {
         if (!name || k === "manual_review") continue; // people own the manual-review label
         if (have.has(name.toLowerCase())) continue;
         await gh.createLabel(r.repo, name, LABEL_COLORS[k] ?? "ededed", k.replace(/_/g, " "));

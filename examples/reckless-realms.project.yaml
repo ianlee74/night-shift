@@ -7,7 +7,8 @@ repos:
   # Shared checkout: a sibling of the game checkout (../reckless-realms-content), which is also where
   # World Builder looks. The game's own content/ folder is build-managed and never a checkout to edit.
   - { repo: Reckless-Software/reckless-realms-content, short: content, path_env: [RR_WORLD_BUILDER_CONTENT] }
-# Only the project's own labels; the app keeps its bookkeeping in hidden comment markers.
+# Only the project's own labels; the app keeps its bookkeeping in hidden comment markers. Both RR
+# repos use the same names. A repo whose names differ sets its own: labels: { ready: ..., question: null }.
 labels: { needs_triage: needs-triage, ready: "AI READY", question: question,
           manual_review: "NEEDS MANUAL REVIEW" }
 jobs:

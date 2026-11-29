@@ -1,6 +1,6 @@
 import type { AppSettings } from "./appSettings.js";
 import { createGitHub, qLabel } from "./github.js";
-import { queueQualifiers, readyQueue, triageQueue } from "./queue.js";
+import { labelsFor, queueQualifiers, readyQueue, triageQueue } from "./queue.js";
 import { loadProject } from "./projects.js";
 
 /**
@@ -64,19 +64,32 @@ export async function buildOverview(settings: AppSettings): Promise<Overview> {
       continue;
     }
     const cfg = loaded.config;
-    const L = cfg.labels;
-    const tq = queueQualifiers(triageQueue(cfg));
-    const rq = queueQualifiers(readyQueue(cfg));
-    const repoQ = cfg.repos.map((r) => `repo:${r.repo}`).join(" ");
-    const count = (q: string) => gh.searchCount(`${repoQ} is:open ${q}`);
+    // Repos can name their labels and queues differently, so each count is one search per group
+    // of repos that share the same qualifiers, summed.
+    const count = async (qualifiers: (repo: string) => string | null) => {
+      const groups = new Map<string, string[]>();
+      for (const r of cfg.repos) {
+        const q = qualifiers(r.repo);
+        if (q !== null) groups.set(q, [...(groups.get(q) ?? []), r.repo]);
+      }
+      const counts = await Promise.all(
+        [...groups].map(([q, repos]) => gh.searchCount(`${repos.map((r) => `repo:${r}`).join(" ")} is:open ${q}`)),
+      );
+      return counts.reduce((a, b) => a + b, 0);
+    };
+    const tq = (repo: string) => queueQualifiers(triageQueue(cfg, repo));
+    const rq = (repo: string) => queueQualifiers(readyQueue(cfg, repo));
     try {
       const [triageWaiting, triaging, readyWaiting, readyAssigned, prsOpen, needsYou] = await Promise.all([
-        count(`is:issue ${tq} no:assignee`),
-        count(`is:issue ${tq} assignee:*`),
-        count(`is:issue ${rq} no:assignee`),
-        count(`is:issue ${rq} assignee:*`),
-        login ? count(`is:pr author:${login}`) : Promise.resolve(0),
-        L.question ? count(`is:issue ${qLabel(L.question)}`) : Promise.resolve(0),
+        count((r) => `is:issue ${tq(r)} no:assignee`),
+        count((r) => `is:issue ${tq(r)} assignee:*`),
+        count((r) => `is:issue ${rq(r)} no:assignee`),
+        count((r) => `is:issue ${rq(r)} assignee:*`),
+        login ? count(() => `is:pr author:${login}`) : Promise.resolve(0),
+        count((r) => {
+          const q = labelsFor(cfg, r).question;
+          return q ? `is:issue ${qLabel(q)}` : null;
+        }),
       ]);
       const paused = new Set(entry.paused);
       projects.push({

@@ -1,5 +1,6 @@
 import { stringify } from "yaml";
 import type { ProjectConfig } from "./projectConfig.js";
+import { labelsFor, triageQueue } from "./queue.js";
 
 /**
  * The run's whole prompt (SPEC §5.3): a skill invocation plus a fenced brief. Untrusted ticket text
@@ -53,6 +54,9 @@ const SKILL: Record<BriefJob, string> = {
 
 export function buildBrief(b: BriefInput): string {
   const c = b.config;
+  // Labels and queues are per repo: the top-level ones are those of the target's repo.
+  const targetRepo = /^([^/#\s]+\/[^/#\s]+)#\d+$/.exec(b.target)?.[1] ?? c.repos.find((r) => r.default)?.repo ?? c.repos[0]!.repo;
+  const tq = triageQueue(c, targetRepo);
   const brief = {
     nightshift_brief: 1,
     run_id: b.runId,
@@ -65,10 +69,10 @@ export function buildBrief(b: BriefInput): string {
     needs_approval: b.needsApproval ?? false,
     project: {
       name: c.name,
-      repos: c.repos.map((r) => ({ repo: r.repo, short: r.short, default: r.default, checkout: r.checkout })),
-      /** The project's own labels; null means the project doesn't use that one. */
-      labels: c.labels,
-      triage_queue: c.jobs.triage.queue ?? null,
+      repos: c.repos.map((r) => ({ repo: r.repo, short: r.short, default: r.default, checkout: r.checkout, labels: labelsFor(c, r.repo) })),
+      /** The target repo's labels; null means that repo doesn't use that one. Each repo's are under repos. */
+      labels: labelsFor(c, targetRepo),
+      triage_queue: "search" in tq ? tq.search : null,
       live_repro_skill: c.jobs.triage.live_repro_skill ?? null,
       /** Staged delivery is allowed only when the ticket itself asks for it. */
       slices: c.jobs.implementation.slices,

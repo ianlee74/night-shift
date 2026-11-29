@@ -81,7 +81,7 @@ export async function findAdoptable(
   const ready: Issue[] = [];
   for (const r of cfg.repos) {
     prs.push(...(await gh.listOpenPRs(r.repo)));
-    ready.push(...(await listQueue(gh, r.repo, readyQueue(cfg))));
+    ready.push(...(await listQueue(gh, r.repo, readyQueue(cfg, r.repo))));
   }
   const linked = new Set<string>();
   for (const pr of prs) for (const c of pr.closingIssues) linked.add(`${c.repo}#${c.number}`.toLowerCase());
