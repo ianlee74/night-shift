@@ -318,7 +318,7 @@ export function registerActionRoutes(app: FastifyInstance, ap: NightShift) {
       for (const [k, name] of Object.entries(p.cfg.labels)) {
         if (!name || k === "manual_review") continue; // people own the manual-review label
         if (have.has(name.toLowerCase())) continue;
-        await gh.createLabel(r.repo, name, LABEL_COLORS[k] ?? "ededed", `Night Shift: ${k.replace(/_/g, " ")}`);
+        await gh.createLabel(r.repo, name, LABEL_COLORS[k] ?? "ededed", k.replace(/_/g, " "));
         created.push(`${r.short}:${name}`);
       }
     }

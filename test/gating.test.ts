@@ -24,7 +24,7 @@ function world(entry: { automation: boolean; paused: string[] }) {
   f.addIssue(R, 1, { labels: ["needs-triage"] });
   f.addIssue(R, 2, { labels: ["ai-ready"] });
   f.prs.push(
-    makePR({ repo: R, number: 3, labels: ["ai-session"], body: adoptedBody("x", { runId: "r3", ticket: `${R}#2`, instance: "bot@pc", playerFacing: false }) }),
+    makePR({ repo: R, number: 3, labels: [], body: adoptedBody("x", { runId: "r3", ticket: `${R}#2`, instance: "bot@pc", playerFacing: false }) }),
   );
   const runner = new FakeRunner();
   const ap = new NightShift({ store: new Store(":memory:"), gh: f.asGitHub(), runner, instance: "bot@pc", login: "bot", log: () => {}, skipAuthCheck: true });

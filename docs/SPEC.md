@@ -792,7 +792,7 @@ repos for a week with no gaps, then they are removed. `test` stays in `reckless-
    - "Working now".
 7. **Reckless Realms cut-over** (§13), then retire the old skills.
 
-**Status (2026-11-28):** milestones 2 to 6 are built. Flow tests run the triage, implementation
+**Status (2026-11-29):** milestones 2 to 6 are built. Flow tests run the triage, implementation
 and pull-request jobs end to end against an in-memory GitHub and a fake runner: claims, questions
 and resume, slices, usage limits, creator-first merging and grace, merge order and `[skip ci]`
 batching, conflict resolvers, release notes, the manual-review hold, and the automation-off and

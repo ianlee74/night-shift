@@ -45,8 +45,9 @@ Automation is off per project until you turn it on, so the daemon only reads.
 
 ## 5. Stop the old supervisors
 
-End the running `supervise-implementation` and `triage` sessions so two systems don't work the same
-tickets. Let in-flight workers finish or stop them; their PRs stay open.
+End the running `supervise-implementation` and `triage` supervisor sessions so two systems don't
+work the same tickets. Leave their workers running for now: step 6 hands them off or lets them
+finish. Their PRs stay open.
 
 ## 6. Hand off or adopt in-flight work
 
@@ -54,7 +55,7 @@ For a worker session you want Night Shift to finish, tell it to hand off
 (`supervise-implementation` §8): it pushes its branch, posts the `nightshift:handoff` marker from
 your account, unassigns the ticket and archives. The next implementation run continues that branch.
 
-For anything else:
+For anything else (workers you stopped, or work with no live session):
 
 ```powershell
 node dist/cli.js adopt Reckless-Software/reckless-realms --list
