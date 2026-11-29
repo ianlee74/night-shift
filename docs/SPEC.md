@@ -797,8 +797,9 @@ and pull-request jobs end to end against an in-memory GitHub and a fake runner: 
 and resume, slices, usage limits, creator-first merging and grace, merge order and `[skip ci]`
 batching, conflict resolvers, release notes, the manual-review hold, and the automation-off and
 pause switches (no writes). The real GitHub client's read paths were run against live repos
-(open-PR and merged-PR listings returned no rows on HL, so their fields were checked on a public
-repo and a merged HL PR); a real `claude` run and resume through the runner worked; its write paths (comments, labels, merges, secrets, dispatch) and a worker
+(the open-PR listing returned no rows on HL, so its fields were checked on a public repo; the
+merged-PR listing, without the old label filter, returned 125 game and 185 content PRs for the last
+30 days on 2026-11-29); a real `claude` run and resume through the runner worked; its write paths (comments, labels, merges, secrets, dispatch) and a worker
 run with the skills have not run yet. Multi-instance behaviour is covered only through fake claims from a
 second instance, not two real daemons. Milestone 7 waits on the owner: see the runbook in
 [cutover-harbor-lights.md](cutover-harbor-lights.md).
