@@ -5,6 +5,7 @@ import { run, runClaude } from "./exec.js";
 import { createGitHub, type GitHub } from "./github.js";
 import { loadProject } from "./projects.js";
 import { labelsFor } from "./queue.js";
+import { bundledPluginDirs, shadowedPlugins } from "./runner.js";
 import { sharedCheckout } from "./worktrees.js";
 
 /**
@@ -60,6 +61,7 @@ export async function doctor(): Promise<Check[]> {
   add("Tools", "claude", cv.code === 0 ? "ok" : "fail", cv.code === 0 ? cv.stdout.trim() : "not found on PATH");
 
   let installedPlugins = new Set<string>();
+  let installedList: { id: string; enabled: boolean; scope?: string }[] = [];
   if (cv.code === 0) {
     const auth = await runClaude(["auth", "status", "--json"]);
     try {
@@ -81,17 +83,20 @@ export async function doctor(): Promise<Check[]> {
     }
     const pl = await runClaude(["plugin", "list", "--json"]);
     try {
-      const list = JSON.parse(pl.stdout) as { id: string; enabled: boolean }[];
+      const list = JSON.parse(pl.stdout) as { id: string; enabled: boolean; scope?: string }[];
       installedPlugins = new Set(list.filter((p) => p.enabled).map((p) => p.id.split("@")[0]!));
+      installedList = list;
     } catch {
       add("Plugins", "plugin list", "warn", "could not read `claude plugin list`");
     }
-    add(
-      "Plugins",
-      "github-automation",
-      installedPlugins.has("github-automation") ? "ok" : "warn",
-      installedPlugins.has("github-automation") ? "installed" : "not installed yet (needed from milestone 2)",
-    );
+    // Runs load the app's own copies of these with --plugin-dir; nothing needs installing.
+    const dirs = bundledPluginDirs();
+    for (const name of ["github-automation", "sdlc"]) {
+      const dir = dirs.find((d) => path.basename(d) === name);
+      add("Plugins", name, dir ? "ok" : "fail", dir ? `bundled: ${dir}` : "the app's copy was not found next to it");
+    }
+    const shadowed = shadowedPlugins(installedList, dirs);
+    if (shadowed.length) add("Plugins", "installed copies", "ok", `${shadowed.join(", ")} turned off in runs (bundled copy used instead)`);
   }
 
   let settings;

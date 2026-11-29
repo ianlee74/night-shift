@@ -16,10 +16,12 @@ node dist/cli.js doctor
 
 Fix anything `doctor` reports except the missing project config.
 
-## 2. Install the plugin
+## 2. Plugins
 
-Install the `github-automation` plugin (in `skills/github-automation` in this repo) for the
-`claude` CLI the daemon will use. `doctor` checks that it is found.
+Nothing to install for Night Shift itself: runs load `github-automation` and `sdlc` from this
+repo's `skills/` folder, and turn off your installed `sdlc` for the run so the skills don't load
+twice. `reckless-realms` must stay installed for `claude` (for its `test` skill). `doctor` checks
+all three.
 
 ## 3. Start the daemon with automation off
 

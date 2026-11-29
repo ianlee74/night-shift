@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -153,11 +153,39 @@ export function bundledPluginDirs(): string[] {
   return out;
 }
 
-export function claudeArgs(spec: RunSpec, pluginDirs: string[]): string[] {
+/**
+ * Installed, enabled plugins with the same name as a bundled one (for example `sdlc@<marketplace>`
+ * next to the bundled `sdlc`). Left on, a run would load both copies of the same skills, so the
+ * run turns these off for itself only; the user's own sessions keep them.
+ */
+export function shadowedPlugins(installed: { id: string; enabled: boolean; scope?: string }[], pluginDirs: string[]): string[] {
+  const bundled = new Set(pluginDirs.map((d) => path.basename(d).toLowerCase()));
+  return installed
+    .filter((p) => p.enabled && p.scope !== "session" && bundled.has(p.id.split("@")[0]!.toLowerCase()))
+    .map((p) => p.id);
+}
+
+let installedCache: { at: number; list: { id: string; enabled: boolean; scope?: string }[] } | null = null;
+
+/** `claude plugin list --json`, cached for 5 minutes. Empty when it can't be read. */
+function installedPlugins(file: string): { id: string; enabled: boolean; scope?: string }[] {
+  if (installedCache && Date.now() - installedCache.at < 5 * 60_000) return installedCache.list;
+  let list: { id: string; enabled: boolean; scope?: string }[] = [];
+  try {
+    const out = execFileSync(file, ["plugin", "list", "--json"], { encoding: "utf8", timeout: 30_000, windowsHide: true });
+    const parsed = JSON.parse(out) as unknown;
+    if (Array.isArray(parsed)) list = parsed.filter((p): p is { id: string; enabled: boolean; scope?: string } => typeof p?.id === "string");
+  } catch {}
+  installedCache = { at: Date.now(), list };
+  return list;
+}
+
+export function claudeArgs(spec: RunSpec, pluginDirs: string[], shadowed: string[] = []): string[] {
   const args = ["-p", "--output-format", "stream-json", "--verbose"];
   if (spec.resume) args.push("--resume", spec.sessionId);
   else args.push("--session-id", spec.sessionId);
   for (const d of pluginDirs) args.push("--plugin-dir", d);
+  if (shadowed.length) args.push("--settings", JSON.stringify({ enabledPlugins: Object.fromEntries(shadowed.map((id) => [id, false])) }));
   args.push("--permission-mode", "auto", "--permission-prompts", "none");
   args.push("--allowedTools", ALLOW[spec.job].join(","));
   args.push("--disallowedTools", DENY.join(","));
@@ -229,11 +257,11 @@ export class ClaudeRunner implements Runner {
   start(spec: RunSpec): RunHandle {
     const pluginDirs = this.opts.pluginDirs ?? bundledPluginDirs();
     const expectPlugins = pluginDirs.map((d) => path.basename(d));
-    const args = claudeArgs(spec, pluginDirs);
+    const file = this.opts.claudePath ?? (process.platform === "win32" ? "claude.exe" : "claude");
+    const args = claudeArgs(spec, pluginDirs, pluginDirs.length ? shadowedPlugins(installedPlugins(file), pluginDirs) : []);
     fs.mkdirSync(path.dirname(spec.transcriptPath), { recursive: true });
     const out = fs.createWriteStream(spec.transcriptPath, { flags: "a" });
     const events = new EventEmitter();
-    const file = this.opts.claudePath ?? (process.platform === "win32" ? "claude.exe" : "claude");
     const env = { ...process.env, ...(spec.env ?? {}) };
     // On subscription auth, never let an API key in the daemon's environment switch billing.
     const auth = typeof this.opts.auth === "function" ? this.opts.auth() : (this.opts.auth ?? "subscription");

@@ -7,7 +7,7 @@ import { linkedTickets, fullRef } from "../src/jobs/implementation.js";
 import { parseMarkers } from "../src/markers.js";
 import { parseProjectConfig } from "../src/projectConfig.js";
 import { parseReport } from "../src/report.js";
-import { DENY, claudeArgs } from "../src/runner.js";
+import { DENY, claudeArgs, shadowedPlugins } from "../src/runner.js";
 import type { RunRow } from "../src/store.js";
 import { releaseNoteWorkflow } from "../src/templates.js";
 import { makePR } from "./fakes.js";
@@ -150,6 +150,22 @@ describe("runner safety", () => {
     expect(args).toContain("--disallowedTools");
     expect(DENY.some((d) => d.includes("gh pr merge"))).toBe(true);
     expect(args).not.toContain("x");
+  });
+
+  it("turns off installed copies of the bundled plugins for the run only", () => {
+    const installed = [
+      { id: "sdlc@market", enabled: true, scope: "user" },
+      { id: "github-automation@market", enabled: false, scope: "user" },
+      { id: "reckless-realms@market", enabled: true, scope: "user" },
+      { id: "sdlc@inline", enabled: true, scope: "session" },
+    ];
+    const dirs = ["/p/github-automation", "/p/sdlc"];
+    const shadowed = shadowedPlugins(installed, dirs);
+    expect(shadowed).toEqual(["sdlc@market"]);
+    const args = claudeArgs({ runId: "r", job: "implement", cwd: ".", prompt: "x", sessionId: "s", timeoutMin: 1, transcriptPath: "t", plugins: [] }, dirs, shadowed);
+    const i = args.indexOf("--settings");
+    expect(JSON.parse(args[i + 1]!)).toEqual({ enabledPlugins: { "sdlc@market": false } });
+    expect(claudeArgs({ runId: "r", job: "implement", cwd: ".", prompt: "x", sessionId: "s", timeoutMin: 1, transcriptPath: "t", plugins: [] }, dirs)).not.toContain("--settings");
   });
 });
 
