@@ -5,8 +5,9 @@ sign-in. Design: [docs/SPEC.md](docs/SPEC.md). Moving Reckless Realms over:
 [docs/cutover-reckless-realms.md](docs/cutover-reckless-realms.md).
 
 **Status:** the triage, implementation and pull-request jobs, release notes, the action API and the
-UI are built and tested end to end against fakes; the GitHub read paths were checked against live repos. Nothing has written to a real repo or run a real `claude` worker yet. Automation is
-off per project until you turn it on.
+UI are built and tested end to end against fakes. The GitHub read paths were checked against live
+repos, and a real `claude` run and resume worked through the runner. Nothing has written to a real
+repo, and no real worker has run the skills yet. Automation is off per project until you turn it on.
 
 - **Jobs:** triage, implementation (questions, resume, slices, usage-limit pause) and pull requests
   (merge gate, creator-first merging and conflict resolution, `[skip ci]` batching, release notes).
@@ -15,6 +16,14 @@ off per project until you turn it on.
 - **UI:** Overview, Needs you, Pull requests, Run history and run detail (stop, send a message,
   transcript), Project settings (automation, per-job pause, YAML by PR, labels, release-note
   workflow and webhook secret) and App settings.
+- **Labels:** only the project's own, all optional: `needs_triage`, `ready`, `question` (added
+  while a ticket waits on a person) and `manual_review`. Night Shift has no labels of its own; its
+  bookkeeping is in hidden `<!-- nightshift:… -->` comment markers.
+- **Work folders:** each run gets `<home>/worktrees/<project>/<run id>/` with a worktree per repo it
+  changes. Shared checkouts are only ever fast-forwarded, by the app. Workers open draft PRs; a
+  ticket's PRs are marked ready together.
+- **Handoff:** an interactive session can pass a ticket to Night Shift by pushing its branch and
+  posting a `nightshift:handoff` marker (see SPEC §13).
 - **Secrets:** the app never stores the GitHub token, Claude sign-in or the webhook. The webhook is
   a repo Actions secret, posted through a workflow.
 
@@ -30,6 +39,8 @@ npm run build
 ```
 
 ## Use
+
+`npm link` puts the CLI on your path as `ns`; otherwise use `node dist/cli.js`.
 
 ```powershell
 node dist/cli.js add-project --repo owner/name --checkout C:\path\to\checkout

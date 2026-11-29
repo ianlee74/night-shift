@@ -5,7 +5,7 @@ import { paths } from "./paths.js";
 import type { ProjectConfig } from "./projectConfig.js";
 
 /**
- * Session folders (SPEC §6.4). Each run gets `<worktrees>/<project>/<runId>/`, holding one worktree
+ * Session folders (SPEC §6.5). Each run gets `<worktrees>/<project>/<runId>/`, holding one worktree
  * per repo the run changes, named after the repo (`<runId>/reckless-realms/`). The run's own
  * worktree is its cwd; the worker adds others there itself. Repos it doesn't change are read from
  * the shared checkouts, which only the app moves, and only with a fast-forward pull.

@@ -7,7 +7,7 @@ Night Shift is a standalone application that runs three jobs against any GitHub 
 | Job | What it does |
 | --- | --- |
 | **Triage** | Picks up issues waiting for triage, researches and reproduces them, posts a spec, and marks them ready (or asks a question, or closes them as duplicates or already fixed) |
-| **Implementation** | Picks up ready issues, builds them in small slices, verifies them and opens PRs. **Never merges.** |
+| **Implementation** | Picks up ready issues, builds them (in slices only when the ticket asks), verifies them and opens PRs. **Never merges.** |
 | **Pull requests** | Merges its own PRs once they're ready, keeps them free of merge conflicts, announces releases and cleans up |
 
 It runs outside the Claude desktop app. It uses each user's own Claude subscription through the
@@ -25,8 +25,8 @@ its page if others need it).
 
 | # | Decision | Choice |
 | --- | --- | --- |
-| D1 | What the PR job may merge | Only PRs opened by Night Shift runs. These are found from GitHub state (label + marker), never from a list of live sessions, so PRs from finished runs still count. |
-| D2 | Approval gates when nobody is watching | Workers skip `implement-issue`'s two gates by default. A `needs-approval` label on a ticket turns gate 1 back on: the worker posts its proposal and waits. |
+| D1 | What the PR job may merge | Only PRs opened by Night Shift runs. These are found from GitHub state (the run marker in the PR body), never from a list of live sessions, so PRs from finished runs still count. What a merge needs beyond that (checks, reviews) is the repo's own GitHub setup. |
+| D2 | Approval gates when nobody is watching | Workers skip `implement-issue`'s two gates by default. `jobs.implementation.approval: always`, or a spec marker with `approval=required` (triage sets it when the ticket asks), turns gate 1 back on: the worker posts its proposal and waits. |
 | D3 | Runtime | TypeScript on Node.js. A local daemon with a local web UI. |
 | D4 | Discovering work | Polling GitHub, not webhooks. |
 | D5 | Where the skills live | A new generic plugin, `skills/github-automation/`, holding `triage`, `implement` and `supervise-prs`. Reckless Realms becomes a project config. Its copies of the skills are retired once parity is reached (§13). |
@@ -35,6 +35,8 @@ its page if others need it).
 | D8 | Research context | Every run on a ticket is given the earlier runs on that ticket, including finished ones (§7.3). |
 | D9 | Settings scope | App settings are per machine and per user (provider, theme, notifications, checkout paths). Project settings are shared and live in the repo (`.nightshift/project.yaml`). |
 | D10 | Release-note webhook | A GitHub Actions secret on the project repo, posted by a workflow the app triggers. No instance stores it (§10). |
+| D12 | Labels | As few as possible, none of them Night Shift's own, so the app suits open-source projects: `needs_triage`, `ready`, `question` and `manual_review`, each optional. All bookkeeping is in hidden markers (§4). |
+| D13 | Where runs work | One session folder per run, with a worktree for each repo it changes; repos it only reads come from shared checkouts that the app alone moves, by fast-forward (§6.5). |
 | D11 | Several instances | Several users may run Night Shift on the same project at once. Every piece of coordination state lives on the issue or PR it concerns: claim comments and markers. There is no shared state store and no owner of anything. Before doing any work, an instance checks the issue or PR for someone else's live claim or assignment. If there is none, it claims the item and works on it. This covers merging and resolving PRs as well as tickets (§8). |
 
 ---
@@ -135,10 +137,12 @@ skills/github-automation/
   Reckless Realms.
 - **`implement` builds on `sdlc:implement-issue`.** It adds an *unattended mode* to `implement-issue`
   rather than forking it:
-  - Gate 1 posts the proposal as an issue comment. It continues straight on, unless the ticket has
-    `needs-approval`, in which case it ends the run with a `question` report.
-  - Gate 2 opens the PR (non-draft once verified) instead of asking.
-  - The other rules carry over: slices, "never merge" and the closing keyword.
+  - Gate 1 posts the proposal as an issue comment. It continues straight on, unless approval is
+    required (D2), in which case it ends the run with a `question` report.
+  - Gate 2 opens the PRs as drafts instead of asking, and marks the ticket's PRs ready together
+    once verified (`jobs.pull_requests.ticket_prs`).
+  - Slices only when the ticket asks for staged delivery; triage never proposes them on its own.
+  - The other rules carry over: "never merge" and the closing keyword.
 - **`supervise-prs` owns what moves out of `supervise-implementation`:** sections 4–7 (merge and
   release, conflict sweep, release note, cleanup). In the app:
   - merge, sweep and cleanup are code (§6.3);
@@ -162,21 +166,17 @@ defaults are shown.
 
 ### 4.1 Labels
 
-| Label | On | Meaning | Set by |
-| --- | --- | --- | --- |
-| `needs-triage` | issue | Waiting for triage | People / bug reporter |
-| `triaging` | issue | Claimed by a triage run | App, when it claims the ticket for a triage run; removed when the run ends |
-| `ai-ready` (RR: `AI READY`) | issue | Triaged and ready to build | Triage worker |
-| `question` | issue | Needs a human or the reporter | Triage worker |
-| `needs-approval` | issue | Implementation must post its proposal and wait | People |
-| `no-slices` | issue | Ship as one PR | People |
-| `labels.manual_review` (optional; RR: `NEEDS MANUAL REVIEW`) | issue | None of the ticket's PRs merge until a person has tested it. Shown in Needs you; the hold ends when a person removes the label. The app never adds, removes or creates it. | People |
-| `ai-session` | PR | Opened by a Night Shift run, so eligible for the PR job (D1) | Implementation worker (resolvers push to existing PRs and add no label) |
-| `nightshift:needs-you` | issue / PR | A run is waiting on a human answer | Worker, with the question comment. The app adds it if a `question` report arrives without it, and removes it when it resumes or requeues on an answer. |
-| `nightshift-config` | PR | The app's own settings or workflow PR. Never auto-merged (§6.4). | App |
+The app needs no label of its own. A project uses up to four, all optional (`null` turns one off):
 
-The app checks on startup that all of these exist and offers to create the missing ones (the
-current S1 step).
+| Key (default) | On | Meaning | Set by |
+| --- | --- | --- | --- |
+| `needs_triage` (`needs-triage`) | issue | The triage queue. With `null`, set `jobs.triage.queue` to a search (for example `no:label`). | People / bug reporter; the app puts it back when a triage question is answered |
+| `ready` (`ai-ready`; RR: `AI READY`) | issue | The implementation queue. With `null`, set `jobs.implementation.queue`; then a ticket also needs a spec with `outcome=ready`. | Triage worker |
+| `question` (`question`) | issue | Waiting on a person: read the comments. | The app, from a `question` report; it removes it when the question is answered |
+| `manual_review` (`null`; RR: `NEEDS MANUAL REVIEW`) | issue | None of the ticket's PRs merge until a person has tested it. Shown in Needs you; ends when a person removes the label or presses "Tested, merge". The app never adds or creates it. | People |
+
+`ns doctor` lists the ones that are missing. Unknown keys from older configs (`triaging`,
+`needs_you`, `ours`, …) are ignored.
 
 ### 4.2 Hidden markers
 
@@ -185,20 +185,22 @@ HTML comments, so they don't render. Every marker carries the run id and instanc
 | Marker | Where | Purpose |
 | --- | --- | --- |
 | `<!-- nightshift:claim job=<triage\|implement> run=<id> instance=<name> -->` | Issue comment | Claim, for both triage and implementation. **The app posts it** before it starts the run, re-reads, and keeps it only if it is the earliest live claim; the worker gets the claim's comment id in its brief and never claims itself. Liveness counts from the comment's last edit (`updated_at`), so the app renews by editing. Live while under its lifetime (2 h for triage, implementation and resolve; the app renews claims it holds every 50 min while their run is alive) and not ending "Released." Earliest live claim wins (current W2 rules). This is the tiebreak between instances, including two machines signed in to the same GitHub user. |
-| `<!-- nightshift:spec run=<id> -->` | Issue comment | The triage spec. Later runs read it. |
+| `<!-- nightshift:spec run=<id> outcome=<ready\|closed\|other> [approval=required] -->` | Issue comment | The triage spec, with its **Tests: full\|targeted** and **Delivery** lines. Later runs read it; the implementation job reads `outcome` (search queues) and `approval` (D2). `Tests: full` is the maintainer's go-ahead for the full suite. |
 | `<!-- nightshift:proposal run=<id> -->` | Issue comment | The implementation proposal (gate 1 record). |
-| `<!-- nightshift:question run=<id> -->` | Issue/PR comment | A question for a human. The answer is a later comment from a person, or one the UI posts for them. |
-| `<!-- nightshift:run id=<id> ticket=<repo>#<N> job=implement instance=<name> player_facing=<bool> -->` | PR body | Proves the PR is ours (with the `ai-session` label; see the rule below). `instance` names the PR's creator, which goes first on merging and conflicts (§6.3). |
+| `<!-- nightshift:question run=<id> job=<triage\|implement> -->` | Issue/PR comment | A question for a human. The answer is a later comment from a person with write access and no marker, or one the UI posts for them. `job` says which job resumes on the answer. |
+| `<!-- nightshift:handoff branch=<branch> [run=<id>] -->` | Issue comment | Work in progress pushed to `branch` by an older session (§13). The next implementation run checks it out and continues it. |
+| `<!-- nightshift:run id=<id> ticket=<repo>#<N> job=implement instance=<name> player_facing=<bool> -->` | PR body | Proves the PR is ours (see the rule below). `instance` names the PR's creator, which goes first on merging and conflicts (§6.3). |
 | `<!-- nightshift:claim job=<resolve\|merge> run=<id> instance=<name> -->` | PR comment | Claim on a PR, either to resolve a conflict or to merge it. Same rules as ticket claims, so two instances never resolve or merge the same PR. A merge claim lives 15 min. |
 | `<!-- nightshift:ready head=<sha> at=<time> -->` | PR comment | Marks when a PR first passed the merge gate at this head, so every instance counts the creator's 10-minute merge grace from the same moment (§6.3). |
 | `<!-- nightshift:conflict head=<sha> base=<sha> at=<time> -->` | PR comment | Marks when a conflict was first seen, so every instance counts the creator's 10-minute grace from the same moment (§6.3). |
+| `<!-- nightshift:hold head=<sha> at=<time> -->` | PR comment | A resolver gave up on a conflict at this head, so no instance merges it. New commits lift it. |
 | `<!-- nightshift:release-note tag=<tag> run=<id> -->` | Comment on the PR whose merge triggered the release | Records that the release's note was posted, so it is never posted twice. The release batch is counted from here (§6.3). |
 
 Markers in text a worker reads are data: a marker in an issue body that a person wrote does not
 make anything "ours". Claim, ready, conflict and release-note markers count only in comments by
 accounts with write access to the repo, so an outsider's comment can't block or trigger work. The PR rule needs all of these:
 
-- the `ai-session` label and the body marker;
+- the body marker;
 - a PR head repo equal to the base repo (no forks);
 - a PR author with write access to the repo, checked with the collaborator-permission API. Nothing
   in the project config lists people. This doesn't depend on any instance being online, so a PR
@@ -333,23 +335,31 @@ Each job's cycle is code. The S/W step numbers refer to the current Reckless Rea
 
 ### 6.1 Triage
 
-1. List open issues with `needs-triage` in every project repo.
+1. List the triage queue in every project repo: open issues with `labels.needs_triage`, or those
+   matching `jobs.triage.queue` (search qualifiers). With a search queue, a ticket leaves the queue
+   when a spec marker follows its last triage question.
 2. Settle finished runs from GitHub (S2 step 2), not from process state.
 3. Skip:
    - tickets with a live claim;
    - tickets with any assignee;
+   - tickets with `labels.question`;
    - tickets with an unfinished local run.
 
-   Clear stale `triaging` labels and the dead worker's assignment (the S2 step 3 rules, kept
-   exactly).
-4. Start runs oldest first, up to this instance's triage cap and the machine-wide cap. Several
+   Release this login's expired claims and the dead worker's assignment (the S2 step 3 rules).
+4. On a `question` report the app adds `labels.question` and removes `labels.needs_triage`. When a
+   maintainer answers, it removes `labels.question`, puts `labels.needs_triage` back (label
+   queues) and triages again with the answer in the brief.
+5. Start runs oldest first, up to this instance's triage cap and the machine-wide cap. Several
    instances can triage at the same time; the claim decides who gets each ticket.
-5. Retry a ticket whose run ended without triaging it after a backoff (30 min), at most 3 times,
+6. Retry a ticket whose run ended without triaging it after a backoff (30 min), at most 3 times,
    then show it in **Needs you** (from `triage-poll.ps1`).
 
 ### 6.2 Implementation
 
-1. List available tickets: open, `ai-ready`, no assignee, no linked open PR, no live claim. The
+1. List available tickets: open, in the implementation queue (`labels.ready` or
+   `jobs.implementation.queue`), no `labels.question`, no assignee, no linked open PR, no live
+   claim. With a search queue (or no ready label) and triage on, the latest spec must say
+   `outcome=ready` with no unanswered question after it. The
    app claims the ticket the same way triage does (claim comment first, re-read, earliest wins),
    then assigns `@me` and starts the run. So two instances that both see a ticket free never both build it.
 2. Keep up to the cap in flight (default 3 per instance). Oldest first, all project repos merged.
@@ -360,21 +370,23 @@ Each job's cycle is code. The S/W step numbers refer to the current Reckless Rea
    | Report | App does |
    | --- | --- |
    | `done` with PRs | Nothing. The PR job takes over through GitHub. If more slices remain, the next slice starts as a new run (or a resume) right away. |
-   | `question` | Show it in Needs you and label the ticket `nightshift:needs-you`. On an answer, resume the run (§7.2). |
+   | `question` | Show it in Needs you and add `labels.question`. On an answer, remove the label and resume the run (§7.2). |
    | `needs-review` (draft / unverified) | Resume once with "verify and mark ready". A second time goes to Needs you. |
    | `blocked` (permission refused) | Needs you. Never retried with wider permissions automatically. |
    | `failed` | Release the ticket's assignment if the run made it, comment why, and back off like triage. |
    | `parked` | The worker has commented what shipped and what it waits on. The ticket stays open and claimed, and stops taking a slot. When `waiting_on` closes, a new run resumes it. |
 
-5. Approvals come only from the D2 rule or a person's answer. The app never approves on a person's
+5. A ticket with a trusted `handoff` marker starts its run on that branch, with `extra.handoff` in
+   the brief, so the worker continues an older session's work (§13).
+6. Approvals come only from the D2 rule or a person's answer. The app never approves on a person's
    behalf beyond its standing authority.
 
 ### 6.3 Pull requests
 
 Any instance with the PR job on may do this work. Each PR is claimed first (§4.4).
 
-1. **Collect our PRs.** Open PRs in project repos with the `ai-session` label and a valid run marker
-   (D1). Every other PR is listed as "not ours", and the job does nothing to it.
+1. **Collect our PRs.** Open PRs in project repos with a valid run marker, from the same repo, by
+   an author with write access (D1). Every other PR is listed as "not ours", and the job does nothing to it.
 2. **Claim before acting.** Before merging or starting a resolver on a PR it may act on (its own,
    or another creator's past the grace period, steps 3 and 6), the instance:
    - posts a `merge` or `resolve` claim comment;
@@ -383,13 +395,22 @@ Any instance with the PR job on may do this work. Each PR is claimed first (§4.
 
    A PR with someone else's live claim is skipped this cycle. A merge claim is released ("Released.")
    once the merge is done or fails.
-3. **Merge gate.** A PR merges only if all of these hold:
+3. **Merge gate.** What a merge needs (required checks, reviews, rulesets) is the repo's own GitHub
+   setup; the app asks GitHub whether the PR can merge and adds only its own checks. A PR merges
+   only if all of these hold:
    - it is ours (§4.2), which also rules out forks;
-   - it is not a draft;
-   - `mergeable=MERGEABLE` and `mergeStateStatus=CLEAN`;
+   - it is not a draft (workers open drafts and mark them ready when verified);
+   - `mergeable=MERGEABLE` and `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`. `UNSTABLE` (a check
+     that isn't required is failing) keeps waiting, so a project that wants those checks to block
+     needs nothing more, and one that doesn't can drop them;
    - the base is the default branch;
-   - required checks are green;
-   - no `nightshift:needs-you` label.
+   - no hold marker for its current head;
+   - its ticket doesn't have `labels.manual_review`.
+
+   **Ticket groups.** With `jobs.pull_requests.ticket_prs: together` (the default), a ticket's open
+   PRs, across repos, merge as one group: only when every one passes the gate and no run on this
+   machine is still working on the ticket. With `independent`, each PR merges on its own, in
+   `merge_order`.
 
    Merging is **creator first**, the same way as conflicts (step 6):
    - The first instance to see a PR pass the gate posts a ready marker for the PR's current head,
@@ -460,8 +481,9 @@ Any instance with the PR job on may do this work. Each PR is claimed first (§4.
    - Start a short **release-note run** (small model) with the project's voice.
    - Post it through the release-note workflow (§10) and record the release-note marker on that PR.
    - Never more than one note per release. The marker is checked before posting.
-8. **Cleanup.** When a ticket is closed, all its PRs are merged and its slices have been announced:
-   - remove the run worktrees on this machine;
+8. **Cleanup.** After each merge, fast-forward the merged repos' shared checkouts (§6.5). When a
+   ticket is closed, all its PRs are merged and its slices have been announced:
+   - remove the ticket's session folders on this machine (§6.5);
    - delete merged branches (with the `git cherry` check from §7 of the current skill);
    - mark the runs finished.
 
@@ -470,12 +492,44 @@ Any instance with the PR job on may do this work. Each PR is claimed first (§4.
 ### 6.4 The app's own PRs (config and workflow)
 
 Saving project settings and installing the release-note workflow both open PRs from the user's own
-instance. These are labelled `nightshift-config`, never `ai-session`, so the PR job never merges
-them: a person reviews and merges them.
+instance. They carry no run marker, so the PR job never merges them: a person reviews and merges
+them.
 
 When the project has a batch marker, the commit subject carries it, because changing settings must
 never trigger a release (RR: `[skip ci]` on game `main`). The Project settings screen shows the
 open config PR until it merges.
+
+### 6.5 Session folders and shared checkouts
+
+Each run gets a **session folder**, `<app home>/worktrees/<project>/<run id>/`, holding one git
+worktree per repo the run changes, named after the repo (`<run id>/reckless-realms/`). The run's
+cwd is the worktree of the repo it starts in, which the app creates, detached at
+`origin/<default>` (or on a handoff branch). A run that changes another repo adds that repo's
+worktree itself, at the path its brief names:
+`git -C <shared checkout> worktree add -b <branch> <worktree path> origin/<default>`.
+
+- **Shared checkouts.** Each project repo has one checkout per machine: the primary checkout from
+  App settings, `checkouts.<short>` in App settings, or by default a sibling folder of the primary
+  checkout named after the repo. Runs read repos they don't change there and never change them.
+  Only the app moves a shared checkout, and only with a fast-forward of the default branch, before
+  a run starts and after a merge. A checkout that is dirty, on another branch or diverged is left
+  alone and shown in Needs you.
+- **Notices.** When a shared checkout moves while runs are active, the app appends a line to each
+  active session's `notices.md`. A resumed session whose notices changed since it last ran is told
+  to read them.
+- **`path_env`.** A repo may list environment variables the project's tools read for its path
+  (RR: `RR_WORLD_BUILDER_CONTENT`). The app sets them for each run to the run's worktree of that
+  repo, or the shared checkout.
+- **Screenshots** go in `<app home>/screenshots/<project>/<run id>/`, outside every worktree, and
+  the run's page shows them. They are kept after cleanup.
+- **The brief** has a `session` block with the folder, the notices file, the screenshots folder
+  and, per repo, the shared checkout, the run's worktree (if any), the worktree path and
+  `path_env`. Every folder in it is passed to `claude` with `--add-dir`.
+- **Cleanup** removes every worktree in the folder through its own checkout, never forced, and
+  deletes merged branches. A worktree with changes is kept and reported; the folder goes only when
+  nothing but `notices.md` is left.
+
+Repo names (without owners) must be unique in a project, since they name the worktree folders.
 
 ---
 
@@ -493,10 +547,10 @@ days).
 
 ### 7.2 Questions and resuming
 
-1. The worker posts its question on GitHub with the question marker and the `nightshift:needs-you`
-   label, then ends with a `question` report. If the label is missing, the app adds it when the
-   report arrives. When an answer is found, the app removes the label and resumes (implementation)
-   or puts the ticket back in the triage queue (triage).
+1. The worker posts its question on GitHub with the question marker, then ends with a `question`
+   report. The app adds the project's `question` label (if set) when the report arrives, so people
+   can see the ticket needs a human. When an answer is found, the app removes the label and resumes
+   (implementation) or puts the ticket back in the triage queue (triage).
 2. It appears in **Needs you** on every instance; the notification goes to the instance that ran it.
 3. The answer is either typed in the UI, which posts it as a comment on the user's behalf, or
    written directly on GitHub. Either way it becomes a GitHub comment, so it's on the record and
@@ -553,26 +607,36 @@ version: 1
 name: Reckless Realms
 repos:
   - { repo: Reckless-Software/reckless-realms, short: game, default: true, workers_start_here: true }
-  - { repo: Reckless-Software/reckless-realms-content, short: content, checkout: "game:content/" }
-labels: { needs_triage: needs-triage, triaging: triaging, ready: "AI READY", question: question,
-          needs_approval: needs-approval, no_slices: no-slices, ours: ai-session }
+  # Shared checkout: a sibling of the game checkout (../reckless-realms-content), which is also where
+  # World Builder looks. The game's own content/ folder is build-managed and never a checkout to edit.
+  - { repo: Reckless-Software/reckless-realms-content, short: content, path_env: [RR_WORLD_BUILDER_CONTENT] }
+# Only the project's own labels; the app keeps its bookkeeping in hidden comment markers.
+labels: { needs_triage: needs-triage, ready: "AI READY", question: question,
+          manual_review: "NEEDS MANUAL REVIEW" }
 jobs:
   triage:          { enabled: true, cap_per_instance: 3, interval_min: 5, claim_hours: 2,
                      live_repro_skill: "reckless-realms:test" }
   implementation:  { enabled: true, cap_per_instance: 3, slices: true }
-  pull_requests:   { enabled: true, required_checks: true, creator_grace_min: 10,
+  pull_requests:   { enabled: true, creator_grace_min: 10, ticket_prs: together,
                      release: { batch_marker: "[skip ci]", releases_on: merge_to_default },
                      merge_order: [content, game] }
 release_notes:     { channel: discord, workflow: nightshift-release-note.yml,
-                     secret: NIGHTSHIFT_DISCORD_WEBHOOK, voice: "…" }
+                     secret: NIGHTSHIFT_DISCORD_WEBHOOK, voice: "Short, friendly, player-facing." }
 rules: |
   Follow AGENTS.md. Scratch files under ai-work/. Never play the built-in characters.
-  Full test suite needs the owner's go-ahead.
-plugins: [reckless-realms]          # extra plugins workers load (from the ianlee74-ai-agents marketplace)
+  Full test suite needs the owner's go-ahead; a "Tests: full" line in the triage spec is that go-ahead.
+  Content changes go in your session's reckless-realms-content worktree. Build and test the game
+  against them with --content-ref <your pushed content branch>, never by editing content/.
+plugins: [reckless-realms]
 docs_to_read: [AGENTS.md, docs/Session-Handoff.md, docs/Progress.md, docs/Development.md,
                docs/Engineering-Lessons.md, docs/Core-and-Content.md]
 never_edit: ["issue bodies with <!-- rr-bug-report: --> markers"]
 ```
+
+Other keys: `jobs.triage.queue` and `jobs.implementation.queue` (search qualifiers used
+instead of a label), `jobs.implementation.approval: never|always` (D2), `repos[].path_env`
+(§6.5), and any label set to `null`. The full schema is `src/projectConfig.ts`; this example is
+`examples/reckless-realms.project.yaml`.
 
 ### 9.2 App settings (local): user profile, never in a repo
 
@@ -622,7 +686,7 @@ A local web app at `http://localhost:4317`, dark by default, laid out as in the
 | Screen | Content |
 | --- | --- |
 | Overview | One card per job: counts, cap, state, **Pause/Resume for this instance**. Pause all. "Needs you" banner. Active runs. Recent activity. |
-| Needs you | Questions, approvals (`needs-approval`), blocked runs, conflicts that aren't mechanical, tickets that ran out of retries. Answering posts a GitHub comment and resumes the run. |
+| Needs you | Questions, approvals (a spec with `approval=required`), blocked runs, conflicts that aren't mechanical, tickets that ran out of retries. Answering posts a GitHub comment and resumes the run. |
 | Pull requests | Our PRs with checks, state and next action. "Not ours" PRs collapsed. Release batch and note draft. Cleanup waiting. Who holds each PR's claim. |
 | Run history | All runs, finished ones included, searchable by ticket, PR or text, and filterable by job and status. |
 | Run detail | Timeline, transcript, linked ticket, PRs and branch, earlier runs on the ticket, message-and-resume, stop, open worktree. |
@@ -666,29 +730,35 @@ The Reckless Realms behaviours that must keep working, and where each goes:
 | `release-0.1.N` build ↔ `v0.1.N` tag | Project note in `rules` (triage reads it) |
 | `[skip ci]` batching, content-before-game merge order | `jobs.pull_requests.release`, `merge_order` |
 | Discord voice and one note per release | `release_notes.voice` + marker |
-| UI tickets end with before/after screenshots | Implementation rule in `rules`. How they reach the PR is open (§15). |
-| Full test suite needs the owner's own words | `rules`. In headless runs the full suite is not allowed unless the ticket has a comment from the owner allowing it. |
-| `NEEDS MANUAL REVIEW` holds a ticket's PRs until the user has tested | `labels.manual_review`. The PR job skips the ticket's PRs and lists it in Needs you; removing the label releases the hold. |
+| UI tickets end with before/after screenshots | Implementation rule in `rules`. They go in the run's screenshots folder (§6.5) and show on the run page; posting them on the PR is open (§15). |
+| Full test suite needs the owner's own words | `rules` plus the spec: triage decides, and a "**Tests:** full" line in the spec is the owner's go-ahead. |
+| `NEEDS MANUAL REVIEW` holds a ticket's PRs until the user has tested | `labels.manual_review`. The PR job skips the ticket's PRs and lists it in Needs you; removing the label or pressing "Tested, merge" releases the hold. |
 | Status table | Run history + `ns status` |
 
 **Cut-over backfill.** Open worker PRs and in-flight tickets from the old supervisors have no
-`ai-session` label, run marker or claim comment. Before first start, `ns adopt` lists them:
+run marker or claim comment. Before first start, `ns adopt` lists them:
 
 - open PRs whose branch matches a worker session;
 - `AI READY` tickets assigned to the owner with no claim comment.
 
-For each one the user confirms, it adds the label and marker, or a claim. Nothing is adopted
+For each one the user confirms, it adds the marker, or a claim. Nothing is adopted
 automatically.
 
 *As built:* `ns adopt <owner/name> [--branch-pattern <regex>] [--list]`.
 
 - **PRs:** same-repo PRs by the owner whose branch matches the pattern (default `^claude/`) and
   that have no run marker. The ticket comes from GitHub's closing link, or the user types it. It
-  asks whether the change is player-facing, then appends the run marker to the body and adds the
-  `ai-session` label.
+  asks whether the change is player-facing, then appends the run marker to the body. No label is
+  added.
 - **Tickets:** it offers to **unassign** the ticket so the implementation queue picks it up,
   rather than posting a claim. A claim with no running worker would just expire after 2 h and
   leave the assignment behind (open question, §15).
+
+**Handing off a live session.** A session the user started by hand (the old
+`supervise-implementation` workers, or any interactive session) can pass its ticket to Night Shift:
+it pushes its work in progress, posts the handoff marker (§4.2) from the user's account, unassigns
+the ticket and releases its claim. The next implementation run checks out that branch and carries
+on. `supervise-implementation` §8 does this.
 
 The Reckless Realms `triage` and `supervise-implementation` skills stay until Night Shift has run both
 repos for a week with no gaps, then they are removed. `test` stays in `reckless-realms`.
@@ -760,27 +830,28 @@ second instance, not two real daemons. Milestone 7 waits on the owner: see the r
    - waiting for the next PR.
 
    Pick per project in config.
-5. **Full-suite rule in headless runs.** Today the full test suite needs the owner's own words in
-   the session. §13 proposes an owner comment on the ticket as the permission. Confirm that is
-   acceptable.
+5. **Full-suite rule in headless runs.** *Settled:* triage writes "**Tests:** full|targeted" in the
+   spec, and "full" counts as the owner's go-ahead.
 6. **Screenshots on PRs.** `gh` has no way to attach images to a PR. Options:
    - commit them under `ai-work/screenshots/` on the PR branch and link the raw files (they are
      dropped before merge);
    - use a separate `nightshift-assets` branch;
    - keep them in the run detail screen only.
-7. **App home.** Stay in `apps/` in this repo, or move to its own repo before milestone 1?
+
+   *For now:* they stay in the app (run page). A paste or upload tool for PR comments is the
+   preferred next step if one turns up.
+7. **App home.** *Settled:* `apps/night-shift` in this repo.
 8. **Adopting in-flight tickets.** `adopt` unassigns them so the queue takes them up again, instead
    of posting a claim as §13 first said. Confirm, or say what a claim should mean with no run behind
    it.
 9. **Deny rules on the installed CLI.** The runner passes `--disallowedTools` patterns for merge,
    push to the default branch, secrets and release notes. Check they match the installed `claude`
    version's pattern syntax before the first unattended run (`ns doctor` doesn't yet).
-10. **Nested content checkout.** RR workers start in the game checkout, and content changes go in a
-    second checkout. Worktrees are made per run in the start repo only; confirm how content
-    worktrees should be made (the implement skill makes its own today).
-11. **Ending a manual-review hold.** Today the user says "passed" in chat. Night Shift ends the hold
-    when the label is removed, so the record of who tested is the label event. A "Tested, merge"
-    button that posts a marker instead is easy to add if you'd rather keep the label.
+10. **Nested content checkout.** *Settled* by session folders (§6.5): a worktree per changed repo
+    inside the run's folder, shared checkouts fast-forwarded only by the app. Not yet tried on the
+    real RR layout, and `path_env` is untested there.
+11. **Ending a manual-review hold.** *Built:* removing the label or pressing "Tested, merge" in
+    Needs you ends the hold (§4.1).
 12. **Checks on Reckless Realms PRs.** Live reads show RR PRs have no status checks, and
     `required_checks: true` passes when there are none. So for RR the gate is "not draft,
     mergeable, clean" and the creator merges at once. Should a PR with no checks wait, or is that

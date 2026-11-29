@@ -494,7 +494,7 @@ export class Engine {
   }
 
   /**
-   * Fast-forwards a repo's shared checkout (SPEC §6.4). A checkout that is dirty, off its default
+   * Fast-forwards a repo's shared checkout (SPEC §6.5). A checkout that is dirty, off its default
    * branch or diverged is left alone and goes on Needs you. When it moves, every live session of
    * the project gets a line in its notices file.
    */

@@ -14,7 +14,7 @@ node dist/cli.js add-project --repo Reckless-Software/reckless-realms --checkout
 node dist/cli.js doctor
 ```
 
-Fix anything `doctor` reports except missing labels and the missing project config.
+Fix anything `doctor` reports except the missing project config.
 
 ## 2. Install the plugin
 
@@ -32,10 +32,11 @@ Automation is off per project until you turn it on, so the daemon only reads.
 
 ## 4. Project settings screen (each writes to GitHub)
 
-1. **Create labels:** adds the missing labels in both repos (`triaging`, `ai-session`,
-   `nightshift:needs-you`, `nightshift-config`, and any others `doctor` listed).
-2. **Save the YAML:** opens a PR adding `.nightshift/project.yaml` to the game repo, labelled
-   `nightshift-config`. Review and merge it yourself; the app never merges its own config PRs.
+1. **Labels:** nothing to create. Night Shift uses only `needs-triage`, `AI READY`, `question` and
+   `NEEDS MANUAL REVIEW`, which both repos already have (checked 2026-11-29). The old `triaging`
+   label is no longer used; delete it once the old skills are retired if you like.
+2. **Save the YAML:** opens a PR adding `.nightshift/project.yaml` to the game repo. Review and
+   merge it yourself; the app never merges its own config PRs.
 3. **Install the release-note workflow:** opens a PR adding
    `.github/workflows/nightshift-release-note.yml`. Merge it yourself.
 4. **Set the webhook secret:** paste the Discord webhook into the write-only field. It needs repo
@@ -47,7 +48,13 @@ Automation is off per project until you turn it on, so the daemon only reads.
 End the running `supervise-implementation` and `triage` sessions so two systems don't work the same
 tickets. Let in-flight workers finish or stop them; their PRs stay open.
 
-## 6. Adopt in-flight work
+## 6. Hand off or adopt in-flight work
+
+For a worker session you want Night Shift to finish, tell it to hand off
+(`supervise-implementation` §8): it pushes its branch, posts the `nightshift:handoff` marker from
+your account, unassigns the ticket and archives. The next implementation run continues that branch.
+
+For anything else:
 
 ```powershell
 node dist/cli.js adopt Reckless-Software/reckless-realms --list
@@ -55,7 +62,7 @@ node dist/cli.js adopt Reckless-Software/reckless-realms
 ```
 
 For each open worker PR, confirm the ticket and whether it is player-facing; the app adds the run
-marker and the `ai-session` label so the PR job can merge it. For each `AI READY` ticket still
+marker so the PR job can merge it. For each `AI READY` ticket still
 assigned to you with no PR, choose whether to unassign it so the queue picks it up again.
 
 ## 7. Turn automation on

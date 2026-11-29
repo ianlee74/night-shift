@@ -32,7 +32,7 @@ export interface BriefInput {
   links?: { kind: string; url: string }[];
   /** A person's answer to the worker's question, when resuming or restarting after one. */
   answer?: { url: string; by: string };
-  /** The run's session folder and where each repo is (SPEC §6.4). */
+  /** The run's session folder and where each repo is (SPEC §6.5). */
   session?: {
     dir: string;
     notices: string;
