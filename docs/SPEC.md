@@ -565,7 +565,7 @@ Repo names (without owners) must be unique in a project, since they name the wor
   other queue check (unassigned, no open PR, no question waiting, no live claim). A pause on this
   instance doesn't stop it. It runs between scheduler ticks, never alongside one.
 - **Listing:** Overview lists each queue from the 5-minute GitHub refresh, with each ticket's
-  state: queued, running here, assigned, waiting on a question or already has a PR. Only queued
+  state: queued, running here, waiting here, assigned, waiting on a question or already has a PR. Only queued
   tickets can be started.
 
 ## 7. Runs and history
