@@ -95,7 +95,7 @@ export class ImplementationJob {
         return;
       default: {
         // failed, or no report: fall back to GitHub state.
-        const prs = (await Promise.all(p.cfg.repos.map((r) => gh.listOpenPRs(r.repo)))).flat();
+        const prs = await gh.listOpenPRsIn(p.cfg.repos.map((r) => r.repo));
         if (linkedTickets(prs).has(run.ticket.toLowerCase())) return;
         await this.giveUp(p, run, report?.summary ? `The run failed: ${report.summary.slice(0, 500)}` : "The run ended without a result.", true);
       }
@@ -176,11 +176,8 @@ export class ImplementationJob {
     let slots = Math.min(job.cap_per_instance - this.inFlight(p).length, this.e.machineSlots());
     if (slots <= 0) return;
     const ready: Issue[] = [];
-    const prs: PullRequest[] = [];
-    for (const r of p.cfg.repos) {
-      ready.push(...(await listQueue(gh, r.repo, readyQueue(p.cfg, r.repo))));
-      prs.push(...(await gh.listOpenPRs(r.repo)));
-    }
+    for (const r of p.cfg.repos) ready.push(...(await listQueue(gh, r.repo, readyQueue(p.cfg, r.repo))));
+    const prs = await gh.listOpenPRsIn(p.cfg.repos.map((r) => r.repo));
     const linked = linkedTickets(prs);
     for (const issue of orderQueue(ready, this.e.d.store.queueOrder(p.key, "implementation"))) {
       if (slots <= 0) break;
@@ -200,7 +197,7 @@ export class ImplementationJob {
     if (issue.state !== "open") return "The ticket is closed.";
     if (!(await inQueue(gh, issue, readyQueue(p.cfg, repo)))) return "The ticket isn't in the implementation queue.";
     // A PR in any project repo can close it, as in the cycle.
-    const linked = linkedTickets((await Promise.all(p.cfg.repos.map((r) => gh.listOpenPRs(r.repo)))).flat());
+    const linked = linkedTickets(await gh.listOpenPRsIn(p.cfg.repos.map((r) => r.repo)));
     return this.tryStart(p, issue, linked, this.e.now(), true);
   }
 

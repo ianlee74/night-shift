@@ -212,3 +212,37 @@ describe("cooldown escalation", () => {
     expect(await pause()).toBe(60_000);
   });
 });
+
+describe("open PRs across repos", () => {
+  const pr = (n: number, extra: Record<string, unknown> = {}) => ({
+    number: n, title: `PR ${n}`, body: "", state: "OPEN", isDraft: false, isCrossRepository: false,
+    baseRefName: "main", headRefName: `b${n}`, headRefOid: "a", baseRefOid: "b", mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN", createdAt: "2026-01-01", mergedAt: null, url: `u${n}`, mergeCommit: null,
+    author: { login: "me" }, labels: { nodes: [] }, closingIssuesReferences: { nodes: [] }, commits: { nodes: [] }, ...extra,
+  });
+  const comment = (id: number, login: string, type = "User") => ({ fullDatabaseId: String(id), body: `c${id}`, createdAt: "t", updatedAt: "t", author: { login, __typename: type } });
+
+  it("asks for every repo in one query and pages only the repos that need it", async () => {
+    const queries: { query: string; variables: Record<string, unknown> }[] = [];
+    const { gh } = client((_url, init) => {
+      const q = JSON.parse(String(init.body)) as { query: string; variables: Record<string, unknown> };
+      queries.push(q);
+      if (queries.length === 1) {
+        return json({ data: {
+          r0: { pullRequests: { nodes: [pr(1)], pageInfo: { hasNextPage: true, endCursor: "X" } } },
+          r1: { pullRequests: { nodes: [pr(2, { comments: { totalCount: 2, nodes: [comment(10, "alice"), comment(11, "github-actions", "Bot")] } })], pageInfo: { hasNextPage: false, endCursor: "" } } },
+        } });
+      }
+      return json({ data: { r0: { pullRequests: { nodes: [pr(3, { comments: { totalCount: 150, nodes: [comment(12, "bob")] } })], pageInfo: { hasNextPage: false, endCursor: "" } } } } });
+    });
+    const g = await gh;
+    const prs = await g.listOpenPRsIn(["o/a", "o/b"], { comments: true });
+    expect(queries).toHaveLength(2);
+    expect(queries[0]!.query).toMatch(/r0:repository.*r1:repository/s);
+    expect(queries[1]!.variables).toEqual({ o0: "o", n0: "a", a0: "X" });
+    expect(prs.map((p) => `${p.repo}#${p.number}`)).toEqual(["o/a#1", "o/a#3", "o/b#2"]);
+    expect(prs.find((p) => p.number === 2)!.comments!.map((c) => c.user)).toEqual(["alice", "github-actions[bot]"]);
+    expect(prs.find((p) => p.number === 3)!.comments).toBeUndefined(); // too many: read through REST
+    expect(await g.listOpenPRsIn([])).toEqual([]);
+  });
+});

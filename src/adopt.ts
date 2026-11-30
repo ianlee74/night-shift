@@ -79,10 +79,8 @@ export async function findAdoptable(
 ): Promise<AdoptItem[]> {
   const prs: PullRequest[] = [];
   const ready: Issue[] = [];
-  for (const r of cfg.repos) {
-    prs.push(...(await gh.listOpenPRs(r.repo)));
-    ready.push(...(await listQueue(gh, r.repo, readyQueue(cfg, r.repo))));
-  }
+  prs.push(...(await gh.listOpenPRsIn(cfg.repos.map((r) => r.repo))));
+  for (const r of cfg.repos) ready.push(...(await listQueue(gh, r.repo, readyQueue(cfg, r.repo))));
   const linked = new Set<string>();
   for (const pr of prs) for (const c of pr.closingIssues) linked.add(`${c.repo}#${c.number}`.toLowerCase());
   return [...prCandidates(prs, login, branchPattern), ...(await ticketCandidates(gh, ready, login, linked))];

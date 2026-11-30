@@ -77,6 +77,28 @@ describe("pull request job", () => {
     s = setup();
   });
 
+  it("lists every repo's PRs in one call and uses the comments that come with them", async () => {
+    ourPR(s.f, G, 5, { isDraft: true });
+    ourPR(s.f, C, 6, { isDraft: true });
+    s.f.comment(G, 5, "hello", "alice");
+    const { ours } = await s.job.collect(s.p);
+    expect(ours.map((x) => x.c.pr.number).sort()).toEqual([5, 6]);
+    expect(ours.find((x) => x.c.pr.number === 5)!.comments.map((c) => c.body)).toEqual(["hello"]);
+    expect(s.f.calls.filter((c) => c === "listOpenPRsIn")).toHaveLength(1);
+    expect(s.f.calls).not.toContain("listOpenPRs");
+    expect(s.f.calls).not.toContain("listComments");
+    expect(ours[0]!.c.pr).not.toHaveProperty("comments");
+  });
+
+  it("reads a PR's comments itself when the listing didn't carry them", async () => {
+    ourPR(s.f, G, 5, { isDraft: true });
+    s.f.comment(G, 5, "hello", "alice");
+    s.f.listingCarriesComments = false;
+    const { ours } = await s.job.collect(s.p);
+    expect(ours[0]!.comments.map((c) => c.body)).toEqual(["hello"]);
+    expect(s.f.calls.filter((c) => c === "listComments")).toHaveLength(1);
+  });
+
   it("the creator merges a ready PR at once, closes the ticket and writes one release note", async () => {
     s.f.addIssue(G, 1);
     s.f.workflows.add(`${G}/nightshift-release-note.yml`);

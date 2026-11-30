@@ -118,6 +118,9 @@ own use small:
 - **No search for label queues.** Overview counts (waiting, in progress, open PRs, needs you) are
   worked out from the queue, PR and question listings it already reads. Only a queue defined as a
   search uses the search API.
+- **One PR query per project.** Open PRs for all of a project's repos come from one GraphQL query
+  (later pages only for repos that have more). The PR job's query also carries each PR's comments,
+  so a cycle doesn't read them PR by PR; a PR with more than 100 comments is read through REST.
 - **Conditional reads.** Every REST GET sends the ETag it last saw; GitHub answers 304 when nothing
   changed, which doesn't count against the primary (hourly) limit, and the client reuses its kept
   copy. It doesn't help with secondary limits, which pacing and backing off cover.

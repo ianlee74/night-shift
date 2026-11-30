@@ -145,18 +145,19 @@ export class PullRequestsJob {
     const gh = this.e.d.gh;
     const ours: Seen[] = [];
     const notOurs: PullRequest[] = [];
-    for (const r of p.cfg.repos) {
-      for (const pr of await gh.listOpenPRs(r.repo)) {
-        const marker = runMarkerOf(pr);
-        if (!marker || !["admin", "maintain", "write"].includes(await gh.permission(pr.repo, pr.author))) {
-          notOurs.push(pr);
-          continue;
-        }
-        const comments = await gh.listComments(pr.repo, pr.number);
-        const markers = await trustedMarkers(gh, pr.repo, pr.number, comments);
-        const claims = await claimsOn(gh, pr.repo, pr.number, comments);
-        ours.push({ c: { pr, marker }, comments, claims, markers });
+    // One query for every repo's open PRs, comments included, so a cycle doesn't read each PR's
+    // comments separately (SPEC §2.4). A PR with more comments than the query carries is read here.
+    for (const listed of await gh.listOpenPRsIn(p.cfg.repos.map((r) => r.repo), { comments: true })) {
+      const { comments: carried, ...pr } = listed;
+      const marker = runMarkerOf(pr);
+      if (!marker || !["admin", "maintain", "write"].includes(await gh.permission(pr.repo, pr.author))) {
+        notOurs.push(pr);
+        continue;
       }
+      const comments = carried ?? (await gh.listComments(pr.repo, pr.number));
+      const markers = await trustedMarkers(gh, pr.repo, pr.number, comments);
+      const claims = await claimsOn(gh, pr.repo, pr.number, comments);
+      ours.push({ c: { pr, marker }, comments, claims, markers });
     }
     return { ours, notOurs };
   }

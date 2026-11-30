@@ -86,7 +86,7 @@ export async function buildOverview(settings: AppSettings, gh: GitHub | null, lo
     try {
       // Everything comes from listings (label queues are plain REST reads, which GitHub answers
       // with a free 304 when nothing changed); counts are worked out from them, not searched.
-      const prs = (await Promise.all(cfg.repos.map((r) => gh.listOpenPRs(r.repo)))).flat();
+      const prs = await gh.listOpenPRsIn(cfg.repos.map((r) => r.repo));
       const linked = linkedTickets(prs);
       const list = async (queueOf: (repo: string) => Queue): Promise<QueueItem[]> => {
         const lists = await Promise.all(cfg.repos.map((r) => listQueue(gh, r.repo, queueOf(r.repo))));

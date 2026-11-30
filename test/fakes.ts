@@ -21,6 +21,8 @@ export class FakeGitHub {
   clock: () => Date = () => new Date();
   /** What blockedUntil() reports: set it to act as if GitHub rate-limited us. */
   blocked: Date | null = null;
+  /** Whether listOpenPRsIn({comments}) carries comments (false: as if a PR had too many). */
+  listingCarriesComments = true;
   /** Every call made through asGitHub(), by method name. */
   calls: string[] = [];
 
@@ -152,6 +154,13 @@ export class FakeGitHub {
       },
       async listOpenPRs(repo) {
         return self.prs.filter((p) => p.repo === repo && p.state === "OPEN");
+      },
+      async listOpenPRsIn(repos, o) {
+        return repos.flatMap((repo) =>
+          self.prs
+            .filter((p) => p.repo === repo && p.state === "OPEN")
+            .map((p) => (o?.comments && self.listingCarriesComments ? { ...p, comments: structuredClone(self.comments.get(`${repo}#${p.number}`) ?? []) } : p)),
+        );
       },
       async getPR(repo, n) {
         const pr = self.prs.find((p) => p.repo === repo && p.number === n);

@@ -96,6 +96,11 @@ export interface PullRequest {
   mergeCommitSubject?: string | null;
   closingIssues: { repo: string; number: number }[];
   url: string;
+  /**
+   * The PR's conversation comments, oldest first, when the listing was asked for them and they all
+   * fit in it. Undefined means "read them with listComments".
+   */
+  comments?: Comment[];
 }
 
 export type Permission = "admin" | "maintain" | "write" | "triage" | "read" | "none";
@@ -128,6 +133,11 @@ export interface GitHub {
   permission(repo: string, login: string): Promise<Permission>;
 
   listOpenPRs(repo: string): Promise<PullRequest[]>;
+  /**
+   * Open PRs in several repos in one GraphQL query (more pages only for repos that need them),
+   * oldest first per repo. With `comments`, each PR carries its comments when there are at most 100.
+   */
+  listOpenPRsIn(repos: string[], opts?: { comments?: boolean }): Promise<PullRequest[]>;
   getPR(repo: string, n: number): Promise<PullRequest>;
   /** Merged PRs carrying a label, newest first, merged at or after `since`. */
   /** PRs merged since a time, newest first. */
@@ -209,6 +219,27 @@ const PR_FIELDS = `
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 `;
 
+/** Comments fetched with a PR listing; beyond this many, callers read them through REST. */
+const PR_COMMENTS_MAX = 100;
+const PR_COMMENT_FIELDS = `
+  comments(last: ${PR_COMMENTS_MAX}) { totalCount nodes { fullDatabaseId body createdAt updatedAt author { login __typename } } }
+`;
+
+interface GqlComment {
+  /** BigInt, sent as a string: comment ids no longer fit the 32-bit `databaseId`. */
+  fullDatabaseId: string;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+  author: { login: string; __typename: string } | null;
+}
+
+function toComment(c: GqlComment): Comment {
+  // REST names bot accounts "<name>[bot]"; GraphQL gives the bare name.
+  const login = c.author ? (c.author.__typename === "Bot" ? `${c.author.login}[bot]` : c.author.login) : "ghost";
+  return { id: Number(c.fullDatabaseId), body: c.body ?? "", created_at: c.createdAt, updated_at: c.updatedAt, user: login };
+}
+
 interface GqlPR {
   number: number;
   title: string;
@@ -230,6 +261,7 @@ interface GqlPR {
   labels: { nodes: { name: string }[] };
   closingIssuesReferences: { nodes: { number: number; repository: { nameWithOwner: string } }[] };
   commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
+  comments?: { totalCount: number; nodes: GqlComment[] };
 }
 
 function toPR(repo: string, p: GqlPR): PullRequest {
@@ -259,6 +291,7 @@ function toPR(repo: string, p: GqlPR): PullRequest {
       number: n.number,
     })),
     url: p.url,
+    ...(p.comments && p.comments.totalCount <= p.comments.nodes.length ? { comments: p.comments.nodes.map(toComment) } : {}),
   };
 }
 
@@ -592,6 +625,38 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
         after = d.repository.pullRequests.pageInfo.endCursor;
       }
       return out;
+    },
+    async listOpenPRsIn(repos, o = {}) {
+      if (!repos.length) return [];
+      const fields = o.comments ? `${PR_FIELDS}${PR_COMMENT_FIELDS}` : PR_FIELDS;
+      // With comments a page is heavier, so take fewer PRs per page.
+      const first = o.comments ? 25 : 50;
+      const byRepo = new Map<string, PullRequest[]>(repos.map((r) => [r, []]));
+      let pending = repos.map((repo) => ({ repo, after: null as string | null }));
+      for (let round = 0; round < 10 && pending.length; round++) {
+        const vars: Record<string, unknown> = {};
+        const decl: string[] = [];
+        const parts = pending.map((x, i) => {
+          const [owner, name] = split(x.repo);
+          vars[`o${i}`] = owner;
+          vars[`n${i}`] = name;
+          vars[`a${i}`] = x.after;
+          decl.push(`$o${i}:String!,$n${i}:String!,$a${i}:String`);
+          return `r${i}:repository(owner:$o${i},name:$n${i}){pullRequests(states:OPEN,first:${first},after:$a${i},orderBy:{field:CREATED_AT,direction:ASC}){nodes{${fields}} pageInfo{hasNextPage endCursor}}}`;
+        });
+        const d = await gql<Record<string, { pullRequests: { nodes: GqlPR[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>>(
+          `query(${decl.join(",")}){${parts.join(" ")}}`,
+          vars,
+        );
+        const next: typeof pending = [];
+        pending.forEach((x, i) => {
+          const conn = d[`r${i}`]!.pullRequests;
+          byRepo.get(x.repo)!.push(...conn.nodes.map((n) => toPR(x.repo, n)));
+          if (conn.pageInfo.hasNextPage) next.push({ repo: x.repo, after: conn.pageInfo.endCursor });
+        });
+        pending = next;
+      }
+      return [...byRepo.values()].flat();
     },
     async getPR(repo, n) {
       const [owner, name] = split(repo);
