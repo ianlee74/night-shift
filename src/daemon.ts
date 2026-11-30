@@ -67,7 +67,10 @@ export async function runDaemon(): Promise<void> {
   const schedule = () => {
     // Jitter so instances on one project don't poll in lockstep (SPEC §2.2).
     const jitter = Math.floor(Math.random() * 30_000);
-    timer = setTimeout(() => void refreshOverview().finally(schedule), REFRESH_MS + jitter);
+    // After a rate limit, try again soon after it lifts rather than a full interval later.
+    const until = overview?.rateLimitedUntil ? Date.parse(overview.rateLimitedUntil) - Date.now() : NaN;
+    const wait = until > 0 && until < REFRESH_MS ? until + 5_000 : REFRESH_MS;
+    timer = setTimeout(() => void refreshOverview().finally(schedule), wait + jitter);
   };
 
   const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "ui", "dist");

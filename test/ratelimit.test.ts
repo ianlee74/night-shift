@@ -192,3 +192,23 @@ describe("scheduler", () => {
     expect(store.recentEvents(10).filter((e) => /rate limit/.test(e.message))).toHaveLength(1);
   });
 });
+
+describe("cooldown escalation", () => {
+  it("doubles the pause on rate limits in a row and resets after a success", async () => {
+    let limited = true;
+    const { gh, clock } = client(() => (limited ? json({ message: "You have exceeded a secondary rate limit." }, 403) : json({ login: "me" })));
+    const g = await gh;
+    const pause = async () => {
+      const e = (await g.viewerLogin().catch((x: unknown) => x)) as RateLimitedError;
+      return e.until.getTime() - clock.t;
+    };
+    expect(await pause()).toBe(60_000);
+    clock.t += 60_001;
+    expect(await pause()).toBe(120_000);
+    clock.t += 120_001;
+    limited = false;
+    expect(await g.viewerLogin()).toBe("me");
+    limited = true;
+    expect(await pause()).toBe(60_000);
+  });
+});

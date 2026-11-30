@@ -119,14 +119,17 @@ own use small:
   worked out from the queue, PR and question listings it already reads. Only a queue defined as a
   search uses the search API.
 - **Conditional reads.** Every REST GET sends the ETag it last saw; GitHub answers 304 when nothing
-  changed, which doesn't count against the rate limit, and the client reuses its kept copy.
+  changed, which doesn't count against the primary (hourly) limit, and the client reuses its kept
+  copy. It doesn't help with secondary limits, which pacing and backing off cover.
 - **Pacing.** Search calls run one at a time, GraphQL two and other REST calls four. Writes are
   spaced at least a second apart. One client is shared by the scheduler and the Overview.
-- **Overview refreshes:** every 5 minutes, and at most four a minute however often "Refresh now"
-  or a restart asks (a request inside 15 seconds gets the snapshot already held).
+- **Overview refreshes:** every 5 minutes (or just after a rate limit lifts), and at most four a
+  minute however often "Refresh now" or a restart asks (a request inside 15 seconds gets the
+  snapshot already held). Project settings keep their GitHub part for a minute and poll every 5.
 - **Backing off.** A 429, or a 403 that is a rate limit (a `retry-after` header, no requests
   remaining, or a "rate limit" message), pauses that API (search, GraphQL or REST) until
-  `retry-after`, the reset time, or a minute. Calls on it fail fast until then; scheduler ticks are
+  `retry-after`, the reset time, or a minute that doubles on each hit in a row (up to 15). Calls on
+  it fail fast until then; scheduler ticks are
   skipped while REST or GraphQL is paused, with one event logged; Overview keeps its last good
   snapshot and says when updates resume. A 403 for missing permission is an ordinary error.
 

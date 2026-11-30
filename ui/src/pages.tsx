@@ -298,7 +298,7 @@ const JOBS: [string, string][] = [
 
 function ProjectSettings({ repo, status, onChange }: { repo: string; status?: StatusResponse["projects"][number]; onChange: () => void }) {
   const enc = encodeURIComponent(repo);
-  const q = usePoll<ProjectConfigResponse>(`/api/projects/${enc}/config`, 60_000);
+  const q = usePoll<ProjectConfigResponse>(`/api/projects/${enc}/config`, 5 * 60_000);
   const [yaml, setYaml] = useState<string | null>(null);
   const [secret, setSecret] = useState("");
   const a = useAction();

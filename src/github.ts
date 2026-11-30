@@ -165,8 +165,9 @@ export interface GitHubOptions {
 
 /** Calls in flight at once per bucket. Search runs one at a time: GitHub limits it hardest. */
 const CONCURRENCY: Record<RateBucket, number> = { search: 1, graphql: 2, core: 4 };
-/** Pause after a rate-limit reply that names no reset time. */
+/** Pause after a rate-limit reply that names no reset time; doubles on each hit in a row. */
 const DEFAULT_COOLDOWN_MS = 60_000;
+const MAX_COOLDOWN_MS = 15 * 60_000;
 /** Conditional-GET cache entries kept (bodies of unchanged reads; GitHub answers 304 for free). */
 const ETAG_CACHE_MAX = 1000;
 /** GitHub asks for at least a second between writes (POST, PATCH, PUT, DELETE). */
@@ -304,6 +305,7 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     core: new Slots(CONCURRENCY.core),
   };
   const blocked = new Map<RateBucket, number>();
+  const strikes = new Map<RateBucket, number>();
   const etags = new Map<string, { etag: string; body: string; type: string }>();
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let writeChain: Promise<void> = Promise.resolve();
@@ -342,7 +344,9 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     } catch {}
     const limited = res.status === 429 || retryAfter > 0 || remaining === "0" || /rate limit/i.test(message);
     if (!limited) return;
-    let until = now() + DEFAULT_COOLDOWN_MS;
+    const strike = (strikes.get(bucket) ?? 0) + 1;
+    strikes.set(bucket, strike);
+    let until = now() + Math.min(DEFAULT_COOLDOWN_MS * 2 ** (strike - 1), MAX_COOLDOWN_MS);
     if (retryAfter > 0) until = now() + retryAfter * 1000;
     else if (remaining === "0" && reset > 0) until = Math.max(reset * 1000, now() + 1000);
     blocked.set(bucket, Math.max(blocked.get(bucket) ?? 0, until));
@@ -383,11 +387,13 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
       });
       if (res.status === 304 && cached && key) {
+        strikes.delete(bucket);
         etags.delete(key);
         etags.set(key, cached);
         return new Response(cached.body, { status: 200, headers: { "content-type": cached.type } });
       }
       await checkRateLimit(res, bucket);
+      if (res.ok) strikes.delete(bucket);
       const etag = res.headers.get("etag");
       if (key && res.status === 200 && etag) {
         const body = await res.clone().text();

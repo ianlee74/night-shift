@@ -242,31 +242,47 @@ export function registerActionRoutes(app: FastifyInstance, ap: NightShift) {
 
   // ----- project settings (shared, saved by PR) -----
 
+  const CONFIG_LIVE_MS = 60_000;
+  const configLive = new Map<string, { at: number; data: { working: { ticket: string; job: string; instance: string; since: string }[]; openConfigPRs: { number: number; url: string; title: string }[]; secret: boolean | null; workflow: boolean | null } }>();
+  app.addHook("onResponse", async (req) => {
+    if (req.method !== "GET" && req.url.startsWith("/api/projects/")) configLive.clear();
+  });
   app.get<{ Params: { key: string } }>("/api/projects/:key/config", async (req, reply) => {
     const key = decodeURIComponent(req.params.key);
     const entry = ap.reloadSettings().projects.find((p) => p.repo.toLowerCase() === key.toLowerCase());
     if (!entry) return bad(reply, "no such project", 404);
     const p = project(entry.repo);
-    const working: { ticket: string; job: string; instance: string; since: string }[] = [];
-    const openConfigPRs = (await gh.listOpenPRs(entry.repo).catch(() => []))
-      .filter((x) => x.headRefName.startsWith(CONFIG_BRANCH_PREFIX))
-      .map((x) => ({ number: x.number, url: x.url, title: x.title }));
-    // "Working now" from live claims on in-progress tickets.
-    if (p) {
-      for (const r of p.cfg.repos) {
-        for (const issue of (await listQueue(gh, r.repo, triageQueue(p.cfg, r.repo)).catch(() => [])).filter((i) => i.assignees.length)) {
-          const c = liveClaim(await claimsOn(gh, issue.repo, issue.number), "triage");
-          if (c) working.push({ ticket: shortOf(p.cfg, `${issue.repo}#${issue.number}`), job: "triage", instance: c.instance, since: c.createdAt.toISOString() });
+    // The GitHub part is kept for a minute (and dropped after any change under /api/projects), so
+    // open settings pages don't each cost a round of GitHub calls per poll (SPEC §2.4).
+    const ckey = entry.repo.toLowerCase();
+    let live = configLive.get(ckey);
+    if (!live || Date.now() - live.at > CONFIG_LIVE_MS) {
+      live = { at: Date.now(), data: await (async () => {
+        const working: { ticket: string; job: string; instance: string; since: string }[] = [];
+        const openConfigPRs = (await gh.listOpenPRs(entry.repo).catch(() => []))
+          .filter((x) => x.headRefName.startsWith(CONFIG_BRANCH_PREFIX))
+          .map((x) => ({ number: x.number, url: x.url, title: x.title }));
+        // "Working now" from live claims on in-progress tickets.
+        if (p) {
+          for (const r of p.cfg.repos) {
+            for (const issue of (await listQueue(gh, r.repo, triageQueue(p.cfg, r.repo)).catch(() => [])).filter((i) => i.assignees.length)) {
+              const c = liveClaim(await claimsOn(gh, issue.repo, issue.number), "triage");
+              if (c) working.push({ ticket: shortOf(p.cfg, `${issue.repo}#${issue.number}`), job: "triage", instance: c.instance, since: c.createdAt.toISOString() });
+            }
+            for (const issue of (await listQueue(gh, r.repo, readyQueue(p.cfg, r.repo)).catch(() => [])).filter((i) => i.assignees.length)) {
+              const c = liveClaim(await claimsOn(gh, issue.repo, issue.number), "implement");
+              if (c) working.push({ ticket: shortOf(p.cfg, `${issue.repo}#${issue.number}`), job: "implement", instance: c.instance, since: c.createdAt.toISOString() });
+            }
+          }
         }
-        for (const issue of (await listQueue(gh, r.repo, readyQueue(p.cfg, r.repo)).catch(() => [])).filter((i) => i.assignees.length)) {
-          const c = liveClaim(await claimsOn(gh, issue.repo, issue.number), "implement");
-          if (c) working.push({ ticket: shortOf(p.cfg, `${issue.repo}#${issue.number}`), job: "implement", instance: c.instance, since: c.createdAt.toISOString() });
-        }
-      }
+        let secret: boolean | null = null;
+        if (p?.cfg.release_notes) secret = await gh.secretExists(entry.repo, p.cfg.release_notes.secret).catch(() => null);
+        const workflow = p?.cfg.release_notes ? await gh.workflowExists(entry.repo, p.cfg.release_notes.workflow).catch(() => null) : null;
+        return { working, openConfigPRs, secret, workflow };
+      })() };
+      configLive.set(ckey, live);
     }
-    let secret: boolean | null = null;
-    if (p?.cfg.release_notes) secret = await gh.secretExists(entry.repo, p.cfg.release_notes.secret).catch(() => null);
-    const workflow = p?.cfg.release_notes ? await gh.workflowExists(entry.repo, p.cfg.release_notes.workflow).catch(() => null) : null;
+    const { working, openConfigPRs, secret, workflow } = live.data;
     return {
       repo: entry.repo,
       config: p?.cfg ?? null,
