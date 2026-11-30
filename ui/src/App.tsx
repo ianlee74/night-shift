@@ -131,6 +131,12 @@ function OverviewPage({ data, error, reload }: { data: OverviewResponse | null; 
       {error && <p className="banner bad">Can't reach the daemon: {error.message}</p>}
       {!data && !error && <p className="muted">Loading…</p>}
       {data?.overview?.error && <p className="banner bad">GitHub: {data.overview.error}</p>}
+      {data?.overview?.rateLimitedUntil && new Date(data.overview.rateLimitedUntil).getTime() > Date.now() && (
+        <p className="banner bad">
+          GitHub's rate limit paused updates until {new Date(data.overview.rateLimitedUntil).toLocaleTimeString()}. This is
+          the last good snapshot.
+        </p>
+      )}
       {data && !data.overview && <p className="muted">Counting work on GitHub…</p>}
       {data?.overview && data.overview.projects.length === 0 && (
         <p className="banner">

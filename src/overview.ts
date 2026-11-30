@@ -1,12 +1,12 @@
 import type { AppSettings } from "./appSettings.js";
-import { createGitHub, qLabel } from "./github.js";
+import { RateLimitedError, type GitHub } from "./github.js";
 import { linkedTickets } from "./jobs/implementation.js";
-import { labelsFor, listQueue, queueQualifiers, readyQueue, triageQueue, type Queue } from "./queue.js";
+import { labelsFor, listQueue, readyQueue, triageQueue, type Queue } from "./queue.js";
 import { loadProject } from "./projects.js";
 
 /**
- * Read-only snapshot for the Overview screen (milestone 1). Counts come from GitHub search, a few
- * queries per project, so a refresh costs no model tokens.
+ * Read-only snapshot for the Overview screen. Counts are worked out from the queue, PR and
+ * question listings (no GitHub search), so a refresh costs no model tokens and little rate limit.
  */
 
 export type JobKey = "triage" | "implementation" | "pull_requests";
@@ -56,20 +56,16 @@ export interface ProjectOverview {
 
 export interface Overview {
   refreshedAt: string;
+  /** Set when the last refresh hit GitHub's rate limit; the rest is the last good snapshot. */
+  rateLimitedUntil?: string;
   login?: string;
   error?: string;
   projects: ProjectOverview[];
 }
 
-export async function buildOverview(settings: AppSettings): Promise<Overview> {
+export async function buildOverview(settings: AppSettings, gh: GitHub | null, login?: string): Promise<Overview> {
   const refreshedAt = new Date().toISOString();
-  let gh;
-  try {
-    gh = await createGitHub();
-  } catch (e) {
-    return { refreshedAt, error: (e as Error).message, projects: [] };
-  }
-  const login = await gh.viewerLogin().catch(() => undefined);
+  if (!gh) return { refreshedAt, error: "GitHub CLI is not signed in. Run `gh auth login`, then restart.", projects: [] };
   const projects: ProjectOverview[] = [];
 
   for (const entry of settings.projects) {
@@ -78,6 +74,7 @@ export async function buildOverview(settings: AppSettings): Promise<Overview> {
     try {
       loaded = await loadProject(entry, gh);
     } catch (e) {
+      if (e instanceof RateLimitedError) throw e;
       projects.push({ ...base, name: entry.repo, configSource: "", error: (e as Error).message });
       continue;
     }
@@ -86,34 +83,9 @@ export async function buildOverview(settings: AppSettings): Promise<Overview> {
       continue;
     }
     const cfg = loaded.config;
-    // Repos can name their labels and queues differently, so each count is one search per group
-    // of repos that share the same qualifiers, summed.
-    const count = async (qualifiers: (repo: string) => string | null) => {
-      const groups = new Map<string, string[]>();
-      for (const r of cfg.repos) {
-        const q = qualifiers(r.repo);
-        if (q !== null) groups.set(q, [...(groups.get(q) ?? []), r.repo]);
-      }
-      const counts = await Promise.all(
-        [...groups].map(([q, repos]) => gh.searchCount(`${repos.map((r) => `repo:${r}`).join(" ")} is:open ${q}`)),
-      );
-      return counts.reduce((a, b) => a + b, 0);
-    };
-    const tq = (repo: string) => queueQualifiers(triageQueue(cfg, repo));
-    const rq = (repo: string) => queueQualifiers(readyQueue(cfg, repo));
     try {
-      const [triageWaiting, triaging, readyWaiting, readyAssigned, prsOpen, needsYou] = await Promise.all([
-        count((r) => `is:issue ${tq(r)} no:assignee`),
-        count((r) => `is:issue ${tq(r)} assignee:*`),
-        count((r) => `is:issue ${rq(r)} no:assignee`),
-        count((r) => `is:issue ${rq(r)} assignee:*`),
-        login ? count(() => `is:pr author:${login}`) : Promise.resolve(0),
-        count((r) => {
-          const q = labelsFor(cfg, r).question;
-          return q ? `is:issue ${qLabel(q)}` : null;
-        }),
-      ]);
-      // The queues themselves: one listing per repo and job, plus open PRs to spot linked tickets.
+      // Everything comes from listings (label queues are plain REST reads, which GitHub answers
+      // with a free 304 when nothing changed); counts are worked out from them, not searched.
       const prs = (await Promise.all(cfg.repos.map((r) => gh.listOpenPRs(r.repo)))).flat();
       const linked = linkedTickets(prs);
       const list = async (queueOf: (repo: string) => Queue): Promise<QueueItem[]> => {
@@ -139,9 +111,25 @@ export async function buildOverview(settings: AppSettings): Promise<Overview> {
             };
           });
       };
+      const triageList = await list((r) => triageQueue(cfg, r));
+      const readyList = await list((r) => readyQueue(cfg, r));
+      const questions = await Promise.all(
+        cfg.repos.map((r) => {
+          const q = labelsFor(cfg, r.repo).question;
+          return q ? gh.listIssues(r.repo, { label: q }) : Promise.resolve([]);
+        }),
+      );
+      const needsYou = questions.flat().length;
+      const unassigned = (l: QueueItem[]) => l.filter((i) => !i.assignees.length).length;
+      const triageWaiting = unassigned(triageList);
+      const triaging = triageList.length - triageWaiting;
+      const readyWaiting = unassigned(readyList);
+      const readyAssigned = readyList.length - readyWaiting;
+      const me = login?.toLowerCase();
+      const prsOpen = me ? prs.filter((x) => x.author.toLowerCase() === me).length : 0;
       const queues = {
-        triage: cfg.jobs.triage.enabled ? await list((r) => triageQueue(cfg, r)) : [],
-        implementation: cfg.jobs.implementation.enabled ? await list((r) => readyQueue(cfg, r)) : [],
+        triage: cfg.jobs.triage.enabled ? triageList : [],
+        implementation: cfg.jobs.implementation.enabled ? readyList : [],
       };
       const paused = new Set(entry.paused);
       projects.push({
@@ -185,6 +173,7 @@ export async function buildOverview(settings: AppSettings): Promise<Overview> {
         ],
       });
     } catch (e) {
+      if (e instanceof RateLimitedError) throw e;
       projects.push({ ...base, name: cfg.name, configSource: loaded.source, error: (e as Error).message });
     }
   }

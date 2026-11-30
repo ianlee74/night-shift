@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { instanceName, loadAppSettings } from "./appSettings.js";
 import { createGitHub } from "./github.js";
 import { NightShift } from "./nightShift.js";
+import { RateLimitedError } from "./github.js";
 import { buildOverview, type Overview } from "./overview.js";
 import { ensureAppHome, paths } from "./paths.js";
 import { ClaudeRunner } from "./runner.js";
@@ -18,6 +19,8 @@ export interface DaemonInfo {
 }
 
 const REFRESH_MS = 5 * 60_000;
+/** At most four overview refreshes a minute, however often "Refresh now" or a restart asks. */
+export const OVERVIEW_MIN_GAP_MS = 15_000;
 
 /** Runs the daemon in this process until it is shut down. */
 export async function runDaemon(): Promise<void> {
@@ -36,20 +39,14 @@ export async function runDaemon(): Promise<void> {
   if (interrupted) store.addEvent({ kind: "daemon", message: `${interrupted} run(s) marked interrupted` });
 
   let overview: Overview | null = null;
-  let refreshing: Promise<void> | null = null;
-  const refreshOverview = () => {
-    refreshing ??= buildOverview(loadAppSettings())
-      .then((o) => {
-        overview = o;
-      })
-      .catch((e: Error) => {
-        store.addEvent({ kind: "error", message: `Overview refresh failed: ${e.message}` });
-      })
-      .finally(() => {
-        refreshing = null;
-      });
-    return refreshing;
-  };
+  const refreshOverview = overviewRefresher({
+    build: () => buildOverview(loadAppSettings(), gh, login),
+    get: () => overview,
+    set: (o) => {
+      overview = o;
+    },
+    onError: (e) => store.addEvent({ kind: "error", message: `Overview refresh failed: ${e.message}` }),
+  });
 
   // The scheduler needs a signed-in gh; without one the daemon still serves the read-only views.
   let nightShift: NightShift | null = null;
@@ -119,4 +116,42 @@ export function readDaemonInfo(): DaemonInfo | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * One overview refresh at a time, and none sooner than OVERVIEW_MIN_GAP_MS after the last: a
+ * request inside the gap gets the snapshot already held. When GitHub's rate limit stops a refresh,
+ * the last good snapshot stays, marked with when the limit lifts.
+ */
+export function overviewRefresher(d: {
+  build: () => Promise<Overview>;
+  get: () => Overview | null;
+  set: (o: Overview) => void;
+  onError: (e: Error) => void;
+  now?: () => number;
+  minGapMs?: number;
+}): () => Promise<void> {
+  const now = d.now ?? Date.now;
+  const gap = d.minGapMs ?? OVERVIEW_MIN_GAP_MS;
+  let refreshing: Promise<void> | null = null;
+  let lastStart = -Infinity;
+  return () => {
+    if (refreshing) return refreshing;
+    if (now() - lastStart < gap && d.get()) return Promise.resolve();
+    lastStart = now();
+    refreshing = d
+      .build()
+      .then((o) => d.set(o))
+      .catch((e: Error) => {
+        const prev = d.get();
+        if (e instanceof RateLimitedError) {
+          d.set({ ...(prev ?? { refreshedAt: new Date(now()).toISOString(), projects: [] }), rateLimitedUntil: e.until.toISOString() });
+        }
+        d.onError(e);
+      })
+      .finally(() => {
+        refreshing = null;
+      });
+    return refreshing;
+  };
 }

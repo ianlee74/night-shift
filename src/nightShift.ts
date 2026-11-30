@@ -37,6 +37,7 @@ export class NightShift {
   private settings: AppSettings;
   private timer: NodeJS.Timeout | undefined;
   private ticking: Promise<void> | null = null;
+  private loggedBlock = false;
   /** Ticks and "Start now" run one at a time, so both can't launch the same ticket. */
   private chain: Promise<unknown> = Promise.resolve();
   private lastAuthCheck = 0;
@@ -126,6 +127,14 @@ export class NightShift {
     this.ticking ??= this.serial(async () => {
       {
         this.reloadSettings();
+        // While GitHub has us rate-limited, every call would fail fast; wait for it to lift.
+        const blocked = this.d.gh.blockedUntil?.();
+        if (blocked && !this.loggedBlock) {
+          this.loggedBlock = true;
+          this.d.store.addEvent({ kind: "error", message: `GitHub rate limit: jobs wait until ${blocked.toLocaleTimeString()}` });
+        }
+        if (blocked) return;
+        this.loggedBlock = false;
         await this.checkAuth();
         await this.engine.renewClaims();
         for (const p of await this.loadProjects()) {

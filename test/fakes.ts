@@ -19,6 +19,10 @@ export class FakeGitHub {
   workflows = new Set<string>();
   private nextId = 1000;
   clock: () => Date = () => new Date();
+  /** What blockedUntil() reports: set it to act as if GitHub rate-limited us. */
+  blocked: Date | null = null;
+  /** Every call made through asGitHub(), by method name. */
+  calls: string[] = [];
 
   constructor(readonly login = "bot") {
     this.perms.set(login, "admin");
@@ -58,6 +62,9 @@ export class FakeGitHub {
   asGitHub(): GitHub {
     const self = this;
     const impl: Partial<GitHub> = {
+      blockedUntil() {
+        return self.blocked;
+      },
       async viewerLogin() {
         return self.login;
       },
@@ -184,6 +191,7 @@ export class FakeGitHub {
     return new Proxy(impl as GitHub, {
       get(t, k) {
         const v = (t as Record<string | symbol, unknown>)[k];
+        if (typeof k === "string" && k !== "then" && k !== "blockedUntil") self.calls.push(k);
         if (v === undefined && typeof k === "string" && k !== "then") {
           return () => {
             throw new Error(`FakeGitHub.${k} not implemented`);

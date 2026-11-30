@@ -16,6 +16,29 @@ export class GitHubError extends Error {
   }
 }
 
+/** GitHub's rate limits are split by API: search, GraphQL, and the rest of REST ("core"). */
+export type RateBucket = "search" | "graphql" | "core";
+
+/**
+ * GitHub said to slow down (a 429, or a 403 for a primary or secondary rate limit). Calls on that
+ * bucket fail fast with this error until `until`, instead of adding to the problem.
+ */
+export class RateLimitedError extends GitHubError {
+  constructor(
+    message: string,
+    readonly bucket: RateBucket,
+    readonly until: Date,
+  ) {
+    super(message, 429);
+  }
+}
+
+export function bucketOf(path: string): RateBucket {
+  if (path.startsWith("/search/")) return "search";
+  if (path.startsWith("/graphql")) return "graphql";
+  return "core";
+}
+
 export interface RepoInfo {
   full_name: string;
   default_branch: string;
@@ -127,6 +150,43 @@ export interface GitHub {
   /** Writes an Actions secret. The value goes to `gh secret set` on stdin, never on a command line. */
   setSecret(repo: string, name: string, value: string): Promise<void>;
   secretExists(repo: string, name: string): Promise<boolean>;
+  /** When GitHub's rate limit has REST or GraphQL calls paused, the time they resume. */
+  blockedUntil?(): Date | null;
+}
+
+export interface GitHubOptions {
+  apiBase?: string;
+  /** For tests; otherwise `gh auth token`. */
+  token?: string;
+  fetch?: typeof fetch;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Calls in flight at once per bucket. Search runs one at a time: GitHub limits it hardest. */
+const CONCURRENCY: Record<RateBucket, number> = { search: 1, graphql: 2, core: 4 };
+/** Pause after a rate-limit reply that names no reset time. */
+const DEFAULT_COOLDOWN_MS = 60_000;
+/** Conditional-GET cache entries kept (bodies of unchanged reads; GitHub answers 304 for free). */
+const ETAG_CACHE_MAX = 1000;
+/** GitHub asks for at least a second between writes (POST, PATCH, PUT, DELETE). */
+const WRITE_GAP_MS = 1000;
+
+/** A counting semaphore: at most `n` holders at once, the rest wait in order. */
+class Slots {
+  private active = 0;
+  private waiting: (() => void)[] = [];
+  constructor(private readonly n: number) {}
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.active >= this.n) await new Promise<void>((r) => this.waiting.push(r));
+    this.active++;
+    try {
+      return await fn();
+    } finally {
+      this.active--;
+      this.waiting.shift()?.();
+    }
+  }
 }
 
 export async function ghToken(): Promise<string> {
@@ -232,26 +292,110 @@ function split(repo: string): [string, string] {
   return [o!, n!];
 }
 
-export async function createGitHub(apiBase = "https://api.github.com"): Promise<GitHub> {
-  const token = await ghToken();
+export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
+  const apiBase = opts.apiBase ?? "https://api.github.com";
+  const token = opts.token ?? (await ghToken());
+  const doFetch = opts.fetch ?? fetch;
+  const now = opts.now ?? Date.now;
   const permCache = new Map<string, { p: Permission; at: number }>();
+  const slots: Record<RateBucket, Slots> = {
+    search: new Slots(CONCURRENCY.search),
+    graphql: new Slots(CONCURRENCY.graphql),
+    core: new Slots(CONCURRENCY.core),
+  };
+  const blocked = new Map<RateBucket, number>();
+  const etags = new Map<string, { etag: string; body: string; type: string }>();
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let writeChain: Promise<void> = Promise.resolve();
+  let lastWrite = -Infinity;
+  /** Spaces writes WRITE_GAP_MS apart, in call order. */
+  function writeTurn(): Promise<void> {
+    const turn = writeChain.then(async () => {
+      const wait = lastWrite + WRITE_GAP_MS - now();
+      if (wait > 0) await sleep(wait);
+      lastWrite = now();
+    });
+    writeChain = turn.catch(() => {});
+    return turn;
+  }
+
+  function checkBlocked(bucket: RateBucket) {
+    const until = blocked.get(bucket);
+    if (until === undefined) return;
+    if (now() >= until) {
+      blocked.delete(bucket);
+      return;
+    }
+    const at = new Date(until);
+    throw new RateLimitedError(`GitHub rate limit: ${bucket} calls paused until ${at.toLocaleTimeString()}`, bucket, at);
+  }
+
+  /** A 429, or a 403 that is a rate limit (not a permission problem): pause the bucket. */
+  async function checkRateLimit(res: Response, bucket: RateBucket): Promise<void> {
+    if (res.status !== 429 && res.status !== 403) return;
+    const retryAfter = Number(res.headers.get("retry-after"));
+    const remaining = res.headers.get("x-ratelimit-remaining");
+    const reset = Number(res.headers.get("x-ratelimit-reset"));
+    let message = "";
+    try {
+      message = ((await res.clone().json()) as { message?: string }).message ?? "";
+    } catch {}
+    const limited = res.status === 429 || retryAfter > 0 || remaining === "0" || /rate limit/i.test(message);
+    if (!limited) return;
+    let until = now() + DEFAULT_COOLDOWN_MS;
+    if (retryAfter > 0) until = now() + retryAfter * 1000;
+    else if (remaining === "0" && reset > 0) until = Math.max(reset * 1000, now() + 1000);
+    blocked.set(bucket, Math.max(blocked.get(bucket) ?? 0, until));
+    const at = new Date(until);
+    throw new RateLimitedError(
+      `GitHub rate limit: ${bucket} calls paused until ${at.toLocaleTimeString()} (${message.slice(0, 120) || `HTTP ${res.status}`})`,
+      bucket,
+      at,
+    );
+  }
 
   async function request(
     method: string,
     path: string,
     init: { accept?: string; body?: unknown } = {},
   ): Promise<Response> {
-    const headers: Record<string, string> = {
-      authorization: `Bearer ${token}`,
-      accept: init.accept ?? "application/vnd.github+json",
-      "x-github-api-version": "2022-11-28",
-      "user-agent": "night-shift",
-    };
-    if (init.body !== undefined) headers["content-type"] = "application/json";
-    return fetch(`${apiBase}${path}`, {
-      method,
-      headers,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    const bucket = bucketOf(path);
+    checkBlocked(bucket);
+    if (method !== "GET" && bucket === "core") await writeTurn();
+    return slots[bucket].run(async () => {
+      checkBlocked(bucket);
+      const accept = init.accept ?? "application/vnd.github+json";
+      const headers: Record<string, string> = {
+        authorization: `Bearer ${token}`,
+        accept,
+        "x-github-api-version": "2022-11-28",
+        "user-agent": "night-shift",
+      };
+      if (init.body !== undefined) headers["content-type"] = "application/json";
+      // Conditional GETs: an unchanged resource comes back 304, which GitHub doesn't count
+      // against the rate limit, and we answer from the copy we kept.
+      const key = method === "GET" ? `${accept} ${path}` : null;
+      const cached = key ? etags.get(key) : undefined;
+      if (cached) headers["if-none-match"] = cached.etag;
+      const res = await doFetch(`${apiBase}${path}`, {
+        method,
+        headers,
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      });
+      if (res.status === 304 && cached && key) {
+        etags.delete(key);
+        etags.set(key, cached);
+        return new Response(cached.body, { status: 200, headers: { "content-type": cached.type } });
+      }
+      await checkRateLimit(res, bucket);
+      const etag = res.headers.get("etag");
+      if (key && res.status === 200 && etag) {
+        const body = await res.clone().text();
+        etags.delete(key);
+        etags.set(key, { etag, body, type: res.headers.get("content-type") ?? "application/json" });
+        if (etags.size > ETAG_CACHE_MAX) etags.delete(etags.keys().next().value!);
+      }
+      return res;
     });
   }
 
@@ -288,6 +432,14 @@ export async function createGitHub(apiBase = "https://api.github.com"): Promise<
   }
 
   const gh: GitHub = {
+    blockedUntil() {
+      let latest = 0;
+      for (const b of ["core", "graphql"] as const) {
+        const u = blocked.get(b);
+        if (u !== undefined && u > now() && u > latest) latest = u;
+      }
+      return latest ? new Date(latest) : null;
+    },
     async viewerLogin() {
       return (await json<{ login: string }>("GET", "/user")).login;
     },

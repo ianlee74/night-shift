@@ -111,7 +111,7 @@ export interface EventRow {
 export interface OverviewResponse {
   instance: string;
   startedAt: string;
-  overview: { refreshedAt: string; login?: string; error?: string; projects: ProjectOverview[] } | null;
+  overview: { refreshedAt: string; rateLimitedUntil?: string; login?: string; error?: string; projects: ProjectOverview[] } | null;
   activeRuns: Run[];
   recentEvents: EventRow[];
 }
