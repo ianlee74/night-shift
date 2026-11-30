@@ -203,7 +203,7 @@ const QUEUE_JOBS: QueueJob[] = ["triage", "implementation"];
 
 function Queues({ project, reload }: { project: ProjectOverview; reload: () => Promise<void> }) {
   return (
-    <div className="twocol">
+    <div className="stack">
       {QUEUE_JOBS.map((job) => (
         <QueueList key={job} project={project} job={job} rows={project.queues?.[job] ?? []} reload={reload} />
       ))}
