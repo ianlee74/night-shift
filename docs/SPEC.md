@@ -89,7 +89,7 @@ its page if others need it).
 | --- | --- | --- |
 | Scheduler | One loop per enabled project × job. Default interval 5 min, plus an immediate cycle when a run ends or the user acts in the UI. | Off-minute jitter so instances don't poll in lockstep. |
 | Jobs | Deterministic logic of each job (§6). | Ported from the supervisor halves of the current skills. |
-| GitHub layer | Typed client over REST/GraphQL. Takes its token from `gh auth token`, so there is one GitHub sign-in per user. | `gh` is a prerequisite. Rate-limit aware, and uses ETags for conditional requests. |
+| GitHub layer | Typed client over REST/GraphQL. Takes its token from `gh auth token`, so there is one GitHub sign-in per user. | `gh` is a prerequisite. Rate-limit aware (§2.4), and uses ETags for conditional requests. |
 | Coordinator | Claims on tickets and PRs (triage, implement, resolve, merge) (§8). | All on GitHub. |
 | Runner | `start`, `status`, `send` (resume with a message), `stop`, `cleanup`. | §5. |
 | Worktree manager | Creates one worktree per run from the user's local checkout and removes it after the run's work is merged or abandoned. | Worktrees live under the app data folder, not inside the checkout. |
@@ -109,6 +109,26 @@ its page if others need it).
   stabilizes.
 
 ---
+
+### 2.4 GitHub rate limits
+
+The app shares the user's GitHub rate limits with everything else signed in as them, so it keeps its
+own use small:
+
+- **No search for label queues.** Overview counts (waiting, in progress, open PRs, needs you) are
+  worked out from the queue, PR and question listings it already reads. Only a queue defined as a
+  search uses the search API.
+- **Conditional reads.** Every REST GET sends the ETag it last saw; GitHub answers 304 when nothing
+  changed, which doesn't count against the rate limit, and the client reuses its kept copy.
+- **Pacing.** Search calls run one at a time, GraphQL two and other REST calls four. Writes are
+  spaced at least a second apart. One client is shared by the scheduler and the Overview.
+- **Overview refreshes:** every 5 minutes, and at most four a minute however often "Refresh now"
+  or a restart asks (a request inside 15 seconds gets the snapshot already held).
+- **Backing off.** A 429, or a 403 that is a rate limit (a `retry-after` header, no requests
+  remaining, or a "rate limit" message), pauses that API (search, GraphQL or REST) until
+  `retry-after`, the reset time, or a minute. Calls on it fail fast until then; scheduler ticks are
+  skipped while REST or GraphQL is paused, with one event logged; Overview keeps its last good
+  snapshot and says when updates resume. A 403 for missing permission is an ordinary error.
 
 ## 3. Skills
 
@@ -564,7 +584,7 @@ Repo names (without owners) must be unique in a project, since they name the wor
   project here, the job enabled for everyone, Claude signed in and not usage-limited, and every
   other queue check (unassigned, no open PR, no question waiting, no live claim). A pause on this
   instance doesn't stop it. It runs between scheduler ticks, never alongside one.
-- **Listing:** Overview lists each queue from the 5-minute GitHub refresh, with each ticket's
+- **Listing:** Overview lists each queue from the 5-minute GitHub refresh (§2.4), with each ticket's
   state: queued, running here, waiting here, assigned, waiting on a question or already has a PR. Only queued
   tickets can be started.
 
