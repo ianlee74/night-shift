@@ -65,7 +65,7 @@ export interface QueueRow {
   url: string;
   created_at: string;
   assignees: string[];
-  status: "queued" | "running" | "assigned" | "question" | "has-pr";
+  status: "queued" | "running" | "waiting" | "assigned" | "question" | "has-pr";
   note: string;
 }
 

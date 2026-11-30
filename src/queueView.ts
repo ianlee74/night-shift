@@ -7,7 +7,7 @@ import type { Store } from "./store.js";
  * machine), with each ticket's state. Only "queued" tickets can be started now.
  */
 
-export type QueueStatus = "queued" | "running" | "assigned" | "question" | "has-pr";
+export type QueueStatus = "queued" | "running" | "waiting" | "assigned" | "question" | "has-pr";
 
 export interface QueueRow extends QueueItem {
   status: QueueStatus;
@@ -18,14 +18,16 @@ export interface QueueRow extends QueueItem {
 const RUN_JOB: Record<QueueJob, string> = { triage: "triage", implementation: "implement" };
 
 export function queueRows(store: Store, project: string, job: QueueJob, items: QueueItem[]): QueueRow[] {
-  const running = new Set(
+  const runs = new Map(
     store
       .activeRuns()
       .filter((r) => r.job === RUN_JOB[job] && r.ticket)
-      .map((r) => r.ticket!.toLowerCase()),
+      .map((r) => [r.ticket!.toLowerCase(), r.status]),
   );
   return orderQueue(items, store.queueOrder(project, job)).map((i): QueueRow => {
-    if (running.has(i.ref.toLowerCase())) return { ...i, status: "running", note: "Running here" };
+    const run = runs.get(i.ref.toLowerCase());
+    if (run === "running") return { ...i, status: "running", note: "Running here" };
+    if (run) return { ...i, status: "waiting", note: "A run here is waiting (question, review or a blocker)" };
     if (i.hasPr) return { ...i, status: "has-pr", note: "Has an open PR" };
     if (i.question) return { ...i, status: "question", note: "Waiting on an answer" };
     if (i.assignees.length) return { ...i, status: "assigned", note: `Assigned to ${i.assignees.join(", ")}` };

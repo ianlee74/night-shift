@@ -199,7 +199,8 @@ export class ImplementationJob {
     const issue = await gh.getIssue(repo, number);
     if (issue.state !== "open") return "The ticket is closed.";
     if (!(await inQueue(gh, issue, readyQueue(p.cfg, repo)))) return "The ticket isn't in the implementation queue.";
-    const linked = linkedTickets(await gh.listOpenPRs(repo));
+    // A PR in any project repo can close it, as in the cycle.
+    const linked = linkedTickets((await Promise.all(p.cfg.repos.map((r) => gh.listOpenPRs(r.repo)))).flat());
     return this.tryStart(p, issue, linked, this.e.now(), true);
   }
 

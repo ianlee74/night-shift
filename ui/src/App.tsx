@@ -214,6 +214,7 @@ function Queues({ project, reload }: { project: ProjectOverview; reload: () => P
 const QUEUE_STATUS: Record<QueueRow["status"], string> = {
   queued: "Queued",
   running: "Running",
+  waiting: "Waiting",
   assigned: "Assigned",
   question: "Question",
   "has-pr": "Has PR",
