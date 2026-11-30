@@ -97,8 +97,8 @@ function NoToken() {
     <main className="main narrow">
       <h1>Night Shift</h1>
       <p className="muted">
-        This page needs the install token for this machine. Run <code>ns open</code> in a terminal and open the
-        address it prints.
+        This page needs the install token for this machine. Run <code>ns open</code> in a terminal to open it with
+        the token.
       </p>
     </main>
   );

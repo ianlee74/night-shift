@@ -733,8 +733,8 @@ The UI is a client of the HTTP API only, so a CLI (`ns status`) shows the same d
 - "Already done" closes need a named fix commit or PR (current W4 rule). The cost of a wrong
   unattended close is high.
 - The HTTP API listens only on loopback and needs the install token. It also rejects any Host
-  header that isn't a loopback name, which blocks DNS rebinding. `ns open` prints the UI
-  address with the token in the URL fragment, which browsers never send to a server. The UI moves
+  header that isn't a loopback name, which blocks DNS rebinding. `ns open` opens the UI
+  in the default browser (`--print` prints it instead) with the token in the URL fragment, which browsers never send to a server. The UI moves
   it to `sessionStorage` and clears it from the address bar.
 
 ---

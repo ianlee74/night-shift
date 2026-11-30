@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,8 @@ Usage: ns <command>
   daemon                Run the daemon in this terminal
   stop                  Stop the daemon
   status                Show jobs and active runs
-  open                  Print the UI address (includes this machine's install token)
+  open [--print]        Open the UI in the default browser (--print: print the address with
+                        this machine's install token instead)
   doctor                Check tools, sign-ins, projects, labels and plugins (read-only)
   add-project --repo <owner/name> --checkout <path> [--config <local project.yaml>]
                         Add a project on this machine (read-only until automation is on)
@@ -50,6 +51,24 @@ async function api<T>(route: string, method = "GET"): Promise<T> {
   });
   if (!res.ok) throw new Error(`daemon answered ${res.status}`);
   return (await res.json()) as T;
+}
+
+/** Hands the address to the OS's default browser, with an argument array and no shell. */
+function openInBrowser(url: string): Promise<void> {
+  const [file, argv] =
+    process.platform === "win32"
+      ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]]
+      : process.platform === "darwin"
+        ? ["open", [url]]
+        : ["xdg-open", [url]];
+  return new Promise((resolve, reject) => {
+    const child = execFile(file, argv, { windowsHide: true }, () => {});
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
 }
 
 async function isUp(): Promise<boolean> {
@@ -85,7 +104,7 @@ async function main() {
       for (let i = 0; i < 40; i++) {
         await new Promise((r) => setTimeout(r, 250));
         if (await isUp()) {
-          console.log(`Started. UI: run \`ns open\` for the address. Log: ${paths.log()}`);
+          console.log(`Started. Run \`ns open\` to open the UI. Log: ${paths.log()}`);
           return;
         }
       }
@@ -107,7 +126,18 @@ async function main() {
       const info = readDaemonInfo();
       if (!info) throw new Error("The daemon isn't running. Start it with `ns start`.");
       // The token goes in the fragment, which browsers never send to the server or in a Referer.
-      console.log(`http://127.0.0.1:${info.port}/#token=${token()}`);
+      const url = `http://127.0.0.1:${info.port}/#token=${token()}`;
+      if (args.includes("--print")) {
+        console.log(url);
+        return;
+      }
+      try {
+        await openInBrowser(url);
+        console.log(`Opened http://127.0.0.1:${info.port}/ in your default browser.`);
+      } catch {
+        console.log(`Couldn't start a browser. Open this address:
+${url}`);
+      }
       return;
     }
 
