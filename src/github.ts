@@ -633,7 +633,9 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       const first = o.comments ? 25 : 50;
       const byRepo = new Map<string, PullRequest[]>(repos.map((r) => [r, []]));
       let pending = repos.map((repo) => ({ repo, after: null as string | null }));
-      for (let round = 0; round < 10 && pending.length; round++) {
+      // Up to 500 open PRs per repo either way.
+      const rounds = Math.ceil(500 / first);
+      for (let round = 0; round < rounds && pending.length; round++) {
         const vars: Record<string, unknown> = {};
         const decl: string[] = [];
         const parts = pending.map((x, i) => {
