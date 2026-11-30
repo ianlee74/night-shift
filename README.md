@@ -47,7 +47,7 @@ npm run build
 node dist/cli.js add-project --repo owner/name --checkout C:\path\to\checkout
 node dist/cli.js doctor
 node dist/cli.js start
-node dist/cli.js open      # prints the UI address with this machine's token
+node dist/cli.js open      # opens the UI in your default browser (--print: just print the address)
 node dist/cli.js status
 node dist/cli.js adopt owner/name --list   # work started before Night Shift
 node dist/cli.js stop
