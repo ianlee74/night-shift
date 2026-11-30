@@ -2,7 +2,7 @@ import { claimsOn, findAnswer, liveClaim, trustedMarkers, tryClaim } from "../co
 import { parseRef, refOf, shortOf, type Engine, type ProjectCtx } from "../engine.js";
 import type { Issue, PullRequest } from "../github.js";
 import { parseMarkers } from "../markers.js";
-import { labelsFor, listQueue, readyQueue } from "../queue.js";
+import { inQueue, labelsFor, listQueue, orderQueue, readyQueue } from "../queue.js";
 import type { RunReport } from "../report.js";
 import type { RunRow } from "../store.js";
 import { backoffState, MAX_ATTEMPTS } from "./triage.js";
@@ -181,69 +181,95 @@ export class ImplementationJob {
       ready.push(...(await listQueue(gh, r.repo, readyQueue(p.cfg, r.repo))));
       prs.push(...(await gh.listOpenPRs(r.repo)));
     }
-    ready.sort((a, b) => a.created_at.localeCompare(b.created_at));
     const linked = linkedTickets(prs);
-    const mine = new Set(this.e.d.store.activeRuns().map((r) => r.ticket));
-    for (const issue of ready) {
+    for (const issue of orderQueue(ready, this.e.d.store.queueOrder(p.key, "implementation"))) {
       if (slots <= 0) break;
-      const ref = refOf(issue.repo, issue.number);
-      if (issue.assignees.length || linked.has(ref.toLowerCase()) || mine.has(ref)) continue;
-      const L = labelsFor(p.cfg, issue.repo);
-      if (L.question && issue.labels.includes(L.question)) continue;
+      if ((await this.tryStart(p, issue, linked, now)) === null) slots--;
+    }
+  }
+
+  /**
+   * Starts one ticket now, past the job's cap and the machine cap (the owner's "Start now"). The
+   * retry backoff doesn't apply either; every other check does. Returns why it didn't start, or null.
+   */
+  async startNow(p: ProjectCtx, ref: string): Promise<string | null> {
+    this.projects.set(p.key, p);
+    const gh = this.e.d.gh;
+    const { repo, number } = parseRef(ref);
+    const issue = await gh.getIssue(repo, number);
+    if (issue.state !== "open") return "The ticket is closed.";
+    if (!(await inQueue(gh, issue, readyQueue(p.cfg, repo)))) return "The ticket isn't in the implementation queue.";
+    const linked = linkedTickets(await gh.listOpenPRs(repo));
+    return this.tryStart(p, issue, linked, this.e.now(), true);
+  }
+
+  /** Checks one queued ticket and starts it. Returns why it didn't start, or null if it did. */
+  private async tryStart(p: ProjectCtx, issue: Issue, linked: Set<string>, now: Date, override = false): Promise<string | null> {
+    const gh = this.e.d.gh;
+    const job = p.cfg.jobs.implementation;
+    const ref = refOf(issue.repo, issue.number);
+    if (issue.assignees.length) return `It's assigned to ${issue.assignees.join(", ")}.`;
+    if (linked.has(ref.toLowerCase())) return "It already has an open PR.";
+    if (this.e.d.store.activeRuns().some((r) => r.ticket === ref)) return "A run on it is already active here.";
+    const L = labelsFor(p.cfg, issue.repo);
+    if (L.question && issue.labels.includes(L.question)) return "It's waiting on an answer to a question.";
+    if (!override) {
       const state = backoffState(this.e.d.store.runsFor({ ticket: ref }), "implement", now);
-      if (state === "wait") continue;
+      if (state === "wait") return "It's waiting after a failed run.";
       if (state === "exhausted") {
         this.e.d.store.addNeedsYou({ project: p.key, kind: "retries", ref, message: `Implementation failed ${MAX_ATTEMPTS} times on ${shortOf(p.cfg, ref)}.`, url: issue.url });
-        continue;
+        return "It failed too many times.";
       }
-      const comments = await gh.listComments(issue.repo, issue.number);
-      const claims = await claimsOn(gh, issue.repo, issue.number, comments);
-      if (liveClaim(claims, "implement", now)) continue;
-      const markers = await trustedMarkers(gh, issue.repo, issue.number, comments);
-      const spec = markers.filter((m) => m.marker.kind === "spec").at(-1);
-      // A search queue may list tickets triage hasn't finished: with triage on, only a ready spec
-      // with no later open question counts.
-      if ("search" in readyQueue(p.cfg, issue.repo) && p.cfg.jobs.triage.enabled) {
-        if (!spec || spec.marker.fields.outcome !== "ready") continue;
-        const q = markers.filter((m) => m.marker.kind === "question").at(-1);
-        if (q && q.comment.created_at > spec.comment.created_at && !(await findAnswer(gh, issue.repo, issue.number))) continue;
-      }
-      // An older session's handoff (SPEC §13): continue its pushed branch instead of starting over.
-      const handoff = markers.filter((m) => m.marker.kind === "handoff").at(-1);
-      const runId = this.e.newRunId("implement");
-      const claim = await tryClaim(gh, issue.repo, issue.number, "implement", runId, this.e.d.instance);
-      if (!claim) continue;
-      await gh.addAssignees(issue.repo, issue.number, [this.e.d.login]);
-      const earlier = await this.e.earlierRuns(p.cfg, ref, runId);
-      const needsApproval = job.approval === "always" || spec?.marker.fields.approval === "required";
-      const started = await this.e.launch({
-        project: p,
-        job: "implement",
-        ticket: ref,
-        repo: issue.repo,
-        claim,
-        branch: handoff?.marker.fields.branch,
-        brief: {
-          target: ref,
-          targetShort: shortOf(p.cfg, ref),
-          claim: { comment_id: claim.commentId, job: "implement" },
-          needsApproval,
-          earlierRuns: earlier.runs,
-          links: earlier.links,
-          extra: {
-            slices: job.slices,
-            ...(handoff
-              ? { handoff: { branch: handoff.marker.fields.branch, note: `https://github.com/${issue.repo}/issues/${issue.number}#issuecomment-${handoff.comment.id}` } }
-              : {}),
-          },
-        },
-      });
-      if (started) {
-        slots--;
-        if (needsApproval) {
-          this.e.d.store.addNeedsYou({ project: p.key, kind: "approval", ref, run_id: runId, message: `${shortOf(p.cfg, ref)} needs your approval of the proposal before it is built.`, url: issue.url });
-        }
-      } else await gh.removeAssignees(issue.repo, issue.number, [this.e.d.login]);
     }
+    const comments = await gh.listComments(issue.repo, issue.number);
+    const claims = await claimsOn(gh, issue.repo, issue.number, comments);
+    if (liveClaim(claims, "implement", now)) return "Another instance is working on it.";
+    const markers = await trustedMarkers(gh, issue.repo, issue.number, comments);
+    const spec = markers.filter((m) => m.marker.kind === "spec").at(-1);
+    // A search queue may list tickets triage hasn't finished: with triage on, only a ready spec
+    // with no later open question counts.
+    if ("search" in readyQueue(p.cfg, issue.repo) && p.cfg.jobs.triage.enabled) {
+      if (!spec || spec.marker.fields.outcome !== "ready") return "Triage hasn't marked it ready.";
+      const q = markers.filter((m) => m.marker.kind === "question").at(-1);
+      if (q && q.comment.created_at > spec.comment.created_at && !(await findAnswer(gh, issue.repo, issue.number))) return "It's waiting on an answer to a question.";
+    }
+    // An older session's handoff (SPEC §13): continue its pushed branch instead of starting over.
+    const handoff = markers.filter((m) => m.marker.kind === "handoff").at(-1);
+    const runId = this.e.newRunId("implement");
+    const claim = await tryClaim(gh, issue.repo, issue.number, "implement", runId, this.e.d.instance);
+    if (!claim) return "Another instance claimed it first.";
+    await gh.addAssignees(issue.repo, issue.number, [this.e.d.login]);
+    const earlier = await this.e.earlierRuns(p.cfg, ref, runId);
+    const needsApproval = job.approval === "always" || spec?.marker.fields.approval === "required";
+    const started = await this.e.launch({
+      project: p,
+      job: "implement",
+      ticket: ref,
+      repo: issue.repo,
+      claim,
+      branch: handoff?.marker.fields.branch,
+      brief: {
+        target: ref,
+        targetShort: shortOf(p.cfg, ref),
+        claim: { comment_id: claim.commentId, job: "implement" },
+        needsApproval,
+        earlierRuns: earlier.runs,
+        links: earlier.links,
+        extra: {
+          slices: job.slices,
+          ...(handoff
+            ? { handoff: { branch: handoff.marker.fields.branch, note: `https://github.com/${issue.repo}/issues/${issue.number}#issuecomment-${handoff.comment.id}` } }
+            : {}),
+        },
+      },
+    });
+    if (!started) {
+      await gh.removeAssignees(issue.repo, issue.number, [this.e.d.login]);
+      return "The run couldn't start; see Recent activity.";
+    }
+    if (needsApproval) {
+      this.e.d.store.addNeedsYou({ project: p.key, kind: "approval", ref, run_id: runId, message: `${shortOf(p.cfg, ref)} needs your approval of the proposal before it is built.`, url: issue.url });
+    }
+    return null;
   }
 }

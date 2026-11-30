@@ -13,7 +13,7 @@ repo, and no real worker has run the skills yet. Automation is off per project u
   (merge gate, creator-first merging and conflict resolution, `[skip ci]` batching, release notes).
 - **Coordination:** claims are comments on the issue or PR, posted by the app, earliest live claim
   wins. Several instances can share a project. There is no shared database.
-- **UI:** Overview, Needs you, Pull requests, Run history and run detail (stop, send a message,
+- **UI:** Overview (each queue in order: reorder it, or start a ticket now past the cap), Needs you, Pull requests, Run history and run detail (stop, send a message,
   transcript), Project settings (automation, per-job pause, YAML by PR, labels, release-note
   workflow and webhook secret) and App settings.
 - **Labels:** only the project's own, all optional: `needs_triage`, `ready`, `question` (added

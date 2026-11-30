@@ -1,6 +1,6 @@
 import { loadAppSettings, saveAppSettings, type AppSettings } from "./appSettings.js";
 import { claimsOn, liveClaim } from "./coordinator.js";
-import { Engine, parseRef, type ProjectCtx } from "./engine.js";
+import { Engine, parseRef, refOf, type ProjectCtx } from "./engine.js";
 import { runClaude } from "./exec.js";
 import type { GitHub } from "./github.js";
 import { ImplementationJob } from "./jobs/implementation.js";
@@ -37,6 +37,8 @@ export class NightShift {
   private settings: AppSettings;
   private timer: NodeJS.Timeout | undefined;
   private ticking: Promise<void> | null = null;
+  /** Ticks and "Start now" run one at a time, so both can't launch the same ticket. */
+  private chain: Promise<unknown> = Promise.resolve();
   private lastAuthCheck = 0;
   readonly projectErrors = new Map<string, string>();
   readonly projects = new Map<string, ProjectCtx>();
@@ -121,8 +123,8 @@ export class NightShift {
 
   /** One scheduler pass. `force` runs every job now regardless of its interval. */
   tick(opts: { force?: boolean; project?: string; job?: JobKey } = {}): Promise<void> {
-    this.ticking ??= (async () => {
-      try {
+    this.ticking ??= this.serial(async () => {
+      {
         this.reloadSettings();
         await this.checkAuth();
         await this.engine.renewClaims();
@@ -145,11 +147,45 @@ export class NightShift {
             }
           }
         }
-      } finally {
-        this.ticking = null;
       }
-    })();
+    }).finally(() => {
+      this.ticking = null;
+    });
     return this.ticking;
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const r = this.chain.then(fn, fn);
+    this.chain = r.catch(() => {});
+    return r;
+  }
+
+  /**
+   * The owner's "Start now": starts one queued ticket past the job's cap and the machine cap.
+   * Needs automation on for the project here and the job on in the config; a pause here doesn't
+   * stop it. Returns the reason when it can't start.
+   */
+  startNow(project: string, job: "triage" | "implementation", ref: string): Promise<{ ok: true } | { error: string }> {
+    return this.serial(async () => {
+      this.reloadSettings();
+      const entry = this.settings.projects.find((p) => p.repo.toLowerCase() === project.toLowerCase());
+      if (!entry) return { error: "No such project on this machine." };
+      if (!entry.automation) return { error: "Automation is off for this project on this machine. Turn it on in Project settings to start work." };
+      const p = (await this.loadProjects()).find((x) => x.key === entry.repo);
+      if (!p) return { error: this.projectErrors.get(entry.repo) ?? "The project isn't loaded." };
+      if (!p.cfg.jobs[job].enabled) return { error: `The ${job} job is off for everyone in the project config.` };
+      if (!this.engine.canStartRuns()) {
+        return { error: this.engine.signInProblem ?? `Paused by the Claude usage limit until ${this.engine.usagePausedUntil?.toLocaleTimeString()}.` };
+      }
+      const m = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(ref);
+      const repo = m && p.cfg.repos.find((r) => r.repo.toLowerCase() === m[1]!.toLowerCase());
+      if (!repo) return { error: "That isn't a ticket in this project's repos." };
+      const full = refOf(repo.repo, Number(m![2]));
+      const why = job === "triage" ? await this.triage.startNow(p, full) : await this.implementation.startNow(p, full);
+      if (why) return { error: why };
+      this.d.store.addEvent({ project: p.key, kind: "start-now", message: `Started ${job} on ${full} now, past the cap` });
+      return { ok: true as const };
+    });
   }
 
   /**

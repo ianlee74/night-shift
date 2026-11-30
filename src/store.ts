@@ -118,6 +118,15 @@ CREATE TABLE IF NOT EXISTS needs_you (
   resolved_at TEXT
 );
 CREATE INDEX IF NOT EXISTS needs_you_open ON needs_you(resolved_at);
+
+-- The owner's priority order for a job's queue on this machine; tickets not listed follow, oldest first.
+CREATE TABLE IF NOT EXISTS queue_order (
+  project TEXT NOT NULL,
+  job TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (project, job, ref)
+);
 `;
 
 export type NeedsYouKind =
@@ -242,6 +251,22 @@ export class Store {
       return this.db.prepare("SELECT * FROM runs WHERE ticket = ? ORDER BY started_at").all(ref.ticket) as RunRow[];
     }
     return this.db.prepare("SELECT * FROM runs WHERE pr = ? ORDER BY started_at").all(ref.pr ?? "") as RunRow[];
+  }
+
+  /** Refs in the owner's order for one job's queue, first to last. */
+  queueOrder(project: string, job: string): string[] {
+    return (
+      this.db.prepare("SELECT ref FROM queue_order WHERE project = ? AND job = ? ORDER BY position").all(project, job) as { ref: string }[]
+    ).map((r) => r.ref);
+  }
+
+  setQueueOrder(project: string, job: string, refs: string[]) {
+    const tx = this.db.transaction(() => {
+      this.db.prepare("DELETE FROM queue_order WHERE project = ? AND job = ?").run(project, job);
+      const ins = this.db.prepare("INSERT OR IGNORE INTO queue_order (project, job, ref, position) VALUES (?, ?, ?, ?)");
+      refs.forEach((ref, i) => ins.run(project, job, ref, i));
+    });
+    tx();
   }
 
   getMeta(key: string): string | undefined {

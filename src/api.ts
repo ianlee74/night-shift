@@ -85,6 +85,32 @@ export function registerActionRoutes(app: FastifyInstance, ap: NightShift) {
     return { ok: true };
   });
 
+  // ----- queues: the owner's order (this machine) and "Start now" -----
+
+  const QUEUE_JOBS = ["triage", "implementation"] as const;
+  type QueueJob = (typeof QUEUE_JOBS)[number];
+
+  app.put<{ Body: { project: string; job: string; refs: string[] } }>("/api/queue/order", async (req, reply) => {
+    const { project: key, job, refs } = req.body ?? ({} as never);
+    if (!QUEUE_JOBS.includes(job as QueueJob)) return bad(reply, "job must be triage or implementation");
+    if (!Array.isArray(refs) || refs.length > 1000 || !refs.every((r) => typeof r === "string" && /^[\w.-]+\/[\w.-]+#\d+$/.test(r))) {
+      return bad(reply, "refs must be a list of owner/name#number");
+    }
+    const entry = ap.reloadSettings().projects.find((p) => p.repo.toLowerCase() === String(key).toLowerCase());
+    if (!entry) return bad(reply, "no such project", 404);
+    store.setQueueOrder(entry.repo, job, refs);
+    return { ok: true };
+  });
+
+  app.post<{ Body: { project: string; job: string; ref: string } }>("/api/queue/start", async (req, reply) => {
+    const { project: key, job, ref } = req.body ?? ({} as never);
+    if (!QUEUE_JOBS.includes(job as QueueJob)) return bad(reply, "job must be triage or implementation");
+    if (typeof key !== "string" || typeof ref !== "string") return bad(reply, "project and ref are required");
+    const r = await ap.startNow(key, job as QueueJob, ref);
+    if ("error" in r) return bad(reply, r.error, 409);
+    return { ok: true };
+  });
+
   // ----- Needs you -----
 
   app.get("/api/needs-you", async () => ({ items: store.openNeedsYou() }));

@@ -1,6 +1,7 @@
 import type { AppSettings } from "./appSettings.js";
 import { createGitHub, qLabel } from "./github.js";
-import { labelsFor, queueQualifiers, readyQueue, triageQueue } from "./queue.js";
+import { linkedTickets } from "./jobs/implementation.js";
+import { labelsFor, listQueue, queueQualifiers, readyQueue, triageQueue, type Queue } from "./queue.js";
 import { loadProject } from "./projects.js";
 
 /**
@@ -21,10 +22,31 @@ export interface JobCard {
   inProgressLabel: string;
 }
 
+/** A ticket in a job's queue, as GitHub last showed it. */
+export interface QueueItem {
+  ref: string;
+  short: string;
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  created_at: string;
+  assignees: string[];
+  /** Carries the repo's question label. */
+  question: boolean;
+  /** Implementation only: an open PR already closes or names it. */
+  hasPr: boolean;
+}
+
+export type QueueJob = "triage" | "implementation";
+
 export interface ProjectOverview {
   repo: string;
   name: string;
   enabledHere: boolean;
+  automationHere: boolean;
+  /** Each job's queue in GitHub order (oldest first); the API applies the owner's order. */
+  queues: Record<QueueJob, QueueItem[]>;
   configSource: string;
   error?: string;
   repos: { repo: string; short: string }[];
@@ -51,7 +73,7 @@ export async function buildOverview(settings: AppSettings): Promise<Overview> {
   const projects: ProjectOverview[] = [];
 
   for (const entry of settings.projects) {
-    const base = { repo: entry.repo, enabledHere: entry.enabled, repos: [], jobs: [], needsYou: 0 };
+    const base = { repo: entry.repo, enabledHere: entry.enabled, automationHere: entry.automation, queues: { triage: [], implementation: [] }, repos: [], jobs: [], needsYou: 0 };
     let loaded;
     try {
       loaded = await loadProject(entry, gh);
@@ -91,11 +113,42 @@ export async function buildOverview(settings: AppSettings): Promise<Overview> {
           return q ? `is:issue ${qLabel(q)}` : null;
         }),
       ]);
+      // The queues themselves: one listing per repo and job, plus open PRs to spot linked tickets.
+      const prs = (await Promise.all(cfg.repos.map((r) => gh.listOpenPRs(r.repo)))).flat();
+      const linked = linkedTickets(prs);
+      const list = async (queueOf: (repo: string) => Queue): Promise<QueueItem[]> => {
+        const lists = await Promise.all(cfg.repos.map((r) => listQueue(gh, r.repo, queueOf(r.repo))));
+        return lists
+          .flat()
+          .sort((a, b) => a.created_at.localeCompare(b.created_at))
+          .map((i) => {
+            const ref = `${i.repo}#${i.number}`;
+            const q = labelsFor(cfg, i.repo).question;
+            const short = cfg.repos.find((r) => r.repo.toLowerCase() === i.repo.toLowerCase())?.short ?? i.repo;
+            return {
+              ref,
+              short: `${short}#${i.number}`,
+              repo: i.repo,
+              number: i.number,
+              title: i.title,
+              url: i.url,
+              created_at: i.created_at,
+              assignees: i.assignees,
+              question: !!q && i.labels.includes(q),
+              hasPr: linked.has(ref.toLowerCase()),
+            };
+          });
+      };
+      const queues = {
+        triage: cfg.jobs.triage.enabled ? await list((r) => triageQueue(cfg, r)) : [],
+        implementation: cfg.jobs.implementation.enabled ? await list((r) => readyQueue(cfg, r)) : [],
+      };
       const paused = new Set(entry.paused);
       projects.push({
         ...base,
         name: cfg.name,
         configSource: loaded.source,
+        queues,
         repos: cfg.repos.map((r) => ({ repo: r.repo, short: r.short })),
         needsYou,
         jobs: [

@@ -3,7 +3,7 @@ import { parseRef } from "../engine.js";
 import { refOf, shortOf, type Engine, type ProjectCtx } from "../engine.js";
 import type { Comment, Issue } from "../github.js";
 import type { Claim } from "../markers.js";
-import { labelsFor, listQueue, triageQueue } from "../queue.js";
+import { inQueue, labelsFor, listQueue, orderQueue, triageQueue } from "../queue.js";
 import type { RunRow } from "../store.js";
 
 /** Triage job (SPEC §6.1). */
@@ -87,10 +87,10 @@ export class TriageJob {
     for (const r of p.cfg.repos) {
       waiting.push(...(await listQueue(gh, r.repo, triageQueue(p.cfg, r.repo))));
     }
-    waiting.sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const ordered = orderQueue(waiting, this.e.d.store.queueOrder(p.key, "triage"));
     const active = new Set(this.e.d.store.activeRuns().map((r) => r.ticket));
     const candidates: Issue[] = [];
-    for (const issue of waiting) {
+    for (const issue of ordered) {
       const ref = refOf(issue.repo, issue.number);
       if (active.has(ref)) continue;
       const L = labelsFor(p.cfg, issue.repo);
@@ -125,32 +125,58 @@ export class TriageJob {
     let slots = Math.min(job.cap_per_instance - this.e.activeCount("triage", p.key), this.e.machineSlots());
     for (const issue of candidates) {
       if (slots <= 0) break;
-      const ref = refOf(issue.repo, issue.number);
-      const runId = this.e.newRunId("triage");
-      const claim = await tryClaim(gh, issue.repo, issue.number, "triage", runId, this.e.d.instance);
-      if (!claim) continue;
-      await gh.addAssignees(issue.repo, issue.number, [this.e.d.login]);
-      const earlier = await this.e.earlierRuns(p.cfg, ref, runId);
-      const started = await this.e.launch({
-        project: p,
-        job: "triage",
-        ticket: ref,
-        repo: p.cfg.repos.find((r) => r.workers_start_here)?.repo ?? p.key,
-        claim,
-        brief: {
-          target: ref,
-          targetShort: shortOf(p.cfg, ref),
-          claim: { comment_id: claim.commentId, job: "triage" },
-          earlierRuns: earlier.runs,
-          links: earlier.links,
-        },
-        timeoutMin: 120,
-      });
-      if (started) slots--;
-      else {
-        await gh.removeAssignees(issue.repo, issue.number, [this.e.d.login]);
-      }
+      if (await this.launch(p, issue)) slots--;
     }
+  }
+
+  /**
+   * Starts triage on one ticket now, past the job's cap and the machine cap (the owner's "Start
+   * now"). The retry backoff doesn't apply either. Returns why it didn't start, or null.
+   */
+  async startNow(p: ProjectCtx, ref: string): Promise<string | null> {
+    this.projects.set(p.key, p);
+    const gh = this.e.d.gh;
+    const { repo, number } = parseRef(ref);
+    const issue = await gh.getIssue(repo, number);
+    if (issue.state !== "open") return "The ticket is closed.";
+    const queue = triageQueue(p.cfg, repo);
+    if (!(await inQueue(gh, issue, queue))) return "The ticket isn't in the triage queue.";
+    if (this.e.d.store.activeRuns().some((r) => r.ticket === ref)) return "A run on it is already active here.";
+    if (issue.assignees.length) return `It's assigned to ${issue.assignees.join(", ")}.`;
+    const L = labelsFor(p.cfg, repo);
+    if (L.question && issue.labels.includes(L.question)) return "It's waiting on an answer to a question.";
+    const comments = await gh.listComments(repo, number);
+    if (liveClaim(await claimsOn(gh, repo, number, comments), "triage", this.e.now())) return "Another instance is working on it.";
+    if ("search" in queue && !(await this.stillWaiting(issue, comments))) return "It's already triaged.";
+    return (await this.launch(p, issue)) ? null : "The run couldn't start; see Recent activity.";
+  }
+
+  /** Claims, assigns and starts a triage run. False if it didn't start. */
+  private async launch(p: ProjectCtx, issue: Issue): Promise<boolean> {
+    const gh = this.e.d.gh;
+    const ref = refOf(issue.repo, issue.number);
+    const runId = this.e.newRunId("triage");
+    const claim = await tryClaim(gh, issue.repo, issue.number, "triage", runId, this.e.d.instance);
+    if (!claim) return false;
+    await gh.addAssignees(issue.repo, issue.number, [this.e.d.login]);
+    const earlier = await this.e.earlierRuns(p.cfg, ref, runId);
+    const started = await this.e.launch({
+      project: p,
+      job: "triage",
+      ticket: ref,
+      repo: p.cfg.repos.find((r) => r.workers_start_here)?.repo ?? p.key,
+      claim,
+      brief: {
+        target: ref,
+        targetShort: shortOf(p.cfg, ref),
+        claim: { comment_id: claim.commentId, job: "triage" },
+        earlierRuns: earlier.runs,
+        links: earlier.links,
+      },
+      timeoutMin: 120,
+    });
+    if (!started) await gh.removeAssignees(issue.repo, issue.number, [this.e.d.login]);
+    return !!started;
   }
 
   /**

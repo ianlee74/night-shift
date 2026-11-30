@@ -7,6 +7,7 @@ import type { Store } from "./store.js";
 import type { Overview } from "./overview.js";
 import type { NightShift } from "./nightShift.js";
 import { registerActionRoutes } from "./api.js";
+import { withQueueRows } from "./queueView.js";
 
 /**
  * HTTP API + UI (SPEC §11). Listens on loopback only. Every /api route needs the install token,
@@ -79,14 +80,14 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.get("/api/overview", async () => ({
     instance: deps.instance,
     startedAt: deps.startedAt,
-    overview: deps.getOverview(),
+    overview: withQueueRows(deps.store, deps.getOverview()),
     activeRuns: deps.store.activeRuns(),
     recentEvents: deps.store.recentEvents(20),
   }));
 
   app.post("/api/overview/refresh", async () => {
     await deps.refreshOverview();
-    return { overview: deps.getOverview() };
+    return { overview: withQueueRows(deps.store, deps.getOverview()) };
   });
 
   app.get<{

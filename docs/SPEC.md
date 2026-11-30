@@ -370,8 +370,8 @@ Each job's cycle is code. The S/W step numbers refer to the current Reckless Rea
 4. On a `question` report the app adds `labels.question` and removes `labels.needs_triage`. When a
    maintainer answers, it removes `labels.question`, puts `labels.needs_triage` back (label
    queues) and triages again with the answer in the brief.
-5. Start runs oldest first, up to this instance's triage cap and the machine-wide cap. Several
-   instances can triage at the same time; the claim decides who gets each ticket.
+5. Start runs in queue order (§6.6), up to this instance's triage cap and the machine-wide cap.
+   Several instances can triage at the same time; the claim decides who gets each ticket.
 6. Retry a ticket whose run ended without triaging it after a backoff (30 min), at most 3 times,
    then show it in **Needs you** (from `triage-poll.ps1`).
 
@@ -383,7 +383,7 @@ Each job's cycle is code. The S/W step numbers refer to the current Reckless Rea
    `outcome=ready` with no unanswered question after it. The
    app claims the ticket the same way triage does (claim comment first, re-read, earliest wins),
    then assigns `@me` and starts the run. So two instances that both see a ticket free never both build it.
-2. Keep up to the cap in flight (default 3 per instance). Oldest first, all project repos merged.
+2. Keep up to the cap in flight (default 3 per instance). In queue order (§6.6), all project repos merged.
 3. A ticket is in flight from run start until it is closed, or until it is parked waiting on
    another ticket.
 4. React to each run's report:
@@ -554,6 +554,20 @@ Repo names (without owners) must be unique in a project, since they name the wor
 
 ---
 
+### 6.6 Queue order and Start now
+
+- **Order:** a queue (triage, implementation) is worked in the owner's order, then oldest first
+  for tickets the owner hasn't placed. The order is set on Overview with up and down arrows and
+  is kept on this machine (`queue_order` in the local database). Other instances keep their own.
+- **Start now:** Overview's **Start now** starts one queued ticket at once, past the job's cap and
+  the machine-wide cap, and without the retry backoff. It still needs automation on for the
+  project here, the job enabled for everyone, Claude signed in and not usage-limited, and every
+  other queue check (unassigned, no open PR, no question waiting, no live claim). A pause on this
+  instance doesn't stop it. It runs between scheduler ticks, never alongside one.
+- **Listing:** Overview lists each queue from the 5-minute GitHub refresh, with each ticket's
+  state: queued, running here, assigned, waiting on a question or already has a PR. Only queued
+  tickets can be started.
+
 ## 7. Runs and history
 
 ### 7.1 Run record
@@ -707,7 +721,7 @@ A local web app at `http://localhost:4317`, dark by default, laid out as in the
 
 | Screen | Content |
 | --- | --- |
-| Overview | One card per job: counts, cap, state, **Pause/Resume for this instance**. Pause all. "Needs you" banner. Active runs. Recent activity. |
+| Overview | One card per job: counts, cap, state, **Pause/Resume for this instance**. Pause all. "Needs you" banner. Each queue in working order, with up/down to reorder and **Start now** (§6.6). Active runs. Recent activity. |
 | Needs you | Questions, approvals (a spec with `approval=required`), blocked runs, conflicts that aren't mechanical, tickets that ran out of retries. Answering posts a GitHub comment and resumes the run. |
 | Pull requests | Our PRs with checks, state and next action. "Not ours" PRs collapsed. Release batch and note draft. Cleanup waiting. Who holds each PR's claim. |
 | Run history | All runs, finished ones included, searchable by ticket, PR or text, and filterable by job and status. |

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, NoTokenError, type EventRow, type NeedsYouItem, type OverviewResponse, type Run } from "./api";
-import { ago, applyTheme, AppSettingsPage, NeedsYouPage, ProjectSettingsPage, PullRequestsPage, RunControls, usePoll } from "./pages";
+import { api, NoTokenError, type EventRow, type NeedsYouItem, type OverviewResponse, type ProjectOverview, type QueueJob, type QueueRow, type Run } from "./api";
+import { ago, applyTheme, AppSettingsPage, NeedsYouPage, ProjectSettingsPage, PullRequestsPage, RunControls, useAction, usePoll } from "./pages";
 
 type Page = "overview" | "runs" | "needs-you" | "prs" | "project" | "settings";
 type Route = { page: Page } | { page: "run"; id: string };
@@ -80,7 +80,7 @@ export function App() {
         </div>
       </nav>
       <main className="main">
-        {route.page === "overview" && <OverviewPage data={ov.data} error={ov.error} />}
+        {route.page === "overview" && <OverviewPage data={ov.data} error={ov.error} reload={ov.reload} />}
         {route.page === "runs" && <RunsPage />}
         {route.page === "run" && <RunPage id={route.id} />}
         {route.page === "needs-you" && <NeedsYouPage />}
@@ -104,12 +104,13 @@ function NoToken() {
   );
 }
 
-function OverviewPage({ data, error }: { data: OverviewResponse | null; error: Error | null }) {
+function OverviewPage({ data, error, reload }: { data: OverviewResponse | null; error: Error | null; reload: () => Promise<void> }) {
   const [refreshing, setRefreshing] = useState(false);
   const refresh = async () => {
     setRefreshing(true);
     try {
       await api("/api/overview/refresh", "POST");
+      await reload();
     } finally {
       setRefreshing(false);
     }
@@ -177,6 +178,7 @@ function OverviewPage({ data, error }: { data: OverviewResponse | null; error: E
                 })}
               </div>
               <p className="muted small">Config: {p.configSource}</p>
+              <Queues project={p} reload={reload} />
             </>
           )}
         </section>
@@ -194,6 +196,108 @@ function OverviewPage({ data, error }: { data: OverviewResponse | null; error: E
         </div>
       )}
     </>
+  );
+}
+
+const QUEUE_JOBS: QueueJob[] = ["triage", "implementation"];
+
+function Queues({ project, reload }: { project: ProjectOverview; reload: () => Promise<void> }) {
+  return (
+    <div className="twocol">
+      {QUEUE_JOBS.map((job) => (
+        <QueueList key={job} project={project} job={job} rows={project.queues?.[job] ?? []} reload={reload} />
+      ))}
+    </div>
+  );
+}
+
+const QUEUE_STATUS: Record<QueueRow["status"], string> = {
+  queued: "Queued",
+  running: "Running",
+  assigned: "Assigned",
+  question: "Question",
+  "has-pr": "Has PR",
+};
+
+/**
+ * One job's queue in working order. The arrows set this machine's priority order; "Start now"
+ * starts a queued ticket even when the job is at its cap.
+ */
+function QueueList({ project, job, rows, reload }: { project: ProjectOverview; job: QueueJob; rows: QueueRow[]; reload: () => Promise<void> }) {
+  const [order, setOrder] = useState<string[] | null>(null);
+  const a = useAction();
+  useEffect(() => setOrder(null), [rows]);
+  const shown = order ? (order.map((ref) => rows.find((r) => r.ref === ref)).filter(Boolean) as QueueRow[]) : rows;
+
+  const move = (i: number, by: -1 | 1) => {
+    const refs = shown.map((r) => r.ref);
+    const j = i + by;
+    if (j < 0 || j >= refs.length) return;
+    [refs[i], refs[j]] = [refs[j]!, refs[i]!];
+    setOrder(refs);
+    void a.run(() => api("/api/queue/order", "PUT", { project: project.repo, job, refs }).then(reload));
+  };
+
+  const start = (r: QueueRow) => {
+    const what = job === "triage" ? "triage" : "implementation";
+    if (!confirm(`Start ${what} on ${r.short} now, even past the cap? It claims and assigns the ticket on GitHub and starts a worker.`)) return;
+    void a.run(() => api("/api/queue/start", "POST", { project: project.repo, job, ref: r.ref }).then(reload), `Started ${what} on ${r.short}.`);
+  };
+
+  return (
+    <section>
+      <h3>{JOB_NAMES[job]} queue</h3>
+      {shown.length === 0 ? (
+        <p className="muted">Empty.</p>
+      ) : (
+        <div className="tablewrap">
+          <table className="queue">
+            <tbody>
+              {shown.map((r, i) => (
+                <tr key={r.ref}>
+                  <td className="muted">{i + 1}</td>
+                  <td className="wrapcell">
+                    <a href={r.url} target="_blank" rel="noreferrer" className="mono">
+                      {r.short}
+                    </a>{" "}
+                    {r.title}
+                    <div className="muted small">
+                      {ago(r.created_at)}
+                      {r.note && ` · ${r.note}`}
+                    </div>
+                  </td>
+                  <td>
+                    <span className={`pill ${r.status === "queued" ? "good" : r.status === "running" ? "warn" : ""}`}>{QUEUE_STATUS[r.status]}</span>
+                  </td>
+                  <td>
+                    <div className="row">
+                      <button type="button" className="btn small" aria-label={`Move ${r.short} up`} disabled={a.busy || i === 0} onClick={() => move(i, -1)}>
+                        ↑
+                      </button>
+                      <button type="button" className="btn small" aria-label={`Move ${r.short} down`} disabled={a.busy || i === shown.length - 1} onClick={() => move(i, 1)}>
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={a.busy || r.status !== "queued" || !project.automationHere}
+                        title={!project.automationHere ? "Turn automation on for this project to start work" : r.status !== "queued" ? r.note : "Start now, even past the cap"}
+                        onClick={() => start(r)}
+                      >
+                        Start now
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {!project.automationHere && shown.length > 0 && <p className="muted small">Automation is off here, so Start now is off. The order still applies once it's on.</p>}
+      {a.error && <p className="banner bad">{a.error}</p>}
+      {a.done && <p className="banner">{a.done}</p>}
+    </section>
   );
 }
 

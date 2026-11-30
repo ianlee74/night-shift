@@ -38,7 +38,7 @@ export function applyTheme(t: string | undefined) {
 }
 
 /** Runs an action, showing its error inline. */
-function useAction() {
+export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);

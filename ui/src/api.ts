@@ -54,10 +54,27 @@ export interface JobCard {
   inProgressLabel: string;
 }
 
+export type QueueJob = "triage" | "implementation";
+
+export interface QueueRow {
+  ref: string;
+  short: string;
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  created_at: string;
+  assignees: string[];
+  status: "queued" | "running" | "assigned" | "question" | "has-pr";
+  note: string;
+}
+
 export interface ProjectOverview {
   repo: string;
   name: string;
   enabledHere: boolean;
+  automationHere: boolean;
+  queues: Record<QueueJob, QueueRow[]>;
   configSource: string;
   error?: string;
   repos: { repo: string; short: string }[];

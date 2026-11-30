@@ -43,7 +43,34 @@ export function queueQualifiers(q: Queue): string {
   return "label" in q ? qLabel(q.label) : q.search;
 }
 
+/** True when an open issue is in the queue: it carries the label, or the search lists it. */
+export async function inQueue(gh: GitHub, issue: Issue, q: Queue): Promise<boolean> {
+  if ("label" in q) return issue.labels.includes(q.label);
+  return (await listQueue(gh, issue.repo, q)).some((i) => i.number === issue.number);
+}
+
 export async function listQueue(gh: GitHub, repo: string, q: Queue): Promise<Issue[]> {
   if ("label" in q) return gh.listIssues(repo, { label: q.label });
   return gh.searchIssues(`repo:${repo} is:issue is:open ${q.search}`, repo);
+}
+
+/**
+ * Puts a queue in working order: the tickets the owner ordered first, in that order, then the rest
+ * oldest first. Refs compare case-insensitively; ordered refs no longer in the queue are ignored.
+ */
+export function orderQueue<T extends Pick<Issue, "repo" | "number" | "created_at">>(issues: T[], order: string[]): T[] {
+  const pos = new Map<string, number>();
+  order.forEach((ref, i) => {
+    const k = ref.toLowerCase();
+    if (!pos.has(k)) pos.set(k, i);
+  });
+  const key = (i: T) => pos.get(`${i.repo}#${i.number}`.toLowerCase());
+  return [...issues].sort((a, b) => {
+    const pa = key(a);
+    const pb = key(b);
+    if (pa !== undefined && pb !== undefined) return pa - pb;
+    if (pa !== undefined) return -1;
+    if (pb !== undefined) return 1;
+    return a.created_at.localeCompare(b.created_at);
+  });
 }
