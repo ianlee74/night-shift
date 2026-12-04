@@ -1,0 +1,95 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import type { BridgeTool } from "../bridge/mcp.js";
+import type { WorkerConfig } from "./config.js";
+import type { Gateway } from "./gateway.js";
+
+/**
+ * Per-run bridge tokens. A token is opened for one AI run, as one worker, over a chosen set of its
+ * granted connectors, and revoked when the run ends or is stopped. The bridge process holds only
+ * that token, so it can list and call those tools through the gateway (which checks grants and dry
+ * runs again on every call) and nothing else.
+ */
+
+export interface BridgeSession {
+  worker: WorkerConfig;
+  dryRun: boolean;
+  connectors: string[];
+  workId: number;
+  /** Called after each tool call, for the work item's timeline. */
+  onCall?(connector: string, tool: string, ok: boolean, error?: string): void;
+}
+
+/** MCP server name; Claude Code's tool names become `mcp__nightshift__<name>`. No hyphens. */
+export const BRIDGE_SERVER = "nightshift";
+
+const safe = (s: string) => s.replace(/[^A-Za-z0-9_]/g, "_");
+
+export class Bridges {
+  private open_ = new Map<string, BridgeSession & { tools?: Map<string, { connector: string; tool: string }> }>();
+
+  constructor(private readonly gateway: Gateway) {}
+
+  open(s: BridgeSession): string {
+    const token = randomBytes(24).toString("base64url");
+    this.open_.set(token, { ...s });
+    return token;
+  }
+
+  revoke(token: string) {
+    this.open_.delete(token);
+  }
+
+  get size() {
+    return this.open_.size;
+  }
+
+  private session(token: unknown) {
+    if (typeof token !== "string") throw new Error("not allowed");
+    for (const [t, s] of this.open_) {
+      const a = Buffer.from(t);
+      const b = Buffer.from(token);
+      if (a.length === b.length && timingSafeEqual(a, b)) return s;
+    }
+    throw new Error("This bridge token isn't valid (the run has ended).");
+  }
+
+  /** The tool names a run may use, for Claude Code's allow list. */
+  async toolNames(token: string): Promise<string[]> {
+    return (await this.list(token)).map((t) => `mcp__${BRIDGE_SERVER}__${t.name}`);
+  }
+
+  async list(token: unknown): Promise<BridgeTool[]> {
+    const s = this.session(token);
+    const out: BridgeTool[] = [];
+    const map = new Map<string, { connector: string; tool: string }>();
+    for (const id of s.connectors) {
+      const h = this.gateway.handle({ worker: s.worker, dryRun: s.dryRun }, id);
+      for (const t of await h.tools()) {
+        if (s.dryRun && t.access === "write") continue;
+        const name = `${safe(id)}__${safe(t.name)}`.slice(0, 64);
+        map.set(name, { connector: id, tool: t.name });
+        const schema = t.input ? (z.toJSONSchema(t.input(z)) as Record<string, unknown>) : { type: "object", properties: {} };
+        delete schema.$schema;
+        out.push({ name, description: `[${h.name}${t.access === "write" ? ", writes" : ""}] ${t.description}`, inputSchema: schema });
+      }
+    }
+    s.tools = map;
+    return out;
+  }
+
+  async call(token: unknown, name: string, args: unknown): Promise<unknown> {
+    const s = this.session(token);
+    if (!s.tools) await this.list(token);
+    const t = s.tools!.get(name);
+    if (!t) throw new Error(`No tool "${name}" in this run`);
+    try {
+      const r = await this.gateway.call({ worker: s.worker, dryRun: s.dryRun }, t.connector, t.tool, args);
+      s.onCall?.(t.connector, t.tool, true);
+      return r;
+    } catch (e) {
+      s.onCall?.(t.connector, t.tool, false, (e as Error).message);
+      throw e;
+    }
+  }
+}

@@ -21,6 +21,7 @@ Usage: ns <command> [--json]
   work list [--pipeline P] [--stage S] [--active]
   work show <id>
   work retry|cancel|start-now <id>
+  work transcript <id> [--full] [--session S]   The item's AI runs: steps, or every line
   needs list [--all]
   approve <id>...                Runs each approval's actions once
   reject <id> [--note "text"]
@@ -34,9 +35,14 @@ Usage: ns <command> [--json]
   pipeline check-now <id>
   worker enable|disable <id> [--automation on|off]
   connector test|tools <id>
+  provider status [id]           Sign-in and usage-limit pauses
+  provider test <id>             Sign-in, then one tiny question (uses a little quota)
+  provider clear-pause <id>      Lifts a usage-limit pause early
   secret set <scope> <id> <name>  Reads the value from stdin (never from the command line)
   secret list [scope] [id] | secret delete <scope> <id> <name>
   module list | module trust <name> [hash]
+
+  mcp-bridge                     Internal: the MCP server an AI run uses (needs a run's token)
 
   call <command> ['{"json":"args"}']   Any app command
 
@@ -143,6 +149,15 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         case "cancel":
         case "start-now":
           return { cmd: `work.${b}`, args: { id: need(c, "id") }, text: () => "Done." };
+        case "transcript":
+          return {
+            cmd: "work.transcript",
+            args: { id: need(c, "id"), full: !!flags.full, session: str(flags.session) },
+            text: (r: { session: string; steps?: { type: string; text: string }[]; lines?: unknown[] }[]) =>
+              r.length
+                ? r.map((x) => [`── session ${x.session}`, ...(x.steps ? x.steps.map((st) => `${st.type === "tool" ? "  ▸ " : st.type === "tool_result" ? "  ✗ " : st.type === "result" ? "= " : ""}${st.text}`) : (x.lines ?? []).map((l) => JSON.stringify(l)))].join("\n")).join("\n\n")
+                : "No AI runs yet.",
+          };
       }
       break;
     case "secret":
@@ -186,6 +201,16 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         text: (r) => `${r.id}: ${r.enabled ? "on" : "off"}${r.automation !== undefined ? `, automation ${r.automation ? "on" : "off"}` : ""}.`,
       };
     if (a === "connector" && b === "test") return { cmd: "connector.test", args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
+    if (a === "provider" && b === "status")
+      return {
+        cmd: "provider.status",
+        args: { name: c },
+        text: (r: Record<string, { ok: boolean; detail?: string; pausedUntil?: string }>) =>
+          Object.entries(r).map(([id, st]) => `${id}: ${st.ok ? "ok" : "problem"}${st.detail ? ` (${st.detail})` : ""}${st.pausedUntil ? `, paused until ${new Date(st.pausedUntil).toLocaleString()}` : ""}`).join("\n") || "No providers.",
+      };
+    if (a === "provider" && b === "test")
+      return { cmd: "provider.test", args: { name: need(c, "id") }, text: (r) => (r.answer ? `OK: ${r.status.detail ?? "signed in"}; it answered ${JSON.stringify(r.answer)}.` : `Not ready: ${r.status?.detail ?? "unknown"}`) };
+    if (a === "provider" && b === "clear-pause") return { cmd: "provider.clear-pause", args: { name: need(c, "id") }, text: () => "Pause lifted." };
     if (a === "connector" && b === "tools") return { cmd: "connector.tools", args: { id: need(c, "id") }, text: (r) => table(r, ["name", "access", "description"]) };
   }
   throw new Usage(`Unknown command: ${pos.join(" ")}. Run \`ns help\`.`);
@@ -193,6 +218,12 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
 
 async function main(argv: string[]): Promise<number> {
   const { pos, flags } = parse(argv);
+  if (pos[0] === "mcp-bridge") {
+    // Runs as the MCP server for one AI run; Night Shift passes the pipe and the run's token.
+    const { runBridge } = await import("../bridge/index.js");
+    await runBridge();
+    return EXIT.ok;
+  }
   const json = !!flags.json;
   if (!pos.length || pos[0] === "help" || flags.help) {
     console.log(HELP);

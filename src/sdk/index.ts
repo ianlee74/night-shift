@@ -186,19 +186,76 @@ export interface AskResult {
   sessionId?: string;
 }
 
+/** One step of a run, for live views: the agent's words, a tool call, or a tool's result. */
+export interface RunEvent {
+  type: "text" | "tool" | "tool_result" | "system" | "result";
+  text?: string;
+}
+
+/** What a worker asks for with `ctx.ai.run`. */
 export interface RunRequest {
   prompt: string;
   cwd: string;
+  /**
+   * Names this run within the step, so after a restart or retry Night Shift resumes the same
+   * session instead of starting over. Defaults to "run"; use different keys for separate runs.
+   */
+  key?: string;
+  /** Resume this session id (e.g. the builder's own session, on rework). */
   resume?: string;
+  /** Text added to the provider's system prompt. */
+  system?: string;
   model?: string;
-  allowedTools?: string[];
-  onEvent?(e: { type: string; text?: string }): void;
+  /** Granted connectors this run can use as tools. Defaults to all of the worker's grants. */
+  connectors?: string[];
+  /** Built-in tools, e.g. ["Read", "Edit", "Bash(npm test:*)"]. Defaults to file tools in the workspace. */
+  tools?: string[];
+  onEvent?(e: RunEvent): void;
 }
 export interface RunResult {
   text: string;
   sessionId?: string;
   model?: string;
   usage?: Usage;
+}
+
+/** An MCP server for a run (stdio). */
+export interface McpServer {
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+}
+
+/** What Night Shift hands a provider for an agent run. */
+export interface ProviderRunRequest {
+  prompt: string;
+  cwd: string;
+  system?: string;
+  model?: string;
+  /** The session's id. With `resume`, an existing session to continue; otherwise the id for a new one. */
+  sessionId: string;
+  resume: boolean;
+  /** Built-in tool names to make available, e.g. ["Read", "Edit"]. */
+  tools: string[];
+  /** Tool permission rules that are allowed without asking (built-in rules and MCP tool names). */
+  allowedTools: string[];
+  mcpServers: Record<string, McpServer>;
+  /** Where to append the raw transcript. */
+  transcriptPath: string;
+  dryRun: boolean;
+  signal: AbortSignal;
+  onEvent(e: RunEvent): void;
+}
+
+/**
+ * Errors a provider throws with a `code` so Night Shift can react:
+ * - `usage_limit`: a usage limit or spend cap; set `resetsAt` (ISO) when known.
+ * - `signed_out`: the provider needs a sign-in or a key.
+ * - `aborted`: the run was stopped.
+ */
+export interface ProviderError extends Error {
+  code: "usage_limit" | "signed_out" | "aborted";
+  resetsAt?: string;
 }
 
 export interface ProviderStatus {
@@ -210,7 +267,7 @@ export interface ProviderStatus {
 
 export interface ProviderImpl {
   ask(req: AskRequest): Promise<AskResult>;
-  run?(req: RunRequest): Promise<RunResult>;
+  run?(req: ProviderRunRequest): Promise<RunResult>;
   status?(): Promise<ProviderStatus>;
 }
 
@@ -241,6 +298,7 @@ export interface Ctx {
   answers: Answer[];
   ai: {
     ask<T = unknown>(o: { prompt: string; schema: SchemaFactory | ZodType; system?: string; task?: string }): Promise<T>;
+    /** An agent run in the workspace (or `cwd`), with the worker's granted connectors as tools. */
     run(o: Omit<RunRequest, "cwd"> & { cwd?: string; task?: string }): Promise<RunResult>;
   };
   connectors: {

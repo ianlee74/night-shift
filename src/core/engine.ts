@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import type { Ctx, IntakeItem, Link, ProposedAction, Role, WorkerModule } from "../sdk/index.js";
+import type { Ctx, IntakeItem, Link, McpServer, ProposedAction, Role, RunRequest, WorkerModule } from "../sdk/index.js";
+import { DEFAULT_RUN_TOOLS } from "../providers/claude-code.js";
+import { BRIDGE_SERVER, Bridges } from "./bridge.js";
 import { AiGateway } from "./ai.js";
 import type { PipelineConfig, WorkerConfig } from "./config.js";
 import { Gateway, secretName, type Secrets } from "./gateway.js";
@@ -28,7 +30,12 @@ export interface EngineDeps {
   clock?: () => number;
   log?: (m: string) => void;
   publish?: (topic: string, data: unknown) => void;
+  /** How to start the MCP bridge for an AI run (command plus the pipe in env), if there is one. */
+  bridge?: () => McpServer | null;
 }
+
+const RESUME_NUDGE =
+  "You were interrupted (Night Shift restarted, or this step is being retried after an error). Check the state of your work, continue from where you stopped, and then give your final answer as before.";
 
 const STEP_STAGE: Record<Role, Stage> = { triage: "triaging", builder: "building", outlet: "delivering", monitor: "monitoring" };
 const TASK: Record<Role, string> = { triage: "understand", builder: "build", outlet: "deliver", monitor: "monitor" };
@@ -37,13 +44,16 @@ export class Engine {
   readonly store: Store;
   readonly gateway: Gateway;
   readonly ai: AiGateway;
+  readonly bridges: Bridges;
   readonly machineId: string;
   /** Problems that aren't tied to one item (a failing intake, a missing module). */
   readonly attention = new Map<string, { at: number; text: string }>();
   private readonly clock: () => number;
   private readonly log: (m: string) => void;
   private readonly publish: (topic: string, data: unknown) => void;
-  private readonly running = new Map<number, { worker: string; token: string }>();
+  private readonly running = new Map<number, { worker: string; token: string; abort: AbortController }>();
+  /** Set while shutting down: steps stopped now keep their leases, so they resume on the next start. */
+  private stopping = false;
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly polling = new Set<string>();
   private readonly approving = new Set<number>();
@@ -56,6 +66,7 @@ export class Engine {
     this.store.onMove = (id, stage, from) => this.publish("work.changed", { id, stage, from });
     this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log);
     this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock);
+    this.bridges = new Bridges(this.gateway);
     this.machineId = this.store.setting<string | null>("machineId", null) ?? this.newMachineId();
   }
 
@@ -112,6 +123,13 @@ export class Engine {
     while (this.inflight.size) await Promise.allSettled([...this.inflight]);
   }
 
+  /** Stops running steps without changing their work; they resume on the next start. */
+  async shutdown(waitMs = 15_000) {
+    this.stopping = true;
+    for (const r of this.running.values()) r.abort.abort();
+    await Promise.race([this.idle(), new Promise((r) => setTimeout(r, waitMs).unref?.())]);
+  }
+
   private track<T>(p: Promise<T>): Promise<T> {
     this.inflight.add(p);
     p.finally(() => this.inflight.delete(p)).catch(() => {});
@@ -121,7 +139,9 @@ export class Engine {
   // ───────────────────────── tick ─────────────────────────
 
   tick() {
+    if (this.stopping) return;
     const now = this.clock();
+    void this.ai.checkStatus().catch((e) => this.log(`provider status: ${(e as Error).message}`));
     if (!this.paused) {
       for (const p of this.store.listConfig("pipeline")) if (p.automation) this.pollDue(p, now, false);
     }
@@ -235,10 +255,11 @@ export class Engine {
       if (w.stage !== stage) this.store.move(w.id, stage, { reason: null, force: 0 });
       else this.store.update(w.id, { reason: null, force: 0 });
     });
-    this.running.set(w.id, { worker: worker.id, token });
+    const abort = new AbortController();
+    this.running.set(w.id, { worker: worker.id, token, abort });
     const fresh = this.store.work(w.id)!;
     const run = async () => {
-      const ctx = this.ctx(fresh, worker, mod, role, false);
+      const ctx = this.ctx(fresh, worker, mod, role, false, abort.signal);
       const work = ctx.work;
       switch (role) {
         case "triage":
@@ -268,6 +289,7 @@ export class Engine {
   }
 
   private async apply(id: number, token: string, worker: WorkerConfig, role: Role, out: Outcome) {
+    if (this.stopping) return;
     if (!this.current(id, token)) {
       this.store.event(id, "note", `A late result from ${worker.name} was ignored (the work had moved on).`);
       return;
@@ -341,8 +363,19 @@ export class Engine {
   }
 
   private failed(id: number, token: string, e: Error) {
-    if (!this.current(id, token)) return;
+    if (this.stopping || !this.current(id, token)) return;
     const w = this.store.work(id)!;
+    // A provider that hit its usage limit or lost its sign-in holds the step; that costs no retry.
+    const worker = this.store.leaseOf(id)?.worker;
+    const held = this.ai.blocked(this.ai.providerFor(worker ? this.store.getConfig("worker", worker)?.provider : undefined));
+    if (held) {
+      this.store.tx(() => {
+        this.store.dropLease(id);
+        this.store.update(id, { not_before: held.until, reason: held.message });
+        this.store.event(id, "hold", held.message);
+      });
+      return;
+    }
     const p = this.store.getConfig("pipeline", w.pipeline);
     const delays = p?.retries ?? [60, 600];
     const attempts = w.attempts + 1;
@@ -392,7 +425,7 @@ export class Engine {
     this.store.update(w.id, { cleaned: 1 });
   }
 
-  private ctx(w: WorkRow, worker: WorkerConfig, mod: WorkerModule, role: Role, dryRun: boolean): Ctx {
+  private ctx(w: WorkRow, worker: WorkerConfig, mod: WorkerModule, role: Role, dryRun: boolean, signal: AbortSignal = new AbortController().signal): Ctx {
     const stage = STEP_STAGE[role];
     const config = mod.configSchema ? mod.configSchema(z).parse(worker.config) : worker.config;
     const meta = { pipeline: w.pipeline, worker: worker.id, stage, workId: w.id };
@@ -408,7 +441,7 @@ export class Engine {
       answers: this.store.answers(w.id, stage),
       ai: {
         ask: (o) => this.ai.ask(worker.provider, o, { ...meta, task: o.task ?? (role === "triage" ? "understand" : "quick") }),
-        run: (o) => this.ai.run(worker.provider, { ...o, cwd: o.cwd ?? (fs.mkdirSync(dir, { recursive: true }), dir) }, { ...meta, task: o.task ?? TASK[role] }),
+        run: (o) => this.aiRun(w, worker, stage, dryRun, signal, state, { ...o, cwd: o.cwd ?? (fs.mkdirSync(dir, { recursive: true }), dir) }, { ...meta, task: o.task ?? TASK[role] }),
       },
       connectors: {
         get: (id) => this.gateway.handle({ worker, dryRun }, id),
@@ -438,6 +471,90 @@ export class Engine {
       z,
       dryRun,
     };
+  }
+
+  /**
+   * One agent run. Its session id is saved before it starts, so a step that runs again after a
+   * restart or an error resumes that session instead of starting over. The worker's granted
+   * connectors reach the run through the MCP bridge, with a token that ends with the run.
+   */
+  private async aiRun(
+    w: WorkRow,
+    worker: WorkerConfig,
+    stage: Stage,
+    dryRun: boolean,
+    signal: AbortSignal,
+    state: { get<T>(k: string): T | undefined; set(k: string, v: unknown): void },
+    o: RunRequest & { task?: string },
+    meta: { pipeline: string; worker: string; stage: string; workId: number; task: string },
+  ) {
+    const key = `ai.run:${stage}:${o.key ?? "run"}`;
+    const rec = state.get<{ sessionId: string; status: "running" | "failed" | "done"; cwd: string }>(key);
+    let sessionId: string;
+    let resume = false;
+    let prompt = o.prompt;
+    let cwd = o.cwd;
+    if (o.resume) {
+      ((sessionId = o.resume), (resume = true));
+    } else if (rec && rec.status !== "done") {
+      ((sessionId = rec.sessionId), (resume = true), (cwd = rec.cwd), (prompt = RESUME_NUDGE));
+    } else sessionId = randomUUID();
+    state.set(key, { sessionId, status: "running", cwd });
+
+    const granted = [...new Set(worker.grants.map((g) => g.connector))];
+    const wanted = o.connectors ?? granted;
+    for (const c of wanted) if (!granted.includes(c)) throw new Error(`${worker.name} has no grant for connector "${c}"`);
+    const launcher = wanted.length ? this.d.bridge?.() : null;
+    if (o.connectors?.length && !launcher) throw new Error("Connectors can't be used in this run: the MCP bridge isn't available");
+    let token: string | null = null;
+    const tools = o.tools ?? DEFAULT_RUN_TOOLS;
+    const allowed = [...tools];
+    const mcpServers: Record<string, McpServer> = {};
+    if (launcher) {
+      token = this.bridges.open({
+        worker,
+        dryRun,
+        connectors: wanted,
+        workId: w.id,
+        onCall: (c, t, ok, err) => !dryRun && this.store.event(w.id, "tool", `${worker.name} used ${c}/${t}${ok ? "" : ` (failed: ${err})`}`),
+      });
+      allowed.push(...(await this.bridges.toolNames(token)));
+      mcpServers[BRIDGE_SERVER] = { ...launcher, env: { ...launcher.env, NIGHT_SHIFT_BRIDGE_TOKEN: token } };
+    }
+    const transcriptPath = path.join(this.d.home, "transcripts", String(w.id), `${sessionId}.jsonl`);
+    if (!dryRun) this.store.event(w.id, "run", `${worker.name} ${resume ? "resumed" : "started"} an AI run (session ${sessionId}).`, { sessionId, resume });
+    try {
+      const r = await this.ai.run(
+        worker.provider,
+        {
+          prompt,
+          cwd,
+          system: o.system,
+          model: o.model,
+          sessionId,
+          resume,
+          tools,
+          allowedTools: allowed,
+          mcpServers,
+          transcriptPath,
+          dryRun,
+          signal,
+          onEvent: (e) => {
+            this.publish("run.event", { workId: w.id, sessionId, ...e });
+            o.onEvent?.(e);
+          },
+        },
+        meta,
+      );
+      // Claude Code may hand back a different id; follow it.
+      state.set(key, { sessionId: r.sessionId ?? sessionId, status: "done", cwd });
+      return r;
+    } catch (e) {
+      if ((e as { code?: string }).code !== "aborted") state.set(key, { sessionId, status: "failed", cwd });
+      throw e;
+    } finally {
+      if (token) this.bridges.revoke(token);
+    }
   }
 
   // ───────────────────────── intake ─────────────────────────
@@ -628,7 +745,9 @@ export class Engine {
   cancel(id: number) {
     const w = this.mustWork(id);
     if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
-    // Cancelling a failed item cleans up what it kept for a retry. Dropping the lease makes any running step's result harmless. Stopping the run itself comes with the providers.
+    // Cancelling a failed item cleans up what it kept for a retry. Dropping the lease makes any
+    // running step's result harmless, and its AI run is stopped.
+    this.running.get(id)?.abort.abort();
     this.finish(id, "cancelled", "cancelled", "Cancelled by you.");
   }
 
