@@ -5,7 +5,8 @@ import { eventsOf } from "../providers/claude-code.js";
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import type { Engine } from "../core/engine.js";
 import { secretName } from "../core/gateway.js";
-import { TEMPLATES } from "../core/templates.js";
+import { TEMPLATES, type TemplateConfigs } from "../core/templates.js";
+import { planNightShift1Import } from "./import-nightshift1.js";
 import { flowGraph } from "./flow.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 
@@ -44,8 +45,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     throw bad(hits.length ? `"${name}" matches ${hits.join(", ")}; be more specific.` : `No ${kind} "${name}".`);
   };
 
-  /** Checks a config against its zod schema and its module's own config schema. */
-  const validate = (kind: ConfigKind, raw: unknown) => {
+  /**
+   * Checks a config against its zod schema and its module's own config schema. `planned` names
+   * connectors and workers about to be made with it, which grants and pipelines may refer to.
+   */
+  const validate = (kind: ConfigKind, raw: unknown, planned?: { connectors: Set<string>; workers: Map<string, string> }) => {
     const parsed = CONFIG_KINDS[kind].safeParse(raw);
     if (!parsed.success) throw bad(parsed.error.issues.map((i) => `${i.path.join(".") || kind}: ${i.message}`).join("; "));
     const v = parsed.data as any;
@@ -64,17 +68,44 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       if (!m) throw bad(`Worker module "${v.module}" isn't installed.`);
       if (m.role !== v.role) throw bad(`"${v.module}" is a ${m.role} module, not ${v.role}.`);
       check(m.configSchema, v.config, m.title);
-      for (const g of v.grants) if (!s.getConfig("connector", g.connector)) throw bad(`Grant names connector "${g.connector}", which doesn't exist.`);
+      for (const g of v.grants) if (!s.getConfig("connector", g.connector) && !planned?.connectors.has(g.connector)) throw bad(`Grant names connector "${g.connector}", which doesn't exist.`);
     } else if (kind === "provider") {
       const m = r.providers.get(v.type);
       if (!m) throw bad(`Provider type "${v.type}" isn't installed.`);
       check(m.configSchema, v.config, m.title);
     } else if (kind === "pipeline") {
-      const t = s.getConfig("worker", v.triage);
-      if (!t || t.role !== "triage") throw bad(`Triage worker "${v.triage}" doesn't exist or isn't a triage worker.`);
-      for (const ik of v.intake) if (!s.getConfig("connector", ik.connector)) throw bad(`Intake connector "${ik.connector}" doesn't exist.`);
+      const role = s.getConfig("worker", v.triage)?.role ?? planned?.workers.get(v.triage);
+      if (role !== "triage") throw bad(`Triage worker "${v.triage}" doesn't exist or isn't a triage worker.`);
+      for (const ik of v.intake) if (!s.getConfig("connector", ik.connector) && !planned?.connectors.has(ik.connector)) throw bad(`Intake connector "${ik.connector}" doesn't exist.`);
     }
     return v;
+  };
+
+  /**
+   * Makes a set of configs (a template's, an import's) with automation off: all of them or, when
+   * one is taken or fails its check, none. `dryRun` checks them and writes nothing.
+   */
+  const applyConfigs = (made: TemplateConfigs, taken: string, dryRun = false) => {
+    const exist = [
+      ...made.connectors.filter((c) => s.getConfig("connector", c.id!)).map((c) => `connector ${c.id}`),
+      ...made.workers.filter((c) => s.getConfig("worker", c.id!)).map((c) => `worker ${c.id}`),
+      ...made.pipelines.filter((c) => s.getConfig("pipeline", c.id!)).map((c) => `pipeline ${c.id}`),
+    ];
+    if (exist.length) throw bad(`Already exists: ${exist.join(", ")}. ${taken}`);
+    const planned = { connectors: new Set(made.connectors.map((c) => c.id!)), workers: new Map(made.workers.map((w) => [w.id!, w.role!])) };
+    const out = {
+      connectors: made.connectors.map((c) => validate("connector", c, planned)),
+      workers: made.workers.map((w) => validate("worker", { ...w, automation: false }, planned)),
+      pipelines: made.pipelines.map((p) => validate("pipeline", { ...p, automation: false }, planned)),
+    };
+    if (dryRun) return out;
+    // One transaction: nothing is half-made.
+    s.tx(() => {
+      for (const v of out.connectors) s.putConfig("connector", v);
+      for (const v of out.workers) s.putConfig("worker", v);
+      for (const v of out.pipelines) s.putConfig("pipeline", v);
+    });
+    return out;
   };
 
   const configCommands = (kind: ConfigKind): CommandTable => ({
@@ -409,33 +440,26 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         if (typeof a.id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(a.id)) throw bad("The id is lower-case letters, digits and dashes.");
         const values: Record<string, string> = { ...Object.fromEntries(t.fields.filter((f) => f.default).map((f) => [f.name, f.default!])), ...(a.values ?? {}) };
         for (const f of t.fields) if (f.required && !values[f.name]) throw bad(`${f.label} is needed.`);
-        const made = t.build(a.id, values);
-        const taken = [
-          ...made.connectors.filter((c) => s.getConfig("connector", c.id!)).map((c) => `connector ${c.id}`),
-          ...made.workers.filter((c) => s.getConfig("worker", c.id!)).map((c) => `worker ${c.id}`),
-          ...made.pipelines.filter((c) => s.getConfig("pipeline", c.id!)).map((c) => `pipeline ${c.id}`),
-        ];
-        if (taken.length) throw bad(`Already exists: ${taken.join(", ")}. Choose another id.`);
-        const out = { connectors: [] as unknown[], workers: [] as unknown[], pipelines: [] as unknown[] };
-        // One transaction: a config that fails its check leaves nothing half-made.
-        s.tx(() => {
-          for (const c of made.connectors) {
-            const v = validate("connector", c);
-            s.putConfig("connector", v);
-            out.connectors.push(v);
-          }
-          for (const w of made.workers) {
-            const v = validate("worker", { ...w, automation: false });
-            s.putConfig("worker", v);
-            out.workers.push(v);
-          }
-          for (const p of made.pipelines) {
-            const v = validate("pipeline", { ...p, automation: false });
-            s.putConfig("pipeline", v);
-            out.pipelines.push(v);
+        return applyConfigs(t.build(a.id, values), "Choose another id.");
+      },
+    },
+    "import.nightshift1": {
+      access: "write",
+      summary: "One-time import of Night Shift 1's projects as GitHub pipelines (automation off). dryRun: only show what it would make. Writes nothing to GitHub.",
+      run: async (a: { dryRun?: boolean; home?: string }) => {
+        const plan = planNightShift1Import(a.home || undefined);
+        if (!plan.found) throw bad(`No Night Shift 1 settings at ${plan.settings}.`);
+        const projects = plan.projects.map((p) => {
+          const base = { id: p.id, repo: p.repo, name: p.name, source: p.source, notes: p.notes };
+          if (!p.configs) return { ...base, status: "error", errors: p.errors };
+          try {
+            const made = applyConfigs(p.configs, "Already imported?", !!a.dryRun);
+            return { ...base, status: a.dryRun ? "would import" : "imported", configs: made };
+          } catch (err) {
+            return { ...base, status: "error", errors: [(err as Error).message] };
           }
         });
-        return out;
+        return { dryRun: !!a.dryRun, settings: plan.settings, projects };
       },
     },
     "worker.presets": {

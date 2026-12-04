@@ -41,6 +41,7 @@ Usage: ns <command> [--json]
   secret set <scope> <id> <name>  Reads the value from stdin (never from the command line)
   secret list [scope] [id] | secret delete <scope> <id> <name>
   module list | module trust <name> [hash]
+  import nightshift1 [--dry-run] [--home DIR]   One-time import of Night Shift 1's projects (automation off)
 
   mcp-bridge                     Internal: the MCP server an AI run uses (needs a run's token)
 
@@ -178,6 +179,21 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             ),
         };
       if (b === "trust") return { cmd: "module.trust", args: { name: need(c, "name"), hash: rest[0] }, text: (r) => (r?.loaded ? `Trusted and loaded ${r.name}.` : `Trusted ${c}. ${r?.error ?? ""}`) };
+      break;
+    case "import":
+      if (b === "nightshift1")
+        return {
+          cmd: "import.nightshift1",
+          args: { dryRun: !!flags["dry-run"], home: str(flags.home) },
+          text: (r: { dryRun: boolean; settings: string; projects: { id: string; repo: string; status: string; errors?: string[]; notes: string[] }[] }) =>
+            [
+              `${r.dryRun ? "Dry run: nothing was saved. " : ""}From ${r.settings}:`,
+              ...r.projects.map((p) =>
+                [`  ${p.repo} -> pipeline ${p.id}: ${p.status}`, ...(p.errors ?? []).map((e) => `    error: ${e}`), ...p.notes.map((n) => `    note: ${n}`)].join("\n"),
+              ),
+              r.projects.length ? "Everything imported starts with automation off." : "  (no projects)",
+            ].join("\n"),
+        };
       break;
   }
   if (a && CONFIG.includes(a)) {
