@@ -6,6 +6,7 @@ import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import type { Engine } from "../core/engine.js";
 import { secretName } from "../core/gateway.js";
 import { TEMPLATES } from "../core/templates.js";
+import { slackManifest } from "../connectors/slack.js";
 import { flowGraph } from "./flow.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 
@@ -393,8 +394,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       },
     },
 
-    // ── engine ──
     // ── templates and presets ──
+    "slack.manifest": {
+      access: "read",
+      summary: "The Slack app manifest a Slack connector needs (Create an app → From a manifest).",
+      run: (a: { name?: string; search?: boolean } = {}) => slackManifest(a.name || "Night Shift", !!a.search),
+    },
     "template.list": {
       access: "read",
       summary: "Lists pipeline templates and the values each needs.",

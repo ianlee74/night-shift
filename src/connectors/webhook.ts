@@ -1,4 +1,5 @@
 import { defineConnector } from "../sdk/index.js";
+import { retryAfter } from "./http.js";
 import { isPrivateHost } from "./web-search.js";
 
 /**
@@ -71,7 +72,7 @@ export default defineConnector({
         for (let attempt = 0; ; attempt++) {
           const r = await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(webhookBody(cfg.format, i.text, i.title, i.data)), signal: AbortSignal.timeout(30_000) });
           if (r.status === 429 && attempt < 2) {
-            const wait = Math.min(Number(r.headers.get("retry-after") ?? "2") || 2, 30);
+            const wait = Math.min(retryAfter(r.headers.get("retry-after"), 2), 30);
             await new Promise((res) => setTimeout(res, wait * 1000));
             continue;
           }
