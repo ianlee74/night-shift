@@ -267,8 +267,8 @@ describe("core scheduler", () => {
     expect(() => e.answer(n!.id, { choice: "nope" })).toThrow(/Choose one of/);
     e.answer(n!.id, { choice: "doc" });
     await settle();
-    // No builder takes "doc": the item waits, with the reason shown.
-    expect(s.listWork()[0]).toMatchObject({ stage: "waiting", type: "doc", reason: 'No builder takes "doc" for repo.' });
+    // The pipeline has no route for "doc": the item waits, with the reason shown.
+    expect(s.listWork()[0]).toMatchObject({ stage: "waiting", type: "doc", reason: 'This pipeline has no route for "doc" for repo.' });
   });
 
   it("keeps a read grant from writing, and checks proposals against grants", async () => {
