@@ -4,9 +4,11 @@ A desktop work coordinator (Electron). Connectors bring work in, workers (triage
 monitors) do it, and Night Shift owns the queue, routing, AI providers and the people-in-the-loop.
 See [docs/PLAN.md](docs/PLAN.md) for the design.
 
-Status: milestone 1 (shell). The engine host, IPC command table, push topics, the `ns` pipe CLI and
-`node:sqlite` storage work; pages arrive in later milestones. Night Shift 1 (the web daemon) is kept
-under `legacy/` for reference.
+Status: milestone 4. The engine, the Claude Code provider with its MCP bridge, and the first
+end-to-end path work: the **folder** connector, the generic triage worker ("Folder intake" preset),
+the document builder, the file outlet, the "Folder to documents" template (command
+`template.apply`), and a thin **Flow** page with live counts. Other pages arrive in later
+milestones. Night Shift 1 (the web daemon) is kept under `legacy/` for reference.
 
 ## Develop
 
@@ -16,6 +18,7 @@ npm run dev        # Electron with hot reload
 npm run app        # build, then run the built app
 npm run typecheck
 npm test
+npm run e2e        # build, then drive the app with Playwright: a file crosses the Flow page
 npm run ns -- status   # CLI against the running dev app
 ```
 

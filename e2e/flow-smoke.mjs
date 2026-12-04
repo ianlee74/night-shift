@@ -1,0 +1,114 @@
+// Electron smoke test (milestone 4): the built app, a temp home, the "Folder to documents" template
+// with a fake `claude`. Drops a file and watches it cross the Flow page and land where the outlet's
+// steps put it. Run with `npm run e2e` (builds first). Uses its own home, so it runs alongside the
+// normal app; nothing outside the temp folders is touched.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright-core";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const FAKE = path.join(root, "test", "fixtures", "fake-claude.mjs");
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-e2e-home-"));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-e2e-docs-"));
+const keep = process.argv.includes("--keep");
+const shots = path.join(home, "shots");
+fs.mkdirSync(shots);
+
+const env = { ...process.env, NIGHT_SHIFT_HOME: home, FAKE_CLAUDE_LOG: path.join(home, "fake.log"), FAKE_CLAUDE_SESSIONS: path.join(home, "sessions") };
+delete env.ELECTRON_RUN_AS_NODE;
+const app = await electron.launch({ executablePath: (await import("electron")).default, args: [path.join(root, "out", "main", "index.js")], env, cwd: root });
+const logs = [];
+app.process().stdout?.on("data", (d) => logs.push(String(d)));
+app.process().stderr?.on("data", (d) => logs.push(String(d)));
+
+let ok = false;
+try {
+  const page = await app.firstWindow();
+  await page.waitForLoadState("domcontentloaded");
+  const call = (cmd, args = {}) =>
+    page.evaluate(
+      async ([c, a]) => {
+        const r = await window.nightShift.call(c, a);
+        if (!r.ok) throw new Error(`${c}: ${r.error.message}`);
+        return r.result;
+      },
+      [cmd, args],
+    );
+  // Wait for the engine.
+  for (let i = 0; ; i++) {
+    try {
+      await call("app.status");
+      break;
+    } catch (e) {
+      if (i > 50) throw e;
+      await page.waitForTimeout(200);
+    }
+  }
+
+  // Set up: the fake provider, the template, and a scripted triage and builder.
+  await call("provider.put", { config: { id: "cc", name: "Claude Code (fake)", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: true } });
+  await call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir } });
+  const ask = { decision: "ready", kind: "document", title: "Meeting notes", description: "Write a document from the notes.", reason: "notes", question: null };
+  const tri = await call("worker.show", { id: "docs-triage" });
+  await call("worker.put", { config: { ...tri, automation: true, config: { ...tri.config, instructions: `${tri.config.instructions}\nASK:${JSON.stringify(ask)}` } } });
+  const b = await call("worker.show", { id: "docs-builder" });
+  const write = { path: "out/notes.md", content: "# Notes\n- the release moves to Friday" };
+  await call("worker.put", { config: { ...b, automation: true, config: { ...b.config, instructions: `${b.config.instructions}\nCALL:docs_folder__write:${JSON.stringify(write)}` } } });
+  const o = await call("worker.show", { id: "docs-outlet" });
+  await call("worker.put", { config: { ...o, automation: true } });
+  const c = await call("connector.show", { id: "docs-folder" });
+  await call("connector.put", { config: { ...c, config: { ...c.config, settleMs: 0 } } });
+  await call("pipeline.automation", { id: "docs", on: true });
+
+  // The Flow page shows the wiring.
+  await page.getByRole("button", { name: "Flow", exact: true }).click();
+  for (const id of ["flow-connector-docs-folder", "flow-triage-docs-triage", "flow-builder-docs-builder", "flow-outlet-docs-outlet"]) await page.getByTestId(id).waitFor();
+  assert.equal(await page.locator("path.wire").count(), 3, "three wires: intake, route, deliver");
+  await page.screenshot({ path: path.join(shots, "1-wired.png") });
+
+  // Drop a file and watch the boxes it passes through light up.
+  fs.writeFileSync(path.join(dir, "notes.txt"), "Standup notes: the release moves to Friday.");
+  const seen = new Set();
+  const boxes = { triage: "flow-triage-docs-triage", builder: "flow-builder-docs-builder", outlet: "flow-outlet-docs-outlet" };
+  const end = Date.now() + 60_000;
+  while (Date.now() < end) {
+    for (const [k, id] of Object.entries(boxes)) {
+      const el = page.getByTestId(id);
+      const busy = Number(await el.getAttribute("data-active")) + Number(await el.getAttribute("data-waiting"));
+      if (busy > 0 && !seen.has(k)) {
+        seen.add(k);
+        await page.screenshot({ path: path.join(shots, `2-${k}.png`) });
+      }
+    }
+    if ((await page.getByTestId("flow-outlet-docs-outlet").getAttribute("data-done")) === "1") break;
+    await page.waitForTimeout(50);
+  }
+  assert.equal(await page.getByTestId("flow-outlet-docs-outlet").getAttribute("data-done"), "1", "the outlet box counts one done today");
+  assert.equal(await page.getByTestId("total-done").textContent(), "1");
+  assert.equal(await page.getByTestId("total-active").textContent(), "0");
+  await page.screenshot({ path: path.join(shots, "3-done.png") });
+
+  // The file landed where the template's outlet steps put it.
+  assert.match(fs.readFileSync(path.join(dir, "out", "notes.md"), "utf8"), /# Notes/);
+  assert.ok(!fs.existsSync(path.join(dir, "notes.txt")), "the original left the inbox");
+  assert.match(fs.readFileSync(path.join(dir, "done", "notes.txt"), "utf8"), /Friday/);
+  const [w] = await call("work.list", {});
+  assert.equal(w.stage, "done");
+
+  console.log(`ok: notes.txt crossed the Flow page (boxes seen busy: ${[...seen].join(", ") || "none, too quick to catch"}) and moved to done/`);
+  console.log(`screenshots: ${shots}`);
+  ok = true;
+} catch (e) {
+  console.error(e);
+  console.error("--- app output ---\n" + logs.join("").slice(-4000));
+  process.exitCode = 1;
+} finally {
+  await app.close().catch(() => {});
+  if (ok && !keep) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    // Keep the home's screenshots; drop the rest.
+  }
+}

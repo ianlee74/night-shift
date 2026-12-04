@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import claudeCode from "../providers/claude-code.js";
+import { BUILTINS } from "../builtin/index.js";
 import type net from "node:net";
 import { Engine } from "../core/engine.js";
 import { Registry } from "../core/modules.js";
@@ -47,7 +47,7 @@ async function main() {
   const secrets = new HostSecrets(post);
   const publish = (topic: string, data: unknown) => post({ type: "topic", topic, data });
   const registry = new Registry();
-  registry.register(claudeCode);
+  for (const m of BUILTINS) registry.register(m);
   const pipe = pipeName(home, dev);
   // The bridge runs as plain Node from this same executable (Electron with ELECTRON_RUN_AS_NODE).
   const bridgeScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge.js");

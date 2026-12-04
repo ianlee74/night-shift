@@ -20,7 +20,12 @@ export const ConnectorConfig = z.object({
 export type ConnectorConfig = z.infer<typeof ConnectorConfig>;
 
 export const Grant = z.object({ connector: id, access: z.enum(["read", "write"]) });
-export const Accept = z.object({ type: z.string().min(1), target: z.string().optional() });
+export const Accept = z.object({
+  type: z.string().min(1),
+  target: z.string().optional(),
+  /** What this kind of work is, in plain words. Triage sees it when choosing a type. */
+  description: z.string().optional(),
+});
 
 export const WorkerConfig = z.object({
   id,
@@ -48,6 +53,8 @@ export type WorkerConfig = z.infer<typeof WorkerConfig>;
 export const Route = z.object({
   type: z.string().min(1),
   target: z.string().optional(),
+  /** What this kind of work is, in plain words. Triage sees it when choosing a type. */
+  description: z.string().optional(),
   builder: id.optional(),
   outlet: id.optional(),
   monitor: id.optional(),

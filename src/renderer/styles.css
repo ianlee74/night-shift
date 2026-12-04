@@ -121,3 +121,143 @@ button:disabled {
 .bad {
   color: var(--bad);
 }
+
+/* ── Flow ── */
+:root {
+  --ok: #1f8a4c;
+  --flash-in: rgba(58, 109, 240, 0.35);
+  --flash-out: rgba(31, 138, 76, 0.35);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ok: #5fd08f;
+    --flash-in: rgba(111, 149, 255, 0.35);
+    --flash-out: rgba(95, 208, 143, 0.35);
+  }
+}
+.flow-totals {
+  display: flex;
+  gap: 18px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.flow-totals .warn {
+  color: var(--warn-text);
+}
+.flow {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(150px, 1fr));
+  gap: 48px;
+  margin-top: 16px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+.flow-wires {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.wire {
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 1.5;
+  opacity: 0.7;
+}
+.wire.implied {
+  stroke-dasharray: 5 4;
+  opacity: 0.5;
+}
+.flow-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+.flow-col h2 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--dim);
+  margin: 0;
+}
+.flow-empty {
+  font-size: 12px;
+}
+.flow-box {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  position: relative;
+  z-index: 1;
+}
+.flow-box.off {
+  opacity: 0.55;
+}
+.flow-box.has-needs {
+  border-color: var(--warn-text);
+}
+.flow-box.has-failed {
+  border-color: var(--bad);
+}
+.flow-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.flow-mod,
+.flow-acc {
+  font-size: 12px;
+}
+.flow-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.pill {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: var(--side);
+}
+.pill.warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.pill.bad {
+  color: var(--bad);
+}
+.pill.ok {
+  color: var(--ok);
+}
+.flow-box.flash-in {
+  animation: flash-in 1.2s ease-out;
+}
+.flow-box.flash-out {
+  animation: flash-out 1.2s ease-out;
+}
+@keyframes flash-in {
+  from {
+    box-shadow: 0 0 0 4px var(--flash-in);
+  }
+}
+@keyframes flash-out {
+  from {
+    box-shadow: 0 0 0 4px var(--flash-out);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-box.flash-in,
+  .flow-box.flash-out {
+    animation: none;
+  }
+  .flow-box.flash-in {
+    outline: 2px solid var(--accent);
+  }
+  .flow-box.flash-out {
+    outline: 2px solid var(--ok);
+  }
+}

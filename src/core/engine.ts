@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import type { Ctx, IntakeItem, Link, McpServer, ProposedAction, Role, RunRequest, WorkerModule } from "../sdk/index.js";
+import type { Ctx, IntakeItem, Link, McpServer, ProposedAction, Role, RunRequest, ToolCall, WorkerModule } from "../sdk/index.js";
 import { DEFAULT_RUN_TOOLS } from "../providers/claude-code.js";
 import { BRIDGE_SERVER, Bridges } from "./bridge.js";
 import { AiGateway } from "./ai.js";
@@ -57,6 +57,8 @@ export class Engine {
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly polling = new Set<string>();
   private readonly approving = new Set<number>();
+  /** Connectors whose intake said it has something new; polled on the next tick. */
+  private readonly woken = new Set<string>();
 
   constructor(private readonly d: EngineDeps) {
     this.clock = d.clock ?? Date.now;
@@ -64,7 +66,8 @@ export class Engine {
     this.publish = d.publish ?? (() => {});
     this.store = new Store(d.db, this.clock);
     this.store.onMove = (id, stage, from) => this.publish("work.changed", { id, stage, from });
-    this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log);
+    this.store.onConfig = (kind, id) => this.publish("config.changed", { kind, id });
+    this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log, (id) => this.woken.add(id));
     this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock);
     this.bridges = new Bridges(this.gateway);
     this.machineId = this.store.setting<string | null>("machineId", null) ?? this.newMachineId();
@@ -153,8 +156,10 @@ export class Engine {
     if (this.stopping) return;
     const now = this.clock();
     void this.ai.checkStatus().catch((e) => this.log(`provider status: ${(e as Error).message}`));
+    const woken = new Set(this.woken);
+    this.woken.clear();
     if (!this.paused) {
-      for (const p of this.store.listConfig("pipeline")) if (p.automation) this.pollDue(p, now, false);
+      for (const p of this.store.listConfig("pipeline")) if (p.automation) this.pollDue(p, now, false, woken);
     }
     for (const w of this.store.listWork({ active: true })) {
       if (this.running.has(w.id)) continue;
@@ -481,7 +486,22 @@ export class Engine {
       },
       z,
       dryRun,
+      routes: this.routesFor(w.pipeline),
     };
+  }
+
+  /** The (type, target) pairs a pipeline can route: its own routes, then what enabled builders accept. */
+  routesFor(pipelineId: string): Ctx["routes"] {
+    const p = this.store.getConfig("pipeline", pipelineId);
+    const out: Ctx["routes"] = [];
+    const add = (r: { type: string; target?: string; description?: string }) => {
+      const hit = out.find((x) => x.type === r.type && x.target === r.target);
+      if (hit) hit.description ??= r.description;
+      else out.push({ type: r.type, ...(r.target ? { target: r.target } : {}), ...(r.description ? { description: r.description } : {}) });
+    };
+    for (const r of p?.routes ?? []) add(r);
+    for (const b of this.store.listConfig("worker")) if (b.role === "builder" && b.enabled) for (const a of b.accepts) add(a);
+    return out;
   }
 
   /**
@@ -501,6 +521,10 @@ export class Engine {
   ) {
     const key = `ai.run:${stage}:${o.key ?? "run"}`;
     const rec = state.get<{ sessionId: string; status: "running" | "failed" | "done"; cwd: string }>(key);
+    // Tool calls are kept with the run, so a resumed run still reports what it did before.
+    const callsKey = `${key}:calls`;
+    const calls: ToolCall[] = rec && rec.status !== "done" && !o.resume ? (state.get<ToolCall[]>(callsKey) ?? []) : [];
+    state.set(callsKey, calls);
     let sessionId: string;
     let resume = false;
     let prompt = o.prompt;
@@ -527,7 +551,11 @@ export class Engine {
         dryRun,
         connectors: wanted,
         workId: w.id,
-        onCall: (c, t, ok, err) => !dryRun && this.store.event(w.id, "tool", `${worker.name} used ${c}/${t}${ok ? "" : ` (failed: ${err})`}`),
+        onCall: (c) => {
+          calls.push({ connector: c.connector, tool: c.tool, access: c.access, input: c.input, ok: c.ok, ...(c.error ? { error: c.error } : {}) });
+          state.set(callsKey, calls);
+          if (!dryRun) this.store.event(w.id, "tool", `${worker.name} used ${c.connector}/${c.tool}${c.ok ? "" : ` (failed: ${c.error})`}`);
+        },
       });
       allowed.push(...(await this.bridges.toolNames(token)));
       mcpServers[BRIDGE_SERVER] = { ...launcher, env: { ...launcher.env, NIGHT_SHIFT_BRIDGE_TOKEN: token } };
@@ -559,7 +587,7 @@ export class Engine {
       );
       // Claude Code may hand back a different id; follow it.
       state.set(key, { sessionId: r.sessionId ?? sessionId, status: "done", cwd });
-      return r;
+      return { ...r, toolCalls: [...calls] };
     } catch (e) {
       if ((e as { code?: string }).code !== "aborted") state.set(key, { sessionId, status: "failed", cwd });
       throw e;
@@ -570,13 +598,18 @@ export class Engine {
 
   // ───────────────────────── intake ─────────────────────────
 
-  private pollDue(p: PipelineConfig, now: number, force: boolean): Promise<unknown>[] {
+  private pollDue(p: PipelineConfig, now: number, force: boolean, woken?: Set<string>): Promise<unknown>[] {
     const started: Promise<unknown>[] = [];
     p.intake.forEach((ik, idx) => {
       const key = `${p.id}:${idx}`;
-      if (this.polling.has(key)) return;
+      const wake = woken?.has(ik.connector) ?? false;
+      if (this.polling.has(key)) {
+        // A poll already running may have missed what the connector just saw: ask again next tick.
+        if (wake) this.woken.add(ik.connector);
+        return;
+      }
       const st = this.store.intakeState(p.id, idx);
-      if (!force && st.last_poll !== null && now < st.last_poll + ik.intervalSec * 1000) return;
+      if (!force && !wake && st.last_poll !== null && now < st.last_poll + ik.intervalSec * 1000) return;
       this.polling.add(key);
       const run = this.track(
         this.pollOne(p, idx, st.cursor, now)

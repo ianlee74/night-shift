@@ -2,6 +2,7 @@
 //   HANG        hang after init (for cancel and restart); a resumed session doesn't hang
 //   LIMIT       report a usage limit (resets at FAKE_CLAUDE_RESET, epoch seconds)
 //   CALL:<tool>:<json>   call a tool on the run's MCP server (one per line)
+//   ASK:<json>  (ask mode) answer with this JSON instead of {kind:"code"}
 // Every invocation appends {args, env} to FAKE_CLAUDE_LOG. Sessions are files in FAKE_CLAUDE_SESSIONS.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -41,7 +42,9 @@ async function main() {
       out({ type: "result", is_error: true, api_error_status: 429, result: "You've hit your usage limit", session_id: "x" });
       return;
     }
-    out({ type: "result", subtype: "success", is_error: false, result: JSON.stringify({ kind: "code" }), structured_output: { kind: "code" }, session_id: "ask-1", total_cost_usd: 0.002, usage, modelUsage: { "fake-model": {} } });
+    const asked = prompt.match(/ASK:(\{.*\})/);
+    const answer = asked ? JSON.parse(asked[1]) : { kind: "code" };
+    out({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(answer), structured_output: answer, session_id: "ask-1", total_cost_usd: 0.002, usage, modelUsage: { "fake-model": {} } });
     return;
   }
   // stream-json run

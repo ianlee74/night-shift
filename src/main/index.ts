@@ -10,15 +10,19 @@ import { SecretFile } from "./secrets.js";
  * (src/main/secrets.ts). All engine work runs in the host utilityProcess; main only relays.
  */
 
+const here = path.dirname(fileURLToPath(import.meta.url));
+const dev = !app.isPackaged;
+const home = resolveHome(dev);
+
+// A home set by NIGHT_SHIFT_HOME (tests, side-by-side setups) gets its own Electron profile, and
+// with it its own single-instance lock, so it runs alongside the normal app.
+if (process.env.NIGHT_SHIFT_HOME) app.setPath("userData", path.join(home, "electron"));
+
 // The lock comes first: a second launch just focuses the running window.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
   process.exit(0);
 }
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const dev = !app.isPackaged;
-const home = resolveHome(dev);
 
 let win: BrowserWindow | null = null;
 let host: UtilityProcess | null = null;
