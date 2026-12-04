@@ -1,32 +1,49 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import { pipeName, resolveHome } from "../shared/home.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
 import { callPipe, NotRunning, readToken } from "./client.js";
 
 /**
- * `ns`: talks to the running app over the pipe. Milestone 1 has the skeleton (status, ping, pause,
- * resume, stop, commands); the rest of the command set lands with the features it drives.
+ * `ns`: talks to the running app over the pipe. Every app command is reachable with `ns call`; the
+ * common ones have friendly forms. More arrive with the features they drive.
  */
 
 const HELP = `Night Shift
 
 Usage: ns <command> [--json]
 
-  status          Health, storage and the global pause
-  ping            Checks the app answers
-  pause | resume  Global pause: no new work starts anywhere
-  stop            Quits Night Shift
-  commands        Lists the app's commands
-  help            This help
+  status                         Health, storage and the global pause
+  ping | commands                Checks the app answers | lists every app command
+  pause | resume                 Global pause: no new work starts anywhere
+  stop                           Quits Night Shift
+
+  work list [--pipeline P] [--stage S] [--active]
+  work show <id>
+  work retry|cancel|start-now <id>
+  needs list [--all]
+  approve <id>...                Runs each approval's actions once
+  reject <id> [--note "text"]
+  answer <id> "text" | answer <id> --choice C
+
+  pipeline|worker|connector|provider list
+  pipeline|worker|connector|provider show <id>
+  pipeline|worker|connector|provider put <file.json>
+  pipeline|worker|connector|provider remove <id>
+  pipeline automation on|off <id>
+  pipeline check-now <id>
+  worker enable|disable <id> [--automation on|off]
+  connector test|tools <id>
+  secret set <scope> <id> <name>  Reads the value from stdin (never from the command line)
+  secret list [scope] [id] | secret delete <scope> <id> <name>
+  module list | module trust <name> [hash]
+
+  call <command> ['{"json":"args"}']   Any app command
 
 Exit codes: 0 ok, 1 error, 2 not allowed, 3 Night Shift isn't running.`;
 
 // Running from source (tsx) means a development build, which keeps its own home and pipe.
 const dev = import.meta.url.endsWith(".ts");
-
-function print(json: boolean, value: unknown, text: () => string) {
-  console.log(json ? JSON.stringify(value, null, 2) : text());
-}
 
 function statusText(s: AppStatus): string {
   const storage = s.storage.driver === "none" ? `unavailable (${s.storage.error})` : `${s.storage.driver}, SQLite ${s.storage.sqlite}`;
@@ -38,25 +55,154 @@ function statusText(s: AppStatus): string {
   ].join("\n");
 }
 
-const MAP: Record<string, string> = {
-  status: "app.status",
-  ping: "app.ping",
-  pause: "app.pause",
-  resume: "app.resume",
-  stop: "app.stop",
-  commands: "app.commands",
+function table(rows: Record<string, unknown>[], cols: string[]): string {
+  if (!rows.length) return "(none)";
+  const cell = (v: unknown) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v)).replace(/\s+/g, " ").slice(0, 70);
+  const w = cols.map((c) => Math.max(c.length, ...rows.map((r) => cell(r[c]).length)));
+  const line = (vals: string[]) => vals.map((v, i) => v.padEnd(w[i]!)).join("  ").trimEnd();
+  return [line(cols), ...rows.map((r) => line(cols.map((c) => cell(r[c]))))].join("\n");
+}
+
+class Usage extends Error {}
+
+/** Flags: --name value, or --flag alone (true). Positionals are everything else. */
+function parse(argv: string[]) {
+  const pos: string[] = [];
+  const flags: Record<string, string | true> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a.startsWith("--")) {
+      const k = a.slice(2);
+      const next = argv[i + 1];
+      if (k !== "json" && k !== "all" && k !== "active" && next !== undefined && !next.startsWith("--")) (flags[k] = next), i++;
+      else flags[k] = true;
+    } else pos.push(a);
+  }
+  return { pos, flags };
+}
+
+const str = (v: string | true | undefined) => (typeof v === "string" ? v : undefined);
+const onOff = (v: string | undefined) => {
+  if (v === "on") return true;
+  if (v === "off") return false;
+  throw new Usage("Say on or off.");
 };
 
+async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) process.stderr.write("Value (input is not shown in history; end with Enter, then Ctrl+Z / Ctrl+D): ");
+  let s = "";
+  for await (const c of process.stdin) s += c;
+  return s.replace(/\r?\n$/, "");
+}
+
+const CONFIG = ["pipeline", "worker", "connector", "provider"];
+
+/** Maps an ns command line to an app command, its args and a text renderer. */
+async function plan(pos: string[], flags: Record<string, string | true>): Promise<{ cmd: string; args?: unknown; text?: (r: any) => string }> {
+  const [a, b, c, ...rest] = pos;
+  const need = (v: string | undefined, what: string) => {
+    if (!v) throw new Usage(`Missing ${what}. Run \`ns help\`.`);
+    return v;
+  };
+  switch (a) {
+    case "status":
+      return { cmd: "app.status", text: statusText };
+    case "ping":
+      return { cmd: "app.ping", text: () => "Night Shift answered." };
+    case "pause":
+      return { cmd: "app.pause", text: () => "Paused: no new work will start. Running turns finish." };
+    case "resume":
+      return { cmd: "app.resume", text: () => "Resumed." };
+    case "stop":
+      return { cmd: "app.stop", text: () => "Night Shift is stopping." };
+    case "commands":
+      return { cmd: "app.commands", text: (r) => table(r, ["name", "access", "summary"]) };
+    case "call":
+      return { cmd: need(b, "command"), args: c ? JSON.parse(c) : {} };
+    case "approve":
+      return { cmd: "needs.approve", args: { ids: [need(b, "id"), c, ...rest].filter(Boolean) }, text: (r) => table(r, ["id", "ok", "error"]) };
+    case "reject":
+      return { cmd: "needs.reject", args: { id: need(b, "id"), note: str(flags.note) }, text: () => "Rejected." };
+    case "answer":
+      return { cmd: "needs.answer", args: { id: need(b, "id"), text: c, choice: str(flags.choice) }, text: () => "Answered." };
+    case "needs":
+      if (b === "list" || !b) return { cmd: "needs.list", args: { all: !!flags.all }, text: (r) => table(r, ["id", "work_id", "status", "worker", "question"]) };
+      break;
+    case "work":
+      switch (b) {
+        case "list":
+        case undefined:
+          return {
+            cmd: "work.list",
+            args: { pipeline: str(flags.pipeline), stage: str(flags.stage), active: !!flags.active },
+            text: (r) => table(r, ["id", "pipeline", "stage", "title", "reason"]),
+          };
+        case "show":
+          return { cmd: "work.show", args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
+        case "retry":
+        case "cancel":
+        case "start-now":
+          return { cmd: `work.${b}`, args: { id: need(c, "id") }, text: () => "Done." };
+      }
+      break;
+    case "secret":
+      if (b === "set") {
+        const [scope, id, name] = [need(c, "scope"), need(rest[0], "id"), need(rest[1], "name")];
+        return { cmd: "secret.set", args: { scope, id, name, value: await readStdin() }, text: (r) => `Saved ${r.saved}.` };
+      }
+      if (b === "list" || !b) return { cmd: "secret.list", args: { scope: c, id: rest[0] }, text: (r: string[]) => r.join("\n") || "(none)" };
+      if (b === "delete") return { cmd: "secret.delete", args: { scope: need(c, "scope"), id: need(rest[0], "id"), name: need(rest[1], "name") }, text: () => "Deleted." };
+      break;
+    case "module":
+      if (b === "list" || !b)
+        return {
+          cmd: "module.list",
+          text: (r) =>
+            [table(r.modules, ["kind", "name", "title", "from"]), "", `Folder modules (${r.dir}):`, table(r.folder.map((m: any) => ({ ...m, hash: m.hash.slice(0, 12) })), ["name", "trusted", "loaded", "hash", "error"])].join(
+              "\n",
+            ),
+        };
+      if (b === "trust") return { cmd: "module.trust", args: { name: need(c, "name"), hash: rest[0] }, text: (r) => (r?.loaded ? `Trusted and loaded ${r.name}.` : `Trusted ${c}. ${r?.error ?? ""}`) };
+      break;
+  }
+  if (a && CONFIG.includes(a)) {
+    switch (b) {
+      case "list":
+      case undefined:
+        return { cmd: `${a}.list`, text: (r) => table(r, ["id", "name", ...(a === "worker" ? ["role", "module", "enabled", "automation"] : a === "pipeline" ? ["automation", "triage"] : ["type"])]) };
+      case "show":
+        return { cmd: `${a}.show`, args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
+      case "put":
+        return { cmd: `${a}.put`, args: { config: JSON.parse(fs.readFileSync(need(c, "file"), "utf8")) }, text: (r) => `Saved ${a} ${r.id}.` };
+      case "remove":
+        return { cmd: `${a}.remove`, args: { id: need(c, "id") }, text: (r) => (r.removed ? "Removed." : "Nothing to remove.") };
+    }
+    if (a === "pipeline" && b === "automation") return { cmd: "pipeline.automation", args: { on: onOff(c), id: need(rest[0], "id") }, text: (r) => `Automation ${r.automation ? "on" : "off"} for ${r.id}.` };
+    if (a === "pipeline" && b === "check-now") return { cmd: "pipeline.check-now", args: { id: need(c, "id") }, text: (r) => `${r.new} new item(s).` };
+    if (a === "worker" && (b === "enable" || b === "disable"))
+      return {
+        cmd: `worker.${b}`,
+        args: { id: need(c, "id"), automation: flags.automation === undefined ? undefined : onOff(str(flags.automation)) },
+        text: (r) => `${r.id}: ${r.enabled ? "on" : "off"}${r.automation !== undefined ? `, automation ${r.automation ? "on" : "off"}` : ""}.`,
+      };
+    if (a === "connector" && b === "test") return { cmd: "connector.test", args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
+    if (a === "connector" && b === "tools") return { cmd: "connector.tools", args: { id: need(c, "id") }, text: (r) => table(r, ["name", "access", "description"]) };
+  }
+  throw new Usage(`Unknown command: ${pos.join(" ")}. Run \`ns help\`.`);
+}
+
 async function main(argv: string[]): Promise<number> {
-  const json = argv.includes("--json");
-  const [cmd = "help"] = argv.filter((a) => !a.startsWith("--"));
-  if (cmd === "help" || argv.includes("--help")) {
+  const { pos, flags } = parse(argv);
+  const json = !!flags.json;
+  if (!pos.length || pos[0] === "help" || flags.help) {
     console.log(HELP);
     return EXIT.ok;
   }
-  const target = MAP[cmd];
-  if (!target) {
-    console.error(`Unknown command: ${cmd}. Run \`ns help\`.`);
+  let p: Awaited<ReturnType<typeof plan>>;
+  try {
+    p = await plan(pos, flags);
+  } catch (e) {
+    console.error((e as Error).message);
     return EXIT.error;
   }
   const home = resolveHome(dev);
@@ -67,7 +213,7 @@ async function main(argv: string[]): Promise<number> {
   }
   let r: CallResult;
   try {
-    r = await callPipe(pipeName(home, dev), token, target);
+    r = await callPipe(pipeName(home, dev), token, p.cmd, p.args, 120_000);
   } catch (e) {
     if (e instanceof NotRunning) {
       console.error(`${e.message} Start it with \`ns start\` or from the Start menu.`);
@@ -80,27 +226,7 @@ async function main(argv: string[]): Promise<number> {
     console.error(r.error.message);
     return r.error.code === "unauthorized" || r.error.code === "not_allowed" ? EXIT.notAllowed : EXIT.error;
   }
-  switch (cmd) {
-    case "status":
-      print(json, r.result, () => statusText(r.result as AppStatus));
-      break;
-    case "commands":
-      print(json, r.result, () =>
-        (r.result as { name: string; access: string; summary: string }[]).map((c) => `${c.name.padEnd(14)} ${c.access.padEnd(5)}  ${c.summary}`).join("\n"),
-      );
-      break;
-    case "stop":
-      print(json, r.result, () => "Night Shift is stopping.");
-      break;
-    case "pause":
-      print(json, r.result, () => "Paused: no new work will start. Running turns finish.");
-      break;
-    case "resume":
-      print(json, r.result, () => "Resumed.");
-      break;
-    default:
-      print(json, r.result, () => "Night Shift answered.");
-  }
+  console.log(json || !p.text ? JSON.stringify(r.result, null, 2) : p.text(r.result));
   return EXIT.ok;
 }
 

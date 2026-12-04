@@ -10,5 +10,5 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["src/main", "src/host", "src/preload", "src/cli", "src/shared", "test", "electron.vite.config.ts", "vitest.config.ts"]
+  "include": ["src/main", "src/core", "src/sdk", "src/host", "src/preload", "src/cli", "src/shared", "test", "electron.vite.config.ts", "vitest.config.ts"]
 }

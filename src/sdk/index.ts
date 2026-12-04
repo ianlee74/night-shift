@@ -1,0 +1,288 @@
+/**
+ * The Night Shift SDK: everything a connector type, worker module or provider module sees.
+ *
+ * Modules are plain objects. They never import Night Shift at run time: zod arrives as `z` (in
+ * `ctx.z` and in the `configSchema` callbacks), so a folder module needs nothing but these types.
+ * Workers and connectors never talk to an AI themselves; they ask Night Shift through `ctx.ai`.
+ */
+import type { z as zod, ZodType } from "zod";
+
+export type Zod = typeof zod;
+export type SchemaFactory = (z: Zod) => ZodType;
+export type Access = "read" | "write";
+export type Role = "triage" | "builder" | "outlet" | "monitor";
+
+// ───────────────────────────── Connectors ─────────────────────────────
+
+export interface ToolDef {
+  name: string;
+  /** `write` tools need a write grant, and never run in a dry run. */
+  access: Access;
+  description: string;
+  /** Validates the input before the tool runs; also becomes the tool's JSON Schema for AI runs. */
+  input?: SchemaFactory;
+}
+
+/** One thing a connector's intake found, e.g. a ticket, an issue, a file or a Slack thread. */
+export interface IntakeItem {
+  /** Stable id in the source system (issue number, ticket id, file path, thread ts). */
+  ref: string;
+  url?: string;
+  title: string;
+  body?: string;
+  /** Changes when the item changes (content hash, updated_at). Used for the changed-item rule. */
+  version?: string;
+  data?: unknown;
+}
+
+export interface ConnectorStatus {
+  ok: boolean;
+  /** e.g. "signed in as x", "rate limited until 14:05", "can't reach the folder". */
+  detail?: string;
+}
+
+export interface ConnectorImpl {
+  tools(): ToolDef[] | Promise<ToolDef[]>;
+  call(tool: string, input: unknown): Promise<unknown>;
+  intake?: {
+    poll(query: unknown, cursor: string | null): Promise<{ items: IntakeItem[]; cursor: string | null }>;
+  };
+  /** Claim methods this connector offers. The pipeline (or worker module) picks one. */
+  claimMethods?: string[];
+  claim?(ref: string, method: string, holder: string): Promise<boolean>;
+  release?(ref: string, method: string, holder: string): Promise<void>;
+  status?(): Promise<ConnectorStatus>;
+  close?(): void | Promise<void>;
+}
+
+export interface ConnectorInstanceCtx {
+  id: string;
+  name: string;
+  config: any;
+  /** This connector's own secrets only. */
+  secret(name: string): Promise<string | undefined>;
+  log(msg: string): void;
+  z: Zod;
+}
+
+export interface ConnectorType {
+  kind: "connector";
+  type: string;
+  title: string;
+  description?: string;
+  configSchema?: SchemaFactory;
+  /** Names of the secrets an instance needs, e.g. ["apiKey"]. */
+  secrets?: string[];
+  /** What happens by default when an item already taken in changes. Pipelines can override. */
+  changedItems?: ChangedItems;
+  create(ctx: ConnectorInstanceCtx): ConnectorImpl | Promise<ConnectorImpl>;
+}
+
+export type ChangedItems = "ignore" | "new" | "append";
+
+// ───────────────────────────── Work ─────────────────────────────
+
+export interface Link {
+  connector: string;
+  ref: string;
+  url?: string;
+  title?: string;
+  /** What this link is to the work, e.g. "origin", "issue", "pr". */
+  role?: string;
+  /** Night Shift (an approved action) created it. */
+  created?: boolean;
+}
+
+export interface WorkView {
+  id: number;
+  pipeline: string;
+  stage: string;
+  title: string;
+  description: string;
+  type: string | null;
+  target: string | null;
+  payload: unknown;
+  origin: { connector: string; ref: string; url?: string; data?: unknown };
+  links: Link[];
+  result: WorkResult | null;
+  /** Set when a monitor sent the work back to its builder. */
+  rework: string | null;
+}
+
+export interface WorkResult {
+  kind: string;
+  data: unknown;
+}
+
+/** A connector write the worker wants the owner to approve. Night Shift runs it after approval. */
+export interface ProposedAction {
+  connector: string;
+  tool: string;
+  input: unknown;
+  /** One line, shown on the approval: "Create issue 'Login fails' in reckless-realms". */
+  summary: string;
+  /** Add the tool's result (`{ref, url?, title?}`) to the work's links, with this role. */
+  link?: { role: string };
+}
+
+/** Stop and ask the owner. The step runs again once it's answered, with the answer in `ctx.answers`. */
+export interface NeedsYou {
+  kind: "needs_you";
+  question: string;
+  choices?: string[];
+  /** Present → this is an approval. */
+  actions?: ProposedAction[];
+}
+
+export interface Answer {
+  id: number;
+  question: string;
+  approved?: boolean;
+  choice?: string;
+  text?: string;
+  /** One per approved action, in order. */
+  results?: unknown[];
+}
+
+export type TriageOutcome =
+  | { kind: "ready"; type: string; target?: string; title?: string; description: string; payload?: unknown }
+  | { kind: "close"; reason: string }
+  | NeedsYou;
+
+export type BuildOutcome = { kind: "done"; result: WorkResult } | NeedsYou;
+
+export type DeliverOutcome = { kind: "done"; outcome?: string } | { kind: "wait"; nextSec?: number } | NeedsYou;
+
+export type MonitorOutcome =
+  | { kind: "done"; outcome?: string }
+  | { kind: "wait"; nextSec?: number }
+  | { kind: "rework"; reason: string }
+  | NeedsYou;
+
+// ───────────────────────────── AI ─────────────────────────────
+
+export interface Usage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  images?: number;
+  costUsd?: number;
+  /** `vendor`: billed cost the vendor reported. `api-equivalent`: reported, not billed (subscriptions). */
+  costSource?: "vendor" | "api-equivalent" | "price" | "unknown";
+}
+
+export interface AskRequest {
+  prompt: string;
+  system?: string;
+  /** JSON Schema the answer must match (Night Shift converts the module's zod schema). */
+  jsonSchema: object;
+  model?: string;
+}
+export interface AskResult {
+  value: unknown;
+  model?: string;
+  usage?: Usage;
+  sessionId?: string;
+}
+
+export interface RunRequest {
+  prompt: string;
+  cwd: string;
+  resume?: string;
+  model?: string;
+  allowedTools?: string[];
+  onEvent?(e: { type: string; text?: string }): void;
+}
+export interface RunResult {
+  text: string;
+  sessionId?: string;
+  model?: string;
+  usage?: Usage;
+}
+
+export interface ProviderStatus {
+  ok: boolean;
+  detail?: string;
+  /** Usage limit or spend cap reached; no calls until this time. */
+  pausedUntil?: string;
+}
+
+export interface ProviderImpl {
+  ask(req: AskRequest): Promise<AskResult>;
+  run?(req: RunRequest): Promise<RunResult>;
+  status?(): Promise<ProviderStatus>;
+}
+
+export interface ProviderModule {
+  kind: "provider";
+  type: string;
+  title: string;
+  configSchema?: SchemaFactory;
+  secrets?: string[];
+  create(ctx: ConnectorInstanceCtx): ProviderImpl | Promise<ProviderImpl>;
+}
+
+// ───────────────────────────── Workers ─────────────────────────────
+
+export interface ConnectorHandle {
+  id: string;
+  name: string;
+  type: string;
+  access: Access;
+  tools(): Promise<ToolDef[]>;
+  call<T = unknown>(tool: string, input?: unknown): Promise<T>;
+}
+
+export interface Ctx {
+  work: WorkView;
+  worker: { id: string; name: string; config: any };
+  /** Answers to this stage's earlier questions and approvals, oldest first. */
+  answers: Answer[];
+  ai: {
+    ask<T = unknown>(o: { prompt: string; schema: SchemaFactory | ZodType; system?: string; task?: string }): Promise<T>;
+    run(o: Omit<RunRequest, "cwd"> & { cwd?: string; task?: string }): Promise<RunResult>;
+  };
+  connectors: {
+    /** Only connectors granted to this worker; a read grant can't call write tools. */
+    get(id: string): ConnectorHandle;
+    list(): { id: string; name: string; type: string; access: Access }[];
+  };
+  /** Per work item, per worker; survives restarts. */
+  state: { get<T = unknown>(key: string): T | undefined; set(key: string, value: unknown): void };
+  /**
+   * Runs `fn` once per work item and key, and returns the saved result on later runs of the step
+   * (after an answer, a retry or a restart). Use it around writes and expensive AI calls.
+   */
+  once<T>(key: string, fn: () => Promise<T>): Promise<T>;
+  /** This worker's own secrets. Connector secrets are never visible here. */
+  secrets: { get(name: string): Promise<string | undefined> };
+  log(msg: string): void;
+  workspace: { dir(): string };
+  z: Zod;
+  /** A test run: write tools are refused and nothing is saved. */
+  dryRun: boolean;
+}
+
+export interface WorkerModule {
+  kind: "worker";
+  /** Module name, e.g. "generic-triage", "code-builder". */
+  name: string;
+  title: string;
+  role: Role;
+  description?: string;
+  configSchema?: SchemaFactory;
+  triage?(work: WorkView, ctx: Ctx): Promise<TriageOutcome>;
+  build?(work: WorkView, ctx: Ctx): Promise<BuildOutcome>;
+  deliver?(work: WorkView, ctx: Ctx): Promise<DeliverOutcome>;
+  check?(work: WorkView, ctx: Ctx): Promise<MonitorOutcome>;
+  /** Called once when the work ends (done, cancelled, failed), e.g. to remove a worktree. */
+  cleanup?(work: WorkView, ctx: Ctx): Promise<void>;
+}
+
+export type ModuleDef = ConnectorType | WorkerModule | ProviderModule;
+
+/** Identity helpers, for type checking in module files. */
+export const defineConnector = (d: ConnectorType) => d;
+export const defineWorker = (d: WorkerModule) => d;
+export const defineProvider = (d: ProviderModule) => d;

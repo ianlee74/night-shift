@@ -44,4 +44,6 @@ export const files = {
   token: (home: string) => path.join(home, "install-token"),
   database: (home: string) => path.join(home, "night-shift.db"),
   logs: (home: string) => path.join(home, "logs"),
+  secrets: (home: string) => path.join(home, "secrets.json"),
+  modules: (home: string) => path.join(home, "modules"),
 };

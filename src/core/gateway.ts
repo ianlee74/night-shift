@@ -1,0 +1,141 @@
+import { z } from "zod";
+import type { Access, ConnectorHandle, ConnectorImpl, ToolDef } from "../sdk/index.js";
+import type { ConnectorConfig, WorkerConfig } from "./config.js";
+import type { Registry } from "./modules.js";
+
+/**
+ * The one door to connectors. Worker code, approved actions and (from milestone 3) the MCP bridge
+ * all call tools through `call()`, which checks the grant every time: no grant, no call; a read
+ * grant never runs a write tool; a dry run never writes.
+ */
+
+export interface Secrets {
+  get(name: string): Promise<string | undefined>;
+  set(name: string, value: string): Promise<void>;
+  delete(name: string): Promise<void>;
+  list(): Promise<string[]>;
+}
+
+export class MemorySecrets implements Secrets {
+  private m = new Map<string, string>();
+  async get(n: string) {
+    return this.m.get(n);
+  }
+  async set(n: string, v: string) {
+    this.m.set(n, v);
+  }
+  async delete(n: string) {
+    this.m.delete(n);
+  }
+  async list() {
+    return [...this.m.keys()];
+  }
+}
+
+export const secretName = (scope: "connector" | "worker" | "provider", id: string, name: string) => `${scope}:${id}:${name}`;
+
+export class GrantError extends Error {
+  code = "not_allowed";
+}
+
+export interface Principal {
+  worker: WorkerConfig;
+  dryRun?: boolean;
+}
+
+export class Gateway {
+  private live = new Map<string, Promise<ConnectorImpl>>();
+
+  constructor(
+    private readonly registry: Registry,
+    private readonly getConnector: (id: string) => ConnectorConfig | undefined,
+    private readonly secrets: Secrets,
+    private readonly log: (m: string) => void,
+  ) {}
+
+  /** The running instance for a connector, created on first use. */
+  instance(id: string): Promise<ConnectorImpl> {
+    let p = this.live.get(id);
+    if (!p) {
+      p = this.create(id);
+      this.live.set(id, p);
+      p.catch(() => this.live.delete(id));
+    }
+    return p;
+  }
+
+  private async create(id: string): Promise<ConnectorImpl> {
+    const c = this.getConnector(id);
+    if (!c) throw new Error(`No connector "${id}"`);
+    if (!c.enabled) throw new Error(`Connector "${c.name}" is turned off`);
+    const type = this.registry.connectors.get(c.type);
+    if (!type) throw new Error(`Connector type "${c.type}" isn't installed`);
+    const config = type.configSchema ? type.configSchema(z).parse(c.config) : c.config;
+    return type.create({
+      id: c.id,
+      name: c.name,
+      config,
+      secret: (n) => this.secrets.get(secretName("connector", c.id, n)),
+      log: (m) => this.log(`[${c.id}] ${m}`),
+      z,
+    });
+  }
+
+  /** Drops a running instance after its config changes. */
+  async reset(id: string) {
+    const p = this.live.get(id);
+    this.live.delete(id);
+    if (p) await p.then((i) => i.close?.()).catch(() => {});
+  }
+
+  async closeAll() {
+    await Promise.all([...this.live.keys()].map((id) => this.reset(id)));
+  }
+
+  grantOf(worker: WorkerConfig, connector: string): Access | undefined {
+    const gs = worker.grants.filter((g) => g.connector === connector);
+    if (!gs.length) return undefined;
+    return gs.some((g) => g.access === "write") ? "write" : "read";
+  }
+
+  async tool(connector: string, tool: string): Promise<ToolDef> {
+    const t = (await (await this.instance(connector)).tools()).find((x) => x.name === tool);
+    if (!t) throw new Error(`Connector "${connector}" has no tool "${tool}"`);
+    return t;
+  }
+
+  /** Checks a proposed write before it's shown for approval. */
+  async checkProposal(p: Principal, connector: string, tool: string) {
+    const t = await this.tool(connector, tool);
+    const g = this.grantOf(p.worker, connector);
+    if (!g) throw new GrantError(`${p.worker.name} has no grant for connector "${connector}"`);
+    if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
+  }
+
+  async call(p: Principal, connector: string, tool: string, input: unknown): Promise<unknown> {
+    const g = this.grantOf(p.worker, connector);
+    if (!g) throw new GrantError(`${p.worker.name} has no grant for connector "${connector}"`);
+    const t = await this.tool(connector, tool);
+    if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
+    if (t.access === "write" && p.dryRun) throw new GrantError(`Dry run: ${tool} on "${connector}" would write, so it was not run`);
+    const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
+    return (await this.instance(connector)).call(tool, parsed);
+  }
+
+  handle(p: Principal, connector: string): ConnectorHandle {
+    const access = this.grantOf(p.worker, connector);
+    if (!access) throw new GrantError(`${p.worker.name} has no grant for connector "${connector}"`);
+    const c = this.getConnector(connector)!;
+    return {
+      id: connector,
+      name: c?.name ?? connector,
+      type: c?.type ?? "?",
+      access,
+      tools: async () => {
+        const all = await (await this.instance(connector)).tools();
+        return access === "write" ? all : all.filter((t) => t.access === "read");
+      },
+      call: async <T>(tool: string, input?: unknown) => (await this.call(p, connector, tool, input)) as T,
+    };
+  }
+}
