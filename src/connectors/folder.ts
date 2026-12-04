@@ -1,0 +1,445 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { defineConnector, type ConnectorImpl, type IntakeItem } from "../sdk/index.js";
+
+/**
+ * Folder connector: a directory on this machine (or a shared drive).
+ *
+ * - Intake offers each file matching the include/exclude globs once. Its ref is the path relative
+ *   to the folder (with `/`) and its version is a hash of the content, so the core's "already
+ *   taken in" record does the once-only part. Changed files are ignored by default, so a builder
+ *   that edits its own file doesn't bring it back in.
+ * - A file is offered only once its size and modified time have settled, so a file still being
+ *   copied isn't taken in half-written.
+ * - `fs.watch` makes polls happen sooner; the poll's full rescan is what counts.
+ * - Tools read and change files under the folder only. Paths that leave it (absolute, `..`,
+ *   symlinks or junctions) are refused, and `.night-shift/` (claims, trash) is Night Shift's own.
+ * - There is no built-in layout: what happens to a file afterwards is up to the pipeline.
+ */
+
+const RESERVED = ".night-shift";
+const MAX_LIST = 2000;
+
+export interface FolderQuery {
+  include?: string[];
+  exclude?: string[];
+}
+
+export class PathError extends Error {
+  code = "bad_path";
+}
+
+export default defineConnector({
+  kind: "connector",
+  type: "folder",
+  title: "Folder",
+  description: "Files in a folder. New files become work; tools list, read, write and move files inside it.",
+  changedItems: "ignore",
+  configSchema: (z) =>
+    z.object({
+      dir: z.string().min(1),
+      /** Globs (relative, `/`-separated) a file must match to be taken in. */
+      include: z.array(z.string().min(1)).default(["**/*"]),
+      exclude: z.array(z.string().min(1)).default([]),
+      /** Text up to this size goes into the work item's description; larger files are read with tools. */
+      maxBodyKb: z.number().int().min(0).max(4096).default(100),
+      /** Files larger than this are never taken in. */
+      maxFileMb: z.number().int().min(1).max(2048).default(50),
+      /** A file is offered once its size and modified time are this old. */
+      settleMs: z.number().int().min(0).max(600_000).default(2000),
+      watch: z.boolean().default(true),
+      /** A claim file older than this is taken over (a machine that went away). */
+      claimStaleHours: z.number().positive().default(24),
+    }),
+  create(ctx) {
+    const cfg = ctx.config as {
+      dir: string;
+      include: string[];
+      exclude: string[];
+      maxBodyKb: number;
+      maxFileMb: number;
+      settleMs: number;
+      watch: boolean;
+      claimStaleHours: number;
+    };
+    const root = path.resolve(cfg.dir);
+    const f = new FolderFs(root);
+    let watcher: fs.FSWatcher | null = null;
+    let settleTimer: NodeJS.Timeout | null = null;
+    const wake = () => ctx.changed?.();
+
+    if (cfg.watch && fs.existsSync(root)) {
+      try {
+        watcher = fs.watch(root, { recursive: true }, (_e, name) => {
+          const rel = name ? String(name).replaceAll("\\", "/") : "";
+          if (rel === RESERVED || rel.startsWith(`${RESERVED}/`)) return;
+          wake();
+        });
+        watcher.on("error", (e) => {
+          ctx.log(`watch stopped: ${e.message}; new files are still found by the regular scan`);
+          watcher?.close();
+          watcher = null;
+        });
+      } catch (e) {
+        ctx.log(`can't watch ${root}: ${(e as Error).message}; new files are still found by the regular scan`);
+      }
+    }
+
+    const matches = (rel: string, q: FolderQuery) => {
+      const inc = q.include?.length ? q.include : cfg.include;
+      const exc = [...cfg.exclude, ...(q.exclude ?? [])];
+      return inc.some((g) => glob(rel, g)) && !exc.some((g) => glob(rel, g));
+    };
+
+    const impl: ConnectorImpl = {
+      tools: () => [
+        {
+          name: "list",
+          access: "read",
+          description: "Lists files under a folder path (recursive), with size and modified time. Paths are relative to the connector's folder.",
+          input: (z) => z.object({ dir: z.string().default(""), glob: z.string().optional() }),
+        },
+        {
+          name: "read",
+          access: "read",
+          description: "Reads a text file. Large files are cut at maxKb.",
+          input: (z) => z.object({ path: z.string().min(1), maxKb: z.number().int().min(1).max(4096).default(512) }),
+        },
+        {
+          name: "write",
+          access: "write",
+          description: "Writes a text file, creating folders as needed. Replaces an existing file unless overwrite is false.",
+          input: (z) => z.object({ path: z.string().min(1), content: z.string(), overwrite: z.boolean().default(true) }),
+        },
+        {
+          name: "append",
+          access: "write",
+          description: "Adds text to the end of a file (creating it if needed).",
+          input: (z) => z.object({ path: z.string().min(1), content: z.string() }),
+        },
+        {
+          name: "move",
+          access: "write",
+          description: "Moves a file to another path in the folder, creating folders as needed.",
+          input: (z) => z.object({ from: z.string().min(1), to: z.string().min(1), overwrite: z.boolean().default(false) }),
+        },
+        {
+          name: "copy",
+          access: "write",
+          description: "Copies a file to another path in the folder, creating folders as needed.",
+          input: (z) => z.object({ from: z.string().min(1), to: z.string().min(1), overwrite: z.boolean().default(false) }),
+        },
+        {
+          name: "rename",
+          access: "write",
+          description: "Renames a file in place (a new file name, same folder).",
+          input: (z) => z.object({ path: z.string().min(1), name: z.string().min(1) }),
+        },
+        {
+          name: "delete",
+          access: "write",
+          description: "Deletes a file by moving it to the folder's .night-shift/trash, so it can be recovered.",
+          input: (z) => z.object({ path: z.string().min(1) }),
+        },
+      ],
+
+      async call(tool, input) {
+        const a = input as Record<string, any>;
+        switch (tool) {
+          case "list":
+            return f.list(a.dir ?? "", a.glob);
+          case "read":
+            return f.read(a.path, a.maxKb ?? 512);
+          case "write":
+            return f.write(a.path, a.content, a.overwrite ?? true);
+          case "append":
+            return f.append(a.path, a.content);
+          case "move":
+            return f.move(a.from, a.to, a.overwrite ?? false, false);
+          case "copy":
+            return f.move(a.from, a.to, a.overwrite ?? false, true);
+          case "rename": {
+            if (/[\\/:]/.test(a.name) || a.name === "." || a.name === "..") throw new PathError("A new name is a file name, not a path");
+            const to = path.posix.join(path.posix.dirname(f.rel(a.path)), a.name);
+            return f.move(a.path, to, false, false);
+          }
+          case "delete":
+            return f.trash(a.path);
+        }
+        throw new Error(`The folder connector has no tool "${tool}"`);
+      },
+
+      intake: {
+        async poll(query) {
+          const q = (query ?? {}) as FolderQuery;
+          if (!fs.existsSync(root)) throw new Error(`${root} doesn't exist`);
+          const now = Date.now();
+          let unsettled = false;
+          const items: IntakeItem[] = [];
+          for (const e of f.walk("")) {
+            if (!matches(e.rel, q)) continue;
+            if (e.size > cfg.maxFileMb * 1024 * 1024) continue;
+            if (now - e.mtimeMs < cfg.settleMs) {
+              unsettled = true;
+              continue;
+            }
+            const buf = await fs.promises.readFile(e.abs).catch(() => null);
+            if (!buf) continue;
+            // Changed while we read it: wait for the next round.
+            if (buf.length !== e.size) {
+              unsettled = true;
+              continue;
+            }
+            const version = createHash("sha256").update(buf).digest("hex");
+            const text = buf.length <= cfg.maxBodyKb * 1024 && isText(buf) ? buf.toString("utf8") : undefined;
+            items.push({
+              ref: e.rel,
+              title: e.rel,
+              url: pathToFileURL(e.abs).href,
+              body: text,
+              version,
+              data: { path: e.rel, size: e.size, modified: new Date(e.mtimeMs).toISOString(), text: text !== undefined },
+            });
+          }
+          // Look again once the files still being written have settled.
+          if (unsettled && !settleTimer) {
+            settleTimer = setTimeout(() => {
+              settleTimer = null;
+              wake();
+            }, cfg.settleMs + 250);
+            settleTimer.unref?.();
+          }
+          return { items, cursor: null };
+        },
+      },
+
+      claimMethods: ["claim-file"],
+      async claim(ref, method, holder) {
+        if (method !== "claim-file") throw new Error(`The folder connector can't claim with "${method}"`);
+        const file = f.claimFile(ref);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const body = JSON.stringify({ ref, holder, at: new Date().toISOString() });
+        try {
+          fs.writeFileSync(file, body, { flag: "wx" });
+          return true;
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        }
+        const cur = readClaim(file);
+        if (cur?.holder === holder) return true;
+        const age = Date.now() - (cur ? Date.parse(cur.at) : 0);
+        if (!cur || !(age < cfg.claimStaleHours * 3600_000)) {
+          ctx.log(`taking over a stale claim on ${ref}${cur ? ` (held by ${cur.holder} since ${cur.at})` : ""}`);
+          fs.writeFileSync(file, body);
+          return true;
+        }
+        return false;
+      },
+      async release(ref, method, holder) {
+        if (method !== "claim-file") return;
+        const file = f.claimFile(ref);
+        if (readClaim(file)?.holder === holder) fs.rmSync(file, { force: true });
+      },
+
+      async status() {
+        try {
+          const st = fs.statSync(root);
+          if (!st.isDirectory()) return { ok: false, detail: `${root} isn't a folder` };
+          fs.accessSync(root, fs.constants.R_OK);
+          return { ok: true, detail: `${root}${watcher ? "" : " (not watched; scanned on each poll)"}` };
+        } catch (e) {
+          return { ok: false, detail: `can't read ${root}: ${(e as Error).message}` };
+        }
+      },
+
+      close() {
+        watcher?.close();
+        watcher = null;
+        if (settleTimer) clearTimeout(settleTimer);
+        settleTimer = null;
+      },
+    };
+    return impl;
+  },
+});
+
+function readClaim(file: string): { holder: string; at: string } | null {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** Matches a `/`-separated relative path against a glob. Dotfiles match only when the glob names them. */
+export function glob(rel: string, pattern: string): boolean {
+  return path.posix.matchesGlob(rel, pattern.replaceAll("\\", "/"));
+}
+
+function isText(buf: Buffer) {
+  const n = Math.min(buf.length, 8192);
+  for (let i = 0; i < n; i++) if (buf[i] === 0) return false;
+  return true;
+}
+
+/** File operations confined to one root folder. */
+export class FolderFs {
+  private realRoot: string | null = null;
+
+  constructor(readonly root: string) {}
+
+  /** Normalises a tool path to a relative `/` path inside the root, or throws. */
+  rel(p: unknown): string {
+    if (typeof p !== "string") throw new PathError("A path is needed");
+    const s = p.replaceAll("\\", "/").trim();
+    if (!s || s.includes("\0")) throw new PathError("A path is needed");
+    if (path.isAbsolute(s) || path.win32.isAbsolute(s) || /^[a-zA-Z]:/.test(s)) throw new PathError(`"${p}" is absolute; use a path relative to the folder`);
+    // Windows alternate data streams and device names.
+    if (s.includes(":")) throw new PathError(`"${p}" isn't a plain file path`);
+    const n = path.posix.normalize(s).replace(/^\.\/+/, "").replace(/\/+$/, "");
+    if (n === ".." || n.startsWith("../")) throw new PathError(`"${p}" is outside the folder`);
+    if (n === "." || n === "") return "";
+    const first = n.split("/")[0]!;
+    if (first.toLowerCase() === RESERVED) throw new PathError(`${RESERVED}/ is Night Shift's own; it can't be used`);
+    return n;
+  }
+
+  /** The absolute path for a relative one, after checking no symlink or junction leads out of the root. */
+  abs(p: unknown): string {
+    const rel = this.rel(p);
+    const abs = path.resolve(this.root, rel);
+    if (abs !== this.root && !abs.startsWith(this.root + path.sep)) throw new PathError(`"${String(p)}" is outside the folder`);
+    this.checkReal(abs);
+    return abs;
+  }
+
+  private checkReal(abs: string) {
+    this.realRoot ??= fs.realpathSync.native(this.root);
+    let probe = abs;
+    while (!fs.existsSync(probe)) {
+      const up = path.dirname(probe);
+      if (up === probe) break;
+      probe = up;
+    }
+    const real = fs.realpathSync.native(probe);
+    if (real !== this.realRoot && !real.startsWith(this.realRoot + path.sep)) throw new PathError("That path leads outside the folder (a link or junction)");
+  }
+
+  claimFile(ref: string) {
+    return path.join(this.root, RESERVED, "claims", `${createHash("sha256").update(ref).digest("hex").slice(0, 32)}.json`);
+  }
+
+  /** Every regular file under `dir`, skipping links and `.night-shift/`. */
+  *walk(dir: string): Generator<{ rel: string; abs: string; size: number; mtimeMs: number }> {
+    const start = dir ? this.abs(dir) : this.root;
+    const stack = [start];
+    while (stack.length) {
+      const d = stack.pop()!;
+      let ents: fs.Dirent[];
+      try {
+        ents = fs.readdirSync(d, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of ents) {
+        const abs = path.join(d, e.name);
+        const rel = path.relative(this.root, abs).split(path.sep).join("/");
+        if (rel === RESERVED || rel.startsWith(`${RESERVED}/`)) continue;
+        if (e.isSymbolicLink()) continue;
+        if (e.isDirectory()) stack.push(abs);
+        else if (e.isFile()) {
+          let st: fs.Stats;
+          try {
+            st = fs.lstatSync(abs);
+          } catch {
+            continue;
+          }
+          yield { rel, abs, size: st.size, mtimeMs: st.mtimeMs };
+        }
+      }
+    }
+  }
+
+  list(dir: string, pattern?: string) {
+    const out: { path: string; size: number; modified: string }[] = [];
+    let more = false;
+    for (const e of this.walk(dir)) {
+      if (pattern && !glob(e.rel, pattern)) continue;
+      if (out.length >= MAX_LIST) {
+        more = true;
+        break;
+      }
+      out.push({ path: e.rel, size: e.size, modified: new Date(e.mtimeMs).toISOString() });
+    }
+    out.sort((a, b) => a.path.localeCompare(b.path));
+    return { files: out, ...(more ? { note: `Only the first ${MAX_LIST} files are listed; narrow it with dir or glob.` } : {}) };
+  }
+
+  read(p: string, maxKb: number) {
+    const abs = this.abs(p);
+    const st = fs.statSync(abs);
+    if (!st.isFile()) throw new PathError(`"${p}" isn't a file`);
+    const max = maxKb * 1024;
+    const fd = fs.openSync(abs, "r");
+    try {
+      const buf = Buffer.alloc(Math.min(st.size, max));
+      fs.readSync(fd, buf, 0, buf.length, 0);
+      if (!isText(buf)) return { path: this.rel(p), size: st.size, binary: true, content: "" };
+      return { path: this.rel(p), size: st.size, truncated: st.size > max, content: buf.toString("utf8") };
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
+  write(p: string, content: string, overwrite: boolean) {
+    const abs = this.abs(p);
+    if (abs === this.root) throw new PathError("A file path is needed");
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    this.checkReal(abs);
+    fs.writeFileSync(abs, content, { flag: overwrite ? "w" : "wx" });
+    return { path: this.rel(p), bytes: Buffer.byteLength(content) };
+  }
+
+  append(p: string, content: string) {
+    const abs = this.abs(p);
+    if (abs === this.root) throw new PathError("A file path is needed");
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    this.checkReal(abs);
+    fs.appendFileSync(abs, content);
+    return { path: this.rel(p), bytes: Buffer.byteLength(content) };
+  }
+
+  move(from: string, to: string, overwrite: boolean, copy: boolean) {
+    const a = this.abs(from);
+    const b = this.abs(to);
+    if (a === this.root || b === this.root) throw new PathError("A file path is needed");
+    if (!fs.statSync(a).isFile()) throw new PathError(`"${from}" isn't a file`);
+    if (a === b) return { from: this.rel(from), to: this.rel(to) };
+    if (!overwrite && fs.existsSync(b)) throw new Error(`"${to}" already exists`);
+    fs.mkdirSync(path.dirname(b), { recursive: true });
+    this.checkReal(b);
+    if (copy) fs.copyFileSync(a, b);
+    else {
+      try {
+        fs.renameSync(a, b);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e;
+        fs.copyFileSync(a, b);
+        fs.rmSync(a);
+      }
+    }
+    return { from: this.rel(from), to: this.rel(to) };
+  }
+
+  trash(p: string) {
+    const a = this.abs(p);
+    if (a === this.root || !fs.statSync(a).isFile()) throw new PathError(`"${p}" isn't a file`);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const dest = path.join(this.root, RESERVED, "trash", stamp, ...this.rel(p).split("/"));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.renameSync(a, dest);
+    return { deleted: this.rel(p), trash: path.relative(this.root, dest).split(path.sep).join("/") };
+  }
+}

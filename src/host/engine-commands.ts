@@ -5,6 +5,8 @@ import { eventsOf } from "../providers/claude-code.js";
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import type { Engine } from "../core/engine.js";
 import { secretName } from "../core/gateway.js";
+import { TEMPLATES } from "../core/templates.js";
+import { flowGraph } from "./flow.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 
 /**
@@ -392,6 +394,61 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
 
     // ── engine ──
+    // ── templates and presets ──
+    "template.list": {
+      access: "read",
+      summary: "Lists pipeline templates and the values each needs.",
+      run: () => TEMPLATES.map(({ id, title, description, fields }) => ({ id, title, description, fields })),
+    },
+    "template.apply": {
+      access: "write",
+      summary: "Makes a template's connector, workers and pipeline (all with automation off).",
+      run: async (a: { template: string; id: string; values?: Record<string, string> }) => {
+        const t = TEMPLATES.find((x) => x.id === a.template);
+        if (!t) throw bad(`No template "${a.template}".`);
+        if (typeof a.id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(a.id)) throw bad("The id is lower-case letters, digits and dashes.");
+        const values: Record<string, string> = { ...Object.fromEntries(t.fields.filter((f) => f.default).map((f) => [f.name, f.default!])), ...(a.values ?? {}) };
+        for (const f of t.fields) if (f.required && !values[f.name]) throw bad(`${f.label} is needed.`);
+        const made = t.build(a.id, values);
+        const taken = [
+          ...made.connectors.filter((c) => s.getConfig("connector", c.id!)).map((c) => `connector ${c.id}`),
+          ...made.workers.filter((c) => s.getConfig("worker", c.id!)).map((c) => `worker ${c.id}`),
+          ...made.pipelines.filter((c) => s.getConfig("pipeline", c.id!)).map((c) => `pipeline ${c.id}`),
+        ];
+        if (taken.length) throw bad(`Already exists: ${taken.join(", ")}. Choose another id.`);
+        const out = { connectors: [] as unknown[], workers: [] as unknown[], pipelines: [] as unknown[] };
+        // One transaction: a config that fails its check leaves nothing half-made.
+        s.tx(() => {
+          for (const c of made.connectors) {
+            const v = validate("connector", c);
+            s.putConfig("connector", v);
+            out.connectors.push(v);
+          }
+          for (const w of made.workers) {
+            const v = validate("worker", { ...w, automation: false });
+            s.putConfig("worker", v);
+            out.workers.push(v);
+          }
+          for (const p of made.pipelines) {
+            const v = validate("pipeline", { ...p, automation: false });
+            s.putConfig("pipeline", v);
+            out.pipelines.push(v);
+          }
+        });
+        return out;
+      },
+    },
+    "worker.presets": {
+      access: "read",
+      summary: "Lists the ready-made starting configs of the installed worker modules.",
+      run: () => [...e.registry.workers.values()].flatMap((m) => (m.presets ?? []).map((p) => ({ module: m.name, role: m.role, moduleTitle: m.title, ...p }))),
+    },
+    "flow.graph": {
+      access: "read",
+      summary: "The wiring (connectors, triage, builders, outlets, monitors), how they connect, and live counts.",
+      run: () => flowGraph(e),
+    },
+
     "engine.attention": {
       access: "read",
       summary: "Problems not tied to one item (an intake that can't be read, a provider that's signed out or paused).",

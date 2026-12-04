@@ -51,6 +51,8 @@ export class Gateway {
     private readonly getConnector: (id: string) => ConnectorConfig | undefined,
     private readonly secrets: Secrets,
     private readonly log: (m: string) => void,
+    /** A connector says its intake has something new. */
+    private readonly onChanged: (id: string) => void = () => {},
   ) {}
 
   /** The running instance for a connector, created on first use. */
@@ -78,6 +80,7 @@ export class Gateway {
       secret: (n) => this.secrets.get(secretName("connector", c.id, n)),
       log: (m) => this.log(`[${c.id}] ${m}`),
       z,
+      changed: () => this.onChanged(c.id),
     });
   }
 

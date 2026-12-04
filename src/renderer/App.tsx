@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
+import { Flow } from "./Flow";
 
 /**
  * Milestone 1's shell: the navigation for every planned page, and an Overview that proves the
@@ -90,6 +91,8 @@ export function App() {
               </dl>
             )}
           </section>
+        ) : page === "flow" ? (
+          <Flow />
         ) : (
           <section className="card dim">This page arrives in a later milestone.</section>
         )}

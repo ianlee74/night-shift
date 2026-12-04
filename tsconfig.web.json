@@ -11,5 +11,5 @@
     "types": [],
     "noEmit": true
   },
-  "include": ["src/renderer", "src/shared/protocol.ts"]
+  "include": ["src/renderer", "src/shared/protocol.ts", "src/shared/flow.ts"]
 }

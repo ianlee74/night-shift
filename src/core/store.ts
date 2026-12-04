@@ -195,6 +195,7 @@ export interface ActionRow {
 export class Store {
   /** Called after every stage move (for push topics). */
   onMove: (id: number, stage: Stage, from: Stage) => void = () => {};
+  onConfig: (kind: ConfigKind, id: string) => void = () => {};
 
   constructor(
     readonly db: DatabaseSync,
@@ -229,9 +230,12 @@ export class Store {
     this.db
       .prepare("INSERT INTO config (kind, id, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at")
       .run(kind, value.id, JSON.stringify(value), new Date(this.now()).toISOString());
+    this.onConfig(kind, value.id);
   }
   deleteConfig(kind: ConfigKind, id: string) {
-    return Number(this.db.prepare("DELETE FROM config WHERE kind = ? AND id = ?").run(kind, id).changes) > 0;
+    const gone = Number(this.db.prepare("DELETE FROM config WHERE kind = ? AND id = ?").run(kind, id).changes) > 0;
+    if (gone) this.onConfig(kind, id);
+    return gone;
   }
 
   // ── work ──

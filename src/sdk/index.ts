@@ -63,6 +63,12 @@ export interface ConnectorInstanceCtx {
   secret(name: string): Promise<string | undefined>;
   log(msg: string): void;
   z: Zod;
+  /**
+   * Tells Night Shift the intake has something new (e.g. a file watcher fired), so pipelines that
+   * read this connector poll it soon instead of waiting for their interval. Polls stay the source
+   * of truth; this only makes them sooner.
+   */
+  changed?(): void;
 }
 
 export interface ConnectorType {
@@ -217,6 +223,20 @@ export interface RunResult {
   sessionId?: string;
   model?: string;
   usage?: Usage;
+  /**
+   * Every connector tool the run called through Night Shift, in order, including calls made before
+   * a restart or retry of the same run. Recorded by Night Shift, not reported by the model.
+   */
+  toolCalls?: ToolCall[];
+}
+
+export interface ToolCall {
+  connector: string;
+  tool: string;
+  access: Access;
+  input: unknown;
+  ok: boolean;
+  error?: string;
 }
 
 /** An MCP server for a run (stdio). */
@@ -320,6 +340,20 @@ export interface Ctx {
   z: Zod;
   /** A test run: write tools are refused and nothing is saved. */
   dryRun: boolean;
+  /**
+   * The kinds of work this item's pipeline can route: its routes plus what enabled builders accept.
+   * Triage chooses from these, so it never invents a type no builder takes.
+   */
+  routes: { type: string; target?: string; description?: string }[];
+}
+
+/** A ready-made starting config for a worker module ("Folder intake" for the generic triage). */
+export interface WorkerPreset {
+  name: string;
+  title: string;
+  description?: string;
+  config: unknown;
+  accepts?: { type: string; target?: string; description?: string }[];
 }
 
 export interface WorkerModule {
@@ -330,6 +364,7 @@ export interface WorkerModule {
   role: Role;
   description?: string;
   configSchema?: SchemaFactory;
+  presets?: WorkerPreset[];
   triage?(work: WorkView, ctx: Ctx): Promise<TriageOutcome>;
   build?(work: WorkView, ctx: Ctx): Promise<BuildOutcome>;
   deliver?(work: WorkView, ctx: Ctx): Promise<DeliverOutcome>;
