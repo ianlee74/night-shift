@@ -70,7 +70,7 @@ export class Bridges {
         if (s.dryRun && t.access === "write") continue;
         const name = `${safe(id)}__${safe(t.name)}`.slice(0, 64);
         map.set(name, { connector: id, tool: t.name, access: t.access });
-        const schema = t.input ? (z.toJSONSchema(t.input(z)) as Record<string, unknown>) : { type: "object", properties: {} };
+        const schema = t.inputSchema ? { ...t.inputSchema } : t.input ? (z.toJSONSchema(t.input(z)) as Record<string, unknown>) : { type: "object", properties: {} };
         delete schema.$schema;
         out.push({ name, description: `[${h.name}${t.access === "write" ? ", writes" : ""}] ${t.description}`, inputSchema: schema });
       }
@@ -85,7 +85,7 @@ export class Bridges {
     const t = s.tools!.get(name);
     if (!t) throw new Error(`No tool "${name}" in this run`);
     try {
-      const r = await this.gateway.call({ worker: s.worker, dryRun: s.dryRun }, t.connector, t.tool, args);
+      const r = await this.gateway.call({ worker: s.worker, dryRun: s.dryRun, workId: s.workId }, t.connector, t.tool, args);
       s.onCall?.({ ...t, input: args, ok: true });
       return r;
     } catch (e) {
