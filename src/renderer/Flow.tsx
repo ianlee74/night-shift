@@ -15,7 +15,7 @@ const COLUMNS: { kind: FlowKind; label: string }[] = [
   { kind: "monitor", label: "Monitors" },
 ];
 
-type Line = { d: string; implied: boolean; kind: string; title: string };
+type Line = { d: string; implied: boolean; kind: string; title: string; label?: string; mx: number; my: number };
 
 function useFlow() {
   const [graph, setGraph] = useState<FlowGraph | null>(null);
@@ -52,7 +52,6 @@ export function Flow() {
   const { graph, error } = useFlow();
   const wrap = useRef<HTMLDivElement>(null);
   const [lines, setLines] = useState<Line[]>([]);
-  const [size, setSize] = useState({ w: 0, h: 0 });
   const prev = useRef(new Map<string, number>());
   const [flash, setFlash] = useState<Record<string, "in" | "out">>({});
 
@@ -76,7 +75,9 @@ export function Flow() {
   const measure = useCallback(() => {
     const el = wrap.current;
     if (!el || !graph) return;
-    const base = el.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    // Content coordinates: the diagram scrolls sideways when the window is narrow.
+    const base = { left: r.left - el.scrollLeft, top: r.top - el.scrollTop };
     const box = (key: string) => el.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
     const out: Line[] = [];
     for (const e of graph.edges) {
@@ -88,10 +89,18 @@ export function Flow() {
       const x2 = b.left - base.left;
       const y2 = b.top + b.height / 2 - base.top;
       const mid = (x1 + x2) / 2;
-      out.push({ d: `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`, implied: !!e.implied, kind: e.kind, title: [e.kind, e.label, e.implied ? "(matched by what it accepts)" : ""].filter(Boolean).join(" · ") });
+      out.push({
+        d: `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`,
+        implied: !!e.implied,
+        kind: e.kind,
+        title: [e.kind, e.label, e.implied ? "(matched by what it accepts)" : ""].filter(Boolean).join(" · "),
+        // Routes carry the kind of work; intake wires carry the pipeline's name.
+        label: e.kind === "route" ? e.label : undefined,
+        mx: mid,
+        my: (y1 + y2) / 2,
+      });
     }
     setLines(out);
-    setSize({ w: el.scrollWidth, h: el.scrollHeight });
   }, [graph]);
   useLayoutEffect(() => {
     measure();
@@ -122,11 +131,19 @@ export function Flow() {
         ))}
       </section>
       <div className="flow" ref={wrap}>
-        <svg className="flow-wires" width={size.w} height={size.h} aria-hidden="true">
+        {/* 1×1 with visible overflow: the wires draw everywhere but never add to the scroll area. */}
+        <svg className="flow-wires" width={1} height={1} aria-hidden="true">
           {lines.map((l, i) => (
-            <path key={i} d={l.d} className={`wire ${l.kind}${l.implied ? " implied" : ""}`}>
-              <title>{l.title}</title>
-            </path>
+            <g key={i}>
+              <path d={l.d} className={`wire ${l.kind}${l.implied ? " implied" : ""}`}>
+                <title>{l.title}</title>
+              </path>
+              {l.label && (
+                <text x={l.mx} y={l.my - 6} textAnchor="middle" className="wire-label">
+                  {l.label}
+                </text>
+              )}
+            </g>
           ))}
         </svg>
         {COLUMNS.map((c) => {
