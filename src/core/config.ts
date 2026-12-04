@@ -1,0 +1,93 @@
+import { z } from "zod";
+
+/**
+ * The owner's configuration: connectors, workers, pipelines and provider instances. Stored in
+ * SQLite (the app is the only source after import). Module-specific settings live in `config` and
+ * are checked against the module's own schema.
+ */
+
+const id = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "lowercase letters, digits and dashes");
+
+export const ConnectorConfig = z.object({
+  id,
+  name: z.string().min(1),
+  type: z.string().min(1),
+  config: z.unknown().default({}),
+  enabled: z.boolean().default(true),
+});
+export type ConnectorConfig = z.infer<typeof ConnectorConfig>;
+
+export const Grant = z.object({ connector: id, access: z.enum(["read", "write"]) });
+export const Accept = z.object({ type: z.string().min(1), target: z.string().optional() });
+
+export const WorkerConfig = z.object({
+  id,
+  name: z.string().min(1),
+  role: z.enum(["triage", "builder", "outlet", "monitor"]),
+  module: z.string().min(1),
+  config: z.unknown().default({}),
+  /** Provider instance id; empty = the default provider. */
+  provider: z.string().optional(),
+  grants: z.array(Grant).default([]),
+  /** Builders: work types they take. Outlets and monitors: result kinds (`type`) they handle. */
+  accepts: z.array(Accept).default([]),
+  /** Off: nothing this worker does starts without an owner command (`work start-now`). */
+  automation: z.boolean().default(false),
+  enabled: z.boolean().default(true),
+  /** Work items this worker handles at once. */
+  cap: z.number().int().min(1).max(50).default(1),
+  /** Higher wins when several builders accept the same work. */
+  priority: z.number().int().default(0),
+  /** Monitors: seconds between checks of one item. */
+  intervalSec: z.number().int().min(5).default(300),
+});
+export type WorkerConfig = z.infer<typeof WorkerConfig>;
+
+export const Route = z.object({
+  type: z.string().min(1),
+  target: z.string().optional(),
+  builder: id.optional(),
+  outlet: id.optional(),
+  monitor: id.optional(),
+});
+export type Route = z.infer<typeof Route>;
+
+export const PipelineConfig = z.object({
+  id,
+  name: z.string().min(1),
+  /** Off: no intake polls and no steps start without an owner command. */
+  automation: z.boolean().default(false),
+  intake: z
+    .array(z.object({ connector: id, query: z.unknown().default({}), intervalSec: z.number().int().min(5).default(300) }))
+    .default([]),
+  triage: id,
+  routes: z.array(Route).default([]),
+  /** Seconds before each retry; after the last, the work fails. */
+  retries: z.array(z.number().int().min(0)).default([60, 600]),
+  /** Overrides the connector type's default. */
+  changedItems: z.enum(["ignore", "new", "append"]).optional(),
+  /** External claim, when the intake connector offers it (several machines sharing work). */
+  claim: z.object({ method: z.string().min(1) }).optional(),
+  /** Expected seconds per stage (overview colours). Filled from real runs later. */
+  expected: z.record(z.string(), z.number()).default({}),
+});
+export type PipelineConfig = z.infer<typeof PipelineConfig>;
+
+export const ProviderConfig = z.object({
+  id,
+  name: z.string().min(1),
+  type: z.string().min(1),
+  config: z.unknown().default({}),
+  isDefault: z.boolean().default(false),
+});
+export type ProviderConfig = z.infer<typeof ProviderConfig>;
+
+export const CONFIG_KINDS = {
+  connector: ConnectorConfig,
+  worker: WorkerConfig,
+  pipeline: PipelineConfig,
+  provider: ProviderConfig,
+} as const;
+export type ConfigKind = keyof typeof CONFIG_KINDS;

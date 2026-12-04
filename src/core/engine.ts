@@ -1,0 +1,680 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import type { Ctx, IntakeItem, Link, ProposedAction, Role, WorkerModule } from "../sdk/index.js";
+import { AiGateway } from "./ai.js";
+import type { PipelineConfig, WorkerConfig } from "./config.js";
+import { Gateway, secretName, type Secrets } from "./gateway.js";
+import type { Registry } from "./modules.js";
+import { FINAL, Store, type Stage, type WorkRow } from "./store.js";
+
+/**
+ * The scheduler. `tick()` is serial and never waits for a step: it polls due intakes and starts
+ * steps (each in its own promise, capped per worker and per machine). A step's outcome is applied
+ * only if the item still holds the lease the step started with, so a late result after a cancel,
+ * retry or restart changes nothing.
+ *
+ * Stages: intake → triaging → ready → (waiting) → building → delivering → monitoring → done,
+ * plus needs_you, failed and cancelled.
+ */
+
+export interface EngineDeps {
+  db: DatabaseSync;
+  home: string;
+  registry: Registry;
+  secrets: Secrets;
+  clock?: () => number;
+  log?: (m: string) => void;
+  publish?: (topic: string, data: unknown) => void;
+}
+
+const STEP_STAGE: Record<Role, Stage> = { triage: "triaging", builder: "building", outlet: "delivering", monitor: "monitoring" };
+const TASK: Record<Role, string> = { triage: "understand", builder: "build", outlet: "deliver", monitor: "monitor" };
+
+export class Engine {
+  readonly store: Store;
+  readonly gateway: Gateway;
+  readonly ai: AiGateway;
+  readonly machineId: string;
+  /** Problems that aren't tied to one item (a failing intake, a missing module). */
+  readonly attention = new Map<string, { at: number; text: string }>();
+  private readonly clock: () => number;
+  private readonly log: (m: string) => void;
+  private readonly publish: (topic: string, data: unknown) => void;
+  private readonly running = new Map<number, { worker: string; token: string }>();
+  private readonly inflight = new Set<Promise<unknown>>();
+  private readonly polling = new Set<string>();
+  private readonly approving = new Set<number>();
+
+  constructor(private readonly d: EngineDeps) {
+    this.clock = d.clock ?? Date.now;
+    this.log = d.log ?? (() => {});
+    this.publish = d.publish ?? (() => {});
+    this.store = new Store(d.db, this.clock);
+    this.store.onMove = (id, stage, from) => this.publish("work.changed", { id, stage, from });
+    this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log);
+    this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock);
+    this.machineId = this.store.setting<string | null>("machineId", null) ?? this.newMachineId();
+  }
+
+  private newMachineId() {
+    const id = randomUUID();
+    this.store.setSetting("machineId", id);
+    return id;
+  }
+
+  get registry() {
+    return this.d.registry;
+  }
+  get secrets() {
+    return this.d.secrets;
+  }
+
+  // ───────────────────────── lifecycle ─────────────────────────
+
+  /** Recovers from a crash or restart. Call once before the first tick. */
+  recover() {
+    for (const l of this.store.leases()) {
+      this.store.tx(() => {
+        this.store.dropLease(l.work_id);
+        this.store.event(l.work_id, "restart", `Night Shift restarted while ${l.worker} was working on this; that step runs again.`);
+      });
+    }
+    // An approved write that was running when we stopped may or may not have happened. Never repeat it.
+    const stuck = this.d.db.prepare("SELECT a.*, n.work_id FROM actions a JOIN needs n ON n.id = a.needs_id WHERE a.status = 'executing'").all() as {
+      id: number;
+      needs_id: number;
+      work_id: number;
+      connector: string;
+      summary: string;
+    }[];
+    for (const a of stuck) {
+      this.store.tx(() => {
+        this.store.setAction(a.id, "failed", undefined, "interrupted by a restart");
+        this.store.resolveNeeds(a.needs_id, "failed", { approved: true, text: "interrupted" });
+        const reason = `An approved action was interrupted by a restart: "${a.summary}". Check ${a.connector} to see whether it happened before retrying.`;
+        this.store.move(a.work_id, "failed", { reason, resume_stage: this.store.needs(a.needs_id)!.stage }, reason);
+      });
+    }
+  }
+
+  get paused() {
+    return this.store.setting("paused", false);
+  }
+  setPaused(p: boolean) {
+    this.store.setSetting("paused", p);
+  }
+
+  /** Waits for every running step and poll (tests, shutdown). */
+  async idle() {
+    while (this.inflight.size) await Promise.allSettled([...this.inflight]);
+  }
+
+  private track<T>(p: Promise<T>): Promise<T> {
+    this.inflight.add(p);
+    p.finally(() => this.inflight.delete(p)).catch(() => {});
+    return p;
+  }
+
+  // ───────────────────────── tick ─────────────────────────
+
+  tick() {
+    const now = this.clock();
+    if (!this.paused) {
+      for (const p of this.store.listConfig("pipeline")) if (p.automation) this.pollDue(p, now, false);
+    }
+    for (const w of this.store.listWork({ active: true })) {
+      if (this.running.has(w.id)) continue;
+      try {
+        this.dispatch(w, now);
+      } catch (e) {
+        this.log(`dispatch ${w.id}: ${(e as Error).stack}`);
+      }
+    }
+  }
+
+  private machineCap() {
+    return this.store.setting("machineCap", 4);
+  }
+  private busy(worker: string) {
+    let n = 0;
+    for (const r of this.running.values()) if (r.worker === worker) n++;
+    return n;
+  }
+
+  private setReason(w: WorkRow, reason: string | null, stage?: Stage) {
+    if (w.reason === reason && (!stage || stage === w.stage)) return;
+    if (stage && stage !== w.stage) this.store.move(w.id, stage, { reason }, reason ?? undefined);
+    else {
+      this.store.update(w.id, { reason });
+      if (reason) this.store.event(w.id, "note", reason);
+    }
+  }
+
+  private dispatch(w: WorkRow, now: number) {
+    if (w.stage === "needs_you") return;
+    if (w.not_before && w.not_before > now) return;
+    const p = this.store.getConfig("pipeline", w.pipeline);
+    if (!p) return this.setReason(w, `Pipeline "${w.pipeline}" no longer exists.`);
+    const forced = w.force === 1;
+    if (!forced && this.paused) return;
+    if (!forced && !p.automation) return this.setReason(w, `Automation is off for ${p.name}; start it with "work start-now".`);
+    if (!forced && this.running.size >= this.machineCap()) return;
+
+    let workerId: string | null;
+    let role: Role;
+    switch (w.stage) {
+      case "intake":
+      case "triaging":
+        ((workerId = w.triage_worker), (role = "triage"));
+        break;
+      case "ready":
+      case "waiting": {
+        const r = this.route(w, p, forced);
+        if (!r.builder) return this.setReason(w, r.wait!, "waiting");
+        this.store.move(w.id, "building", { builder: r.builder.id, outlet: r.outlet ?? null, monitor: r.monitor ?? null, reason: null }, `Routed to ${r.builder.name}.`);
+        w = this.store.work(w.id)!;
+        ((workerId = r.builder.id), (role = "builder"));
+        break;
+      }
+      case "building":
+        ((workerId = w.builder), (role = "builder"));
+        break;
+      case "delivering":
+        ((workerId = w.outlet), (role = "outlet"));
+        break;
+      case "monitoring":
+        ((workerId = w.monitor), (role = "monitor"));
+        break;
+      default:
+        return;
+    }
+    const worker = workerId ? this.store.getConfig("worker", workerId) : undefined;
+    if (!worker) return this.setReason(w, `Worker "${workerId}" no longer exists.`);
+    if (!worker.enabled) return this.setReason(w, `${worker.name} is turned off.`);
+    if (!forced && !worker.automation) return this.setReason(w, `Automation is off for ${worker.name}; start it with "work start-now".`);
+    if (!forced && this.busy(worker.id) >= worker.cap) return this.setReason(w, `Waiting for ${worker.name} (${worker.cap} at a time).`);
+    const mod = this.d.registry.workers.get(worker.module);
+    if (!mod) return this.setReason(w, `Worker module "${worker.module}" isn't installed.`);
+    this.start(w, worker, mod, role);
+  }
+
+  private route(w: WorkRow, p: PipelineConfig, forced: boolean): { builder?: WorkerConfig; outlet?: string; monitor?: string; wait?: string } {
+    const r = p.routes.find((x) => x.type === w.type && (!x.target || x.target === w.target));
+    const label = `"${w.type}"${w.target ? ` for ${w.target}` : ""}`;
+    const builders = this.store.listConfig("worker").filter((x) => x.role === "builder");
+    const candidates = (r?.builder ? builders.filter((b) => b.id === r.builder) : builders.filter((b) => b.accepts.some((a) => a.type === w.type && (!a.target || a.target === w.target))))
+      .filter((b) => b.enabled)
+      .sort((a, b) => b.priority - a.priority);
+    if (!candidates.length) return { wait: `No builder takes ${label}.` };
+    const free = candidates.find((b) => forced || (b.automation && this.busy(b.id) < b.cap));
+    if (!free) {
+      const allOff = candidates.every((b) => !b.automation);
+      return { wait: allOff ? `Automation is off for ${candidates.map((b) => b.name).join(", ")}.` : `All builders for ${label} are busy.` };
+    }
+    return { builder: free, outlet: r?.outlet, monitor: r?.monitor };
+  }
+
+  private pickFollower(role: "outlet" | "monitor", w: WorkRow, chosen: string | null): WorkerConfig | undefined {
+    const all = this.store.listConfig("worker").filter((x) => x.role === role && x.enabled);
+    if (chosen) return all.find((x) => x.id === chosen) ?? this.store.getConfig("worker", chosen);
+    const kind = (JSON.parse(w.result ?? "null") as { kind?: string } | null)?.kind;
+    return all.filter((x) => x.accepts.some((a) => a.type === kind && (!a.target || a.target === w.target))).sort((a, b) => b.priority - a.priority)[0];
+  }
+
+  // ───────────────────────── steps ─────────────────────────
+
+  private start(w: WorkRow, worker: WorkerConfig, mod: WorkerModule, role: Role) {
+    const stage = STEP_STAGE[role];
+    const token = randomUUID();
+    this.store.tx(() => {
+      this.store.lease(w.id, token, stage, worker.id);
+      if (w.stage !== stage) this.store.move(w.id, stage, { reason: null, force: 0 });
+      else this.store.update(w.id, { reason: null, force: 0 });
+    });
+    this.running.set(w.id, { worker: worker.id, token });
+    const fresh = this.store.work(w.id)!;
+    const run = async () => {
+      const ctx = this.ctx(fresh, worker, mod, role, false);
+      const work = ctx.work;
+      switch (role) {
+        case "triage":
+          return mod.triage!(work, ctx);
+        case "builder":
+          return mod.build!(work, ctx);
+        case "outlet":
+          return mod.deliver!(work, ctx);
+        case "monitor":
+          return mod.check!(work, ctx);
+      }
+    };
+    this.track(
+      run()
+        .then((out) => this.apply(w.id, token, worker, role, out as Outcome))
+        .catch((e) => this.failed(w.id, token, e as Error))
+        .catch((e) => this.log(`step ${w.id}: ${(e as Error).stack}`))
+        .finally(() => {
+          if (this.running.get(w.id)?.token === token) this.running.delete(w.id);
+        }),
+    );
+  }
+
+  /** True when the step that holds `token` is still the item's current step. */
+  private current(id: number, token: string) {
+    return this.store.leaseOf(id)?.token === token;
+  }
+
+  private async apply(id: number, token: string, worker: WorkerConfig, role: Role, out: Outcome) {
+    if (!this.current(id, token)) {
+      this.store.event(id, "note", `A late result from ${worker.name} was ignored (the work had moved on).`);
+      return;
+    }
+    const stage = STEP_STAGE[role];
+    if (!out || typeof out !== "object" || !("kind" in out)) return this.failed(id, token, new Error(`${worker.name} returned no outcome`));
+
+    if (out.kind === "needs_you") {
+      try {
+        for (const a of out.actions ?? []) await this.gateway.checkProposal({ worker }, a.connector, a.tool);
+      } catch (e) {
+        return this.failed(id, token, e as Error);
+      }
+      if (!this.current(id, token)) return;
+      this.store.tx(() => {
+        this.store.dropLease(id);
+        this.store.consumeAnswers(id, stage);
+        const nid = this.store.addNeeds(id, stage, worker.id, out.question, out.choices, out.actions ?? []);
+        this.store.move(id, "needs_you", { resume_stage: stage, attempts: 0, reason: null }, `${worker.name} ${out.actions?.length ? "asks for approval" : "has a question"}: ${out.question}`);
+        this.publish("needs.changed", { id: nid, workId: id });
+      });
+      return;
+    }
+
+    const w = this.store.work(id)!;
+    this.store.tx(() => {
+      this.store.dropLease(id);
+      this.store.consumeAnswers(id, stage);
+      this.store.update(id, { attempts: 0, reason: null, not_before: null });
+      const now = this.clock();
+      switch (role) {
+        case "triage":
+          if (out.kind === "ready")
+            this.store.move(
+              id,
+              "ready",
+              { type: out.type, target: out.target ?? null, title: out.title ?? w.title, description: out.description, payload: JSON.stringify(out.payload ?? null) },
+              `Triaged as ${out.type}${out.target ? ` for ${out.target}` : ""}.`,
+            );
+          else if (out.kind === "close") this.finish(id, "done", `closed: ${out.reason}`);
+          else this.badOutcome(id, worker, out);
+          break;
+        case "builder":
+          if (out.kind === "done") {
+            this.store.update(id, { result: JSON.stringify(out.result), rework: null });
+            const outlet = this.pickFollower("outlet", this.store.work(id)!, w.outlet);
+            if (outlet) this.store.move(id, "delivering", { outlet: outlet.id }, `Built (${out.result.kind}); ${outlet.name} delivers it.`);
+            else this.finish(id, "done", `built (${out.result.kind})`);
+          } else this.badOutcome(id, worker, out);
+          break;
+        case "outlet":
+          if (out.kind === "done") {
+            const mon = this.pickFollower("monitor", w, w.monitor);
+            if (mon) this.store.move(id, "monitoring", { monitor: mon.id, outcome: out.outcome ?? null, not_before: now + mon.intervalSec * 1000 }, `Delivered; ${mon.name} follows up.`);
+            else this.finish(id, "done", out.outcome ?? "delivered");
+          } else if (out.kind === "wait") this.store.update(id, { not_before: now + (out.nextSec ?? 300) * 1000 });
+          else this.badOutcome(id, worker, out);
+          break;
+        case "monitor":
+          if (out.kind === "done") this.finish(id, "done", out.outcome ?? w.outcome ?? "done");
+          else if (out.kind === "wait") this.store.update(id, { not_before: now + (out.nextSec ?? worker.intervalSec) * 1000 });
+          else if (out.kind === "rework") this.store.move(id, "building", { rework: out.reason, not_before: null }, `Sent back to the builder: ${out.reason}`);
+          else this.badOutcome(id, worker, out);
+          break;
+      }
+    });
+  }
+
+  private badOutcome(_id: number, worker: WorkerConfig, out: { kind: string }) {
+    throw new Error(`${worker.name} returned "${out.kind}", which a ${worker.role} can't return`);
+  }
+
+  private failed(id: number, token: string, e: Error) {
+    if (!this.current(id, token)) return;
+    const w = this.store.work(id)!;
+    const p = this.store.getConfig("pipeline", w.pipeline);
+    const delays = p?.retries ?? [60, 600];
+    const attempts = w.attempts + 1;
+    const msg = e.message || String(e);
+    this.store.tx(() => {
+      this.store.dropLease(id);
+      if (attempts <= delays.length) {
+        const sec = delays[attempts - 1]!;
+        this.store.update(id, { attempts, not_before: this.clock() + sec * 1000, reason: msg });
+        this.store.event(id, "error", `Failed: ${msg}. Retrying in ${fmtDelay(sec)} (${attempts} of ${delays.length}).`);
+      } else {
+        this.store.update(id, { attempts, resume_stage: w.stage });
+        this.finish(id, "failed", null, `Failed after ${attempts} tries: ${msg}`);
+      }
+    });
+  }
+
+  /** Ends the work: final stage, external claim released, workers' cleanup run. */
+  private finish(id: number, stage: "done" | "failed" | "cancelled", outcome: string | null, note?: string) {
+    const w = this.store.work(id)!;
+    this.store.tx(() => {
+      this.store.dropLease(id);
+      this.store.withdrawNeeds(id);
+      this.store.move(id, stage, { outcome, reason: stage === "failed" ? (note ?? outcome) : null, not_before: null }, note ?? (stage === "done" ? `Done: ${outcome}` : `Cancelled.`));
+    });
+    this.running.delete(id);
+    this.track(this.afterFinish(w).catch((e) => this.log(`cleanup ${id}: ${(e as Error).message}`)));
+  }
+
+  private async afterFinish(w: WorkRow) {
+    const p = this.store.getConfig("pipeline", w.pipeline);
+    if (p?.claim) {
+      const impl = await this.gateway.instance(w.origin_connector).catch(() => null);
+      await impl?.release?.(w.origin_ref, p.claim.method, this.machineId);
+    }
+    const fresh = this.store.work(w.id)!;
+    for (const wid of new Set([fresh.triage_worker, fresh.builder, fresh.outlet, fresh.monitor])) {
+      const worker = wid ? this.store.getConfig("worker", wid) : undefined;
+      const mod = worker && this.d.registry.workers.get(worker.module);
+      if (worker && mod?.cleanup) {
+        const role = worker.role === "builder" ? "builder" : worker.role;
+        await mod.cleanup(this.store.view(fresh), this.ctx(fresh, worker, mod, role, false)).catch((e: Error) => this.store.event(w.id, "error", `${worker.name} cleanup failed: ${e.message}`));
+      }
+    }
+    this.store.update(w.id, { cleaned: 1 });
+  }
+
+  private ctx(w: WorkRow, worker: WorkerConfig, mod: WorkerModule, role: Role, dryRun: boolean): Ctx {
+    const stage = STEP_STAGE[role];
+    const config = mod.configSchema ? mod.configSchema(z).parse(worker.config) : worker.config;
+    const meta = { pipeline: w.pipeline, worker: worker.id, stage, workId: w.id };
+    const scratch = new Map<string, unknown>();
+    const state = {
+      get: <T>(k: string) => (dryRun ? scratch.get(k) : this.store.getState(w.id, worker.id, k)) as T | undefined,
+      set: (k: string, v: unknown) => (dryRun ? void scratch.set(k, v) : this.store.setState(w.id, worker.id, k, v)),
+    };
+    const dir = path.join(this.d.home, "workspaces", String(w.id));
+    return {
+      work: this.store.view(w),
+      worker: { id: worker.id, name: worker.name, config },
+      answers: this.store.answers(w.id, stage),
+      ai: {
+        ask: (o) => this.ai.ask(worker.provider, o, { ...meta, task: o.task ?? (role === "triage" ? "understand" : "quick") }),
+        run: (o) => this.ai.run(worker.provider, { ...o, cwd: o.cwd ?? (fs.mkdirSync(dir, { recursive: true }), dir) }, { ...meta, task: o.task ?? TASK[role] }),
+      },
+      connectors: {
+        get: (id) => this.gateway.handle({ worker, dryRun }, id),
+        list: () =>
+          [...new Set(worker.grants.map((g) => g.connector))].map((id) => {
+            const c = this.store.getConfig("connector", id);
+            return { id, name: c?.name ?? id, type: c?.type ?? "?", access: this.gateway.grantOf(worker, id)! };
+          }),
+      },
+      state,
+      once: async <T>(key: string, fn: () => Promise<T>) => {
+        const k = `once:${key}`;
+        const saved = state.get<{ value: T }>(k);
+        if (saved) return saved.value;
+        const value = await fn();
+        state.set(k, { value });
+        return value;
+      },
+      secrets: { get: (n) => this.d.secrets.get(secretName("worker", worker.id, n)) },
+      log: (m) => (dryRun ? this.log(`[dry run ${worker.id}] ${m}`) : this.store.event(w.id, "log", `${worker.name}: ${m}`)),
+      workspace: {
+        dir: () => {
+          fs.mkdirSync(dir, { recursive: true });
+          return dir;
+        },
+      },
+      z,
+      dryRun,
+    };
+  }
+
+  // ───────────────────────── intake ─────────────────────────
+
+  private pollDue(p: PipelineConfig, now: number, force: boolean) {
+    p.intake.forEach((ik, idx) => {
+      const key = `${p.id}:${idx}`;
+      if (this.polling.has(key)) return;
+      const st = this.store.intakeState(p.id, idx);
+      if (!force && st.last_poll !== null && now < st.last_poll + ik.intervalSec * 1000) return;
+      this.polling.add(key);
+      this.track(
+        this.pollOne(p, idx, st.cursor, now)
+          .then(() => this.attention.delete(`intake:${key}`))
+          .catch((e) => {
+            this.attention.set(`intake:${key}`, { at: this.clock(), text: `${p.name}: can't read ${ik.connector}: ${(e as Error).message}` });
+            this.store.setIntakeState(p.id, idx, st.cursor, now);
+            this.log(`intake ${key}: ${(e as Error).message}`);
+          })
+          .finally(() => this.polling.delete(key)),
+      );
+    });
+  }
+
+  /** Polls a pipeline's intakes now, whatever its automation and intervals. */
+  async checkNow(pipelineId: string) {
+    const p = this.store.getConfig("pipeline", pipelineId);
+    if (!p) throw new Error(`No pipeline "${pipelineId}"`);
+    this.pollDue(p, this.clock(), true);
+    await this.idle();
+  }
+
+  private async pollOne(p: PipelineConfig, idx: number, cursor: string | null, now: number) {
+    const ik = p.intake[idx]!;
+    const impl = await this.gateway.instance(ik.connector);
+    if (!impl.intake) throw new Error(`connector "${ik.connector}" has no intake`);
+    const r = await impl.intake.poll(ik.query, cursor);
+    for (const item of r.items) await this.take(p, ik.connector, impl, item);
+    this.store.setIntakeState(p.id, idx, r.cursor, now);
+  }
+
+  private async take(p: PipelineConfig, connector: string, impl: Awaited<ReturnType<Gateway["instance"]>>, item: IntakeItem) {
+    const seen = this.store.seen(p.id, connector, item.ref);
+    if (seen) {
+      if (!item.version || seen.version === item.version) return;
+      const type = this.d.registry.connectors.get(this.store.getConfig("connector", connector)?.type ?? "");
+      const rule = p.changedItems ?? type?.changedItems ?? "ignore";
+      if (rule === "ignore" || (rule === "append" && !seen.work_id)) return this.store.markSeen(p.id, connector, item.ref, item.version, seen.work_id ?? 0);
+      if (rule === "append") {
+        this.store.tx(() => {
+          this.store.event(seen.work_id!, "origin", `Changed in ${connector}: ${item.title}`, { body: item.body, data: item.data });
+          this.store.markSeen(p.id, connector, item.ref, item.version!, seen.work_id!);
+        });
+        return;
+      }
+    }
+    if (p.claim) {
+      if (!impl.claim || !(impl.claimMethods ?? []).includes(p.claim.method)) throw new Error(`connector "${connector}" can't claim with "${p.claim.method}"`);
+      if (!(await impl.claim(item.ref, p.claim.method, this.machineId))) {
+        this.log(`${p.id}: ${connector}/${item.ref} is claimed elsewhere; skipped`);
+        return;
+      }
+    }
+    this.store.tx(() => {
+      const id = this.store.createWork({
+        pipeline: p.id,
+        origin: { connector, ref: item.ref, url: item.url, data: item.data },
+        title: item.title,
+        description: item.body,
+        triageWorker: p.triage,
+      });
+      this.store.markSeen(p.id, connector, item.ref, item.version ?? null, id);
+      this.publish("work.changed", { id, stage: "intake", from: null });
+    });
+  }
+
+  // ───────────────────────── owner actions ─────────────────────────
+
+  answer(needsId: number, a: { text?: string; choice?: string }) {
+    const n = this.openNeeds(needsId);
+    if (this.store.actions(needsId).length) throw new Error("This is an approval; approve or reject it.");
+    if (n.question && a.choice !== undefined && n.choices && !(JSON.parse(n.choices) as string[]).includes(a.choice)) throw new Error(`Choose one of: ${JSON.parse(n.choices).join(", ")}`);
+    this.store.tx(() => {
+      this.store.resolveNeeds(needsId, "answered", a);
+      this.resume(n.work_id, n.stage, `Answered: ${a.choice ?? a.text ?? ""}`);
+    });
+  }
+
+  reject(needsId: number, note?: string) {
+    const n = this.openNeeds(needsId);
+    this.store.tx(() => {
+      this.store.resolveNeeds(needsId, "rejected", { approved: false, text: note });
+      this.resume(n.work_id, n.stage, `Rejected${note ? `: ${note}` : ""}.`);
+    });
+  }
+
+  /** Runs the approved writes once each, in order, through the worker's grants, then resumes the step. */
+  async approve(needsId: number) {
+    const n = this.openNeeds(needsId);
+    if (this.approving.has(needsId)) throw new Error("Already being approved");
+    const worker = this.store.getConfig("worker", n.worker);
+    if (!worker) throw new Error(`Worker "${n.worker}" no longer exists`);
+    this.approving.add(needsId);
+    try {
+      const results: unknown[] = [];
+      for (const a of this.store.actions(needsId)) {
+        if (a.status === "done") {
+          results.push(JSON.parse(a.result ?? "null"));
+          continue;
+        }
+        if (a.status !== "pending") throw new Error(`Action "${a.summary}" is ${a.status}`);
+        this.store.setAction(a.id, "executing");
+        let result: unknown;
+        try {
+          result = await this.gateway.call({ worker }, a.connector, a.tool, JSON.parse(a.input));
+        } catch (e) {
+          const msg = (e as Error).message;
+          this.store.tx(() => {
+            this.store.setAction(a.id, "failed", undefined, msg);
+            this.store.resolveNeeds(needsId, "failed", { approved: true, text: msg });
+            const reason = `Approved action failed: "${a.summary}": ${msg}`;
+            this.store.move(n.work_id, "failed", { reason, resume_stage: n.stage }, reason);
+          });
+          throw new Error(`"${a.summary}" failed: ${msg}`);
+        }
+        this.store.tx(() => {
+          this.store.setAction(a.id, "done", result);
+          const link = a.link ? (JSON.parse(a.link) as { role: string }) : null;
+          const r = result as { ref?: unknown; url?: string; title?: string } | null;
+          if (link && r && (typeof r.ref === "string" || typeof r.ref === "number"))
+            this.store.addLink(n.work_id, { connector: a.connector, ref: String(r.ref), url: r.url, title: r.title, role: link.role, created: true } satisfies Link);
+          this.store.event(n.work_id, "action", `Done: ${a.summary}`, result);
+        });
+        results.push(result);
+      }
+      this.store.tx(() => {
+        this.store.resolveNeeds(needsId, "approved", { approved: true, results });
+        this.resume(n.work_id, n.stage, "Approved.");
+      });
+    } finally {
+      this.approving.delete(needsId);
+    }
+  }
+
+  private openNeeds(id: number) {
+    const n = this.store.needs(id);
+    if (!n) throw new Error(`No question or approval #${id}`);
+    if (n.status !== "open") throw new Error(`#${id} is already ${n.status}`);
+    return n;
+  }
+
+  /** Your answer is the go-ahead for the step it unblocks, even with automation off or paused. */
+  private resume(workId: number, stage: Stage, note: string) {
+    this.store.move(workId, stage, { resume_stage: null, not_before: null, force: 1, reason: null }, note);
+    this.publish("needs.changed", { workId });
+  }
+
+  retry(id: number) {
+    const w = this.mustWork(id);
+    if (this.running.has(id)) throw new Error("It's running");
+    if (w.stage === "needs_you") throw new Error("It's waiting on you; answer it instead");
+    if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's ${w.stage}`);
+    if (w.stage === "failed") this.store.move(id, w.resume_stage ?? "intake", { attempts: 0, not_before: null, reason: null, resume_stage: null, cleaned: 0 }, "Retry requested.");
+    else this.store.update(id, { not_before: null, attempts: 0 });
+  }
+
+  startNow(id: number) {
+    const w = this.mustWork(id);
+    if (FINAL.has(w.stage)) throw new Error(`It's ${w.stage}`);
+    this.store.update(id, { force: 1, not_before: null });
+    this.store.event(id, "note", "Start now requested.");
+  }
+
+  cancel(id: number) {
+    const w = this.mustWork(id);
+    if (FINAL.has(w.stage)) throw new Error(`It's already ${w.stage}`);
+    // Dropping the lease makes any running step's result harmless. Stopping the run itself comes with the providers.
+    this.finish(id, "cancelled", "cancelled", "Cancelled by you.");
+  }
+
+  private mustWork(id: number) {
+    const w = this.store.work(id);
+    if (!w) throw new Error(`No work item #${id}`);
+    return w;
+  }
+
+  isRunning(id: number) {
+    return this.running.has(id);
+  }
+
+  // ───────────────────────── dry run ─────────────────────────
+
+  /** Runs a pipeline's triage on one sample item with write tools refused and nothing saved. */
+  async tryTriage(pipelineId: string, item: IntakeItem, connector: string) {
+    const p = this.store.getConfig("pipeline", pipelineId);
+    if (!p) throw new Error(`No pipeline "${pipelineId}"`);
+    const worker = this.store.getConfig("worker", p.triage);
+    const mod = worker && this.d.registry.workers.get(worker.module);
+    if (!worker || !mod?.triage) throw new Error("The pipeline's triage worker isn't available");
+    const now = this.clock();
+    const fake: WorkRow = {
+      id: 0,
+      pipeline: p.id,
+      origin_connector: connector,
+      origin_ref: item.ref,
+      origin_url: item.url ?? null,
+      origin_data: JSON.stringify(item.data ?? null),
+      title: item.title,
+      description: item.body ?? "",
+      type: null,
+      target: null,
+      payload: null,
+      stage: "triaging",
+      resume_stage: null,
+      triage_worker: worker.id,
+      builder: null,
+      outlet: null,
+      monitor: null,
+      result: null,
+      outcome: null,
+      rework: null,
+      links: "[]",
+      attempts: 0,
+      not_before: null,
+      reason: null,
+      force: 0,
+      cleaned: 0,
+      created_at: now,
+      updated_at: now,
+      stage_since: now,
+    };
+    const ctx = this.ctx(fake, worker, mod, "triage", true);
+    ctx.answers = [];
+    return mod.triage(ctx.work, ctx);
+  }
+}
+
+type Outcome = { kind: string } & Record<string, any>;
+export type { ProposedAction };
+
+function fmtDelay(sec: number) {
+  return sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.round(sec / 60)}m` : `${Math.round(sec / 3600)}h`;
+}

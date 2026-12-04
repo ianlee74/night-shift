@@ -1,0 +1,497 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { Answer, Link, WorkResult, WorkView } from "../sdk/index.js";
+import { CONFIG_KINDS, type ConfigKind } from "./config.js";
+
+/**
+ * The work store. One SQLite file, opened by the engine host only. Every stage change is one
+ * transaction (item, timeline, stage times, lease), so a crash never leaves half a move.
+ */
+
+export type Stage =
+  | "intake"
+  | "triaging"
+  | "ready"
+  | "waiting"
+  | "building"
+  | "delivering"
+  | "monitoring"
+  | "needs_you"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+export const FINAL: ReadonlySet<string> = new Set(["done", "failed", "cancelled"]);
+
+const MIGRATIONS: string[] = [
+  // 1: the core.
+  `
+  CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE config (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (kind, id));
+  CREATE TABLE work (
+    id INTEGER PRIMARY KEY,
+    pipeline TEXT NOT NULL,
+    origin_connector TEXT NOT NULL,
+    origin_ref TEXT NOT NULL,
+    origin_url TEXT,
+    origin_data TEXT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    type TEXT,
+    target TEXT,
+    payload TEXT,
+    stage TEXT NOT NULL,
+    resume_stage TEXT,
+    triage_worker TEXT,
+    builder TEXT,
+    outlet TEXT,
+    monitor TEXT,
+    result TEXT,
+    outcome TEXT,
+    rework TEXT,
+    links TEXT NOT NULL DEFAULT '[]',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    not_before INTEGER,
+    reason TEXT,
+    force INTEGER NOT NULL DEFAULT 0,
+    cleaned INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    stage_since INTEGER NOT NULL
+  );
+  CREATE INDEX work_stage ON work (stage);
+  CREATE TABLE timeline (id INTEGER PRIMARY KEY, work_id INTEGER NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, data TEXT);
+  CREATE INDEX timeline_work ON timeline (work_id);
+  CREATE TABLE stage_events (id INTEGER PRIMARY KEY, work_id INTEGER NOT NULL, pipeline TEXT NOT NULL, stage TEXT NOT NULL, entered_at INTEGER NOT NULL, left_at INTEGER, waiting_on_you INTEGER NOT NULL DEFAULT 0);
+  CREATE INDEX stage_events_work ON stage_events (work_id);
+  CREATE TABLE leases (work_id INTEGER PRIMARY KEY, token TEXT NOT NULL, stage TEXT NOT NULL, worker TEXT NOT NULL, started_at INTEGER NOT NULL);
+  CREATE TABLE needs (
+    id INTEGER PRIMARY KEY, work_id INTEGER NOT NULL, stage TEXT NOT NULL, worker TEXT NOT NULL,
+    question TEXT NOT NULL, choices TEXT, status TEXT NOT NULL, answer TEXT, consumed INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL, resolved_at INTEGER
+  );
+  CREATE INDEX needs_work ON needs (work_id);
+  CREATE TABLE actions (
+    id INTEGER PRIMARY KEY, needs_id INTEGER NOT NULL, idx INTEGER NOT NULL, connector TEXT NOT NULL, tool TEXT NOT NULL,
+    input TEXT NOT NULL, summary TEXT NOT NULL, link TEXT, status TEXT NOT NULL, result TEXT, error TEXT
+  );
+  CREATE TABLE seen (pipeline TEXT NOT NULL, connector TEXT NOT NULL, ref TEXT NOT NULL, version TEXT, work_id INTEGER, PRIMARY KEY (pipeline, connector, ref));
+  CREATE TABLE intake_state (pipeline TEXT NOT NULL, idx INTEGER NOT NULL, cursor TEXT, last_poll INTEGER, PRIMARY KEY (pipeline, idx));
+  CREATE TABLE item_state (work_id INTEGER NOT NULL, worker TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (work_id, worker, key));
+  CREATE TABLE ai_calls (
+    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, provider TEXT NOT NULL, model TEXT, task TEXT, reason TEXT,
+    pipeline TEXT, worker TEXT, stage TEXT, work_id INTEGER, session_id TEXT,
+    input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER, cache_write INTEGER, images INTEGER,
+    duration_ms INTEGER, cost_usd REAL, cost_source TEXT, ok INTEGER NOT NULL, error TEXT
+  );
+  CREATE INDEX ai_calls_at ON ai_calls (at);
+  CREATE TABLE module_trust (name TEXT NOT NULL, hash TEXT NOT NULL, approved_at INTEGER NOT NULL, PRIMARY KEY (name, hash));
+  `,
+];
+
+export function migrate(db: DatabaseSync): number {
+  db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as { value: string } | undefined;
+  let v = row ? Number(row.value) : 0;
+  while (v < MIGRATIONS.length) {
+    tx(db, () => {
+      db.exec(MIGRATIONS[v]!);
+      v++;
+      db.prepare("INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(v));
+    });
+  }
+  return v;
+}
+
+const depth = new WeakMap<DatabaseSync, number>();
+/** Runs `fn` in a transaction; nested calls join the outer one. */
+export function tx<T>(db: DatabaseSync, fn: () => T): T {
+  const d = depth.get(db) ?? 0;
+  if (d > 0) {
+    depth.set(db, d + 1);
+    try {
+      return fn();
+    } finally {
+      depth.set(db, d);
+    }
+  }
+  db.exec("BEGIN IMMEDIATE");
+  depth.set(db, 1);
+  try {
+    const r = fn();
+    db.exec("COMMIT");
+    return r;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  } finally {
+    depth.set(db, 0);
+  }
+}
+
+const j = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
+const p = <T>(s: unknown, fallback: T): T => (typeof s === "string" ? (JSON.parse(s) as T) : fallback);
+
+export interface WorkRow {
+  id: number;
+  pipeline: string;
+  origin_connector: string;
+  origin_ref: string;
+  origin_url: string | null;
+  origin_data: string | null;
+  title: string;
+  description: string;
+  type: string | null;
+  target: string | null;
+  payload: string | null;
+  stage: Stage;
+  resume_stage: Stage | null;
+  triage_worker: string | null;
+  builder: string | null;
+  outlet: string | null;
+  monitor: string | null;
+  result: string | null;
+  outcome: string | null;
+  rework: string | null;
+  links: string;
+  attempts: number;
+  not_before: number | null;
+  reason: string | null;
+  force: number;
+  cleaned: number;
+  created_at: number;
+  updated_at: number;
+  stage_since: number;
+}
+
+export interface NeedsRow {
+  id: number;
+  work_id: number;
+  stage: Stage;
+  worker: string;
+  question: string;
+  choices: string | null;
+  status: "open" | "answered" | "approved" | "rejected" | "failed" | "withdrawn";
+  answer: string | null;
+  consumed: number;
+  created_at: number;
+  resolved_at: number | null;
+}
+
+export interface ActionRow {
+  id: number;
+  needs_id: number;
+  idx: number;
+  connector: string;
+  tool: string;
+  input: string;
+  summary: string;
+  link: string | null;
+  status: "pending" | "executing" | "done" | "failed";
+  result: string | null;
+  error: string | null;
+}
+
+export class Store {
+  /** Called after every stage move (for push topics). */
+  onMove: (id: number, stage: Stage, from: Stage) => void = () => {};
+
+  constructor(
+    readonly db: DatabaseSync,
+    private readonly now: () => number,
+  ) {
+    migrate(db);
+  }
+
+  tx<T>(fn: () => T): T {
+    return tx(this.db, fn);
+  }
+
+  // ── settings ──
+  setting<T>(key: string, fallback: T): T {
+    const r = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
+    return r ? (JSON.parse(r.value) as T) : fallback;
+  }
+  setSetting(key: string, value: unknown) {
+    this.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, JSON.stringify(value));
+  }
+
+  // ── config ──
+  listConfig<K extends ConfigKind>(kind: K): ReturnType<(typeof CONFIG_KINDS)[K]["parse"]>[] {
+    const rows = this.db.prepare("SELECT data FROM config WHERE kind = ? ORDER BY id").all(kind) as { data: string }[];
+    return rows.map((r) => CONFIG_KINDS[kind].parse(JSON.parse(r.data))) as any;
+  }
+  getConfig<K extends ConfigKind>(kind: K, id: string): ReturnType<(typeof CONFIG_KINDS)[K]["parse"]> | undefined {
+    const r = this.db.prepare("SELECT data FROM config WHERE kind = ? AND id = ?").get(kind, id) as { data: string } | undefined;
+    return r ? (CONFIG_KINDS[kind].parse(JSON.parse(r.data)) as any) : undefined;
+  }
+  putConfig(kind: ConfigKind, value: { id: string } & Record<string, unknown>) {
+    this.db
+      .prepare("INSERT INTO config (kind, id, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at")
+      .run(kind, value.id, JSON.stringify(value), new Date(this.now()).toISOString());
+  }
+  deleteConfig(kind: ConfigKind, id: string) {
+    return Number(this.db.prepare("DELETE FROM config WHERE kind = ? AND id = ?").run(kind, id).changes) > 0;
+  }
+
+  // ── work ──
+  createWork(w: { pipeline: string; origin: { connector: string; ref: string; url?: string; data?: unknown }; title: string; description?: string; triageWorker: string }): number {
+    return this.tx(() => {
+      const now = this.now();
+      const r = this.db
+        .prepare(
+          `INSERT INTO work (pipeline, origin_connector, origin_ref, origin_url, origin_data, title, description, stage, triage_worker, links, created_at, updated_at, stage_since)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'intake', ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          w.pipeline,
+          w.origin.connector,
+          w.origin.ref,
+          w.origin.url ?? null,
+          j(w.origin.data),
+          w.title,
+          w.description ?? "",
+          w.triageWorker,
+          JSON.stringify([{ connector: w.origin.connector, ref: w.origin.ref, url: w.origin.url, title: w.title, role: "origin" } satisfies Link]),
+          now,
+          now,
+          now,
+        );
+      const id = Number(r.lastInsertRowid);
+      this.db.prepare("INSERT INTO stage_events (work_id, pipeline, stage, entered_at) VALUES (?, ?, 'intake', ?)").run(id, w.pipeline, now);
+      this.event(id, "intake", `Taken in from ${w.origin.connector}: ${w.title}`);
+      return id;
+    });
+  }
+
+  work(id: number): WorkRow | undefined {
+    return this.db.prepare("SELECT * FROM work WHERE id = ?").get(id) as WorkRow | undefined;
+  }
+
+  listWork(f: { pipeline?: string; stage?: string; active?: boolean; limit?: number } = {}): WorkRow[] {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (f.pipeline) (where.push("pipeline = ?"), args.push(f.pipeline));
+    if (f.stage) (where.push("stage = ?"), args.push(f.stage));
+    if (f.active) where.push("stage NOT IN ('done','failed','cancelled')");
+    const sql = `SELECT * FROM work ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id ${f.active ? "ASC" : "DESC"} LIMIT ?`;
+    return this.db.prepare(sql).all(...args, f.limit ?? 500) as unknown as WorkRow[];
+  }
+
+  /** Fields to change with a stage move. */
+  update(id: number, set: Partial<Omit<WorkRow, "id">>) {
+    const keys = Object.keys(set);
+    if (!keys.length) return;
+    const vals = keys.map((k) => (set as any)[k] as string | number | null);
+    this.db.prepare(`UPDATE work SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`).run(...vals, this.now(), id);
+  }
+
+  /** Moves the work to another stage: closes the stage's time record and opens the next. */
+  move(id: number, to: Stage, set: Partial<Omit<WorkRow, "id" | "stage">> = {}, note?: string) {
+    const from = this.work(id)!.stage;
+    this.tx(() => {
+      const w = this.work(id)!;
+      const now = this.now();
+      if (w.stage !== to) {
+        this.db.prepare("UPDATE stage_events SET left_at = ? WHERE work_id = ? AND left_at IS NULL").run(now, id);
+        if (!FINAL.has(to))
+          this.db.prepare("INSERT INTO stage_events (work_id, pipeline, stage, entered_at, waiting_on_you) VALUES (?, ?, ?, ?, ?)").run(id, w.pipeline, to, now, to === "needs_you" ? 1 : 0);
+        this.update(id, { ...set, stage: to, stage_since: now } as any);
+      } else this.update(id, set);
+      if (note) this.event(id, to, note);
+    });
+    this.onMove(id, to, from);
+  }
+
+  event(workId: number, kind: string, text: string, data?: unknown) {
+    this.db.prepare("INSERT INTO timeline (work_id, at, kind, text, data) VALUES (?, ?, ?, ?, ?)").run(workId, this.now(), kind, text, j(data));
+  }
+  timeline(workId: number) {
+    return (this.db.prepare("SELECT at, kind, text, data FROM timeline WHERE work_id = ? ORDER BY id").all(workId) as any[]).map((r) => ({
+      ...r,
+      data: p(r.data, undefined),
+    }));
+  }
+  stageEvents(workId: number) {
+    return this.db.prepare("SELECT stage, entered_at, left_at, waiting_on_you FROM stage_events WHERE work_id = ? ORDER BY id").all(workId);
+  }
+
+  view(w: WorkRow): WorkView {
+    return {
+      id: w.id,
+      pipeline: w.pipeline,
+      stage: w.stage,
+      title: w.title,
+      description: w.description,
+      type: w.type,
+      target: w.target,
+      payload: p(w.payload, null),
+      origin: { connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url ?? undefined, data: p(w.origin_data, undefined) },
+      links: p<Link[]>(w.links, []),
+      result: p<WorkResult | null>(w.result, null),
+      rework: w.rework,
+    };
+  }
+
+  addLink(id: number, link: Link) {
+    const w = this.work(id)!;
+    const links = p<Link[]>(w.links, []);
+    links.push(link);
+    this.update(id, { links: JSON.stringify(links) });
+  }
+
+  // ── leases: one running step per item; the token makes late outcomes harmless ──
+  lease(workId: number, token: string, stage: Stage, worker: string) {
+    this.db.prepare("INSERT INTO leases (work_id, token, stage, worker, started_at) VALUES (?, ?, ?, ?, ?)").run(workId, token, stage, worker, this.now());
+  }
+  leaseOf(workId: number) {
+    return this.db.prepare("SELECT * FROM leases WHERE work_id = ?").get(workId) as { token: string; stage: Stage; worker: string; started_at: number } | undefined;
+  }
+  dropLease(workId: number) {
+    this.db.prepare("DELETE FROM leases WHERE work_id = ?").run(workId);
+  }
+  leases() {
+    return this.db.prepare("SELECT * FROM leases").all() as { work_id: number; token: string; stage: Stage; worker: string }[];
+  }
+
+  // ── needs you ──
+  addNeeds(workId: number, stage: Stage, worker: string, question: string, choices: string[] | undefined, actions: { connector: string; tool: string; input: unknown; summary: string; link?: unknown }[]) {
+    return this.tx(() => {
+      const r = this.db
+        .prepare("INSERT INTO needs (work_id, stage, worker, question, choices, status, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)")
+        .run(workId, stage, worker, question, j(choices), this.now());
+      const id = Number(r.lastInsertRowid);
+      actions.forEach((a, i) =>
+        this.db
+          .prepare("INSERT INTO actions (needs_id, idx, connector, tool, input, summary, link, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')")
+          .run(id, i, a.connector, a.tool, JSON.stringify(a.input ?? {}), a.summary, j(a.link)),
+      );
+      return id;
+    });
+  }
+  needs(id: number) {
+    return this.db.prepare("SELECT * FROM needs WHERE id = ?").get(id) as NeedsRow | undefined;
+  }
+  listNeeds(f: { open?: boolean; workId?: number } = {}): NeedsRow[] {
+    const where: string[] = [];
+    const args: number[] = [];
+    if (f.open) where.push("status = 'open'");
+    if (f.workId) (where.push("work_id = ?"), args.push(f.workId));
+    return this.db.prepare(`SELECT * FROM needs ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id`).all(...args) as unknown as NeedsRow[];
+  }
+  actions(needsId: number): ActionRow[] {
+    return this.db.prepare("SELECT * FROM actions WHERE needs_id = ? ORDER BY idx").all(needsId) as unknown as ActionRow[];
+  }
+  setAction(id: number, status: ActionRow["status"], result?: unknown, error?: string) {
+    this.db.prepare("UPDATE actions SET status = ?, result = ?, error = ? WHERE id = ?").run(status, j(result), error ?? null, id);
+  }
+  resolveNeeds(id: number, status: NeedsRow["status"], answer: Omit<Answer, "id" | "question">) {
+    this.db.prepare("UPDATE needs SET status = ?, answer = ?, resolved_at = ? WHERE id = ?").run(status, JSON.stringify(answer), this.now(), id);
+  }
+  /** Answers for this stage that the step hasn't completed with yet. */
+  answers(workId: number, stage: Stage): Answer[] {
+    const rows = this.db
+      .prepare("SELECT * FROM needs WHERE work_id = ? AND stage = ? AND consumed = 0 AND status IN ('answered','approved','rejected') ORDER BY id")
+      .all(workId, stage) as unknown as NeedsRow[];
+    return rows.map((r) => ({ id: r.id, question: r.question, ...p<object>(r.answer, {}) }));
+  }
+  consumeAnswers(workId: number, stage: Stage) {
+    this.db.prepare("UPDATE needs SET consumed = 1 WHERE work_id = ? AND stage = ? AND consumed = 0 AND status <> 'open'").run(workId, stage);
+  }
+  withdrawNeeds(workId: number) {
+    this.db.prepare("UPDATE needs SET status = 'withdrawn', resolved_at = ? WHERE work_id = ? AND status = 'open'").run(this.now(), workId);
+  }
+
+  // ── intake bookkeeping ──
+  seen(pipeline: string, connector: string, ref: string) {
+    return this.db.prepare("SELECT version, work_id FROM seen WHERE pipeline = ? AND connector = ? AND ref = ?").get(pipeline, connector, ref) as
+      | { version: string | null; work_id: number | null }
+      | undefined;
+  }
+  markSeen(pipeline: string, connector: string, ref: string, version: string | null, workId: number) {
+    this.db
+      .prepare("INSERT INTO seen (pipeline, connector, ref, version, work_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET version = excluded.version, work_id = excluded.work_id")
+      .run(pipeline, connector, ref, version, workId);
+  }
+  intakeState(pipeline: string, idx: number) {
+    return (this.db.prepare("SELECT cursor, last_poll FROM intake_state WHERE pipeline = ? AND idx = ?").get(pipeline, idx) as { cursor: string | null; last_poll: number | null } | undefined) ?? {
+      cursor: null,
+      last_poll: null,
+    };
+  }
+  setIntakeState(pipeline: string, idx: number, cursor: string | null, lastPoll: number) {
+    this.db
+      .prepare("INSERT INTO intake_state (pipeline, idx, cursor, last_poll) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET cursor = excluded.cursor, last_poll = excluded.last_poll")
+      .run(pipeline, idx, cursor, lastPoll);
+  }
+
+  // ── per-item worker state ──
+  getState(workId: number, worker: string, key: string): unknown {
+    const r = this.db.prepare("SELECT value FROM item_state WHERE work_id = ? AND worker = ? AND key = ?").get(workId, worker, key) as { value: string } | undefined;
+    return r ? JSON.parse(r.value) : undefined;
+  }
+  setState(workId: number, worker: string, key: string, value: unknown) {
+    this.db
+      .prepare("INSERT INTO item_state (work_id, worker, key, value) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value")
+      .run(workId, worker, key, JSON.stringify(value ?? null));
+  }
+
+  // ── AI usage ──
+  recordAi(r: {
+    kind: string;
+    provider: string;
+    model?: string;
+    task?: string;
+    reason?: string;
+    pipeline?: string;
+    worker?: string;
+    stage?: string;
+    workId?: number;
+    sessionId?: string;
+    usage?: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; images?: number; costUsd?: number; costSource?: string };
+    durationMs: number;
+    ok: boolean;
+    error?: string;
+  }) {
+    const u = r.usage ?? {};
+    this.db
+      .prepare(
+        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        this.now(),
+        r.kind,
+        r.provider,
+        r.model ?? null,
+        r.task ?? null,
+        r.reason ?? null,
+        r.pipeline ?? null,
+        r.worker ?? null,
+        r.stage ?? null,
+        r.workId ?? null,
+        r.sessionId ?? null,
+        u.inputTokens ?? null,
+        u.outputTokens ?? null,
+        u.cacheReadTokens ?? null,
+        u.cacheWriteTokens ?? null,
+        u.images ?? null,
+        r.durationMs,
+        u.costUsd ?? null,
+        u.costSource ?? (u.costUsd === undefined ? "unknown" : "vendor"),
+        r.ok ? 1 : 0,
+        r.error ?? null,
+      );
+  }
+  aiCalls(workId: number) {
+    return this.db.prepare("SELECT * FROM ai_calls WHERE work_id = ? ORDER BY id").all(workId);
+  }
+
+  // ── module trust ──
+  trusted(name: string, hash: string) {
+    return !!this.db.prepare("SELECT 1 FROM module_trust WHERE name = ? AND hash = ?").get(name, hash);
+  }
+  trust(name: string, hash: string) {
+    this.db.prepare("INSERT OR IGNORE INTO module_trust (name, hash, approved_at) VALUES (?, ?, ?)").run(name, hash, this.now());
+  }
+}

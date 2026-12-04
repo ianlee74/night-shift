@@ -1,12 +1,13 @@
 import { app, BrowserWindow, ipcMain, shell, utilityProcess, type UtilityProcess } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveHome } from "../shared/home.js";
+import { files, resolveHome } from "../shared/home.js";
 import type { CallResult, HostMessage, HostRequest } from "../shared/protocol.js";
+import { SecretFile } from "./secrets.js";
 
 /**
- * Main process: the window, the single-instance lock, quitting, and (from milestone 2) secrets via
- * safeStorage. All engine work runs in the host utilityProcess; main only relays.
+ * Main process: the window, the single-instance lock, quitting, and secrets via safeStorage
+ * (src/main/secrets.ts). All engine work runs in the host utilityProcess; main only relays.
  */
 
 // The lock comes first: a second launch just focuses the running window.
@@ -24,6 +25,27 @@ let host: UtilityProcess | null = null;
 let quitting = false;
 let nextId = 1;
 const pending = new Map<number, (r: CallResult) => void>();
+const secrets = new SecretFile(files.secrets(home));
+
+/** Answers the host's secret requests. Values pass only between main and the host; nothing is logged. */
+async function secretRequest(m: Extract<HostMessage, { type: "secret" }>): Promise<HostRequest> {
+  try {
+    switch (m.op) {
+      case "get":
+        return { type: "secretReply", id: m.id, ok: true, value: await secrets.get(m.name ?? "") };
+      case "set":
+        await secrets.set(m.name ?? "", m.value ?? "");
+        return { type: "secretReply", id: m.id, ok: true };
+      case "delete":
+        secrets.delete(m.name ?? "");
+        return { type: "secretReply", id: m.id, ok: true };
+      case "list":
+        return { type: "secretReply", id: m.id, ok: true, names: secrets.list() };
+    }
+  } catch (e) {
+    return { type: "secretReply", id: m.id, ok: false, error: (e as Error).message };
+  }
+}
 
 function startHost() {
   host = utilityProcess.fork(path.join(here, "host.js"), [], {
@@ -45,6 +67,8 @@ function startHost() {
       done?.(m.ok ? { ok: true, result: m.result } : { ok: false, error: m.error });
     } else if (m.type === "topic") {
       for (const w of BrowserWindow.getAllWindows()) w.webContents.send("ns:topic", m.topic, m.data);
+    } else if (m.type === "secret") {
+      void secretRequest(m).then((r) => host?.postMessage(r));
     } else if (m.type === "quit") {
       app.quit();
     } else if (m.type === "ready") {

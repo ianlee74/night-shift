@@ -44,9 +44,11 @@ export interface CoreDeps {
   setPaused(paused: boolean): void;
   requestQuit(): void;
   publish(topic: string, data: unknown): void;
+  /** The whole table, so app.commands lists every command. */
+  table(): CommandTable;
 }
 
-/** Milestone 1's commands. Later milestones add work, pipelines, connectors and the rest. */
+/** The app's own commands. The engine's (work, needs, config, secrets, modules) are in engine-commands.ts. */
 export function coreCommands(d: CoreDeps): CommandTable {
   return {
     "app.ping": { access: "read", summary: "Checks the app answers.", run: () => ({ pong: true, at: new Date().toISOString() }) },
@@ -54,7 +56,7 @@ export function coreCommands(d: CoreDeps): CommandTable {
     "app.commands": {
       access: "read",
       summary: "Lists the commands.",
-      run: () => Object.entries(coreCommands(d)).map(([name, c]) => ({ name, access: c.access, summary: c.summary })),
+      run: () => Object.entries(d.table()).map(([name, c]) => ({ name, access: c.access, summary: c.summary })),
     },
     "app.pause": {
       access: "write",

@@ -21,14 +21,19 @@ export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; err
 /** Main → host. */
 export type HostRequest =
   | { type: "call"; id: number; cmd: string; args: unknown; origin: Origin }
-  | { type: "shutdown" };
+  | { type: "shutdown" }
+  | { type: "secretReply"; id: number; ok: boolean; value?: string; names?: string[]; error?: string };
+
+export type SecretOp = "get" | "set" | "delete" | "list";
 
 /** Host → main. */
 export type HostMessage =
   | ({ type: "reply"; id: number } & CallResult)
   | { type: "topic"; topic: string; data: unknown }
   | { type: "quit" }
-  | { type: "ready"; pipe: string };
+  | { type: "ready"; pipe: string }
+  /** Secrets live in main (safeStorage); the host asks for them by name. Values never reach the renderer or the CLI. */
+  | { type: "secret"; id: number; op: SecretOp; name?: string; value?: string };
 
 export interface PipeRequest {
   id: number;

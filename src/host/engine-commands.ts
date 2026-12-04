@@ -1,0 +1,342 @@
+import { z } from "zod";
+import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
+import type { Engine } from "../core/engine.js";
+import { secretName } from "../core/gateway.js";
+import { CommandFailure, type CommandTable } from "./commands.js";
+
+/**
+ * The engine's commands: work, needs you, pipelines, workers, connectors, providers, secrets and
+ * modules. Names accept an id or a unique prefix of one.
+ */
+
+export interface EngineCommandDeps {
+  engine: Engine;
+  modulesDir: string;
+  /** Reloads folder modules after a trust change. */
+  reloadModules(): Promise<void>;
+}
+
+const bad = (m: string) => new CommandFailure("bad_args", m);
+
+function num(v: unknown, what = "id"): number {
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(/^#/, "")) : NaN;
+  if (!Number.isInteger(n) || n <= 0) throw bad(`A ${what} number is needed.`);
+  return n;
+}
+
+export function engineCommands(d: EngineCommandDeps): CommandTable {
+  const e = d.engine;
+  const s = e.store;
+
+  /** Resolves an id or a unique prefix to a config id. */
+  const resolve = (kind: ConfigKind, name: unknown): string => {
+    if (typeof name !== "string" || !name) throw bad(`Which ${kind}?`);
+    const all = s.listConfig(kind).map((c) => c.id);
+    if (all.includes(name)) return name;
+    const hits = all.filter((id) => id.startsWith(name));
+    if (hits.length === 1) return hits[0]!;
+    throw bad(hits.length ? `"${name}" matches ${hits.join(", ")}; be more specific.` : `No ${kind} "${name}".`);
+  };
+
+  /** Checks a config against its zod schema and its module's own config schema. */
+  const validate = (kind: ConfigKind, raw: unknown) => {
+    const parsed = CONFIG_KINDS[kind].safeParse(raw);
+    if (!parsed.success) throw bad(parsed.error.issues.map((i) => `${i.path.join(".") || kind}: ${i.message}`).join("; "));
+    const v = parsed.data as any;
+    const r = e.registry;
+    const check = (schema: ((zz: typeof z) => z.ZodType) | undefined, config: unknown, what: string) => {
+      if (!schema) return;
+      const c = schema(z).safeParse(config);
+      if (!c.success) throw bad(`${what} config: ${c.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
+    };
+    if (kind === "connector") {
+      const t = r.connectors.get(v.type);
+      if (!t) throw bad(`Connector type "${v.type}" isn't installed.`);
+      check(t.configSchema, v.config, t.title);
+    } else if (kind === "worker") {
+      const m = r.workers.get(v.module);
+      if (!m) throw bad(`Worker module "${v.module}" isn't installed.`);
+      if (m.role !== v.role) throw bad(`"${v.module}" is a ${m.role} module, not ${v.role}.`);
+      check(m.configSchema, v.config, m.title);
+      for (const g of v.grants) if (!s.getConfig("connector", g.connector)) throw bad(`Grant names connector "${g.connector}", which doesn't exist.`);
+    } else if (kind === "provider") {
+      const m = r.providers.get(v.type);
+      if (!m) throw bad(`Provider type "${v.type}" isn't installed.`);
+      check(m.configSchema, v.config, m.title);
+    } else if (kind === "pipeline") {
+      const t = s.getConfig("worker", v.triage);
+      if (!t || t.role !== "triage") throw bad(`Triage worker "${v.triage}" doesn't exist or isn't a triage worker.`);
+      for (const ik of v.intake) if (!s.getConfig("connector", ik.connector)) throw bad(`Intake connector "${ik.connector}" doesn't exist.`);
+    }
+    return v;
+  };
+
+  const configCommands = (kind: ConfigKind): CommandTable => ({
+    [`${kind}.list`]: { access: "read", summary: `Lists ${kind}s.`, run: () => s.listConfig(kind) },
+    [`${kind}.show`]: { access: "read", summary: `Shows one ${kind}.`, run: (a: { id: string }) => s.getConfig(kind, resolve(kind, a.id)) },
+    [`${kind}.put`]: {
+      access: "write",
+      summary: `Adds or replaces a ${kind} (the whole config).`,
+      run: async (a: { config: unknown }) => {
+        const v = validate(kind, a.config);
+        s.putConfig(kind, v);
+        if (kind === "connector") await e.gateway.reset(v.id);
+        if (kind === "provider") e.ai.reset(v.id);
+        return v;
+      },
+    },
+    [`${kind}.remove`]: {
+      access: "write",
+      summary: `Removes a ${kind}.`,
+      run: async (a: { id: string }) => {
+        const id = resolve(kind, a.id);
+        if (kind === "connector") await e.gateway.reset(id);
+        if (kind === "provider") e.ai.reset(id);
+        return { removed: s.deleteConfig(kind, id) };
+      },
+    },
+  });
+
+  const secretScope = (scope: unknown) => {
+    if (scope !== "connector" && scope !== "worker" && scope !== "provider") throw bad("Scope is connector, worker or provider.");
+    return scope;
+  };
+
+  return {
+    ...configCommands("pipeline"),
+    ...configCommands("worker"),
+    ...configCommands("connector"),
+    ...configCommands("provider"),
+
+    // ── work ──
+    "work.list": {
+      access: "read",
+      summary: "Lists work items (filters: pipeline, stage, active).",
+      run: (a: { pipeline?: string; stage?: string; active?: boolean; limit?: number }) =>
+        s.listWork({ pipeline: a.pipeline ? resolve("pipeline", a.pipeline) : undefined, stage: a.stage, active: a.active, limit: a.limit }).map((w) => ({
+          id: w.id,
+          pipeline: w.pipeline,
+          stage: w.stage,
+          title: w.title,
+          type: w.type,
+          target: w.target,
+          reason: w.reason,
+          running: e.isRunning(w.id),
+          updatedAt: w.updated_at,
+        })),
+    },
+    "work.show": {
+      access: "read",
+      summary: "One work item: details, links, timeline, questions, stage times and AI calls.",
+      run: (a: { id: unknown }) => {
+        const w = s.work(num(a.id));
+        if (!w) throw bad(`No work item #${a.id}`);
+        return {
+          ...s.view(w),
+          reason: w.reason,
+          outcome: w.outcome,
+          attempts: w.attempts,
+          notBefore: w.not_before,
+          workers: { triage: w.triage_worker, builder: w.builder, outlet: w.outlet, monitor: w.monitor },
+          running: e.isRunning(w.id),
+          timeline: s.timeline(w.id),
+          needs: s.listNeeds({ workId: w.id }).map((n) => ({
+            ...n,
+            choices: n.choices ? JSON.parse(n.choices) : null,
+            answer: n.answer ? JSON.parse(n.answer) : null,
+            actions: s.actions(n.id).map((x) => ({ ...x, input: JSON.parse(x.input), result: x.result ? JSON.parse(x.result) : null })),
+          })),
+          stages: s.stageEvents(w.id),
+          ai: s.aiCalls(w.id),
+        };
+      },
+    },
+    "work.retry": { access: "write", summary: "Retries a failed item, or retries now instead of waiting.", run: (a: { id: unknown }) => (e.retry(num(a.id)), { ok: true }) },
+    "work.cancel": { access: "write", summary: "Cancels a work item.", run: (a: { id: unknown }) => (e.cancel(num(a.id)), { ok: true }) },
+    "work.start-now": {
+      access: "write",
+      summary: "Starts the item's next step now, past automation, the pause and caps.",
+      run: (a: { id: unknown }) => {
+        e.startNow(num(a.id));
+        e.tick();
+        return { ok: true };
+      },
+    },
+
+    // ── needs you ──
+    "needs.list": {
+      access: "read",
+      summary: "Open questions and approvals (all: include resolved).",
+      run: (a: { all?: boolean }) =>
+        s.listNeeds({ open: !a.all }).map((n) => {
+          const w = s.work(n.work_id);
+          return { ...n, choices: n.choices ? JSON.parse(n.choices) : null, workTitle: w?.title, pipeline: w?.pipeline, actions: s.actions(n.id).map((x) => ({ ...x, input: JSON.parse(x.input) })) };
+        }),
+    },
+    "needs.answer": {
+      access: "write",
+      summary: "Answers a question.",
+      run: (a: { id: unknown; text?: string; choice?: string }) => {
+        if (a.text === undefined && a.choice === undefined) throw bad("An answer (text or choice) is needed.");
+        e.answer(num(a.id), { text: a.text, choice: a.choice });
+        return { ok: true };
+      },
+    },
+    "needs.approve": {
+      access: "write",
+      summary: "Approves one or more approvals; each runs its actions once.",
+      run: async (a: { id?: unknown; ids?: unknown[] }) => {
+        const ids = (a.ids ?? (a.id !== undefined ? [a.id] : [])).map((x) => num(x));
+        if (!ids.length) throw bad("Which approval?");
+        const out: { id: number; ok: boolean; error?: string }[] = [];
+        for (const id of ids) {
+          try {
+            await e.approve(id);
+            out.push({ id, ok: true });
+          } catch (err) {
+            out.push({ id, ok: false, error: (err as Error).message });
+          }
+        }
+        if (out.every((o) => !o.ok)) throw new CommandFailure("failed", out.map((o) => `#${o.id}: ${o.error}`).join("\n"));
+        return out;
+      },
+    },
+    "needs.reject": {
+      access: "write",
+      summary: "Rejects an approval or question; the worker sees your note.",
+      run: (a: { id: unknown; note?: string }) => (e.reject(num(a.id), a.note), { ok: true }),
+    },
+
+    // ── pipelines, workers, connectors ──
+    "pipeline.automation": {
+      access: "write",
+      summary: "Turns a pipeline's automation on or off.",
+      run: (a: { id: string; on: boolean }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
+        s.putConfig("pipeline", { ...p, automation: !!a.on });
+        return { id: p.id, automation: !!a.on };
+      },
+    },
+    "pipeline.check-now": {
+      access: "write",
+      summary: "Checks a pipeline's intake now, whatever its automation.",
+      run: async (a: { id: string }) => {
+        const id = resolve("pipeline", a.id);
+        const before = s.listWork({ pipeline: id, limit: 1 })[0]?.id ?? 0;
+        await e.checkNow(id);
+        const problem = [...e.attention.entries()].find(([k]) => k.startsWith(`intake:${id}:`))?.[1]?.text;
+        if (problem) throw new CommandFailure("failed", problem);
+        return { new: s.listWork({ pipeline: id }).filter((w) => w.id > before).length };
+      },
+    },
+    "pipeline.try": {
+      access: "read",
+      summary: "Dry run: triage on a sample item, write tools refused, nothing saved.",
+      run: async (a: { id: string; connector?: string; item: { ref: string; title: string; body?: string; data?: unknown } }) => {
+        const id = resolve("pipeline", a.id);
+        if (!a.item?.ref || !a.item.title) throw bad("A sample item with a ref and a title is needed.");
+        const p = s.getConfig("pipeline", id)!;
+        return e.tryTriage(id, a.item, a.connector ?? p.intake[0]?.connector ?? "sample");
+      },
+    },
+    "worker.enable": {
+      access: "write",
+      summary: "Turns a worker on (automation: also let it start work by itself).",
+      run: (a: { id: string; automation?: boolean }) => {
+        const w = s.getConfig("worker", resolve("worker", a.id))!;
+        const next = { ...w, enabled: true, automation: a.automation ?? w.automation };
+        s.putConfig("worker", next);
+        return { id: w.id, enabled: true, automation: next.automation };
+      },
+    },
+    "worker.disable": {
+      access: "write",
+      summary: "Turns a worker off.",
+      run: (a: { id: string }) => {
+        const w = s.getConfig("worker", resolve("worker", a.id))!;
+        s.putConfig("worker", { ...w, enabled: false });
+        return { id: w.id, enabled: false };
+      },
+    },
+    "connector.test": {
+      access: "read",
+      summary: "Checks a connector can be reached.",
+      run: async (a: { id: string }) => {
+        const impl = await e.gateway.instance(resolve("connector", a.id));
+        return impl.status ? await impl.status() : { ok: true, detail: "This connector has no status check; it started." };
+      },
+    },
+    "connector.tools": {
+      access: "read",
+      summary: "Lists a connector's tools and whether each reads or writes.",
+      run: async (a: { id: string }) =>
+        (await (await e.gateway.instance(resolve("connector", a.id))).tools()).map((t) => ({ name: t.name, access: t.access, description: t.description })),
+    },
+
+    // ── secrets: names only ever leave the engine ──
+    "secret.set": {
+      access: "write",
+      summary: "Saves a secret for a connector, worker or provider. The value is never shown again.",
+      run: async (a: { scope: string; id: string; name: string; value: string }) => {
+        const scope = secretScope(a.scope);
+        const id = resolve(scope, a.id);
+        if (!a.name || typeof a.value !== "string" || !a.value) throw bad("A secret name and value are needed.");
+        await e.secrets.set(secretName(scope, id, a.name), a.value);
+        if (scope === "connector") await e.gateway.reset(id);
+        if (scope === "provider") e.ai.reset(id);
+        return { saved: `${scope}:${id}:${a.name}` };
+      },
+    },
+    "secret.list": {
+      access: "read",
+      summary: "Lists secret names (never values).",
+      run: async (a: { scope?: string; id?: string }) => {
+        const prefix = a.scope ? `${secretScope(a.scope)}:${a.id ? resolve(a.scope as ConfigKind, a.id) + ":" : ""}` : "";
+        return (await e.secrets.list()).filter((n) => n.startsWith(prefix));
+      },
+    },
+    "secret.delete": {
+      access: "write",
+      summary: "Deletes a secret.",
+      run: async (a: { scope: string; id: string; name: string }) => {
+        const scope = secretScope(a.scope);
+        await e.secrets.delete(secretName(scope, a.id, a.name));
+        return { ok: true };
+      },
+    },
+
+    // ── modules ──
+    "module.list": {
+      access: "read",
+      summary: "Installed modules, and folder modules with their trust state.",
+      run: () => ({ modules: e.registry.list(), folder: e.registry.folder.map((m) => ({ ...m, dir: undefined })), dir: d.modulesDir }),
+    },
+    "module.trust": {
+      access: "write",
+      summary: "Trusts a folder module's current contents (by hash) and loads it.",
+      run: async (a: { name: string; hash?: string }) => {
+        const m = e.registry.folder.find((x) => x.name === a.name);
+        if (!m) throw bad(`No folder module "${a.name}" in ${d.modulesDir}.`);
+        if (a.hash && a.hash !== m.hash) throw bad(`"${a.name}" has changed since you looked (hash ${m.hash.slice(0, 12)}…); check it again.`);
+        s.trust(m.name, m.hash);
+        await d.reloadModules();
+        return e.registry.folder.find((x) => x.name === a.name);
+      },
+    },
+
+    // ── engine ──
+    "engine.attention": {
+      access: "read",
+      summary: "Problems not tied to one item (an intake that can't be read).",
+      run: () => [...e.attention.entries()].map(([key, v]) => ({ key, ...v })),
+    },
+    "engine.summary": {
+      access: "read",
+      summary: "Active work counts by pipeline and stage, and open needs.",
+      run: () => {
+        const rows = s.db.prepare("SELECT pipeline, stage, COUNT(*) AS n FROM work WHERE stage NOT IN ('done','failed','cancelled') GROUP BY pipeline, stage").all();
+        return { active: rows, needsYou: s.listNeeds({ open: true }).length, paused: e.paused };
+      },
+    },
+  };
+}

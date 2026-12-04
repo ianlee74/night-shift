@@ -38,6 +38,7 @@ const table: CommandTable = coreCommands({
     quitRequested = true;
   },
   publish: () => {},
+  table: () => table,
 });
 let server: net.Server;
 
