@@ -1,0 +1,88 @@
+import { defineConnector } from "../sdk/index.js";
+import { isPrivateHost } from "./web-search.js";
+
+/**
+ * Webhook connector: posts a message to an incoming-webhook URL. Covers Discord, Slack incoming
+ * webhooks, Microsoft Teams (workflow webhooks) and any service that takes a JSON POST. Mostly
+ * used by pipelines' notify rules ("tell #builds when work is done").
+ *
+ * The URL is a secret (`url`): a webhook URL is all anyone needs to post. Local and private
+ * network addresses are refused unless `allowPrivate` is on (for a self-hosted service).
+ */
+
+type Format = "discord" | "slack" | "teams" | "json";
+
+export function webhookBody(format: Format, text: string, title?: string, extra?: Record<string, unknown>) {
+  const full = title ? `**${title}**\n${text}` : text;
+  switch (format) {
+    case "discord":
+      return { content: full.slice(0, 2000), allowed_mentions: { parse: [] } };
+    case "slack":
+      return { text: (title ? `*${title}*\n${text}` : text).slice(0, 40_000) };
+    case "teams":
+      return {
+        type: "message",
+        attachments: [
+          {
+            contentType: "application/vnd.microsoft.card.adaptive",
+            content: {
+              type: "AdaptiveCard",
+              version: "1.4",
+              body: [...(title ? [{ type: "TextBlock", text: title, weight: "Bolder", wrap: true }] : []), { type: "TextBlock", text, wrap: true }],
+            },
+          },
+        ],
+      };
+    default:
+      return { text, ...(title ? { title } : {}), ...(extra ?? {}) };
+  }
+}
+
+export default defineConnector({
+  kind: "connector",
+  type: "webhook",
+  title: "Webhook",
+  description: "Post messages to a Discord, Slack, Teams or other incoming webhook.",
+  secrets: ["url"],
+  configSchema: (z) =>
+    z.object({
+      format: z.enum(["discord", "slack", "teams", "json"]).default("json"),
+      allowPrivate: z.boolean().default(false),
+    }),
+  create(ctx) {
+    const cfg = ctx.config as { format: Format; allowPrivate: boolean };
+    return {
+      tools: () => [
+        {
+          name: "send",
+          access: "write",
+          description: "Post a message to the webhook.",
+          input: (z) => z.object({ text: z.string().min(1).max(20_000), title: z.string().max(300).optional(), data: z.record(z.string(), z.unknown()).optional() }),
+        },
+      ],
+      async call(tool, input) {
+        if (tool !== "send") throw new Error(`${ctx.name} has no tool "${tool}"`);
+        const i = input as { text: string; title?: string; data?: Record<string, unknown> };
+        const url = await ctx.secret("url");
+        if (!url) throw new Error(`${ctx.name} needs its url secret`);
+        const u = new URL(url);
+        if (u.protocol !== "https:" && !(cfg.allowPrivate && u.protocol === "http:")) throw new Error("Webhook URLs must use https");
+        if (!cfg.allowPrivate && isPrivateHost(u.hostname)) throw new Error("The webhook URL is on this machine or a private network; turn on allowPrivate to use it");
+        for (let attempt = 0; ; attempt++) {
+          const r = await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(webhookBody(cfg.format, i.text, i.title, i.data)), signal: AbortSignal.timeout(30_000) });
+          if (r.status === 429 && attempt < 2) {
+            const wait = Math.min(Number(r.headers.get("retry-after") ?? "2") || 2, 30);
+            await new Promise((res) => setTimeout(res, wait * 1000));
+            continue;
+          }
+          // Never echo the URL: it is the secret.
+          if (!r.ok) throw new Error(`The webhook answered ${r.status}`);
+          return { sent: true };
+        }
+      },
+      async status() {
+        return (await ctx.secret("url")) ? { ok: true, detail: `${cfg.format} webhook` } : { ok: false, detail: "url secret isn't set" };
+      },
+    };
+  },
+});

@@ -75,6 +75,21 @@ export const PipelineConfig = z.object({
   retries: z.array(z.number().int().min(0)).default([60, 600]),
   /** Overrides the connector type's default. */
   changedItems: z.enum(["ignore", "new", "append"]).optional(),
+  /**
+   * Notices sent when work reaches a stage, through any connector tool (webhook, Slack, email,
+   * MCP). `input` may use {{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}}, {{url}} and
+   * {{pipeline}}; without it, the tool gets `{ text }` with a short default message.
+   */
+  notify: z
+    .array(
+      z.object({
+        on: z.array(z.enum(["done", "failed", "needs_you", "cancelled", "monitoring", "waiting"])).min(1),
+        connector: id,
+        tool: z.string().default("send"),
+        input: z.record(z.string(), z.unknown()).optional(),
+      }),
+    )
+    .default([]),
   /** External claim, when the intake connector offers it (several machines sharing work). */
   claim: z.object({ method: z.string().min(1) }).optional(),
   /** Expected seconds per stage (overview colours). Filled from real runs later. */

@@ -37,6 +37,13 @@ export interface EngineDeps {
 const RESUME_NUDGE =
   "You were interrupted (Night Shift restarted, or this step is being retried after an error). Check the state of your work, continue from where you stopped, and then give your final answer as before.";
 
+const NOTIFY_TEXT: Partial<Record<Stage, string>> = {
+  done: "✅ {{pipeline}}: #{{id}} {{title}} is done. {{outcome}} {{url}}",
+  failed: "❌ {{pipeline}}: #{{id}} {{title}} failed. {{reason}} {{url}}",
+  needs_you: "🙋 {{pipeline}}: #{{id}} {{title}} needs you. {{url}}",
+  cancelled: "{{pipeline}}: #{{id}} {{title}} was cancelled.",
+};
+
 const STEP_STAGE: Record<Role, Stage> = { triage: "triaging", builder: "building", outlet: "delivering", monitor: "monitoring" };
 const TASK: Record<Role, string> = { triage: "understand", builder: "build", outlet: "deliver", monitor: "monitor" };
 
@@ -65,12 +72,50 @@ export class Engine {
     this.log = d.log ?? (() => {});
     this.publish = d.publish ?? (() => {});
     this.store = new Store(d.db, this.clock);
-    this.store.onMove = (id, stage, from) => this.publish("work.changed", { id, stage, from });
+    this.store.onMove = (id, stage, from) => {
+      this.publish("work.changed", { id, stage, from });
+      if (stage !== from) this.notify(id, stage);
+    };
     this.store.onConfig = (kind, id) => this.publish("config.changed", { kind, id });
     this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log, (id) => this.woken.add(id));
     this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock);
     this.bridges = new Bridges(this.gateway);
     this.machineId = this.store.setting<string | null>("machineId", null) ?? this.newMachineId();
+  }
+
+  /**
+   * A pipeline's notify rules: when work reaches a chosen stage, send a message through a
+   * connector's tool (a webhook to Discord or Teams, a Slack post, an email connector, any MCP
+   * tool). Failures are logged on the timeline and never affect the work.
+   */
+  private notify(id: number, stage: Stage) {
+    const w = this.store.work(id);
+    const p = w && this.store.getConfig("pipeline", w.pipeline);
+    if (!w || !p?.notify?.length) return;
+    for (const r of p.notify) {
+      if (!r.on.includes(stage as (typeof r.on)[number])) continue;
+      const vars: Record<string, string> = {
+        id: String(w.id),
+        title: w.title,
+        stage,
+        outcome: w.outcome ?? "",
+        reason: w.reason ?? "",
+        url: w.origin_url ?? "",
+        pipeline: p.name,
+      };
+      const fill = (v: unknown): unknown =>
+        typeof v === "string" ? v.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m) : Array.isArray(v) ? v.map(fill) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)])) : v;
+      const input = fill(r.input ?? { text: NOTIFY_TEXT[stage] ?? "#{{id}} {{title}}: {{stage}}" });
+      this.track(
+        this.gateway
+          .callAsOwner(r.connector, r.tool, input, w.id)
+          .then(() => this.store.event(id, "notify", `Sent a ${stage} notice through ${r.connector}/${r.tool}.`))
+          .catch((e) => {
+            this.store.event(id, "notify", `Couldn't send the ${stage} notice through ${r.connector}/${r.tool}: ${(e as Error).message}`);
+            this.log(`notify ${id}: ${(e as Error).message}`);
+          }),
+      );
+    }
   }
 
   private newMachineId() {
@@ -461,7 +506,7 @@ export class Engine {
         run: (o) => this.aiRun(w, worker, stage, dryRun, signal, state, { ...o, cwd: o.cwd ?? (fs.mkdirSync(dir, { recursive: true }), dir) }, { ...meta, task: o.task ?? TASK[role] }),
       },
       connectors: {
-        get: (id) => this.gateway.handle({ worker, dryRun }, id),
+        get: (id) => this.gateway.handle({ worker, dryRun, workId: w.id }, id),
         list: () =>
           [...new Set(worker.grants.map((g) => g.connector))].map((id) => {
             const c = this.store.getConfig("connector", id);
@@ -551,8 +596,19 @@ export class Engine {
     const launcher = wanted.length ? this.d.bridge?.() : null;
     if (o.connectors?.length && !launcher) throw new Error("Connectors can't be used in this run: the MCP bridge isn't available");
     let token: string | null = null;
-    const tools = o.tools ?? DEFAULT_RUN_TOOLS;
+    const tools = [...(o.tools ?? DEFAULT_RUN_TOOLS)];
     const allowed = [...tools];
+    const denied: string[] = [];
+    const notes: string[] = [];
+    // Connectors may turn on the provider's own tools (e.g. native web search) and add a note to
+    // the run's instructions (e.g. that their content is untrusted).
+    for (const c of wanted) {
+      const impl = await this.gateway.instance(c);
+      if (impl.instructions) notes.push(impl.instructions);
+      const rt = await impl.runTools?.();
+      if (rt) (tools.push(...rt.tools), allowed.push(...rt.allowed), denied.push(...(rt.denied ?? [])));
+    }
+    const system = [o.system, ...new Set(notes)].filter(Boolean).join("\n\n") || undefined;
     const mcpServers: Record<string, McpServer> = {};
     if (launcher) {
       token = this.bridges.open({
@@ -577,17 +633,20 @@ export class Engine {
         {
           prompt,
           cwd,
-          system: o.system,
+          system,
           model: o.model,
           sessionId,
           resume,
           tools,
-          allowedTools: allowed,
+          allowedTools: [...new Set(allowed)],
+          ...(denied.length ? { deniedTools: [...new Set(denied)] } : {}),
           mcpServers,
           transcriptPath,
           dryRun,
           signal,
           onEvent: (e) => {
+            // The provider's own web tools don't pass through the bridge; record them here.
+            if (!dryRun && e.type === "tool" && /^(WebSearch|WebFetch)\b/.test(e.text ?? "")) this.store.event(w.id, "tool", `${worker.name} used ${(e.text ?? "").slice(0, 300)}`);
             this.publish("run.event", { workId: w.id, sessionId, ...e });
             o.onEvent?.(e);
           },
@@ -730,7 +789,7 @@ export class Engine {
         this.store.setAction(a.id, "executing");
         let result: unknown;
         try {
-          result = await this.gateway.call({ worker }, a.connector, a.tool, JSON.parse(a.input));
+          result = await this.gateway.call({ worker, workId: n.work_id }, a.connector, a.tool, JSON.parse(a.input));
         } catch (e) {
           const msg = (e as Error).message;
           const already = done.length ? ` Already done: ${done.map((d) => `"${d}"`).join(", ")}.` : "";

@@ -41,6 +41,8 @@ export class GrantError extends Error {
 export interface Principal {
   worker: WorkerConfig;
   dryRun?: boolean;
+  /** The work item the call is for, so connectors can keep per-item limits. */
+  workId?: number;
 }
 
 export class Gateway {
@@ -126,7 +128,17 @@ export class Gateway {
     if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
     if (t.access === "write" && p.dryRun) throw new GrantError(`Dry run: ${tool} on "${connector}" would write, so it was not run`);
     const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    return (await this.instance(connector)).call(tool, parsed);
+    return (await this.instance(connector)).call(tool, parsed, { workId: p.workId, worker: p.worker.id });
+  }
+
+  /**
+   * A call the owner set up in config (a pipeline's notify rules). No worker grant is involved; the
+   * owner's own configuration is the permission. Input is still checked.
+   */
+  async callAsOwner(connector: string, tool: string, input: unknown, workId?: number): Promise<unknown> {
+    const t = await this.tool(connector, tool);
+    const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
+    return (await this.instance(connector)).call(tool, parsed, { workId, worker: "owner" });
   }
 
   handle(p: Principal, connector: string): ConnectorHandle {

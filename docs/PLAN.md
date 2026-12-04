@@ -391,6 +391,18 @@ or vendor rate limits that won't clear soon):
     handoff summary written from the old transcript, in the same worktree. The timeline records "continued on X because Y hit its limit".
 - Every switch is recorded on the run and shows in the Usage page, split by "failover".
 
+**Notify rules** (owner request, added during milestone 5). Not a stage: a pipeline setting that
+sends a notice when work reaches a stage.
+- Each rule: `on` (done, failed, needs you, cancelled, monitoring, waiting), a connector and one of
+  its write tools, and an optional input template using `{{id}}`, `{{title}}`, `{{stage}}`,
+  `{{outcome}}`, `{{reason}}`, `{{url}}` and `{{pipeline}}`. Without a template the tool gets
+  `{ text }` with a short default message.
+- Any connector can carry it: the new **Webhook** connector (Discord, Slack incoming webhooks,
+  Teams, plain JSON; the URL is a secret), Slack `post_message`, an MCP tool, or an email connector
+  later.
+- Rules are owner configuration, so they run as the owner, not through a worker's grants. A failed
+  notice is logged on the timeline and never affects the work. Dry runs send nothing.
+
 **Needs you channels** (each switchable in App settings):
 - The app: always on.
 - Windows notifications with action buttons for simple approvals (Post, Merge, Approve). Anything

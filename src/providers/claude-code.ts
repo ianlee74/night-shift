@@ -17,7 +17,7 @@ import { defineProvider, type ProviderError, type ProviderRunRequest, type RunEv
  */
 
 export const DEFAULT_RUN_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"];
-const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS"]);
+const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch"]);
 
 interface Cfg {
   command?: string[];
@@ -182,6 +182,7 @@ export default defineProvider({
       args.push("--permission-mode", "dontAsk", "--permission-prompts", "none");
       args.push("--tools", [...new Set(tools.map((t) => t.replace(/\(.*$/, "")))].join(","));
       if (allowed.length) args.push("--allowedTools", allowed.join(","));
+      if (req.deniedTools?.length) args.push("--disallowedTools", req.deniedTools.join(","));
       let mcpFile: string | null = null;
       if (Object.keys(req.mcpServers).length) {
         mcpFile = path.join(path.dirname(req.transcriptPath), `mcp-${req.sessionId}-${process.pid}-${Date.now()}.json`);
