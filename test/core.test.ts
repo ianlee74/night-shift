@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/core/engine.js";
 import { GrantError, MemorySecrets } from "../src/core/gateway.js";
 import { hashDir, Registry } from "../src/core/modules.js";
+import { dispatch } from "../src/host/commands.js";
+import { engineCommands } from "../src/host/engine-commands.js";
 import { defineConnector, defineProvider, defineWorker, type IntakeItem } from "../src/sdk/index.js";
 
 /**
@@ -482,6 +484,29 @@ describe("folder modules", () => {
     const r2 = new Registry();
     await r2.loadFolder(dir, (n, h) => trusted.has(`${n}:${h}`), () => {});
     expect(r2.folder[0]).toMatchObject({ trusted: false, loaded: false });
+  });
+
+  it("a folder added while the app runs can be listed and trusted without a restart", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-mod-"));
+    dirs.push(dir);
+    const db = new DatabaseSync(path.join(dir, "t.db"));
+    dbs.push(db);
+    const reg = new Registry();
+    const e = new Engine({ db, home: dir, registry: reg, secrets: new MemorySecrets() });
+    const modulesDir = path.join(dir, "modules");
+    const reloadModules = () => reg.loadFolder(modulesDir, (n, h) => e.store.trusted(n, h), () => {});
+    await reloadModules(); // startup: nothing there yet
+    const table = engineCommands({ engine: e, home: dir, modulesDir, reloadModules });
+
+    const mdir = path.join(modulesDir, "late");
+    fs.mkdirSync(mdir, { recursive: true });
+    fs.writeFileSync(path.join(mdir, "index.mjs"), `export default { kind: "worker", name: "late", title: "Late", role: "outlet", deliver: async () => ({ kind: "done" }) };`);
+
+    const listed = await dispatch(table, "module.list", {}, { origin: "cli" });
+    expect(listed).toMatchObject({ ok: true, result: { folder: [{ name: "late", trusted: false }] } });
+    const trusted = await dispatch(table, "module.trust", { name: "late" }, { origin: "cli" });
+    expect(trusted).toMatchObject({ ok: true, result: { name: "late", loaded: true } });
+    expect(reg.workers.has("late")).toBe(true);
   });
 });
 

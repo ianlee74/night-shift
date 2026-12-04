@@ -87,6 +87,17 @@ export class Engine {
 
   /** Recovers from a crash or restart. Call once before the first tick. */
   recover() {
+    // A run killed with the app leaves its MCP config (holding a now-dead bridge token) beside its
+    // transcript. Tokens only live in memory, so every one left at startup is stale: remove them.
+    const tdir = path.join(this.d.home, "transcripts");
+    if (fs.existsSync(tdir)) {
+      for (const item of fs.readdirSync(tdir)) {
+        const dir = path.join(tdir, item);
+        try {
+          for (const f of fs.readdirSync(dir)) if (/^mcp-.*\.json$/.test(f)) fs.rmSync(path.join(dir, f), { force: true });
+        } catch {}
+      }
+    }
     for (const l of this.store.leases()) {
       this.store.tx(() => {
         this.store.dropLease(l.work_id);
