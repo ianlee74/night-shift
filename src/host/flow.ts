@@ -99,7 +99,8 @@ export function flowGraph(e: Engine, now = Date.now()): FlowGraph {
     const tri = key("triage", p.triage);
     for (const ik of p.intake) edge({ from: key("connector", ik.connector), to: tri, kind: "intake", label: p.name });
     const routes = [...p.routes];
-    for (const b of byRole("builder")) for (const a of b.accepts) if (!routes.some((r) => r.type === a.type && r.target === a.target)) routes.push({ type: a.type, target: a.target });
+    // Same rule as routing: a pipeline with routes uses only those; one without takes every builder's kinds.
+    if (!routes.length) for (const b of byRole("builder")) for (const a of b.accepts) if (!routes.some((r) => r.type === a.type && r.target === a.target)) routes.push({ type: a.type, target: a.target });
     for (const r of routes) {
       const builders = r.builder ? byRole("builder").filter((b) => b.id === r.builder) : byRole("builder").filter((b) => accepts(b, r));
       for (const b of builders) {

@@ -245,6 +245,7 @@ export class Engine {
     const candidates = (r?.builder ? builders.filter((b) => b.id === r.builder) : builders.filter((b) => b.accepts.some((a) => a.type === w.type && (!a.target || a.target === w.target))))
       .filter((b) => b.enabled)
       .sort((a, b) => b.priority - a.priority);
+    if (p.routes.length && !r) return { wait: `This pipeline has no route for ${label}.` };
     if (!candidates.length) return { wait: `No builder takes ${label}.` };
     const free = candidates.find((b) => forced || ((go || b.automation) && this.busy(b.id) < b.cap));
     if (!free) {
@@ -499,8 +500,16 @@ export class Engine {
       if (hit) hit.description ??= r.description;
       else out.push({ type: r.type, ...(r.target ? { target: r.target } : {}), ...(r.description ? { description: r.description } : {}) });
     };
-    for (const r of p?.routes ?? []) add(r);
-    for (const b of this.store.listConfig("worker")) if (b.role === "builder" && b.enabled) for (const a of b.accepts) add(a);
+    const builders = this.store.listConfig("worker").filter((b) => b.role === "builder" && b.enabled);
+    // A pipeline that names its routes offers only those: another pipeline's builders (which may
+    // not even be granted this pipeline's connectors) never take its work. Builders' own
+    // descriptions fill in what a route doesn't say. With no routes, every enabled builder's kinds.
+    if (p?.routes.length) {
+      for (const r of p.routes) {
+        const from = builders.filter((b) => (r.builder ? b.id === r.builder : true)).flatMap((b) => b.accepts).find((a) => a.type === r.type && (!a.target || !r.target || a.target === r.target));
+        add({ ...r, description: r.description ?? from?.description });
+      }
+    } else for (const b of builders) for (const a of b.accepts) add(a);
     return out;
   }
 

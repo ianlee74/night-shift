@@ -283,7 +283,11 @@ describe("Folder to documents", () => {
     const t = await app();
     await t.call("provider.put", { config: { id: "cc", name: "Claude Code", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: true } });
     await t.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: t.dir } });
+    // Another pipeline's builder (not granted this folder) is never offered to this pipeline's triage.
+    await t.call("worker.put", { config: { id: "other", name: "Other builder", role: "builder", module: "document-builder", automation: true, accepts: [{ type: "summary" }], config: { instructions: "x" } } });
     expect(t.engine.routesFor("docs")).toEqual([{ type: "document", description: "Write a document from a file in the folder" }]);
+    const g = await t.call<FlowGraph>("flow.graph");
+    expect(g.edges.filter((e) => e.to === "builder:other")).toEqual([]);
     put(t.dir, "a.txt", "hello there");
     await t.engine.checkNow("docs");
     const [w] = t.s.listWork({});
