@@ -300,8 +300,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       summary: "Deletes a secret.",
       run: async (a: { scope: string; id: string; name: string }) => {
         const scope = secretScope(a.scope);
-        await e.secrets.delete(secretName(scope, a.id, a.name));
-        return { ok: true };
+        const id = resolve(scope, a.id);
+        await e.secrets.delete(secretName(scope, id, a.name));
+        if (scope === "connector") await e.gateway.reset(id);
+        if (scope === "provider") e.ai.reset(id);
+        return { deleted: `${scope}:${id}:${a.name}` };
       },
     },
 

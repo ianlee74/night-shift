@@ -22,10 +22,14 @@ let st: {
   notes: string[];
   buildFailures: number;
   gate: Promise<void> | null;
+  issueGate: Promise<void> | null;
+  badInput: boolean;
+  released: string[];
+  cleanups: number;
   aiKind: string;
 };
 beforeEach(() => {
-  st = { tickets: [], claimedElsewhere: new Set(), issues: [], prs: 0, notes: [], buildFailures: 0, gate: null, aiKind: "code" };
+  st = { tickets: [], claimedElsewhere: new Set(), issues: [], prs: 0, notes: [], buildFailures: 0, gate: null, issueGate: null, badInput: false, released: [], cleanups: 0, aiKind: "code" };
 });
 
 const tickets = defineConnector({
@@ -44,7 +48,7 @@ const tickets = defineConnector({
     intake: { poll: async () => ({ items: st.tickets, cursor: null }) },
     claimMethods: ["tag"],
     claim: async (ref) => !st.claimedElsewhere.has(ref),
-    release: async () => {},
+    release: async (ref) => void st.released.push(ref),
   }),
 });
 
@@ -60,6 +64,7 @@ const repo = defineConnector({
     ],
     call: async (tool, input: any) => {
       if (tool === "create_issue") {
+        if (st.issueGate) await st.issueGate;
         const ref = `#${st.issues.length + 1}`;
         st.issues.push({ ref, title: input.title });
         return { ref, url: `https://example.test/issues/${ref.slice(1)}`, title: input.title };
@@ -96,7 +101,7 @@ const triage = defineWorker({
       return {
         kind: "needs_you",
         question: "Create an issue for this?",
-        actions: [{ connector: "repo", tool: "create_issue", input: { title: work.title, body: work.description }, summary: `Create issue "${work.title}"`, link: { role: "issue" } }],
+        actions: [{ connector: "repo", tool: "create_issue", input: st.badInput ? { title: work.title } : { title: work.title, body: work.description }, summary: `Create issue "${work.title}"`, link: { role: "issue" } }],
       };
     if (ans.approved === false) return { kind: "close", reason: `rejected: ${ans.text ?? ""}` };
     return { kind: "ready", type: "code", target: "repo", description: `Fix: ${work.title}` };
@@ -117,6 +122,7 @@ const builder = defineWorker({
     const pr = await ctx.once("pr", () => ctx.connectors.get("repo").call<{ pr: number }>("open_pr", {}));
     return { kind: "done", result: { kind: "pr", data: { pr: pr.pr, rework: work.rework } } };
   },
+  cleanup: async () => void st.cleanups++,
 });
 
 const outlet = defineWorker({ kind: "worker", name: "fake-outlet", title: "Fake outlet", role: "outlet", deliver: async () => ({ kind: "done", outcome: "delivered" }) });
@@ -342,10 +348,21 @@ describe("core scheduler", () => {
     w = s.work(w.id)!;
     expect(w).toMatchObject({ stage: "failed", resume_stage: "building" });
     expect(w.reason).toMatch(/Failed after 3 tries: build broke/);
+    // A failed item keeps its claim and workspace for a retry.
+    expect(w.cleaned).toBe(0);
+    expect(st.released).toEqual([]);
+    expect(st.cleanups).toBe(0);
 
     e.retry(w.id);
     await settle();
     expect(s.work(w.id)!.stage).toBe("monitoring");
+    for (let i = 0; i < 5 && s.work(w.id)!.stage !== "done"; i++) {
+      clock.now += 60_000;
+      await settle();
+    }
+    expect(s.work(w.id)).toMatchObject({ stage: "done", cleaned: 1 });
+    expect(st.released).toEqual(["T1"]);
+    expect(st.cleanups).toBe(1);
   });
 
   it("ignores a step's late result after the item was cancelled", async () => {
@@ -482,5 +499,70 @@ describe("owner answers", () => {
     e.reject(n!.id, "no");
     await settle();
     expect(s.work(w!.id)).toMatchObject({ stage: "done", outcome: "closed: rejected: no" });
+  });
+});
+
+describe("advisor fixes", () => {
+  it("doesn't bring back an item cancelled while its approved action runs", async () => {
+    const { e, s, settle } = setup();
+    st.tickets = [ticket("T1")];
+    await settle();
+    const [n] = s.listNeeds({ open: true });
+    let release!: () => void;
+    st.issueGate = new Promise((r) => (release = r));
+    const approving = e.approve(n!.id);
+    await new Promise((r) => setTimeout(r, 10));
+    const id = s.listWork()[0]!.id;
+    e.cancel(id);
+    release();
+    await approving;
+    await settle();
+    expect(s.work(id)).toMatchObject({ stage: "cancelled" });
+    expect(st.issues).toHaveLength(1);
+    expect(s.timeline(id).some((t) => /Done after the work moved on/.test(t.text))).toBe(true);
+  });
+
+  it("fails a proposal whose input doesn't fit the tool, before it's shown", async () => {
+    const { s, settle } = setup();
+    st.badInput = true;
+    st.tickets = [ticket("T1")];
+    await settle(3);
+    expect(s.listNeeds({ open: true })).toHaveLength(0);
+    expect(s.listWork()[0]!.reason).toMatch(/bad input/);
+  });
+
+  it("keeps the global pause when you answer", async () => {
+    const { e, s, settle } = setup();
+    st.tickets = [ticket("T1")];
+    await settle();
+    e.setPaused(true);
+    e.reject(s.listNeeds({ open: true })[0]!.id, "no");
+    await settle();
+    const w = s.listWork()[0]!;
+    expect(w.stage).toBe("triaging");
+    e.setPaused(false);
+    await settle();
+    expect(s.work(w.id)).toMatchObject({ stage: "done", outcome: "closed: rejected: no" });
+  });
+
+  it("check-now doesn't wait for running steps", async () => {
+    const { e, s, settle } = setup();
+    st.tickets = [ticket("T1")];
+    await settle();
+    let release!: () => void;
+    st.gate = new Promise((r) => (release = r));
+    const done = e.approve(s.listNeeds({ open: true })[0]!.id);
+    await done;
+    for (let i = 0; i < 20 && s.listWork()[0]!.stage !== "building"; i++) {
+      e.tick();
+      await new Promise((x) => setTimeout(x, 5));
+    }
+    expect(s.listWork()[0]!.stage).toBe("building");
+    st.tickets.push(ticket("T2"));
+    const r = await Promise.race([e.checkNow("p").then(() => "polled"), new Promise((x) => setTimeout(() => x("hung"), 500))]);
+    expect(r).toBe("polled");
+    expect(s.listWork()).toHaveLength(2);
+    release();
+    await settle();
   });
 });

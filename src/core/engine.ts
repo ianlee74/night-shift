@@ -158,9 +158,10 @@ export class Engine {
     if (w.not_before && w.not_before > now) return;
     const p = this.store.getConfig("pipeline", w.pipeline);
     if (!p) return this.setReason(w, `Pipeline "${w.pipeline}" no longer exists.`);
-    const forced = w.force === 1;
+    const forced = w.force === FORCE_ALL;
+    const go = w.force !== 0;
     if (!forced && this.paused) return;
-    if (!forced && !p.automation) return this.setReason(w, `Automation is off for ${p.name}; start it with "work start-now".`);
+    if (!go && !p.automation) return this.setReason(w, `Automation is off for ${p.name}; start it with "work start-now".`);
     if (!forced && this.running.size >= this.machineCap()) return;
 
     let workerId: string | null;
@@ -172,7 +173,7 @@ export class Engine {
         break;
       case "ready":
       case "waiting": {
-        const r = this.route(w, p, forced);
+        const r = this.route(w, p, forced, go);
         if (!r.builder) return this.setReason(w, r.wait!, "waiting");
         this.store.move(w.id, "building", { builder: r.builder.id, outlet: r.outlet ?? null, monitor: r.monitor ?? null, reason: null }, `Routed to ${r.builder.name}.`);
         w = this.store.work(w.id)!;
@@ -194,14 +195,14 @@ export class Engine {
     const worker = workerId ? this.store.getConfig("worker", workerId) : undefined;
     if (!worker) return this.setReason(w, `Worker "${workerId}" no longer exists.`);
     if (!worker.enabled) return this.setReason(w, `${worker.name} is turned off.`);
-    if (!forced && !worker.automation) return this.setReason(w, `Automation is off for ${worker.name}; start it with "work start-now".`);
+    if (!go && !worker.automation) return this.setReason(w, `Automation is off for ${worker.name}; start it with "work start-now".`);
     if (!forced && this.busy(worker.id) >= worker.cap) return this.setReason(w, `Waiting for ${worker.name} (${worker.cap} at a time).`);
     const mod = this.d.registry.workers.get(worker.module);
     if (!mod) return this.setReason(w, `Worker module "${worker.module}" isn't installed.`);
     this.start(w, worker, mod, role);
   }
 
-  private route(w: WorkRow, p: PipelineConfig, forced: boolean): { builder?: WorkerConfig; outlet?: string; monitor?: string; wait?: string } {
+  private route(w: WorkRow, p: PipelineConfig, forced: boolean, go: boolean): { builder?: WorkerConfig; outlet?: string; monitor?: string; wait?: string } {
     const r = p.routes.find((x) => x.type === w.type && (!x.target || x.target === w.target));
     const label = `"${w.type}"${w.target ? ` for ${w.target}` : ""}`;
     const builders = this.store.listConfig("worker").filter((x) => x.role === "builder");
@@ -209,9 +210,9 @@ export class Engine {
       .filter((b) => b.enabled)
       .sort((a, b) => b.priority - a.priority);
     if (!candidates.length) return { wait: `No builder takes ${label}.` };
-    const free = candidates.find((b) => forced || (b.automation && this.busy(b.id) < b.cap));
+    const free = candidates.find((b) => forced || ((go || b.automation) && this.busy(b.id) < b.cap));
     if (!free) {
-      const allOff = candidates.every((b) => !b.automation);
+      const allOff = !go && candidates.every((b) => !b.automation);
       return { wait: allOff ? `Automation is off for ${candidates.map((b) => b.name).join(", ")}.` : `All builders for ${label} are busy.` };
     }
     return { builder: free, outlet: r?.outlet, monitor: r?.monitor };
@@ -276,7 +277,7 @@ export class Engine {
 
     if (out.kind === "needs_you") {
       try {
-        for (const a of out.actions ?? []) await this.gateway.checkProposal({ worker }, a.connector, a.tool);
+        for (const a of out.actions ?? []) await this.gateway.checkProposal({ worker }, a.connector, a.tool, a.input);
       } catch (e) {
         return this.failed(id, token, e as Error);
       }
@@ -359,7 +360,7 @@ export class Engine {
     });
   }
 
-  /** Ends the work: final stage, external claim released, workers' cleanup run. */
+  /** Ends the work: final stage; for done and cancelled, the external claim is released and workers' cleanup runs. */
   private finish(id: number, stage: "done" | "failed" | "cancelled", outcome: string | null, note?: string) {
     const w = this.store.work(id)!;
     this.store.tx(() => {
@@ -368,6 +369,8 @@ export class Engine {
       this.store.move(id, stage, { outcome, reason: stage === "failed" ? (note ?? outcome) : null, not_before: null }, note ?? (stage === "done" ? `Done: ${outcome}` : `Cancelled.`));
     });
     this.running.delete(id);
+    // A failed item may be retried, so it keeps its claim and workspace until it's done or cancelled.
+    if (stage === "failed") return;
     this.track(this.afterFinish(w).catch((e) => this.log(`cleanup ${id}: ${(e as Error).message}`)));
   }
 
@@ -439,14 +442,15 @@ export class Engine {
 
   // ───────────────────────── intake ─────────────────────────
 
-  private pollDue(p: PipelineConfig, now: number, force: boolean) {
+  private pollDue(p: PipelineConfig, now: number, force: boolean): Promise<unknown>[] {
+    const started: Promise<unknown>[] = [];
     p.intake.forEach((ik, idx) => {
       const key = `${p.id}:${idx}`;
       if (this.polling.has(key)) return;
       const st = this.store.intakeState(p.id, idx);
       if (!force && st.last_poll !== null && now < st.last_poll + ik.intervalSec * 1000) return;
       this.polling.add(key);
-      this.track(
+      const run = this.track(
         this.pollOne(p, idx, st.cursor, now)
           .then(() => this.attention.delete(`intake:${key}`))
           .catch((e) => {
@@ -456,15 +460,17 @@ export class Engine {
           })
           .finally(() => this.polling.delete(key)),
       );
+      started.push(run);
     });
+    return started;
   }
 
   /** Polls a pipeline's intakes now, whatever its automation and intervals. */
   async checkNow(pipelineId: string) {
     const p = this.store.getConfig("pipeline", pipelineId);
     if (!p) throw new Error(`No pipeline "${pipelineId}"`);
-    this.pollDue(p, this.clock(), true);
-    await this.idle();
+    // Waits for these polls only, not for steps that are running.
+    await Promise.allSettled(this.pollDue(p, this.clock(), true));
   }
 
   private async pollOne(p: PipelineConfig, idx: number, cursor: string | null, now: number) {
@@ -538,39 +544,50 @@ export class Engine {
     const worker = this.store.getConfig("worker", n.worker);
     if (!worker) throw new Error(`Worker "${n.worker}" no longer exists`);
     this.approving.add(needsId);
+    // The item can be cancelled while an action runs; after that nothing here may move it.
+    const stillWaiting = () => this.store.needs(needsId)?.status === "open" && this.store.work(n.work_id)?.stage === "needs_you";
     try {
       const results: unknown[] = [];
+      const done: string[] = [];
       for (const a of this.store.actions(needsId)) {
         if (a.status === "done") {
           results.push(JSON.parse(a.result ?? "null"));
+          done.push(a.summary);
           continue;
         }
         if (a.status !== "pending") throw new Error(`Action "${a.summary}" is ${a.status}`);
+        if (!stillWaiting()) throw new Error(`#${needsId} is no longer waiting for approval`);
         this.store.setAction(a.id, "executing");
         let result: unknown;
         try {
           result = await this.gateway.call({ worker }, a.connector, a.tool, JSON.parse(a.input));
         } catch (e) {
           const msg = (e as Error).message;
+          const already = done.length ? ` Already done: ${done.map((d) => `"${d}"`).join(", ")}.` : "";
           this.store.tx(() => {
             this.store.setAction(a.id, "failed", undefined, msg);
+            if (!stillWaiting()) return this.store.event(n.work_id, "error", `Approved action "${a.summary}" failed after the work moved on: ${msg}`);
             this.store.resolveNeeds(needsId, "failed", { approved: true, text: msg });
-            const reason = `Approved action failed: "${a.summary}": ${msg}`;
+            const reason = `Approved action failed: "${a.summary}": ${msg}.${already}`;
             this.store.move(n.work_id, "failed", { reason, resume_stage: n.stage }, reason);
           });
-          throw new Error(`"${a.summary}" failed: ${msg}`);
+          throw new Error(`"${a.summary}" failed: ${msg}.${already}`);
         }
+        const moved = !stillWaiting();
         this.store.tx(() => {
           this.store.setAction(a.id, "done", result);
           const link = a.link ? (JSON.parse(a.link) as { role: string }) : null;
           const r = result as { ref?: unknown; url?: string; title?: string } | null;
           if (link && r && (typeof r.ref === "string" || typeof r.ref === "number"))
             this.store.addLink(n.work_id, { connector: a.connector, ref: String(r.ref), url: r.url, title: r.title, role: link.role, created: true } satisfies Link);
-          this.store.event(n.work_id, "action", `Done: ${a.summary}`, result);
+          this.store.event(n.work_id, "action", moved ? `Done after the work moved on: ${a.summary}` : `Done: ${a.summary}`, result);
         });
+        if (moved) return;
         results.push(result);
+        done.push(a.summary);
       }
       this.store.tx(() => {
+        if (!stillWaiting()) return;
         this.store.resolveNeeds(needsId, "approved", { approved: true, results });
         this.resume(n.work_id, n.stage, "Approved.");
       });
@@ -586,9 +603,9 @@ export class Engine {
     return n;
   }
 
-  /** Your answer is the go-ahead for the step it unblocks, even with automation off or paused. */
+  /** Your answer is the go-ahead for the step it unblocks, even with automation off. The global pause and caps still hold. */
   private resume(workId: number, stage: Stage, note: string) {
-    this.store.move(workId, stage, { resume_stage: null, not_before: null, force: 1, reason: null }, note);
+    this.store.move(workId, stage, { resume_stage: null, not_before: null, force: FORCE_ANSWER, reason: null }, note);
     this.publish("needs.changed", { workId });
   }
 
@@ -604,14 +621,14 @@ export class Engine {
   startNow(id: number) {
     const w = this.mustWork(id);
     if (FINAL.has(w.stage)) throw new Error(`It's ${w.stage}`);
-    this.store.update(id, { force: 1, not_before: null });
+    this.store.update(id, { force: FORCE_ALL, not_before: null });
     this.store.event(id, "note", "Start now requested.");
   }
 
   cancel(id: number) {
     const w = this.mustWork(id);
-    if (FINAL.has(w.stage)) throw new Error(`It's already ${w.stage}`);
-    // Dropping the lease makes any running step's result harmless. Stopping the run itself comes with the providers.
+    if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
+    // Cancelling a failed item cleans up what it kept for a retry. Dropping the lease makes any running step's result harmless. Stopping the run itself comes with the providers.
     this.finish(id, "cancelled", "cancelled", "Cancelled by you.");
   }
 
@@ -673,6 +690,9 @@ export class Engine {
 }
 
 type Outcome = { kind: string } & Record<string, any>;
+/** `work.force`: 0 normal; start now goes past the pause, automation and caps; an answer goes past automation only. */
+const FORCE_ALL = 1;
+const FORCE_ANSWER = 2;
 export type { ProposedAction };
 
 function fmtDelay(sec: number) {
