@@ -128,8 +128,10 @@ describe("Folder connector", () => {
     put(dir, "out/a.md", "made by us");
     put(dir, ".night-shift/claims/z.json", "{}");
     put(dir, "inbox/fresh.txt", "still copying", false);
+    put(dir, "inbox/new.txt", "");
     const r = await f.intake!.poll({ exclude: ["out/**"] }, null);
     const refs = r.items.map((i) => i.ref).sort();
+    // An empty file (just created, not yet saved) isn't offered.
     expect(refs).toEqual(["inbox/a.txt", "inbox/big.txt"]);
     const a = r.items.find((i) => i.ref === "inbox/a.txt")!;
     expect(a.body).toBe("alpha");
@@ -139,8 +141,9 @@ describe("Folder connector", () => {
     // Once settled, the file being copied is offered too; a changed file gets a new version.
     settle(path.join(dir, "inbox", "fresh.txt"));
     put(dir, "inbox/a.txt", "alpha 2");
+    put(dir, "inbox/new.txt", "saved now");
     const r2 = await f.intake!.poll({ include: ["inbox/**"] }, null);
-    expect(r2.items.map((i) => i.ref).sort()).toEqual(["inbox/a.txt", "inbox/big.txt", "inbox/fresh.txt"]);
+    expect(r2.items.map((i) => i.ref).sort()).toEqual(["inbox/a.txt", "inbox/big.txt", "inbox/fresh.txt", "inbox/new.txt"]);
     expect(r2.items.find((i) => i.ref === "inbox/a.txt")!.version).not.toBe(a.version);
   });
 
