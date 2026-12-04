@@ -242,7 +242,12 @@ describe("Claude Code provider", () => {
     expect(t.s.leaseOf(id)).toBeTruthy();
     expect(t.s.work(id)!.attempts).toBe(0);
 
+    // A config left by a run killed with the app (dead token inside) is swept on startup.
+    const stale = path.join(t.home, "transcripts", String(id), "mcp-stale-1-1.json");
+    fs.mkdirSync(path.dirname(stale), { recursive: true });
+    fs.writeFileSync(stale, "{}");
     t.make().recover();
+    expect(fs.existsSync(stale)).toBe(false);
     t.engine.tick();
     await t.engine.idle();
     const again = t.invocations().at(-1)!;

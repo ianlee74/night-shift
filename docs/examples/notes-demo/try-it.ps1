@@ -2,7 +2,7 @@
 #   1. .\docs\examples\notes-demo\try-it.ps1 prepare     (makes the home, copies the module, sample notes)
 #   2. start the app with that home (the script prints the command)
 #   3. .\docs\examples\notes-demo\try-it.ps1 configure   (trusts the module, adds provider/connector/workers/pipeline)
-# Everything lives under $env:TEMP\ns-demo; delete that folder to start over.
+# Everything lives under $env:TEMP\ns-demo; prepare clears it each time.
 param([Parameter(Mandatory)][ValidateSet("prepare", "configure")] [string]$Step, [string]$Model = "haiku")
 $ErrorActionPreference = "Stop"
 $demo = Join-Path $env:TEMP "ns-demo"
@@ -13,8 +13,11 @@ $env:NIGHT_SHIFT_HOME = $homeDir
 function ns { node --import tsx src/cli/index.ts @args; if ($LASTEXITCODE) { throw "ns $args failed ($LASTEXITCODE)" } }
 
 if ($Step -eq "prepare") {
+  # Always start clean, so earlier runs don't show up in work list.
+  if (Test-Path $demo) {
+    try { Remove-Item -Recurse -Force $demo } catch { throw "Couldn't clear $demo. Close the demo app first, then run prepare again." }
+  }
   $mod = Join-Path $homeDir "modules\notes-demo"
-  if (Test-Path $mod) { Remove-Item -Recurse -Force $mod }
   New-Item -ItemType Directory -Force $mod, (Join-Path $notes "inbox") | Out-Null
   Copy-Item (Join-Path $PSScriptRoot "index.mjs") $mod
   Set-Content (Join-Path $notes "inbox\standup.txt") @"
