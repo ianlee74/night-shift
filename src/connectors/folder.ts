@@ -12,7 +12,8 @@ import { defineConnector, type ConnectorImpl, type IntakeItem } from "../sdk/ind
  *   taken in" record does the once-only part. Changed files are ignored by default, so a builder
  *   that edits its own file doesn't bring it back in.
  * - A file is offered only once its size and modified time have settled, so a file still being
- *   copied isn't taken in half-written.
+ *   copied isn't taken in half-written. Empty files aren't offered at all: a file made with
+ *   "New > Text Document" is empty until it's first saved, and is offered once it has content.
  * - `fs.watch` makes polls happen sooner; the poll's full rescan is what counts.
  * - Tools read and change files under the folder only. Paths that leave it (absolute, `..`,
  *   symlinks or junctions) are refused, and `.night-shift/` (claims, trash) is Night Shift's own.
@@ -180,7 +181,7 @@ export default defineConnector({
           const items: IntakeItem[] = [];
           for (const e of f.walk("")) {
             if (!matches(e.rel, q)) continue;
-            if (e.size > cfg.maxFileMb * 1024 * 1024) continue;
+            if (e.size === 0 || e.size > cfg.maxFileMb * 1024 * 1024) continue;
             if (now - e.mtimeMs < cfg.settleMs) {
               unsettled = true;
               continue;
