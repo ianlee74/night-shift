@@ -1,4 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import { z } from "zod";
+import { eventsOf } from "../providers/claude-code.js";
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import type { Engine } from "../core/engine.js";
 import { secretName } from "../core/gateway.js";
@@ -11,6 +14,7 @@ import { CommandFailure, type CommandTable } from "./commands.js";
 
 export interface EngineCommandDeps {
   engine: Engine;
+  home: string;
   modulesDir: string;
   /** Reloads folder modules after a trust change. */
   reloadModules(): Promise<void>;
@@ -108,7 +112,63 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     ...configCommands("connector"),
     ...configCommands("provider"),
 
+    // ── providers ──
+    "provider.status": {
+      access: "read",
+      summary: "Checks each AI provider's sign-in now, and shows usage-limit pauses.",
+      run: async (a: { name?: string }) => e.ai.checkStatus(true, a.name ? resolve("provider", a.name) : undefined),
+    },
+    "provider.test": {
+      access: "write",
+      summary: "Checks a provider's sign-in, then asks it one tiny question (uses a little of your quota).",
+      run: async (a: { name: string }) => {
+        const id = resolve("provider", a.name);
+        const st = (await e.ai.checkStatus(true, id))[id];
+        if (!st?.ok) return { status: st, answer: null };
+        const answer = await e.ai.ask(id, { prompt: 'Reply with {"ok": true}.', schema: (zz) => zz.object({ ok: zz.boolean() }) }, { task: "test" });
+        return { status: st, answer };
+      },
+    },
+    "provider.clear-pause": {
+      access: "write",
+      summary: "Lifts a provider's usage-limit pause early (e.g. after you add credits).",
+      run: (a: { name: string }) => {
+        const id = resolve("provider", a.name);
+        e.ai.clearPause(id);
+        return { ok: true };
+      },
+    },
+
     // ── work ──
+    "work.transcript": {
+      access: "read",
+      summary: "The AI runs of a work item: their steps (the agent's words and tool calls), or the raw lines with full.",
+      run: (a: { id: unknown; full?: boolean; session?: string }) => {
+        const id = num(a.id);
+        if (!s.work(id)) throw bad(`No work item #${id}`);
+        const dir = path.join(d.home, "transcripts", String(id));
+        let names: string[] = [];
+        try {
+          names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"));
+        } catch {}
+        const files = names
+          .map((n) => ({ session: n.slice(0, -6), file: path.join(dir, n), at: fs.statSync(path.join(dir, n)).mtimeMs }))
+          .filter((f) => !a.session || f.session.startsWith(a.session))
+          .sort((x, y) => x.at - y.at);
+        return files.map((f) => {
+          const lines = fs.readFileSync(f.file, "utf8").split("\n").filter((l) => l.trim());
+          if (a.full) return { session: f.session, lines: lines.map((l) => JSON.parse(l)) };
+          const steps = lines.flatMap((l) => {
+            try {
+              return eventsOf(JSON.parse(l));
+            } catch {
+              return [];
+            }
+          });
+          return { session: f.session, steps };
+        });
+      },
+    },
     "work.list": {
       access: "read",
       summary: "Lists work items (filters: pipeline, stage, active).",
@@ -312,12 +372,16 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "module.list": {
       access: "read",
       summary: "Installed modules, and folder modules with their trust state.",
-      run: () => ({ modules: e.registry.list(), folder: e.registry.folder.map((m) => ({ ...m, dir: undefined })), dir: d.modulesDir }),
+      run: async () => {
+        await d.reloadModules(); // pick up folders added since the app started
+        return { modules: e.registry.list(), folder: e.registry.folder.map((m) => ({ ...m, dir: undefined })), dir: d.modulesDir };
+      },
     },
     "module.trust": {
       access: "write",
       summary: "Trusts a folder module's current contents (by hash) and loads it.",
       run: async (a: { name: string; hash?: string }) => {
+        await d.reloadModules();
         const m = e.registry.folder.find((x) => x.name === a.name);
         if (!m) throw bad(`No folder module "${a.name}" in ${d.modulesDir}.`);
         if (a.hash && a.hash !== m.hash) throw bad(`"${a.name}" has changed since you looked (hash ${m.hash.slice(0, 12)}…); check it again.`);
@@ -330,8 +394,17 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     // ── engine ──
     "engine.attention": {
       access: "read",
-      summary: "Problems not tied to one item (an intake that can't be read).",
-      run: () => [...e.attention.entries()].map(([key, v]) => ({ key, ...v })),
+      summary: "Problems not tied to one item (an intake that can't be read, a provider that's signed out or paused).",
+      run: () => [
+        ...[...e.attention.entries()].map(([key, v]) => ({ key, ...v })),
+        ...[...e.ai.problems.entries()].map(([id, v]) => ({ key: `provider:${id}`, ...v })),
+        ...s
+          .listConfig("provider")
+          .flatMap((p) => {
+            const until = e.ai.pausedUntil(p.id);
+            return until ? [{ key: `limit:${p.id}`, at: until, text: `${p.name} hit its usage limit; its work waits until ${new Date(until).toLocaleString()}.` }] : [];
+          }),
+      ],
     },
     "engine.summary": {
       access: "read",

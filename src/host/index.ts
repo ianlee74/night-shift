@@ -1,4 +1,7 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import claudeCode from "../providers/claude-code.js";
 import type net from "node:net";
 import { Engine } from "../core/engine.js";
 import { Registry } from "../core/modules.js";
@@ -44,7 +47,13 @@ async function main() {
   const secrets = new HostSecrets(post);
   const publish = (topic: string, data: unknown) => post({ type: "topic", topic, data });
   const registry = new Registry();
-  const engine = new Engine({ db: storage.db, home, registry, secrets, log, publish });
+  registry.register(claudeCode);
+  const pipe = pipeName(home, dev);
+  // The bridge runs as plain Node from this same executable (Electron with ELECTRON_RUN_AS_NODE).
+  const bridgeScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge.js");
+  const bridge = () =>
+    fs.existsSync(bridgeScript) ? { command: process.execPath, args: [bridgeScript], env: { ELECTRON_RUN_AS_NODE: "1", NIGHT_SHIFT_PIPE: pipe } } : null;
+  const engine = new Engine({ db: storage.db, home, registry, secrets, log, publish, bridge });
   const modulesDir = files.modules(home);
   const reloadModules = () => registry.loadFolder(modulesDir, (n, h) => engine.store.trusted(n, h), log);
   await reloadModules();
@@ -69,7 +78,7 @@ async function main() {
       publish,
       table: () => table,
     }),
-    ...engineCommands({ engine, modulesDir, reloadModules }),
+    ...engineCommands({ engine, home, modulesDir, reloadModules }),
   };
 
   port.on("message", async (e: { data: HostRequest }) => {
@@ -79,10 +88,13 @@ async function main() {
     else if (m.type === "shutdown") void shutdown();
   });
 
-  const pipe = pipeName(home, dev);
   let server: net.Server | null = null;
   try {
-    server = await startPipeServer(pipe, ensureToken(files.token(home)), () => table);
+    server = await startPipeServer(pipe, ensureToken(files.token(home)), () => table, async (token, op, args) => {
+      if (op === "list") return engine.bridges.list(token);
+      if (op === "call") return engine.bridges.call(token, String(args?.name ?? ""), args?.args);
+      throw new Error("Unknown bridge request");
+    });
   } catch (e) {
     log(`pipe failed: ${(e as Error).message}`);
   }
@@ -100,8 +112,9 @@ async function main() {
   async function shutdown() {
     clearInterval(tick);
     clearInterval(beat);
+    // Running steps are stopped (their AI runs killed) and keep their leases, so they resume on the next start.
+    await engine.shutdown(1500).catch(() => {});
     server?.close();
-    // Running steps are abandoned; their leases make them re-run (or fail safely) on the next start.
     await engine.gateway.closeAll().catch(() => {});
     storage.db?.close();
     process.exit(0);

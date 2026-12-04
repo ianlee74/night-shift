@@ -17,7 +17,10 @@ export function tokensMatch(given: unknown, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function startPipeServer(pipe: string, token: string, table: () => CommandTable): Promise<net.Server> {
+/** Requests from an AI run's MCP bridge, which carry a per-run bridge token instead of the install token. */
+export type BridgeHandler = (token: unknown, op: string, args: any) => Promise<unknown>;
+
+export function startPipeServer(pipe: string, token: string, table: () => CommandTable, bridge?: BridgeHandler): Promise<net.Server> {
   const server = net.createServer((sock) => {
     let buf = "";
     sock.setEncoding("utf8");
@@ -43,6 +46,15 @@ export function startPipeServer(pipe: string, token: string, table: () => Comman
         return send({ id: -1, ok: false, error: { code: "bad_request", message: "Not JSON." } });
       }
       const id = typeof req.id === "number" ? req.id : -1;
+      const b = (req as { bridge?: unknown }).bridge;
+      if (b !== undefined) {
+        if (!bridge) return send({ id, ok: false, error: { code: "unauthorized", message: "No bridge." } });
+        try {
+          return send({ id, ok: true, result: await bridge(b, String(req.cmd), req.args) });
+        } catch (e) {
+          return send({ id, ok: false, error: { code: "failed", message: (e as Error).message } });
+        }
+      }
       if (!tokensMatch(req.token, token)) return send({ id, ok: false, error: { code: "unauthorized", message: "Wrong or missing install token." } });
       if (typeof req.cmd !== "string") return send({ id, ok: false, error: { code: "bad_request", message: "No command." } });
       send({ id, ...(await dispatch(table(), req.cmd, req.args, { origin: "cli" })) });

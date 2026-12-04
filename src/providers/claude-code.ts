@@ -1,0 +1,324 @@
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { defineProvider, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
+
+/**
+ * Claude Code as an AI provider: `ask` is `claude -p` with a JSON schema, and `run` is a Claude Code
+ * session in the work's folder, streamed as JSON into a transcript.
+ *
+ * - Subscription mode uses the local sign-in; an `ANTHROPIC_API_KEY` in Night Shift's own
+ *   environment is removed from the child's so it can't switch billing.
+ * - API-key mode sets `ANTHROPIC_API_KEY` from this instance's secret, for that child only.
+ * - A separate `configDir` (CLAUDE_CONFIG_DIR) is another account's sign-in.
+ * - Nothing prompts: `dontAsk` mode denies anything not on the run's allow list.
+ * - Programs are spawned with argument arrays, never a shell.
+ */
+
+export const DEFAULT_RUN_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"];
+const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS"]);
+
+interface Cfg {
+  command?: string[];
+  auth: "subscription" | "api_key";
+  configDir?: string;
+  model?: string;
+  askModel?: string;
+  timeoutMin: number;
+  maxTurns?: number;
+}
+
+const USAGE_LIMIT_TEXT = /usage limit|limit reached|out of extra usage|rate limit/i;
+const SIGNED_OUT_TEXT = /not logged in|please run \/login|invalid api key|authentication_error|oauth token/i;
+
+function perr(code: ProviderError["code"], message: string, resetsAt?: string): ProviderError {
+  return Object.assign(new Error(message), { code, resetsAt }) as ProviderError;
+}
+
+export default defineProvider({
+  kind: "provider",
+  type: "claude-code",
+  title: "Claude Code",
+  secrets: ["apiKey"],
+  configSchema: (z) =>
+    z.object({
+      /** The program and any leading arguments; defaults to `claude` on the PATH. */
+      command: z.array(z.string()).min(1).optional(),
+      auth: z.enum(["subscription", "api_key"]).default("subscription"),
+      configDir: z.string().optional(),
+      model: z.string().optional(),
+      askModel: z.string().optional(),
+      timeoutMin: z.number().positive().default(60),
+      maxTurns: z.number().int().positive().optional(),
+    }),
+  create: (ctx) => {
+    const cfg = ctx.config as Cfg;
+    const [file, ...pre] = cfg.command ?? [process.platform === "win32" ? "claude.exe" : "claude"];
+
+    async function env(): Promise<NodeJS.ProcessEnv> {
+      const e: NodeJS.ProcessEnv = { ...process.env };
+      delete e.ANTHROPIC_API_KEY;
+      delete e.ELECTRON_RUN_AS_NODE;
+      delete e.CLAUDECODE;
+      if (cfg.configDir) e.CLAUDE_CONFIG_DIR = cfg.configDir;
+      if (cfg.auth === "api_key") {
+        const key = await ctx.secret("apiKey");
+        if (!key) throw perr("signed_out", `${ctx.name} uses an API key, but none is saved. Set it with: ns secret set provider ${ctx.id} apiKey`);
+        e.ANTHROPIC_API_KEY = key;
+      }
+      return e;
+    }
+
+    const costSource: Usage["costSource"] = cfg.auth === "subscription" ? "api-equivalent" : "vendor";
+    const usageOf = (r: any): Usage => ({
+      inputTokens: r?.usage?.input_tokens,
+      outputTokens: r?.usage?.output_tokens,
+      cacheReadTokens: r?.usage?.cache_read_input_tokens,
+      cacheWriteTokens: r?.usage?.cache_creation_input_tokens,
+      costUsd: r?.total_cost_usd,
+      costSource,
+    });
+    const modelOf = (r: any): string | undefined => Object.keys(r?.modelUsage ?? {})[0];
+
+    function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+      return new Promise((resolve) => {
+        const child = execFile(file!, [...pre, ...args], { cwd, env: e, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) => {
+          const x = err as (NodeJS.ErrnoException & { code?: number | string }) | null;
+          resolve({ code: x ? (typeof x.code === "number" ? x.code : x.code === "ENOENT" ? 127 : 1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+        });
+        child.stdin?.end(input);
+      });
+    }
+
+    const neutralDir = () => {
+      const d = path.join(os.tmpdir(), "night-shift-ask");
+      fs.mkdirSync(d, { recursive: true });
+      return d;
+    };
+
+    function notFound(): ProviderError {
+      return perr("signed_out", `Claude Code wasn't found (${file}). Install it, or set the provider's "command".`);
+    }
+
+    function classify(text: string, apiStatus?: number | null, resetsAt?: string): ProviderError | null {
+      if (apiStatus === 429 || USAGE_LIMIT_TEXT.test(text)) return perr("usage_limit", `Claude Code usage limit: ${text.slice(0, 200)}`, resetsAt);
+      if (apiStatus === 401 || SIGNED_OUT_TEXT.test(text)) return perr("signed_out", `Claude Code isn't signed in: ${text.slice(0, 200)}`);
+      return null;
+    }
+
+    return {
+      async ask(req) {
+        // Claude Code's validator doesn't know zod's draft 2020-12 "$schema" URI and rejects the
+        // whole schema, so drop that key (the schema itself is plain enough for any draft).
+        const { $schema: _draft, ...schema } = req.jsonSchema as Record<string, unknown>;
+        const args = ["-p", "--output-format", "json", "--json-schema", JSON.stringify(schema), "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk", "--permission-prompts", "none"];
+        const model = req.model ?? cfg.askModel ?? cfg.model;
+        if (model) args.push("--model", model);
+        if (req.system) args.push("--system-prompt", req.system);
+        const r = await exec(args, req.prompt, cfg.timeoutMin * 60_000, await env(), neutralDir());
+        if (r.code === 127) throw notFound();
+        let out: any;
+        try {
+          out = JSON.parse(r.stdout);
+        } catch {
+          throw classify(r.stderr) ?? new Error(`Claude Code failed (exit ${r.code}): ${r.stderr.slice(0, 300) || r.stdout.slice(0, 300)}`);
+        }
+        if (out.is_error) throw classify(String(out.result ?? ""), out.api_error_status) ?? new Error(`Claude Code: ${String(out.result ?? out.subtype).slice(0, 300)}`);
+        let value = out.structured_output;
+        if (value === undefined) {
+          try {
+            value = JSON.parse(out.result);
+          } catch {
+            throw new Error("Claude Code returned no structured answer");
+          }
+        }
+        return { value, model: modelOf(out), usage: usageOf(out), sessionId: out.session_id };
+      },
+
+      async run(req) {
+        const e = await env();
+        const first = await runOnce(req, e, req.resume);
+        // A resume of a session that was never written (stopped before its first turn) starts fresh.
+        if (req.resume && first.missingSession) {
+          ctx.log(`session ${req.sessionId} wasn't found; starting it fresh`);
+          return finish(await runOnce(req, e, false));
+        }
+        return finish(first);
+      },
+
+      async status() {
+        if (cfg.auth === "api_key") {
+          const key = await ctx.secret("apiKey");
+          return key ? { ok: true, detail: "API key saved" } : { ok: false, detail: "No API key saved" };
+        }
+        const r = await exec(["auth", "status", "--json"], "", 30_000, await env(), neutralDir());
+        if (r.code === 127) return { ok: false, detail: notFound().message };
+        try {
+          const s = JSON.parse(r.stdout) as { loggedIn?: boolean; authMethod?: string; email?: string };
+          return s.loggedIn ? { ok: true, detail: `signed in (${s.authMethod ?? "subscription"})` } : { ok: false, detail: "Claude Code isn't signed in. Run `claude` and sign in." };
+        } catch {
+          return { ok: false, detail: `Couldn't read Claude Code's sign-in: ${r.stderr.slice(0, 200)}` };
+        }
+      },
+    };
+
+    function finish(r: RunOutcome) {
+      if (r.aborted) throw perr("aborted", "The run was stopped.");
+      if (r.limited) throw perr("usage_limit", `Claude Code usage limit reached${r.limited.resetsAt ? ` until ${r.limited.resetsAt}` : ""}.`, r.limited.resetsAt);
+      if (r.timedOut) throw new Error(`The run took longer than ${cfg.timeoutMin} minutes and was stopped`);
+      const res = r.result;
+      if (!res) throw classify(r.stderr) ?? new Error(`Claude Code exited (${r.code}) without a result: ${r.stderr.slice(0, 300)}`);
+      if (res.is_error) throw classify(String(res.result ?? ""), res.api_error_status) ?? new Error(`Claude Code: ${String(res.result ?? res.subtype).slice(0, 300)}`);
+      return { text: String(res.result ?? ""), sessionId: res.session_id ?? r.sessionId, model: modelOf(res) ?? r.model, usage: usageOf(res) };
+    }
+
+    function runOnce(req: ProviderRunRequest, e: NodeJS.ProcessEnv, resume: boolean): Promise<RunOutcome> {
+      const tools = req.dryRun ? req.tools.filter((t) => READ_ONLY_TOOLS.has(t.replace(/\(.*$/, ""))) : req.tools;
+      const allowed = req.dryRun ? req.allowedTools.filter((t) => !/^[A-Z]/.test(t) || READ_ONLY_TOOLS.has(t.replace(/\(.*$/, ""))) : req.allowedTools;
+      const args = ["-p", "--output-format", "stream-json", "--verbose"];
+      if (resume) args.push("--resume", req.sessionId);
+      else args.push("--session-id", req.sessionId);
+      args.push("--permission-mode", "dontAsk", "--permission-prompts", "none");
+      args.push("--tools", [...new Set(tools.map((t) => t.replace(/\(.*$/, "")))].join(","));
+      if (allowed.length) args.push("--allowedTools", allowed.join(","));
+      let mcpFile: string | null = null;
+      if (Object.keys(req.mcpServers).length) {
+        mcpFile = path.join(path.dirname(req.transcriptPath), `mcp-${req.sessionId}-${process.pid}-${Date.now()}.json`);
+        fs.mkdirSync(path.dirname(mcpFile), { recursive: true });
+        fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(req.mcpServers).map(([k, v]) => [k, { type: "stdio", ...v }])) }), { mode: 0o600 });
+        args.push("--mcp-config", mcpFile);
+      }
+      args.push("--strict-mcp-config");
+      const model = req.model ?? cfg.model;
+      if (model) args.push("--model", model);
+      if (cfg.maxTurns) args.push("--max-turns", String(cfg.maxTurns));
+      if (req.system) args.push("--append-system-prompt", req.system);
+
+      fs.mkdirSync(path.dirname(req.transcriptPath), { recursive: true });
+      const out = fs.createWriteStream(req.transcriptPath, { flags: "a" });
+      const child = spawn(file!, [...pre, ...args], { cwd: req.cwd, env: e, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      const st: RunOutcome = { code: -1, stderr: "", result: null, limited: null, aborted: false, timedOut: false, missingSession: false };
+      const kill = () => killTree(child.pid, () => child.kill());
+      const onAbort = () => {
+        st.aborted = true;
+        kill();
+      };
+      if (req.signal.aborted) onAbort();
+      req.signal.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(() => {
+        st.timedOut = true;
+        kill();
+      }, cfg.timeoutMin * 60_000);
+
+      let buf = "";
+      child.stdout!.setEncoding("utf8");
+      child.stdout!.on("data", (chunk: string) => {
+        out.write(chunk);
+        buf += chunk;
+        let i: number;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 1);
+          if (line) onLine(line);
+        }
+      });
+      child.stderr!.setEncoding("utf8");
+      child.stderr!.on("data", (c: string) => {
+        if (st.stderr.length < 8000) st.stderr += c;
+      });
+      child.stdin!.end(req.prompt);
+
+      function onLine(line: string) {
+        let ev: any;
+        try {
+          ev = JSON.parse(line);
+        } catch {
+          return;
+        }
+        for (const x of eventsOf(ev)) req.onEvent(x);
+        if (ev.type === "system" && ev.subtype === "init") {
+          st.sessionId = ev.session_id;
+          st.model = ev.model;
+          const bad = (ev.mcp_servers ?? []).filter((s: { name: string; status: string }) => req.mcpServers[s.name] && s.status !== "connected");
+          if (bad.length) {
+            st.stderr += `MCP servers didn't connect: ${bad.map((s: any) => `${s.name} (${s.status})`).join(", ")}\n`;
+            st.mcpFailed = true;
+            kill();
+          }
+        }
+        if (ev.type === "rate_limit_event") {
+          const info = ev.rate_limit_info;
+          if (info?.status && info.status !== "allowed" && info.status !== "allowed_warning")
+            st.limited = { resetsAt: info.resetsAt ? new Date(info.resetsAt * 1000).toISOString() : undefined };
+        }
+        if (ev.type === "result") {
+          st.result = ev;
+          if (ev.is_error && (ev.api_error_status === 429 || USAGE_LIMIT_TEXT.test(String(ev.result ?? "")))) st.limited ??= {};
+          else if (!ev.is_error) st.limited = null;
+        }
+      }
+
+      return new Promise((resolve) => {
+        const done = (code: number) => {
+          clearTimeout(timer);
+          req.signal.removeEventListener("abort", onAbort);
+          if (buf.trim()) onLine(buf.trim());
+          out.write(JSON.stringify({ type: "nightshift_exit", code, stderr: st.stderr.slice(0, 2000) }) + "\n");
+          out.end();
+          if (mcpFile) fs.rmSync(mcpFile, { force: true });
+          st.code = code;
+          if (code === 127 && !st.result) st.stderr = notFound().message;
+          if (resume && !st.result && /no conversation found|session .* not found/i.test(st.stderr)) st.missingSession = true;
+          if (st.mcpFailed) st.result = { is_error: true, result: st.stderr.trim() };
+          resolve(st);
+        };
+        child.on("error", (er: NodeJS.ErrnoException) => done(er.code === "ENOENT" ? 127 : 1));
+        child.on("close", (code) => done(code ?? 1));
+      });
+    }
+  },
+});
+
+interface RunOutcome {
+  code: number;
+  stderr: string;
+  result: any;
+  limited: { resetsAt?: string } | null;
+  aborted: boolean;
+  timedOut: boolean;
+  missingSession: boolean;
+  mcpFailed?: boolean;
+  sessionId?: string;
+  model?: string;
+}
+
+/** Steps for live views: the agent's words and one line per tool call. */
+export function eventsOf(ev: any): RunEvent[] {
+  const out: RunEvent[] = [];
+  if (ev.type === "assistant") {
+    for (const c of ev.message?.content ?? []) {
+      if (c.type === "text" && c.text?.trim()) out.push({ type: "text", text: c.text });
+      if (c.type === "tool_use") out.push({ type: "tool", text: `${c.name} ${oneLine(c.input)}` });
+    }
+  } else if (ev.type === "user") {
+    for (const c of ev.message?.content ?? []) if (c.type === "tool_result" && c.is_error) out.push({ type: "tool_result", text: `error: ${oneLine(c.content)}` });
+  } else if (ev.type === "result") out.push({ type: "result", text: String(ev.result ?? "").slice(0, 2000) });
+  return out;
+}
+
+function oneLine(v: unknown) {
+  const s = typeof v === "string" ? v : JSON.stringify(v ?? "");
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > 160 ? t.slice(0, 157) + "..." : t;
+}
+
+/** Stops a process and its children (on Windows, the MCP servers Claude Code started). */
+function killTree(pid: number | undefined, fallback: () => void) {
+  if (!pid) return fallback();
+  if (process.platform === "win32") {
+    execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, (err) => {
+      if (err) fallback();
+    });
+  } else fallback();
+}

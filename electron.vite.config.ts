@@ -9,6 +9,7 @@ export default defineConfig({
         input: {
           index: resolve("src/main/index.ts"),
           host: resolve("src/host/index.ts"),
+          bridge: resolve("src/bridge/main.ts"),
         },
       },
     },
