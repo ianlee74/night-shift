@@ -148,7 +148,7 @@ button:disabled {
   position: relative;
   display: grid;
   grid-template-columns: repeat(5, minmax(150px, 1fr));
-  gap: 48px;
+  gap: 80px;
   margin-top: 16px;
   overflow-x: auto;
   padding-bottom: 8px;
@@ -260,4 +260,11 @@ button:disabled {
   .flow-box.flash-out {
     outline: 2px solid var(--ok);
   }
+}
+.wire {
+  pointer-events: stroke;
+}
+.wire-label {
+  font-size: 11px;
+  fill: var(--dim);
 }

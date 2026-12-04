@@ -1,7 +1,9 @@
 // Electron smoke test (milestone 4): the built app, a temp home, the "Folder to documents" template
 // with a fake `claude`. Drops a file and watches it cross the Flow page and land where the outlet's
 // steps put it. Run with `npm run e2e` (builds first). Uses its own home, so it runs alongside the
-// normal app; nothing outside the temp folders is touched.
+// normal app; nothing outside the temp folders is touched. It asserts the end state; boxes seen busy
+// on the way are observed (and screenshotted), not required, since a fast run can skip past them.
+// The temp home is kept for its screenshots (path printed at the end).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
