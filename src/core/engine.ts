@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { Ctx, IntakeItem, Link, McpServer, ProposedAction, Role, RunRequest, ToolCall, WorkerModule } from "../sdk/index.js";
 import { DEFAULT_RUN_TOOLS } from "../providers/claude-code.js";
 import { BRIDGE_SERVER, Bridges } from "./bridge.js";
-import { AiGateway } from "./ai.js";
+import { AiGateway, ProviderBlocked, type RouteReq } from "./ai.js";
 import type { PipelineConfig, WorkerConfig } from "./config.js";
 import { Gateway, secretName, type Secrets } from "./gateway.js";
 import type { Registry } from "./modules.js";
@@ -429,7 +429,13 @@ export class Engine {
     const w = this.store.work(id)!;
     // A provider that hit its usage limit or lost its sign-in holds the step; that costs no retry.
     const worker = this.store.leaseOf(id)?.worker;
-    const held = this.ai.blocked(this.ai.providerFor(worker ? this.store.getConfig("worker", worker)?.provider : undefined));
+    const code = (e as { code?: string }).code;
+    const held =
+      e instanceof ProviderBlocked
+        ? e
+        : (this.ai.blocked(this.ai.providerFor(worker ? this.store.getConfig("worker", worker)?.provider : undefined)) ??
+          // A provider chosen by model routing just hit a limit: try again soon, when routing can pick another.
+          (code === "usage_limit" || code === "signed_out" ? new ProviderBlocked(e.message, code, this.clock() + 60_000) : null));
     if (held) {
       this.store.tx(() => {
         this.store.dropLease(id);
@@ -491,6 +497,7 @@ export class Engine {
     const stage = STEP_STAGE[role];
     const config = mod.configSchema ? mod.configSchema(z).parse(worker.config) : worker.config;
     const meta = { pipeline: w.pipeline, worker: worker.id, stage, workId: w.id };
+    const route = (pref?: RouteReq["pref"]): RouteReq => ({ provider: worker.provider, overrides: [worker.models, this.store.getConfig("pipeline", w.pipeline)?.models], pref });
     const scratch = new Map<string, unknown>();
     const state = {
       get: <T>(k: string) => (dryRun ? scratch.get(k) : this.store.getState(w.id, worker.id, k)) as T | undefined,
@@ -502,8 +509,18 @@ export class Engine {
       worker: { id: worker.id, name: worker.name, config },
       answers: this.store.answers(w.id, stage),
       ai: {
-        ask: (o) => this.ai.ask(worker.provider, o, { ...meta, task: o.task ?? (role === "triage" ? "understand" : "quick") }),
-        run: (o) => this.aiRun(w, worker, stage, dryRun, signal, state, { ...o, cwd: o.cwd ?? (fs.mkdirSync(dir, { recursive: true }), dir) }, { ...meta, task: o.task ?? TASK[role] }),
+        ask: (o) => this.ai.ask(route(o.model), o, { ...meta, task: o.task ?? (role === "triage" ? "understand" : "quick") }),
+        run: (o) => {
+          const { model, ...rest } = o;
+          return this.aiRun(w, worker, stage, dryRun, signal, state, { ...rest, cwd: o.cwd ?? (fs.mkdirSync(dir, { recursive: true }), dir) }, { ...meta, task: o.task ?? TASK[role] }, route(model));
+        },
+        image: (o) => {
+          if (dryRun) throw new Error("Images aren't generated in a test run");
+          const { model, ...req } = o;
+          return this.ai.image(route(model), req, meta);
+        },
+        decide: (o) => this.ai.decide({ overrides: [worker.models, this.store.getConfig("pipeline", w.pipeline)?.models] }, o, meta),
+        models: () => this.ai.available(),
       },
       connectors: {
         get: (id) => this.gateway.handle({ worker, dryRun, workId: w.id }, id),
@@ -572,6 +589,7 @@ export class Engine {
     state: { get<T>(k: string): T | undefined; set(k: string, v: unknown): void },
     o: RunRequest & { task?: string },
     meta: { pipeline: string; worker: string; stage: string; workId: number; task: string },
+    route: RouteReq = { provider: worker.provider },
   ) {
     const key = `ai.run:${stage}:${o.key ?? "run"}`;
     const rec = state.get<{ sessionId: string; status: "running" | "failed" | "done"; cwd: string }>(key);
@@ -629,12 +647,11 @@ export class Engine {
     if (!dryRun) this.store.event(w.id, "run", `${worker.name} ${resume ? "resumed" : "started"} an AI run (session ${sessionId}).`, { sessionId, resume });
     try {
       const r = await this.ai.run(
-        worker.provider,
+        route,
         {
           prompt,
           cwd,
           system,
-          model: o.model,
           sessionId,
           resume,
           tools,

@@ -6,6 +6,8 @@ import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import type { Engine } from "../core/engine.js";
 import { secretName } from "../core/gateway.js";
 import { TEMPLATES } from "../core/templates.js";
+import { TASK_KINDS } from "../core/ai.js";
+import type { Capability, Price } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
 import { flowGraph } from "./flow.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
@@ -132,6 +134,60 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return { status: st, answer };
       },
     },
+    // ── models ──
+    "models.list": {
+      access: "read",
+      summary: "Each provider's models from its vendor (cached a day), with capabilities and prices.",
+      run: async (a: { provider?: string; refresh?: boolean }) => {
+        const out: Record<string, unknown> = {};
+        for (const p of s.listConfig("provider")) {
+          if (a.provider && p.id !== resolve("provider", a.provider)) continue;
+          try {
+            out[p.id] = { name: p.name, type: p.type, models: await e.ai.models(p.id, !!a.refresh) };
+          } catch (err) {
+            out[p.id] = { name: p.name, type: p.type, error: (err as Error).message, models: [] };
+          }
+        }
+        return out;
+      },
+    },
+    "models.routing": {
+      access: "read",
+      summary: "The app-wide ranked model choices for each task kind.",
+      run: () => ({ tasks: [...TASK_KINDS], routing: e.ai.routing() }),
+    },
+    "models.set-routing": {
+      access: "write",
+      summary: 'Sets the ranked choices for a task kind, e.g. {"task":"decide","choices":[{"provider":"typesafe","model":"jev-latest"}]}. Empty clears it.',
+      run: (a: { task: string; choices: { provider: string; model?: string }[] }) => {
+        if (!a.task) throw bad("Give a task kind.");
+        const choices = (a.choices ?? []).map((c) => ({ provider: resolve("provider", c.provider), ...(c.model ? { model: c.model } : {}) }));
+        e.ai.setRouting(a.task, choices);
+        return { task: a.task, choices };
+      },
+    },
+    "models.tag": {
+      access: "write",
+      summary: "Sets a model's capabilities (replacing what its provider reports); null clears it.",
+      run: (a: { provider: string; model: string; capabilities: Capability[] | null }) => {
+        e.ai.setTags(resolve("provider", a.provider), a.model, a.capabilities ?? null);
+        return { ok: true };
+      },
+    },
+    "models.price": {
+      access: "write",
+      summary: "Sets a model's price: dollars per million input/output/cacheRead/cacheWrite tokens, and per image. null clears it.",
+      run: (a: { provider: string; model: string; price: Price | null }) => {
+        e.ai.setPrice(resolve("provider", a.provider), a.model, a.price ?? null);
+        return { ok: true };
+      },
+    },
+    "models.decide": {
+      access: "write",
+      summary: "Asks the decision maker to pick one choice (a test of the decide task's models).",
+      run: (a: { question: string; choices: string[] | Record<string, string>; context?: string }) => e.ai.decide({}, a, { task: "decide" }),
+    },
+
     "provider.clear-pause": {
       access: "write",
       summary: "Lifts a provider's usage-limit pause early (e.g. after you add credits).",
@@ -466,6 +522,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             const until = e.ai.pausedUntil(p.id);
             return until ? [{ key: `limit:${p.id}`, at: until, text: `${p.name} hit its usage limit; its work waits until ${new Date(until).toLocaleString()}.` }] : [];
           }),
+        ...e.ai.missingModels().map((m) => ({ key: `model:${m.task}:${m.provider}/${m.model}`, at: Date.now(), text: `The "${m.task}" model ${m.model} (${m.provider}) is no longer listed by its vendor; the next choice is used.` })),
       ],
     },
     "engine.summary": {
