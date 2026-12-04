@@ -1,0 +1,123 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --side: #eceef2;
+  --text: #1b1e24;
+  --dim: #5f6673;
+  --border: #d9dde4;
+  --accent: #3a6df0;
+  --bad: #c0392b;
+  --warn-bg: #fff1d6;
+  --warn-text: #8a5a00;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111318;
+    --panel: #181b22;
+    --side: #14161c;
+    --text: #e6e8ec;
+    --dim: #9aa1ad;
+    --border: #2a2f3a;
+    --accent: #6f95ff;
+    --bad: #ff7b6b;
+    --warn-bg: #3a2e12;
+    --warn-text: #f3c66b;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.shell {
+  display: flex;
+  height: 100vh;
+}
+.side {
+  width: 190px;
+  background: var(--side);
+  border-right: 1px solid var(--border);
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.brand {
+  font-weight: 600;
+  padding: 4px 10px 14px;
+}
+.nav {
+  text-align: left;
+  border: none;
+  background: transparent;
+}
+.nav.on {
+  background: var(--panel);
+  color: var(--accent);
+}
+.main {
+  flex: 1;
+  overflow: auto;
+  padding: 18px 24px;
+}
+.top {
+  display: flex;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.top h1 {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0;
+}
+.grow {
+  flex: 1;
+}
+.pause.on {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-color: transparent;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+.kv {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px 14px;
+  margin: 0;
+}
+.kv dt {
+  color: var(--dim);
+}
+.kv dd {
+  margin: 0;
+}
+.dim {
+  color: var(--dim);
+}
+.bad {
+  color: var(--bad);
+}

@@ -1,36 +1,28 @@
 {
   "name": "night-shift",
-  "version": "0.1.0",
+  "version": "2.0.0-dev.0",
   "private": true,
-  "description": "Runs triage, implementation and PR supervision on GitHub projects with the user's own Claude sign-in.",
+  "description": "Night Shift: a desktop work coordinator. Connectors bring work in, workers do it with AI, pipelines tie them together.",
   "type": "module",
-  "bin": {
-    "ns": "dist/cli.js"
-  },
+  "main": "out/main/index.js",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && vite build ui",
-    "build:server": "tsc -p tsconfig.json",
-    "dev:ui": "vite ui",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ui/tsconfig.json --noEmit",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "app": "electron-vite build && electron-vite preview",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",
-    "ns": "tsx src/cli.ts"
-  },
-  "dependencies": {
-    "@fastify/static": "^11.0.0",
-    "better-sqlite3": "^13.2.0",
-    "fastify": "^5.12.8",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.7"
+    "ns": "tsx src/cli/index.ts"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^9.6.0",
-    "@types/node": "^26.6.11",
+    "@types/node": "^24.9.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "electron": "45.6.1",
+    "electron-vite": "^6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsx": "^4.23.15",
