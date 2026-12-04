@@ -105,11 +105,15 @@ export class Gateway {
   }
 
   /** Checks a proposed write before it's shown for approval. */
-  async checkProposal(p: Principal, connector: string, tool: string) {
+  async checkProposal(p: Principal, connector: string, tool: string, input?: unknown) {
     const t = await this.tool(connector, tool);
     const g = this.grantOf(p.worker, connector);
     if (!g) throw new GrantError(`${p.worker.name} has no grant for connector "${connector}"`);
     if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
+    if (t.input) {
+      const r = t.input(z).safeParse(input ?? {});
+      if (!r.success) throw new Error(`Proposed ${tool} on "${connector}" has bad input: ${z.prettifyError(r.error)}`);
+    }
   }
 
   async call(p: Principal, connector: string, tool: string, input: unknown): Promise<unknown> {
