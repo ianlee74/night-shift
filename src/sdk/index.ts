@@ -219,6 +219,8 @@ export interface AskRequest {
 }
 export interface AskResult {
   value: unknown;
+  /** Per answer field, how sure the model was (0-1), when the provider reports it. */
+  confidence?: Record<string, number>;
   model?: string;
   usage?: Usage;
   sessionId?: string;
@@ -319,9 +321,59 @@ export interface ProviderStatus {
   pausedUntil?: string;
 }
 
+/**
+ * What a model can do. `agent`: agent runs with tools. `ask`: structured answers. `decide`: a
+ * classifier for pick-one and yes/no questions only. `vision`, `image-generation`,
+ * `long-context`, `fast`, `cheap`: as named. The owner can add or remove tags per model.
+ */
+export type Capability = "agent" | "ask" | "decide" | "vision" | "image-generation" | "long-context" | "fast" | "cheap";
+
+export interface ModelInfo {
+  /** The vendor's own id, e.g. what its models endpoint lists. */
+  id: string;
+  title?: string;
+  description?: string;
+  capabilities: Capability[];
+  /** ISO date or Unix seconds string, when the vendor gives one. */
+  released?: string;
+  /** Known price in dollars per million tokens, when the provider module knows it. */
+  price?: Price;
+}
+
+export interface Price {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  /** Dollars per image. */
+  image?: number;
+}
+
+export interface ImageRequest {
+  prompt: string;
+  model?: string;
+  /** e.g. "1024x1024" or "auto". */
+  size?: string;
+  quality?: string;
+  n?: number;
+  format?: "png" | "jpeg" | "webp";
+}
+export interface ImageResult {
+  images: { base64: string; mime: string }[];
+  model?: string;
+  usage?: Usage;
+}
+
 export interface ProviderImpl {
   ask(req: AskRequest): Promise<AskResult>;
+  /** False when this provider can't answer a schema of this shape (e.g. a classifier given free text). */
+  canAsk?(jsonSchema: object): boolean;
   run?(req: ProviderRunRequest): Promise<RunResult>;
+  generateImage?(req: ImageRequest): Promise<ImageResult>;
+  /** The vendor's current models, asked at run time. No model ids are built into Night Shift. */
+  listModels?(): Promise<ModelInfo[]>;
+  /** False when `listModels` gives only some of the ids the provider accepts (e.g. aliases). */
+  modelsComplete?: boolean;
   status?(): Promise<ProviderStatus>;
 }
 
@@ -335,6 +387,18 @@ export interface ProviderModule {
 }
 
 // ───────────────────────────── Workers ─────────────────────────────
+
+/**
+ * A module's model preference. An owner's override on the worker or pipeline still wins, and an
+ * unavailable choice falls back to the app's list for the task kind.
+ */
+export interface ModelPref {
+  provider?: string;
+  model?: string;
+  capability?: Capability;
+  /** Ranked choices; the first available is used. */
+  prefer?: { provider?: string; model?: string }[];
+}
 
 export interface ConnectorHandle {
   id: string;
@@ -351,9 +415,18 @@ export interface Ctx {
   /** Answers to this stage's earlier questions and approvals, oldest first. */
   answers: Answer[];
   ai: {
-    ask<T = unknown>(o: { prompt: string; schema: SchemaFactory | ZodType; system?: string; task?: string }): Promise<T>;
+    ask<T = unknown>(o: { prompt: string; schema: SchemaFactory | ZodType; system?: string; task?: string; model?: ModelPref }): Promise<T>;
     /** An agent run in the workspace (or `cwd`), with the worker's granted connectors as tools. */
-    run(o: Omit<RunRequest, "cwd"> & { cwd?: string; task?: string }): Promise<RunResult>;
+    run(o: Omit<RunRequest, "cwd" | "model"> & { cwd?: string; task?: string; model?: ModelPref | string }): Promise<RunResult>;
+    /** Generates images with the first available image model (task kind `image`). */
+    image(o: Omit<ImageRequest, "model"> & { model?: ModelPref }): Promise<ImageResult>;
+    /**
+     * Asks Night Shift's decision maker to pick one of `choices` (task kind `decide`). It sees only
+     * what you pass in `context`, never tools or connectors.
+     */
+    decide(o: { question: string; choices: string[] | Record<string, string>; context?: string }): Promise<{ choice: string; confidence?: number }>;
+    /** Models configured and available on this machine, for modules that choose in code. */
+    models(): Promise<{ provider: string; model: string; capabilities: Capability[]; available: boolean }[]>;
   };
   connectors: {
     /** Only connectors granted to this worker; a read grant can't call write tools. */

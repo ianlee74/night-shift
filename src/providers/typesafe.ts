@@ -1,0 +1,128 @@
+import { defineProvider, type ModelInfo } from "../sdk/index.js";
+import { callJson } from "./http.js";
+
+/**
+ * TypeSafe.ai by API key: Jev models through POST /v1/systemone. Jev is a classifier, not a chat
+ * model: it answers yes/no (`noul`), pick-one (`choice`) and scale (`score`) questions about a piece
+ * of text. So `ask` takes only schemas whose fields are booleans, string enums or small integer
+ * ranges, and `canAsk` says so, letting model routing skip it for anything else. That makes it a
+ * good decision maker. Models come from GET /v1/models; none are built in.
+ */
+
+interface Cfg {
+  baseUrl: string;
+  model?: string;
+}
+
+type Question =
+  | { type: "noul"; instructions: string }
+  | { type: "choice"; instructions: string; criteria: Record<string, null> }
+  | { type: "score"; instructions: string; criteria: string[] };
+
+interface Plan {
+  questions: Record<string, Question>;
+  /** How to turn each answer back into the schema's value. */
+  read: Record<string, (a: any) => { value: unknown; confidence?: number }>;
+}
+
+/** Maps a JSON schema to Jev questions, or returns null if it has a field Jev can't answer. */
+export function plan(schema: any): Plan | null {
+  if (schema?.type !== "object" || !schema.properties) return null;
+  const entries = Object.entries(schema.properties as Record<string, any>);
+  if (!entries.length) return null;
+  const out: Plan = { questions: {}, read: {} };
+  for (const [name, p] of entries) {
+    const instructions = String(p.description ?? name.replace(/[_-]+/g, " "));
+    if (p.type === "boolean") {
+      out.questions[name] = { type: "noul", instructions };
+      out.read[name] = (a) => ({ value: Number(a.noul) >= 0.5, confidence: Math.max(Number(a.noul), 1 - Number(a.noul)) });
+    } else if (p.type === "string" && Array.isArray(p.enum) && p.enum.length >= 1 && p.enum.length <= 255) {
+      out.questions[name] = { type: "choice", instructions, criteria: Object.fromEntries(p.enum.map((v: string) => [String(v), null])) };
+      out.read[name] = (a) => ({ value: a.choice, confidence: a.confidence });
+    } else if (p.type === "integer" && Number.isInteger(p.minimum) && Number.isInteger(p.maximum) && p.maximum >= p.minimum && p.maximum - p.minimum < 10) {
+      const levels = Array.from({ length: p.maximum - p.minimum + 1 }, (_, i) => String(p.minimum + i));
+      out.questions[name] = { type: "score", instructions, criteria: levels };
+      out.read[name] = (a) => ({ value: Math.min(p.maximum, Math.max(p.minimum, Math.round(Number(a.score)) + p.minimum)), confidence: a.confidence });
+    } else return null;
+  }
+  return out;
+}
+
+export default defineProvider({
+  kind: "provider",
+  type: "typesafe",
+  title: "TypeSafe.ai",
+  secrets: ["apiKey"],
+  configSchema: (z) =>
+    z.object({
+      baseUrl: z.string().url().default("https://api.typesafe.ai"),
+      /** Used when model routing doesn't name one, e.g. an alias the vendor lists. */
+      model: z.string().optional(),
+    }),
+  create(ctx) {
+    const cfg = ctx.config as Cfg;
+    const base = cfg.baseUrl.replace(/\/+$/, "");
+    const api = async <T>(p: string, body?: unknown) =>
+      callJson<T>({
+        name: ctx.name,
+        url: base + p,
+        key: await ctx.secret("apiKey"),
+        body,
+        log: ctx.log,
+        explain: (_status, b) => {
+          const d = b?.detail;
+          if (d === undefined) return undefined;
+          if (typeof d === "string") return { message: d };
+          if (Array.isArray(d)) return { message: d.map((x: any) => `${(x.loc ?? []).join(".")} ${x.msg ?? ""}`.trim()).join("; ") };
+          return { message: JSON.stringify(d).slice(0, 300) };
+        },
+      });
+
+    async function listModels(): Promise<ModelInfo[]> {
+      const r = await api<any>("/v1/models");
+      const list: any[] = Array.isArray(r) ? r : (r?.models ?? r?.data ?? []);
+      return list
+        .map((m) => (typeof m === "string" ? { name: m } : m))
+        .filter((m) => typeof m?.name === "string" || typeof m?.id === "string")
+        .map((m) => ({ id: m.name ?? m.id, description: m.description, released: m.release_date, capabilities: ["decide"] }));
+    }
+
+    return {
+      listModels,
+      canAsk: (s) => plan(s) !== null,
+
+      async ask(req) {
+        const p = plan(req.jsonSchema);
+        if (!p) throw new Error(`${ctx.name} only answers yes/no, pick-one and small-scale questions`);
+        const model = req.model ?? cfg.model;
+        if (!model) throw new Error(`${ctx.name} has no model chosen; pick one on the Models page`);
+        const r = await api<any>("/v1/systemone", { model, state: req.system ? `${req.system}\n\n${req.prompt}` : req.prompt, questions: p.questions });
+        const value: Record<string, unknown> = {};
+        const confidence: Record<string, number> = {};
+        for (const name of Object.keys(p.questions)) {
+          const a = r?.answers?.[name];
+          if (!a) throw new Error(`${ctx.name} didn't answer "${name}"`);
+          const got = p.read[name]!(a);
+          value[name] = got.value;
+          if (typeof got.confidence === "number" && Number.isFinite(got.confidence)) confidence[name] = got.confidence;
+        }
+        return {
+          value,
+          confidence,
+          model: r?.model ?? model,
+          // Output tokens are free; only input is billed.
+          usage: { inputTokens: r?.usage?.input_tokens, outputTokens: r?.usage?.output_tokens, costSource: "price" },
+        };
+      },
+
+      async status() {
+        try {
+          const n = (await listModels()).length;
+          return { ok: true, detail: `${n} models available` };
+        } catch (e) {
+          return { ok: false, detail: (e as Error).message };
+        }
+      },
+    };
+  },
+});

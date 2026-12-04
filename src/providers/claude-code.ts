@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { defineProvider, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
+import { defineProvider, type Capability, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
 
 /**
  * Claude Code as an AI provider: `ask` is `claude -p` with a JSON schema, and `run` is a Claude Code
@@ -145,6 +145,12 @@ export default defineProvider({
           return finish(await runOnce(req, e, false));
         }
         return finish(first);
+      },
+
+      modelsComplete: false,
+      /** Claude Code resolves its family aliases to the current model itself. */
+      async listModels() {
+        return ["opus", "sonnet", "haiku"].map((id) => ({ id, title: `Claude ${id[0]!.toUpperCase()}${id.slice(1)} (newest)`, capabilities: ["agent", "ask", "vision"] as Capability[] }));
       },
 
       async status() {

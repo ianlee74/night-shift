@@ -27,6 +27,9 @@ export const Accept = z.object({
   description: z.string().optional(),
 });
 
+/** Owner's model choices by task kind ("default" applies to every task without its own list). */
+export const ModelOverrides = z.record(z.string(), z.array(z.object({ provider: z.string().min(1), model: z.string().min(1).optional() })));
+
 export const WorkerConfig = z.object({
   id,
   name: z.string().min(1),
@@ -47,6 +50,8 @@ export const WorkerConfig = z.object({
   priority: z.number().int().default(0),
   /** Monitors: seconds between checks of one item. */
   intervalSec: z.number().int().min(5).default(300),
+  /** Model choices by task kind; override the pipeline's and the app's. */
+  models: ModelOverrides.optional(),
 });
 export type WorkerConfig = z.infer<typeof WorkerConfig>;
 
@@ -90,6 +95,8 @@ export const PipelineConfig = z.object({
       }),
     )
     .default([]),
+  /** Model choices by task kind for this pipeline's workers (a worker's own choices win). */
+  models: ModelOverrides.optional(),
   /** External claim, when the intake connector offers it (several machines sharing work). */
   claim: z.object({ method: z.string().min(1) }).optional(),
   /** Expected seconds per stage (overview colours). Filled from real runs later. */
