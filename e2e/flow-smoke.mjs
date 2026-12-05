@@ -136,7 +136,7 @@ try {
     await loc.screenshot({ path: path.join(shots, `later-${name}.png`) });
   };
   await call("provider.put", { config: { id: "cc2", name: "Claude Code (second account)", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: false } });
-  await call("provider.put", { config: { ...(await call("provider.show", { id: "cc" })), failover: [{ to: "cc2", tasks: ["triage"], maxDailyUsd: 5 }] } });
+  await call("provider.put", { config: { ...(await call("provider.show", { id: "cc" })), failover: [{ to: "cc2", tasks: ["understand"], maxDailyUsd: 5 }] } });
   await nav("Settings");
   await page.getByRole("tab", { name: "Workers" }).click();
   await page.locator("button.pick", { hasText: /build/i }).first().click();
