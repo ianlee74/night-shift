@@ -10,6 +10,8 @@ export interface ModuleType {
   title: string;
   description?: string;
   role?: "triage" | "builder" | "outlet" | "monitor";
+  /** Worker modules: config keys that hold prompts (with history, or read from a file). */
+  prompts?: string[];
   secrets: string[];
   secretHelp?: Record<string, string>;
   schema: JsonSchema | null;

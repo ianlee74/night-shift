@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Answer, Link, WorkResult, WorkView } from "../sdk/index.js";
 import { CONFIG_KINDS, type ConfigKind } from "./config.js";
@@ -110,7 +111,23 @@ const MIGRATIONS: string[] = [
   ALTER TABLE ai_calls ADD COLUMN failover_from TEXT;
   CREATE INDEX IF NOT EXISTS ai_calls_session ON ai_calls (session_id);
   `,
+  // 5: prompt version history, and which versions each AI call used.
+  `
+  CREATE TABLE prompt_versions (worker TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, hash TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (worker, key, version));
+  ALTER TABLE ai_calls ADD COLUMN prompts TEXT;
+  `,
 ];
+
+/** One saved version of a worker's prompt. `source` is "app" or "file:<path>". */
+export interface PromptVersion {
+  version: number;
+  hash: string;
+  text: string;
+  source: string;
+  at: number;
+}
+/** The prompt key for a builder's verify rule (it lives on the worker, not the module config). */
+export const VERIFY_PROMPT = "verify.when";
 
 export function migrate(db: DatabaseSync): number {
   db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
@@ -222,6 +239,8 @@ export class Store {
   /** Called after every stage move (for push topics). */
   onMove: (id: number, stage: Stage, from: Stage) => void = () => {};
   onConfig: (kind: ConfigKind, id: string) => void = () => {};
+  /** The prompt keys of a worker module (set by the engine from its registry). */
+  promptKeys: (module: string) => string[] = () => [];
 
   constructor(
     readonly db: DatabaseSync,
@@ -256,7 +275,32 @@ export class Store {
     this.db
       .prepare("INSERT INTO config (kind, id, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at")
       .run(kind, value.id, JSON.stringify(value), new Date(this.now()).toISOString());
+    if (kind === "worker") this.notePrompts(value);
     this.onConfig(kind, value.id);
+  }
+
+  /** Saves a new version of each in-app prompt of this worker whose text changed. */
+  notePrompts(w: { id: string } & Record<string, unknown>) {
+    const cfg = (w.config ?? {}) as Record<string, unknown>;
+    const files = (w.promptFiles ?? {}) as Record<string, string>;
+    for (const key of this.promptKeys(String(w.module ?? ""))) if (!files[key] && typeof cfg[key] === "string" && cfg[key]) this.notePrompt(w.id, key, cfg[key] as string, "app");
+    const when = (w.verify as { mode?: string; when?: string } | undefined)?.when;
+    if (when) this.notePrompt(w.id, VERIFY_PROMPT, when, "app");
+  }
+  /** The version number for this text, saving it as a new version if it differs from the latest. */
+  notePrompt(worker: string, key: string, text: string, source: string): number {
+    const hash = createHash("sha256").update(text).digest("hex").slice(0, 12);
+    const last = this.db.prepare("SELECT version, hash, source FROM prompt_versions WHERE worker = ? AND key = ? ORDER BY version DESC LIMIT 1").get(worker, key) as
+      | { version: number; hash: string; source: string }
+      | undefined;
+    if (last && last.hash === hash && last.source === source) return last.version;
+    const version = (last?.version ?? 0) + 1;
+    this.db.prepare("INSERT INTO prompt_versions (worker, key, version, hash, text, source, at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(worker, key, version, hash, text, source, this.now());
+    return version;
+  }
+  /** A worker's prompt versions, newest first. */
+  promptHistory(worker: string, key: string): PromptVersion[] {
+    return this.db.prepare("SELECT version, hash, text, source, at FROM prompt_versions WHERE worker = ? AND key = ? ORDER BY version DESC").all(worker, key) as unknown as PromptVersion[];
   }
   deleteConfig(kind: ConfigKind, id: string) {
     const gone = Number(this.db.prepare("DELETE FROM config WHERE kind = ? AND id = ?").run(kind, id).changes) > 0;
@@ -498,12 +542,14 @@ export class Store {
     ok: boolean;
     error?: string;
     failoverFrom?: string;
+    /** Prompt versions the call's worker used, e.g. {"instructions": "v3"}. */
+    prompts?: Record<string, string>;
   }) {
     const u = r.usage ?? {};
     this.db
       .prepare(
-        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from, prompts)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         this.now(),
@@ -528,6 +574,7 @@ export class Store {
         r.ok ? 1 : 0,
         r.error ?? null,
         r.failoverFrom ?? null,
+        r.prompts && Object.keys(r.prompts).length ? JSON.stringify(r.prompts) : null,
       );
   }
 

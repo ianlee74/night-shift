@@ -40,6 +40,8 @@ export interface EngineDeps {
   bridge?: () => McpServer | null;
 }
 
+/** Largest prompt file read into a worker's config. */
+const PROMPT_FILE_MAX = 256 * 1024;
 const RESUME_NUDGE =
   "You were interrupted (Night Shift restarted, or this step is being retried after an error). Check the state of your work, continue from where you stopped, and then give your final answer as before.";
 
@@ -95,6 +97,9 @@ export class Engine {
       if (stage !== from) this.notify(id, stage);
     };
     this.store.onConfig = (kind, id) => this.publish("config.changed", { kind, id });
+    this.store.promptKeys = (module) => d.registry.workers.get(module)?.prompts ?? [];
+    // Workers saved before prompt history existed get their current prompts as version 1.
+    for (const w of this.store.listConfig("worker")) this.store.notePrompts(w);
     this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log, (id) => this.woken.add(id));
     // Writes that say how to reverse themselves (a folder write keeps the old file) are undone on cancel.
     this.gateway.onUndo = (workId, connector, _tool, hints) => {
@@ -500,7 +505,7 @@ export class Engine {
     this.running.set(w.id, { worker: worker.id, token, abort });
     const run = async () => {
       if (role === "builder") await this.decideVerify(w.id, token, worker);
-      const ctx = this.ctx(this.store.work(w.id)!, worker, mod, role, false, abort.signal);
+      const ctx = this.ctx(this.store.work(w.id)!, worker, mod, role, false, abort.signal, true);
       const work = ctx.work;
       switch (role) {
         case "triage":
@@ -723,10 +728,34 @@ export class Engine {
     this.store.update(w.id, { cleaned: 1 });
   }
 
-  private ctx(w: WorkRow, worker: WorkerConfig, mod: WorkerModule, role: Role, dryRun: boolean, signal: AbortSignal = new AbortController().signal): Ctx {
+  /**
+   * The worker's config with its file prompts read in, and the prompt versions in use. A file that
+   * can't be read fails a step (`strict`); elsewhere (cleanup, undo) the saved text is used.
+   */
+  private withPrompts(worker: WorkerConfig, mod: WorkerModule, strict: boolean): { config: Record<string, unknown>; used: Record<string, string> } {
+    const config = { ...((worker.config ?? {}) as Record<string, unknown>) };
+    const used: Record<string, string> = {};
+    for (const key of mod.prompts ?? []) {
+      const file = worker.promptFiles?.[key];
+      if (file) {
+        try {
+          const full = path.resolve(file);
+          if (fs.statSync(full).size > PROMPT_FILE_MAX) throw new Error(`it's over ${PROMPT_FILE_MAX / 1024} KB`);
+          config[key] = fs.readFileSync(full, "utf8");
+          used[key] = `v${this.store.notePrompt(worker.id, key, config[key] as string, `file:${full}`)}`;
+        } catch (e) {
+          if (strict) throw new Error(`${worker.name}'s ${key} prompt file ${file} can't be read: ${(e as Error).message}`);
+        }
+      } else if (typeof config[key] === "string" && config[key]) used[key] = `v${this.store.notePrompt(worker.id, key, config[key] as string, "app")}`;
+    }
+    return { config, used };
+  }
+
+  private ctx(w: WorkRow, worker: WorkerConfig, mod: WorkerModule, role: Role, dryRun: boolean, signal: AbortSignal = new AbortController().signal, step = false): Ctx {
     const stage = STEP_STAGE[role];
-    const config = mod.configSchema ? mod.configSchema(z).parse(worker.config) : worker.config;
-    const meta = { pipeline: w.pipeline, worker: worker.id, stage, workId: w.id };
+    const p = this.withPrompts(worker, mod, step);
+    const config = mod.configSchema ? mod.configSchema(z).parse(p.config) : p.config;
+    const meta = { pipeline: w.pipeline, worker: worker.id, stage, workId: w.id, prompts: p.used };
     const route = (pref?: RouteReq["pref"]): RouteReq => ({ provider: worker.provider, overrides: [worker.models, this.store.getConfig("pipeline", w.pipeline)?.models], pref });
     const scratch = new Map<string, unknown>();
     const state = {
@@ -1390,7 +1419,7 @@ export class Engine {
       updated_at: now,
       stage_since: now,
     };
-    const ctx = this.ctx(fake, worker, mod, "triage", true);
+    const ctx = this.ctx(fake, worker, mod, "triage", true, undefined, true);
     ctx.answers = [];
     return mod.triage(ctx.work, ctx);
   }

@@ -78,6 +78,8 @@ export interface CallMeta {
   stage?: string;
   workId?: number;
   task?: string;
+  /** Prompt versions the worker's step used (recorded on each call). */
+  prompts?: Record<string, string>;
 }
 
 /** One ranked model choice. No model: the provider's own default. `newest:<prefix>` follows releases. */

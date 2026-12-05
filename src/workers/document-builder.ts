@@ -27,6 +27,7 @@ export default defineWorker({
   title: "Document builder",
   role: "builder",
   description: "An AI run that reads the item's files and writes or changes documents, through its folder grants.",
+  prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
       /** What to make from each item; written by the owner. */

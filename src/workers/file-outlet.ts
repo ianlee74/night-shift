@@ -34,6 +34,7 @@ export default defineWorker({
   title: "File outlet",
   role: "outlet",
   description: "Does what should happen to files once the work is built: move the original, write a note, or what its instructions say.",
+  prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
       /** The folder connector to act on. Empty: the one the item came from. */

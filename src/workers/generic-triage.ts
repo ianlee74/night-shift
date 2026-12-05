@@ -18,6 +18,7 @@ export default defineWorker({
   title: "Triage",
   role: "triage",
   description: "Reads each new item and decides what kind of work it is, closes it, or asks you. Steered by its own instructions.",
+  prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
       /** What this triage is for and how to decide; written by the owner. */

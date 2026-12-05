@@ -93,6 +93,11 @@ export const WorkerConfig = z.object({
   models: ModelOverrides.optional(),
   /** Builders: whether the owner checks the work by hand before it's delivered. */
   verify: Verify.optional(),
+  /**
+   * Prompts read from a file instead of the config, by the module's prompt key (e.g. a repo's own
+   * instructions). Read each time a step starts.
+   */
+  promptFiles: z.record(z.string(), z.string().min(1)).optional(),
 });
 export type WorkerConfig = z.infer<typeof WorkerConfig>;
 

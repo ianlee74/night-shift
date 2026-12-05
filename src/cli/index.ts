@@ -47,6 +47,8 @@ Usage: ns <command> [--json]
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> [--dry-run] (automation off)
   worker enable|disable <id> [--automation on|off]
+  worker prompt <id> [--history]      (its prompts: in the app or from a file, and saved versions)
+  worker prompt-revert <id> <key> <version>
   connector test|tools <id>
   provider status [id]           Sign-in and usage-limit pauses
   provider test <id>             Sign-in, then one tiny question (uses a little quota)
@@ -282,6 +284,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
           [
             `${r.dryRun ? "Would import" : "Imported"} ${r.pipelines.length} pipeline(s), ${r.workers.length} worker(s), ${r.connectors.length} connector(s), automation off.`,
             ...r.secrets.map((x: any) => `  set secret: ns secret set ${x.scope} ${x.id} ${x.name}`),
+            ...(r.droppedPromptFiles ?? []).map((x: any) => `  ${x.worker}'s ${x.key} prompt was read from ${x.path} there; it uses its in-app prompt here. Point it at a file again if you want one.`),
           ].join("\n"),
       };
     if (a === "pipeline" && b === "times")
@@ -307,6 +310,32 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         cmd: `worker.${b}`,
         args: { id: need(c, "id"), automation: flags.automation === undefined ? undefined : onOff(str(flags.automation)) },
         text: (r) => `${r.id}: ${r.enabled ? "on" : "off"}${r.automation !== undefined ? `, automation ${r.automation ? "on" : "off"}` : ""}.`,
+      };
+    if (a === "worker" && b === "prompt")
+      return {
+        cmd: "worker.prompts",
+        args: { id: need(c, "id") },
+        text: (r: { key: string; file: string | null; text: string | null; current: number | null; versions: { version: number; hash: string; source: string; at: number }[] }[]) =>
+          r.length
+            ? r
+                .map((p) =>
+                  [
+                    `${p.key}: ${p.file ? `from ${p.file}` : "in the app"}${p.current ? ` (v${p.current})` : ""}`,
+                    ...(flags.history
+                      ? p.versions.map((v) => `  v${v.version}  ${new Date(v.at).toLocaleString()}  ${v.hash}  ${v.source === "app" ? "app" : v.source.slice(5)}`)
+                      : p.text && !p.file
+                        ? p.text.split("\n").map((l) => `  ${l}`)
+                        : []),
+                  ].join("\n"),
+                )
+                .join("\n\n")
+            : "This worker has no prompts.",
+      };
+    if (a === "worker" && b === "prompt-revert")
+      return {
+        cmd: "worker.prompt-revert",
+        args: { id: need(c, "id"), key: need(rest[0], "key"), version: Number(need(rest[1], "version")) },
+        text: (r) => `${r.id}: ${r.key} is back in the app as v${r.version}.`,
       };
     if (a === "connector" && b === "test") return { cmd: "connector.test", args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
     if (a === "provider" && b === "status")

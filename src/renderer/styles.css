@@ -1223,3 +1223,18 @@ ul.plain {
 .meter .fill.over {
   background: var(--bad, #d0453a);
 }
+
+/* Prompt history: a line diff. */
+pre.diff {
+  font-size: 12px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+pre.diff .diff-del {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+pre.diff .diff-add {
+  color: var(--ok);
+}
