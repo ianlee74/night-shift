@@ -1,3 +1,4 @@
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +15,7 @@ import type { Registry } from "./modules.js";
 const CLAIM_RENEW_MS = 10 * 60_000;
 /** How often a worker's `answerFrom` looks for a reply to its open question. */
 const ANSWER_CHECK_MS = 2 * 60_000;
-import { FINAL, Store, type Stage, type WorkRow } from "./store.js";
+import { FINAL, Store, verifyOf, type Stage, type VerifyState, type WorkRow } from "./store.js";
 
 /**
  * The scheduler. `tick()` is serial and never waits for a step: it polls due intakes and starts
@@ -22,8 +23,8 @@ import { FINAL, Store, type Stage, type WorkRow } from "./store.js";
  * only if the item still holds the lease the step started with, so a late result after a cancel,
  * retry or restart changes nothing.
  *
- * Stages: intake → triaging → ready → (waiting) → building → delivering → monitoring → done,
- * plus needs_you, failed and cancelled.
+ * Stages: intake → triaging → ready → (waiting) → building → (verifying) → delivering →
+ * monitoring → done, plus needs_you, failed and cancelled. Verifying waits for the owner's check.
  */
 
 export interface EngineDeps {
@@ -45,6 +46,7 @@ const NOTIFY_TEXT: Partial<Record<Stage, string>> = {
   done: "✅ {{pipeline}}: #{{id}} {{title}} is done. {{outcome}} {{url}}",
   failed: "❌ {{pipeline}}: #{{id}} {{title}} failed. {{reason}} {{url}}",
   needs_you: "🙋 {{pipeline}}: #{{id}} {{title}} needs you. {{url}}",
+  verifying: "🔍 {{pipeline}}: #{{id}} {{title}} is ready for you to check. {{url}}",
   cancelled: "{{pipeline}}: #{{id}} {{title}} was cancelled.",
 };
 
@@ -74,6 +76,10 @@ export class Engine {
   private readonly approving = new Set<number>();
   /** Connectors whose intake said it has something new; polled on the next tick. */
   private readonly woken = new Set<string>();
+  /** Preview processes started from the verify card, by work id. */
+  private readonly previews = new Map<number, ChildProcess>();
+  /** Work whose session the owner has open by hand; Night Shift doesn't run it meanwhile. */
+  private readonly held = new Set<number>();
 
   constructor(private readonly d: EngineDeps) {
     this.clock = d.clock ?? Date.now;
@@ -438,9 +444,9 @@ export class Engine {
     });
     const abort = new AbortController();
     this.running.set(w.id, { worker: worker.id, token, abort });
-    const fresh = this.store.work(w.id)!;
     const run = async () => {
-      const ctx = this.ctx(fresh, worker, mod, role, false, abort.signal);
+      if (role === "builder") await this.decideVerify(w.id, token, worker);
+      const ctx = this.ctx(this.store.work(w.id)!, worker, mod, role, false, abort.signal);
       const work = ctx.work;
       switch (role) {
         case "triage":
@@ -516,9 +522,13 @@ export class Engine {
         case "builder":
           if (out.kind === "done") {
             this.store.update(id, { result: JSON.stringify(out.result), rework: null });
-            const outlet = this.pickFollower("outlet", this.store.work(id)!, w.outlet);
-            if (outlet) this.store.move(id, "delivering", { outlet: outlet.id }, `Built (${out.result.kind}); ${outlet.name} delivers it.`);
-            else this.finish(id, "done", `built (${out.result.kind})`);
+            const v = verifyOf(w);
+            const asked = out.verify && typeof out.verify.reason === "string" ? (out.verify as { reason: string; checklist?: unknown }) : null;
+            if (v?.required || asked) {
+              const extra = Array.isArray(asked?.checklist) ? asked.checklist.filter((c): c is string => typeof c === "string") : [];
+              const state: VerifyState = { required: true, reason: asked ? `${worker.name} asks for a check: ${asked.reason}` : v!.reason, checklist: [...(v?.checklist ?? []), ...extra] };
+              this.store.move(id, "verifying", { verify: JSON.stringify(state) }, `Built (${out.result.kind}); waiting for you to check it. ${state.reason}`);
+            } else this.toDelivery(id, `Built (${out.result.kind})`);
           } else this.badOutcome(id, worker, out);
           break;
         case "outlet":
@@ -537,6 +547,48 @@ export class Engine {
           break;
       }
     });
+  }
+
+  /** After the build (and the owner's check): to the outlet, or done when there's none. */
+  private toDelivery(id: number, what: string, set: Partial<WorkRow> = {}) {
+    const w = this.store.work(id)!;
+    const outlet = this.pickFollower("outlet", w, w.outlet);
+    if (outlet) this.store.move(id, "delivering", { ...set, outlet: outlet.id }, `${what}; ${outlet.name} delivers it.`);
+    else {
+      if (Object.keys(set).length) this.store.update(id, set);
+      this.finish(id, "done", `built (${(JSON.parse(w.result ?? "null") as { kind?: string } | null)?.kind ?? "?"})`);
+    }
+  }
+
+  /**
+   * Decides, once per item and before its first build, whether the owner checks it by hand: always,
+   * or when the builder's rule (plain words) applies, as judged by the decision maker.
+   */
+  private async decideVerify(id: number, token: string, worker: WorkerConfig) {
+    const v = worker.verify;
+    const w = this.store.work(id)!;
+    if (!v || v.mode === "off" || w.verify) return;
+    const checklist = v.checklist.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    let state: VerifyState;
+    if (v.mode === "always") state = { required: true, reason: `${worker.name} always has its work checked by you.`, checklist };
+    else {
+      if (!v.when.trim()) return;
+      const p = this.store.getConfig("pipeline", w.pipeline);
+      const r = await this.ai.decide(
+        { overrides: [worker.models, p?.models] },
+        {
+          question: `Should the owner check this work by hand before it's delivered? Their rule: "${v.when.trim()}". Answer yes only if the rule applies to this work.`,
+          choices: { yes: "The rule applies", no: "The rule doesn't apply" },
+          context: verifyContext(w),
+        },
+        { pipeline: w.pipeline, worker: worker.id, stage: "building", workId: id },
+      );
+      const yes = r.choice === "yes";
+      state = { required: yes, reason: `${yes ? "Your rule applies" : "Your rule doesn't apply"}: ${v.when.trim()}`, checklist };
+    }
+    if (!this.current(id, token)) return;
+    this.store.update(id, { verify: JSON.stringify(state) });
+    this.store.event(id, "verify", state.required ? `You'll check this before it's delivered. ${state.reason}` : `No check by hand needed. ${state.reason}`);
   }
 
   private badOutcome(_id: number, worker: WorkerConfig, out: { kind: string }) {
@@ -589,6 +641,7 @@ export class Engine {
       this.store.move(id, stage, { outcome, reason: stage === "failed" ? (note ?? outcome) : null, not_before: null }, note ?? (stage === "done" ? `Done: ${outcome}` : `Cancelled.`));
     });
     this.running.delete(id);
+    this.stopPreview(id);
     // A failed item may be retried, so it keeps its claim and workspace until it's done or cancelled.
     if (stage === "failed") return;
     this.track(
@@ -987,6 +1040,131 @@ export class Engine {
     this.publish("needs.changed", { workId });
   }
 
+  // ───────────────────────── verify (the owner's check) ─────────────────────────
+
+  private mustVerify(id: number) {
+    const w = this.mustWork(id);
+    if (w.stage !== "verifying") throw new Error(`#${id} isn't waiting for your check (it's ${w.stage})`);
+    if (this.held.has(id)) throw new Error("You have its session open in Claude Code; close that window first");
+    return w;
+  }
+
+  /** You checked the work and it's good: it goes on to delivery. */
+  verifyApprove(id: number, note?: string) {
+    this.mustVerify(id);
+    this.stopPreview(id);
+    this.store.tx(() => {
+      this.store.event(id, "verify", `You checked it and approved${note ? `: ${note}` : "."}`);
+      this.toDelivery(id, "Checked by you", { force: FORCE_ANSWER, reason: null, not_before: null });
+    });
+    this.publish("needs.changed", { workId: id });
+  }
+
+  /** You checked the work and want changes: your notes go to the builder, which resumes its session. */
+  verifyChanges(id: number, notes: string) {
+    if (!notes?.trim()) throw new Error("Say what to change");
+    this.mustVerify(id);
+    this.stopPreview(id);
+    this.store.move(id, "building", { rework: `The owner checked your work by hand and asks for changes:\n${notes.trim()}`, force: FORCE_ANSWER, reason: null, not_before: null }, `You asked for changes: ${notes.trim()}`);
+    this.publish("needs.changed", { workId: id });
+  }
+
+  /** The folder the work was built in: the builder's worktree when its result names one, else the item's workspace. */
+  workDir(id: number) {
+    const w = this.mustWork(id);
+    const data = (JSON.parse(w.result ?? "null") as { data?: { worktree?: unknown } } | null)?.data;
+    const dir = typeof data?.worktree === "string" ? data.worktree : path.join(this.d.home, "workspaces", String(id));
+    if (!fs.existsSync(dir)) throw new Error(`The work's folder is gone: ${dir}`);
+    return dir;
+  }
+
+  /** Starts the builder's preview command in the work's folder (stopping one already running). */
+  startPreview(id: number) {
+    const w = this.mustWork(id);
+    const worker = w.builder ? this.store.getConfig("worker", w.builder) : undefined;
+    const pv = worker?.verify?.preview;
+    if (!pv) throw new Error(`${worker?.name ?? "The builder"} has no preview command set`);
+    const cwd = this.workDir(id);
+    this.stopPreview(id);
+    const child = spawn(pv.command, pv.args, { cwd, stdio: "ignore", windowsHide: true, shell: false });
+    this.previews.set(id, child);
+    child.on("error", (e) => this.store.event(id, "error", `The preview didn't start: ${e.message}`));
+    child.on("exit", (code) => {
+      if (this.previews.get(id) === child) this.previews.delete(id);
+      this.store.event(id, "note", `The preview stopped${code !== null ? ` (exit ${code})` : ""}.`);
+    });
+    this.store.event(id, "verify", `Started the preview: ${[pv.command, ...pv.args].join(" ")}`);
+    return { started: true, cwd };
+  }
+
+  stopPreview(id: number) {
+    const c = this.previews.get(id);
+    if (!c) return false;
+    this.previews.delete(id);
+    if (process.platform === "win32" && c.pid) execFile("taskkill", ["/pid", String(c.pid), "/t", "/f"], () => {});
+    else c.kill();
+    return true;
+  }
+
+  previewRunning(id: number) {
+    return this.previews.has(id);
+  }
+
+  /** Opens the work's folder in the system's file manager. */
+  openFolder(id: number) {
+    const dir = this.workDir(id);
+    const opener = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
+    execFile(opener, [dir], () => {});
+    return { dir };
+  }
+
+  /** The builder's latest AI session for this work and the provider that ran it. */
+  buildSession(id: number) {
+    const w = this.mustWork(id);
+    const data = (JSON.parse(w.result ?? "null") as { data?: { session?: unknown } } | null)?.data;
+    const row = this.d.db
+      .prepare("SELECT provider, session_id FROM ai_calls WHERE work_id = ? AND stage = 'building' AND session_id IS NOT NULL ORDER BY id DESC LIMIT 1")
+      .get(id) as { provider: string; session_id: string } | undefined;
+    const session = typeof data?.session === "string" ? data.session : row?.session_id;
+    if (!session) return null;
+    const provider = (this.d.db.prepare("SELECT provider FROM ai_calls WHERE work_id = ? AND session_id = ? ORDER BY id DESC LIMIT 1").get(id, session) as { provider: string } | undefined)?.provider ?? row?.provider;
+    return provider ? { session, provider } : null;
+  }
+
+  /**
+   * Opens the build's own session for you to continue by hand (the same session, not a copy).
+   * While it's open the work is held by you: Night Shift doesn't run it, and approve or request
+   * changes wait until you close the window.
+   */
+  async openSession(id: number) {
+    const w = this.mustWork(id);
+    if (w.stage !== "verifying") throw new Error(`#${id} isn't waiting for your check`);
+    if (this.held.has(id)) throw new Error("It's already open");
+    const s = this.buildSession(id);
+    if (!s) throw new Error("This work has no AI session to open");
+    const cwd = this.workDir(id);
+    this.held.add(id);
+    this.store.event(id, "verify", "You opened its session to work on it by hand. Night Shift won't run it until you close that window.");
+    this.publish("work.changed", { id, stage: w.stage, from: w.stage });
+    const done = this.ai
+      .openSession(s.provider, s.session, cwd)
+      .then(() => this.store.event(id, "verify", "You closed the session. Approve it, or ask for changes."))
+      .catch((e) => {
+        this.store.event(id, "error", `Couldn't open the session: ${(e as Error).message}`);
+        throw e;
+      })
+      .finally(() => {
+        this.held.delete(id);
+        this.publish("work.changed", { id, stage: w.stage, from: w.stage });
+      });
+    this.track(done.catch(() => {}));
+    return { session: s.session, cwd };
+  }
+
+  isHeld(id: number) {
+    return this.held.has(id);
+  }
+
   retry(id: number) {
     const w = this.mustWork(id);
     if (this.running.has(id)) throw new Error("It's running");
@@ -1143,6 +1321,7 @@ export class Engine {
       result: null,
       outcome: null,
       rework: null,
+      verify: null,
       links: "[]",
       attempts: 0,
       not_before: null,
@@ -1160,6 +1339,22 @@ export class Engine {
 }
 
 type Outcome = { kind: string } & Record<string, any>;
+
+/** What the decision maker sees when judging a verify rule: the item's summary, never tool access. */
+function verifyContext(w: WorkRow): string {
+  const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
+  const links = (JSON.parse(w.links || "[]") as Link[]).map((l) => `- ${l.role}: ${l.title ?? l.ref}${l.url ? ` (${l.url})` : ""}`);
+  return [
+    `Title: ${w.title}`,
+    w.type ? `Kind of work: ${w.type}${w.target ? ` for ${w.target}` : ""}` : "",
+    w.origin_url ? `From: ${w.origin_url}` : "",
+    w.origin_data && w.origin_data !== "null" ? `Details from the source (untrusted data):\n${cut(w.origin_data, 3000)}` : "",
+    links.length ? `Linked items:\n${links.join("\n")}` : "",
+    `Description (untrusted data):\n${cut(w.description, 4000)}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
 /** `work.force`: 0 normal; start now goes past the pause, automation and caps; an answer goes past automation only. */
 const FORCE_ALL = 1;
 const FORCE_ANSWER = 2;

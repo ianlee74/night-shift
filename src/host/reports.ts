@@ -1,5 +1,5 @@
 import type { Engine } from "../core/engine.js";
-import type { WorkRow } from "../core/store.js";
+import { verifyOf, type WorkRow } from "../core/store.js";
 import {
   GRID_STAGES,
   STAGE_LABELS,
@@ -56,7 +56,7 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
     if (!cell.count) return "normal";
     if (stage === "failed") return "red";
     const age = cell.oldestSince === null ? 0 : now - cell.oldestSince;
-    if (stage === "needs_you") return age > NEEDS_RED_MS ? "red" : "amber";
+    if (stage === "needs_you" || stage === "verifying") return age > NEEDS_RED_MS ? "red" : "amber";
     const exp = expectedMs(pipeline, stage);
     if (!exp) return "normal";
     return age > 3 * exp ? "red" : age > exp ? "amber" : "normal";
@@ -79,6 +79,7 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
   const failed: AttentionItem[] = [];
   const overdue: (AttentionItem & { red: boolean })[] = [];
   const unrouted: AttentionItem[] = [];
+  const checks: AttentionItem[] = [];
   const builders = workers.filter((w) => w.role === "builder" && w.enabled);
   const item = (w: WorkRow, detail?: string): AttentionItem => ({ id: w.id, title: w.title, pipeline: w.pipeline, stage: w.stage, detail: detail ?? w.reason ?? undefined, ageMs: now - w.stage_since });
 
@@ -94,7 +95,7 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
       totals.failed24h++;
     } else {
       totals.active++;
-      if (w.stage === "needs_you") totals.needsYou++;
+      if (w.stage === "needs_you" || w.stage === "verifying") totals.needsYou++;
     }
     if (!stage) continue;
     const cell = rowOf(w.pipeline).cells[stage];
@@ -102,7 +103,8 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
     const since = w.stage === "failed" ? w.updated_at : w.stage_since;
     if (cell.oldestSince === null || since < cell.oldestSince) cell.oldestSince = since;
 
-    if (w.stage !== "failed" && w.stage !== "needs_you") {
+    if (w.stage === "verifying") checks.push(item(w, verifyOf(w)?.reason));
+    else if (w.stage !== "failed" && w.stage !== "needs_you") {
       const exp = expectedMs(w.pipeline, w.stage);
       const age = now - w.stage_since;
       if (exp && age > exp) overdue.push({ ...item(w, `${STAGE_LABELS[w.stage] ?? w.stage} for ${fmtAge(age)}, expected ${fmtAge(exp)}`), red: age > 3 * exp });
@@ -156,6 +158,15 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
       action: { label: "Answer", page: "needs" },
     });
   }
+  if (checks.length)
+    groups.push({
+      key: "verify",
+      kind: "verify",
+      severity: checks.some((i) => i.ageMs > NEEDS_RED_MS) ? "red" : "amber",
+      title: `${checks.length} ${checks.length === 1 ? "item" : "items"} waiting for your check`,
+      items: checks,
+      action: { label: "Check", page: "needs" },
+    });
   if (unrouted.length)
     groups.push({
       key: "unrouted",

@@ -1195,3 +1195,8 @@ pre.raw {
     outline: 2px solid var(--bad);
   }
 }
+
+ul.plain {
+  list-style: none;
+  padding-left: 0;
+}

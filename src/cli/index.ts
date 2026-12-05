@@ -28,6 +28,10 @@ Usage: ns <command> [--json]
   approve <id>...                Runs each approval's actions once
   reject <id> [--note "text"]
   answer <id> "text" | answer <id> --choice C
+  verify list                    Work waiting for you to check it by hand
+  verify approve <id> ["note"]   Checked and good: on to delivery
+  verify changes <id> "notes"    Checked; the builder makes these changes
+  verify preview|open|session <id> [--stop]   Preview, open the folder, continue the session
 
   pipeline|worker|connector|provider list
   pipeline|worker|connector|provider show <id>
@@ -139,6 +143,23 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       return { cmd: "needs.reject", args: { id: need(b, "id"), note: str(flags.note) }, text: () => "Rejected." };
     case "answer":
       return { cmd: "needs.answer", args: { id: need(b, "id"), text: c, choice: str(flags.choice) }, text: () => "Answered." };
+    case "verify":
+      switch (b) {
+        case "list":
+        case undefined:
+          return { cmd: "verify.list", text: (r) => table(r, ["id", "pipeline", "title", "reason"]) };
+        case "approve":
+          return { cmd: "verify.approve", args: { id: need(c, "id"), note: rest[0] }, text: () => "Approved; it goes on to delivery." };
+        case "changes":
+          return { cmd: "verify.changes", args: { id: need(c, "id"), notes: need(rest[0], '"notes"') }, text: () => "Sent back to the builder with your notes." };
+        case "preview":
+          return { cmd: "verify.preview", args: { id: need(c, "id"), stop: !!flags.stop }, text: (r) => (r.stopped !== undefined ? (r.stopped ? "Stopped the preview." : "No preview was running.") : `Started the preview in ${r.cwd}.`) };
+        case "open":
+          return { cmd: "verify.open-folder", args: { id: need(c, "id") }, text: (r) => `Opened ${r.dir}.` };
+        case "session":
+          return { cmd: "verify.open-session", args: { id: need(c, "id") }, text: (r) => `Opened session ${r.session} in ${r.cwd}. Close that window when you're done.` };
+      }
+      break;
     case "needs":
       if (b === "list" || !b) return { cmd: "needs.list", args: { all: !!flags.all }, text: (r) => table(r, ["id", "work_id", "status", "worker", "question"]) };
       break;

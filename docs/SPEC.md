@@ -45,8 +45,9 @@ A route is `{type, target?, description?, builder?, outlet?, monitor?}`; the fir
 ## 2. Stages
 
 ```
-intake → triaging → ready → building → delivering → monitoring → done
+intake → triaging → ready → building → [verifying] → delivering → monitoring → done
                       ↘ waiting        (no builder, no capacity, automation off, paused)
+verifying → (approve) → delivering | (request changes) → building
 any step → needs_you → (answer) → the same step again
 any step → failed (after the retries) | cancelled
 ```
@@ -77,10 +78,28 @@ any step → failed (after the retries) | cancelled
   - Failed undo calls can be tried again: **Undo again** on the item, or `ns work undo-again <id>`.
 - **Outcomes:**
   - Triage: `ready`, `close` or `needs_you`.
-  - Builder: `done {result}` or `needs_you`.
+  - Builder: `done {result, verify?}` or `needs_you`.
   - Outlet: `done`, `wait {nextSec}` or `needs_you`.
   - Monitor: `done`, `wait`, `rework {reason}` or `needs_you`. Rework sends the work back to its
     builder with `work.rework` set; the builder resumes its own session and workspace.
+- **Verifying (your check by hand):** a builder's `verify` setting decides whether you check its
+  work before delivery:
+  - `off` (default): only when the builder's own outcome asks (`done {result, verify: {reason,
+    checklist?}}`).
+  - `always`.
+  - `when` + a sentence (e.g. "the issue has the needs-manual-verification label"): the decision
+    maker judges it once per item, before the first build, from the item's title, type, origin and
+    description (marked untrusted). The answer and reason go on the timeline.
+  - Also on the setting: a `checklist` (one per line) and an optional `preview` command
+    (`{command, args}`, started on request in the work's folder, never through a shell).
+  - After the build the item waits in `verifying`, keeping its workspace and session. It isn't
+    dispatched, so it survives restarts; it counts as time waiting on you.
+  - **Approve and continue** goes on to the outlet (or finishes). **Request changes** sends your
+    notes to the builder as `work.rework`; it resumes its session and the item is checked again.
+  - **Open in Claude Code** opens the build's own session (`claude --resume <id>`, the same
+    session, not a fork) in a window of its own. The item is held by you until that window closes;
+    approve and request changes wait for it.
+  - Cancel works as anywhere else and stops a running preview.
 - **Needs you:** a question (optionally with choices), or an approval carrying `actions` (connector
   writes).
   - Approving runs each action once, records the results and links (for example "issue" or "pr"),
@@ -307,6 +326,9 @@ in [GITHUB.md](GITHUB.md).
     secret names but never values. `ns pipeline import p.yml [--dry-run]` makes them elsewhere with
     automation off and prints the secrets to set.
 - **Processes** are spawned with argument arrays only, never through a shell.
+- **Verify commands:** `ns verify list`, `ns verify approve <id> ["note"]`, `ns verify changes <id>
+  "notes"`, `ns verify preview <id> [--stop]`, `ns verify open <id>` (the folder), `ns verify
+  session <id>` (Open in Claude Code).
 
 **Home:** `%LOCALAPPDATA%\night-shift-2`, or `night-shift-2-dev` for unpackaged runs, or
 `NIGHT_SHIFT_HOME` when set. It holds:
@@ -334,7 +356,9 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   the pipeline's `expected` setting or a default.
 - **Flow**, **Lanes** (one pipeline's board), **Work** (list, filters, detail with timeline and
   actions), **Needs you**.
-- **Verify:** a thin view of delivered work being followed up. The real Verify stage isn't built.
+- **Verify:** the items waiting for your check, each with its reason, checklist, Launch preview,
+  Open folder, Open in Claude Code, Approve and continue, and Request changes; then delivered work
+  being followed up. The same cards appear on Needs you and on the work's detail page.
 - **Runs** (`runs.list`) and **Usage** (`usage.summary`: range, compare, breakdowns, CSV).
 - **Pipelines:** list, templates, and the five-step editor.
 - **Settings:** connectors, workers, providers, models, modules, app.
@@ -342,10 +366,10 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 ## Not built yet
 
 These parts of the plan aren't built yet:
-- the Verify stage (manual verification cards, Open in Claude Code);
+- a chat into the build's session from the verify card (Request changes sends notes instead), and
+  screenshots on the card;
 - budgets, spend caps and provider failover;
 - expected times suggested from real runs (median and 90th percentile, Auto);
-- the Anthropic API provider;
 - prompt version history;
 - transcript retention pruning;
 - PowerShell tab completion;

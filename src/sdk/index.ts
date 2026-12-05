@@ -171,8 +171,10 @@ export interface WorkView {
   origin: { connector: string; ref: string; url?: string; data?: unknown };
   links: Link[];
   result: WorkResult | null;
-  /** Set when a monitor sent the work back to its builder. */
+  /** Set when a monitor, or the owner's check, sent the work back to its builder. */
   rework: string | null;
+  /** Set when the owner checks this work by hand before it's delivered (the builder's verify setting). */
+  verify?: { reason: string } | null;
 }
 
 export interface WorkResult {
@@ -216,7 +218,11 @@ export type TriageOutcome =
   | { kind: "close"; reason: string }
   | NeedsYou;
 
-export type BuildOutcome = { kind: "done"; result: WorkResult } | NeedsYou;
+/**
+ * A build's result. `verify` asks the owner to check the work by hand before it's delivered, even
+ * when the builder's verify setting wouldn't: give the reason and, optionally, what to check.
+ */
+export type BuildOutcome = { kind: "done"; result: WorkResult; verify?: { reason: string; checklist?: string[] } } | NeedsYou;
 
 export type DeliverOutcome = { kind: "done"; outcome?: string } | { kind: "wait"; nextSec?: number } | NeedsYou;
 
@@ -404,6 +410,11 @@ export interface ProviderImpl {
   /** False when `listModels` gives only some of the ids the provider accepts (e.g. aliases). */
   modelsComplete?: boolean;
   status?(): Promise<ProviderStatus>;
+  /**
+   * Opens one of this provider's sessions for the owner to continue by hand, in a window of its
+   * own (e.g. `claude --resume <id>` in a terminal). Resolves when that window closes.
+   */
+  openSession?(req: { sessionId: string; cwd: string }): Promise<void>;
 }
 
 export interface ProviderModule {

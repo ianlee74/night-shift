@@ -111,6 +111,19 @@ export default defineProvider({
     }
 
     return {
+      /**
+       * Continues a session by hand: `claude --resume <id>` in a console window of its own, in the
+       * work's folder, with this instance's account. The same session, not a fork.
+       */
+      async openSession(req) {
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.sessionId)) throw new Error("That isn't a session id");
+        const e = await env();
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(file!, [...pre, "--resume", req.sessionId], { cwd: req.cwd, env: e, stdio: "ignore", detached: true, windowsHide: false });
+          child.once("error", reject);
+          child.once("exit", () => resolve());
+        });
+      },
       async ask(req) {
         // Claude Code's validator doesn't know zod's draft 2020-12 "$schema" URI and rejects the
         // whole schema, so drop that key (the schema itself is plain enough for any draft).

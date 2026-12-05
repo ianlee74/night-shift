@@ -7,7 +7,7 @@ import { z } from "zod";
  */
 
 /** Stages a notice can be sent on. */
-export const NOTIFY_STAGES = ["done", "failed", "needs_you", "cancelled", "monitoring", "waiting"] as const;
+export const NOTIFY_STAGES = ["done", "failed", "needs_you", "verifying", "cancelled", "monitoring", "waiting"] as const;
 
 const id = z
   .string()
@@ -55,6 +55,20 @@ export const Accept = z.object({
 /** Owner's model choices by task kind ("default" applies to every task without its own list). */
 export const ModelOverrides = z.record(z.string(), z.array(z.object({ provider: z.string().min(1), model: z.string().min(1).optional() })));
 
+/**
+ * A builder's manual check. `when` is a rule in plain words ("the issue has the
+ * needs-manual-verification label"), judged by the decision maker before the build starts.
+ */
+export const Verify = z.object({
+  mode: z.enum(["off", "always", "when"]).default("off"),
+  when: z.string().default(""),
+  /** What to check, one item per line, shown on the verify card. */
+  checklist: z.string().default(""),
+  /** A command that starts a preview (e.g. a dev server), run in the work's folder on request. */
+  preview: z.object({ command: z.string().min(1), args: z.array(z.string()).default([]) }).optional(),
+});
+export type Verify = z.infer<typeof Verify>;
+
 export const WorkerConfig = z.object({
   id,
   name: z.string().min(1),
@@ -77,6 +91,8 @@ export const WorkerConfig = z.object({
   intervalSec: z.number().int().min(5).default(300),
   /** Model choices by task kind; override the pipeline's and the app's. */
   models: ModelOverrides.optional(),
+  /** Builders: whether the owner checks the work by hand before it's delivered. */
+  verify: Verify.optional(),
 });
 export type WorkerConfig = z.infer<typeof WorkerConfig>;
 

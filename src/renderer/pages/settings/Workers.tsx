@@ -25,6 +25,13 @@ export interface Worker {
   priority: number;
   intervalSec: number;
   models?: Record<string, Choice[]>;
+  verify?: VerifySetting;
+}
+interface VerifySetting {
+  mode: "off" | "always" | "when";
+  when: string;
+  checklist: string;
+  preview?: { command: string; args: string[] };
 }
 interface Preset {
   module: string;
@@ -287,6 +294,8 @@ function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel
         </button>
       </section>
 
+      {v.role === "builder" && <VerifyEditor v={v.verify} onChange={(verify) => set({ verify })} />}
+
       {v.role !== "triage" && (
         <section className="card">
           <h2>{v.role === "builder" ? "Kinds of work it takes" : "Kinds of result it handles"}</h2>
@@ -329,5 +338,54 @@ function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel
         </Modal>
       )}
     </div>
+  );
+}
+
+/** Splits a command line into words; double quotes keep spaces. No shell is ever involved. */
+export function splitArgs(line: string): string[] {
+  const out: string[] = [];
+  for (const m of line.matchAll(/"([^"]*)"|(\S+)/g)) out.push(m[1] ?? m[2]!);
+  return out;
+}
+const joinArgs = (p?: { command: string; args: string[] }) => (p ? [p.command, ...p.args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ") : "");
+
+/** The builder's hand check: off, always, or when a rule (a plain sentence) holds for the work. */
+function VerifyEditor({ v, onChange }: { v?: VerifySetting; onChange(v: VerifySetting | undefined): void }) {
+  const cur: VerifySetting = v ?? { mode: "off", when: "", checklist: "" };
+  const [preview, setPreview] = useState(joinArgs(cur.preview));
+  const set = (p: Partial<VerifySetting>) => onChange({ ...cur, ...p });
+  return (
+    <section className="card">
+      <h2>Your check</h2>
+      <p className="dim small">Stop after the build so you can check the work by hand before it's delivered. The builder can also ask for a check on its own.</p>
+      <div className="row">
+        <Field label="Check by hand">
+          <select value={cur.mode} onChange={(e) => set({ mode: e.target.value as VerifySetting["mode"] })}>
+            <option value="off">Only when the builder asks</option>
+            <option value="always">Always</option>
+            <option value="when">When this is true…</option>
+          </select>
+        </Field>
+      </div>
+      {cur.mode === "when" && (
+        <Field label="When" help="Plain words, checked by the decision maker before the build starts. Example: the GitHub issue has the needs-manual-verification label.">
+          <input className="grow" value={cur.when} onChange={(e) => set({ when: e.target.value })} />
+        </Field>
+      )}
+      <Field label="Checklist" help="What to check, one per line. Shown on the check card.">
+        <textarea rows={3} value={cur.checklist} onChange={(e) => set({ checklist: e.target.value })} />
+      </Field>
+      <Field label="Preview command" help="Optional. Started on request in the work's folder, without a shell. Example: npm run dev">
+        <input
+          className="grow"
+          value={preview}
+          onChange={(e) => setPreview(e.target.value)}
+          onBlur={() => {
+            const a = splitArgs(preview);
+            set({ preview: a.length ? { command: a[0]!, args: a.slice(1) } : undefined });
+          }}
+        />
+      </Field>
+    </section>
   );
 }
