@@ -22,7 +22,7 @@ Night Shift 1, the GitHub-only web daemon, is kept under `legacy/` for reference
 1. Install from `Night Shift Setup <version>.exe`. It's a per-user install and needs no admin
    rights. It adds `ns` to your PATH.
 2. On first start, add a provider: Claude Code signed in locally, or an API key for Claude Code,
-   OpenAI or TypeSafe.ai.
+   the Anthropic API, OpenAI or TypeSafe.ai.
 3. Add a pipeline from a template, or import Night Shift 1 projects. **New pipelines start with
    automation off.** Review them, then turn automation on.
 
