@@ -21,6 +21,8 @@ extraResources:
     to: skills
     filter: ["**/*"]
 win:
+  # The logo: build/icon.svg, rendered by scripts/render-icon.cjs and scripts/make-ico.py.
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: [x64]
@@ -31,6 +33,8 @@ nsis:
   deleteAppDataOnUninstall: false
   include: build/installer.nsh
   shortcutName: Night Shift
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
 publish:
   provider: github
   owner: ianlee74
