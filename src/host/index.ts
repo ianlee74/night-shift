@@ -8,6 +8,7 @@ import { Registry } from "../core/modules.js";
 import { files, pipeName } from "../shared/home.js";
 import type { AppStatus, HostMessage, HostRequest } from "../shared/protocol.js";
 import { coreCommands, dispatch, type CommandTable } from "./commands.js";
+import { Designer, designCommands } from "./designer.js";
 import { DesktopBridge, desktopCommands } from "./desktop.js";
 import { engineCommands } from "./engine-commands.js";
 import { Notifier } from "./notifier.js";
@@ -82,6 +83,7 @@ async function main() {
     paused: engine.paused,
     storage: storage.info,
   });
+  const designer = new Designer({ engine, home, table: () => table, publish, bridge });
   const table: CommandTable = {
     ...coreCommands({
       status,
@@ -92,6 +94,7 @@ async function main() {
     }),
     ...engineCommands({ engine, home, modulesDir, reloadModules }),
     ...desktopCommands({ desktop, notifier, store: engine.store }),
+    ...designCommands(designer),
   };
 
   port.on("message", async (e: { data: HostRequest }) => {
