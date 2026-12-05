@@ -60,6 +60,17 @@ export default defineWorker({
       accepts: [{ type: "text-reply" }],
     },
   ],
+  /** Puts a Freshdesk ticket's status back; posted notes and Slack replies are undone from their links. */
+  async undo(_work, ctx) {
+    const s = ctx.state.get<{ connector: string; ticketId: number; status: string }>("statusBefore");
+    if (!s) return [];
+    try {
+      await ctx.connectors.get(s.connector).call("update_ticket", { ticketId: s.ticketId, status: s.status });
+      return [`put ticket #${s.ticketId} back to ${s.status}`];
+    } catch (e) {
+      return [`couldn't put ticket #${s.ticketId} back to ${s.status}: ${(e as Error).message}`];
+    }
+  },
   async deliver(work, ctx) {
     const c = ctx.worker.config as Cfg;
     const data = (work.result?.data ?? {}) as { text?: string };
@@ -91,6 +102,13 @@ function ask(question: string, action: ProposedAction): DeliverOutcome {
   return { kind: "needs_you", question, actions: [action] };
 }
 
+const STATUS_NAME: Record<number, string> = { 2: "open", 3: "pending", 4: "resolved", 5: "closed" };
+
+function slackPosted(ctx: Ctx, id: string, channel: string, r: unknown) {
+  const ts = (r as { ts?: string } | undefined)?.ts;
+  if (ts) ctx.created({ connector: id, ref: `${channel}:${ts}`, title: "Slack reply", role: "reply", undo: { tool: "delete_message", input: { channel, ts }, summary: "Delete the Slack reply" } });
+}
+
 /** `once` keys per reply, so a reworked reply is posted again. */
 const key = (t: string) => createHash("sha1").update(t).digest("hex").slice(0, 12);
 const preview = (t: string) => (t.length > 140 ? `${t.slice(0, 140)}…` : t);
@@ -106,12 +124,20 @@ async function freshdesk(work: WorkView, ctx: Ctx, c: Cfg, id: string, ref: stri
       if (!a) return ask(`Send this reply to the customer on ticket #${ticketId}?\n\n${text}`, { connector: id, tool: "reply", input, summary: `Reply on ticket #${ticketId}: "${preview(text)}"` });
       if (!a.approved) return { kind: "done", outcome: "The reply wasn't approved; nothing was sent." };
     } else await ctx.once(`post:${key(text)}`, () => h.call("reply", input));
+    // An email to the customer can't be unsent, so a cancel lists it for you instead.
+    ctx.created({ connector: id, ref: `${ticketId}:reply:${key(text)}`, title: `Reply sent to the customer on ticket #${ticketId}`, role: "reply" });
     posted = "replied to the customer";
   } else {
-    await ctx.once(`post:${key(text)}`, () => h.call("add_note", { ticketId, body: text, private: true }));
+    const n = await ctx.once(`post:${key(text)}`, () => h.call<{ id: number }>("add_note", { ticketId, body: text, private: true }));
+    if (n?.id) ctx.created({ connector: id, ref: `${ticketId}:note:${n.id}`, title: `Private note on ticket #${ticketId}`, role: "note", undo: { tool: "delete_note", input: { noteId: n.id }, summary: `Delete the note on ticket #${ticketId}` } });
     posted = "added a private note";
   }
-  if (c.freshdesk.status) await ctx.once(`status:${key(text)}`, () => h.call("update_ticket", { ticketId, status: c.freshdesk.status }));
+  if (c.freshdesk.status) {
+    const before = await ctx.once(`status-before:${key(text)}`, () => h.call<{ status: number }>("get_ticket", { ticketId }).catch(() => null));
+    const was = before ? STATUS_NAME[before.status] : undefined;
+    if (was && !ctx.state.get("statusBefore")) ctx.state.set("statusBefore", { connector: id, ticketId, status: was });
+    await ctx.once(`status:${key(text)}`, () => h.call("update_ticket", { ticketId, status: c.freshdesk.status }));
+  }
   return { kind: "done", outcome: `Ticket #${ticketId}: ${posted}${c.freshdesk.status ? `, status ${c.freshdesk.status}` : ""}.` };
 }
 
@@ -125,9 +151,13 @@ async function slack(work: WorkView, ctx: Ctx, c: Cfg, id: string, ref: string, 
     const a = approval(ctx);
     if (!a) return ask(`Reply in the Slack thread "${work.title}"?\n\n${text}`, { connector: id, tool: "reply_in_thread", input, summary: `Reply in Slack thread: "${preview(text)}"` });
     if (!a.approved) return { kind: "done", outcome: "The reply wasn't approved; nothing was posted." };
-  } else await ctx.once(`post:${key(text)}`, () => h.call("reply_in_thread", input));
+    slackPosted(ctx, id, channel, a.results?.[0]);
+  } else slackPosted(ctx, id, channel, await ctx.once(`post:${key(text)}`, () => h.call("reply_in_thread", input)));
   const done = c.slack.doneReaction;
-  if (done) await ctx.once(`reaction:${key(text)}`, () => h.call("add_reaction", { channel, ts: threadTs, name: done }));
+  if (done) {
+    const r = await ctx.once(`reaction:${key(text)}`, () => h.call<{ already?: boolean }>("add_reaction", { channel, ts: threadTs, name: done }));
+    if (!r?.already) ctx.created({ connector: id, ref: `${channel}:${threadTs}:${done}`, title: `:${done}: reaction`, role: "reaction", undo: { tool: "remove_reaction", input: { channel, ts: threadTs, name: done }, summary: `Remove the :${done}: reaction` } });
+  }
   return { kind: "done", outcome: "Replied in the Slack thread." };
 }
 
@@ -142,5 +172,6 @@ async function other(work: WorkView, ctx: Ctx, c: Cfg, id: string, ref: string, 
     if (!a) return ask(`Post this reply through ${id}?\n\n${text}`, { connector: id, tool: c.other.tool, input, summary: `${id}.${c.other.tool}: "${preview(text)}"` });
     if (!a.approved) return { kind: "done", outcome: "The reply wasn't approved; nothing was posted." };
   } else await ctx.once(`post:${key(text)}`, () => ctx.connectors.get(id).call(c.other!.tool, input));
+  ctx.created({ connector: id, ref: `${c.other.tool}:${key(text)}`, title: `Reply posted through ${id}.${c.other.tool}`, role: "reply" });
   return { kind: "done", outcome: `Posted through ${id}.` };
 }

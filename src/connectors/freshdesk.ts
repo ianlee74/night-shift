@@ -99,6 +99,7 @@ export default defineConnector({
       { name: "search_tickets", access: "read", description: "Search tickets with a Freshdesk query, e.g. \"status:2 AND priority:3\".", input: (z) => z.object({ query: z.string().min(1).max(500) }) },
       { name: "add_note", access: "write", description: "Add a note to a ticket. Private (agents only) unless private is false.", input: (z) => z.object({ ticketId: id(z), body: z.string().min(1), private: z.boolean().default(true) }) },
       { name: "reply", access: "write", description: "Send a public reply to the customer on a ticket.", input: (z) => z.object({ ticketId: id(z), body: z.string().min(1) }) },
+      { name: "delete_note", access: "write", description: "Delete a note (a conversation) from a ticket, e.g. one Night Shift added.", input: (z) => z.object({ noteId: id(z) }) },
       {
         name: "update_ticket",
         access: "write",
@@ -145,6 +146,10 @@ export default defineConnector({
           case "reply": {
             const n = await api<any>("POST", `/api/v2/tickets/${i.ticketId}/reply`, { body: i.body });
             return { id: n.id };
+          }
+          case "delete_note": {
+            await api("DELETE", `/api/v2/conversations/${i.noteId}`);
+            return { deleted: i.noteId };
           }
           case "update_ticket": {
             const body: Record<string, unknown> = {};

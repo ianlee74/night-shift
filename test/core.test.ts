@@ -28,10 +28,12 @@ let st: {
   badInput: boolean;
   released: string[];
   cleanups: number;
+  renewed: string[];
+  undone: string[];
   aiKind: string;
 };
 beforeEach(() => {
-  st = { tickets: [], claimedElsewhere: new Set(), issues: [], prs: 0, notes: [], buildFailures: 0, gate: null, issueGate: null, badInput: false, released: [], cleanups: 0, aiKind: "code" };
+  st = { tickets: [], claimedElsewhere: new Set(), issues: [], prs: 0, notes: [], buildFailures: 0, gate: null, issueGate: null, badInput: false, released: [], renewed: [], undone: [], cleanups: 0, aiKind: "code" };
 });
 
 const tickets = defineConnector({
@@ -51,6 +53,7 @@ const tickets = defineConnector({
     claimMethods: ["tag"],
     claim: async (ref) => !st.claimedElsewhere.has(ref),
     release: async (ref) => void st.released.push(ref),
+    renew: async (ref) => void st.renewed.push(ref),
   }),
 });
 
@@ -63,6 +66,8 @@ const repo = defineConnector({
       { name: "read_issue", access: "read", description: "Reads an issue" },
       { name: "create_issue", access: "write", description: "Creates an issue", input: (z) => z.object({ title: z.string(), body: z.string() }) },
       { name: "open_pr", access: "write", description: "Opens a PR" },
+      { name: "close_issue", access: "write", description: "Closes an issue", input: (z) => z.object({ ref: z.string() }) },
+      { name: "close_pr", access: "write", description: "Closes a PR", input: (z) => z.object({ pr: z.number() }) },
     ],
     call: async (tool, input: any) => {
       if (tool === "create_issue") {
@@ -72,6 +77,7 @@ const repo = defineConnector({
         return { ref, url: `https://example.test/issues/${ref.slice(1)}`, title: input.title };
       }
       if (tool === "open_pr") return { pr: ++st.prs };
+      if (tool === "close_issue" || tool === "close_pr") st.undone.push(`${tool} ${input.ref ?? input.pr}`);
       return {};
     },
   }),
@@ -103,7 +109,7 @@ const triage = defineWorker({
       return {
         kind: "needs_you",
         question: "Create an issue for this?",
-        actions: [{ connector: "repo", tool: "create_issue", input: st.badInput ? { title: work.title } : { title: work.title, body: work.description }, summary: `Create issue "${work.title}"`, link: { role: "issue" } }],
+        actions: [{ connector: "repo", tool: "create_issue", input: st.badInput ? { title: work.title } : { title: work.title, body: work.description }, summary: `Create issue "${work.title}"`, link: { role: "issue", undo: { tool: "close_issue", summary: "Close the issue" } } }],
       };
     if (ans.approved === false) return { kind: "close", reason: `rejected: ${ans.text ?? ""}` };
     return { kind: "ready", type: "code", target: "repo", description: `Fix: ${work.title}` };
@@ -122,7 +128,12 @@ const builder = defineWorker({
       throw new Error("build broke");
     }
     const pr = await ctx.once("pr", () => ctx.connectors.get("repo").call<{ pr: number }>("open_pr", {}));
+    ctx.created({ connector: "repo", ref: `pr${pr.pr}`, role: "pr", undo: { tool: "close_pr", input: { pr: pr.pr }, summary: `Close PR ${pr.pr}` } });
     return { kind: "done", result: { kind: "pr", data: { pr: pr.pr, rework: work.rework } } };
+  },
+  undo: async () => {
+    st.undone.push("builder's own undo");
+    return ["reset the build"];
   },
   cleanup: async () => void st.cleanups++,
 });
@@ -203,6 +214,45 @@ const ticket = (ref: string, body = "please fix the crash", version = "1"): Inta
 
 // ───────────── tests ─────────────
 describe("core scheduler", () => {
+  it("renews open work's external claims every ten minutes until the work ends", async () => {
+    const { e, s, settle, clock } = setup();
+    st.tickets = [ticket("T1")];
+    await settle();
+    expect(s.listWork()[0]!.stage).toBe("needs_you");
+    const first = st.renewed.length;
+    clock.now += 5 * 60_000;
+    await settle(2);
+    expect(st.renewed.length).toBe(first); // not yet due
+    clock.now += 6 * 60_000;
+    await settle(2);
+    expect(st.renewed.slice(first)).toEqual(["T1"]); // waiting on you still keeps the claim
+    e.cancel(s.listWork()[0]!.id);
+    await e.idle();
+    clock.now += 11 * 60_000;
+    await settle(2);
+    expect(st.renewed.slice(first)).toEqual(["T1"]);
+  });
+
+  it("cancel undoes what the work made, newest first, and lists it beforehand", async () => {
+    const { e, s, settle } = setup();
+    st.tickets = [ticket("T1")];
+    await settle();
+    await e.approve(s.listNeeds({ open: true })[0]!.id);
+    await settle(3); // built and delivered; the monitor's first check sends it back for rework
+    const id = s.listWork()[0]!.id;
+    expect(st.prs).toBe(1);
+    const plan = e.undoPlan(id);
+    expect(plan.undo.map((u) => u.summary)).toEqual(["Close the issue", "Close PR 1"]);
+    if (s.work(id)!.stage === "done") throw new Error("finished before it could be cancelled");
+    e.cancel(id);
+    await e.idle();
+    await settle(1);
+    expect(st.undone).toEqual(["builder's own undo", "close_pr 1", "close_issue #1"]);
+    expect(e.undoPlan(id).undo).toEqual([]);
+    const tl = s.timeline(id).map((t: any) => t.text);
+    expect(tl).toEqual(expect.arrayContaining(["Undone: Close PR 1", "Undone: Close the issue", "builder: reset the build"]));
+  });
+
   it("runs the cross-system case: ticket → approved issue → build → deliver → monitor with one rework", async () => {
     const { e, s, settle, clock } = setup();
     st.tickets = [ticket("T1")];

@@ -453,6 +453,10 @@ export default defineConnector({
             "Merges a pull request when GitHub says it can (checks and reviews as the repo requires), it targets the default branch and nobody holds it. With sha, only if the head is still that commit.",
           input: (z) => z.object({ ref: z.string().min(3), sha: z.string().optional(), method: z.enum(["merge", "squash", "rebase"]).optional() }),
         },
+        { name: "close_pr", access: "write", description: "Closes a pull request without merging, with an optional comment.", input: (z) => z.object({ ref: z.string().min(3), comment: z.string().max(60_000).optional() }) },
+        { name: "reopen_issue", access: "write", description: "Reopens a closed issue.", input: (z) => z.object({ ref: z.string().min(3) }) },
+        { name: "delete_comment", access: "write", description: "Deletes a comment (by id) on an issue or PR.", input: (z) => z.object({ ref: z.string().min(3), id: z.number().int() }) },
+        { name: "delete_branch", access: "write", description: "Deletes a branch in a configured repo. Never the default branch.", input: (z) => z.object({ repo: z.string().optional(), branch: z.string().min(1) }) },
         { name: "keep_claim", access: "write", description: "Renews this machine's claims on an issue or PR so they don't expire while the work goes on.", input: (z) => z.object({ ref: z.string().min(3) }) },
       ],
 
@@ -543,6 +547,28 @@ export default defineConnector({
             await g.closeIssue(repo, number, a.reason ?? "completed");
             return { ref: refOf(repo, number), closed: true };
           }
+          case "close_pr": {
+            const { repo, number } = refIn(a.ref);
+            if (a.comment) await g.postComment(repo, number, a.comment);
+            await g.closePR(repo, number);
+            return { ref: refOf(repo, number), closed: true };
+          }
+          case "reopen_issue": {
+            const { repo, number } = refIn(a.ref);
+            await g.reopenIssue(repo, number);
+            return { ref: refOf(repo, number), reopened: true };
+          }
+          case "delete_comment": {
+            const { repo } = refIn(a.ref);
+            await g.deleteComment(repo, a.id);
+            return { deleted: a.id };
+          }
+          case "delete_branch": {
+            const r = repoOf(a.repo);
+            if (a.branch === (await defaultBranch(r))) throw new Error(`${a.branch} is ${r.repo}'s default branch`);
+            await g.deleteBranch(r.repo, a.branch);
+            return { repo: r.repo, deleted: a.branch };
+          }
           case "create_issue": {
             const r = repoOf(a.repo);
             const i = await g.createIssue(r.repo, { title: a.title, body: a.body ?? "", labels: a.labels });
@@ -605,6 +631,10 @@ export default defineConnector({
           return true;
         }
         throw new Error(`The GitHub connector can't claim with "${method}"`);
+      },
+      async renew(ref, method) {
+        // Only comment claims expire; assignee and label claims last until released.
+        if (method === "comment") await keepClaim(ref);
       },
       async release(ref, method) {
         const g = await gh();

@@ -144,6 +144,9 @@ export interface GitHub {
   removeAssignees(repo: string, n: number, logins: string[]): Promise<void>;
   issueEvents(repo: string, n: number): Promise<IssueEvent[]>;
   closeIssue(repo: string, n: number, reason: "completed" | "not_planned"): Promise<void>;
+  reopenIssue(repo: string, n: number): Promise<void>;
+  closePR(repo: string, n: number): Promise<void>;
+  deleteComment(repo: string, id: number): Promise<void>;
   updatePRBody(repo: string, n: number, body: string): Promise<void>;
   permission(repo: string, login: string): Promise<Permission>;
 
@@ -601,6 +604,16 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     },
     async closeIssue(repo, n, reason) {
       await json("PATCH", `/repos/${repo}/issues/${n}`, { state: "closed", state_reason: reason });
+    },
+    async reopenIssue(repo, n) {
+      await json("PATCH", `/repos/${repo}/issues/${n}`, { state: "open" });
+    },
+    async closePR(repo, n) {
+      await json("PATCH", `/repos/${repo}/pulls/${n}`, { state: "closed" });
+    },
+    async deleteComment(repo, id) {
+      const res = await request("DELETE", `/repos/${repo}/issues/comments/${id}`);
+      if (!res.ok && res.status !== 404) throw new GitHubError(`GitHub ${res.status} deleting a comment`, res.status);
     },
     async updatePRBody(repo, n, body) {
       await json("PATCH", `/repos/${repo}/pulls/${n}`, { body });

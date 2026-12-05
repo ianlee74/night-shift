@@ -141,6 +141,8 @@ export default defineWorker({
     if (c.push && !ctx.dryRun) {
       const p = await run("git", ["-C", st.dir, "push", "--quiet", "origin", `HEAD:refs/heads/${st.branch}`], { timeoutMs: 300_000 });
       if (p.code !== 0) throw new Error(`git push failed: ${p.stderr.trim().slice(0, 300)}`);
+      if (!st.pushed && !maintenance)
+        ctx.created({ connector, ref: `${info.repo}@${st.branch}`, title: st.branch, role: "branch", undo: { tool: "delete_branch", input: { repo: info.repo, branch: st.branch }, summary: `Delete branch ${st.branch} in ${info.repo}` } });
       ctx.state.set("build", (st = { ...st, pushed: true }));
       ctx.log(`pushed ${st.branch} at ${head.slice(0, 12)}`);
     } else ctx.log(`${ctx.dryRun ? "dry run: " : ""}not pushing ${st.branch} (${head.slice(0, 12)})`);

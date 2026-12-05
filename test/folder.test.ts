@@ -121,6 +121,35 @@ describe("Folder connector", () => {
     expect(await f.call("read", { path: "bin.dat" })).toMatchObject({ binary: true });
   });
 
+  it("says how to undo each write, and restore puts files back from its trash", async () => {
+    const dir = tmp("ns-folder-");
+    const f = await open({ dir, watch: false });
+    const run = async (r: any) => {
+      for (const h of [...(Array.isArray(r.undo) ? r.undo : [r.undo])].reverse()) await f.call(h.tool, h.input);
+    };
+    put(dir, "a.md", "original");
+    const w = (await f.call("write", { path: "a.md", content: "changed" })) as any;
+    expect(w.undo).toMatchObject({ tool: "restore" });
+    await run(w);
+    expect(fs.readFileSync(path.join(dir, "a.md"), "utf8")).toBe("original");
+
+    const n = (await f.call("write", { path: "new.md", content: "x" })) as any;
+    expect(n.undo).toMatchObject({ tool: "delete", input: { path: "new.md" } });
+    await run(n);
+    expect(fs.existsSync(path.join(dir, "new.md"))).toBe(false);
+
+    put(dir, "b.md", "replaced");
+    const m = (await f.call("move", { from: "a.md", to: "b.md", overwrite: true })) as any;
+    await run(m);
+    expect(fs.readFileSync(path.join(dir, "a.md"), "utf8")).toBe("original");
+    expect(fs.readFileSync(path.join(dir, "b.md"), "utf8")).toBe("replaced");
+
+    const d = (await f.call("delete", { path: "a.md" })) as any;
+    await run(d);
+    expect(fs.readFileSync(path.join(dir, "a.md"), "utf8")).toBe("original");
+    await expect(f.call("restore", { backup: "../outside", path: "a.md" })).rejects.toThrow(/trash/);
+  });
+
   it("offers settled files that match the globs, with a content hash, and skips its own folder", async () => {
     const dir = tmp("ns-folder-");
     const f = await open({ dir, watch: false, settleMs: 5000, maxBodyKb: 1 });
@@ -281,6 +310,36 @@ describe("Folder to documents", () => {
     );
     expect(g.nodes.find((n) => n.key === "outlet:docs-outlet")!.counts.done24h).toBe(1);
     expect(g.totals).toMatchObject({ active: 0, done24h: 1 });
+  });
+
+  it("cancel undoes what the work did: the builder's new file goes to the trash", async () => {
+    const t = await app();
+    await t.call("provider.put", { config: { id: "cc", name: "Claude Code", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: true } });
+    await t.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: t.dir } });
+    const ask = { decision: "ready", kind: "document", title: "Notes", description: "Write it up.", reason: "notes", question: null };
+    const tri = await t.call("worker.show", { id: "docs-triage" });
+    await t.call("worker.put", { config: { ...tri, automation: true, config: { ...tri.config, instructions: `${tri.config.instructions}
+ASK:${JSON.stringify(ask)}` } } });
+    const b = await t.call("worker.show", { id: "docs-builder" });
+    const write = { path: "out/notes.md", content: "# Notes" };
+    await t.call("worker.put", { config: { ...b, automation: true, config: { ...b.config, instructions: `${b.config.instructions}
+CALL:docs_folder__write:${JSON.stringify(write)}` } } });
+    // The outlet stays off, so the work waits after the build.
+    const c = await t.call("connector.show", { id: "docs-folder" });
+    await t.call("connector.put", { config: { ...c, config: { ...c.config, settleMs: 0 } } });
+    await t.call("pipeline.automation", { id: "docs", on: true });
+
+    put(t.dir, "notes.txt", "Standup notes.");
+    await t.until(() => fs.existsSync(path.join(t.dir, "out", "notes.md")) && !!t.s.listWork({})[0]?.result);
+    const id = t.s.listWork({})[0]!.id;
+    const plan = await t.call("work.undo-plan", { id });
+    expect(plan.undo).toEqual([expect.objectContaining({ summary: "Remove out/notes.md" })]);
+
+    await t.call("work.cancel", { id });
+    await t.until(() => !fs.existsSync(path.join(t.dir, "out", "notes.md")));
+    await t.until(() => t.s.timeline(id).some((e: any) => String(e.text).includes("Undone: Remove out/notes.md")));
+    // The original stays where it was; only the work's own change is reversed.
+    expect(fs.existsSync(path.join(t.dir, "notes.txt"))).toBe(true);
   });
 
   it("lets triage choose only kinds of work the pipeline can route", async () => {

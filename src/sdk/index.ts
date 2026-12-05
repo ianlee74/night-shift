@@ -68,6 +68,11 @@ export interface ConnectorStatus {
 
 export interface ConnectorImpl {
   tools(): ToolDef[] | Promise<ToolDef[]>;
+  /**
+   * Runs a tool. A write tool may return `undo` (an UndoHint, or several, oldest first) in its
+   * result: how to reverse what it just did. Night Shift records it on the work item and runs it,
+   * newest first, if the work is cancelled, so workers and agent runs get undo for free.
+   */
   call(tool: string, input: unknown, ctx?: CallCtx): Promise<unknown>;
   /** Provider tools a grant to this connector adds to agent runs (read access is enough). */
   runTools?(): RunTools | undefined | Promise<RunTools | undefined>;
@@ -83,6 +88,8 @@ export interface ConnectorImpl {
   claimMethods?: string[];
   claim?(ref: string, method: string, holder: string): Promise<boolean>;
   release?(ref: string, method: string, holder: string): Promise<void>;
+  /** Keeps a claim alive. Night Shift calls it every few minutes while the work is open. */
+  renew?(ref: string, method: string, holder: string): Promise<void>;
   status?(): Promise<ConnectorStatus>;
   close?(): void | Promise<void>;
 }
@@ -127,8 +134,27 @@ export interface Link {
   title?: string;
   /** What this link is to the work, e.g. "origin", "issue", "pr". */
   role?: string;
-  /** Night Shift (an approved action) created it. */
+  /** Night Shift created it (a worker or an approved action). */
   created?: boolean;
+  /** How to reverse it when the work is cancelled: a tool call on the link's connector. */
+  undo?: UndoCall;
+  /** Set once the undo has run. */
+  undone?: boolean;
+}
+
+/** A write tool's own note on how to reverse it: a call to one of the same connector's tools. */
+export interface UndoHint {
+  tool: string;
+  input: Record<string, unknown>;
+  summary: string;
+}
+
+/** A connector tool call that reverses something, e.g. `close_pr {ref}`. */
+export interface UndoCall {
+  tool: string;
+  input: unknown;
+  /** One line: "Close PR owner/repo#12". */
+  summary: string;
 }
 
 export interface WorkView {
@@ -160,7 +186,8 @@ export interface ProposedAction {
   /** One line, shown on the approval: "Create issue 'Login fails' in harbor-lights". */
   summary: string;
   /** Add the tool's result (`{ref, url?, title?}`) to the work's links, with this role. */
-  link?: { role: string };
+  /** `undo` says how to reverse it on cancel; its input gets the result's `ref` unless it sets one. */
+  link?: { role: string; undo?: { tool: string; input?: Record<string, unknown>; summary?: string } };
 }
 
 /** Stop and ask the owner. The step runs again once it's answered, with the answer in `ctx.answers`. */
@@ -443,6 +470,11 @@ export interface Ctx {
   /** This worker's own secrets. Connector secrets are never visible here. */
   secrets: { get(name: string): Promise<string | undefined> };
   log(msg: string): void;
+  /**
+   * Records something this worker made outside Night Shift (an issue, a PR, a branch, a note, a
+   * file) on the work's links. With `undo`, cancelling the work reverses it.
+   */
+  created(link: { connector: string; ref: string; url?: string; title?: string; role: string; undo?: UndoCall }): void;
   workspace: { dir(): string };
   z: Zod;
   /** A test run: write tools are refused and nothing is saved. */
@@ -476,6 +508,12 @@ export interface WorkerModule {
   build?(work: WorkView, ctx: Ctx): Promise<BuildOutcome>;
   deliver?(work: WorkView, ctx: Ctx): Promise<DeliverOutcome>;
   check?(work: WorkView, ctx: Ctx): Promise<MonitorOutcome>;
+  /**
+   * Called when the work is cancelled, before `cleanup`: reverse what this worker did outside
+   * Night Shift that `ctx.created` didn't record (move files back, restore an edited file).
+   * Returns one line per thing undone or that couldn't be undone.
+   */
+  undo?(work: WorkView, ctx: Ctx): Promise<string[]>;
   /** Called once when the work ends (done, cancelled, failed), e.g. to remove a worktree. */
   cleanup?(work: WorkView, ctx: Ctx): Promise<void>;
 }

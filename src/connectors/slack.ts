@@ -262,6 +262,7 @@ export default defineConnector({
       { name: "reply_in_thread", access: "write", description: "Reply in a thread.", input: (z) => z.object({ channel: ch(z), threadTs: ts(z), text: z.string().min(1).max(40_000) }) },
       { name: "post_message", access: "write", description: "Post a new top-level message to a channel or DM.", input: (z) => z.object({ channel: ch(z), text: z.string().min(1).max(40_000) }) },
       { name: "add_reaction", access: "write", description: "Add an emoji reaction (name without colons) to a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: z.string().min(1) }) },
+      { name: "delete_message", access: "write", description: "Delete a message the bot posted.", input: (z) => z.object({ channel: ch(z), ts: ts(z) }) },
       { name: "remove_reaction", access: "write", description: "Remove the bot's emoji reaction from a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: z.string().min(1) }) },
       {
         name: "upload_file",
@@ -333,6 +334,13 @@ export default defineConnector({
           }
           case "add_reaction":
             return reaction(true, i.channel, i.ts, i.name);
+          case "delete_message":
+            try {
+              await api("chat.delete", { channel: i.channel, ts: i.ts });
+            } catch (e) {
+              if (!(e instanceof SlackError && e.code === "message_not_found")) throw e;
+            }
+            return { deleted: i.ts };
           case "remove_reaction":
             return reaction(false, i.channel, i.ts, i.name);
           case "upload_file": {
