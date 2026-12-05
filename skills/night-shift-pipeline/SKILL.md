@@ -1,11 +1,11 @@
 ---
 name: night-shift-pipeline
-description: Design a Night Shift pipeline by talking it through, and write it as a Night Shift pipeline file (YAML that `ns pipeline import` and the app's Import accept). Interviews the owner one topic at a time about where work comes from, how it's understood, who does it, how it's delivered and followed up, then writes and checks the file. Use when someone wants to set up, design, plan or generate a Night Shift pipeline (or its connectors and workers) by conversation instead of the settings screens, e.g. "make me a Night Shift pipeline for…", "set up Night Shift to watch…", "design a pipeline", "generate a pipeline file".
+description: Design a Night Shift pipeline by talking it through, and write it as a Night Shift pipeline file (YAML that `ns pipeline import` accepts). Interviews the owner one topic at a time about where work comes from, how it's understood, who does it, how it's delivered and followed up, then writes and checks the file. Use when someone wants to set up, design, plan or generate a Night Shift pipeline (or its connectors and workers) by conversation instead of the settings screens, e.g. "make me a Night Shift pipeline for…", "set up Night Shift to watch…", "design a pipeline", "generate a pipeline file".
 ---
 
 # Design a Night Shift pipeline
 
-You interview the owner and produce one file: a Night Shift pipeline file (`nightShift: 1`) with the connectors, workers and pipeline it needs. It's an alternative to building the pipeline by hand in the app. The owner imports it with `ns pipeline import <file>` or Pipelines → Import.
+You interview the owner and produce one file: a Night Shift pipeline file (`nightShift: 1`) with the connectors, workers and pipeline it needs. It's an alternative to building the pipeline by hand in the app. The owner imports it with `ns pipeline import <file>`.
 
 ## Ground rules
 
@@ -70,6 +70,6 @@ Ask for corrections, and change only what they ask.
 Tell the owner, briefly:
 
 - where the file is, and whether it was checked and imported;
-- the secrets to set, and any labels, folders, channels or apps that must exist in their systems first (offer the connector's setup actions, e.g. `ns connector actions <id>`, but don't run ones that write without asking);
+- the secrets to set, and anything that must exist in their systems first (labels, folders, channels, a Slack app). Check what you can read-only (e.g. `gh label list -R owner/name`) and list what's missing; offer to create it, and only do so on a yes;
 - how to try it safely: the pipeline's "Try it on a real ticket" dry run, or `ns pipeline check-now <id>`, which takes in what the watch finds now (with automation off, nothing more happens until they start it);
 - how to turn it on: `ns pipeline automation on <id>` and `ns worker enable <id> --automation on` for each worker, or the toggles in the app.

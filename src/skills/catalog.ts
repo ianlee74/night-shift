@@ -71,7 +71,7 @@ function sampleValues(t: (typeof TEMPLATES)[number]): TemplateValues {
     if (f.default !== undefined) v[f.name] = f.default;
     else if (f.kind === "choice") v[f.name] = Object.keys(f.options ?? {})[0];
     else if (f.kind === "list") v[f.name] = [`example-${f.name}`];
-    else if (f.kind === "rows") v[f.name] = [Object.fromEntries((f.columns ?? []).map((c) => [c.name, `example-${c.name}`]))];
+    else if (f.kind === "rows") v[f.name] = [Object.fromEntries((f.columns ?? []).map((c) => [c.name, c.example ?? `example-${c.name}`]))];
     else v[f.name] = `example-${f.name}`;
   }
   return v;

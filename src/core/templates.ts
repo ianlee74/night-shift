@@ -21,7 +21,7 @@ export interface TemplateField {
   /** value → label, for a choice. */
   options?: Record<string, string>;
   /** For rows: each column's name, label and help. The first is required in each row. */
-  columns?: { name: string; label: string; help?: string }[];
+  columns?: { name: string; label: string; help?: string; example?: string }[];
 }
 
 /** What a template is given: text, or for lists and rows, arrays. */
@@ -320,8 +320,8 @@ export const TEMPLATES: PipelineTemplate[] = [
         kind: "rows",
         help: "The first repo is the default one. Builders make a worktree from each repo's checkout on this machine.",
         columns: [
-          { name: "repo", label: "Repo", help: "owner/name, as in its GitHub address, e.g. octocat/hello-world" },
-          { name: "checkout", label: "Checkout on this machine", help: "The folder where you cloned it, e.g. C:\\Code\\hello-world" },
+          { name: "repo", label: "Repo", help: "owner/name, as in its GitHub address, e.g. octocat/hello-world", example: "octocat/hello-world" },
+          { name: "checkout", label: "Checkout on this machine", help: "The folder where you cloned it, e.g. C:\\Code\\hello-world", example: "C:\\Code\\hello-world" },
         ],
       },
       { name: "name", label: "Name", default: "GitHub issues to PRs" },
