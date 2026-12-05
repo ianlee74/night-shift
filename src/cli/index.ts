@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { pipeName, resolveHome } from "../shared/home.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
 import { callPipe, NotRunning, readToken } from "./client.js";
@@ -64,8 +66,9 @@ Usage: ns <command> [--json]
   module list | module trust <name> [hash]
   import nightshift1 [--dry-run] [--home DIR]   One-time import of Night Shift 1's projects (automation off)
 
-  completion powershell          Prints tab completion; add to your profile with
-                                   ns completion powershell | Out-String | Invoke-Expression
+  completion powershell          Prints the tab completion script
+  completion install|uninstall [--documents DIR]   Adds it to (or removes it from) your PowerShell
+                                   profiles; the installer does this for you
 
   mcp-bridge                     Internal: the MCP server an AI run uses (needs a run's token)
 
@@ -368,8 +371,15 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === "__complete") return completeWords(argv.slice(1));
   const { pos, flags } = parse(argv);
   if (pos[0] === "completion") {
+    if (pos[1] === "install" || pos[1] === "uninstall") {
+      const { installCompletion, uninstallCompletion } = await import("./profile.js");
+      const docs = typeof flags.documents === "string" ? flags.documents : path.join(os.homedir(), "Documents");
+      const changed = pos[1] === "install" ? installCompletion(docs) : uninstallCompletion(docs);
+      console.log(changed.length ? `${pos[1] === "install" ? "Added to" : "Removed from"}: ${changed.join(", ")}` : "Nothing to change.");
+      return EXIT.ok;
+    }
     if (pos[1] !== "powershell") {
-      console.error("Only PowerShell completion is available: ns completion powershell");
+      console.error("Usage: ns completion powershell | install | uninstall");
       return EXIT.error;
     }
     process.stdout.write(POWERSHELL_SCRIPT);
