@@ -22,7 +22,7 @@ let st: {
   runs: Run[];
   asks: string[];
   /** The next run on this provider fails with this (once). */
-  fail: Record<string, "usage_limit" | "boom" | undefined>;
+  fail: Record<string, "usage_limit" | "boom" | "early" | undefined>;
   scope: Record<string, string | undefined>;
   cost: number;
   useRun: boolean;
@@ -53,6 +53,10 @@ const runner = defineProvider({
       },
       run: async (req) => {
         st.runs.push({ provider: id, req });
+        if (st.fail[id] === "early") {
+          st.fail[id] = undefined;
+          throw new Error("couldn't start");
+        }
         fs.mkdirSync(path.dirname(req.transcriptPath), { recursive: true });
         fs.appendFileSync(req.transcriptPath, JSON.stringify({ text: `${id} edited main.ts (turn ${st.runs.length})` }) + "\n");
         const f = st.fail[id];
@@ -177,7 +181,7 @@ describe("failover routing", () => {
     await settle();
     const w = s.listWork()[0]!;
     expect(w.stage).toBe("done");
-    expect(calls(w.id).find((c) => c.task === "quick")).toMatchObject({ provider: "c", failover_from: "a" });
+    expect(calls(w.id).find((c) => c.task === "quick")).toMatchObject({ provider: "c", failover_from: "b" });
   });
 
   it("a target that can't do agent runs is skipped and the step holds", async () => {
@@ -299,11 +303,39 @@ describe("sessions on failover", () => {
       pause("a", -1); // a is free again
       s.setSetting("provider.paused.a", null);
       clock.now += 61_000;
+      if (!switchBack) st.fail.b = "boom"; // once more, to see it still stays
       await settle();
       const third = st.runs[2]!;
       expect(third.provider).toBe(switchBack ? "a" : "b");
       expect(third.req.resume).toBe(!switchBack);
       if (switchBack) expect(third.req.prompt).toMatch(/Alpha is available again/);
+      else {
+        clock.now += 700_000;
+        await settle();
+        const w = s.listWork()[0]!;
+        const fourth = st.runs[3]!;
+        expect(fourth.provider).toBe("b");
+        expect(fourth.req.resume).toBe(true);
+        expect(fourth.req.sessionId).toBe(third.req.sessionId);
+        expect(s.db.prepare("SELECT COUNT(*) AS n FROM ai_calls WHERE kind = 'run' AND provider = 'b' AND failover_from IS NULL").get()).toMatchObject({ n: 0 });
+      }
     }
+  });
+
+  it("a handoff that fails before its session starts is handed off again, not resumed", async () => {
+    const { settle, clock } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+    st.fail.a = "usage_limit";
+    st.tickets = [one()];
+    await settle();
+    clock.now += 61_000;
+    st.fail.b = "early";
+    await settle();
+    clock.now += 61_000;
+    await settle();
+    const [, second, third] = st.runs;
+    expect(second!.provider).toBe("b");
+    expect(third!.provider).toBe("b");
+    expect(third!.req.resume).toBe(false);
+    expect(third!.req.prompt).toMatch(/another AI session \(on Alpha\)/);
   });
 });

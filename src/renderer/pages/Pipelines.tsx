@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AUTO_MIN_SAMPLES, STAGE_LABELS, type StageStat, type WorkGrid } from "../../shared/ui";
+import { AUTO_MIN_SAMPLES, DEFAULT_EXPECTED, STAGE_LABELS, type StageStat, type WorkGrid } from "../../shared/ui";
 import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, Toggle, type Choice, type ModelsByProvider } from "../components";
 import { call, cls, useAction, useCall, useNav } from "../lib";
 
@@ -648,7 +648,7 @@ function dur(sec: number) {
  */
 function StageTimes({ p, set }: StepProps) {
   const times = useCall<TimeRow[]>("pipeline.times", { id: p.id });
-  const rows: TimeRow[] = times.data ?? Object.keys(p.expected).map((stage) => ({ stage, setting: p.expected[stage]!, expectedSec: 0, n: 0, medianSec: 0, p90Sec: 0, costN: 0 }));
+  const rows: TimeRow[] = times.data ?? [...new Set([...Object.keys(DEFAULT_EXPECTED), ...Object.keys(p.expected)])].map((stage) => ({ stage, setting: p.expected[stage]!, expectedSec: 0, n: 0, medianSec: 0, p90Sec: 0, costN: 0 }));
   const put = (stage: string, v: number | "auto" | undefined) => {
     const next = Object.fromEntries(Object.entries(p.expected).filter(([k]) => k !== stage));
     set({ expected: v === undefined ? next : { ...next, [stage]: v } });
