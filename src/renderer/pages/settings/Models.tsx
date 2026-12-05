@@ -26,7 +26,7 @@ const TASK_HELP: Record<string, string> = {
   monitor: "Monitors' checks.",
   summarize: "Summaries.",
   decide: "Pick-one and yes/no questions (a decide or ask model).",
-  image: "Making images (an image-generation model).",
+  image: "Making images. Every model is listed; pick one that makes images.",
 };
 
 export function ModelsTab() {

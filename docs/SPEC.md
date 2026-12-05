@@ -162,6 +162,9 @@ for a day per provider (`models.list --refresh`).
   `fast`, `cheap`):
   - come from the provider where it can tell;
   - otherwise the owner tags them (`models.tag`).
+  - The image-generation dropdown lists every model, not just tagged ones: vendors don't reliably
+    say which models make images, so the owner picks. Picking one that can't make images makes
+    image calls fail with the vendor's error.
 - **Decision maker** (`ctx.ai.decide`, task kind `decide`):
   - picks one of a list of choices from a short context;
   - never gets tools or connectors;
