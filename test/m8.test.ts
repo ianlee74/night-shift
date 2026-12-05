@@ -1,0 +1,225 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+import { Engine } from "../src/core/engine.js";
+import { MemorySecrets } from "../src/core/gateway.js";
+import { Registry } from "../src/core/modules.js";
+import { dispatch } from "../src/host/commands.js";
+import { engineCommands } from "../src/host/engine-commands.js";
+import { defineConnector, defineProvider, defineWorker } from "../src/sdk/index.js";
+import type { RunsList, UsageSummary, WorkGrid } from "../src/shared/ui.js";
+
+/** Milestone 8's report commands: the overview grid, runs and usage, and module config schemas. */
+
+let dirs: string[] = [];
+let dbs: DatabaseSync[] = [];
+afterEach(() => {
+  for (const d of dbs) if (d.isOpen) d.close();
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  dirs = [];
+  dbs = [];
+});
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const T0 = Date.UTC(2026, 5, 10, 12, 0, 0);
+
+const tickets = defineConnector({
+  kind: "connector",
+  type: "fake-tickets",
+  title: "Fake tickets",
+  description: "Tickets for tests",
+  secrets: ["apiKey"],
+  configSchema: (z) => z.object({ url: z.string().describe("Where the tickets are"), max: z.number().int().default(5) }),
+  create: () => ({ tools: () => [], call: async () => ({}) }),
+});
+const triage = defineWorker({ kind: "worker", name: "fake-triage", title: "Fake triage", role: "triage", triage: async () => ({ kind: "close", reason: "x" }) });
+const builder = defineWorker({ kind: "worker", name: "fake-builder", title: "Fake builder", role: "builder", build: async () => ({ kind: "done", result: { kind: "x", data: null } }) });
+const ai = defineProvider({ kind: "provider", type: "fake-ai", title: "Fake AI", create: () => ({ ask: async () => ({ value: {} }) }) });
+
+function setup() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-m8-"));
+  dirs.push(dir);
+  const db = new DatabaseSync(path.join(dir, "t.db"));
+  dbs.push(db);
+  const reg = new Registry();
+  for (const m of [tickets, triage, builder, ai]) reg.register(m);
+  const clock = { now: T0 };
+  const e = new Engine({ db, home: dir, registry: reg, secrets: new MemorySecrets(), clock: () => clock.now });
+  const s = e.store;
+  s.putConfig("connector", { id: "tix", name: "Tickets", type: "fake-tickets", config: { url: "x" }, enabled: true });
+  s.putConfig("worker", { id: "tri", name: "Triage", role: "triage", module: "fake-triage", config: {}, grants: [], accepts: [], automation: false, enabled: true, cap: 1, priority: 0, intervalSec: 300 });
+  s.putConfig("worker", { id: "bld", name: "Builder", role: "builder", module: "fake-builder", config: {}, grants: [], accepts: [{ type: "code" }], automation: false, enabled: true, cap: 1, priority: 0, intervalSec: 300 });
+  s.putConfig("pipeline", { id: "main", name: "Main", automation: false, intake: [], triage: "tri", routes: [], retries: [60], notify: [], expected: { building: 3600 } });
+  s.putConfig("pipeline", { id: "side", name: "Side", automation: true, intake: [], triage: "tri", routes: [], retries: [60], notify: [], expected: {} });
+  s.putConfig("provider", { id: "fa", name: "Fake AI", type: "fake-ai", config: {}, isDefault: true });
+  const table = engineCommands({ engine: e, home: dir, modulesDir: path.join(dir, "modules"), reloadModules: async () => {} });
+  const call = async <T>(cmd: string, args: unknown = {}) => {
+    const r = await dispatch(table, cmd, args, { origin: "ui" });
+    if (!r.ok) throw new Error(`${cmd}: ${r.error.message}`);
+    return r.result as T;
+  };
+  /** A work item that entered `stage` `ageMs` ago. */
+  const work = (title: string, stage: string, ageMs: number, pipeline = "main", set: Record<string, unknown> = {}) => {
+    const id = s.createWork({ pipeline, origin: { connector: "tix", ref: title }, title, triageWorker: "tri" });
+    s.db.prepare(`UPDATE work SET stage = ?, stage_since = ?, updated_at = ? WHERE id = ?`).run(stage, T0 - ageMs, T0 - ageMs, id);
+    if (Object.keys(set).length) s.update(id, set as never);
+    if (Object.keys(set).length) s.db.prepare("UPDATE work SET updated_at = ? WHERE id = ?").run(T0 - ageMs, id);
+    return id;
+  };
+  return { e, s, clock, call, work, table };
+}
+
+describe("work.grid", () => {
+  it("counts by pipeline and stage, colours cells by age and lists what needs attention", async () => {
+    const { s, call, work } = setup();
+    work("fresh build", "building", 10 * MIN);
+    work("slow build", "building", 2 * HOUR); // over the pipeline's 1h, under 3h: amber
+    work("stuck build", "building", 4 * HOUR, "side"); // default 2h; 4h is amber in side
+    work("broke", "failed", 2 * HOUR);
+    work("old broke", "failed", 3 * DAY); // in attention (this week), not in the 24h grid
+    work("done one", "done", HOUR);
+    const q = work("asks", "needs_you", 30 * MIN);
+    s.addNeeds(q, "triaging", "tri", "Which one?", ["a", "b"], []);
+    const ap = work("approve me", "needs_you", 2 * DAY, "side");
+    s.db.prepare("UPDATE needs SET created_at = ? WHERE id = ?").run(T0 - 2 * DAY, s.addNeeds(ap, "triaging", "tri", "Create it?", undefined, [{ connector: "tix", tool: "create", input: {}, summary: "Create" }]));
+    work("nobody takes", "waiting", 5 * MIN, "main", { type: "poem" });
+    work("code waits", "waiting", 5 * MIN, "main", { type: "code" });
+
+    const g = await call<WorkGrid>("work.grid");
+    expect(g.totals).toEqual({ active: 7, needsYou: 2, failed24h: 1, done24h: 1 });
+    const main = g.rows.find((r) => r.pipeline === "main")!;
+    expect(main.cells.building).toMatchObject({ count: 2, oldestSince: T0 - 2 * HOUR, state: "amber" });
+    expect(main.cells.failed).toMatchObject({ count: 1, state: "red" });
+    expect(main.cells.needs_you).toMatchObject({ count: 1, state: "amber" });
+    expect(main.cells.waiting.count).toBe(2);
+    const side = g.rows.find((r) => r.pipeline === "side")!;
+    expect(side.automation).toBe(true);
+    expect(side.cells.building.state).toBe("amber");
+    expect(side.cells.needs_you.state).toBe("red"); // over a day
+
+    const kinds = g.attention.map((a) => a.kind);
+    expect(kinds.slice(0, 2).sort()).toEqual(["approvals", "failed"]); // the red ones first
+    expect(g.attention.find((a) => a.kind === "failed")!.items.map((i) => i.title).sort()).toEqual(["broke", "old broke"]);
+    expect(g.attention.find((a) => a.kind === "unrouted")!.items.map((i) => i.title)).toEqual(["nobody takes"]);
+    expect(g.attention.find((a) => a.kind === "questions")!.items[0]).toMatchObject({ title: "asks", detail: "Which one?" });
+    expect(g.attention.find((a) => a.kind === "overdue")!.items.map((i) => i.title)).toEqual(["stuck build", "slow build"]);
+  });
+
+  it("says nothing needs attention when all is well", async () => {
+    const { call, work } = setup();
+    work("fresh", "building", MIN);
+    const g = await call<WorkGrid>("work.grid");
+    expect(g.attention).toEqual([]);
+    expect(g.rows.find((r) => r.pipeline === "main")!.cells.building.state).toBe("normal");
+  });
+});
+
+describe("runs.list", () => {
+  it("lists calls newest first with filters, and what's running now", async () => {
+    const { s, clock, call, work } = setup();
+    const id = work("w", "building", MIN);
+    const rec = (o: Partial<Parameters<typeof s.recordAi>[0]>) =>
+      s.recordAi({ kind: "ask", provider: "fa", durationMs: 100, ok: true, pipeline: "main", worker: "bld", workId: id, ...o } as Parameters<typeof s.recordAi>[0]);
+    rec({ model: "m1", usage: { costUsd: 0.5, costSource: "vendor" } });
+    clock.now += 1000;
+    s.lease(id, "tok", "building", "bld");
+    clock.now += 1000;
+    rec({ model: "m2", ok: false, error: "boom", reason: "Fake AI / m2 (first choice)", usage: { costUsd: 0.25, costSource: "api-equivalent" } });
+
+    const all = await call<RunsList>("runs.list");
+    expect(all.calls.map((c) => c.model)).toEqual(["m2", "m1"]);
+    expect(all.calls[0]).toMatchObject({ providerName: "Fake AI", workTitle: "w", reason: "Fake AI / m2 (first choice)", cost_source: "api-equivalent", ok: 0 });
+    expect(all.options).toEqual({ pipelines: ["main"], workers: ["bld"], models: ["m1", "m2"] });
+    expect(all.running).toEqual([{ workId: id, title: "w", pipeline: "main", stage: "building", worker: "Builder", startedAt: T0 + 1000, costSoFar: 0.25, calls: 1 }]);
+
+    expect((await call<RunsList>("runs.list", { outcome: "ok" })).calls.map((c) => c.model)).toEqual(["m1"]);
+    expect((await call<RunsList>("runs.list", { model: "m2" })).calls).toHaveLength(1);
+    expect((await call<RunsList>("runs.list", { pipeline: "side" })).calls).toHaveLength(0);
+    // Filters are values, never SQL.
+    expect((await call<RunsList>("runs.list", { model: "m1' OR '1'='1" })).calls).toHaveLength(0);
+  });
+});
+
+describe("usage.summary", () => {
+  it("totals, compares with the previous period, buckets by day and breaks down", async () => {
+    const { s, clock, call, work } = setup();
+    const rec = (at: number, o: Partial<Parameters<typeof s.recordAi>[0]>) => {
+      clock.now = at;
+      s.recordAi({ kind: "ask", provider: "fa", durationMs: 10, ok: true, ...o } as Parameters<typeof s.recordAi>[0]);
+    };
+    const day0 = T0 - 3 * DAY - 12 * HOUR; // midnight UTC
+    rec(day0 + HOUR, { pipeline: "main", model: "big", task: "build", usage: { costUsd: 1, inputTokens: 100, outputTokens: 10, costSource: "vendor" } });
+    rec(day0 + DAY + HOUR, { pipeline: "main", model: "small", task: "understand", usage: { costUsd: 0.2, inputTokens: 50, costSource: "price" } });
+    rec(day0 + DAY + 2 * HOUR, { pipeline: "side", model: "big", task: "build", usage: { costUsd: 3, costSource: "api-equivalent" } });
+    rec(day0 + 2 * DAY, { pipeline: "side", model: "unpriced", task: "quick", usage: { inputTokens: 5 } }); // cost unknown
+    rec(day0 - DAY, { pipeline: "main", model: "big", usage: { costUsd: 2, costSource: "vendor" } }); // the previous period
+    clock.now = T0;
+    work("finished", "done", 2 * DAY);
+
+    const u = await call<UsageSummary>("usage.summary", { from: day0, to: day0 + 3 * DAY, by: "model", stack: "pipeline", compare: "previous", tzOffsetMin: 0 });
+    expect(u.totals).toMatchObject({ cost: 4.2, apiEquivalent: 3, unknownCost: 1, runs: 4, tokens: 165, completed: 1, medianCost: 1 });
+    expect(u.totals.avgCost).toBeCloseTo(1.4);
+    expect(u.totals.costPerCompleted).toBeCloseTo(4.2);
+    expect(u.compare).toMatchObject({ from: day0 - 3 * DAY, to: day0, totals: { cost: 2, runs: 1 } });
+    expect(u.series.bucket).toBe("day");
+    expect(u.series.points).toHaveLength(3);
+    expect(u.series.keys).toEqual(["side", "main"]);
+    expect(u.series.points[1]!.values).toEqual({ main: 0.2, side: 3 });
+    expect(u.breakdown.map((b) => [b.key, b.runs])).toEqual([
+      ["big", 2],
+      ["small", 1],
+      ["unpriced", 1],
+    ]);
+    expect(u.breakdown.find((b) => b.key === "unpriced")!.unknownCost).toBe(1);
+
+    const hours = await call<UsageSummary>("usage.summary", { from: day0, to: day0 + DAY, by: "task" });
+    expect(hours.series.bucket).toBe("hour");
+    expect(hours.series.points).toHaveLength(24);
+    expect(hours.compare).toBeNull();
+  });
+
+  it("refuses a bad range or grouping", async () => {
+    const { table } = setup();
+    expect(await dispatch(table, "usage.summary", { from: 10, to: 5 }, { origin: "ui" })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+    expect(await dispatch(table, "usage.summary", { from: 1, to: 5, by: "cost_usd; DROP TABLE work" }, { origin: "ui" })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+  });
+});
+
+describe("module.list types", () => {
+  it("gives each module's config as JSON Schema and its secrets' names", async () => {
+    const { call } = setup();
+    const r = await call<{ types: { kind: string; name: string; secrets: string[]; schema: any; role?: string }[] }>("module.list");
+    const t = r.types.find((x) => x.name === "fake-tickets")!;
+    expect(t).toMatchObject({ kind: "connector", secrets: ["apiKey"] });
+    expect(t.schema.properties.url).toMatchObject({ type: "string", description: "Where the tickets are" });
+    expect(t.schema.required).toEqual(["url"]); // input side: defaults are optional
+    expect(r.types.find((x) => x.name === "fake-builder")).toMatchObject({ kind: "worker", role: "builder", schema: null });
+  });
+});
+
+describe("models.set-routing off", () => {
+  it("turns a task kind off (None), and clearing goes back to the default", async () => {
+    const { e, call } = setup();
+    await call("models.set-routing", { task: "image", off: true });
+    expect((await call<{ routing: Record<string, unknown[]> }>("models.routing")).routing).toEqual({ image: [] });
+    await expect(e.ai.image({}, { prompt: "a cat" }, { task: "image" })).rejects.toThrow(/turned off/);
+    // Other tasks still use the default provider.
+    expect(e.ai.candidates("understand")).toEqual([{ provider: "fa" }]);
+    await call("models.set-routing", { task: "image", choices: [] });
+    expect((await call<{ routing: Record<string, unknown[]> }>("models.routing")).routing).toEqual({});
+    expect(e.ai.candidates("image")).toEqual([{ provider: "fa" }]);
+  });
+});
+
+describe("work.list", () => {
+  it("includes when the item entered its stage", async () => {
+    const { call, work } = setup();
+    work("a", "building", HOUR);
+    const [w] = await call<{ stageSince: number; createdAt: number }[]>("work.list");
+    expect(w!.stageSince).toBe(T0 - HOUR);
+  });
+});
