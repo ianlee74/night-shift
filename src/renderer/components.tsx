@@ -260,9 +260,11 @@ export interface Choice {
   model?: string;
 }
 
-/** The capability a task kind needs from its models (others list every model). */
+/**
+ * The capability a task kind needs from its models (others list every model). Image generation
+ * lists every model too: vendors don't reliably say which models make images, so the owner picks.
+ */
 export function capsFor(task: string): string[] | null {
-  if (task === "image") return ["image-generation"];
   if (task === "decide") return ["decide", "ask"];
   if (task === "build") return ["agent"];
   return null;
@@ -305,7 +307,7 @@ export function ChoiceList({
         {current && !known && <option value={enc(current)}>{`${current.provider}${current.model ? ` / ${current.model}` : ""} (saved)`}</option>}
         {groups.map((g) => (
           <optgroup key={g.pid} label={g.name}>
-            {!need && <option value={enc({ provider: g.pid })}>{`${g.name}: its default model`}</option>}
+            {!need && task !== "image" && <option value={enc({ provider: g.pid })}>{`${g.name}: its default model`}</option>}
             {g.ms.map((m) => (
               <option key={m.id} value={enc({ provider: g.pid, model: m.id })}>
                 {m.title && m.title !== m.id ? `${m.title} (${m.id})` : m.id}
