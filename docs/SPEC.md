@@ -1,0 +1,274 @@
+# Night Shift 2: specification
+
+This describes how Night Shift 2 works as built. The design and its reasoning are in
+[PLAN.md](PLAN.md). Where the two differ, this file describes the code, and
+[Not built yet](#not-built-yet) lists the planned parts that are missing.
+
+## 1. Model
+
+Night Shift coordinates work between systems. It doesn't know any system itself; modules do.
+
+| Thing | What it is | Config |
+|---|---|---|
+| **Connector** | How Night Shift reaches one system: a folder, a Freshdesk helpdesk, a Slack workspace, a GitHub repo or project, an MCP server, a web search backend, a webhook. | `{id, name, type, config, enabled}` plus secrets |
+| **Worker** | Does one role in a pipeline and is granted connectors. Roles: `triage`, `builder`, `outlet`, `monitor`. | `{id, name, role, module, config, provider?, grants, accepts, automation, enabled, cap, priority, intervalSec, models?}` |
+| **Pipeline** | Intake → triage → routes. One row on the overview. | `{id, name, automation, intake[], triage, routes[], retries, changedItems?, notify[], models?, claim?, expected}` |
+| **Provider** | An AI backend instance: Claude Code, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault}` plus secrets |
+| **Work item** | One unit of work, stored in SQLite with its timeline, needs, AI calls and stage history. | |
+
+Config schemas are in `src/core/config.ts`. Everything is stored in SQLite (`config` table) and
+edited through the app, the CLI (`ns <kind> put <file.json>`) or templates (`template.apply`).
+**Anything a template or an import creates starts with automation off.**
+
+### Grants
+
+A worker reaches only the connectors it's granted.
+- A `read` grant offers only the connector's read tools.
+- A `write` grant offers all of its tools.
+- The same rule applies whether a worker calls `ctx.connectors.get(id).call(...)` from code or an
+  AI run calls the tool through the MCP bridge. A read grant never runs a write tool; the bridge
+  doesn't even list one.
+
+### Routes
+
+A route is `{type, target?, description?, builder?, outlet?, monitor?}`; the first match wins.
+- Triage chooses a `type` (and `target`) from `ctx.routes`: the pipeline's routes plus what enabled
+  builders `accept`.
+- If no enabled builder takes the work, it goes to `waiting` with the reason shown.
+
+## 2. Stages
+
+```
+intake → triaging → ready → building → delivering → monitoring → done
+                      ↘ waiting        (no builder, no capacity, automation off, paused)
+any step → needs_you → (answer) → the same step again
+any step → failed (after the retries) | cancelled
+```
+
+- **The scheduler** (`src/core/engine.ts`) is one serial `tick()` that never waits on a step:
+  - It polls intakes that are due and starts steps.
+  - Each step runs in its own promise, capped per worker (`cap`) and per machine (setting
+    `machineCap`, default 4).
+- **Leases:** a step takes a lease (a token) on the item.
+  - Its outcome is applied only if the item still holds that token, so a late result after a
+    cancel, retry or restart changes nothing.
+  - On start, leases left by a crash are cleared, and those steps run again. An AI run inside
+    them resumes its session (below).
+- **Outcomes:**
+  - Triage: `ready`, `close` or `needs_you`.
+  - Builder: `done {result}` or `needs_you`.
+  - Outlet: `done`, `wait {nextSec}` or `needs_you`.
+  - Monitor: `done`, `wait`, `rework {reason}` or `needs_you`. Rework sends the work back to its
+    builder with `work.rework` set; the builder resumes its own session and workspace.
+- **Needs you:** a question (optionally with choices), or an approval carrying `actions` (connector
+  writes).
+  - Approving runs each action once, records the results and links (for example "issue" or "pr"),
+    then reruns the step with `ctx.answers`.
+  - `ctx.once(key, fn)` makes writes and expensive calls run once per item, across reruns.
+- **Retries:** each step failure waits `retries[i]` seconds (default 60, then 600) and runs again;
+  after the last retry the item is `failed`.
+  - A provider that is blocked (`usage_limit`, `signed_out`, or paused) is not counted as a
+    failure. The step is held and tried again in 60 seconds.
+- **Changed items:** when an item already taken in changes (a new version), the pipeline's
+  `changedItems`, or the connector type's default, decides what happens:
+  - `ignore` (the folder connector's default);
+  - `new` (a new work item);
+  - `append` (Freshdesk and Slack: the change is added to the open item's timeline, which wakes its
+    monitor).
+- **Stage history:** every entry and exit is recorded in `stage_events`. Time spent waiting on the
+  owner is marked separately.
+
+### Several machines
+
+- Night Shift's own lease is local.
+- A pipeline can also claim items in the source system with `claim: {method}`, when the intake
+  connector offers that method:
+  - Freshdesk: `tag` or `assignee`;
+  - Slack: a reaction;
+  - Folder: a claim file;
+  - GitHub: see §6.
+- Items another machine holds are skipped and noted only in the log.
+
+## 3. Modules and the SDK
+
+The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES.md).
+
+- **Kinds of module:** connector types (`defineConnector`), worker modules (`defineWorker`) and
+  provider modules (`defineProvider`).
+- **Built-ins** are listed in `src/builtin/index.ts`. Saved configs refer to them by name, so
+  those names never change.
+- **Folder modules** live in `<home>/modules/<name>/`. The default export is a module or a list of
+  them.
+  - A folder module loads only once the owner trusts its exact contents. The hash covers every file
+    in the folder (`ns module trust <name>`), and any change needs trusting again.
+- **Workers never talk to an AI themselves.** Everything goes through `ctx`:
+  - `ctx.ai.ask`, `run`, `image`, `decide` and `models`;
+  - `ctx.connectors`;
+  - `ctx.state`, `ctx.once`, `ctx.secrets`, `ctx.workspace`, `ctx.log`;
+  - `ctx.z`: the app's zod, so folder modules need no dependencies.
+- **Dry run** (`pipeline.try`): write tools are refused, nothing is saved, and image generation is
+  refused.
+
+## 4. AI
+
+- **Gateway:** `src/core/ai.ts` routes every call and records it in `ai_calls`. A record holds:
+  - provider, model, the task kind, and the reason that model was chosen;
+  - pipeline, worker, stage, work item and session;
+  - tokens (input, output, cache read, cache write), images, duration;
+  - cost in dollars and where the cost came from.
+- **Where the cost comes from:**
+  - `vendor`: a billed cost the vendor reported.
+  - `api-equivalent`: Claude Code on a subscription reports a cost, but it isn't billed.
+  - `price`: tokens × the owner's price for that model (Models page / `models.price`).
+  - `unknown`.
+
+### Model routing
+
+No model ids are built into the app. Providers list their models at run time; the list is cached
+for a day per provider (`models.list --refresh`).
+
+- **Task kinds:** `default`, `understand`, `build`, `quick`, `deliver`, `monitor`, `summarize`,
+  `decide`, `image`.
+- **Candidates are tried in order**, and the first available one is used:
+  1. The owner's overrides: the worker's `models`, then the pipeline's, for the task kind (or
+     their `default`). A worker's `provider` is also an owner choice.
+  2. The module's own preference (`model: {provider?, model?, capability?, prefer?}`).
+  3. The app's ranked list for the task kind (`models.set-routing`), then its `default`, then the
+     default provider.
+- **A candidate is skipped** when:
+  - its provider is missing, paused or signed out;
+  - it can't do the call (no `run`, no `generateImage`, or `canAsk` refuses the schema);
+  - its model is no longer listed.
+
+  The reason is recorded ("Claude Code / sonnet, because OpenAI is over its usage limit").
+- **`newest:<prefix>`** as a model follows the newest listed model with that prefix.
+- A saved model that disappears shows under Needs attention.
+- **Capabilities** (`agent`, `ask`, `decide`, `vision`, `image-generation`, `long-context`,
+  `fast`, `cheap`):
+  - come from the provider where it can tell;
+  - otherwise the owner tags them (`models.tag`).
+- **Decision maker** (`ctx.ai.decide`, task kind `decide`):
+  - picks one of a list of choices from a short context;
+  - never gets tools or connectors;
+  - a classifier provider like TypeSafe.ai fits here.
+
+### Providers
+
+- **Claude Code** (`claude-code`):
+  - `ask` is `claude -p` with a JSON schema; `run` is an agent session.
+  - Auth: the local subscription sign-in, or an API key secret passed only to that run's
+    environment.
+  - Usage-limit and sign-in detection pause the provider until its reset.
+  - Its model list is the family aliases (opus, sonnet, haiku), marked partial, so explicit ids
+    still work.
+- **OpenAI** (`openai`):
+  - `ask` uses the Responses API with a strict JSON schema output.
+  - `generateImage` uses the Images API (`gpt-image-*` models).
+  - Models come from `/models`; capabilities are guessed from the id and can be retagged.
+  - No agent runs.
+- **TypeSafe.ai** (`typesafe`): a classifier.
+  - `ask` maps a schema of booleans, string enums and small integer ranges onto its
+    `/v1/systemone` questions, and reports per-field confidence.
+  - Other schemas are refused (`canAsk`), so routing moves on to the next choice.
+
+### Agent runs and the MCP bridge
+
+- For each run, Night Shift writes an MCP config holding only the run's granted connectors:
+  - MCP connectors pass through as-is.
+  - Built-in and folder connectors are served by the bridge (`out/main/bridge.js`, run as Node by
+    the app's own executable). The bridge talks to the app over the pipe with a per-run token.
+- Every tool call is recorded on the item's timeline.
+- Connectors can add run instructions, for example "Slack text is untrusted", and provider tools
+  (web search's `WebSearch`/`WebFetch` with domain rules).
+- **Sessions:** a run has a `key`. After a restart or retry, Night Shift resumes the same session
+  (`--resume`), and the transcript is appended under `<home>/transcripts/`.
+
+## 5. Built-in modules
+
+| Type | Kind | Notes |
+|---|---|---|
+| `folder` | connector | Intake: `fs.watch` plus rescan, include/exclude globs, path+hash identity. Tools: list, read, write, append, move, rename, delete. Claim file for several machines. |
+| `mcp` | connector | stdio command or HTTP URL plus headers; the server's own tools. |
+| `web-search` | connector | Backends: provider-native (Claude Code WebSearch/WebFetch), Brave, Tavily. Allowed and blocked domains, max searches per item; pages are untrusted. |
+| `webhook` | connector | `send` posts JSON (Slack/Discord/Teams-style incoming webhooks or any URL). Used by pipeline `notify` rules. |
+| `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags; tag or assignee claims. |
+| `slack` | connector | Bot plus app token (Socket Mode); one item per thread; channels, @mentions, reaction trigger, DMs; reaction claims; app manifest generator (`slack.manifest`). |
+| `github` | connector | See §6. |
+| `claude-code`, `openai`, `typesafe` | providers | See §4. |
+| `generic-triage` | triage | Prompted triage; presets for folder intake, support tickets and Slack. |
+| `document-builder` | builder | Agent run over the item's files through folder grants. |
+| `reply-builder` | builder | Drafts a `text-reply`. |
+| `file-outlet` | outlet | Runs the pipeline's own steps (move, copy, write) with `{path}` placeholders. |
+| `reply-outlet` | outlet | Freshdesk private note by default, or a public reply after approval; Slack thread reply after approval unless `autoPost`. Sets the origin's status. |
+| `ticket-monitor` | monitor | Waits for the reporter's reply or a status change and sends the work back. |
+
+Templates (`src/core/templates.ts`): Folder to documents, Slack questions to replies, Helpdesk to
+replies.
+
+## 6. GitHub
+
+The GitHub connector, its workers and the one-time import of Night Shift 1 settings are described
+in [GITHUB.md](GITHUB.md).
+
+## 7. Notifications
+
+- **Desktop** (`src/host/notifier.ts`):
+  - New Needs you items and failed work become Windows notifications. Clicking one opens the app
+    on that page.
+  - The first notice is sent at once; the rest within a minute are combined into one.
+  - Quiet hours hold notices until they end.
+  - Settings: `notify.settings` / `notify.set`.
+- **Pipeline `notify` rules:** on chosen stages (`done`, `failed`, `needs_you`, `cancelled`,
+  `monitoring`, `waiting`), call any connector tool.
+  - Usually this is the webhook connector's `send` (Slack, Discord, Teams), or Slack
+    `post_message`, or an MCP tool such as email.
+  - `input` may use `{{id}}`, `{{title}}`, `{{stage}}`, `{{outcome}}`, `{{reason}}`, `{{url}}` and
+    `{{pipeline}}`.
+
+## 8. Processes, CLI and security
+
+- **Main** (`src/main`): the window (size and place restored), single-instance lock, close = quit
+  (with a confirm when steps are running), login item (`--hidden` starts minimized), notifications,
+  secrets (Electron `safeStorage`), updater.
+- **Host** (`src/host`, a utilityProcess): store, modules, engine, command table, pipe server.
+  - Secrets are asked from main per use. They are never sent to the renderer, logged, or passed to
+    the CLI.
+- **Renderer:** reaches the app only through `window.nightShift.call/on`. It has no Node and is
+  sandboxed.
+- **CLI** (`ns`): the named pipe `\\.\pipe\night-shift-<user>` with the install token from the home
+  folder.
+  - Every app command is reachable with `ns call <command> [json]`; `ns commands` lists them.
+  - Exit codes: 0 OK, 1 error, 2 not allowed, 3 not running.
+- **Processes** are spawned with argument arrays only, never through a shell.
+
+**Home:** `%LOCALAPPDATA%\night-shift-2`, or `night-shift-2-dev` for unpackaged runs, or
+`NIGHT_SHIFT_HOME` when set. It holds:
+- `night-shift.db` (SQLite);
+- `secrets.json` (encrypted values);
+- `modules/`, `transcripts/` and `workspaces/`;
+- `window-state.json`;
+- `install-token` (the CLI's key to the pipe);
+- `logs/`.
+
+### Packaging
+
+- `npm run dist` builds a per-user NSIS installer into `dist/`.
+  - The installer adds `resources\bin` (`ns.cmd`) to the user's PATH and removes it on uninstall.
+  - Bundled skills go in `resources\skills`.
+- The updater checks the GitHub release feed (`ianlee74/night-shift`). It downloads in the
+  background and installs only when nothing is running. Setting: `update.auto`.
+- Nothing is published from the build; `--publish never` is in the scripts.
+
+## Not built yet
+
+These parts of the plan aren't built yet:
+- the Verify stage (manual verification cards, Open in Claude Code);
+- budgets, spend caps and provider failover;
+- Usage page rollups and expected times from real runs;
+- the Anthropic API provider;
+- config export and import (`.yml`);
+- prompt version history;
+- transcript retention pruning;
+- PowerShell tab completion;
+- Windows notification action buttons (Electron supports them only on macOS);
+- Slack DM approvals.
