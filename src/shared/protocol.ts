@@ -22,7 +22,11 @@ export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; err
 export type HostRequest =
   | { type: "call"; id: number; cmd: string; args: unknown; origin: Origin }
   | { type: "shutdown" }
-  | { type: "secretReply"; id: number; ok: boolean; value?: string; names?: string[]; error?: string };
+  | { type: "secretReply"; id: number; ok: boolean; value?: string; names?: string[]; error?: string }
+  | { type: "desktopReply"; id: number; ok: boolean; result?: unknown; error?: string };
+
+/** Things only main can do (the OS login item), asked for by the host's desktop commands. */
+export type DesktopOp = "login.get" | "login.set";
 
 export type SecretOp = "get" | "set" | "delete" | "list";
 
@@ -33,7 +37,10 @@ export type HostMessage =
   | { type: "quit" }
   | { type: "ready"; pipe: string }
   /** Secrets live in main (safeStorage); the host asks for them by name. Values never reach the renderer or the CLI. */
-  | { type: "secret"; id: number; op: SecretOp; name?: string; value?: string };
+  | { type: "secret"; id: number; op: SecretOp; name?: string; value?: string }
+  | { type: "desktop"; id: number; op: DesktopOp; args?: unknown }
+  /** A desktop notification; clicking it opens `page`. */
+  | { type: "notify"; title: string; body: string; page: string };
 
 export interface PipeRequest {
   id: number;

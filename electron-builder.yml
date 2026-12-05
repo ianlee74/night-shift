@@ -1,0 +1,35 @@
+# Windows installer: per-user NSIS, no admin rights. `npm run dist` builds it into dist/.
+# Nothing is published from here; releases go up only when the owner says so.
+appId: com.ianlee74.night-shift
+productName: Night Shift
+executableName: Night Shift
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+extraResources:
+  # `ns` on the PATH: the installer adds resources\bin to the user's PATH.
+  - from: build/bin
+    to: bin
+  # Skills the GitHub workers hand to Claude Code runs.
+  - from: skills
+    to: skills
+    filter: ["**/*"]
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  deleteAppDataOnUninstall: false
+  include: build/installer.nsh
+  shortcutName: Night Shift
+publish:
+  provider: github
+  owner: ianlee74
+  repo: night-shift
+  releaseType: release

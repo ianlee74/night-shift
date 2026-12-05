@@ -1,0 +1,74 @@
+import type { Store } from "../core/store.js";
+import type { DesktopOp, HostMessage, HostRequest } from "../shared/protocol.js";
+import type { CommandTable } from "./commands.js";
+import type { Notifier } from "./notifier.js";
+
+/** Asks main for things only it can do. */
+export class DesktopBridge {
+  private next = 1;
+  private waiting = new Map<number, { ok(v: unknown): void; fail(e: Error): void }>();
+  constructor(private readonly post: (m: HostMessage) => void) {}
+
+  ask<T>(op: DesktopOp, args?: unknown): Promise<T> {
+    const id = this.next++;
+    return new Promise<T>((ok, fail) => {
+      this.waiting.set(id, { ok: ok as (v: unknown) => void, fail });
+      this.post({ type: "desktop", id, op, args });
+      setTimeout(() => {
+        if (this.waiting.delete(id)) fail(new Error("The app didn't answer"));
+      }, 10_000).unref?.();
+    });
+  }
+
+  reply(m: Extract<HostRequest, { type: "desktopReply" }>) {
+    const w = this.waiting.get(m.id);
+    this.waiting.delete(m.id);
+    if (!w) return;
+    if (m.ok) w.ok(m.result);
+    else w.fail(new Error(m.error ?? "failed"));
+  }
+}
+
+/** Desktop commands: start at logon, notifications, and what's running (for the quit confirm). */
+export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier; store: Store }): CommandTable {
+  return {
+    "desktop.login-item": {
+      access: "read",
+      summary: "Whether Night Shift starts when you sign in to Windows.",
+      run: () => d.desktop.ask("login.get"),
+    },
+    "desktop.set-login-item": {
+      access: "write",
+      summary: 'Turns start at logon on or off: {"on": true}. It starts minimized.',
+      run: (a: { on?: boolean }) => d.desktop.ask("login.set", { on: !!a?.on }),
+    },
+    "notify.settings": {
+      access: "read",
+      summary: "Desktop notification settings: on or off, and quiet hours.",
+      run: () => d.notifier.settings(),
+    },
+    "notify.set": {
+      access: "write",
+      summary: 'Changes notification settings, e.g. {"enabled": true, "quiet": {"from": "22:00", "to": "07:00"}} (quiet null clears).',
+      run: (a: { enabled?: boolean; quiet?: { from: string; to: string } | null }) => d.notifier.setSettings(a ?? {}),
+    },
+    "update.settings": {
+      access: "read",
+      summary: "Whether the installed app updates itself (downloads in the background, installs when nothing is running).",
+      run: () => ({ auto: d.store.setting("update.auto", true) }),
+    },
+    "update.set": {
+      access: "write",
+      summary: 'Turns automatic updates on or off: {"auto": false}.',
+      run: (a: { auto?: boolean }) => {
+        d.store.setSetting("update.auto", a?.auto !== false);
+        return { auto: d.store.setting("update.auto", true) };
+      },
+    },
+    "engine.running": {
+      access: "read",
+      summary: "Steps running right now (what quitting would interrupt; they resume on the next start).",
+      run: () => d.store.leases().map((l) => ({ workId: l.work_id, stage: l.stage, worker: l.worker, title: d.store.work(l.work_id)?.title ?? "" })),
+    },
+  };
+}

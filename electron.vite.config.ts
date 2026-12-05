@@ -10,6 +10,7 @@ export default defineConfig({
           index: resolve("src/main/index.ts"),
           host: resolve("src/host/index.ts"),
           bridge: resolve("src/bridge/main.ts"),
+          cli: resolve("src/cli/index.ts"),
         },
       },
     },
