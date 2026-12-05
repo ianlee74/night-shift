@@ -271,7 +271,8 @@ is always the implicit last step. A provider can't fail over to itself.
   include the call's task, targets that can't do the call (an agent run on a provider without
   `run`), and entries whose `maxDailyUsd` is used up by today's spend failed over from this
   provider. If nothing is left the step waits without using a retry.
-- **Recorded:** every call made on a stand-in has `failover_from` set; the reason reads "Beta,
+- **Recorded:** every call made on a stand-in has `failover_from` set (in a chain, the provider it
+  directly stood in for, whose cost guard counts it), including later turns of a session kept there; the reason reads "Beta,
   failing over because Alpha …". Usage can be split by "failover". `ns limits` shows each list.
 - **Sessions in flight:** a step whose run hit a limit is retried within a minute. If the new route
   is a different provider:
