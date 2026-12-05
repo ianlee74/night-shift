@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { WorkGrid } from "../../shared/ui";
+import { AUTO_MIN_SAMPLES, STAGE_LABELS, type StageStat, type WorkGrid } from "../../shared/ui";
 import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, Toggle, type Choice, type ModelsByProvider } from "../components";
 import { call, cls, useAction, useCall, useNav } from "../lib";
 
@@ -40,7 +40,7 @@ export interface Pipeline {
   notify: Notify[];
   models?: Record<string, Choice[]>;
   claim?: { method: string };
-  expected: Record<string, number>;
+  expected: Record<string, number | "auto">;
   itemBudgetUsd?: number;
 }
 interface Worker {
@@ -583,9 +583,7 @@ function FollowStep({ p, set, ws }: StepProps & { ws: Worker[] }) {
           }}
         />
       </Field>
-      <Field label="Expected time per stage (seconds, JSON)" help='For the overview colours, e.g. {"building": 3600}. Empty uses the defaults.'>
-        <JsonField value={p.expected} onChange={(v) => v && typeof v === "object" && set({ expected: v as Record<string, number> })} rows={3} label="Expected times" />
-      </Field>
+      <StageTimes p={p} set={set} />
     </>
   );
 }
@@ -632,5 +630,84 @@ function TryResult({ r }: { r: { kind: string } & Record<string, unknown> }) {
         <pre className="raw">{JSON.stringify(r, null, 2)}</pre>
       </details>
     </>
+  );
+}
+
+type TimeRow = StageStat & { stage: string; setting: number | "auto" | null; expectedSec: number };
+
+/** "12m", "1h 30m", "45s". */
+function dur(sec: number) {
+  const h = Math.floor(sec / 3600),
+    m = Math.round((sec % 3600) / 60);
+  return h ? `${h}h${m ? ` ${m}m` : ""}` : m ? `${m}m` : `${Math.round(sec)}s`;
+}
+
+/**
+ * Expected time per stage (overview colours): a number of minutes, the default, or Auto (the 90th
+ * percentile from real runs), with what real runs suggest next to each.
+ */
+function StageTimes({ p, set }: StepProps) {
+  const times = useCall<TimeRow[]>("pipeline.times", { id: p.id });
+  const rows: TimeRow[] = times.data ?? Object.keys(p.expected).map((stage) => ({ stage, setting: p.expected[stage]!, expectedSec: 0, n: 0, medianSec: 0, p90Sec: 0, costN: 0 }));
+  const put = (stage: string, v: number | "auto" | undefined) => {
+    const next = Object.fromEntries(Object.entries(p.expected).filter(([k]) => k !== stage));
+    set({ expected: v === undefined ? next : { ...next, [stage]: v } });
+  };
+  return (
+    <Field label="Expected time per stage" help={`Work in a stage longer than this turns amber on the overview (red at 3x). Auto follows the 90th percentile of finished items once there are ${AUTO_MIN_SAMPLES}.`}>
+      <table className="small">
+        <thead>
+          <tr>
+            <th>Stage</th>
+            <th>Expected</th>
+            <th>From real runs (last 30 days)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const v = p.expected[r.stage];
+            return (
+              <tr key={r.stage}>
+                <td>{STAGE_LABELS[r.stage] ?? r.stage}</td>
+                <td>
+                  <div className="row" style={{ gap: 6 }}>
+                    <select
+                      value={v === "auto" ? "auto" : v === undefined ? "default" : "set"}
+                      onChange={(e) => put(r.stage, e.target.value === "auto" ? "auto" : e.target.value === "default" ? undefined : typeof v === "number" ? v : Math.max(60, r.p90Sec || r.expectedSec || 600))}
+                    >
+                      <option value="default">Default</option>
+                      <option value="set">Minutes</option>
+                      <option value="auto">Auto</option>
+                    </select>
+                    {typeof v === "number" ? (
+                      <input type="number" min={0} step="any" style={{ width: 80 }} value={Math.round((v / 60) * 10) / 10} onChange={(e) => put(r.stage, Math.max(0, Number(e.target.value) * 60))} />
+                    ) : (
+                      <span className="dim">{times.data ? (r.expectedSec ? dur(r.expectedSec) : "no limit") : ""}</span>
+                    )}
+                  </div>
+                </td>
+                <td>
+                  {r.n ? (
+                    <span className="row" style={{ gap: 6 }}>
+                      <span className="dim">
+                        suggested: {dur(r.p90Sec)} (from {r.n} {r.n === 1 ? "run" : "runs"}; median {dur(r.medianSec)})
+                        {r.medianUsd !== undefined ? ` · usually $${r.medianUsd.toFixed(2)}, up to $${r.p90Usd!.toFixed(2)}` : ""}
+                      </span>
+                      {v !== r.p90Sec && (
+                        <button className="ghost" onClick={() => put(r.stage, r.p90Sec)}>
+                          Use it
+                        </button>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="dim">no finished items yet</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </Field>
   );
 }

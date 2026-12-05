@@ -43,6 +43,7 @@ Usage: ns <command> [--json]
   pipeline|worker|connector|provider remove <id>
   pipeline automation on|off <id>
   pipeline check-now <id>
+  pipeline times <id>                 (time and cost per stage)
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> [--dry-run] (automation off)
   worker enable|disable <id> [--automation on|off]
@@ -77,6 +78,11 @@ function statusText(s: AppStatus): string {
   ].join("\n");
 }
 
+/** 90 → "1m 30s", 7200 → "2h". */
+function dur(sec: number): string {
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = Math.round(sec % 60);
+  return [h && `${h}h`, m && `${m}m`, (!h && x) || (!h && !m) ? `${x}s` : ""].filter(Boolean).join(" ");
+}
 function table(rows: Record<string, unknown>[], cols: string[]): string {
   if (!rows.length) return "(none)";
   const cell = (v: unknown) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v)).replace(/\s+/g, " ").slice(0, 70);
@@ -277,6 +283,23 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             `${r.dryRun ? "Would import" : "Imported"} ${r.pipelines.length} pipeline(s), ${r.workers.length} worker(s), ${r.connectors.length} connector(s), automation off.`,
             ...r.secrets.map((x: any) => `  set secret: ns secret set ${x.scope} ${x.id} ${x.name}`),
           ].join("\n"),
+      };
+    if (a === "pipeline" && b === "times")
+      return {
+        cmd: "pipeline.times",
+        args: { id: need(c, "id") },
+        text: (r: { stage: string; setting: number | "auto" | null; expectedSec: number; n: number; medianSec?: number; p90Sec?: number; medianUsd?: number; p90Usd?: number }[]) =>
+          table(
+            r.map((x) => ({
+              stage: x.stage,
+              expected: `${x.expectedSec ? dur(x.expectedSec) : "none"}${x.setting === "auto" ? " (auto)" : x.setting === null ? " (default)" : ""}`,
+              runs: x.n,
+              median: x.n ? dur(x.medianSec!) : "",
+              p90: x.n ? dur(x.p90Sec!) : "",
+              cost: x.medianUsd !== undefined ? `$${x.medianUsd.toFixed(2)} / $${x.p90Usd!.toFixed(2)}` : "",
+            })),
+            ["stage", "expected", "runs", "median", "p90", "cost"],
+          ),
       };
     if (a === "pipeline" && b === "check-now") return { cmd: "pipeline.check-now", args: { id: need(c, "id") }, text: (r) => `${r.new} new item(s).` };
     if (a === "worker" && (b === "enable" || b === "disable"))

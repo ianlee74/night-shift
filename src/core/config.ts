@@ -133,8 +133,11 @@ export const PipelineConfig = z.object({
   claim: z.object({ method: z.string().min(1) }).optional(),
   /** A cost ceiling per work item (dollars); overrides the app's `budget.itemUsd`. */
   itemBudgetUsd: z.number().positive().optional(),
-  /** Expected seconds per stage (overview colours). Filled from real runs later. */
-  expected: z.record(z.string(), z.number()).default({}),
+  /**
+   * Expected seconds per stage (overview colours), or "auto": the 90th percentile of finished
+   * items' time there (last 30 days), once there are 10 of them.
+   */
+  expected: z.record(z.string(), z.union([z.number().nonnegative(), z.literal("auto")])).default({}),
 });
 export type PipelineConfig = z.infer<typeof PipelineConfig>;
 

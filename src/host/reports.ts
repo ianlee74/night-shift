@@ -1,6 +1,8 @@
 import type { Engine } from "../core/engine.js";
 import { verifyOf, type WorkRow } from "../core/store.js";
 import {
+  AUTO_MIN_SAMPLES,
+  DEFAULT_EXPECTED,
   GRID_STAGES,
   STAGE_LABELS,
   type AiCallRow,
@@ -10,6 +12,7 @@ import {
   type GridCell,
   type GridRow,
   type GridStage,
+  type StageStat,
   type RunsList,
   type UsageBy,
   type UsageSummary,
@@ -25,16 +28,67 @@ import {
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 
-/** Expected seconds per stage when the pipeline sets none (0: no limit). */
-export const DEFAULT_EXPECTED: Record<string, number> = {
-  intake: 15 * 60,
-  triaging: 30 * 60,
-  ready: 15 * 60,
-  waiting: 60 * 60,
-  building: 2 * 3600,
-  delivering: 30 * 60,
-  monitoring: 0,
-};
+export { DEFAULT_EXPECTED };
+/** How far back stage statistics look. */
+export const STATS_DAYS = 30;
+/** An active item whose cost in a stage passes this many times the usual (90th percentile) shows. */
+const COSTLY_FACTOR = 2;
+
+/** Nearest-rank percentile of sorted values. */
+const pct = (xs: number[], p: number) => xs[Math.min(xs.length - 1, Math.max(0, Math.ceil(p * xs.length) - 1))]!;
+
+/**
+ * Per stage, the time and cost items spent there, from items that finished in the last `days`.
+ * An item's visits to one stage (a rework) add up; time waiting on you is left out.
+ */
+export function stageStats(e: Engine, pipeline: string, now = e.now(), days = STATS_DAYS): Record<string, StageStat> {
+  const since = now - days * DAY;
+  const times = e.store.db
+    .prepare(
+      `SELECT se.stage AS stage, SUM(se.left_at - se.entered_at) AS ms FROM stage_events se JOIN work w ON w.id = se.work_id
+       WHERE se.pipeline = ? AND w.stage = 'done' AND w.updated_at >= ? AND se.left_at IS NOT NULL AND se.waiting_on_you = 0
+       GROUP BY se.work_id, se.stage`,
+    )
+    .all(pipeline, since) as { stage: string; ms: number }[];
+  const costs = e.store.db
+    .prepare(
+      `SELECT a.stage AS stage, SUM(a.cost_usd) AS usd FROM ai_calls a JOIN work w ON w.id = a.work_id
+       WHERE w.pipeline = ? AND w.stage = 'done' AND w.updated_at >= ? AND a.cost_usd IS NOT NULL AND a.stage IS NOT NULL
+       GROUP BY a.work_id, a.stage`,
+    )
+    .all(pipeline, since) as { stage: string; usd: number }[];
+  const by = <T extends { stage: string }>(rows: T[], f: (r: T) => number) => {
+    const m = new Map<string, number[]>();
+    for (const r of rows) m.set(r.stage, [...(m.get(r.stage) ?? []), f(r)]);
+    for (const v of m.values()) v.sort((a, b) => a - b);
+    return m;
+  };
+  const t = by(times, (r) => r.ms / 1000);
+  const c = by(costs, (r) => r.usd);
+  const out: Record<string, StageStat> = {};
+  for (const stage of new Set([...t.keys(), ...c.keys()])) {
+    const ts = t.get(stage) ?? [];
+    const cs = c.get(stage) ?? [];
+    out[stage] = {
+      n: ts.length,
+      medianSec: ts.length ? Math.round(median(ts)) : 0,
+      p90Sec: ts.length ? Math.round(pct(ts, 0.9)) : 0,
+      costN: cs.length,
+      ...(cs.length ? { medianUsd: median(cs), p90Usd: pct(cs, 0.9) } : {}),
+    };
+  }
+  return out;
+}
+
+/** The overview refreshes often; stage statistics are recomputed at most every few minutes. */
+const STATS_TTL_MS = 5 * 60_000;
+const statsCache = new WeakMap<Engine, Map<string, { at: number; stats: Record<string, StageStat> }>>();
+
+/** Expected seconds for a stage: the pipeline's number, "auto" (90th percentile), or the default. */
+export function expectedSec(setting: number | "auto" | undefined, stage: string, stat: StageStat | undefined): number {
+  if (setting === "auto") return stat && stat.n >= AUTO_MIN_SAMPLES ? stat.p90Sec : (DEFAULT_EXPECTED[stage] ?? 0);
+  return setting ?? DEFAULT_EXPECTED[stage] ?? 0;
+}
 /** Questions and approvals turn red after a day. */
 const NEEDS_RED_MS = DAY;
 const FAILED_SHOWN_MS = 7 * DAY;
@@ -47,9 +101,18 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
     .prepare("SELECT * FROM work WHERE stage NOT IN ('done','failed','cancelled') OR (stage = 'failed' AND updated_at >= ?) OR (stage = 'done' AND updated_at >= ?)")
     .all(now - FAILED_SHOWN_MS, now - DAY) as unknown as WorkRow[];
 
+  let cache = statsCache.get(e);
+  if (!cache) statsCache.set(e, (cache = new Map()));
+  const statsOf = (pipeline: string) => {
+    const c = cache.get(pipeline);
+    if (c && now - c.at < STATS_TTL_MS && now >= c.at) return c.stats;
+    const stats = stageStats(e, pipeline, now);
+    cache.set(pipeline, { at: now, stats });
+    return stats;
+  };
   const expectedMs = (pipeline: string, stage: string) => {
-    const p = pipelines.find((x) => x.id === pipeline);
-    const sec = p?.expected?.[stage] ?? DEFAULT_EXPECTED[stage] ?? 0;
+    const set = pipelines.find((x) => x.id === pipeline)?.expected?.[stage];
+    const sec = expectedSec(set, stage, set === "auto" ? statsOf(pipeline)[stage] : undefined);
     return sec > 0 ? sec * 1000 : 0;
   };
   const cellState = (pipeline: string, stage: GridStage, cell: GridCell): CellState => {
@@ -79,6 +142,8 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
   const failed: AttentionItem[] = [];
   const overdue: (AttentionItem & { red: boolean })[] = [];
   const unrouted: AttentionItem[] = [];
+  const costly: AttentionItem[] = [];
+  const stageCost = e.store.db.prepare("SELECT SUM(cost_usd) AS usd FROM ai_calls WHERE work_id = ? AND stage = ? AND cost_usd IS NOT NULL");
   const checks: AttentionItem[] = [];
   const builders = workers.filter((w) => w.role === "builder" && w.enabled);
   const item = (w: WorkRow, detail?: string): AttentionItem => ({ id: w.id, title: w.title, pipeline: w.pipeline, stage: w.stage, detail: detail ?? w.reason ?? undefined, ageMs: now - w.stage_since });
@@ -108,6 +173,13 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
       const exp = expectedMs(w.pipeline, w.stage);
       const age = now - w.stage_since;
       if (exp && age > exp) overdue.push({ ...item(w, `${STAGE_LABELS[w.stage] ?? w.stage} for ${fmtAge(age)}, expected ${fmtAge(exp)}`), red: age > 3 * exp });
+    }
+    if (w.stage !== "failed") {
+      const st = statsOf(w.pipeline)[w.stage];
+      if (st && st.costN >= AUTO_MIN_SAMPLES && st.p90Usd) {
+        const usd = (stageCost.get(w.id, w.stage) as { usd: number | null } | undefined)?.usd ?? 0;
+        if (usd > COSTLY_FACTOR * st.p90Usd) costly.push(item(w, `${STAGE_LABELS[w.stage] ?? w.stage} has cost $${usd.toFixed(2)}; usually up to $${st.p90Usd.toFixed(2)}`));
+      }
     }
     if (w.stage === "waiting" && w.type) {
       const takes = builders.some((b) => b.accepts.some((a) => a.type === w.type && (!a.target || !w.target || a.target === w.target)));
@@ -183,6 +255,15 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
       severity: overdue.some((o) => o.red) ? "red" : "amber",
       title: `${overdue.length} over the expected time`,
       items: overdue.sort((a, b) => b.ageMs - a.ageMs).map(({ red: _red, ...rest }) => rest),
+      action: { label: "Show active", page: "work", filter: { active: "1" } },
+    });
+  if (costly.length)
+    groups.push({
+      key: "costly",
+      kind: "costly",
+      severity: "amber",
+      title: `${costly.length} costing far more than usual`,
+      items: costly,
       action: { label: "Show active", page: "work", filter: { active: "1" } },
     });
   groups.sort((a, b) => (a.severity === b.severity ? b.items.length - a.items.length : a.severity === "red" ? -1 : 1));
