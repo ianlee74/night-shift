@@ -147,6 +147,18 @@ function ProviderEditor({ p, isNew, type, problem, onSaved, onRemoved, onCancel 
         </div>
         <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
       </section>
+      {type && type.secrets.length > 0 && (
+        <section className="card">
+          {isNew ? (
+            <>
+              <h2>Secrets</h2>
+              <p className="dim">Save first, then set {type.secrets.join(" and ")} here.</p>
+            </>
+          ) : (
+            <Secrets scope="provider" id={p.id} names={type.secrets} help={type.secretHelp} />
+          )}
+        </section>
+      )}
       {!isNew && (
         <section className="card">
           <h2>Status</h2>
@@ -181,7 +193,6 @@ function ProviderEditor({ p, isNew, type, problem, onSaved, onRemoved, onCancel 
             </p>
           )}
           {check.done && <p className="ok-text small">{check.done}</p>}
-          {type && <Secrets scope="provider" id={p.id} names={type.secrets} />}
         </section>
       )}
       {confirm && (

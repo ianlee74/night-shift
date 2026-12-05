@@ -45,6 +45,9 @@ export default defineConnector({
   title: "Webhook",
   description: "Post messages to a Discord, Slack, Teams or other incoming webhook.",
   secrets: ["url"],
+  secretHelp: {
+    url: "The incoming-webhook URL to post to (Teams, Slack, or any service). Anyone with it can post, so it is kept secret.",
+  },
   configSchema: (z) =>
     z.object({
       format: z.enum(["discord", "slack", "teams", "json"]).default("json"),

@@ -81,6 +81,9 @@ export default defineConnector({
   title: "GitHub",
   description: "Issues and pull requests in one or more GitHub repos: label queues and PR maintenance as intake, issue and PR tools, claims shared with other machines.",
   secrets: ["token"],
+  secretHelp: {
+    token: "Only when \"token\" is set to \"secret\": a GitHub personal access token. Otherwise your gh sign-in is used.",
+  },
   changedItems: "ignore",
   configSchema: (z) => {
     const label = z.string().min(1).max(50).nullable();

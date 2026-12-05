@@ -18,6 +18,9 @@ export default defineConnector({
   title: "Discord",
   description: "Post notices to a Discord channel through its webhook.",
   secrets: ["url"],
+  secretHelp: {
+    url: "The channel's webhook URL: Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.",
+  },
   configSchema: (z) =>
     z.object({
       /** Overrides the webhook's own name for these posts. */

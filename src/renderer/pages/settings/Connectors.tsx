@@ -145,7 +145,7 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
 
       {!isNew && (
         <section className="card">
-          {type && <Secrets scope="connector" id={c.id} names={type.secrets} />}
+          {type && <Secrets scope="connector" id={c.id} names={type.secrets} help={type.secretHelp} />}
           <div className="row" style={{ marginTop: 12 }}>
             <button disabled={test.busy} onClick={() => void test.run(() => call<{ ok: boolean; detail?: string }>("connector.test", { id: c.id }), (r) => (r.ok ? `Works. ${r.detail ?? ""}` : `Not working: ${r.detail ?? ""}`))}>
               {test.busy ? "Testing…" : "Test"}

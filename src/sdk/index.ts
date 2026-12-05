@@ -118,6 +118,8 @@ export interface ConnectorType {
   configSchema?: SchemaFactory;
   /** Names of the secrets an instance needs, e.g. ["apiKey"]. */
   secrets?: string[];
+  /** One line per secret, shown next to it in Settings: what it is and where to get it. */
+  secretHelp?: Record<string, string>;
   /** What happens by default when an item already taken in changes. Pipelines can override. */
   changedItems?: ChangedItems;
   create(ctx: ConnectorInstanceCtx): ConnectorImpl | Promise<ConnectorImpl>;
@@ -410,6 +412,8 @@ export interface ProviderModule {
   title: string;
   configSchema?: SchemaFactory;
   secrets?: string[];
+  /** One line per secret, shown next to it in Settings: what it is and where to get it. */
+  secretHelp?: Record<string, string>;
   create(ctx: ConnectorInstanceCtx): ProviderImpl | Promise<ProviderImpl>;
 }
 
@@ -503,6 +507,13 @@ export interface WorkerModule {
   role: Role;
   description?: string;
   configSchema?: SchemaFactory;
+  /**
+   * Secrets each worker of this module needs (an API key for a service it calls directly, say).
+   * They're set per worker in Settings → Workers and read with `ctx.secrets.get(name)`.
+   */
+  secrets?: string[];
+  /** One line per secret, shown next to it in Settings: what it is and where to get it. */
+  secretHelp?: Record<string, string>;
   presets?: WorkerPreset[];
   triage?(work: WorkView, ctx: Ctx): Promise<TriageOutcome>;
   build?(work: WorkView, ctx: Ctx): Promise<BuildOutcome>;

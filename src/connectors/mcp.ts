@@ -29,6 +29,9 @@ export default defineConnector({
   title: "MCP server",
   description: "Any MCP server, by command (stdio) or URL (HTTP). Its tools become this connector's tools.",
   secrets: ["token"],
+  secretHelp: {
+    token: "Optional. Used where the env or headers settings name it, e.g. { Authorization: \"token\" }.",
+  },
   configSchema: (z) =>
     z
       .object({
