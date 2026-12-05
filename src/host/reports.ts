@@ -305,7 +305,14 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
   const totalsOf = (rows: UsageRow[], f: number, t: number): UsageTotals => {
     const known = rows.filter((r) => r.cost_usd !== null);
     const cost = known.reduce((x, r) => x + r.cost_usd!, 0);
-    const completed = (s.db.prepare("SELECT COUNT(*) AS n FROM work WHERE stage = 'done' AND updated_at >= ? AND updated_at < ?").get(f, t) as { n: number }).n;
+    // Items finished in the range (by when they finished), and everything it cost to run them,
+    // including calls made before the range began.
+    const done = s.db
+      .prepare(
+        "SELECT COUNT(*) AS n, COALESCE(SUM((SELECT SUM(cost_usd) FROM ai_calls c WHERE c.work_id = w.id)), 0) AS cost FROM work w WHERE w.stage = 'done' AND w.updated_at >= ? AND w.updated_at < ?",
+      )
+      .get(f, t) as { n: number; cost: number };
+    const completed = done.n;
     return {
       cost,
       apiEquivalent: known.filter((r) => r.cost_source === "api-equivalent").reduce((x, r) => x + r.cost_usd!, 0),
@@ -317,7 +324,7 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
       avgCost: known.length ? cost / known.length : 0,
       medianCost: median(known.map((r) => r.cost_usd!)),
       completed,
-      costPerCompleted: completed ? cost / completed : null,
+      costPerCompleted: completed ? done.cost / completed : null,
     };
   };
 

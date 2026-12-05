@@ -158,12 +158,16 @@ describe("usage.summary", () => {
     rec(day0 + 2 * DAY, { pipeline: "side", model: "unpriced", task: "quick", usage: { inputTokens: 5 } }); // cost unknown
     rec(day0 - DAY, { pipeline: "main", model: "big", usage: { costUsd: 2, costSource: "vendor" } }); // the previous period
     clock.now = T0;
-    work("finished", "done", 2 * DAY);
+    const fin = work("finished", "done", 2 * DAY);
+    work("still going", "building", 2 * DAY);
+    // Everything the finished item cost counts toward "per completed item", even calls made
+    // before the range began; it isn't the range's cost divided by items finished.
+    s.db.prepare("UPDATE ai_calls SET work_id = ? WHERE model IN ('big', 'small') AND pipeline = 'main'").run(fin);
 
     const u = await call<UsageSummary>("usage.summary", { from: day0, to: day0 + 3 * DAY, by: "model", stack: "pipeline", compare: "previous", tzOffsetMin: 0 });
     expect(u.totals).toMatchObject({ cost: 4.2, apiEquivalent: 3, unknownCost: 1, runs: 4, tokens: 165, completed: 1, medianCost: 1 });
     expect(u.totals.avgCost).toBeCloseTo(1.4);
-    expect(u.totals.costPerCompleted).toBeCloseTo(4.2);
+    expect(u.totals.costPerCompleted).toBeCloseTo(3.2);
     expect(u.compare).toMatchObject({ from: day0 - 3 * DAY, to: day0, totals: { cost: 2, runs: 1 } });
     expect(u.series.bucket).toBe("day");
     expect(u.series.points).toHaveLength(3);
