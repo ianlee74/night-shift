@@ -20,6 +20,15 @@ export function defaultHome(dev: boolean): string {
   return path.join(process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share"), name);
 }
 
+/**
+ * Whether the CLI at `fileUrl` belongs to a development build. Like the app's `!app.isPackaged`, only
+ * the installed app runs it from inside `app.asar`; from source (tsx) or a plain `out/` build it pairs
+ * with the dev app, so it uses the dev home and pipe.
+ */
+export function cliIsDev(fileUrl: string): boolean {
+  return !/[\\/]app\.asar[\\/]/i.test(decodeURIComponent(fileUrl));
+}
+
 export function resolveHome(dev: boolean): string {
   return process.env.NIGHT_SHIFT_HOME || defaultHome(dev);
 }

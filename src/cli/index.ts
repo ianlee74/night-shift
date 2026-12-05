@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pipeName, resolveHome } from "../shared/home.js";
+import { cliIsDev, pipeName, resolveHome } from "../shared/home.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
 import { callPipe, NotRunning, readToken } from "./client.js";
 import { complete, POWERSHELL_SCRIPT } from "./complete.js";
@@ -77,8 +77,9 @@ Usage: ns <command> [--json]
 
 Exit codes: 0 ok, 1 error, 2 not allowed, 3 Night Shift isn't running.`;
 
-// Running from source (tsx) means a development build, which keeps its own home and pipe.
-const dev = import.meta.url.endsWith(".ts");
+// Anything but the installed app (source via tsx, or a plain `out/` build) is a development build,
+// which keeps its own home and pipe.
+const dev = cliIsDev(import.meta.url);
 
 function statusText(s: AppStatus): string {
   const storage = s.storage.driver === "none" ? `unavailable (${s.storage.error})` : `${s.storage.driver}, SQLite ${s.storage.sqlite}`;
