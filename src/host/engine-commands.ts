@@ -169,18 +169,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   });
 
   /** Each installed module's config as JSON Schema (for the settings forms), its secrets' names and presets. */
+  const schemaOf = (f: ((zz: typeof z) => z.ZodType) | undefined) => {
+    if (!f) return null;
+    try {
+      return z.toJSONSchema(f(z), { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  };
   const moduleTypes = () => {
-    const schemaOf = (f: ((zz: typeof z) => z.ZodType) | undefined) => {
-      if (!f) return null;
-      try {
-        return z.toJSONSchema(f(z), { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
-      } catch {
-        return null;
-      }
-    };
     const r = e.registry;
     return [
-      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery) })),
       ...[...r.workers.values()].map((m) => ({ kind: "worker" as const, name: m.name, title: m.title, description: m.description, role: m.role, prompts: m.prompts ?? [], secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
@@ -670,7 +670,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "Lists a connector's tools and whether each reads or writes.",
       run: async (a: { id: string }) =>
-        (await (await e.gateway.instance(resolve("connector", a.id))).tools()).map((t) => ({ name: t.name, access: t.access, description: t.description })),
+        (await (await e.gateway.instance(resolve("connector", a.id))).tools()).map((t) => ({ name: t.name, access: t.access, description: t.description, input: t.inputSchema ?? schemaOf(t.input) })),
     },
 
     // ── notifications: app-wide notices through any connector with a send tool ──
@@ -765,12 +765,13 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "template.apply": {
       access: "write",
       summary: "Makes a template's connector, workers and pipeline (all with automation off).",
-      run: async (a: { template: string; id: string; values?: Record<string, string> }) => {
+      run: async (a: { template: string; id: string; values?: Record<string, unknown> }) => {
         const t = TEMPLATES.find((x) => x.id === a.template);
         if (!t) throw bad(`No template "${a.template}".`);
         if (typeof a.id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(a.id)) throw bad("The id is lower-case letters, digits and dashes.");
-        const values: Record<string, string> = { ...Object.fromEntries(t.fields.filter((f) => f.default).map((f) => [f.name, f.default!])), ...(a.values ?? {}) };
-        for (const f of t.fields) if (f.required && !values[f.name]) throw bad(`${f.label} is needed.`);
+        const values: Record<string, unknown> = { ...Object.fromEntries(t.fields.filter((f) => f.default).map((f) => [f.name, f.default!])), ...(a.values ?? {}) };
+        const empty = (v: unknown) => (Array.isArray(v) ? !v.some((x) => (x && typeof x === "object" ? Object.values(x).some((y) => String(y ?? "").trim()) : String(x ?? "").trim())) : !String(v ?? "").trim());
+        for (const f of t.fields) if (f.required && empty(values[f.name])) throw bad(`${f.label} is needed.`);
         return applyConfigs(t.build(a.id, values), "Choose another id.");
       },
     },

@@ -21,14 +21,52 @@ export default defineWorker({
   prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
-      /** What this triage is for and how to decide; written by the owner. */
-      instructions: z.string().min(1),
-      /** Kinds of work to choose from. Empty: what the pipeline's routes and enabled builders take. */
-      types: z.array(z.object({ type: z.string().min(1), target: z.string().optional(), description: z.string().optional() })).default([]),
-      allowClose: z.boolean().default(true),
-      allowQuestions: z.boolean().default(true),
-      /** Largest amount of the item's text included in the prompt. */
-      maxChars: z.number().int().min(500).max(200_000).default(20_000),
+      instructions: z
+        .string()
+        .min(1, "Say what this triage is for and how to decide.")
+        .describe("What this triage is for and how to decide, in your words: what counts as each kind of work, what to close, and when to ask you. Given to the AI for every item."),
+      types: z
+        .array(
+          z
+            .object({
+              type: z
+                .string()
+                .min(1, "Name the kind of work, such as document.")
+                .describe("The name of the kind of work, the same name a builder or route takes, such as document.")
+                .meta({ title: "Kind of work" }),
+              target: z
+                .string()
+                .optional()
+                .describe("Narrows the kind of work to one target, so only builders or routes set up for that same target take it. Empty: any builder for this kind of work.")
+                .meta({ title: "Target" }),
+              description: z
+                .string()
+                .optional()
+                .describe("What this kind of work is, in a sentence, to help the AI choose it. Empty: the AI goes by the name alone."),
+            })
+            .describe("One kind of work triage may choose."),
+        )
+        .default([])
+        .describe("The kinds of work triage may choose from. Empty: whatever this pipeline's routes and enabled builders take.")
+        .meta({ title: "Kinds of work" }),
+      allowClose: z
+        .boolean()
+        .default(true)
+        .describe("Let triage close items that need nothing. Off: every item becomes work or a question for you.")
+        .meta({ title: "May close items" }),
+      allowQuestions: z
+        .boolean()
+        .default(true)
+        .describe("Let triage ask you when it can't tell what an item needs. Off: it must decide on its own.")
+        .meta({ title: "May ask me questions" }),
+      maxChars: z
+        .number()
+        .int("Use a whole number.")
+        .min(500, "Use at least 500 characters.")
+        .max(200_000, "Use at most 200,000 characters.")
+        .default(20_000)
+        .describe("How much of each item's text the AI reads, in characters; anything longer is cut off. Larger costs more per item.")
+        .meta({ title: "Most text to read (characters)" }),
     }),
   presets: [
     {

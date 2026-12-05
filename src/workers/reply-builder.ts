@@ -27,13 +27,34 @@ export default defineWorker({
   prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
-      /** Tone, what to include, what never to promise; written by the owner. */
-      instructions: z.string().min(1),
-      /** Connectors the run may use. Empty: all of this worker's grants. */
-      connectors: z.array(z.string()).default([]),
-      model: z.string().optional(),
-      resultKind: z.string().min(1).default("text-reply"),
-      maxChars: z.number().int().min(100).max(40_000).default(4000),
+      instructions: z
+        .string()
+        .min(1, "Say how replies should be written.")
+        .describe("How to write each reply, in your words: tone, what to include, and what never to promise. Given to the AI for every reply."),
+      connectors: z
+        .array(z.string().describe("Which connector the AI may read from."))
+        .default([])
+        .describe("Which of this worker's connectors the AI may read from while drafting, such as the ticket system or a knowledge base. It can't post through them. Empty: all the connectors this worker has been given.")
+        .meta({ title: "Connectors to read from" }),
+      model: z
+        .string()
+        .optional()
+        .describe("The AI model to draft with, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.")
+        .meta({ title: "Preferred AI model" }),
+      resultKind: z
+        .string()
+        .min(1, "Give the result a name, such as text-reply.")
+        .default("text-reply")
+        .describe("The name of what this builder hands on. Outlets and monitors pick up results by this name, so if you change it, change the matching reply outlet and ticket monitor to the same name.")
+        .meta({ title: "Result name" }),
+      maxChars: z
+        .number()
+        .int("Use a whole number.")
+        .min(100, "Use at least 100 characters.")
+        .max(40_000, "Use at most 40,000 characters.")
+        .default(4000)
+        .describe("The longest a reply may be, in characters. A longer draft is cut off at this length without warning, so leave room.")
+        .meta({ title: "Longest reply (characters)" }),
     }),
   presets: [
     {

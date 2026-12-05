@@ -14,11 +14,21 @@ export default defineWorker({
   description: "Opens the pull request for a branch a code builder pushed.",
   configSchema: (z) =>
     z.object({
-      /** The GitHub connector. Empty: the one the result names. */
-      connector: z.string().optional(),
-      /** Ask the owner before opening each PR. */
-      approval: z.boolean().default(false),
-      draft: z.boolean().default(false),
+      connector: z
+        .string()
+        .optional()
+        .describe("Which connector to open the pull request through. Empty: the GitHub connector the builder pushed the branch with.")
+        .meta({ title: "GitHub connector" }),
+      approval: z
+        .boolean()
+        .default(false)
+        .describe("Ask you before opening each pull request. Off: it opens as soon as the branch is pushed.")
+        .meta({ title: "Ask me first" }),
+      draft: z
+        .boolean()
+        .default(false)
+        .describe("Open pull requests as drafts, which GitHub won't merge until someone marks them ready. Off: they open ready for review.")
+        .meta({ title: "Open as a draft" }),
     }),
   presets: [{ name: "open-pr", title: "Open the pull request", config: {}, accepts: [{ type: "github-pr" }] }],
   async deliver(work, ctx) {

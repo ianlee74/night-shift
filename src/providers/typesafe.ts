@@ -58,9 +58,18 @@ export default defineProvider({
   },
   configSchema: (z) =>
     z.object({
-      baseUrl: z.string().url().default("https://api.typesafe.ai"),
+      baseUrl: z
+        .string()
+        .url({ error: "Enter a full web address, starting with https://" })
+        .default("https://api.typesafe.ai")
+        .describe("The web address Night Shift sends requests to. Leave empty to use TypeSafe's own service; change it only to go through a proxy or gateway.")
+        .meta({ title: "Service address" }),
       /** Used when model routing doesn't name one, e.g. an alias the vendor lists. */
-      model: z.string().optional(),
+      model: z
+        .string()
+        .optional()
+        .describe("A model to fall back on when Settings → Models doesn't pick one for the job. Leave empty to rely on Settings → Models alone.")
+        .meta({ title: "Default model" }),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;

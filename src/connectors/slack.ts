@@ -111,15 +111,70 @@ export default defineConnector({
   configSchema: (z) =>
     z.object({
       /** For tests or a proxy; defaults to https://slack.com/api. */
-      baseUrl: z.string().url().optional(),
+      baseUrl: z
+        .string()
+        .url("Type a full web address, starting with https://")
+        .optional()
+        .describe("Optional. A different address to reach Slack through, for testing or a proxy. Leave it empty to use Slack itself.")
+        .meta({ title: "Connect through" }),
       /** Receive events over Socket Mode (needs appToken). Off: polling only. */
-      socketMode: z.boolean().default(true),
+      socketMode: z
+        .boolean()
+        .default(true)
+        .describe("Hear about new messages the moment they're posted (needs the appToken secret). Off: Night Shift only checks channels at the regular interval, and mentions or reactions outside the watched channels are missed.")
+        .meta({ title: "Live updates" }),
       /** How far back polls read channel history, for new threads and new replies. */
-      lookbackHours: z.number().min(1).max(24 * 14).default(24),
-      claimReaction: z.string().default("eyes"),
+      lookbackHours: z
+        .number()
+        .min(1, "Use 1 to 336 hours")
+        .max(24 * 14, "Use 1 to 336 hours (two weeks)")
+        .default(24)
+        .describe("How many hours back each check reads the watched channels for new threads and replies.")
+        .meta({ title: "Look back (hours)" }),
+      claimReaction: z
+        .string()
+        .default("eyes")
+        .describe("The emoji, by its Slack name without colons, that Night Shift adds to a thread to claim it, e.g. eyes for 👀. Threads another computer already reacted to are left to it.")
+        .meta({ title: "Claim emoji" }),
       /** Where `send` posts (notifications): a channel id, e.g. C0123ABCD. */
-      notifyChannel: z.string().regex(/^[CDG][A-Z0-9]+$/, "a channel id, e.g. C0123ABCD").optional(),
+      notifyChannel: z
+        .string()
+        .regex(/^[CDG][A-Z0-9]+$/, "Use the channel's ID, e.g. C0123ABCD (in Slack: channel name → About → Channel ID)")
+        .optional()
+        .describe("Optional. The channel notices are posted to, by its ID (e.g. C0123ABCD), found in Slack under the channel's name → About. Leave it empty if this connector won't send notices.")
+        .meta({ title: "Notices channel" }),
     }),
+  intakeQuery: (z) =>
+    z
+      .object({
+        channels: z
+          .array(z.string().describe("A channel ID, e.g. C0123ABCD (in Slack: channel name → About → Channel ID)."))
+          .optional()
+          .describe("Channels to watch, by ID. Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.")
+          .meta({ title: "Channels" }),
+        mentions: z
+          .boolean()
+          .optional()
+          .describe("Start work only from messages that @mention the bot (plus any other triggers set here), instead of from every message in the channels.")
+          .meta({ title: "When the bot is mentioned" }),
+        reaction: z
+          .string()
+          .optional()
+          .describe("Start work when someone adds this emoji to a message, by its Slack name without colons, e.g. robot_face. When set, messages are no longer taken in just for being in the channels.")
+          .meta({ title: "When this emoji is added" }),
+        dms: z
+          .boolean()
+          .optional()
+          .describe("Also start work from direct messages to the bot.")
+          .meta({ title: "Direct messages" }),
+        allowedUsers: z
+          .array(z.string().describe("A Slack member ID, e.g. U0123ABCD (in Slack: profile → ⋮ → Copy member ID)."))
+          .optional()
+          .describe("Only these people can start work, by member ID. Leave it empty to let anyone.")
+          .meta({ title: "Only these people" }),
+      })
+      .describe("Which Slack messages start work. Each thread becomes one work item.")
+      .meta({ title: "What starts work" }),
   create(ctx) {
     const cfg = ctx.config as Cfg;
     const base = (cfg.baseUrl ?? "https://slack.com/api").replace(/\/+$/, "");

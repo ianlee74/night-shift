@@ -27,8 +27,18 @@ export default defineWorker({
   description: "Watches a Freshdesk ticket or Slack thread after a reply, and sends the work back when the reporter answers.",
   configSchema: (z) =>
     z.object({
-      waitDays: z.number().min(0.01).max(90).default(7),
-      anyone: z.boolean().default(false),
+      waitDays: z
+        .number()
+        .min(0.01, "Use more than 0 days.")
+        .max(90, "Use 90 days or fewer.")
+        .default(7)
+        .describe("How long to keep watching for an answer after the reply, in days; part of a day is fine, such as 0.5. When no answer comes in that time, the work is done.")
+        .meta({ title: "Days to wait for an answer" }),
+      anyone: z
+        .boolean()
+        .default(false)
+        .describe("For Slack: a reply from anyone in the thread sends the work back for a new answer. Off: only replies from the person who started the thread count. Freshdesk tickets always count the customer's replies.")
+        .meta({ title: "Count replies from anyone (Slack)" }),
     }),
   presets: [{ name: "watch-replies", title: "Watch for the reporter's answer", config: {}, accepts: [{ type: "text-reply" }] }],
   async check(work, ctx) {

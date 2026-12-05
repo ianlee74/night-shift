@@ -22,6 +22,8 @@ import { defineConnector, type ConnectorImpl, type IntakeItem, type UndoHint } f
 
 const RESERVED = ".night-shift";
 const MAX_LIST = 2000;
+const FILE_PATTERN =
+  "A file pattern, relative to the folder, with / between folders. * matches any name and ** any number of folders, e.g. *.pdf (PDFs at the top), **/*.pdf (PDFs anywhere) or inbox/** (everything in inbox).";
 
 export interface FolderQuery {
   include?: string[];
@@ -40,20 +42,78 @@ export default defineConnector({
   changedItems: "ignore",
   configSchema: (z) =>
     z.object({
-      dir: z.string().min(1),
+      dir: z
+        .string()
+        .min(1, "Choose a folder")
+        .describe("The folder to watch, on this computer or a shared drive. New files in it (and in folders inside it) become work.")
+        .meta({ title: "Folder" }),
       /** Globs (relative, `/`-separated) a file must match to be taken in. */
-      include: z.array(z.string().min(1)).default(["**/*"]),
-      exclude: z.array(z.string().min(1)).default([]),
+      include: z
+        .array(z.string().min(1, "Type a file pattern, or remove this entry").describe(FILE_PATTERN))
+        .default(["**/*"])
+        .describe("Only files matching one of these patterns become work. The default, **/*, takes every file in the folder and the folders inside it.")
+        .meta({ title: "Take in files matching" }),
+      exclude: z
+        .array(z.string().min(1, "Type a file pattern, or remove this entry").describe(FILE_PATTERN))
+        .default([])
+        .describe("Files matching any of these patterns are skipped, even if they match the list above. Leave it empty to skip none.")
+        .meta({ title: "Skip files matching" }),
       /** Text up to this size goes into the work item's description; larger files are read with tools. */
-      maxBodyKb: z.number().int().min(0).max(4096).default(100),
+      maxBodyKb: z
+        .number()
+        .int("Type a whole number")
+        .min(0, "Use 0 to 4096 KB")
+        .max(4096, "Use 0 to 4096 KB")
+        .default(100)
+        .describe("A text file up to this size, in kilobytes, is copied into the work item's description. Larger files are opened when the work needs them. 0 never copies a file in.")
+        .meta({ title: "Copy text into the work item up to (KB)" }),
       /** Files larger than this are never taken in. */
-      maxFileMb: z.number().int().min(1).max(2048).default(50),
+      maxFileMb: z
+        .number()
+        .int("Type a whole number")
+        .min(1, "Use 1 to 2048 MB")
+        .max(2048, "Use 1 to 2048 MB")
+        .default(50)
+        .describe("Files bigger than this, in megabytes, are never taken in.")
+        .meta({ title: "Largest file (MB)" }),
       /** A file is offered once its size and modified time are this old. */
-      settleMs: z.number().int().min(0).max(600_000).default(2000),
-      watch: z.boolean().default(true),
+      settleMs: z
+        .number()
+        .int("Type a whole number")
+        .min(0, "Use 0 to 600000 milliseconds")
+        .max(600_000, "Use 0 to 600000 milliseconds")
+        .default(2000)
+        .describe("How long a file must stay unchanged, in milliseconds (1000 is one second), before it is taken in, so a file still being copied isn't picked up half-written.")
+        .meta({ title: "Wait for files to settle (ms)" }),
+      watch: z
+        .boolean()
+        .default(true)
+        .describe("Notice new files as soon as they appear. Off: the folder is only checked at the regular interval.")
+        .meta({ title: "Watch for changes" }),
       /** A claim file older than this is taken over (a machine that went away). */
-      claimStaleHours: z.number().positive().default(24),
+      claimStaleHours: z
+        .number()
+        .positive("Type a number of hours above 0")
+        .default(24)
+        .describe("When several computers share the folder, a file one of them claimed but hasn't touched for this many hours is taken over by another.")
+        .meta({ title: "Take over abandoned claims after (hours)" }),
     }),
+  intakeQuery: (z) =>
+    z
+      .object({
+        include: z
+          .array(z.string().describe(FILE_PATTERN))
+          .optional()
+          .describe("Only files matching one of these patterns. When set, these replace the connector's own list; leave it empty to use the connector's list.")
+          .meta({ title: "Take in files matching" }),
+        exclude: z
+          .array(z.string().describe(FILE_PATTERN))
+          .optional()
+          .describe("Also skip files matching these patterns, on top of the ones the connector already skips.")
+          .meta({ title: "Also skip files matching" }),
+      })
+      .describe("Which of the folder's files to take in.")
+      .meta({ title: "Which files" }),
   create(ctx) {
     const cfg = ctx.config as {
       dir: string;

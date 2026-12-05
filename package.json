@@ -15,6 +15,7 @@
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",
     "ns": "tsx src/cli/index.ts",
+    "skill:catalog": "tsx scripts/skill-catalog.ts",
     "e2e": "electron-vite build && node e2e/flow-smoke.mjs",
     "dist": "electron-vite build && electron-builder --win --publish never",
     "dist:dir": "electron-vite build && electron-builder --win --dir --publish never"

@@ -130,20 +130,61 @@ export default defineProvider({
   },
   configSchema: (z) =>
     z.object({
-      baseUrl: z.string().url().default("https://api.anthropic.com"),
+      baseUrl: z
+        .string()
+        .url({ error: "Enter a full web address, starting with https://" })
+        .default("https://api.anthropic.com")
+        .describe("The web address Night Shift sends requests to. Leave empty to use Anthropic's own service; change it only to go through a proxy or gateway.")
+        .meta({ title: "Service address" }),
       /** Used when model routing doesn't name one. */
-      model: z.string().optional(),
-      maxTokens: z.number().int().positive().default(16000),
+      model: z
+        .string()
+        .optional()
+        .describe("A model to fall back on when Settings → Models doesn't pick one for the job. Leave empty to rely on Settings → Models alone.")
+        .meta({ title: "Default model" }),
+      maxTokens: z
+        .number({ error: "Enter a number" })
+        .int({ error: "Enter a whole number" })
+        .positive({ error: "Enter a number above 0" })
+        .default(16000)
+        .describe("The longest answer the model may give to a question, in tokens (roughly three quarters of a word each). If answers get cut off, raise it.")
+        .meta({ title: "Longest answer (tokens)" }),
       /** Optional effort level, for models that support it. Unset leaves the model's default. */
-      effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+      effort: z
+        .enum(["low", "medium", "high", "xhigh", "max"], { error: "Choose one of the listed effort levels" })
+        .optional()
+        .describe("How hard the model thinks before answering a question, for models that support it. More effort is slower and costs more. Leave empty to use the model's own default.")
+        .meta({ title: "Effort", options: { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Maximum" } }),
       /** Retries for rate limits and overloads before routing moves on. */
-      maxRetries: z.number().int().min(0).max(5).default(2),
+      maxRetries: z
+        .number({ error: "Enter a number" })
+        .int({ error: "Enter a whole number" })
+        .min(0, { error: "Enter 0 or more" })
+        .max(5, { error: "Enter 5 or fewer" })
+        .default(2)
+        .describe("How many times to try a question again when Anthropic is busy or rate limited, before moving on to the next provider. From 0 to 5.")
+        .meta({ title: "Retries when busy" }),
       /** Agent runs: stopped after this many minutes. */
-      runTimeoutMin: z.number().positive().default(60),
+      runTimeoutMin: z
+        .number({ error: "Enter a number" })
+        .positive({ error: "Enter a number of minutes above 0" })
+        .default(60)
+        .describe("How long an agent run may take before it is stopped, in minutes.")
+        .meta({ title: "Run time limit (minutes)" }),
       /** Agent runs: most turns in one run. Unset leaves the SDK's default. */
-      maxTurns: z.number().int().positive().optional(),
+      maxTurns: z
+        .number({ error: "Enter a number" })
+        .int({ error: "Enter a whole number" })
+        .positive({ error: "Enter a number above 0" })
+        .optional()
+        .describe("The most back-and-forth steps an agent run may take before it stops. Leave empty to use the built-in default.")
+        .meta({ title: "Most steps per run" }),
       /** Agent runs: a Claude Code binary to use instead of the one bundled with the Agent SDK. */
-      claudePath: z.string().optional(),
+      claudePath: z
+        .string()
+        .optional()
+        .describe("The full path to a Claude Code program to use for agent runs. Leave empty to use the copy that comes with Night Shift.")
+        .meta({ title: "Claude Code program" }),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;

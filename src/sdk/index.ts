@@ -8,6 +8,12 @@
 import type { z as zod, ZodType } from "zod";
 
 export type Zod = typeof zod;
+/**
+ * A zod schema for settings. Night Shift draws it as a form, so describe every field in plain words
+ * (`.describe("...")`, and `.meta({ title })` for a better label than the key). For an enum, give
+ * each value a label people understand with `.meta({ options: { value: "Label" } })`. Nobody is
+ * ever asked to type JSON or a special format for a built-in module.
+ */
 export type SchemaFactory = (z: Zod) => ZodType;
 export type Access = "read" | "write";
 export type Role = "triage" | "builder" | "outlet" | "monitor";
@@ -118,6 +124,8 @@ export interface ConnectorType {
   title: string;
   description?: string;
   configSchema?: SchemaFactory;
+  /** What a pipeline's intake query on this connector looks like, drawn as a form in the pipeline editor. */
+  intakeQuery?: SchemaFactory;
   /** Names of the secrets an instance needs, e.g. ["apiKey"]. */
   secrets?: string[];
   /** One line per secret, shown next to it in Settings: what it is and where to get it. */

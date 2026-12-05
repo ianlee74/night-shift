@@ -37,23 +37,57 @@ export default defineWorker({
   prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
-      /** The GitHub connector to write to. Empty: the one the item came from. */
-      connector: z.string().optional(),
-      /** The project's own rules for triage, written by the owner. */
-      instructions: z.string().default(""),
-      /** Files a research run reads first (relative to the repo). */
-      docsToRead: z.array(z.string()).default([]),
-      /** Research the issue in the repo's checkout with an agent run before deciding. */
-      research: z.boolean().default(true),
-      /** The kind of work for an issue that is ready, and for a PR that needs maintenance. */
-      codeType: z.string().min(1).default("code-change"),
-      maintenanceType: z.string().min(1).default("pr-maintenance"),
-      allowClose: z.boolean().default(true),
-      /** Post the spec and swap labels on GitHub. Off: decide only, and keep the decision in Night Shift. */
-      writeBack: z.boolean().default(true),
-      /** A reply on the issue after triage's question answers it, when the AI judges it relevant. */
-      answersFromIssue: z.boolean().default(true),
-      model: z.string().optional(),
+      connector: z
+        .string()
+        .optional()
+        .describe("Which connector to read the issue through and to post the spec, labels and questions with. Empty: the GitHub connector the issue came from.")
+        .meta({ title: "GitHub connector" }),
+      instructions: z
+        .string()
+        .default("")
+        .describe("Your project's own rules for triage, in your words: what makes an issue ready, what to close, what a good spec looks like. Given to the AI for every issue. Empty: it finds out what the issue asks for and decides whether it's ready, needs a question answered, or should be closed."),
+      docsToRead: z
+        .array(z.string().describe("A file in the repo, written the way it appears in the repo, such as docs/ARCHITECTURE.md."))
+        .default([])
+        .describe("Files in the repo the AI reads first when it researches an issue, such as architecture notes. Only used when research is on and the GitHub connector has a local copy of the repo. Empty: it reads whatever it finds useful.")
+        .meta({ title: "Files to read first" }),
+      research: z
+        .boolean()
+        .default(true)
+        .describe("Before deciding, let the AI read the code in the local copy of the repo (it changes nothing) to see whether the issue is already fixed and where the change belongs. Needs the repo's local folder set on the GitHub connector; without it, triage decides from the issue alone. Off: decide from the issue alone.")
+        .meta({ title: "Research in the code first" }),
+      codeType: z
+        .string()
+        .min(1, "Name the kind of work, such as code-change.")
+        .default("code-change")
+        .describe("The kind of work an issue becomes once it's ready to build. A builder that takes this kind of work picks it up, so it must match the name your code builder takes.")
+        .meta({ title: "Kind of work for a ready issue" }),
+      maintenanceType: z
+        .string()
+        .min(1, "Name the kind of work, such as pr-maintenance.")
+        .default("pr-maintenance")
+        .describe("The kind of work a pull request that needs fixing (a conflict or failing checks) becomes. A builder that takes this kind of work picks it up, so it must match the name that builder takes.")
+        .meta({ title: "Kind of work for a pull request to fix" }),
+      allowClose: z
+        .boolean()
+        .default(true)
+        .describe("Let triage close issues that need nothing, such as ones already fixed, duplicates or ones that can't be acted on, with a comment saying why. Off: every issue is either made ready or gets a question.")
+        .meta({ title: "May close issues" }),
+      writeBack: z
+        .boolean()
+        .default(true)
+        .describe("Post the outcome on GitHub: the spec or question as a comment, the triage labels set on the GitHub connector swapped, and closed issues closed. Off: triage only decides, and the decision stays in Night Shift. Nothing is posted in a dry run either way.")
+        .meta({ title: "Post results on GitHub" }),
+      answersFromIssue: z
+        .boolean()
+        .default(true)
+        .describe("When triage has asked a question on the issue, let a reply there answer it, so you don't have to. Only replies from the person who opened the issue or someone with write access count, and the AI judges whether they answer the question. Needs posting results on GitHub to be on.")
+        .meta({ title: "Take answers from the issue" }),
+      model: z
+        .string()
+        .optional()
+        .describe("The AI model for researching the issue in the code, by the name your AI provider uses. The decision itself uses the model set for triage in Settings. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.")
+        .meta({ title: "Preferred AI model for research" }),
     }),
   async answerFrom(work, q, ctx) {
     const c = ctx.worker.config as { connector?: string; writeBack: boolean; answersFromIssue: boolean };

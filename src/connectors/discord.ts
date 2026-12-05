@@ -24,7 +24,12 @@ export default defineConnector({
   configSchema: (z) =>
     z.object({
       /** Overrides the webhook's own name for these posts. */
-      username: z.string().max(80).optional(),
+      username: z
+        .string()
+        .max(80, "Keep the name under 80 characters")
+        .optional()
+        .describe("Optional. The name shown on Night Shift's posts in the channel. Left empty, the webhook's own name is used.")
+        .meta({ title: "Post as" }),
     }),
   create(ctx) {
     const cfg = ctx.config as { username?: string };

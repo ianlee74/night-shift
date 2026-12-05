@@ -31,18 +31,58 @@ export default defineWorker({
   description: "Posts a drafted reply to Freshdesk, Slack or an MCP connector: a private note or an approved reply.",
   configSchema: (z) =>
     z.object({
-      /** Where to post. Empty: the connector the work came from. */
-      connector: z.string().optional(),
-      /** Post without asking. Off by default: replies go to Needs you for approval. */
-      autoPost: z.boolean().default(false),
+      connector: z
+        .string()
+        .optional()
+        .describe("Which connector to post the reply through. Empty: the connector the work came from.")
+        .meta({ title: "Post through" }),
+      autoPost: z
+        .boolean()
+        .default(false)
+        .describe("Post replies without asking you. Off: public Freshdesk replies, Slack replies and replies through other connectors wait in Needs you for your approval. A Freshdesk private note is added without asking either way.")
+        .meta({ title: "Post without asking me" }),
       freshdesk: z
         .object({
-          as: z.enum(["note", "reply"]).default("note"),
-          status: z.enum(["open", "pending", "resolved", "closed"]).optional(),
+          as: z
+            .enum(["note", "reply"])
+            .default("note")
+            .describe("How the reply goes on a Freshdesk ticket. A public reply is emailed to the customer and can't be taken back.")
+            .meta({ title: "Post as", options: { note: "A private note for your team", reply: "A public reply to the customer" } }),
+          status: z
+            .enum(["open", "pending", "resolved", "closed"])
+            .optional()
+            .describe("Set the ticket to this status after posting. Empty: the status is left as it is.")
+            .meta({ title: "Then set the ticket to", options: { open: "Open", pending: "Pending", resolved: "Resolved", closed: "Closed" } }),
         })
-        .default({ as: "note" }),
-      slack: z.object({ doneReaction: z.string().optional() }).default({ doneReaction: "white_check_mark" }),
-      other: z.object({ tool: z.string().min(1), input: z.record(z.string(), z.unknown()) }).optional(),
+        .default({ as: "note" })
+        .describe("Settings used when the reply goes to a Freshdesk ticket.")
+        .meta({ title: "Freshdesk" }),
+      slack: z
+        .object({
+          doneReaction: z
+            .string()
+            .optional()
+            .describe("The emoji to react with on the thread's first message once the reply is posted, by its Slack name without colons, such as white_check_mark for a green check. Empty: no reaction.")
+            .meta({ title: "Reaction when done" }),
+        })
+        .default({ doneReaction: "white_check_mark" })
+        .describe("Settings used when the reply goes to a Slack thread.")
+        .meta({ title: "Slack" }),
+      other: z
+        .object({
+          tool: z
+            .string()
+            .min(1, "Name the connector's tool that posts the reply.")
+            .describe("The name of the connector's tool that posts a reply, as the connector lists it.")
+            .meta({ title: "Tool" }),
+          input: z
+            .record(z.string(), z.unknown().describe("A value for that detail. Text may include {{text}}, {{ref}}, {{title}} or {{url}}."))
+            .describe("The details that tool needs, by name. In any text you can put {{text}} for the reply, {{ref}} for the item's id, {{title}} for the work's title and {{url}} for the item's link.")
+            .meta({ title: "Tool details" }),
+        })
+        .optional()
+        .describe("For connectors other than Freshdesk and Slack: which tool posts the reply and what to give it. Needed to post through such a connector; ignored for Freshdesk and Slack.")
+        .meta({ title: "Other connectors" }),
     }),
   presets: [
     {

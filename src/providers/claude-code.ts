@@ -47,13 +47,45 @@ export default defineProvider({
   configSchema: (z) =>
     z.object({
       /** The program and any leading arguments; defaults to `claude` on the PATH. */
-      command: z.array(z.string()).min(1).optional(),
-      auth: z.enum(["subscription", "api_key"]).default("subscription"),
-      configDir: z.string().optional(),
-      model: z.string().optional(),
-      askModel: z.string().optional(),
-      timeoutMin: z.number().positive().default(60),
-      maxTurns: z.number().int().positive().optional(),
+      command: z
+        .array(z.string().describe("One part of the command: the program first, then each extra argument on its own line."))
+        .min(1, { error: "Add the program to run, or leave this empty" })
+        .optional()
+        .describe("The Claude Code program to run, followed by any extra arguments, one per line. Leave empty to use the claude program found on your PATH.")
+        .meta({ title: "Program to run" }),
+      auth: z
+        .enum(["subscription", "api_key"], { error: "Choose a Claude subscription or an Anthropic API key" })
+        .default("subscription")
+        .describe("How Claude Code signs in. A subscription uses your Claude sign-in; an API key uses the key saved in this provider's secrets and is billed by usage.")
+        .meta({ title: "Sign-in method", options: { subscription: "Claude subscription", api_key: "Anthropic API key" } }),
+      configDir: z
+        .string()
+        .optional()
+        .describe("A folder where Claude Code keeps this account's sign-in and settings, so you can use more than one account side by side. Leave empty to use Claude Code's usual folder.")
+        .meta({ title: "Account folder" }),
+      model: z
+        .string()
+        .optional()
+        .describe("A model to fall back on when Settings → Models doesn't pick one for the job. Leave empty to use Claude Code's own default in that case.")
+        .meta({ title: "Default model" }),
+      askModel: z
+        .string()
+        .optional()
+        .describe("A model to fall back on for quick questions (not agent runs) when Settings → Models doesn't pick one. Leave empty to use the default model above.")
+        .meta({ title: "Model for questions" }),
+      timeoutMin: z
+        .number({ error: "Enter a number" })
+        .positive({ error: "Enter a number of minutes above 0" })
+        .default(60)
+        .describe("How long a question or agent run may take before it is stopped, in minutes.")
+        .meta({ title: "Time limit (minutes)" }),
+      maxTurns: z
+        .number({ error: "Enter a number" })
+        .int({ error: "Enter a whole number" })
+        .positive({ error: "Enter a number above 0" })
+        .optional()
+        .describe("The most back-and-forth steps an agent run may take before it stops. Leave empty to use Claude Code's own limit.")
+        .meta({ title: "Most steps per run" }),
     }),
   create: (ctx) => {
     const cfg = ctx.config as Cfg;

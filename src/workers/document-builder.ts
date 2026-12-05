@@ -30,13 +30,26 @@ export default defineWorker({
   prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
-      /** What to make from each item; written by the owner. */
-      instructions: z.string().min(1),
-      /** Connectors the run may use. Empty: all of this worker's grants. */
-      connectors: z.array(z.string()).default([]),
-      model: z.string().optional(),
-      /** The result's kind, which outlets and monitors accept. */
-      resultKind: z.string().min(1).default("document"),
+      instructions: z
+        .string()
+        .min(1, "Say what this builder should make from each item.")
+        .describe("What to make from each item, in your words: what to read, what to write and where, and what to leave alone. Given to the AI for every item."),
+      connectors: z
+        .array(z.string().describe("Which connector the AI may use."))
+        .default([])
+        .describe("Which of this worker's connectors the AI may use to read and write files. Empty: all the connectors this worker has been given.")
+        .meta({ title: "Connectors to use" }),
+      model: z
+        .string()
+        .optional()
+        .describe("The AI model to write with, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.")
+        .meta({ title: "Preferred AI model" }),
+      resultKind: z
+        .string()
+        .min(1, "Give the result a name, such as document.")
+        .default("document")
+        .describe("The name of what this builder hands on. Outlets and monitors pick up results by this name, so if you change it, change the matching outlet or monitor to the same name.")
+        .meta({ title: "Result name" }),
     }),
   presets: [
     {
