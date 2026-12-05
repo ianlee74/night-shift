@@ -21,17 +21,28 @@ export interface BridgeSession {
   onCall?(c: { connector: string; tool: string; access: Access; input: unknown; ok: boolean; error?: string }): void;
 }
 
+/**
+ * A run that gets Night Shift's own tools instead of a worker's connectors (e.g. the pipeline
+ * designer chat): exactly these tools, nothing else.
+ */
+export interface OwnTools {
+  own: {
+    list(): BridgeTool[];
+    call(name: string, args: unknown): Promise<unknown>;
+  };
+}
+
 /** MCP server name; Claude Code's tool names become `mcp__nightshift__<name>`. No hyphens. */
 export const BRIDGE_SERVER = "nightshift";
 
 const safe = (s: string) => s.replace(/[^A-Za-z0-9_]/g, "_");
 
 export class Bridges {
-  private open_ = new Map<string, BridgeSession & { tools?: Map<string, { connector: string; tool: string; access: Access }> }>();
+  private open_ = new Map<string, (BridgeSession & { tools?: Map<string, { connector: string; tool: string; access: Access }> }) | OwnTools>();
 
   constructor(private readonly gateway: Gateway) {}
 
-  open(s: BridgeSession): string {
+  open(s: BridgeSession | OwnTools): string {
     const token = randomBytes(24).toString("base64url");
     this.open_.set(token, { ...s });
     return token;
@@ -62,6 +73,7 @@ export class Bridges {
 
   async list(token: unknown): Promise<BridgeTool[]> {
     const s = this.session(token);
+    if ("own" in s) return s.own.list();
     const out: BridgeTool[] = [];
     const map = new Map<string, { connector: string; tool: string; access: Access }>();
     for (const id of s.connectors) {
@@ -81,6 +93,10 @@ export class Bridges {
 
   async call(token: unknown, name: string, args: unknown): Promise<unknown> {
     const s = this.session(token);
+    if ("own" in s) {
+      if (!s.own.list().some((t) => t.name === name)) throw new Error(`No tool "${name}" in this run`);
+      return s.own.call(name, args);
+    }
     if (!s.tools) await this.list(token);
     const t = s.tools!.get(name);
     if (!t) throw new Error(`No tool "${name}" in this run`);

@@ -3,6 +3,7 @@ import { AUTO_MIN_SAMPLES, DEFAULT_EXPECTED, STAGE_LABELS, type StageStat, type 
 import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, SchemaForm, Toggle, type Choice, type JsonSchema, type ModelsByProvider } from "../components";
 import { choicesOf, labelOf } from "../../shared/form";
 import { call, cls, useAction, useCall, useNav } from "../lib";
+import { DesignChat } from "./DesignChat";
 
 /**
  * Pipelines: a list with health, a plain-language editor in five steps (Watch → Understand → Do
@@ -119,13 +120,15 @@ interface Template {
 export function Pipelines() {
   const nav = useNav();
   const [open, setOpen] = useState<string | null>(nav.params.id ?? null);
+  const [designing, setDesigning] = useState(nav.params.design === "1");
   if (open) return <Editor id={open} onBack={() => setOpen(null)} />;
-  return <List onOpen={setOpen} />;
+  if (designing) return <DesignChat onBack={() => setDesigning(false)} onOpen={(id) => (setDesigning(false), setOpen(id))} />;
+  return <List onOpen={setOpen} onDesign={() => setDesigning(true)} />;
 }
 
 // ───────────────────────── list ─────────────────────────
 
-function List({ onOpen }: { onOpen(id: string): void }) {
+function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void }) {
   const list = useCall<Pipeline[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
   const grid = useCall<WorkGrid>("work.grid", {});
   const [adding, setAdding] = useState(false);
@@ -139,11 +142,14 @@ function List({ onOpen }: { onOpen(id: string): void }) {
         <div className="row">
           <h2 style={{ margin: 0 }}>Pipelines</h2>
           <span className="grow" />
+          <button onClick={onDesign} title="Talk it through with your AI provider; it writes a draft file you import">
+            Design a pipeline…
+          </button>
           <button onClick={() => setAdding(true)}>New pipeline…</button>
         </div>
         <Err error={act.error} />
         {!list.data.length ? (
-          <Empty>No pipelines yet. Start from a template below.</Empty>
+          <Empty>No pipelines yet. Start from a template below, or design one by talking it through.</Empty>
         ) : (
           <table className="list" data-testid="pipeline-list">
             <thead>
