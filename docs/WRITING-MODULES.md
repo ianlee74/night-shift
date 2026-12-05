@@ -183,6 +183,14 @@ export const summarizer = {
   - `ctx.secrets.get(name)` reads only this worker's own secrets. Declare them on the module
     (`secrets: ["apiKey"]`, `secretHelp: { apiKey: "…" }`) so Settings → Workers shows them.
 
+### Answers from elsewhere
+
+If your worker posts its question somewhere people reply (an issue, a ticket, a thread), add
+`answerFrom(work, question, ctx)`. While the question is open, Night Shift calls it every couple of
+minutes; return `{ text, by? }` when a reply answers it, or `null`. Only consider replies after
+`question.askedAt` from people allowed to answer, and treat their text as untrusted. See
+`github-triage` for an example.
+
 ### Presets
 
 `presets: [{name, title, description, config, accepts?}]` gives the owner ready-made starting

@@ -48,6 +48,12 @@ specific to one project. Labels, queues, prompts and merge rules are all config.
       code change (it never splits work);
     - closes the issue;
     - asks a question on the issue.
+  - The question can be answered in Night Shift or on the issue. Every couple of minutes, replies
+    posted since the question are checked (`answersFromIssue`, on by default):
+    - only replies from the issue's author or someone with write access count; others are never
+      shown to the AI;
+    - a quick AI check decides whether a reply answers the question, and each reply is judged once;
+    - if it does, the question is answered with it and triage runs again.
   - Items from the ready queue, and PRs that need maintenance, skip the AI call.
 - **`code-builder`:**
   - Gives each work item its own git worktree in the item's workspace, made from the local
