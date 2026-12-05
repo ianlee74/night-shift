@@ -309,6 +309,12 @@ export class Engine {
     if (this.stopping) return;
     const now = this.clock();
     void this.ai.checkStatus().catch((e) => this.log(`provider status: ${(e as Error).message}`));
+    // A budget lowered (or spend recorded elsewhere) stops runs that are now over it.
+    try {
+      this.ai.checkBudgets();
+    } catch (e) {
+      this.log(`budget check: ${(e as Error).message}`);
+    }
     const woken = new Set(this.woken);
     this.woken.clear();
     if (!this.paused) {

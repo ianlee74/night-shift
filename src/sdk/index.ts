@@ -263,8 +263,13 @@ export interface AskResult {
 
 /** One step of a run, for live views: the agent's words, a tool call, or a tool's result. */
 export interface RunEvent {
-  type: "text" | "tool" | "tool_result" | "system" | "result";
+  type: "text" | "tool" | "tool_result" | "system" | "result" | "usage";
   text?: string;
+  /**
+   * `usage` events (from providers, not shown to workers): the run's usage so far, in total. Night
+   * Shift uses them to stop a run as soon as a budget or an item's ceiling is reached.
+   */
+  usage?: Usage;
 }
 
 /** What a worker asks for with `ctx.ai.run`. */

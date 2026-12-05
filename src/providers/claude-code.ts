@@ -267,6 +267,8 @@ export default defineProvider({
       });
       child.stdin!.end(req.prompt);
 
+      // Usage so far, by API message (Claude Code repeats a message's usage on each of its parts).
+      const turns = new Map<string, any>();
       function onLine(line: string) {
         let ev: any;
         try {
@@ -275,6 +277,11 @@ export default defineProvider({
           return;
         }
         for (const x of eventsOf(ev)) req.onEvent(x);
+        if (ev.type === "assistant" && ev.message?.usage) {
+          turns.set(String(ev.message.id ?? turns.size), ev.message.usage);
+          const sum = (k: string) => [...turns.values()].reduce((n, u) => n + (Number(u?.[k]) || 0), 0);
+          req.onEvent({ type: "usage", usage: { inputTokens: sum("input_tokens"), outputTokens: sum("output_tokens"), cacheReadTokens: sum("cache_read_input_tokens"), cacheWriteTokens: sum("cache_creation_input_tokens"), costSource } });
+        }
         if (ev.type === "system" && ev.subtype === "init") {
           st.sessionId = ev.session_id;
           st.model = ev.model;
