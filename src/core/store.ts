@@ -337,13 +337,15 @@ export class Store {
     };
   }
 
-  addLink(id: number, link: Link) {
+  /** Adds a link; returns its index, or undefined when it was already there. */
+  addLink(id: number, link: Link): number | undefined {
     const w = this.work(id)!;
     const links = p<Link[]>(w.links, []);
     // The same thing recorded twice (a step run again) stays one link.
-    if (links.some((l) => l.connector === link.connector && l.ref === link.ref && l.role === link.role)) return;
+    if (links.some((l) => l.connector === link.connector && l.ref === link.ref && l.role === link.role)) return undefined;
     links.push(link);
     this.update(id, { links: JSON.stringify(links) });
+    return links.length - 1;
   }
 
   /** Marks a created link as undone (cancel). */

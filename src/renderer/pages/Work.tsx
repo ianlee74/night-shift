@@ -213,6 +213,15 @@ function WorkDetail({ id, onBack }: { id: number; onBack(): void }) {
           <button disabled={act.busy || final} onClick={() => void act.run(() => call("work.start-now", { id }), "Started.").then(() => d.reload())} title="Starts the next step now, past automation, the pause and caps">
             Start now
           </button>
+          {w.stage === "cancelled" && w.links.some((l: { created?: boolean; undo?: unknown; undone?: boolean }) => l.created && l.undo && !l.undone) && (
+            <button
+              disabled={act.busy}
+              onClick={() => void act.run(() => call<{ left: number }>("work.undo-again", { id }), "Tried the undo again.").then(() => d.reload())}
+              title="Some undo steps failed when this was cancelled; try them again"
+            >
+              Undo again
+            </button>
+          )}
           <button className="danger" disabled={act.busy || w.stage === "done" || w.stage === "cancelled"} onClick={() => setCancelling(true)}>
             Cancel…
           </button>

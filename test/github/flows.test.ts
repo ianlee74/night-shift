@@ -268,6 +268,31 @@ describe("GitHub issues to PRs", () => {
     expect(done!.outcome).toMatch(/^merged/);
   });
 
+  it("cancel undoes it all: closes the PR, deletes the branch and the comments, puts the labels back", async () => {
+    const t = await app({ merge: "never" });
+    f.addIssue(A, 7, { title: "Typo in the README", labels: ["needs-triage"] });
+    ai.run = (req) => {
+      if (isBuild(req)) fs.writeFileSync(path.join(req.cwd, "readme.txt"), "fixed\n");
+      return "The typo is in readme.txt.";
+    };
+    const w = await t.until((st) => st === "monitoring" || st === "failed" || st === "needs_you");
+    expect(w!.stage, w!.reason ?? "").toBe("monitoring");
+    const ours = f.bodies(A, 7).filter((b) => parseMarkers(b).some((m) => m.kind === "spec"));
+    expect(ours).toHaveLength(1);
+    const plan = await t.call("work.undo-plan", { id: w!.id });
+    expect(plan.undo.map((u: any) => u.role)).toEqual(expect.arrayContaining(["comment", "branch", "pr"]));
+
+    await t.call("work.cancel", { id: w!.id });
+    await t.settle(3);
+    expect(f.prs[0]!.state).toBe("CLOSED");
+    expect(f.writes).toContain(`delete-branch ${A} ${f.prs[0]!.headRefName}`);
+    expect(f.writes.some((x) => x.startsWith("delete-comment "))).toBe(true);
+    expect(f.bodies(A, 7).filter((b) => parseMarkers(b).some((m) => m.kind === "spec"))).toHaveLength(0);
+    expect(f.issues.get(`${A}#7`)!.labels).toEqual(["needs-triage"]);
+    const tl = t.s.timeline(w!.id).map((e) => e.text).join("\n");
+    expect(tl).toMatch(/needs-triage/);
+  });
+
   it("asks before opening the PR and before merging when set to", async () => {
     const t = await app({ merge: "approve", outletApproval: true });
     f.addIssue(A, 5, { labels: ["ai-ready"] });

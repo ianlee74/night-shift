@@ -152,8 +152,10 @@ export default defineConnector({
         },
       ],
 
-      async call(tool, input) {
+      async call(tool, input, cctx) {
         const a = input as Record<string, any>;
+        // Copies for undo are only worth keeping when a work item could be cancelled.
+        f.backups = cctx?.workId !== undefined;
         switch (tool) {
           case "list":
             return f.list(a.dir ?? "", a.glob);
@@ -302,6 +304,8 @@ function isText(buf: Buffer) {
 export class FolderFs {
   private realRoot: string | null = null;
 
+  /** Whether writes keep a copy in the trash so they can be undone (set per call). */
+  backups = true;
   constructor(readonly root: string) {}
 
   /** Normalises a tool path to a relative `/` path inside the root, or throws. */
@@ -412,6 +416,7 @@ export class FolderFs {
    * Returns the copy's path, or undefined when there was no file.
    */
   private keep(abs: string, rel: string, move = false): string | undefined {
+    if (!this.backups && !move) return undefined;
     if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return undefined;
     const stamp = `${new Date().toISOString().replace(/[:.]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
     const dest = path.join(this.root, RESERVED, "trash", stamp, ...rel.split("/"));

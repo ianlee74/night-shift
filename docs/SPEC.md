@@ -54,6 +54,21 @@ any step → failed (after the retries) | cancelled
     cancel, retry or restart changes nothing.
   - On start, leases left by a crash are cleared, and those steps run again. An AI run inside
     them resumes its session (below).
+- **Cancel undoes the work.** Everything a step writes elsewhere is recorded on the item as a
+  created link with an undo call:
+  - Workers record what they make with `ctx.created({..., undo: {tool, input, summary}})`, e.g. a
+    PR (`close_pr`), a branch this push created (`delete_branch`), a comment (`delete_comment`),
+    a Slack reply (`delete_message`), a Freshdesk note (`delete_note`).
+  - A connector's write tool may return `undo` (one hint or a list, oldest first). The gateway
+    records it for the work item that made the call. The folder connector does this for every
+    write, keeping the earlier file in `.night-shift/trash`.
+  - A worker module may also have `undo(work, ctx)` for things it tracks itself (labels it swapped,
+    a ticket status it changed).
+  - On cancel, the running step is stopped and waited for (up to a minute), then the modules'
+    `undo`, then the recorded undo calls newest first, run as the owner. Each step goes on the
+    timeline. Something with no way back (a sent email, a merged PR) is listed as "Not undone".
+  - A write that lands after the cancel is undone as soon as it's recorded.
+  - Failed undo calls can be tried again: **Undo again** on the item, or `ns work undo-again <id>`.
 - **Outcomes:**
   - Triage: `ready`, `close` or `needs_you`.
   - Builder: `done {result}` or `needs_you`.
