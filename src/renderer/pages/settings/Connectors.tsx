@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../components";
 import { call, cls, copy, useAction, useCall } from "../../lib";
-import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
+import { freeId, Secrets, SlackChannels, Split, useModules, type ModuleType } from "./shared";
 
 /**
  * Connectors: a gallery of installed types, a form from each type's JSON Schema, write-only
- * secrets, Test, and the tools it offers. Slack shows its app manifest and the setup steps.
+ * secrets, Test, and the tools it offers. Slack shows its app manifest and the setup steps, and
+ * offers its channels by name once the bot token is saved.
  */
 
 export interface Connector {
@@ -107,6 +108,8 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
   const test = useAction();
   const [tools, setTools] = useState<{ name: string; access: string; description?: string }[] | null>(null);
   const [confirm, setConfirm] = useState(false);
+  // Bumped when a secret is saved, so the Slack channel list is read again with the new token.
+  const [secretsSaved, setSecretsSaved] = useState(0);
   // Connectors that can carry notices (a `send` write tool) get a button that posts a real test message.
   const [canSend, setCanSend] = useState(false);
   useEffect(() => setV(c), [c]);
@@ -152,12 +155,14 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
           </Field>
           <Toggle on={v.enabled} onChange={(on) => setV({ ...v, enabled: on })} label="Enabled" />
         </div>
-        <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
+        <SlackChannels connector={isNew ? null : c.id} type={c.type} reload={secretsSaved}>
+          <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
+        </SlackChannels>
       </section>
 
       {!isNew && (
         <section className="card">
-          {type && <Secrets scope="connector" id={c.id} names={type.secrets} help={type.secretHelp} />}
+          {type && <Secrets scope="connector" id={c.id} names={type.secrets} help={type.secretHelp} onSaved={() => setSecretsSaved((n) => n + 1)} />}
           <div className="row" style={{ marginTop: 12 }}>
             <button disabled={test.busy} onClick={() => void test.run(() => call<{ ok: boolean; detail?: string }>("connector.test", { id: c.id }), (r) => (r.ok ? `Works. ${r.detail ?? ""}` : `Not working: ${r.detail ?? ""}`))}>
               {test.busy ? "Testing…" : "Test"}
@@ -200,7 +205,7 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
         </section>
       )}
 
-      {c.type === "slack" && <SlackSetup />}
+      {c.type === "slack" && <SlackSetup id={c.id} />}
 
       {confirm && (
         <Modal title={`Remove ${c.name}?`} onClose={() => setConfirm(false)}>
@@ -218,29 +223,60 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
   );
 }
 
-function SlackSetup() {
+/**
+ * Setting up the Slack app. Posting notices needs only a bot token; watching channels also wants the
+ * app token for live updates. A connector a pipeline already watches starts on the full steps.
+ */
+function SlackSetup({ id }: { id: string }) {
+  const pipelines = useCall<{ intake?: { connector: string }[] }[]>("pipeline.list", {}, []);
+  const watched = !!pipelines.data?.some((p) => p.intake?.some((x) => x.connector === id));
+  const [picked, setMode] = useState<"notices" | "full" | null>(null);
+  const mode = picked ?? (watched ? "full" : "notices");
   const [name, setName] = useState("Night Shift");
   const [search, setSearch] = useState(false);
-  const m = useCall<unknown>("slack.manifest", { name, search }, []);
+  const m = useCall<unknown>("slack.manifest", { name, search, mode }, []);
   const [copied, setCopied] = useState(false);
   const text = m.data ? JSON.stringify(m.data, null, 2) : "";
   return (
     <section className="card">
       <h2>Set up the Slack app</h2>
+      <div className="row" role="radiogroup" aria-label="What this connector does">
+        <label>
+          <input type="radio" name={`slack-mode-${id}`} checked={mode === "notices"} onChange={() => setMode("notices")} /> Post notices only
+        </label>
+        <label>
+          <input type="radio" name={`slack-mode-${id}`} checked={mode === "full"} onChange={() => setMode("full")} /> Watch channels and reply
+        </label>
+      </div>
+      <p className="dim small">
+        {mode === "notices"
+          ? "Night Shift posts to a channel. You need one token; no live connection to set up."
+          : "Night Shift also reads channels, threads and DMs to start work, and replies in threads."}{" "}
+        You can switch later: paste the other manifest into your app's App Manifest page and reinstall it.
+      </p>
       <ol className="small">
         <li>
           Open <span className="mono">api.slack.com/apps</span>, choose <b>Create New App → From a manifest</b>, pick your workspace, and paste the manifest below.
         </li>
-        <li>Install the app to the workspace, then copy the Bot User OAuth Token (xoxb-…) into the botToken secret above.</li>
-        <li>Under Basic Information → App-Level Tokens, make a token with connections:write and paste it (xapp-…) into appToken.</li>
-        <li>For message search, include the search scope below, reinstall, and paste the User OAuth Token (xoxp-…) into userToken.</li>
-        <li>Invite the bot to the channels it should read, then press Test.</li>
+        <li>Install the app to the workspace, then copy its Bot User OAuth Token (xoxb-…) into the botToken secret above and save it. (The secrets appear once this connector is saved.)</li>
+        {mode === "notices" ? (
+          <>
+            <li>Pick the Notices channel above (the list fills in once the token is saved) and save. Public channels need no invite; for a private one, invite the app first (in Slack: /invite @{name || "the app"}).</li>
+            <li>Press Send a test message. Leave appToken and userToken empty.</li>
+          </>
+        ) : (
+          <>
+            <li>For live updates, under Basic Information → App-Level Tokens make a token with connections:write and paste it (xapp-…) into appToken. Without it, Night Shift still checks the watched channels on each poll.</li>
+            {search && <li>For message search, paste the User OAuth Token (xoxp-…) into userToken.</li>}
+            <li>Invite the app to each channel it should read (in Slack: /invite @{name || "the app"}), pick those channels in the pipeline's Watch step, then press Test.</li>
+          </>
+        )}
       </ol>
       <div className="row">
         <Field label="App name">
           <input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Toggle on={search} onChange={setSearch} label="Include message search" />
+        {mode === "full" && <Toggle on={search} onChange={setSearch} label="Include message search" />}
         <span className="grow" />
         <button disabled={!text} onClick={() => void copy(text).then((ok) => setCopied(ok))}>
           {copied ? "Copied" : "Copy manifest"}
