@@ -471,8 +471,11 @@ export class AiGateway {
       const provider = p.provider ?? app[0]?.provider;
       if (provider && providers.has(provider)) mod.push({ provider, ...(p.model ? { model: p.model } : {}) });
     }
+    // A module asking for a capability gets a model from the providers you listed, in your order;
+    // Night Shift never reaches for a provider you didn't put in the list.
     if (pref?.capability && !mod.length) {
-      for (const pid of providers) {
+      for (const pid of new Set(app.map((c) => c.provider))) {
+        if (!providers.has(pid)) continue;
         const hit = this.cached(pid)?.models.find((m) => (this.tags()[`${pid}/${m.id}`] ?? m.capabilities).includes(pref.capability!));
         if (hit) mod.push({ provider: pid, model: hit.id });
       }

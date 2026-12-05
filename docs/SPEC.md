@@ -208,7 +208,8 @@ for a day per provider (`models.list --refresh`).
 - **Candidates are tried in order**, and the first available one is used:
   1. The owner's overrides: the worker's `models`, then the pipeline's, for the task kind (or
      their `default`). A worker's `provider` is also an owner choice.
-  2. The module's own preference (`model: {provider?, model?, capability?, prefer?}`).
+  2. The module's own preference (`model: {provider?, model?, capability?, prefer?}`). A
+     `capability` is looked up only in the providers of the owner's list, in its order.
   3. The app's ranked list for the task kind (`models.set-routing`), then its `default`, then the
      default provider.
 - **A candidate is skipped** when:

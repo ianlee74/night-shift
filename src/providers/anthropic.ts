@@ -53,8 +53,11 @@ function bundledBinary(): string | undefined {
   }
 }
 
-const SIGNED_OUT = /invalid api key|authentication_error|authentication_failed|401|x-api-key/i;
-const LIMITED = /rate.?limit|429|overloaded|529|credit balance|billing|spend limit/i;
+/** The SDK's typed assistant errors that routing reacts to; the rest are plain errors. */
+const TYPED: Record<string, "signed_out" | "usage_limit"> = { authentication_failed: "signed_out", billing_error: "usage_limit", rate_limit: "usage_limit", overloaded: "usage_limit" };
+/** Fallback for errors the SDK throws as text (e.g. the process exiting). */
+const SIGNED_OUT = /\binvalid api key\b|\bauthentication_error\b/i;
+const LIMITED = /\brate[_ ]limit(ed)?\b|\boverloaded_error\b|\bcredit balance is too low\b/i;
 
 const DROP = new Set(["$schema", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "maxItems", "uniqueItems", "minProperties", "maxProperties"]);
 
@@ -182,7 +185,10 @@ export default defineProvider({
       return e;
     };
 
-    function classify(text: string, resetsAt?: string): Error | null {
+    function classify(text: string, typed?: string, resetsAt?: string): Error | null {
+      const code = typed ? TYPED[typed] : undefined;
+      if (code === "signed_out") return perr("signed_out", `${ctx.name} refused the API key: ${text.slice(0, 200)}`);
+      if (code === "usage_limit") return perr("usage_limit", `${ctx.name}: ${typed}${text ? `: ${text.slice(0, 200)}` : ""}`, resetsAt ?? new Date(Date.now() + 60_000).toISOString());
       if (SIGNED_OUT.test(text)) return perr("signed_out", `${ctx.name} refused the API key: ${text.slice(0, 200)}`);
       if (LIMITED.test(text)) return perr("usage_limit", `${ctx.name}: ${text.slice(0, 200)}`, resetsAt ?? new Date(Date.now() + 60_000).toISOString());
       return null;
@@ -229,6 +235,7 @@ export default defineProvider({
       let seenModel: string | undefined;
       let limited: { resetsAt?: string } | null = null;
       let apiError: string | undefined;
+      let mcpError: string | undefined;
       let thrown: unknown;
       try {
         for await (const m of query({ prompt: req.prompt, options })) {
@@ -239,12 +246,13 @@ export default defineProvider({
             seenModel = m.model;
             const bad = (m.mcp_servers ?? []).filter((s: { name: string; status: string }) => req.mcpServers[s.name] && s.status !== "connected");
             if (bad.length) {
-              apiError = `MCP servers didn't connect: ${bad.map((s: any) => `${s.name} (${s.status})`).join(", ")}`;
+              mcpError = `MCP servers didn't connect: ${bad.map((s: any) => `${s.name} (${s.status})`).join(", ")}`;
               ac.abort();
             }
           }
           if (m.type === "assistant") {
-            if (m.error) apiError = String(m.error);
+            // A later message without an error means the run got past it (e.g. a retried overload).
+            apiError = m.error ? String(m.error) : undefined;
             if (m.message?.usage) {
               turns.set(String(m.message.id ?? turns.size), m.message.usage);
               const sum = (k: string) => [...turns.values()].reduce((n, u) => n + (Number(u?.[k]) || 0), 0);
@@ -265,10 +273,10 @@ export default defineProvider({
       }
       if (req.signal.aborted) throw perr("aborted", "The run was stopped.");
       if (timedOut) throw new Error(`The run took longer than ${cfg.runTimeoutMin} minutes and was stopped`);
-      const why = [apiError, thrown ? String((thrown as Error).message ?? thrown) : "", ...(result?.errors ?? []), result?.is_error ? String(result?.result ?? "") : ""].filter(Boolean).join("; ");
+      const why = [mcpError, apiError, thrown ? String((thrown as Error).message ?? thrown) : "", ...(result?.errors ?? []), result?.is_error ? String(result?.result ?? "") : ""].filter(Boolean).join("; ");
       if (resume && !result?.session_id && /no conversation found|session .* not found/i.test(why)) return { text: "", missingSession: true };
       if (limited) throw perr("usage_limit", `${ctx.name} is rate limited${limited.resetsAt ? ` until ${limited.resetsAt}` : ""}.`, limited.resetsAt);
-      if (!result || result.is_error || result.subtype !== "success" || apiError || thrown) throw classify(why) ?? new Error(`${ctx.name}: ${why.slice(0, 300) || "the run ended without a result"}`);
+      if (!result || result.is_error || result.subtype !== "success" || apiError || mcpError || thrown) throw classify(why, apiError) ?? new Error(`${ctx.name}: ${why.slice(0, 300) || "the run ended without a result"}`);
       const mu = Object.values(result.modelUsage ?? {}) as any[];
       const total = (k: string, alt: string) => (mu.length ? mu.reduce((n, u) => n + (Number(u?.[k]) || 0), 0) : Number(result.usage?.[alt]) || 0);
       return {
