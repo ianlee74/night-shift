@@ -886,6 +886,11 @@ export class Engine {
     return w;
   }
 
+  /** The engine's clock (fake in tests). */
+  now() {
+    return this.clock();
+  }
+
   isRunning(id: number) {
     return this.running.has(id);
   }

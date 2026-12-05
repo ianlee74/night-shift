@@ -10,6 +10,7 @@ import { TASK_KINDS } from "../core/ai.js";
 import type { Capability, Price } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
 import { flowGraph } from "./flow.js";
+import { runsList, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 
 /**
@@ -106,6 +107,24 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
   });
 
+  /** Each installed module's config as JSON Schema (for the settings forms), its secrets' names and presets. */
+  const moduleTypes = () => {
+    const schemaOf = (f: ((zz: typeof z) => z.ZodType) | undefined) => {
+      if (!f) return null;
+      try {
+        return z.toJSONSchema(f(z), { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    };
+    const r = e.registry;
+    return [
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], schema: schemaOf(m.configSchema) })),
+      ...[...r.workers.values()].map((m) => ({ kind: "worker" as const, name: m.name, title: m.title, description: m.description, role: m.role, secrets: [] as string[], schema: schemaOf(m.configSchema) })),
+      ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, secrets: m.secrets ?? [], schema: schemaOf(m.configSchema) })),
+    ];
+  };
+
   const secretScope = (scope: unknown) => {
     if (scope !== "connector" && scope !== "worker" && scope !== "provider") throw bad("Scope is connector, worker or provider.");
     return scope;
@@ -158,12 +177,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "models.set-routing": {
       access: "write",
-      summary: 'Sets the ranked choices for a task kind, e.g. {"task":"decide","choices":[{"provider":"typesafe","model":"jev-latest"}]}. Empty clears it.',
-      run: (a: { task: string; choices: { provider: string; model?: string }[] }) => {
+      summary: 'Sets the ranked choices for a task kind, e.g. {"task":"decide","choices":[{"provider":"typesafe","model":"jev-latest"}]}. Empty clears it; {"off":true} turns the task off.',
+      run: (a: { task: string; choices?: { provider: string; model?: string }[]; off?: boolean }) => {
         if (!a.task) throw bad("Give a task kind.");
-        const choices = (a.choices ?? []).map((c) => ({ provider: resolve("provider", c.provider), ...(c.model ? { model: c.model } : {}) }));
-        e.ai.setRouting(a.task, choices);
-        return { task: a.task, choices };
+        const choices = a.off ? [] : (a.choices ?? []).map((c) => ({ provider: resolve("provider", c.provider), ...(c.model ? { model: c.model } : {}) }));
+        e.ai.setRouting(a.task, choices, !!a.off);
+        return { task: a.task, choices, off: !!a.off };
       },
     },
     "models.tag": {
@@ -242,6 +261,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           reason: w.reason,
           running: e.isRunning(w.id),
           updatedAt: w.updated_at,
+          createdAt: w.created_at,
+          stageSince: w.stage_since,
         })),
     },
     "work.show": {
@@ -433,7 +454,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       summary: "Installed modules, and folder modules with their trust state.",
       run: async () => {
         await d.reloadModules(); // pick up folders added since the app started
-        return { modules: e.registry.list(), folder: e.registry.folder.map((m) => ({ ...m, dir: undefined })), dir: d.modulesDir };
+        return { modules: e.registry.list(), types: moduleTypes(), folder: e.registry.folder.map((m) => ({ ...m, dir: undefined })), dir: d.modulesDir };
       },
     },
     "module.trust": {
@@ -508,6 +529,29 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "The wiring (connectors, triage, builders, outlets, monitors), how they connect, and live counts.",
       run: () => flowGraph(e),
+    },
+
+    // ── reports for the UI (read-only, from SQLite) ──
+    "work.grid": {
+      access: "read",
+      summary: "Overview: totals, a pipelines × stages grid (count, oldest, colour) and Needs attention rows.",
+      run: () => workGrid(e),
+    },
+    "runs.list": {
+      access: "read",
+      summary: "AI calls, newest first, with what's running now (filters: pipeline, worker, model, provider, outcome, workId).",
+      run: (a: RunsFilter) => runsList(e, { ...a, pipeline: a.pipeline ? resolve("pipeline", a.pipeline) : undefined }),
+    },
+    "usage.summary": {
+      access: "read",
+      summary: "Cost and tokens over a range {from,to} (ms): totals, a comparison, cost over time and a breakdown by pipeline, worker, model, task or provider.",
+      run: (a: UsageArgs) => {
+        try {
+          return usageSummary(e, a);
+        } catch (err) {
+          throw bad((err as Error).message);
+        }
+      },
     },
 
     "engine.attention": {

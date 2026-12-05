@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { FlowGraph, FlowKind, FlowNode } from "../shared/flow";
+import type { FlowGraph, FlowKind, FlowNode } from "../../shared/flow";
+import { useNav } from "../lib";
 
 /**
  * The Flow page (thin, milestone 4): every connector and worker as a box in five columns, the
@@ -161,11 +162,18 @@ export function Flow() {
 }
 
 function Box({ n, flash }: { n: FlowNode; flash?: "in" | "out" }) {
+  const nav = useNav();
+  const open = () => nav.go("settings", { tab: n.kind === "connector" ? "connectors" : "workers", id: n.id });
   const c = n.counts;
   const cls = ["flow-box", !n.enabled && "off", c.failed && "has-failed", c.needsYou && "has-needs", flash && `flash-${flash}`].filter(Boolean).join(" ");
   return (
     <div
       className={cls}
+      role="link"
+      tabIndex={0}
+      style={{ cursor: "pointer" }}
+      onClick={open}
+      onKeyDown={(e) => e.key === "Enter" && open()}
       data-key={n.key}
       data-testid={`flow-${n.kind}-${n.id}`}
       data-active={c.active}

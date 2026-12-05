@@ -27,8 +27,11 @@ app.process().stdout?.on("data", (d) => logs.push(String(d)));
 app.process().stderr?.on("data", (d) => logs.push(String(d)));
 
 let ok = false;
+const consoleErrors = [];
 try {
   const page = await app.firstWindow();
+  page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+  page.on("pageerror", (e) => consoleErrors.push(String(e)));
   await page.waitForLoadState("domcontentloaded");
   const call = (cmd, args = {}) =>
     page.evaluate(
@@ -99,6 +102,45 @@ try {
   assert.match(fs.readFileSync(path.join(dir, "done", "notes.txt"), "utf8"), /Friday/);
   const [w] = await call("work.list", {});
   assert.equal(w.stage, "done");
+
+  // Milestone 8: every page and settings tab renders in both themes without a console error, and
+  // Ctrl+K opens the palette.
+  const nav = (name) => page.locator("nav.side").getByRole("button", { name, exact: true }).click();
+  const pages = ["Overview", "Flow", "Lanes", "Work", "Needs you", "Verify", "Runs", "Usage", "Pipelines", "Settings"];
+  const tabs = ["Connectors", "Workers", "Providers", "Models", "Modules", "App"];
+  for (const theme of ["Light", "Dark"]) {
+    await nav("Settings");
+    await page.getByRole("tab", { name: "App" }).click();
+    await page.getByLabel(theme, { exact: true }).check();
+    assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), theme.toLowerCase());
+    for (const p of pages) {
+      await nav(p);
+      await page.locator("main h1", { hasText: p }).waitFor();
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: path.join(shots, `m8-${theme}-${p.replace(/\s+/g, "-")}.png`) });
+    }
+    await nav("Settings");
+    for (const t of tabs) {
+      await page.getByRole("tab", { name: t }).click();
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(shots, `m8-${theme}-settings-${t}.png`) });
+    }
+  }
+  await page.getByLabel("Follow Windows").check();
+  // The overview shows the pipeline and its done item's absence of trouble.
+  await nav("Overview");
+  await page.getByTestId("stage-grid").waitFor();
+  // A work item opens from the list.
+  await nav("Work");
+  await page.getByTestId("work-list").getByRole("button", { name: /notes|Meeting/i }).first().click();
+  await page.getByText("Timeline").waitFor();
+  // Ctrl+K opens the palette; Escape closes it.
+  await page.keyboard.press("Control+k");
+  await page.getByTestId("palette-list").waitFor();
+  await page.getByLabel("Search").fill("pipelines");
+  await page.keyboard.press("Enter");
+  await page.locator("main h1", { hasText: "Pipelines" }).waitFor();
+  assert.deepEqual(consoleErrors, [], "no console errors on any page");
 
   console.log(`ok: notes.txt crossed the Flow page (boxes seen busy: ${[...seen].join(", ") || "none, too quick to catch"}) and moved to done/`);
   console.log(`screenshots: ${shots}`);
