@@ -4,8 +4,9 @@ import { retryAfter } from "./http.js";
 /**
  * Slack connector: one workspace, through a Slack app the owner creates from `slackManifest()`.
  *
- * - Secrets: `botToken` (xoxb-), `appToken` (xapp-, Socket Mode, so no public URL is needed) and an
- *   optional `userToken` (xoxp-) that turns on message search.
+ * - Secrets: `botToken` (xoxb-), an optional `appToken` (xapp-, Socket Mode, so no public URL is
+ *   needed) and an optional `userToken` (xoxp-) that turns on message search. A notices-only app
+ *   (`slackManifest(…, "notices")`) needs the bot token alone.
  * - Intake: one work item per thread (ref `channel:thread_ts`). The version is the thread's latest
  *   message, so a later reply is a change to the same item (the type's default is "append").
  *   Socket Mode events are buffered and the engine is told to poll soon; polls also read recent
@@ -45,39 +46,62 @@ interface Msg {
   reactions?: { name: string; users?: string[] }[];
 }
 
+/**
+ * What the Slack app is for: `notices` only posts (a bot token is all it needs; no Socket Mode, no
+ * app token), `full` also watches channels and threads and hears about them live.
+ */
+export type SlackAppMode = "notices" | "full";
+
 /** The Slack app manifest Night Shift needs. Paste it into "Create an app → From a manifest". */
-export function slackManifest(name = "Night Shift", search = false) {
+export function slackManifest(name = "Night Shift", search = false, mode: SlackAppMode = "full") {
+  const full = mode === "full";
   return {
     display_information: { name, description: "Night Shift work coordinator" },
     features: { bot_user: { display_name: name, always_online: false } },
     oauth_config: {
       scopes: {
-        bot: [
-          "app_mentions:read",
-          "channels:history",
-          "channels:read",
-          "groups:history",
-          "groups:read",
-          "im:history",
-          "im:read",
-          "chat:write",
-          "reactions:read",
-          "reactions:write",
-          "users:read",
-          "files:read",
-          "files:write",
-        ],
-        ...(search ? { user: ["search:read"] } : {}),
+        bot: full
+          ? [
+              "app_mentions:read",
+              "channels:history",
+              "channels:read",
+              "groups:history",
+              "groups:read",
+              "im:history",
+              "im:read",
+              "chat:write",
+              "chat:write.public",
+              "reactions:read",
+              "reactions:write",
+              "users:read",
+              "files:read",
+              "files:write",
+            ]
+          : // Post anywhere public without an invite, and list channels for the channel picker.
+            ["chat:write", "chat:write.public", "channels:read", "groups:read"],
+        ...(full && search ? { user: ["search:read"] } : {}),
       },
     },
     settings: {
-      event_subscriptions: { bot_events: ["app_mention", "message.channels", "message.groups", "message.im", "reaction_added"] },
-      interactivity: { is_enabled: true },
+      ...(full
+        ? {
+            event_subscriptions: { bot_events: ["app_mention", "message.channels", "message.groups", "message.im", "reaction_added"] },
+            interactivity: { is_enabled: true },
+          }
+        : {}),
       org_deploy_enabled: false,
-      socket_mode_enabled: true,
+      socket_mode_enabled: full,
       token_rotation_enabled: false,
     },
   };
+}
+
+/** Says what to do when Slack refuses a post to a channel. */
+function postFailed(e: unknown, channel: string): never {
+  if (e instanceof SlackError && e.code === "not_in_channel")
+    throw new Error(`The Slack app isn't in channel ${channel}. Invite it there (in Slack: /invite @the app's name). A public channel needs no invite once the app has the chat:write.public scope: add it and reinstall the app.`);
+  if (e instanceof SlackError && e.code === "channel_not_found") throw new Error(`Slack can't find channel ${channel}. Pick it again, or if it's private, invite the app to it first.`);
+  throw e;
 }
 
 export const threadRef = (channel: string, ts: string) => `${channel}:${ts}`;
@@ -91,8 +115,13 @@ export class SlackError extends Error {
   constructor(
     readonly method: string,
     readonly code: string,
+    needed?: string,
   ) {
-    super(`Slack ${method} failed: ${code}`);
+    super(
+      code === "missing_scope"
+        ? `Slack ${method} failed: the Slack app lacks the permission this needs${needed ? ` (${needed})` : ""}. If it was set up to post notices only, paste the "Watch channels and reply" manifest from this connector's settings into the app's App Manifest page and reinstall it.`
+        : `Slack ${method} failed: ${code}`,
+    );
   }
 }
 
@@ -104,7 +133,7 @@ export default defineConnector({
   secrets: ["botToken", "appToken", "userToken"],
   secretHelp: {
     botToken: "Bot token (xoxb-…): your Slack app → OAuth & Permissions.",
-    appToken: "App-level token (xapp-…) with connections:write, for Socket Mode: Basic Information → App-Level Tokens.",
+    appToken: "Optional. App-level token (xapp-…) with connections:write, for live updates (Socket Mode): Basic Information → App-Level Tokens. Leave it empty if this connector only posts notices.",
     userToken: "Optional user token (xoxp-…); turns on message search.",
   },
   changedItems: "append",
@@ -139,18 +168,18 @@ export default defineConnector({
       /** Where `send` posts (notifications): a channel id, e.g. C0123ABCD. */
       notifyChannel: z
         .string()
-        .regex(/^[CDG][A-Z0-9]+$/, "Use the channel's ID, e.g. C0123ABCD (in Slack: channel name → About → Channel ID)")
+        .regex(/^[CDG][A-Z0-9]+$/, "Pick a channel from the list, or type its ID, e.g. C0123ABCD (in Slack: channel name → About → Channel ID)")
         .optional()
-        .describe("Optional. The channel notices are posted to, by its ID (e.g. C0123ABCD), found in Slack under the channel's name → About. Leave it empty if this connector won't send notices.")
-        .meta({ title: "Notices channel" }),
+        .describe("Optional. The channel notices are posted to: pick it from the list once the bot token is saved, or type its ID (e.g. C0123ABCD, in Slack under the channel's name → About). Leave it empty if this connector won't send notices.")
+        .meta({ title: "Notices channel", suggest: "slackChannel" }),
     }),
   intakeQuery: (z) =>
     z
       .object({
         channels: z
-          .array(z.string().describe("A channel ID, e.g. C0123ABCD (in Slack: channel name → About → Channel ID)."))
+          .array(z.string().describe("A channel: pick it from the list, or type its ID, e.g. C0123ABCD (in Slack: channel name → About → Channel ID).").meta({ suggest: "slackChannel" }))
           .optional()
-          .describe("Channels to watch, by ID. Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.")
+          .describe("Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.")
           .meta({ title: "Channels" }),
         mentions: z
           .boolean()
@@ -205,7 +234,7 @@ export default defineConnector({
           await new Promise((res) => setTimeout(res, wait * 1000));
           continue;
         }
-        if (!j.ok) throw new SlackError(method, String(j.error ?? "unknown_error"));
+        if (!j.ok) throw new SlackError(method, String(j.error ?? "unknown_error"), j.error === "missing_scope" ? j.needed : undefined);
         return j as T;
       }
     }
@@ -399,11 +428,11 @@ export default defineConnector({
           }
           case "send": {
             if (!cfg.notifyChannel) throw new Error(`${ctx.name} has no notify channel; set notifyChannel in its settings`);
-            const r = await api("chat.postMessage", { channel: cfg.notifyChannel, text: i.title ? `*${i.title}*\n${i.text}` : i.text, unfurl_links: false });
+            const r = await api("chat.postMessage", { channel: cfg.notifyChannel, text: i.title ? `*${i.title}*\n${i.text}` : i.text, unfurl_links: false }).catch((e) => postFailed(e, cfg.notifyChannel!));
             return { ref: threadRef(r.channel ?? cfg.notifyChannel, r.ts), ts: r.ts };
           }
           case "post_message": {
-            const r = await api("chat.postMessage", { channel: i.channel, text: i.text, unfurl_links: false });
+            const r = await api("chat.postMessage", { channel: i.channel, text: i.text, unfurl_links: false }).catch((e) => postFailed(e, i.channel));
             return { ref: threadRef(r.channel ?? i.channel, r.ts), ts: r.ts };
           }
           case "add_reaction":
@@ -473,7 +502,8 @@ export default defineConnector({
         try {
           const a = await api("auth.test");
           me = { userId: a.user_id, botId: a.bot_id };
-          return { ok: true, detail: `signed in as ${a.user ?? a.user_id} in ${a.team ?? "the workspace"}; Socket Mode ${socketState}` };
+          const live = cfg.socketMode && (await ctx.secret("appToken")) ? `Socket Mode ${socketState}` : "no live updates (posts, and checks watched channels on each poll)";
+          return { ok: true, detail: `signed in as ${a.user ?? a.user_id} in ${a.team ?? "the workspace"}; ${live}` };
         } catch (e) {
           return { ok: false, detail: (e as Error).message };
         }
