@@ -148,6 +148,21 @@ describe("Discord connector", () => {
     expect(String(err)).not.toContain("abc");
     expect((await (await open(discord, {})).status!()).ok).toBe(false);
   });
+
+  it("Test asks Discord about the webhook without posting", async () => {
+    const methods: string[] = [];
+    vi.stubGlobal("fetch", async (_u: URL, init?: RequestInit) => (methods.push(init?.method ?? "GET"), Response.json({ name: "Builds" })));
+    const c = await open(discord, {}, { url: URL_ });
+    const ok = await c.status!();
+    expect(ok.ok).toBe(true);
+    expect(ok.detail).toMatch(/"Builds"/);
+    expect(methods).toEqual(["GET"]);
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+    const gone = await c.status!();
+    expect(gone.ok).toBe(false);
+    expect(gone.detail).toMatch(/deleted or the URL is wrong/);
+    expect(gone.detail).not.toContain("abc");
+  });
 });
 
 describe("Slack send", () => {

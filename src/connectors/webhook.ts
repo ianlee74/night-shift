@@ -96,7 +96,8 @@ export default defineConnector({
         }
       },
       async status() {
-        return (await ctx.secret("url")) ? { ok: true, detail: `${cfg.format} webhook` } : { ok: false, detail: "url secret isn't set" };
+        // A webhook can't be checked without posting, so this only says the URL is set.
+        return (await ctx.secret("url")) ? { ok: true, detail: `The ${cfg.format} webhook URL is set. Nothing was posted; use Send a test message to post one.` } : { ok: false, detail: "url secret isn't set" };
       },
     };
   },
