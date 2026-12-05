@@ -50,7 +50,8 @@ export const Grant = z.object({
   access: z.enum(["read", "write"]).describe("read: look only. write: may also change things there."),
 });
 export const Accept = z.object({
-  type: z.string().min(1).describe("The kind of work (builders) or kind of result (outlets and monitors), e.g. code or github-pr."),
+  type: z.string().min(1).describe("The kind of work (builders) or kind of result (outlets and monitors), e.g. code or github-pr.")
+    .meta({ suggest: "kind" }),
   target: z.string().optional().describe("Narrows it to one place, e.g. one repo's connector, so two builders of the same kind don't collide."),
   /** What this kind of work is, in plain words. Triage sees it when choosing a type. */
   description: z.string().optional().describe("What this kind of work is, in plain words. Triage reads it when choosing."),

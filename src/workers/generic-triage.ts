@@ -33,7 +33,7 @@ export default defineWorker({
                 .string()
                 .min(1, "Name the kind of work, such as document.")
                 .describe("The name of the kind of work, the same name a builder or route takes, such as document.")
-                .meta({ title: "Kind of work" }),
+                .meta({ suggest: "kind", title: "Kind of work" }),
               target: z
                 .string()
                 .optional()

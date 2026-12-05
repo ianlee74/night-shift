@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AUTO_MIN_SAMPLES, DEFAULT_EXPECTED, STAGE_LABELS, type StageStat, type WorkGrid } from "../../shared/ui";
 import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, SchemaForm, Toggle, type Choice, type JsonSchema, type ModelsByProvider } from "../components";
+import { choicesOf, labelOf } from "../../shared/form";
 import { call, cls, useAction, useCall, useNav } from "../lib";
 import { DesignChat } from "./DesignChat";
 
@@ -313,6 +314,20 @@ const STEPS: { id: Step; label: string }[] = [
 ];
 
 const every = (sec: number) => (sec % 3600 === 0 ? `${sec / 3600}h` : sec % 60 === 0 ? `${sec / 60}m` : `${sec}s`);
+/** What an intake watches, in the connector's own words: "Issues waiting for triage", "label bug". */
+function watchWhat(schema: JsonSchema | null, q: Record<string, unknown> | undefined): string {
+  if (!schema?.properties || !q) return "";
+  const bits: string[] = [];
+  for (const [k, raw] of Object.entries(schema.properties)) {
+    const v = q[k];
+    if (v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length)) continue;
+    const choice = choicesOf(raw)?.find((c) => c.value === v);
+    if (choice) bits.push(choice.label);
+    else bits.push(`${labelOf(k, raw).toLowerCase()} ${Array.isArray(v) ? v.join(", ") : typeof v === "object" ? "(set)" : String(v)}`);
+  }
+  return bits.join(", ");
+}
+
 const list = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 function Editor({ id, onBack }: { id: string; onBack(): void }) {
@@ -321,6 +336,7 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
   const connectors = useCall<Connector[]>("connector.list", {}, ["config.changed"]);
   const models = useCall<ModelsByProvider>("models.list", {}, []);
   const routing = useCall<{ tasks: string[] }>("models.routing", {}, []);
+  const querySchema = useQuerySchemas();
   const [p, setP] = useState<Pipeline | null>(null);
   const [step, setStep] = useState<Step>("watch");
   const [trying, setTrying] = useState(false);
@@ -344,7 +360,19 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
   const set = (patch: Partial<Pipeline>) => setP({ ...p, ...patch });
 
   const sentences: Record<Step, string> = {
-    watch: p.intake.length ? `Watch ${list(p.intake.map((i) => `${cname(i.connector)} every ${every(i.intervalSec)}`))}.` : "Nothing is watched yet; add an intake.",
+    watch: p.intake.length
+      ? (() => {
+          // One phrase per connector and interval: "GitHub every 5m for issues waiting for triage and …".
+          const groups = new Map<string, { c: string; sec: number; what: string[] }>();
+          for (const i of p.intake) {
+            const key = `${i.connector}|${i.intervalSec}`;
+            const g = groups.get(key) ?? { c: i.connector, sec: i.intervalSec, what: [] };
+            const what = watchWhat(querySchema(cs.find((c) => c.id === i.connector)?.type ?? ""), i.query as Record<string, unknown> | undefined);
+            if (what) g.what.push(what.charAt(0).toLowerCase() + what.slice(1));
+            groups.set(key, g);
+          }
+          return `Watch ${list([...groups.values()].map((g) => `${cname(g.c)} every ${every(g.sec)}${g.what.length ? ` for ${list(g.what)}` : ""}`))}.`;
+        })() : "Nothing is watched yet; add an intake.",
     understand: `${wname(p.triage) || "No triage worker"} reads each new item and decides what kind of work it is${p.models?.understand?.length ? ", with its own model choices" : ""}.`,
     work: p.routes.length ? `${list(p.routes.map((r) => `${r.type}${r.target ? ` (${r.target})` : ""} goes to ${r.builder ? wname(r.builder) : "a builder that accepts it"}`))}.` : "Work goes to any enabled builder that accepts its kind.",
     deliver: (() => {

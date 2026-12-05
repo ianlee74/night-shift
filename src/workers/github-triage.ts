@@ -61,13 +61,13 @@ export default defineWorker({
         .min(1, "Name the kind of work, such as code-change.")
         .default("code-change")
         .describe("The kind of work an issue becomes once it's ready to build. A builder that takes this kind of work picks it up, so it must match the name your code builder takes.")
-        .meta({ title: "Kind of work for a ready issue" }),
+        .meta({ suggest: "kind", title: "Kind of work for a ready issue" }),
       maintenanceType: z
         .string()
         .min(1, "Name the kind of work, such as pr-maintenance.")
         .default("pr-maintenance")
         .describe("The kind of work a pull request that needs fixing (a conflict or failing checks) becomes. A builder that takes this kind of work picks it up, so it must match the name that builder takes.")
-        .meta({ title: "Kind of work for a pull request to fix" }),
+        .meta({ suggest: "kind", title: "Kind of work for a pull request to fix" }),
       allowClose: z
         .boolean()
         .default(true)
@@ -87,7 +87,7 @@ export default defineWorker({
         .string()
         .optional()
         .describe("The AI model for researching the issue in the code, by the name your AI provider uses. The decision itself uses the model set for triage in Settings. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.")
-        .meta({ title: "Preferred AI model for research" }),
+        .meta({ suggest: "model", title: "Preferred AI model for research" }),
     }),
   async answerFrom(work, q, ctx) {
     const c = ctx.worker.config as { connector?: string; writeBack: boolean; answersFromIssue: boolean };

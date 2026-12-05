@@ -277,6 +277,25 @@ What to watch (`intake[].query`). Checking it uses no AI:
 
 When a taken item changes, by default: `append`.
 
+### `script`: Script
+
+Runs a program or script of yours on each check and takes in the work items it prints. No AI is used.
+
+Secrets (set in the app after import, never in the file): `token` (Optional. A key or token the script needs. It reaches the script only through Secret environment settings.), `password` (Optional. A second secret the script needs, e.g. a password. It reaches the script only through Secret environment settings.).
+
+Settings (`config`):
+- `command` (Program; text; required): The program to run, e.g. node, python, powershell or the full path to a program. It is started directly, not through a command prompt, so put each extra word in Arguments. A script file can't be started on its own (and on Windows neither can a .cmd or .bat file): choose the program that runs it, e.g. node or python, and put the script's path in Arguments. On each check the program must print its work items: a JSON array, or one item per line (JSON lines); printing nothing means there's no new work. Each work item is a JSON object with ref (a stable id, the same every time the item is printed), title, and optionally body (the description), url, version (change it when the item changes) and data (anything else). It may print every item every time: each ref becomes work only once. What it writes to its error output is only used to explain a failure. If it exits with an error, takes too long, or prints anything that isn't valid, nothing is taken in that time.
+- `args` (Arguments; list of string; default `[]`): The words passed to the program, one per entry, e.g. check-inbox.js. Leave it empty for none.
+- `cwd` (Run in folder; text): The folder the program runs in. Left empty, it runs in Night Shift's own folder.
+- `timeoutSec` (Time limit (seconds); whole number, at least 1, at most 3600; default `60`): How many seconds the program may take on each check. If it takes longer it is stopped and nothing is taken in that time.
+- `env` (Environment settings; names with values; default `{}`): Extra environment settings the program gets, as name and value. Don't put passwords or keys here; use Secret environment settings.
+- `secretEnv` (Secret environment settings; names with values; default `{}`): Environment settings filled from this connector's secrets. Give the setting's name (e.g. API_KEY) and which secret holds its value. Secret values are never written to the log.
+
+What to watch (`intake[].query`). Checking it uses no AI:
+- `args` (Extra arguments; list of string): Words added after the connector's own Arguments for this pipeline, e.g. a queue name, so one script can feed several pipelines. Leave it empty to add none.
+
+When a taken item changes, by default: `ignore`.
+
 ## Worker modules
 
 ### `generic-triage` (triage): Triage

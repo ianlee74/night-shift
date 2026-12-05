@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { choicesOf, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
 import { cls } from "./lib";
 
@@ -152,8 +152,16 @@ function setKey(obj: Record<string, unknown>, k: string, v: unknown) {
 const show = (v: unknown, choices: { value: unknown; label: string }[] | null) =>
   choices?.find((c) => c.value === v)?.label ?? (typeof v === "boolean" ? (v ? "on" : "off") : String(v));
 
+/**
+ * Values text fields offer while typing, by the field's `suggest` name ("model", "kind"). The app
+ * fills it from what's configured; typing anything else still works.
+ */
+export const Suggestions = createContext<Record<string, string[]>>({});
+
 function SchemaField({ name, schema, required, value, onChange }: { name: string; schema: JsonSchema; required: boolean; value: unknown; onChange(v: unknown): void }) {
   const s = unwrap(schema);
+  const suggestions = useContext(Suggestions)[(schema.suggest ?? s.suggest) as string] ?? [];
+  const listId = useId();
   const label = `${labelOf(name, schema)}${required && s.default === undefined ? " *" : ""}`;
   const help = schema.description ?? s.description;
   const widget = widgetOf(name, schema);
@@ -208,7 +216,16 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
           {widget === "longtext" ? (
             <textarea rows={5} value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
           ) : (
-            <input value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
+            <>
+              <input list={suggestions.length ? listId : undefined} value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
+              {suggestions.length > 0 && (
+                <datalist id={listId}>
+                  {suggestions.map((x) => (
+                    <option key={x} value={x} />
+                  ))}
+                </datalist>
+              )}
+            </>
           )}
         </Field>
       );
