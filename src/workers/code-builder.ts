@@ -139,9 +139,11 @@ export default defineWorker({
     }
 
     if (c.push && !ctx.dryRun) {
+      // Only a branch this push creates is Night Shift's to delete on cancel.
+      const existed = !st.pushed && !maintenance ? await run("git", ["-C", st.dir, "ls-remote", "--heads", "origin", `refs/heads/${st.branch}`], { timeoutMs: 60_000 }).then((l) => l.code !== 0 || l.stdout.trim() !== "") : true;
       const p = await run("git", ["-C", st.dir, "push", "--quiet", "origin", `HEAD:refs/heads/${st.branch}`], { timeoutMs: 300_000 });
       if (p.code !== 0) throw new Error(`git push failed: ${p.stderr.trim().slice(0, 300)}`);
-      if (!st.pushed && !maintenance)
+      if (!existed)
         ctx.created({ connector, ref: `${info.repo}@${st.branch}`, title: st.branch, role: "branch", undo: { tool: "delete_branch", input: { repo: info.repo, branch: st.branch }, summary: `Delete branch ${st.branch} in ${info.repo}` } });
       ctx.state.set("build", (st = { ...st, pushed: true }));
       ctx.log(`pushed ${st.branch} at ${head.slice(0, 12)}`);

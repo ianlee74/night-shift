@@ -60,7 +60,7 @@ export class Engine {
   private readonly clock: () => number;
   private readonly log: (m: string) => void;
   private readonly publish: (topic: string, data: unknown) => void;
-  private readonly running = new Map<number, { worker: string; token: string; abort: AbortController }>();
+  private readonly running = new Map<number, { worker: string; token: string; abort: AbortController; step?: Promise<unknown> }>();
   /** Set while shutting down: steps stopped now keep their leases, so they resume on the next start. */
   private stopping = false;
   /** When external claims were last renewed (see renewClaims). */
@@ -84,7 +84,7 @@ export class Engine {
     this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log, (id) => this.woken.add(id));
     // Writes that say how to reverse themselves (a folder write keeps the old file) are undone on cancel.
     this.gateway.onUndo = (workId, connector, _tool, hints) => {
-      for (const h of hints) this.store.addLink(workId, { connector, ref: `${h.tool} ${JSON.stringify(h.input)}`, title: h.summary, role: "change", created: true, undo: { tool: h.tool, input: h.input, summary: h.summary } });
+      for (const h of hints) this.recordCreated(workId, { connector, ref: `${h.tool} ${JSON.stringify(h.input)}`, title: h.summary, role: "change", created: true, undo: { tool: h.tool, input: h.input, summary: h.summary } });
     };
     this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock);
     this.bridges = new Bridges(this.gateway);
@@ -360,15 +360,15 @@ export class Engine {
           return mod.check!(work, ctx);
       }
     };
-    this.track(
-      run()
-        .then((out) => this.apply(w.id, token, worker, role, out as Outcome))
-        .catch((e) => this.failed(w.id, token, e as Error))
-        .catch((e) => this.log(`step ${w.id}: ${(e as Error).stack}`))
-        .finally(() => {
-          if (this.running.get(w.id)?.token === token) this.running.delete(w.id);
-        }),
-    );
+    const step = run()
+      .then((out) => this.apply(w.id, token, worker, role, out as Outcome))
+      .catch((e) => this.failed(w.id, token, e as Error))
+      .catch((e) => this.log(`step ${w.id}: ${(e as Error).stack}`))
+      .finally(() => {
+        if (this.running.get(w.id)?.token === token) this.running.delete(w.id);
+      });
+    this.running.get(w.id)!.step = step;
+    this.track(step);
   }
 
   /** True when the step that holds `token` is still the item's current step. */
@@ -488,7 +488,7 @@ export class Engine {
   }
 
   /** Ends the work: final stage; for done and cancelled, the external claim is released and workers' cleanup runs. */
-  private finish(id: number, stage: "done" | "failed" | "cancelled", outcome: string | null, note?: string) {
+  private finish(id: number, stage: "done" | "failed" | "cancelled", outcome: string | null, note?: string, step?: Promise<unknown>) {
     const w = this.store.work(id)!;
     this.store.tx(() => {
       this.store.dropLease(id);
@@ -499,7 +499,7 @@ export class Engine {
     // A failed item may be retried, so it keeps its claim and workspace until it's done or cancelled.
     if (stage === "failed") return;
     this.track(
-      (stage === "cancelled" ? this.undoAll(w) : Promise.resolve()).then(() => this.afterFinish(w)).catch((e) => this.log(`cleanup ${id}: ${(e as Error).message}`)),
+      (stage === "cancelled" ? this.settled(step).then(() => this.undoAll(w)) : Promise.resolve()).then(() => this.afterFinish(w)).catch((e) => this.log(`cleanup ${id}: ${(e as Error).message}`)),
     );
   }
 
@@ -572,7 +572,7 @@ export class Engine {
       created: (l) => {
         if (dryRun) return;
         this.store.tx(() => {
-          this.store.addLink(w.id, { ...l, created: true });
+          this.recordCreated(w.id, { ...l, created: true });
           this.store.event(w.id, "created", `${worker.name} made ${l.role} ${l.title ?? l.ref}`, { connector: l.connector, ref: l.ref, url: l.url });
         });
       },
@@ -863,7 +863,7 @@ export class Engine {
             const ref = String(r.ref);
             // Something that already existed (an open PR found, not opened) isn't undone on cancel.
             const undo = link.undo && !r.existing ? { tool: link.undo.tool, input: { ref, ...link.undo.input }, summary: link.undo.summary ?? `${link.undo.tool} ${ref}` } : undefined;
-            this.store.addLink(n.work_id, { connector: a.connector, ref, url: r.url, title: r.title, role: link.role, created: true, ...(undo ? { undo } : {}) } satisfies Link);
+            this.recordCreated(n.work_id, { connector: a.connector, ref, url: r.url, title: r.title, role: link.role, created: true, ...(undo ? { undo } : {}) } satisfies Link);
           }
           this.store.event(n.work_id, "action", moved ? `Done after the work moved on: ${a.summary}` : `Done: ${a.summary}`, result);
         });
@@ -915,8 +915,36 @@ export class Engine {
     if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
     // Cancelling a failed item cleans up what it kept for a retry. Dropping the lease makes any
     // running step's result harmless, and its AI run is stopped.
-    this.running.get(id)?.abort.abort();
-    this.finish(id, "cancelled", "cancelled", "Cancelled by you. Undoing what was done for it.");
+    const r = this.running.get(id);
+    r?.abort.abort();
+    this.finish(id, "cancelled", "cancelled", "Cancelled by you. Undoing what was done for it.", r?.step);
+  }
+
+  /** Waits for a stopped step to end (its writes land first), at most a minute. */
+  private settled(step?: Promise<unknown>) {
+    if (!step) return Promise.resolve();
+    return new Promise<void>((res) => {
+      const t = setTimeout(res, 60_000);
+      t.unref?.();
+      step.finally(() => (clearTimeout(t), res()));
+    });
+  }
+
+  /**
+   * Records something Night Shift made for the work. When the work was already cancelled (a write
+   * that landed after the cancel), it's undone straight away instead.
+   */
+  private recordCreated(workId: number, link: Link) {
+    const late = link.undo && this.store.work(workId)?.stage === "cancelled";
+    const index = this.store.addLink(workId, late ? { ...link, undone: true } : link);
+    if (!late || index === undefined) return;
+    const u = link.undo!;
+    this.track(
+      this.gateway
+        .callAsOwner(link.connector, u.tool, u.input, workId)
+        .then(() => this.store.event(workId, "undo", `Undone (it landed after the cancel): ${u.summary}`))
+        .catch((e) => this.store.event(workId, "error", `Couldn't undo "${u.summary}": ${(e as Error).message}`)),
+    );
   }
 
   /** What cancelling would undo, and what it can't: the links Night Shift made for the work. */
@@ -932,9 +960,19 @@ export class Engine {
    * Cancel: each worker's own `undo`, newest stage first, then the recorded undo calls for what was
    * created, newest first. Every step is on the timeline; a failure doesn't stop the rest.
    */
-  private async undoAll(w: WorkRow) {
+  /** Tries again the undo calls that failed when a work item was cancelled. */
+  async undoAgain(id: number) {
+    const w = this.mustWork(id);
+    if (w.stage !== "cancelled") throw new Error(`#${id} isn't cancelled`);
+    const before = this.undoPlan(id).undo.length;
+    await this.undoAll(w, true);
+    const left = this.undoPlan(id).undo.length;
+    return { undone: before - left, left };
+  }
+
+  private async undoAll(w: WorkRow, linksOnly = false) {
     const fresh = this.store.work(w.id)!;
-    for (const wid of [...new Set([fresh.monitor, fresh.outlet, fresh.builder, fresh.triage_worker])]) {
+    if (!linksOnly) for (const wid of [...new Set([fresh.monitor, fresh.outlet, fresh.builder, fresh.triage_worker])]) {
       const worker = wid ? this.store.getConfig("worker", wid) : undefined;
       const mod = worker && this.d.registry.workers.get(worker.module);
       if (!worker || !mod?.undo) continue;
@@ -950,7 +988,7 @@ export class Engine {
       const l = links[i]!;
       if (!l.created || l.undone) continue;
       if (!l.undo) {
-        this.store.event(w.id, "undo", `Not undone (no way to reverse it): ${l.role ?? "link"} ${l.title ?? l.ref}${l.url ? ` ${l.url}` : ""}`);
+        if (!linksOnly) this.store.event(w.id, "undo", `Not undone (no way to reverse it): ${l.role ?? "link"} ${l.title ?? l.ref}${l.url ? ` ${l.url}` : ""}`);
         continue;
       }
       try {

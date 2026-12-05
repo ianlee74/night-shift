@@ -244,6 +244,18 @@ export class FakeGitHub {
       async deleteBranch(repo, branch) {
         self.writes.push(`delete-branch ${repo} ${branch}`);
       },
+      async reopenIssue(repo, n) {
+        self.writes.push(`reopen ${repo}#${n}`);
+        self.issue(repo, n).state = "open";
+      },
+      async closePR(repo, n) {
+        self.writes.push(`close-pr ${repo}#${n}`);
+        self.pr(repo, n)!.state = "CLOSED";
+      },
+      async deleteComment(repo, id) {
+        self.writes.push(`delete-comment ${id}`);
+        for (const [k, list] of self.comments) if (k.startsWith(`${repo}#`)) self.comments.set(k, list.filter((c) => c.id !== id));
+      },
       async updatePRBody(repo, n, body) {
         self.pr(repo, n)!.body = body;
       },

@@ -128,23 +128,23 @@ describe("Folder connector", () => {
       for (const h of [...(Array.isArray(r.undo) ? r.undo : [r.undo])].reverse()) await f.call(h.tool, h.input);
     };
     put(dir, "a.md", "original");
-    const w = (await f.call("write", { path: "a.md", content: "changed" })) as any;
+    const w = (await f.call("write", { path: "a.md", content: "changed" }, { workId: 1 })) as any;
     expect(w.undo).toMatchObject({ tool: "restore" });
     await run(w);
     expect(fs.readFileSync(path.join(dir, "a.md"), "utf8")).toBe("original");
 
-    const n = (await f.call("write", { path: "new.md", content: "x" })) as any;
+    const n = (await f.call("write", { path: "new.md", content: "x" }, { workId: 1 })) as any;
     expect(n.undo).toMatchObject({ tool: "delete", input: { path: "new.md" } });
     await run(n);
     expect(fs.existsSync(path.join(dir, "new.md"))).toBe(false);
 
     put(dir, "b.md", "replaced");
-    const m = (await f.call("move", { from: "a.md", to: "b.md", overwrite: true })) as any;
+    const m = (await f.call("move", { from: "a.md", to: "b.md", overwrite: true }, { workId: 1 })) as any;
     await run(m);
     expect(fs.readFileSync(path.join(dir, "a.md"), "utf8")).toBe("original");
     expect(fs.readFileSync(path.join(dir, "b.md"), "utf8")).toBe("replaced");
 
-    const d = (await f.call("delete", { path: "a.md" })) as any;
+    const d = (await f.call("delete", { path: "a.md" }, { workId: 1 })) as any;
     await run(d);
     expect(fs.readFileSync(path.join(dir, "a.md"), "utf8")).toBe("original");
     await expect(f.call("restore", { backup: "../outside", path: "a.md" })).rejects.toThrow(/trash/);

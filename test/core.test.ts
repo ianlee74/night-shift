@@ -436,6 +436,10 @@ describe("core scheduler", () => {
     expect(s.work(w.id)!.stage).toBe("cancelled");
     expect(s.timeline(w.id).some((t: { text: string }) => /late result/.test(t.text))).toBe(true);
     expect(st.prs).toBe(1); // the step ran, but its outcome changed nothing
+    // What it made after the cancel is undone too, once, after the step ended.
+    await settle(1);
+    expect(st.undone.filter((u) => u === "close_pr 1")).toHaveLength(1);
+    expect(st.undone).toEqual(expect.arrayContaining(["builder's own undo", "close_issue #1"]));
   });
 
   it("caps builders and routes the rest to waiting", async () => {

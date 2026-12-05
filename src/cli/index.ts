@@ -22,7 +22,7 @@ Usage: ns <command> [--json]
 
   work list [--pipeline P] [--stage S] [--active]
   work show <id>
-  work retry|cancel|start-now <id>
+  work retry|cancel|start-now|undo-again <id>
   work transcript <id> [--full] [--session S]   The item's AI runs: steps, or every line
   needs list [--all]
   approve <id>...                Runs each approval's actions once
@@ -154,6 +154,8 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         case "cancel":
         case "start-now":
           return { cmd: `work.${b}`, args: { id: need(c, "id") }, text: () => "Done." };
+        case "undo-again":
+          return { cmd: "work.undo-again", args: { id: need(c, "id") }, text: (r) => { const o = r as { undone: number; left: number }; return `Undid ${o.undone}; ${o.left} still to undo.`; } };
         case "transcript":
           return {
             cmd: "work.transcript",
