@@ -260,12 +260,25 @@ in [GITHUB.md](GITHUB.md).
   background and installs only when nothing is running. Setting: `update.auto`.
 - Nothing is published from the build; `--publish never` is in the scripts.
 
+## 9. UI
+
+Pages (`src/renderer/pages`), all fed by app commands and push topics:
+- **Overview:** totals, Needs attention (grouped problems, each with one action) and the
+  pipelines × stages grid (`work.grid`). Cells turn amber past the stage's expected time, which is
+  the pipeline's `expected` setting or a default.
+- **Flow**, **Lanes** (one pipeline's board), **Work** (list, filters, detail with timeline and
+  actions), **Needs you**.
+- **Verify:** a thin view of delivered work being followed up. The real Verify stage isn't built.
+- **Runs** (`runs.list`) and **Usage** (`usage.summary`: range, compare, breakdowns, CSV).
+- **Pipelines:** list, templates, and the five-step editor.
+- **Settings:** connectors, workers, providers, models, modules, app.
+- **Ctrl+K** opens the command palette; **Pause all** is the global pause.
 ## Not built yet
 
 These parts of the plan aren't built yet:
 - the Verify stage (manual verification cards, Open in Claude Code);
 - budgets, spend caps and provider failover;
-- Usage page rollups and expected times from real runs;
+- expected times suggested from real runs (median and 90th percentile, Auto);
 - the Anthropic API provider;
 - config export and import (`.yml`);
 - prompt version history;
