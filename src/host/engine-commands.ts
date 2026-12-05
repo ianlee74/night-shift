@@ -5,6 +5,7 @@ import { z } from "zod";
 import { eventsOf } from "../providers/claude-code.js";
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import type { Engine } from "../core/engine.js";
+import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import { VERIFY_PROMPT, verifyOf, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
 import { TEMPLATES, type TemplateConfigs } from "../core/templates.js";
@@ -276,6 +277,21 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         }),
         item: { usd: s.setting<number | null>("budget.itemUsd", null), includeEquivalent: s.setting("budget.itemIncludesEquivalent", false) },
       }),
+    },
+    "retention.get": {
+      access: "read",
+      summary: "How long transcripts of finished work are kept, and the disk they use.",
+      run: () => ({ transcriptDays: retentionDays(s), disk: transcriptDisk(e.home) }),
+    },
+    "retention.set": {
+      access: "write",
+      summary: "Days to keep transcripts of finished work (0 keeps them forever). Usage and timing records are always kept.",
+      run: (a: { transcriptDays: number }) => {
+        const d = Number(a.transcriptDays);
+        if (!Number.isInteger(d) || d < 0 || d > 36500) throw bad("Days must be a whole number, 0 or more (0 keeps them forever).");
+        s.setSetting(RETENTION_KEY, d);
+        return { transcriptDays: d, pruned: e.pruneTranscripts() };
+      },
     },
     "budgets.set": {
       access: "write",

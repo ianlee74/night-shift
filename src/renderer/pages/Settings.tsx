@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { AppStatus } from "../../shared/protocol";
-import { Tabs } from "../components";
-import { useNav } from "../lib";
+import { Err, Field, Tabs } from "../components";
+import { call, useAction, useCall, useNav } from "../lib";
 import { getTheme, setTheme, type Theme } from "../theme";
 import { BudgetsTab } from "./settings/Budgets";
 import { ConnectorsTab } from "./settings/Connectors";
@@ -84,6 +84,7 @@ function AppTab({ status }: { status: AppStatus | null }) {
           {paused ? "Resume all" : "Pause all work"}
         </button>
       </section>
+      <Retention />
       {status && (
         <section className="card">
           <h2>About</h2>
@@ -113,5 +114,46 @@ function AppTab({ status }: { status: AppStatus | null }) {
         </section>
       )}
     </div>
+  );
+}
+
+const mb = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
+/** How long transcripts of finished work are kept, and the disk they use. */
+function Retention() {
+  const r = useCall<{ transcriptDays: number; disk: { bytes: number; items: number } }>("retention.get", {}, []);
+  const act = useAction();
+  const [days, setDays] = useState<string | null>(null);
+  const shown = days ?? String(r.data?.transcriptDays ?? "");
+  return (
+    <section className="card">
+      <h2>Data retention</h2>
+      <p className="dim">
+        Usage, cost and timing records are kept forever. Transcripts of finished work (done or cancelled) are removed after the days below; 0 keeps them.
+      </p>
+      <div className="row">
+        <Field label="Keep transcripts (days)">
+          <input type="number" min={0} value={shown} onChange={(e) => setDays(e.target.value)} />
+        </Field>
+        <button
+          className="primary"
+          disabled={days === null || act.busy}
+          onClick={() =>
+            void act
+              .run(() => call<{ pruned: { removed: number } }>("retention.set", { transcriptDays: Number(days) }), "Saved.")
+              .then((x) => (x && (setDays(null), r.reload())))
+          }
+        >
+          Save
+        </button>
+        {r.data && (
+          <span className="dim small">
+            Transcripts use {mb(r.data.disk.bytes)} for {r.data.disk.items} item(s).
+          </span>
+        )}
+      </div>
+      <Err error={act.error ?? r.error} />
+      {act.done && <p className="ok-text small">{act.done}</p>}
+    </section>
   );
 }

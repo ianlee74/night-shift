@@ -12,6 +12,7 @@ import { fmtUsd } from "./budgets.js";
 import { AppNotifyRule, type NotifyRule, type PipelineConfig, type WorkerConfig } from "./config.js";
 import { Gateway, secretName, type Secrets } from "./gateway.js";
 import type { Registry } from "./modules.js";
+import { pruneTranscripts, retentionDays } from "./retention.js";
 /** How often open work's external claims are renewed. */
 const CLAIM_RENEW_MS = 10 * 60_000;
 /** How often a worker's `answerFrom` looks for a reply to its open question. */
@@ -40,6 +41,8 @@ export interface EngineDeps {
   bridge?: () => McpServer | null;
 }
 
+/** How often finished work's old transcripts are pruned. */
+const PRUNE_EVERY_MS = 6 * 3_600_000;
 /** Largest prompt file read into a worker's config. */
 const PROMPT_FILE_MAX = 256 * 1024;
 const RESUME_NUDGE =
@@ -76,6 +79,7 @@ export class Engine {
   /** When external claims were last renewed (see renewClaims). */
   private lastRenew = 0;
   private lastAnswerCheck = 0;
+  private lastPrune = 0;
   private checkingAnswers = new Set<number>();
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly polling = new Set<string>();
@@ -217,8 +221,24 @@ export class Engine {
   get secrets() {
     return this.d.secrets;
   }
+  /** The Night Shift data folder. */
+  get home() {
+    return this.d.home;
+  }
 
   // ───────────────────────── lifecycle ─────────────────────────
+
+  /** Removes transcripts of work that finished longer ago than the retention setting. */
+  pruneTranscripts() {
+    try {
+      const r = pruneTranscripts(this.store, this.d.home, this.clock(), retentionDays(this.store), (id) => this.running.has(id));
+      if (r.removed) this.log(`retention: removed the transcripts of ${r.removed} finished item(s), ${Math.round(r.bytes / 1024)} KB`);
+      return r;
+    } catch (e) {
+      this.log(`retention: ${(e as Error).message}`);
+      return { removed: 0, bytes: 0 };
+    }
+  }
 
   /** Recovers from a crash or restart. Call once before the first tick. */
   recover() {
@@ -296,6 +316,10 @@ export class Engine {
     if (now - this.lastRenew >= CLAIM_RENEW_MS) {
       this.lastRenew = now;
       this.track(this.renewClaims().catch((e) => this.log(`renewing claims: ${(e as Error).message}`)));
+    }
+    if (now - this.lastPrune >= PRUNE_EVERY_MS) {
+      this.lastPrune = now;
+      this.pruneTranscripts();
     }
     if (!this.paused && now - this.lastAnswerCheck >= ANSWER_CHECK_MS) {
       this.lastAnswerCheck = now;

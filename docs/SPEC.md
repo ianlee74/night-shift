@@ -411,6 +411,14 @@ in [GITHUB.md](GITHUB.md).
 - `install-token` (the CLI's key to the pipe);
 - `logs/`.
 
+### Data retention
+
+Usage, cost, timing and timeline records are kept forever. Transcripts of finished work (done or
+cancelled; failed work may be retried) are removed after `retention.transcriptDays` days (default
+90, 0 keeps them). The engine checks every 6 hours and when the setting is saved. Only folders named
+by a work id directly under `<home>/transcripts` are removed, never one whose work has a step
+running. Settings → App shows the setting and the disk the transcripts use; CLI: `ns retention [days]`.
+
 ### Packaging
 
 - `npm run dist` builds a per-user NSIS installer into `dist/`.
@@ -450,7 +458,6 @@ These parts of the plan aren't built yet:
   screenshots on the card;
 - copying a session's transcript between Claude Code accounts (config folders): failover to
   another account always hands off with a summary instead of resuming;
-- transcript retention pruning;
 - PowerShell tab completion;
 - Windows notification action buttons (Electron supports them only on macOS);
 - Slack DM approvals.
