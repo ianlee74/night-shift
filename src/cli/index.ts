@@ -47,6 +47,7 @@ Usage: ns <command> [--json]
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> [--dry-run] (automation off)
   worker enable|disable <id> [--automation on|off]
+  retention [days]               How long transcripts of finished work are kept (0 = forever)
   worker prompt <id> [--history]      (its prompts: in the app or from a file, and saved versions)
   worker prompt-revert <id> <key> <version>
   connector test|tools <id>
@@ -311,6 +312,10 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         args: { id: need(c, "id"), automation: flags.automation === undefined ? undefined : onOff(str(flags.automation)) },
         text: (r) => `${r.id}: ${r.enabled ? "on" : "off"}${r.automation !== undefined ? `, automation ${r.automation ? "on" : "off"}` : ""}.`,
       };
+    if (a === "retention")
+      return b === undefined
+        ? { cmd: "retention.get", args: {}, text: (r) => `Transcripts of finished work are ${r.transcriptDays ? `kept ${r.transcriptDays} days` : "kept forever"}; they use ${(r.disk.bytes / 1048576).toFixed(1)} MB for ${r.disk.items} item(s).` }
+        : { cmd: "retention.set", args: { transcriptDays: Number(b) }, text: (r) => `Saved.${r.pruned.removed ? ` Removed ${r.pruned.removed} item(s)' transcripts.` : ""}` };
     if (a === "worker" && b === "prompt")
       return {
         cmd: "worker.prompts",
