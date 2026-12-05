@@ -8,7 +8,9 @@ import { Registry } from "../core/modules.js";
 import { files, pipeName } from "../shared/home.js";
 import type { AppStatus, HostMessage, HostRequest } from "../shared/protocol.js";
 import { coreCommands, dispatch, type CommandTable } from "./commands.js";
+import { DesktopBridge, desktopCommands } from "./desktop.js";
 import { engineCommands } from "./engine-commands.js";
+import { Notifier } from "./notifier.js";
 import { startPipeServer } from "./pipe.js";
 import { HostSecrets } from "./secrets.js";
 import { openStorage } from "./storage.js";
@@ -45,7 +47,15 @@ async function main() {
   if (!storage.db) throw new Error(`storage unavailable: ${storage.info.driver === "none" ? storage.info.error : ""}`);
 
   const secrets = new HostSecrets(post);
-  const publish = (topic: string, data: unknown) => post({ type: "topic", topic, data });
+  let notifier: Notifier | null = null;
+  const publish = (topic: string, data: unknown) => {
+    post({ type: "topic", topic, data });
+    try {
+      notifier?.onTopic(topic, data);
+    } catch (e) {
+      log(`notify: ${(e as Error).message}`);
+    }
+  };
   const registry = new Registry();
   for (const m of BUILTINS) registry.register(m);
   const pipe = pipeName(home, dev);
@@ -58,6 +68,8 @@ async function main() {
   const reloadModules = () => registry.loadFolder(modulesDir, (n, h) => engine.store.trusted(n, h), log);
   await reloadModules();
   engine.recover();
+  notifier = new Notifier(engine.store, (n) => post({ type: "notify", ...n }));
+  const desktop = new DesktopBridge(post);
 
   const status = (): AppStatus => ({
     version,
@@ -79,12 +91,14 @@ async function main() {
       table: () => table,
     }),
     ...engineCommands({ engine, home, modulesDir, reloadModules }),
+    ...desktopCommands({ desktop, notifier, store: engine.store }),
   };
 
   port.on("message", async (e: { data: HostRequest }) => {
     const m = e.data;
     if (m.type === "call") post({ type: "reply", id: m.id, ...(await dispatch(table, m.cmd, m.args, { origin: m.origin })) });
     else if (m.type === "secretReply") secrets.reply(m);
+    else if (m.type === "desktopReply") desktop.reply(m);
     else if (m.type === "shutdown") void shutdown();
   });
 
@@ -112,6 +126,7 @@ async function main() {
   async function shutdown() {
     clearInterval(tick);
     clearInterval(beat);
+    notifier?.stop();
     // Running steps are stopped (their AI runs killed) and keep their leases, so they resume on the next start.
     await engine.shutdown(1500).catch(() => {});
     server?.close();

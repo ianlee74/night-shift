@@ -1,0 +1,107 @@
+import type { Store } from "../core/store.js";
+
+/**
+ * Desktop notifications for things that need the owner: new questions and approvals, and failed
+ * work. The first notice goes out at once; anything else that arrives within the next minute is
+ * combined into one notice when the minute ends. Quiet hours hold notices until they end (then one
+ * summary). Settings: `notify.enabled` (default on) and `notify.quiet` ({from, to} as "HH:MM").
+ */
+
+export interface Notice {
+  title: string;
+  body: string;
+  /** The page to open when it's clicked. */
+  page: "needs" | "work";
+}
+
+export interface NotifySettings {
+  enabled: boolean;
+  quiet: { from: string; to: string } | null;
+}
+
+const BATCH_MS = 60_000;
+
+const minutes = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+};
+
+export function inQuiet(q: NotifySettings["quiet"], at: Date): boolean {
+  if (!q) return false;
+  const now = at.getHours() * 60 + at.getMinutes();
+  const from = minutes(q.from);
+  const to = minutes(q.to);
+  return from <= to ? now >= from && now < to : now >= from || now < to;
+}
+
+export class Notifier {
+  private seenNeeds = new Set<number>();
+  private pending: { needs: string[]; failed: string[] } = { needs: [], failed: [] };
+  private lastSent = -Infinity;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly store: Store,
+    private readonly send: (n: Notice) => void,
+    private readonly clock: () => number = Date.now,
+  ) {
+    for (const n of store.listNeeds({ open: true })) this.seenNeeds.add(n.id);
+  }
+
+  settings(): NotifySettings {
+    return { enabled: this.store.setting("notify.enabled", true), quiet: this.store.setting<NotifySettings["quiet"]>("notify.quiet", null) };
+  }
+
+  setSettings(s: Partial<NotifySettings>) {
+    if (s.enabled !== undefined) this.store.setSetting("notify.enabled", !!s.enabled);
+    if (s.quiet !== undefined) {
+      if (s.quiet && !(/^\d{1,2}:\d{2}$/.test(s.quiet.from) && /^\d{1,2}:\d{2}$/.test(s.quiet.to))) throw new Error('Quiet hours are {"from":"HH:MM","to":"HH:MM"}');
+      this.store.setSetting("notify.quiet", s.quiet);
+    }
+    return this.settings();
+  }
+
+  /** Call on every published topic. */
+  onTopic(topic: string, data: any) {
+    if (topic === "needs.changed") {
+      for (const n of this.store.listNeeds({ open: true })) {
+        if (this.seenNeeds.has(n.id)) continue;
+        this.seenNeeds.add(n.id);
+        const title = this.store.work(n.work_id)?.title ?? `Work ${n.work_id}`;
+        this.pending.needs.push(`${title}: ${n.question}`);
+      }
+    } else if (topic === "work.changed" && data?.stage === "failed") {
+      const w = this.store.work(Number(data.id));
+      this.pending.failed.push(w ? `${w.title}${w.reason ? `: ${w.reason}` : ""}` : `Work ${data.id}`);
+    } else return;
+    this.flush();
+  }
+
+  /** Sends what's pending, or waits for the batch window or quiet hours to end. */
+  flush() {
+    if (!this.pending.needs.length && !this.pending.failed.length) return;
+    const s = this.settings();
+    if (!s.enabled) {
+      this.pending = { needs: [], failed: [] };
+      return;
+    }
+    const now = this.clock();
+    const wait = inQuiet(s.quiet, new Date(now)) ? BATCH_MS : Math.max(0, this.lastSent + BATCH_MS - now);
+    if (wait > 0) {
+      if (!this.timer) this.timer = setTimeout(() => ((this.timer = null), this.flush()), wait);
+      this.timer.unref?.();
+      return;
+    }
+    const { needs, failed } = this.pending;
+    this.pending = { needs: [], failed: [] };
+    this.lastSent = now;
+    const parts: string[] = [];
+    if (needs.length) parts.push(needs.length === 1 ? needs[0]! : `${needs.length} things need you`);
+    if (failed.length) parts.push(failed.length === 1 ? `Failed: ${failed[0]}` : `${failed.length} items failed`);
+    this.send({ title: needs.length ? "Night Shift needs you" : "Night Shift: work failed", body: parts.join("\n").slice(0, 300), page: needs.length ? "needs" : "work" });
+  }
+
+  stop() {
+    if (this.timer) clearTimeout(this.timer);
+  }
+}

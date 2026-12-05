@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { pipeName, resolveHome } from "../shared/home.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
@@ -16,6 +17,7 @@ Usage: ns <command> [--json]
   status                         Health, storage and the global pause
   ping | commands                Checks the app answers | lists every app command
   pause | resume                 Global pause: no new work starts anywhere
+  start | open                   Starts Night Shift (or brings its window up)
   stop                           Quits Night Shift
 
   work list [--pipeline P] [--stage S] [--active]
@@ -229,6 +231,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(HELP);
     return EXIT.ok;
   }
+  if ((pos[0] === "start" || pos[0] === "open") && pos.length === 1) return launchApp();
   let p: Awaited<ReturnType<typeof plan>>;
   try {
     p = await plan(pos, flags);
@@ -258,6 +261,23 @@ async function main(argv: string[]): Promise<number> {
     return r.error.code === "unauthorized" || r.error.code === "not_allowed" ? EXIT.notAllowed : EXIT.error;
   }
   console.log(json || !p.text ? JSON.stringify(r.result, null, 2) : p.text(r.result));
+  return EXIT.ok;
+}
+
+/**
+ * Starts the app. The installed `ns` (ns.cmd) sets NIGHT_SHIFT_EXE to the app's executable; a second
+ * launch only brings the running window up (the app holds a single-instance lock).
+ */
+function launchApp(): number {
+  const exe = process.env.NIGHT_SHIFT_EXE;
+  if (!exe || !fs.existsSync(exe)) {
+    console.error(dev ? "This is a development build: start it with `npm run app`." : "Can't find Night Shift's executable; start it from the Start menu.");
+    return EXIT.error;
+  }
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  spawn(exe, [], { detached: true, stdio: "ignore", env }).unref();
+  console.log("Starting Night Shift.");
   return EXIT.ok;
 }
 

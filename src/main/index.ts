@@ -1,9 +1,11 @@
-import { app, BrowserWindow, ipcMain, shell, utilityProcess, type UtilityProcess } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, screen, shell, utilityProcess, type UtilityProcess } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { files, resolveHome } from "../shared/home.js";
 import type { CallResult, HostMessage, HostRequest } from "../shared/protocol.js";
 import { SecretFile } from "./secrets.js";
+import { startUpdater } from "./updater.js";
+import { loadWindowState, saveWindowState, type WindowState } from "./window-state.js";
 
 /**
  * Main process: the window, the single-instance lock, quitting, and secrets via safeStorage
@@ -30,6 +32,57 @@ let quitting = false;
 let nextId = 1;
 const pending = new Map<number, (r: CallResult) => void>();
 const secrets = new SecretFile(files.secrets(home));
+/** Started by the login item: open minimized. */
+const hidden = process.argv.includes("--hidden");
+/** Set once the owner has agreed to quit (or nothing was running). */
+let closeConfirmed = false;
+const notices = new Set<Notification>();
+
+/** The login item carries --hidden so a start at logon opens minimized. */
+const LOGIN_ARGS = ["--hidden"];
+
+function desktopRequest(m: Extract<HostMessage, { type: "desktop" }>): HostRequest {
+  try {
+    if (m.op === "login.get") {
+      if (dev) return { type: "desktopReply", id: m.id, ok: true, result: { on: false, available: false, why: "Only the installed app can start at logon." } };
+      const s = app.getLoginItemSettings({ args: LOGIN_ARGS });
+      return { type: "desktopReply", id: m.id, ok: true, result: { on: s.openAtLogin, available: true } };
+    }
+    if (m.op === "login.set") {
+      if (dev) throw new Error("Only the installed app can start at logon.");
+      const on = !!(m.args as { on?: boolean } | undefined)?.on;
+      app.setLoginItemSettings({ openAtLogin: on, args: LOGIN_ARGS });
+      return { type: "desktopReply", id: m.id, ok: true, result: { on } };
+    }
+    throw new Error(`unknown desktop op ${m.op}`);
+  } catch (e) {
+    return { type: "desktopReply", id: m.id, ok: false, error: (e as Error).message };
+  }
+}
+
+/** Shows a Windows notification; clicking it brings the window up on the page it names. */
+function notify(m: Extract<HostMessage, { type: "notify" }>) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: m.title, body: m.body, silent: false });
+  notices.add(n);
+  const forget = () => notices.delete(n);
+  n.on("click", () => {
+    forget();
+    showWindow();
+    win?.webContents.send("ns:topic", "app.navigate", { page: m.page });
+  });
+  n.on("close", forget);
+  n.show();
+}
+
+function showWindow() {
+  if (!win) createWindow();
+  else {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+}
 
 /** Answers the host's secret requests. Values pass only between main and the host; nothing is logged. */
 async function secretRequest(m: Extract<HostMessage, { type: "secret" }>): Promise<HostRequest> {
@@ -73,6 +126,10 @@ function startHost() {
       for (const w of BrowserWindow.getAllWindows()) w.webContents.send("ns:topic", m.topic, m.data);
     } else if (m.type === "secret") {
       void secretRequest(m).then((r) => host?.postMessage(r));
+    } else if (m.type === "desktop") {
+      host?.postMessage(desktopRequest(m));
+    } else if (m.type === "notify") {
+      notify(m);
     } else if (m.type === "quit") {
       app.quit();
     } else if (m.type === "ready") {
@@ -102,9 +159,9 @@ function callHost(cmd: string, args: unknown): Promise<CallResult> {
 }
 
 function createWindow() {
+  const state = loadWindowState(files.windowState(home), screen.getAllDisplays().map((d) => d.workArea));
   win = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    ...state,
     minWidth: 900,
     minHeight: 600,
     show: false,
@@ -118,7 +175,20 @@ function createWindow() {
       webSecurity: true,
     },
   });
-  win.once("ready-to-show", () => win?.show());
+  win.once("ready-to-show", () => {
+    if (state.maximized) win?.maximize();
+    if (hidden) {
+      win?.showInactive();
+      win?.minimize();
+    } else win?.show();
+  });
+  const w = win;
+  w.on("close", (e) => {
+    saveWindowState(files.windowState(home), currentState(w));
+    if (closeConfirmed || quitting) return;
+    e.preventDefault();
+    void confirmClose(w);
+  });
   // The renderer never navigates away or opens windows; links go to the default browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
@@ -132,11 +202,38 @@ function createWindow() {
   });
 }
 
-app.on("second-instance", () => {
-  if (!win) return createWindow();
-  if (win.isMinimized()) win.restore();
-  win.focus();
-});
+function currentState(w: BrowserWindow): WindowState {
+  const b = w.getNormalBounds();
+  return { x: b.x, y: b.y, width: b.width, height: b.height, maximized: w.isMaximized() };
+}
+
+/**
+ * Close means quit. When steps are running, ask first: they stop now and pick up again on the next
+ * start (a resumed session where there is one).
+ */
+async function confirmClose(w: BrowserWindow) {
+  const r = await callHost("engine.running", {});
+  const running = r.ok && Array.isArray(r.result) ? (r.result as { title: string; stage: string }[]) : [];
+  if (running.length) {
+    const NL = String.fromCharCode(10);
+    const list = running.slice(0, 6).map((x) => `• ${x.title || "(untitled)"} (${x.stage})`).join(NL);
+    const more = running.length > 6 ? `${NL}…and ${running.length - 6} more` : "";
+    const { response } = await dialog.showMessageBox(w, {
+      type: "warning",
+      buttons: ["Quit", "Keep running"],
+      defaultId: 1,
+      cancelId: 1,
+      title: "Quit Night Shift?",
+      message: running.length === 1 ? "1 step is running." : `${running.length} steps are running.`,
+      detail: `Closing Night Shift stops all work. Running steps pick up again the next time it starts.${NL}${NL}${list}${more}`,
+    });
+    if (response !== 0) return;
+  }
+  closeConfirmed = true;
+  app.quit();
+}
+
+app.on("second-instance", () => showWindow());
 
 app.whenReady().then(() => {
   ipcMain.handle("ns:call", (e, cmd: unknown, args: unknown) => {
@@ -149,13 +246,25 @@ app.whenReady().then(() => {
   });
   startHost();
   createWindow();
+  startUpdater({
+    idle: async () => {
+      const r = await callHost("engine.running", {});
+      return r.ok && Array.isArray(r.result) && r.result.length === 0;
+    },
+    enabled: async () => {
+      const r = await callHost("update.settings", {});
+      return !(r.ok && (r.result as { auto?: boolean })?.auto === false);
+    },
+    log: (m) => console.log(`[update] ${m}`),
+  });
 });
 
-// Close means quit: the engine stops with the window. (Milestone 9 adds the running-work confirm.)
+// Close means quit: the engine stops with the window (the close handler asks first when work is running).
 app.on("window-all-closed", () => app.quit());
 
 app.on("before-quit", () => {
   quitting = true;
+  if (win && !win.isDestroyed()) saveWindowState(files.windowState(home), currentState(win));
   if (host) {
     host.postMessage({ type: "shutdown" } satisfies HostRequest);
     const h = host;

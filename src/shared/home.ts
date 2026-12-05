@@ -45,5 +45,6 @@ export const files = {
   database: (home: string) => path.join(home, "night-shift.db"),
   logs: (home: string) => path.join(home, "logs"),
   secrets: (home: string) => path.join(home, "secrets.json"),
+  windowState: (home: string) => path.join(home, "window-state.json"),
   modules: (home: string) => path.join(home, "modules"),
 };
