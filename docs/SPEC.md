@@ -147,7 +147,7 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
   - `unknown`.
 - **Totals:** a work item's cost is the sum of every call made for it, cache tokens included,
   shown on the item's page. The Usage page's "cost per completed item" takes the items finished in
-  the range (by when they finished) and averages everything each one cost, even calls made before
+  the range (done items by when they were last updated) and averages everything each one cost, even calls made before
   the range began.
 
 ### Model routing
