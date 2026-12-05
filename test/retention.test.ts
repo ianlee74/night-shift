@@ -54,7 +54,7 @@ function setup() {
 }
 
 describe("transcript retention", () => {
-  it("removes only done or cancelled work older than the setting, and keeps every usage row", () => {
+  it("removes only finished work older than the setting, and keeps every usage row", () => {
     const { s, dir, clock, item, has } = setup();
     const done = item("done");
     const cancelled = item("cancelled");
@@ -65,8 +65,8 @@ describe("transcript retention", () => {
     expect(pruneTranscripts(s, dir, clock.now, 90).removed).toBe(0);
     clock.now += 2 * DAY;
     const r = pruneTranscripts(s, dir, clock.now, 90);
-    expect(r).toEqual({ removed: 2, bytes: 2000 });
-    expect([has(done), has(cancelled), has(failed), has(active)]).toEqual([false, false, true, true]);
+    expect(r).toEqual({ removed: 3, bytes: 3000 });
+    expect([has(done), has(cancelled), has(failed), has(active)]).toEqual([false, false, false, true]);
     expect(fs.existsSync(path.join(dir, "transcripts", "notes"))).toBe(true);
     expect(s.db.prepare("SELECT COUNT(*) AS n FROM ai_calls").get()).toMatchObject({ n: 4 });
   });

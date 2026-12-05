@@ -417,9 +417,9 @@ in [GITHUB.md](GITHUB.md).
 
 ### Data retention
 
-Usage, cost, timing and timeline records are kept forever. Transcripts of finished work (done or
-cancelled; failed work may be retried) are removed after `retention.transcriptDays` days (default
-90, 0 keeps them). The engine checks every 6 hours and when the setting is saved. Only folders named
+Usage, cost, timing and timeline records are kept forever. Transcripts of finished work (done,
+cancelled or failed) are removed after `retention.transcriptDays` days (default 90, 0 keeps them);
+a failed item retried after that starts a fresh session. The engine checks every 6 hours and when the setting is saved. Only folders named
 by a work id directly under `<home>/transcripts` are removed, never one whose work has a step
 running. Settings → App shows the setting and the disk the transcripts use; CLI: `ns retention [days]`.
 
