@@ -107,7 +107,19 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
   const test = useAction();
   const [tools, setTools] = useState<{ name: string; access: string; description?: string }[] | null>(null);
   const [confirm, setConfirm] = useState(false);
+  // Connectors that can carry notices (a `send` write tool) get a button that posts a real test message.
+  const [canSend, setCanSend] = useState(false);
   useEffect(() => setV(c), [c]);
+  useEffect(() => {
+    if (isNew || !c.enabled) return setCanSend(false);
+    let live = true;
+    call<{ name: string; access: string }[]>("connector.tools", { id: c.id })
+      .then((ts) => live && setCanSend(ts.some((t) => t.name === "send" && t.access === "write")))
+      .catch(() => live && setCanSend(false));
+    return () => {
+      live = false;
+    };
+  }, [c.id, c.enabled, isNew]);
   const dirty = isNew || JSON.stringify(v) !== JSON.stringify(c);
   return (
     <div className="stack">
@@ -150,6 +162,15 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
             <button disabled={test.busy} onClick={() => void test.run(() => call<{ ok: boolean; detail?: string }>("connector.test", { id: c.id }), (r) => (r.ok ? `Works. ${r.detail ?? ""}` : `Not working: ${r.detail ?? ""}`))}>
               {test.busy ? "Testing…" : "Test"}
             </button>
+            {canSend && (
+              <button
+                disabled={test.busy}
+                title="Posts a short test message through this connector, so you can see it arrive."
+                onClick={() => void test.run(() => call("notifications.test", { connector: c.id }), "Works. Sent a test message: check that it arrived.")}
+              >
+                Send a test message
+              </button>
+            )}
             <button onClick={() => void test.run(() => call<typeof tools>("connector.tools", { id: c.id })).then((r) => r && setTools(r))}>Show tools</button>
             {test.done && <span className={test.done.startsWith("Works") ? "ok-text" : "bad"}>{test.done}</span>}
           </div>

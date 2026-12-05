@@ -71,12 +71,17 @@ export default defineConnector({
           return { sent: true };
         }
       },
+      /** Asks Discord about the webhook (a GET posts nothing), so a deleted or mistyped webhook shows up here. */
       async status() {
         try {
-          await target();
-          return { ok: true, detail: "Discord webhook" };
+          const u = await target();
+          const r = await fetch(u, { signal: AbortSignal.timeout(15_000) });
+          if (r.status === 401 || r.status === 404) return { ok: false, detail: "Discord doesn't know this webhook: it was deleted or the URL is wrong. Copy the URL again from the channel's Integrations → Webhooks." };
+          if (!r.ok) return { ok: false, detail: `Discord answered ${r.status}` };
+          const w = (await r.json().catch(() => ({}))) as { name?: string; channel_id?: string };
+          return { ok: true, detail: `Discord knows the webhook${w.name ? ` "${w.name}"` : ""}. Nothing was posted; use Send a test message to post one.` };
         } catch (e) {
-          return { ok: false, detail: (e as Error).message };
+          return { ok: false, detail: (e as Error).name === "TimeoutError" ? "Discord didn't answer" : (e as Error).message };
         }
       },
     };
