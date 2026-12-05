@@ -86,7 +86,7 @@ any step → failed (after the retries) | cancelled
   - Freshdesk: `tag` or `assignee`;
   - Slack: a reaction;
   - Folder: a claim file;
-  - GitHub: see §6.
+  - GitHub: `comment` (hidden markers), `assignee` or `label`.
 - Items another machine holds are skipped and noted only in the log.
 
 ## 3. Modules and the SDK
@@ -193,7 +193,8 @@ for a day per provider (`models.list --refresh`).
 | `webhook` | connector | `send` posts JSON (Slack/Discord/Teams-style incoming webhooks or any URL). Used by pipeline `notify` rules. |
 | `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags; tag or assignee claims. |
 | `slack` | connector | Bot plus app token (Socket Mode); one item per thread; channels, @mentions, reaction trigger, DMs; reaction claims; app manifest generator (`slack.manifest`). |
-| `github` | connector | See §6. |
+| `github` | connector | Repos or a project; label/search queues and PR maintenance intake; comment, assignee or label claims. See [GITHUB.md](GITHUB.md). |
+| `github-triage`, `code-builder`, `pr-outlet`, `pr-monitor` | workers | Issues to PRs; see [GITHUB.md](GITHUB.md). |
 | `claude-code`, `openai`, `typesafe` | providers | See §4. |
 | `generic-triage` | triage | Prompted triage; presets for folder intake, support tickets and Slack. |
 | `document-builder` | builder | Agent run over the item's files through folder grants. |
@@ -202,7 +203,7 @@ for a day per provider (`models.list --refresh`).
 | `reply-outlet` | outlet | Freshdesk private note by default, or a public reply after approval; Slack thread reply after approval unless `autoPost`. Sets the origin's status. |
 | `ticket-monitor` | monitor | Waits for the reporter's reply or a status change and sends the work back. |
 
-Templates (`src/core/templates.ts`): Folder to documents, Slack questions to replies, Helpdesk to
+Templates (`src/core/templates.ts`): Folder to documents, GitHub issues to PRs, Slack questions to replies, Helpdesk to
 replies.
 
 ## 6. GitHub
