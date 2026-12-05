@@ -100,7 +100,7 @@ export default defineWorker({
         .string()
         .optional()
         .describe("The AI model for the instructions, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.")
-        .meta({ title: "Preferred AI model" }),
+        .meta({ suggest: "model", title: "Preferred AI model" }),
     }),
   presets: [
     {
