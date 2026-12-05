@@ -236,4 +236,23 @@ describe("design a pipeline", () => {
     expect(secretProblems("nightShift: 1\nconnectors:\n  - config:\n      apiKey: abc\n")).toHaveLength(1);
     expect(secretProblems("nightShift: 1\nworkers:\n  - config:\n      note: sk-ant-abcdefghijklmnopqrstu\n")).toHaveLength(1);
   });
+
+  it("lets settings that name a secret through, but not ones that hold a value", () => {
+    const script = (block: string) => `nightShift: 1\nconnectors:\n  - id: s\n    type: script\n    config:\n      command: node\n      ${block}:\n        API_KEY: token\n        PASSWORD: password\n`;
+    expect(secretProblems(script("secretEnv"))).toEqual([]);
+    expect(secretProblems(script("env"))).toHaveLength(2);
+  });
+
+  it("passes every template and preset", async () => {
+    const { TEMPLATES } = await import("../src/core/templates.js");
+    const { BUILTINS } = await import("../src/builtin/index.js");
+    const { stringify } = await import("yaml");
+    for (const t of TEMPLATES) {
+      const values: Record<string, unknown> = {};
+      for (const f of t.fields) values[f.name] = f.default ?? (f.kind === "list" ? ["x"] : f.kind === "rows" ? [] : f.kind === "choice" ? Object.keys(f.options ?? {})[0] : "x");
+      expect(secretProblems(stringify({ nightShift: 1, ...t.build("t", values as never) })), t.id).toEqual([]);
+    }
+    for (const m of BUILTINS)
+      if (m.kind === "worker") for (const p of m.presets ?? []) expect(secretProblems(stringify({ nightShift: 1, workers: [{ config: p.config }] })), p.name).toEqual([]);
+  });
 });
