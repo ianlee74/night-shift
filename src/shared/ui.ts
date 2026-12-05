@@ -1,7 +1,7 @@
 /** Data shapes of the UI's report commands (host → renderer): the overview grid, runs and usage. */
 
 /** The grid's columns, in pipeline order. `failed` counts items that failed in the last day. */
-export const GRID_STAGES = ["intake", "triaging", "ready", "waiting", "building", "delivering", "monitoring", "needs_you", "failed"] as const;
+export const GRID_STAGES = ["intake", "triaging", "ready", "waiting", "building", "verifying", "delivering", "monitoring", "needs_you", "failed"] as const;
 export type GridStage = (typeof GRID_STAGES)[number];
 
 export const STAGE_LABELS: Record<string, string> = {
@@ -10,6 +10,7 @@ export const STAGE_LABELS: Record<string, string> = {
   ready: "Ready",
   waiting: "Waiting",
   building: "Building",
+  verifying: "Your check",
   delivering: "Delivering",
   monitoring: "Following up",
   needs_you: "Needs you",
@@ -48,7 +49,7 @@ export interface AttentionItem {
 /** A Needs attention row: one cause, its items, and one action. */
 export interface AttentionGroup {
   key: string;
-  kind: "failed" | "overdue" | "unrouted" | "approvals" | "questions";
+  kind: "failed" | "overdue" | "unrouted" | "approvals" | "questions" | "verify";
   severity: "amber" | "red";
   title: string;
   items: AttentionItem[];

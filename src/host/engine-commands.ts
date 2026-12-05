@@ -5,6 +5,7 @@ import { z } from "zod";
 import { eventsOf } from "../providers/claude-code.js";
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import type { Engine } from "../core/engine.js";
+import { verifyOf, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
 import { TEMPLATES, type TemplateConfigs } from "../core/templates.js";
 import { TASK_KINDS } from "../core/ai.js";
@@ -39,6 +40,28 @@ function num(v: unknown, what = "id"): number {
 export function engineCommands(d: EngineCommandDeps): CommandTable {
   const e = d.engine;
   const s = e.store;
+
+  /** What the verify card shows: why it's checked, the checklist, and what can be opened. */
+  const verifyCard = (w: WorkRow) => {
+    const v = verifyOf(w);
+    if (!v?.required && w.stage !== "verifying") return null;
+    const builder = w.builder ? s.getConfig("worker", w.builder) : undefined;
+    let dir: string | null = null;
+    try {
+      dir = e.workDir(w.id);
+    } catch {
+      /* gone */
+    }
+    return {
+      reason: v?.reason ?? "",
+      checklist: v?.checklist ?? [],
+      preview: builder?.verify?.preview ? [builder.verify.preview.command, ...builder.verify.preview.args].join(" ") : null,
+      previewRunning: e.previewRunning(w.id),
+      dir,
+      session: e.buildSession(w.id)?.session ?? null,
+      held: e.isHeld(w.id),
+    };
+  };
 
   /** Resolves an id or a unique prefix to a config id. */
   const resolve = (kind: ConfigKind, name: unknown): string => {
@@ -311,6 +334,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           notBefore: w.not_before,
           workers: { triage: w.triage_worker, builder: w.builder, outlet: w.outlet, monitor: w.monitor },
           running: e.isRunning(w.id),
+          verifyCheck: verifyCard(w),
           timeline: s.timeline(w.id),
           needs: s.listNeeds({ workId: w.id }).map((n) => ({
             ...n,
@@ -335,6 +359,34 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         e.tick();
         return { ok: true };
       },
+    },
+
+    // ── verify: the owner's check ──
+    "verify.list": {
+      access: "read",
+      summary: "Work waiting for you to check it by hand.",
+      run: () => s.listWork({ stage: "verifying" }).map((w) => ({ id: w.id, title: w.title, pipeline: w.pipeline, since: w.stage_since, ...verifyCard(w) })),
+    },
+    "verify.approve": {
+      access: "write",
+      summary: "You checked the work and it's good: it goes on to delivery.",
+      run: (a: { id: unknown; note?: string }) => (e.verifyApprove(num(a.id), a.note), e.tick(), { ok: true }),
+    },
+    "verify.changes": {
+      access: "write",
+      summary: "You checked the work and want changes: your notes go to the builder, which resumes its session.",
+      run: (a: { id: unknown; notes?: string }) => (e.verifyChanges(num(a.id), String(a.notes ?? "")), e.tick(), { ok: true }),
+    },
+    "verify.preview": {
+      access: "write",
+      summary: "Starts (or with stop: true, stops) the builder's preview command in the work's folder.",
+      run: (a: { id: unknown; stop?: boolean }) => (a.stop ? { stopped: e.stopPreview(num(a.id)) } : e.startPreview(num(a.id))),
+    },
+    "verify.open-folder": { access: "write", summary: "Opens the work's folder (its worktree) in the file manager.", run: (a: { id: unknown }) => e.openFolder(num(a.id)) },
+    "verify.open-session": {
+      access: "write",
+      summary: "Opens the build's own AI session for you to continue by hand; the work is held by you until you close it.",
+      run: (a: { id: unknown }) => e.openSession(num(a.id)),
     },
 
     // ── needs you ──

@@ -13,12 +13,21 @@ export type Stage =
   | "ready"
   | "waiting"
   | "building"
+  | "verifying"
   | "delivering"
   | "monitoring"
   | "needs_you"
   | "done"
   | "failed"
   | "cancelled";
+
+/** Whether the owner checks the work by hand before delivery, and why (decided once per item). */
+export interface VerifyState {
+  required: boolean;
+  reason: string;
+  checklist?: string[];
+}
+export const verifyOf = (w: { verify: string | null }): VerifyState | null => (w.verify ? (JSON.parse(w.verify) as VerifyState) : null);
 
 export const FINAL: ReadonlySet<string> = new Set(["done", "failed", "cancelled"]);
 
@@ -87,6 +96,10 @@ const MIGRATIONS: string[] = [
   CREATE INDEX ai_calls_at ON ai_calls (at);
   CREATE TABLE module_trust (name TEXT NOT NULL, hash TEXT NOT NULL, approved_at INTEGER NOT NULL, PRIMARY KEY (name, hash));
   `,
+  // 2: the owner's manual check (Verify): whether it's needed and why, as JSON.
+  `
+  ALTER TABLE work ADD COLUMN verify TEXT;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): number {
@@ -153,6 +166,8 @@ export interface WorkRow {
   result: string | null;
   outcome: string | null;
   rework: string | null;
+  /** JSON {@link VerifyState}: whether the owner checks this work by hand, and why. */
+  verify: string | null;
   links: string;
   attempts: number;
   not_before: number | null;
@@ -299,7 +314,7 @@ export class Store {
       if (w.stage !== to) {
         this.db.prepare("UPDATE stage_events SET left_at = ? WHERE work_id = ? AND left_at IS NULL").run(now, id);
         if (!FINAL.has(to))
-          this.db.prepare("INSERT INTO stage_events (work_id, pipeline, stage, entered_at, waiting_on_you) VALUES (?, ?, ?, ?, ?)").run(id, w.pipeline, to, now, to === "needs_you" ? 1 : 0);
+          this.db.prepare("INSERT INTO stage_events (work_id, pipeline, stage, entered_at, waiting_on_you) VALUES (?, ?, ?, ?, ?)").run(id, w.pipeline, to, now, to === "needs_you" || to === "verifying" ? 1 : 0);
         this.update(id, { ...set, stage: to, stage_since: now } as any);
       } else this.update(id, set);
       if (note) this.event(id, to, note);
@@ -334,6 +349,7 @@ export class Store {
       links: p<Link[]>(w.links, []),
       result: p<WorkResult | null>(w.result, null),
       rework: w.rework,
+      verify: verifyOf(w)?.required ? { reason: verifyOf(w)!.reason } : null,
     };
   }
 

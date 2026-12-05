@@ -12,3 +12,17 @@ Decisions made while working unattended, for the owner to confirm or change.
   server-side, but you choose the models, so this is left off and not configurable yet.
 - **Rate limits.** The SDK retries 429 and 529 twice (`maxRetries`), then the provider pauses for
   the Retry-After time (a minute if none), so routing moves to the next choice.
+
+## Verify stage
+
+- **Session chat on the verify card isn't built.** The plan has a chat that resumes the build's
+  session and streams replies. Request changes covers sending notes (the builder resumes its
+  session with them); Open in Claude Code covers working in the session by hand. Say if the chat
+  is still wanted.
+- **Screenshots on the card aren't built.** Builders don't produce screenshots yet.
+- **Open in Claude Code** opens a separate console window running `claude --resume <id>`. Your
+  turns there aren't tailed onto the work item live; they're in the session's own transcript.
+  Night Shift doesn't resume the session with a "you worked on it" note after the window closes;
+  the next step (after approve or request changes) resumes it as usual.
+- **`when` rules are judged once**, before the first build, by the decision maker. A label added
+  later doesn't change it; the builder's own `verify` request still can.

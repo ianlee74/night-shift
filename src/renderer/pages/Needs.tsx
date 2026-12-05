@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Empty, Err, Loading } from "../components";
 import { age, call, cls, useAction, useCall, useNav, useNow } from "../lib";
+import { VerifyCard, type VerifyCheck } from "./Work";
 
 /**
  * Needs you: questions get an answer box; approvals show every proposed action (connector, tool,
@@ -32,19 +33,33 @@ interface Need {
   actions: Action[];
 }
 
+type Check = VerifyCheck & {
+  id: number;
+  title: string;
+  pipeline: string | null;
+  since: number;
+};
+
 /** Over a day waiting is red; anything waiting is at least amber. */
 const RED_MS = 24 * 3600_000;
-const severity = (n: Need, now: number) => (now - n.created_at > RED_MS ? "red" : "amber");
+const severity = (n: Need, now: number) =>
+  now - n.created_at > RED_MS ? "red" : "amber";
 
 export function Needs() {
   const nav = useNav();
   const [pipeline, setPipeline] = useState(nav.params.pipeline ?? "");
   const list = useCall<Need[]>("needs.list", {});
+  const checks = useCall<Check[]>("verify.list", {});
   const now = useNow();
   if (list.error) return <Err error={list.error} />;
   if (!list.data) return <Loading />;
   const all = list.data.filter((n) => !pipeline || n.pipeline === pipeline);
-  const pipelines = [...new Set(list.data.map((n) => n.pipeline).filter(Boolean))] as string[];
+  const mine = (checks.data ?? []).filter(
+    (c) => !pipeline || c.pipeline === pipeline,
+  );
+  const pipelines = [
+    ...new Set(list.data.map((n) => n.pipeline).filter(Boolean)),
+  ] as string[];
   const approvals = all.filter((n) => n.actions.length);
   const questions = all.filter((n) => !n.actions.length);
   // Group approvals by worker and the tool(s) they'd use.
@@ -53,7 +68,9 @@ export function Needs() {
     const k = `${n.worker}|${[...new Set(n.actions.map((a) => `${a.connector}.${a.tool}`))].sort().join(",")}`;
     groups.set(k, [...(groups.get(k) ?? []), n]);
   }
-  const oldestFirst = (a: Need[], b: Need[]) => Math.min(...a.map((x) => x.created_at)) - Math.min(...b.map((x) => x.created_at));
+  const oldestFirst = (a: Need[], b: Need[]) =>
+    Math.min(...a.map((x) => x.created_at)) -
+    Math.min(...b.map((x) => x.created_at));
 
   return (
     <div className="stack">
@@ -61,7 +78,10 @@ export function Needs() {
         <section className="card filters">
           <label>
             Pipeline
-            <select value={pipeline} onChange={(e) => setPipeline(e.target.value)}>
+            <select
+              value={pipeline}
+              onChange={(e) => setPipeline(e.target.value)}
+            >
               <option value="">All</option>
               {pipelines.map((p) => (
                 <option key={p}>{p}</option>
@@ -70,14 +90,55 @@ export function Needs() {
           </label>
         </section>
       ) : null}
-      {!all.length && (
+      {!all.length && !mine.length && (
         <section className="card">
           <Empty>Nothing needs you right now.</Empty>
         </section>
       )}
-      {[...groups.values()].sort(oldestFirst).map((g) =>
-        g.length > 1 ? <ApprovalGroup key={g.map((n) => n.id).join(",")} needs={g} now={now} onDone={list.reload} /> : <Approval key={g[0]!.id} n={g[0]!} now={now} onDone={list.reload} />,
-      )}
+      {mine.length > 0 && <h2>Waiting for your check</h2>}
+      {mine
+        .sort((a, b) => a.since - b.since)
+        .map((c) => (
+          <div key={c.id} className="stack">
+            <div className="row need-head">
+              <button
+                className="link"
+                onClick={() => nav.go("work", { id: String(c.id) })}
+              >
+                #{c.id} {c.title}
+              </button>
+              <span className="dim small">{c.pipeline} · your check</span>
+              <span className="grow" />
+              <span
+                className={cls(
+                  "badge",
+                  now - c.since > RED_MS ? "red" : "amber",
+                )}
+              >
+                waiting {age(now - c.since)}
+              </span>
+            </div>
+            <VerifyCard
+              id={c.id}
+              v={c}
+              onDone={() => (checks.reload(), list.reload())}
+            />
+          </div>
+        ))}
+      {[...groups.values()]
+        .sort(oldestFirst)
+        .map((g) =>
+          g.length > 1 ? (
+            <ApprovalGroup
+              key={g.map((n) => n.id).join(",")}
+              needs={g}
+              now={now}
+              onDone={list.reload}
+            />
+          ) : (
+            <Approval key={g[0]!.id} n={g[0]!} now={now} onDone={list.reload} />
+          ),
+        )}
       {questions
         .sort((a, b) => a.created_at - b.created_at)
         .map((n) => (
@@ -91,14 +152,19 @@ function Head({ n, now }: { n: Need; now: number }) {
   const nav = useNav();
   return (
     <div className="row need-head">
-      <button className="link" onClick={() => nav.go("work", { id: String(n.work_id) })}>
+      <button
+        className="link"
+        onClick={() => nav.go("work", { id: String(n.work_id) })}
+      >
         #{n.work_id} {n.workTitle}
       </button>
       <span className="dim small">
         {n.pipeline} · {n.worker} · {n.stage}
       </span>
       <span className="grow" />
-      <span className={cls("badge", severity(n, now))}>waiting {age(now - n.created_at)}</span>
+      <span className={cls("badge", severity(n, now))}>
+        waiting {age(now - n.created_at)}
+      </span>
     </div>
   );
 }
@@ -124,8 +190,21 @@ function Reject({ id, onDone }: { id: number; onDone(): void }) {
   const act = useAction();
   return (
     <>
-      <input placeholder="Note for the worker (optional)" aria-label="Note" value={note} onChange={(e) => setNote(e.target.value)} className="grow" />
-      <button disabled={act.busy} onClick={() => void act.run(() => call("needs.reject", { id, note: note || undefined })).then((r) => r && onDone())}>
+      <input
+        placeholder="Note for the worker (optional)"
+        aria-label="Note"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        className="grow"
+      />
+      <button
+        disabled={act.busy}
+        onClick={() =>
+          void act
+            .run(() => call("needs.reject", { id, note: note || undefined }))
+            .then((r) => r && onDone())
+        }
+      >
         Reject
       </button>
       <Err error={act.error} />
@@ -133,17 +212,36 @@ function Reject({ id, onDone }: { id: number; onDone(): void }) {
   );
 }
 
-function Approval({ n, now, onDone }: { n: Need; now: number; onDone(): void }) {
+function Approval({
+  n,
+  now,
+  onDone,
+}: {
+  n: Need;
+  now: number;
+  onDone(): void;
+}) {
   const act = useAction();
   return (
-    <section className={cls("card need", severity(n, now))} data-testid={`need-${n.id}`}>
+    <section
+      className={cls("card need", severity(n, now))}
+      data-testid={`need-${n.id}`}
+    >
       <Head n={n} now={now} />
       <p>{n.question}</p>
       {n.actions.map((a) => (
         <ActionView key={a.id} a={a} />
       ))}
       <div className="row">
-        <button className="primary" disabled={act.busy} onClick={() => void act.run(() => call("needs.approve", { ids: [n.id] })).then((r) => r && onDone())}>
+        <button
+          className="primary"
+          disabled={act.busy}
+          onClick={() =>
+            void act
+              .run(() => call("needs.approve", { ids: [n.id] }))
+              .then((r) => r && onDone())
+          }
+        >
           Approve
         </button>
         <Reject id={n.id} onDone={onDone} />
@@ -153,12 +251,24 @@ function Approval({ n, now, onDone }: { n: Need; now: number; onDone(): void }) 
   );
 }
 
-function ApprovalGroup({ needs, now, onDone }: { needs: Need[]; now: number; onDone(): void }) {
-  const [picked, setPicked] = useState<Set<number>>(() => new Set(needs.map((n) => n.id)));
+function ApprovalGroup({
+  needs,
+  now,
+  onDone,
+}: {
+  needs: Need[];
+  now: number;
+  onDone(): void;
+}) {
+  const [picked, setPicked] = useState<Set<number>>(
+    () => new Set(needs.map((n) => n.id)),
+  );
   const act = useAction();
   const first = needs[0]!;
   const worst = needs.some((n) => severity(n, now) === "red") ? "red" : "amber";
-  const tools = [...new Set(first.actions.map((a) => `${a.connector} · ${a.tool}`))].join(", ");
+  const tools = [
+    ...new Set(first.actions.map((a) => `${a.connector} · ${a.tool}`)),
+  ].join(", ");
   const toggle = (id: number) =>
     setPicked((p) => {
       const next = new Set(p);
@@ -180,10 +290,16 @@ function ApprovalGroup({ needs, now, onDone }: { needs: Need[]; now: number; onD
           onClick={() =>
             void act
               .run(
-                () => call<{ id: number; ok: boolean; error?: string }[]>("needs.approve", { ids: [...picked] }),
+                () =>
+                  call<{ id: number; ok: boolean; error?: string }[]>(
+                    "needs.approve",
+                    { ids: [...picked] },
+                  ),
                 (r) => {
                   const bad = r.filter((x) => !x.ok);
-                  return bad.length ? `${r.length - bad.length} approved; ${bad.map((b) => `#${b.id}: ${b.error}`).join("; ")}` : `${r.length} approved.`;
+                  return bad.length
+                    ? `${r.length - bad.length} approved; ${bad.map((b) => `#${b.id}: ${b.error}`).join("; ")}`
+                    : `${r.length} approved.`;
                 },
               )
               .then(() => onDone())
@@ -198,7 +314,12 @@ function ApprovalGroup({ needs, now, onDone }: { needs: Need[]; now: number; onD
         {needs.map((n) => (
           <li key={n.id}>
             <label className="row">
-              <input type="checkbox" checked={picked.has(n.id)} onChange={() => toggle(n.id)} aria-label={`Select approval ${n.id}`} />
+              <input
+                type="checkbox"
+                checked={picked.has(n.id)}
+                onChange={() => toggle(n.id)}
+                aria-label={`Select approval ${n.id}`}
+              />
               <Head n={n} now={now} />
             </label>
             <p>{n.question}</p>
@@ -215,27 +336,60 @@ function ApprovalGroup({ needs, now, onDone }: { needs: Need[]; now: number; onD
   );
 }
 
-function Question({ n, now, onDone }: { n: Need; now: number; onDone(): void }) {
+function Question({
+  n,
+  now,
+  onDone,
+}: {
+  n: Need;
+  now: number;
+  onDone(): void;
+}) {
   const [text, setText] = useState("");
   const act = useAction();
-  const choices = Array.isArray(n.choices) ? n.choices.map((c) => [c, c] as const) : n.choices ? Object.entries(n.choices) : [];
-  const answer = (a: { text?: string; choice?: string }) => void act.run(() => call("needs.answer", { id: n.id, ...a })).then((r) => r && onDone());
+  const choices = Array.isArray(n.choices)
+    ? n.choices.map((c) => [c, c] as const)
+    : n.choices
+      ? Object.entries(n.choices)
+      : [];
+  const answer = (a: { text?: string; choice?: string }) =>
+    void act
+      .run(() => call("needs.answer", { id: n.id, ...a }))
+      .then((r) => r && onDone());
   return (
-    <section className={cls("card need", severity(n, now))} data-testid={`need-${n.id}`}>
+    <section
+      className={cls("card need", severity(n, now))}
+      data-testid={`need-${n.id}`}
+    >
       <Head n={n} now={now} />
       <p style={{ whiteSpace: "pre-wrap" }}>{n.question}</p>
       {choices.length > 0 && (
         <div className="row">
           {choices.map(([k, label]) => (
-            <button key={k} disabled={act.busy} onClick={() => answer({ choice: k })}>
+            <button
+              key={k}
+              disabled={act.busy}
+              onClick={() => answer({ choice: k })}
+            >
               {label}
             </button>
           ))}
         </div>
       )}
       <div className="row">
-        <textarea rows={2} className="grow" placeholder={choices.length ? "Or write an answer" : "Your answer"} aria-label="Answer" value={text} onChange={(e) => setText(e.target.value)} />
-        <button className="primary" disabled={act.busy || !text.trim()} onClick={() => answer({ text })}>
+        <textarea
+          rows={2}
+          className="grow"
+          placeholder={choices.length ? "Or write an answer" : "Your answer"}
+          aria-label="Answer"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button
+          className="primary"
+          disabled={act.busy || !text.trim()}
+          onClick={() => answer({ text })}
+        >
           Answer
         </button>
       </div>

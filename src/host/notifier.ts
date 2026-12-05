@@ -70,6 +70,9 @@ export class Notifier {
         const title = this.store.work(n.work_id)?.title ?? `Work ${n.work_id}`;
         this.pending.needs.push(`${title}: ${n.question}`);
       }
+    } else if (topic === "work.changed" && data?.stage === "verifying" && data?.from !== "verifying") {
+      const w = this.store.work(Number(data.id));
+      this.pending.needs.push(`${w?.title ?? `Work ${data.id}`}: ready for you to check`);
     } else if (topic === "work.changed" && data?.stage === "failed") {
       const w = this.store.work(Number(data.id));
       this.pending.failed.push(w ? `${w.title}${w.reason ? `: ${w.reason}` : ""}` : `Work ${data.id}`);

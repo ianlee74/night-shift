@@ -16,7 +16,7 @@ interface WorkItem {
   stageSince: number;
 }
 
-const LANES = ["intake", "triaging", "ready", "waiting", "building", "delivering", "monitoring", "needs_you", "failed", "done"];
+const LANES = ["intake", "triaging", "ready", "waiting", "building", "verifying", "delivering", "monitoring", "needs_you", "failed", "done"];
 const DAY = 86_400_000;
 
 export function Lanes() {

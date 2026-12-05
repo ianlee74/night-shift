@@ -157,6 +157,15 @@ export class AiGateway {
     return p;
   }
 
+  /** Opens one of a provider's sessions for the owner to continue by hand; resolves when they close it. */
+  async openSession(providerId: string, sessionId: string, cwd: string) {
+    const cfg = this.store.getConfig("provider", providerId);
+    if (!cfg) throw new Error(`Provider "${providerId}" no longer exists`);
+    const impl = await this.instance(cfg);
+    if (!impl.openSession) throw new Error(`${cfg.name} can't open its sessions for you to continue`);
+    return impl.openSession({ sessionId, cwd });
+  }
+
   private instance(p: ProviderConfig): Promise<ProviderImpl> {
     let i = this.live.get(p.id);
     if (!i) {

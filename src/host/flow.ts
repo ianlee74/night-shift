@@ -46,6 +46,7 @@ export function flowGraph(e: Engine, now = Date.now()): FlowGraph {
       case "waiting":
         return w.triage_worker ? nodes.get(key("triage", w.triage_worker)) : undefined;
       case "building":
+      case "verifying":
         return w.builder ? nodes.get(key("builder", w.builder)) : undefined;
       case "delivering":
         return w.outlet ? nodes.get(key("outlet", w.outlet)) : undefined;
@@ -74,7 +75,7 @@ export function flowGraph(e: Engine, now = Date.now()): FlowGraph {
     const eff = w.stage === "needs_you" ? w.resume_stage : w.stage;
     const n = owner(w, eff);
     if (!n) continue;
-    if (w.stage === "needs_you") {
+    if (w.stage === "needs_you" || w.stage === "verifying") {
       totals.needsYou++;
       n.counts.needsYou++;
     } else if (eff === "ready" || eff === "waiting") n.counts.waiting++;

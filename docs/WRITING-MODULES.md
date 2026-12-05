@@ -140,7 +140,7 @@ export const summarizer = {
 | Role | Method | Returns |
 |---|---|---|
 | triage | `triage(work, ctx)` | `ready {type, target?, title?, description, payload?}`, `close {reason}`, or a question |
-| builder | `build(work, ctx)` | `done {result: {kind, data}}` or a question |
+| builder | `build(work, ctx)` | `done {result: {kind, data}, verify?: {reason, checklist?}}` or a question. `verify` asks the owner to check the work by hand before delivery |
 | outlet | `deliver(work, ctx)` | `done {outcome?}`, `wait {nextSec?}` (check again later), or a question |
 | monitor | `check(work, ctx)` | `done`, `wait`, `rework {reason}` (back to the builder), or a question |
 | any | `cleanup(work, ctx)` | called once when the work ends, e.g. to remove a worktree |
@@ -227,6 +227,8 @@ export const myProvider = {
   - `run`: agent runs. The provider gets an MCP config and must keep to the allowed and denied tool
     rules.
   - `generateImage`.
+  - `openSession({sessionId, cwd})`: opens a run's session for the owner to continue by hand
+    (Claude Code: `claude --resume`), resolving when they close it. Used by Open in Claude Code.
   - `modelsComplete: false`, when `listModels` returns only aliases and other ids are still
     accepted.
 - **Cost:** report the vendor's billed cost as `costSource: "vendor"` when it gives one.
