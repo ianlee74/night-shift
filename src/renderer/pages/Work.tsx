@@ -163,7 +163,7 @@ interface Detail {
   timeline: { at: number; kind: string; text: string; data?: unknown }[];
   needs: { id: number; question: string; status: string }[];
   stages: { stage: string; entered_at: number; left_at: number | null; waiting_on_you: number }[];
-  ai: { id: number; at: number; provider: string; model: string | null; task: string | null; reason: string | null; cost_usd: number | null; cost_source: string | null; duration_ms: number | null; input_tokens: number | null; output_tokens: number | null; ok: number; error: string | null }[];
+  ai: { id: number; at: number; provider: string; model: string | null; task: string | null; reason: string | null; cost_usd: number | null; cost_source: string | null; duration_ms: number | null; input_tokens: number | null; output_tokens: number | null; cache_read?: number | null; cache_write?: number | null; ok: number; error: string | null }[];
 }
 interface Step {
   type: string;
@@ -297,6 +297,7 @@ function WorkDetail({ id, onBack }: { id: number; onBack(): void }) {
       {w.ai.length > 0 && (
         <section className="card">
           <h2>AI calls</h2>
+          <ItemCost ai={w.ai} />
           <table className="list">
             <thead>
               <tr>
@@ -317,7 +318,9 @@ function WorkDetail({ id, onBack }: { id: number; onBack(): void }) {
                     {!c.ok && <div className="bad small">{c.error}</div>}
                   </td>
                   <td>{c.task}</td>
-                  <td className="num">{tokens((c.input_tokens ?? 0) + (c.output_tokens ?? 0))}</td>
+                  <td className="num" title={`input ${c.input_tokens ?? 0}, output ${c.output_tokens ?? 0}, cache read ${c.cache_read ?? 0}, cache write ${c.cache_write ?? 0}`}>
+                    {tokens(callTokens(c))}
+                  </td>
                   <td className="num">
                     {money(c.cost_usd)}
                     {c.cost_source === "api-equivalent" && <div className="dim small">API-equivalent</div>}
@@ -460,5 +463,23 @@ function Steps({ steps }: { steps: Step[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+type AiCall = Detail["ai"][number];
+const callTokens = (c: AiCall) => (c.input_tokens ?? 0) + (c.output_tokens ?? 0) + (c.cache_read ?? 0) + (c.cache_write ?? 0);
+
+/** What it has cost to run this item so far: every AI call, cache tokens included. */
+function ItemCost({ ai }: { ai: AiCall[] }) {
+  const known = ai.filter((c) => c.cost_usd !== null);
+  const cost = known.reduce((x, c) => x + c.cost_usd!, 0);
+  const apiEq = known.filter((c) => c.cost_source === "api-equivalent").reduce((x, c) => x + c.cost_usd!, 0);
+  const unknown = ai.length - known.length;
+  return (
+    <p>
+      Total to run this item: <b>{money(cost)}</b> · {tokens(ai.reduce((x, c) => x + callTokens(c), 0))} tokens (cache included) · {ai.length} call{ai.length === 1 ? "" : "s"}
+      {apiEq > 0 && <span className="dim"> · {money(apiEq)} of it API-equivalent (subscription, not billed)</span>}
+      {unknown > 0 && <span className="dim"> · {unknown} with cost unknown</span>}
+    </p>
   );
 }
