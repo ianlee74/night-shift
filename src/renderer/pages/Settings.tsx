@@ -3,6 +3,7 @@ import type { AppStatus } from "../../shared/protocol";
 import { Tabs } from "../components";
 import { useNav } from "../lib";
 import { getTheme, setTheme, type Theme } from "../theme";
+import { BudgetsTab } from "./settings/Budgets";
 import { ConnectorsTab } from "./settings/Connectors";
 import { ModelsTab } from "./settings/Models";
 import { ModulesTab } from "./settings/Modules";
@@ -17,6 +18,7 @@ const TABS = [
   { id: "workers", label: "Workers" },
   { id: "providers", label: "Providers" },
   { id: "models", label: "Models" },
+  { id: "budgets", label: "Budgets" },
   { id: "notifications", label: "Notifications" },
   { id: "modules", label: "Modules" },
   { id: "app", label: "App" },
@@ -37,6 +39,7 @@ export function Settings({ status }: { status: AppStatus | null }) {
       {tab === "workers" && <WorkersTab initial={id} />}
       {tab === "providers" && <ProvidersTab initial={id} />}
       {tab === "models" && <ModelsTab />}
+      {tab === "budgets" && <BudgetsTab />}
       {tab === "notifications" && <NotificationsTab onAdd={(t) => (setAddType(t), setTab("connectors"))} />}
       {tab === "modules" && <ModulesTab />}
       {tab === "app" && <AppTab status={status} />}

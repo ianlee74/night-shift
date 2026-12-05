@@ -262,6 +262,52 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: (a: { question: string; choices: string[] | Record<string, string>; context?: string }) => e.ai.decide({}, a, { task: "decide" }),
     },
 
+    "budgets.list": {
+      access: "read",
+      summary: "Budgets with this period's spend, and the per-item cost ceiling.",
+      run: () => ({
+        budgets: e.ai.budgets.list().map((b) => {
+          const st = e.ai.budgets.state(b);
+          return { ...b, spent: st.spent, unknownCalls: st.unknownCalls, resetsAt: st.resetsAt, state: b.enabled ? st.state : "off", text: e.ai.budgets.describe(st) };
+        }),
+        item: { usd: s.setting<number | null>("budget.itemUsd", null), includeEquivalent: s.setting("budget.itemIncludesEquivalent", false) },
+      }),
+    },
+    "budgets.set": {
+      access: "write",
+      summary: "Replaces the budgets ({id, scope: app|pipeline|provider, target?, period: day|week|month, limitUsd, warnAt?, includeEquivalent?, enabled?}) and/or sets the per-item ceiling (itemUsd, null for none).",
+      run: (a: { budgets?: unknown; itemUsd?: unknown; itemIncludesEquivalent?: unknown }) => {
+        if (a.budgets !== undefined) {
+          try {
+            e.ai.budgets.set(a.budgets);
+          } catch (err) {
+            throw bad((err as Error).message);
+          }
+        }
+        if (a.itemUsd !== undefined) {
+          const v = a.itemUsd === null || a.itemUsd === "" ? null : Number(a.itemUsd);
+          if (v !== null && !(Number.isFinite(v) && v > 0)) throw bad("itemUsd must be a positive number of dollars, or null");
+          s.setSetting("budget.itemUsd", v);
+        }
+        if (a.itemIncludesEquivalent !== undefined) s.setSetting("budget.itemIncludesEquivalent", !!a.itemIncludesEquivalent);
+        e.tick();
+        return { ok: true };
+      },
+    },
+    "limits.list": {
+      access: "read",
+      summary: "What holds AI work right now: usage-limit pauses, sign-in problems and budgets.",
+      run: () => {
+        const rows: { kind: string; name: string; state: string; detail: string; until?: number }[] = [];
+        for (const p of s.listConfig("provider")) {
+          const b = e.ai.blocked(p.id);
+          rows.push({ kind: "provider", name: p.name, state: b ? (b.code === "usage_limit" ? "paused" : b.code === "budget" ? "over budget" : "signed out") : "ok", detail: b?.message ?? "available", ...(b ? { until: b.until } : {}) });
+        }
+        for (const st of e.ai.budgets.states())
+          rows.push({ kind: "budget", name: st.budget.id, state: st.state, detail: `${e.ai.budgets.describe(st)}; resets ${new Date(st.resetsAt).toLocaleString()}${st.unknownCalls ? `; ${st.unknownCalls} calls with unknown cost` : ""}`, until: st.resetsAt });
+        return rows;
+      },
+    },
     "provider.clear-pause": {
       access: "write",
       summary: "Lifts a provider's usage-limit pause early (e.g. after you add credits).",
@@ -704,6 +750,17 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             return until ? [{ key: `limit:${p.id}`, at: until, text: `${p.name} hit its usage limit; its work waits until ${new Date(until).toLocaleString()}.` }] : [];
           }),
         ...e.ai.missingModels().map((m) => ({ key: `model:${m.task}:${m.provider}/${m.model}`, at: Date.now(), text: `The "${m.task}" model ${m.model} (${m.provider}) is no longer listed by its vendor; the next choice is used.` })),
+        ...e.ai.budgets
+          .states()
+          .filter((st) => st.state !== "ok")
+          .map((st) => ({
+            key: `budget:${st.budget.id}`,
+            at: Date.now(),
+            text:
+              st.state === "over"
+                ? `${e.ai.budgets.describe(st)} is used up; new AI work there waits until ${new Date(st.resetsAt).toLocaleString()} or until you raise it.`
+                : `${e.ai.budgets.describe(st)} is past ${Math.round(st.budget.warnAt * 100)}%.`,
+          })),
       ],
     },
     "engine.summary": {

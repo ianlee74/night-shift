@@ -26,3 +26,16 @@ Decisions made while working unattended, for the owner to confirm or change.
   the next step (after approve or request changes) resumes it as usual.
 - **`when` rules are judged once**, before the first build, by the decision maker. A label added
   later doesn't change it; the builder's own `verify` request still can.
+
+## Budgets
+
+- **A running call isn't stopped at a budget.** The plan says work already running finishes its
+  current turn; Night Shift checks budgets before each AI call and before each step, so one long
+  agent run can go past the limit. Say if runs should be stopped mid-turn instead.
+- **Spend caps on API-key providers** are a provider-scoped budget (`period: day`), not a separate
+  setting.
+- **Continue on the per-item question** raises the ceiling by the pipeline's (or app's) ceiling, so
+  an item with a $5 ceiling asks again at $10, $15 and so on. A dollar answer sets any ceiling
+  above what's spent.
+- **Stop** fails the item rather than cancelling it, so nothing it made (an issue, a PR) is undone.
+  Cancel it afterwards to clean up.

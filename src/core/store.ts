@@ -100,6 +100,11 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE work ADD COLUMN verify TEXT;
   `,
+  // 3: a raised cost ceiling for one item (budgets).
+  `
+  ALTER TABLE work ADD COLUMN budget_usd REAL;
+  CREATE INDEX IF NOT EXISTS ai_calls_at ON ai_calls (at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): number {
@@ -168,6 +173,7 @@ export interface WorkRow {
   rework: string | null;
   /** JSON {@link VerifyState}: whether the owner checks this work by hand, and why. */
   verify: string | null;
+  budget_usd: number | null;
   links: string;
   attempts: number;
   not_before: number | null;
@@ -426,6 +432,9 @@ export class Store {
       .all(workId, stage) as unknown as NeedsRow[];
     return rows.map((r) => ({ id: r.id, question: r.question, ...p<object>(r.answer, {}) }));
   }
+  consumeNeeds(id: number) {
+    this.db.prepare("UPDATE needs SET consumed = 1 WHERE id = ?").run(id);
+  }
   consumeAnswers(workId: number, stage: Stage) {
     this.db.prepare("UPDATE needs SET consumed = 1 WHERE work_id = ? AND stage = ? AND consumed = 0 AND status <> 'open'").run(workId, stage);
   }
@@ -514,6 +523,23 @@ export class Store {
         r.error ?? null,
       );
   }
+  /**
+   * Billed spend since `from`: vendor-reported or priced cost, plus API-equivalent cost when asked.
+   * `unknown` counts calls whose cost isn't known.
+   */
+  spend(f: { from: number; pipeline?: string; provider?: string; workId?: number; includeEquivalent?: boolean }): { usd: number; unknown: number } {
+    const where = ["at >= ?"];
+    const args: (string | number)[] = [f.from];
+    if (f.pipeline) (where.push("pipeline = ?"), args.push(f.pipeline));
+    if (f.provider) (where.push("provider = ?"), args.push(f.provider));
+    if (f.workId !== undefined) (where.push("work_id = ?"), args.push(f.workId));
+    const counted = f.includeEquivalent ? "('vendor','price','api-equivalent')" : "('vendor','price')";
+    const r = this.db
+      .prepare(`SELECT COALESCE(SUM(CASE WHEN cost_source IN ${counted} THEN cost_usd END), 0) AS usd, SUM(CASE WHEN cost_source = 'unknown' AND ok = 1 THEN 1 ELSE 0 END) AS unknown FROM ai_calls WHERE ${where.join(" AND ")}`)
+      .get(...args) as { usd: number; unknown: number | null };
+    return { usd: r.usd ?? 0, unknown: r.unknown ?? 0 };
+  }
+
   aiCalls(workId: number) {
     return this.db.prepare("SELECT * FROM ai_calls WHERE work_id = ? ORDER BY id").all(workId);
   }

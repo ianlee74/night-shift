@@ -32,6 +32,10 @@ Usage: ns <command> [--json]
   verify approve <id> ["note"]   Checked and good: on to delivery
   verify changes <id> "notes"    Checked; the builder makes these changes
   verify preview|open|session <id> [--stop]   Preview, open the folder, continue the session
+  limits                         What holds AI work: usage limits, sign-ins, budgets
+  budgets                        Budgets and this period's spend
+  budgets put <file.json>        Replaces the budgets (a JSON list)
+  budgets item <dollars|off>     The cost ceiling for one work item
 
   pipeline|worker|connector|provider list
   pipeline|worker|connector|provider show <id>
@@ -143,6 +147,20 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       return { cmd: "needs.reject", args: { id: need(b, "id"), note: str(flags.note) }, text: () => "Rejected." };
     case "answer":
       return { cmd: "needs.answer", args: { id: need(b, "id"), text: c, choice: str(flags.choice) }, text: () => "Answered." };
+    case "limits":
+      return { cmd: "limits.list", text: (r) => table(r, ["kind", "name", "state", "detail"]) };
+    case "budgets":
+    case "budget":
+      if (b === "put") return { cmd: "budgets.set", args: { budgets: JSON.parse(fs.readFileSync(need(c, "file.json"), "utf8")) }, text: () => "Budgets saved." };
+      if (b === "item") {
+        const v = need(c, "dollars or off");
+        return { cmd: "budgets.set", args: { itemUsd: v === "off" ? null : Number(v.replace(/^\$/, "")) }, text: () => (v === "off" ? "No per-item ceiling." : `Each item stops and asks you at $${v.replace(/^\$/, "")}.`) };
+      }
+      return {
+        cmd: "budgets.list",
+        text: (r) =>
+          `${table(r.budgets.map((x: any) => ({ ...x, scope: x.target ? `${x.scope}:${x.target}` : x.scope, spent: `$${x.spent.toFixed(2)} of $${x.limitUsd}` })), ["id", "scope", "period", "spent", "state"])}\nPer item: ${r.item.usd ? `$${r.item.usd}` : "no ceiling"}`,
+      };
     case "verify":
       switch (b) {
         case "list":
