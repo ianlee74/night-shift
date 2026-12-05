@@ -99,7 +99,7 @@ export default defineConnector({
         .string()
         .min(1, "Choose the program to run")
         .describe(
-          "The program to run, e.g. node, python, powershell or the full path to a program. It is started directly, not through a command prompt, so put each extra word in Arguments. On Windows a .cmd or .bat file can't be run directly: run its program instead (e.g. powershell with -File and the script in Arguments). On each check the program must print its work items: a JSON array, or one item per line (JSON lines); printing nothing means there's no new work. " +
+          "The program to run, e.g. node, python, powershell or the full path to a program. It is started directly, not through a command prompt, so put each extra word in Arguments. A script file can't be started on its own (and on Windows neither can a .cmd or .bat file): choose the program that runs it, e.g. node or python, and put the script's path in Arguments. On each check the program must print its work items: a JSON array, or one item per line (JSON lines); printing nothing means there's no new work. " +
             ITEM_FORMAT +
             " It may print every item every time: each ref becomes work only once. What it writes to its error output is only used to explain a failure. If it exits with an error, takes too long, or prints anything that isn't valid, nothing is taken in that time.",
         )
