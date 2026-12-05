@@ -280,6 +280,27 @@ describe("Engine with M5 connectors", () => {
     expect(s.timeline(w!.id).filter((t) => t.kind === "notify")).toHaveLength(2);
   });
 
+  it("sends app-wide notices too, once per connector, only for the pipelines they cover", async () => {
+    const { e, s, settle } = engine();
+    s.putConfig("connector", { id: "in2", name: "Inbox 2", type: "inbox", config: {}, enabled: true });
+    expect(() => e.setNotificationRules([{ id: "x", on: ["done"], connector: "nope" }])).toThrow(/No connector/);
+    e.setNotificationRules([
+      { id: "same", on: ["done"], connector: "in", input: { text: "app same" } }, // the pipeline already sends to in/send
+      { id: "other", on: ["done"], connector: "in2", input: { text: "app #{{id}} {{pipeline}}" } },
+      { id: "elsewhere", on: ["done"], connector: "in2", pipelines: ["another"], input: { text: "not this pipeline" } },
+      { id: "off", on: ["done"], connector: "in2", enabled: false, input: { text: "switched off" } },
+    ]);
+    expect(e.notificationRules().map((r) => r.id)).toEqual(["same", "other", "elsewhere", "off"]);
+    expect((await e.noticeChannels()).map((c) => c.id)).toEqual(["in", "in2"]);
+    st.items = [{ ref: "a", title: "Hello" }];
+    await settle();
+    const [w] = s.listWork();
+    expect(st.sent.map((m: any) => m.text)).toEqual([`✅ Inbox: #${w!.id} Hello is done. closed: handled `, `Inbox #${w!.id} done`, `app #${w!.id} Inbox`]);
+    st.sent = [];
+    await e.testNotice("in2");
+    expect(st.sent[0]).toMatchObject({ title: "Test notice" });
+  });
+
   it("gives runs the provider's web tools and the untrusted-content note from a web search grant", async () => {
     const { s, settle } = engine();
     st.items = [{ ref: "b", title: "research this" }];

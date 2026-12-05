@@ -6,9 +6,34 @@ import { z } from "zod";
  * are checked against the module's own schema.
  */
 
+/** Stages a notice can be sent on. */
+export const NOTIFY_STAGES = ["done", "failed", "needs_you", "cancelled", "monitoring", "waiting"] as const;
+
 const id = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "lowercase letters, digits and dashes");
+
+/**
+ * A notice: when work reaches one of `on`, call `connector`'s `tool` (by convention `send`, which
+ * takes `{ text, title? }`). `input` may use {{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}},
+ * {{url}} and {{pipeline}}; without it, the tool gets `{ text }` with a short default message.
+ */
+export const NotifyRule = z.object({
+  on: z.array(z.enum(NOTIFY_STAGES)).min(1),
+  connector: id,
+  tool: z.string().default("send"),
+  input: z.record(z.string(), z.unknown()).optional(),
+});
+export type NotifyRule = z.infer<typeof NotifyRule>;
+
+/** An app-wide notice (Settings → Notifications): any pipeline, or only the ones listed. */
+export const AppNotifyRule = NotifyRule.extend({
+  id: z.string().min(1).max(64),
+  name: z.string().max(100).optional(),
+  pipelines: z.array(z.string()).default([]),
+  enabled: z.boolean().default(true),
+});
+export type AppNotifyRule = z.infer<typeof AppNotifyRule>;
 
 export const ConnectorConfig = z.object({
   id,
@@ -85,16 +110,7 @@ export const PipelineConfig = z.object({
    * MCP). `input` may use {{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}}, {{url}} and
    * {{pipeline}}; without it, the tool gets `{ text }` with a short default message.
    */
-  notify: z
-    .array(
-      z.object({
-        on: z.array(z.enum(["done", "failed", "needs_you", "cancelled", "monitoring", "waiting"])).min(1),
-        connector: id,
-        tool: z.string().default("send"),
-        input: z.record(z.string(), z.unknown()).optional(),
-      }),
-    )
-    .default([]),
+  notify: z.array(NotifyRule).default([]),
   /** Model choices by task kind for this pipeline's workers (a worker's own choices win). */
   models: ModelOverrides.optional(),
   /** External claim, when the intake connector offers it (several machines sharing work). */

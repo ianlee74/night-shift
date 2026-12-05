@@ -7,7 +7,7 @@ import type { Ctx, IntakeItem, Link, McpServer, ProposedAction, Role, RunRequest
 import { DEFAULT_RUN_TOOLS } from "../providers/claude-code.js";
 import { BRIDGE_SERVER, Bridges } from "./bridge.js";
 import { AiGateway, ProviderBlocked, type RouteReq } from "./ai.js";
-import type { PipelineConfig, WorkerConfig } from "./config.js";
+import { AppNotifyRule, type NotifyRule, type PipelineConfig, type WorkerConfig } from "./config.js";
 import { Gateway, secretName, type Secrets } from "./gateway.js";
 import type { Registry } from "./modules.js";
 /** How often open work's external claims are renewed. */
@@ -99,9 +99,8 @@ export class Engine {
   private notify(id: number, stage: Stage) {
     const w = this.store.work(id);
     const p = w && this.store.getConfig("pipeline", w.pipeline);
-    if (!w || !p?.notify?.length) return;
-    for (const r of p.notify) {
-      if (!r.on.includes(stage as (typeof r.on)[number])) continue;
+    if (!w || !p) return;
+    for (const r of this.noticesFor(p.id, p.notify ?? [], stage)) {
       const vars: Record<string, string> = {
         id: String(w.id),
         title: w.title,
@@ -124,6 +123,67 @@ export class Engine {
           }),
       );
     }
+  }
+
+  /**
+   * The notices due when work in a pipeline reaches a stage: the pipeline's own rules, then the
+   * app-wide ones that cover it. A connector and tool already sent to by the pipeline's rules
+   * isn't sent to again by an app-wide one.
+   */
+  private noticesFor(pipeline: string, own: NotifyRule[], stage: Stage): NotifyRule[] {
+    const hit = (r: NotifyRule) => r.on.includes(stage as NotifyRule["on"][number]);
+    const out = own.filter(hit);
+    const seen = new Set(out.map((r) => `${r.connector}/${r.tool}`));
+    for (const r of this.notificationRules()) {
+      if (!r.enabled || !hit(r) || (r.pipelines.length && !r.pipelines.includes(pipeline))) continue;
+      const k = `${r.connector}/${r.tool}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(r);
+    }
+    return out;
+  }
+
+  /** App-wide notices (Settings → Notifications). Bad entries are skipped, not fatal. */
+  notificationRules(): AppNotifyRule[] {
+    const raw = this.store.setting<unknown[]>("notifications", []);
+    return (Array.isArray(raw) ? raw : []).flatMap((r) => {
+      const ok = AppNotifyRule.safeParse(r);
+      return ok.success ? [ok.data] : [];
+    });
+  }
+
+  setNotificationRules(rules: unknown) {
+    const parsed = z.array(AppNotifyRule).parse(rules);
+    const ids = new Set<string>();
+    for (const r of parsed) {
+      if (ids.has(r.id)) throw new Error(`Two notices have the id "${r.id}"`);
+      ids.add(r.id);
+      if (!this.store.getConfig("connector", r.connector)) throw new Error(`No connector "${r.connector}"`);
+    }
+    this.store.setSetting("notifications", parsed);
+    this.publish("config.changed", { kind: "notifications", id: "app" });
+    return parsed;
+  }
+
+  /** Sends a test notice through a connector, as the owner. */
+  async testNotice(connector: string, tool = "send") {
+    await this.gateway.callAsOwner(connector, tool, { text: "This is a test notice from Night Shift. If you can read it, notices will arrive here.", title: "Test notice" });
+    return { sent: true };
+  }
+
+  /** Connectors that can carry notices: those with a `send` write tool. */
+  async noticeChannels() {
+    const out: { id: string; name: string; type: string }[] = [];
+    for (const c of this.store.listConfig("connector")) {
+      if (!c.enabled) continue;
+      const tools = await this.gateway
+        .instance(c.id)
+        .then((i) => i.tools())
+        .catch(() => []);
+      if (tools.some((t) => t.name === "send" && t.access === "write")) out.push({ id: c.id, name: c.name, type: c.type });
+    }
+    return out;
   }
 
   private newMachineId() {

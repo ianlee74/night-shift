@@ -485,6 +485,26 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         (await (await e.gateway.instance(resolve("connector", a.id))).tools()).map((t) => ({ name: t.name, access: t.access, description: t.description })),
     },
 
+    // ── notifications: app-wide notices through any connector with a send tool ──
+    "notifications.list": { access: "read", summary: "Lists the app-wide notices.", run: () => e.notificationRules() },
+    "notifications.set": {
+      access: "write",
+      summary: "Replaces the app-wide notices (a list of {id, on, connector, tool?, input?, pipelines?, enabled?}).",
+      run: (a: { rules: unknown }) => {
+        try {
+          return e.setNotificationRules(a.rules);
+        } catch (err) {
+          throw bad((err as Error).message);
+        }
+      },
+    },
+    "notifications.channels": { access: "read", summary: "Connectors that can carry notices (they have a send tool).", run: () => e.noticeChannels() },
+    "notifications.test": {
+      access: "write",
+      summary: "Sends a test notice through a connector.",
+      run: (a: { connector: string; tool?: string }) => e.testNotice(resolve("connector", a.connector), a.tool ?? "send"),
+    },
+
     // ── secrets: names only ever leave the engine ──
     "secret.set": {
       access: "write",

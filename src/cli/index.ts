@@ -42,6 +42,9 @@ Usage: ns <command> [--json]
   provider status [id]           Sign-in and usage-limit pauses
   provider test <id>             Sign-in, then one tiny question (uses a little quota)
   provider clear-pause <id>      Lifts a usage-limit pause early
+  notify list | notify channels  App-wide notices, and the connectors that can send them
+  notify test <connector> [--tool send]
+  notify set <file.json>         Replaces the app-wide notices (see \`ns notify list --json\`)
   secret set <scope> <id> <name>  Reads the value from stdin (never from the command line)
   secret list [scope] [id] | secret delete <scope> <id> <name>
   module list | module trust <name> [hash]
@@ -185,6 +188,16 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             ),
         };
       if (b === "trust") return { cmd: "module.trust", args: { name: need(c, "name"), hash: rest[0] }, text: (r) => (r?.loaded ? `Trusted and loaded ${r.name}.` : `Trusted ${c}. ${r?.error ?? ""}`) };
+      break;
+    case "notify":
+      if (b === "list" || !b)
+        return {
+          cmd: "notifications.list",
+          text: (r) => (r.length ? table(r.map((x: any) => ({ ...x, on: x.on.join(","), pipelines: x.pipelines.join(",") || "all" })), ["id", "on", "connector", "tool", "pipelines", "enabled"]) : "No app-wide notices. Add them in Settings → Notifications, or with `ns notify set <file.json>`."),
+        };
+      if (b === "channels") return { cmd: "notifications.channels", text: (r) => (r.length ? table(r, ["id", "name", "type"]) : "No connector can carry notices yet. Add a Discord, Email, Slack or Webhook connector.") };
+      if (b === "test") return { cmd: "notifications.test", args: { connector: need(c, "connector"), tool: typeof flags.tool === "string" ? flags.tool : undefined }, text: () => "Sent a test notice." };
+      if (b === "set") return { cmd: "notifications.set", args: { rules: JSON.parse(fs.readFileSync(need(c, "file"), "utf8")) }, text: (r) => `Saved ${r.length} notice${r.length === 1 ? "" : "s"}.` };
       break;
     case "import":
       if (b === "nightshift1")
