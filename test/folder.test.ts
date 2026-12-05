@@ -8,6 +8,7 @@ import { z } from "zod";
 import { BUILTINS } from "../src/builtin/index.js";
 import folder from "../src/connectors/folder.js";
 import { Engine } from "../src/core/engine.js";
+import { TEMPLATES } from "../src/core/templates.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { dispatch } from "../src/host/commands.js";
@@ -314,5 +315,16 @@ describe("Folder to documents", () => {
     await expect(t.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: t.dir } })).rejects.toThrow(/Already exists/);
     const presets = await t.call<any[]>("worker.presets");
     expect(presets.map((p) => `${p.module}/${p.name}`)).toEqual(expect.arrayContaining(["generic-triage/folder-intake", "document-builder/summarise-to-out", "file-outlet/move-to-done"]));
+  });
+
+  it("every template makes its pipelines and workers with automation off", async () => {
+    const t = await app();
+    for (const [i, tpl] of TEMPLATES.entries()) {
+      const values = Object.fromEntries(tpl.fields.filter((f) => f.required).map((f) => [f.name, f.name === "dir" ? t.dir : f.name.includes("repo") ? "owner/repo" : "x"]));
+      const made = await t.call<any>("template.apply", { template: tpl.id, id: `t${i}`, values });
+      expect(made.pipelines.length, tpl.id).toBeGreaterThan(0);
+      expect(made.workers.every((w: any) => w.automation === false), tpl.id).toBe(true);
+      expect(made.pipelines.every((p: any) => p.automation === false), tpl.id).toBe(true);
+    }
   });
 });
