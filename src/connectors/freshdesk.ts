@@ -37,6 +37,9 @@ export default defineConnector({
   title: "Freshdesk",
   description: "A Freshdesk helpdesk: tickets in, notes and replies out.",
   secrets: ["apiKey"],
+  secretHelp: {
+    apiKey: "Your Freshdesk API key: profile picture → Profile settings → View API key.",
+  },
   changedItems: "append",
   configSchema: (z) =>
     z.object({

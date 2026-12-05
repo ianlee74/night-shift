@@ -151,9 +151,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     };
     const r = e.registry;
     return [
-      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], schema: schemaOf(m.configSchema) })),
-      ...[...r.workers.values()].map((m) => ({ kind: "worker" as const, name: m.name, title: m.title, description: m.description, role: m.role, secrets: [] as string[], schema: schemaOf(m.configSchema) })),
-      ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, secrets: m.secrets ?? [], schema: schemaOf(m.configSchema) })),
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
+      ...[...r.workers.values()].map((m) => ({ kind: "worker" as const, name: m.name, title: m.title, description: m.description, role: m.role, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
+      ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
   };
 
@@ -406,7 +406,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           for (const name of names) if (!secrets.some((x) => x.scope === scope && x.id === id && x.name === name)) secrets.push({ scope, id, name });
         };
         for (const c of connectors) add("connector", c.id, [...(e.registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]);
-        for (const w of workers) add("worker", w.id, saved.filter((n) => n.startsWith(`worker:${w.id}:`)).map((n) => n.slice(`worker:${w.id}:`.length)));
+        for (const w of workers) add("worker", w.id, [...(e.registry.workers.get(w.module)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`worker:${w.id}:`)).map((n) => n.slice(`worker:${w.id}:`.length))]);
         const doc = { nightShift: 1, connectors, workers: workers.map((w) => ({ ...w, automation: false })), pipelines: [{ ...p, automation: false }], secrets };
         return { yaml: stringifyYaml(doc), secrets };
       },

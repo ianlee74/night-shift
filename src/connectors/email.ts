@@ -32,6 +32,9 @@ export default defineConnector({
   title: "Email (SMTP)",
   description: "Send notices by email through an SMTP server (Gmail with an app password, Outlook, any mail server).",
   secrets: ["password"],
+  secretHelp: {
+    password: "The mail account's password. For Gmail, an app password (Google Account → Security → 2-Step Verification → App passwords), not your normal password.",
+  },
   configSchema: (z) =>
     z.object({
       host: z.string().min(1),

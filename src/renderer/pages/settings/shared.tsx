@@ -11,6 +11,7 @@ export interface ModuleType {
   description?: string;
   role?: "triage" | "builder" | "outlet" | "monitor";
   secrets: string[];
+  secretHelp?: Record<string, string>;
   schema: JsonSchema | null;
 }
 export interface FolderModule {
@@ -37,7 +38,7 @@ export type Scope = "connector" | "worker" | "provider";
  * Secrets for one connector, worker or provider. Values are write-only: the engine only ever
  * returns names, and the inputs are password fields that clear once saved.
  */
-export function Secrets({ scope, id, names }: { scope: Scope; id: string; names: string[] }) {
+export function Secrets({ scope, id, names, help = {} }: { scope: Scope; id: string; names: string[]; help?: Record<string, string> }) {
   const saved = useCall<string[]>("secret.list", { scope, id }, []);
   const [extra, setExtra] = useState("");
   const have = new Set((saved.data ?? []).map((n) => n.split(":").slice(2).join(":")));
@@ -48,7 +49,10 @@ export function Secrets({ scope, id, names }: { scope: Scope; id: string; names:
       <p className="dim small">Stored encrypted by Windows. They are never shown again; type a new value to replace one.</p>
       <Err error={saved.error} />
       {all.map((n) => (
-        <SecretRow key={n} scope={scope} id={id} name={n} set={have.has(n)} onDone={() => void saved.reload()} />
+        <div key={n}>
+          <SecretRow scope={scope} id={id} name={n} set={have.has(n)} onDone={() => void saved.reload()} />
+          {help[n] && <p className="dim small" style={{ margin: "2px 0 8px" }}>{help[n]}</p>}
+        </div>
       ))}
       <div className="row">
         <input placeholder="Another secret's name" aria-label="Secret name" value={extra} onChange={(e) => setExtra(e.target.value.trim())} />

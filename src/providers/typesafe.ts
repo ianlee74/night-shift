@@ -53,6 +53,9 @@ export default defineProvider({
   type: "typesafe",
   title: "TypeSafe.ai",
   secrets: ["apiKey"],
+  secretHelp: {
+    apiKey: "Your TypeSafe API key, from console.typesafe.ai/keys. The key identifies your account; nothing else is needed.",
+  },
   configSchema: (z) =>
     z.object({
       baseUrl: z.string().url().default("https://api.typesafe.ai"),
@@ -69,8 +72,13 @@ export default defineProvider({
         key: await ctx.secret("apiKey"),
         body,
         log: ctx.log,
-        explain: (_status, b) => {
+        // 529: TypeSafe is overloaded for a moment; the docs say to back off and retry.
+        retry: [429, 529],
+        explain: (status, b) => {
+          if (status === 413) return { message: "the request is over TypeSafe's 32 MiB limit" };
+          if (status === 529) return { message: "TypeSafe is overloaded; try again shortly" };
           const d = b?.detail;
+          if (status === 400 && JSON.stringify(d ?? "").includes("max_tokens_exceeded")) return { message: "the question and its context are longer than the model's context length" };
           if (d === undefined) return undefined;
           if (typeof d === "string") return { message: d };
           if (Array.isArray(d)) return { message: d.map((x: any) => `${(x.loc ?? []).join(".")} ${x.msg ?? ""}`.trim()).join("; ") };

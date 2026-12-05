@@ -102,6 +102,11 @@ export default defineConnector({
   title: "Slack",
   description: "A Slack workspace: threads in, thread replies and reactions out.",
   secrets: ["botToken", "appToken", "userToken"],
+  secretHelp: {
+    botToken: "Bot token (xoxb-…): your Slack app → OAuth & Permissions.",
+    appToken: "App-level token (xapp-…) with connections:write, for Socket Mode: Basic Information → App-Level Tokens.",
+    userToken: "Optional user token (xoxp-…); turns on message search.",
+  },
   changedItems: "append",
   configSchema: (z) =>
     z.object({

@@ -20,6 +20,8 @@ export async function callJson<T>(o: {
   log: (m: string) => void;
   /** Turns a vendor error body into a message and, for quota errors, a usage-limit code. */
   explain?: (status: number, body: any) => { message: string; code?: ProviderError["code"] } | undefined;
+  /** Statuses worth waiting on and trying again (honouring Retry-After). Default: 429. */
+  retry?: number[];
 }): Promise<T> {
   if (!o.key) throw perr("signed_out", `${o.name} needs its apiKey secret`);
   for (let attempt = 0; ; attempt++) {
@@ -39,9 +41,9 @@ export async function callJson<T>(o: {
     if (r.ok) return body as T;
     const ex = o.explain?.(r.status, body);
     if (ex?.code) throw perr(ex.code, `${o.name}: ${ex.message}`);
-    if (r.status === 429 && attempt < 3) {
-      const wait = Math.min(retryAfter(r.headers.get("retry-after"), 10), 120);
-      o.log(`rate limited; waiting ${wait}s`);
+    if ((o.retry ?? [429]).includes(r.status) && attempt < 3) {
+      const wait = Math.min(retryAfter(r.headers.get("retry-after"), r.status === 429 ? 10 : 2 ** (attempt + 1)), 120);
+      o.log(`${r.status === 429 ? "rate limited" : `answered ${r.status}`}; waiting ${wait}s`);
       await new Promise((res) => setTimeout(res, wait * 1000));
       continue;
     }

@@ -32,6 +32,7 @@ export const notes = {
   type: "demo-notes",                 // saved configs refer to this; don't change it later
   title: "Demo notes folder",
   secrets: [],                        // e.g. ["apiKey"]; read with ctx.secret("apiKey")
+  secretHelp: {},                     // e.g. { apiKey: "From Example → Settings → API keys." }
   changedItems: "ignore",             // default for items that change after intake: ignore | new | append
   configSchema: (z) => z.object({ dir: z.string().min(1) }),
   create(ctx) {                       // ctx: {id, name, config, secret, log, z, changed?}
@@ -179,7 +180,8 @@ export const summarizer = {
 - **Respect dry runs.** In a dry run (`ctx.dryRun`) write tools throw. Don't work around it.
 - **State:**
   - `ctx.state.get/set` persists small values per item and worker.
-  - `ctx.secrets.get(name)` reads only this worker's own secrets.
+  - `ctx.secrets.get(name)` reads only this worker's own secrets. Declare them on the module
+    (`secrets: ["apiKey"]`, `secretHelp: { apiKey: "…" }`) so Settings → Workers shows them.
 
 ### Presets
 

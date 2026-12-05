@@ -312,7 +312,7 @@ function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel
 
       {!isNew && (
         <section className="card">
-          <Secrets scope="worker" id={w.id} names={type?.secrets ?? []} />
+          <Secrets scope="worker" id={w.id} names={type?.secrets ?? []} help={type?.secretHelp} />
         </section>
       )}
 

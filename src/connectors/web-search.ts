@@ -71,6 +71,9 @@ export default defineConnector({
   title: "Web search",
   description: "Search the web and read pages, with domain limits and a per-item search limit.",
   secrets: ["apiKey"],
+  secretHelp: {
+    apiKey: "Only for the Brave or Tavily backends: that search service's API key. Not needed for the provider's own web search.",
+  },
   configSchema: (z) =>
     z.object({
       backend: z.enum(["native", "brave", "tavily"]).default("native"),

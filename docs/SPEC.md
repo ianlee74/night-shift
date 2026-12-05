@@ -14,6 +14,12 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | **Worker** | Does one role in a pipeline and is granted connectors. Roles: `triage`, `builder`, `outlet`, `monitor`. | `{id, name, role, module, config, provider?, grants, accepts, automation, enabled, cap, priority, intervalSec, models?}` |
 | **Pipeline** | Intake → triage → routes. One row on the overview. | `{id, name, automation, intake[], triage, routes[], retries, changedItems?, notify[], models?, claim?, expected}` |
 | **Provider** | An AI backend instance: Claude Code, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault}` plus secrets |
+
+Connector types, providers and worker modules declare the **secrets** an instance needs
+(`secrets: ["apiKey"]`) and a line of help for each (`secretHelp`: what it is and where to get
+it). Settings shows each one with its help and whether it's set; values are never shown again.
+A worker's secrets are its own (`ctx.secrets.get`), set per worker in Settings → Workers, and a
+pipeline export lists them to set on import.
 | **Work item** | One unit of work, stored in SQLite with its timeline, needs, AI calls and stage history. | |
 
 Config schemas are in `src/core/config.ts`. Everything is stored in SQLite (`config` table) and
@@ -188,6 +194,9 @@ for a day per provider (`models.list --refresh`).
   - `ask` maps a schema of booleans, string enums and small integer ranges onto its
     `/v1/systemone` questions, and reports per-field confidence.
   - Other schemas are refused (`canAsk`), so routing moves on to the next choice.
+  - The API key (from console.typesafe.ai/keys) is the only credential; it identifies the account.
+  - 429 and 529 (overloaded) are retried with backoff, honouring Retry-After. 413 (over 32 MiB)
+    and `max_tokens_exceeded` (longer than the model's context) get plain explanations.
 
 ### Agent runs and the MCP bridge
 

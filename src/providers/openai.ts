@@ -42,6 +42,9 @@ export default defineProvider({
   type: "openai",
   title: "OpenAI",
   secrets: ["apiKey"],
+  secretHelp: {
+    apiKey: "An OpenAI API key, from platform.openai.com → API keys.",
+  },
   configSchema: (z) =>
     z.object({
       baseUrl: z.string().url().default("https://api.openai.com/v1"),

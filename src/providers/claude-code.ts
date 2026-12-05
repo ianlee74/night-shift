@@ -41,6 +41,9 @@ export default defineProvider({
   type: "claude-code",
   title: "Claude Code",
   secrets: ["apiKey"],
+  secretHelp: {
+    apiKey: "Only for auth \"api_key\": an Anthropic API key from the Claude Console (API keys). Subscription mode uses your Claude Code sign-in instead.",
+  },
   configSchema: (z) =>
     z.object({
       /** The program and any leading arguments; defaults to `claude` on the PATH. */

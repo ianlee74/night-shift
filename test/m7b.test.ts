@@ -161,6 +161,20 @@ describe("TypeSafe provider", () => {
     const p = (await typesafe.create(ctxOf(typesafe.configSchema!(z).parse({ baseUrl: f.url, model: "nope" })))) as ProviderImpl;
     await expect(p.ask({ prompt: "x", jsonSchema: z.toJSONSchema(z.object({ a: z.boolean() })) })).rejects.toThrow(/body.model unknown model/);
   });
+
+  it("retries when overloaded (529) and explains size and context errors", async () => {
+    let n = 0;
+    const f = await fake(() => (++n === 1 ? { status: 529, body: {}, headers: { "retry-after": "0" } } : { status: 200, body: { model: "jev-1", answers: { a: { type: "noul", noul: 0.9 } }, usage: { input_tokens: 3 } } }));
+    const p = (await typesafe.create(ctxOf(typesafe.configSchema!(z).parse({ baseUrl: f.url, model: "jev-latest" })))) as ProviderImpl;
+    expect((await p.ask({ prompt: "x", jsonSchema: z.toJSONSchema(z.object({ a: z.boolean() })) })).value).toEqual({ a: true });
+    expect(n).toBe(2);
+    const big = await fake(() => ({ status: 413, body: {} }));
+    const pb = (await typesafe.create(ctxOf(typesafe.configSchema!(z).parse({ baseUrl: big.url, model: "jev-latest" })))) as ProviderImpl;
+    await expect(pb.ask({ prompt: "x", jsonSchema: z.toJSONSchema(z.object({ a: z.boolean() })) })).rejects.toThrow(/32 MiB/);
+    const long = await fake(() => ({ status: 400, body: { detail: "max_tokens_exceeded" } }));
+    const pl = (await typesafe.create(ctxOf(typesafe.configSchema!(z).parse({ baseUrl: long.url, model: "jev-latest" })))) as ProviderImpl;
+    await expect(pl.ask({ prompt: "x", jsonSchema: z.toJSONSchema(z.object({ a: z.boolean() })) })).rejects.toThrow(/context length/);
+  });
 });
 
 // ───────────── routing ─────────────
