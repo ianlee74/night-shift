@@ -1,0 +1,140 @@
+/** Data shapes of the UI's report commands (host → renderer): the overview grid, runs and usage. */
+
+/** The grid's columns, in pipeline order. `failed` counts items that failed in the last day. */
+export const GRID_STAGES = ["intake", "triaging", "ready", "waiting", "building", "delivering", "monitoring", "needs_you", "failed"] as const;
+export type GridStage = (typeof GRID_STAGES)[number];
+
+export const STAGE_LABELS: Record<string, string> = {
+  intake: "Intake",
+  triaging: "Understanding",
+  ready: "Ready",
+  waiting: "Waiting",
+  building: "Building",
+  delivering: "Delivering",
+  monitoring: "Following up",
+  needs_you: "Needs you",
+  done: "Done",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+/** gray: normal; amber: waiting on you or over its expected time; red: failed or stuck (3× over). */
+export type CellState = "normal" | "amber" | "red";
+
+export interface GridCell {
+  count: number;
+  /** When the oldest item entered this stage (ms). */
+  oldestSince: number | null;
+  state: CellState;
+}
+
+export interface GridRow {
+  pipeline: string;
+  name: string;
+  automation: boolean;
+  cells: Record<GridStage, GridCell>;
+}
+
+export interface AttentionItem {
+  id: number;
+  title: string;
+  pipeline: string;
+  stage: string;
+  detail?: string;
+  /** ms since it entered its stage. */
+  ageMs: number;
+}
+
+/** A Needs attention row: one cause, its items, and one action. */
+export interface AttentionGroup {
+  key: string;
+  kind: "failed" | "overdue" | "unrouted" | "approvals" | "questions";
+  severity: "amber" | "red";
+  title: string;
+  items: AttentionItem[];
+  action: { label: string; cmd?: "work.retry"; page?: "work" | "needs"; filter?: Record<string, string> };
+}
+
+export interface WorkGrid {
+  at: number;
+  stages: GridStage[];
+  rows: GridRow[];
+  totals: { active: number; needsYou: number; failed24h: number; done24h: number };
+  attention: AttentionGroup[];
+}
+
+export interface AiCallRow {
+  id: number;
+  at: number;
+  kind: string;
+  provider: string;
+  providerName?: string;
+  model: string | null;
+  task: string | null;
+  reason: string | null;
+  pipeline: string | null;
+  worker: string | null;
+  stage: string | null;
+  work_id: number | null;
+  workTitle?: string | null;
+  session_id: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read: number | null;
+  cache_write: number | null;
+  images: number | null;
+  duration_ms: number | null;
+  cost_usd: number | null;
+  cost_source: string | null;
+  ok: number;
+  error: string | null;
+}
+
+export interface RunningRun {
+  workId: number;
+  title: string;
+  pipeline: string;
+  stage: string;
+  worker: string;
+  startedAt: number;
+  /** Recorded cost of this item's AI calls since the step started. */
+  costSoFar: number;
+  calls: number;
+}
+
+export interface RunsList {
+  running: RunningRun[];
+  calls: AiCallRow[];
+  /** Values for the filter dropdowns. */
+  options: { pipelines: string[]; workers: string[]; models: string[] };
+}
+
+export type UsageBy = "pipeline" | "worker" | "model" | "task" | "provider";
+
+export interface UsageTotals {
+  /** Known cost in dollars (vendor-reported, priced, and API-equivalent). */
+  cost: number;
+  /** The part of `cost` that is API-equivalent (a subscription's figure; not billed). */
+  apiEquivalent: number;
+  /** Calls with no known cost. */
+  unknownCost: number;
+  tokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** One AI call (an ask, a run turn, an image or a decision). */
+  runs: number;
+  avgCost: number;
+  medianCost: number;
+  /** Work items that reached done in the range. */
+  completed: number;
+  costPerCompleted: number | null;
+}
+
+export interface UsageSummary {
+  from: number;
+  to: number;
+  totals: UsageTotals;
+  compare: { from: number; to: number; totals: UsageTotals } | null;
+  series: { bucket: "hour" | "day"; keys: string[]; points: { start: number; values: Record<string, number> }[] };
+  breakdown: { key: string; cost: number; apiEquivalent: number; unknownCost: number; tokens: number; runs: number; avgCost: number }[];
+}

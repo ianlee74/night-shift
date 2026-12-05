@@ -1,0 +1,393 @@
+import type { Engine } from "../core/engine.js";
+import type { WorkRow } from "../core/store.js";
+import {
+  GRID_STAGES,
+  STAGE_LABELS,
+  type AiCallRow,
+  type AttentionGroup,
+  type AttentionItem,
+  type CellState,
+  type GridCell,
+  type GridRow,
+  type GridStage,
+  type RunsList,
+  type UsageBy,
+  type UsageSummary,
+  type UsageTotals,
+  type WorkGrid,
+} from "../shared/ui.js";
+
+/**
+ * The UI's read-only reports, computed from SQLite: the overview's pipelines × stages grid and its
+ * Needs attention rows, the Runs list, and the Usage page's rollups.
+ */
+
+const HOUR = 3600_000;
+const DAY = 24 * HOUR;
+
+/** Expected seconds per stage when the pipeline sets none (0: no limit). */
+export const DEFAULT_EXPECTED: Record<string, number> = {
+  intake: 15 * 60,
+  triaging: 30 * 60,
+  ready: 15 * 60,
+  waiting: 60 * 60,
+  building: 2 * 3600,
+  delivering: 30 * 60,
+  monitoring: 0,
+};
+/** Questions and approvals turn red after a day. */
+const NEEDS_RED_MS = DAY;
+const FAILED_SHOWN_MS = 7 * DAY;
+
+export function workGrid(e: Engine, now = e.now()): WorkGrid {
+  const s = e.store;
+  const pipelines = s.listConfig("pipeline");
+  const workers = s.listConfig("worker");
+  const rows = s.db
+    .prepare("SELECT * FROM work WHERE stage NOT IN ('done','failed','cancelled') OR (stage = 'failed' AND updated_at >= ?) OR (stage = 'done' AND updated_at >= ?)")
+    .all(now - FAILED_SHOWN_MS, now - DAY) as unknown as WorkRow[];
+
+  const expectedMs = (pipeline: string, stage: string) => {
+    const p = pipelines.find((x) => x.id === pipeline);
+    const sec = p?.expected?.[stage] ?? DEFAULT_EXPECTED[stage] ?? 0;
+    return sec > 0 ? sec * 1000 : 0;
+  };
+  const cellState = (pipeline: string, stage: GridStage, cell: GridCell): CellState => {
+    if (!cell.count) return "normal";
+    if (stage === "failed") return "red";
+    const age = cell.oldestSince === null ? 0 : now - cell.oldestSince;
+    if (stage === "needs_you") return age > NEEDS_RED_MS ? "red" : "amber";
+    const exp = expectedMs(pipeline, stage);
+    if (!exp) return "normal";
+    return age > 3 * exp ? "red" : age > exp ? "amber" : "normal";
+  };
+
+  const grid = new Map<string, GridRow>();
+  const rowOf = (id: string) => {
+    let r = grid.get(id);
+    if (!r) {
+      const p = pipelines.find((x) => x.id === id);
+      const cells = Object.fromEntries(GRID_STAGES.map((st) => [st, { count: 0, oldestSince: null, state: "normal" }])) as unknown as Record<GridStage, GridCell>;
+      r = { pipeline: id, name: p?.name ?? id, automation: p?.automation ?? false, cells };
+      grid.set(id, r);
+    }
+    return r;
+  };
+  for (const p of pipelines) rowOf(p.id);
+
+  const totals = { active: 0, needsYou: 0, failed24h: 0, done24h: 0 };
+  const failed: AttentionItem[] = [];
+  const overdue: (AttentionItem & { red: boolean })[] = [];
+  const unrouted: AttentionItem[] = [];
+  const builders = workers.filter((w) => w.role === "builder" && w.enabled);
+  const item = (w: WorkRow, detail?: string): AttentionItem => ({ id: w.id, title: w.title, pipeline: w.pipeline, stage: w.stage, detail: detail ?? w.reason ?? undefined, ageMs: now - w.stage_since });
+
+  for (const w of rows) {
+    if (w.stage === "done") {
+      totals.done24h++;
+      continue;
+    }
+    const stage: GridStage | undefined = (GRID_STAGES as readonly string[]).includes(w.stage) ? (w.stage as GridStage) : undefined;
+    if (w.stage === "failed") {
+      failed.push(item(w));
+      if (w.updated_at < now - DAY) continue;
+      totals.failed24h++;
+    } else {
+      totals.active++;
+      if (w.stage === "needs_you") totals.needsYou++;
+    }
+    if (!stage) continue;
+    const cell = rowOf(w.pipeline).cells[stage];
+    cell.count++;
+    const since = w.stage === "failed" ? w.updated_at : w.stage_since;
+    if (cell.oldestSince === null || since < cell.oldestSince) cell.oldestSince = since;
+
+    if (w.stage !== "failed" && w.stage !== "needs_you") {
+      const exp = expectedMs(w.pipeline, w.stage);
+      const age = now - w.stage_since;
+      if (exp && age > exp) overdue.push({ ...item(w, `${STAGE_LABELS[w.stage] ?? w.stage} for ${fmtAge(age)}, expected ${fmtAge(exp)}`), red: age > 3 * exp });
+    }
+    if (w.stage === "waiting" && w.type) {
+      const takes = builders.some((b) => b.accepts.some((a) => a.type === w.type && (!a.target || !w.target || a.target === w.target)));
+      if (!takes) unrouted.push(item(w, w.reason ?? `No builder takes ${w.type}${w.target ? ` · ${w.target}` : ""}.`));
+    }
+  }
+  for (const r of grid.values()) for (const st of GRID_STAGES) r.cells[st].state = cellState(r.pipeline, st, r.cells[st]);
+
+  // ── needs attention, worst first ──
+  const groups: AttentionGroup[] = [];
+  if (failed.length)
+    groups.push({
+      key: "failed",
+      kind: "failed",
+      severity: "red",
+      title: `${failed.length} failed ${failed.length === 1 ? "item" : "items"} this week`,
+      items: failed,
+      action: { label: "Show failed", page: "work", filter: { stage: "failed" } },
+    });
+  const open = s.listNeeds({ open: true });
+  const needsItems = (list: typeof open) =>
+    list.map((n) => {
+      const w = s.work(n.work_id);
+      return { id: n.work_id, title: w?.title ?? `#${n.work_id}`, pipeline: w?.pipeline ?? "", stage: "needs_you", detail: n.question, ageMs: now - n.created_at };
+    });
+  const withActions = new Set((s.db.prepare("SELECT DISTINCT needs_id FROM actions").all() as { needs_id: number }[]).map((r) => r.needs_id));
+  const approvals = open.filter((n) => withActions.has(n.id));
+  const questions = open.filter((n) => !withActions.has(n.id));
+  if (approvals.length) {
+    const items = needsItems(approvals);
+    groups.push({
+      key: "approvals",
+      kind: "approvals",
+      severity: items.some((i) => i.ageMs > NEEDS_RED_MS) ? "red" : "amber",
+      title: `${approvals.length} ${approvals.length === 1 ? "approval" : "approvals"} waiting`,
+      items,
+      action: { label: "Review", page: "needs" },
+    });
+  }
+  if (questions.length) {
+    const items = needsItems(questions);
+    groups.push({
+      key: "questions",
+      kind: "questions",
+      severity: items.some((i) => i.ageMs > NEEDS_RED_MS) ? "red" : "amber",
+      title: `${questions.length} ${questions.length === 1 ? "question" : "questions"} for you`,
+      items,
+      action: { label: "Answer", page: "needs" },
+    });
+  }
+  if (unrouted.length)
+    groups.push({
+      key: "unrouted",
+      kind: "unrouted",
+      severity: "amber",
+      title: `${unrouted.length} waiting with no builder that takes ${unrouted.length === 1 ? "it" : "them"}`,
+      items: unrouted,
+      action: { label: "Show waiting", page: "work", filter: { stage: "waiting" } },
+    });
+  if (overdue.length)
+    groups.push({
+      key: "overdue",
+      kind: "overdue",
+      severity: overdue.some((o) => o.red) ? "red" : "amber",
+      title: `${overdue.length} over the expected time`,
+      items: overdue.sort((a, b) => b.ageMs - a.ageMs).map(({ red: _red, ...rest }) => rest),
+      action: { label: "Show active", page: "work", filter: { active: "1" } },
+    });
+  groups.sort((a, b) => (a.severity === b.severity ? b.items.length - a.items.length : a.severity === "red" ? -1 : 1));
+
+  return { at: now, stages: [...GRID_STAGES], rows: [...grid.values()], totals, attention: groups };
+}
+
+// ───────────────────────── runs ─────────────────────────
+
+export interface RunsFilter {
+  pipeline?: string;
+  worker?: string;
+  model?: string;
+  provider?: string;
+  outcome?: "ok" | "error";
+  workId?: number;
+  limit?: number;
+  /** Only calls with a smaller id (paging). */
+  before?: number;
+}
+
+export function runsList(e: Engine, f: RunsFilter = {}): RunsList {
+  const s = e.store;
+  const where: string[] = [];
+  const args: (string | number)[] = [];
+  // Column names are fixed here; only values are parameters.
+  const eq: [keyof RunsFilter, string][] = [
+    ["pipeline", "c.pipeline"],
+    ["worker", "c.worker"],
+    ["model", "c.model"],
+    ["provider", "c.provider"],
+  ];
+  for (const [k, col] of eq) {
+    const v = f[k];
+    if (typeof v === "string" && v) (where.push(`${col} = ?`), args.push(v));
+  }
+  if (f.outcome === "ok") where.push("c.ok = 1");
+  else if (f.outcome === "error") where.push("c.ok = 0");
+  if (typeof f.workId === "number") (where.push("c.work_id = ?"), args.push(f.workId));
+  if (typeof f.before === "number") (where.push("c.id < ?"), args.push(f.before));
+  const limit = Math.min(Math.max(Number(f.limit) || 200, 1), 1000);
+  const providers = new Map(s.listConfig("provider").map((p) => [p.id, p.name]));
+  const calls = (
+    s.db
+      .prepare(`SELECT c.*, w.title AS workTitle FROM ai_calls c LEFT JOIN work w ON w.id = c.work_id ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY c.id DESC LIMIT ?`)
+      .all(...args, limit) as unknown as AiCallRow[]
+  ).map((c) => ({ ...c, providerName: providers.get(c.provider) ?? c.provider }));
+
+  const workerNames = new Map(s.listConfig("worker").map((w) => [w.id, w.name]));
+  const running = s
+    .leases()
+    .map((l) => {
+      const w = s.work(l.work_id);
+      const started = (s.leaseOf(l.work_id)?.started_at ?? 0) as number;
+      const sum = s.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS cost, COUNT(*) AS n FROM ai_calls WHERE work_id = ? AND at >= ?").get(l.work_id, started) as { cost: number; n: number };
+      return {
+        workId: l.work_id,
+        title: w?.title ?? `#${l.work_id}`,
+        pipeline: w?.pipeline ?? "",
+        stage: l.stage,
+        worker: workerNames.get(l.worker) ?? l.worker,
+        startedAt: started,
+        costSoFar: sum.cost,
+        calls: sum.n,
+      };
+    })
+    .filter((r) => (!f.pipeline || r.pipeline === f.pipeline) && (!f.worker || r.worker === f.worker || workerNames.get(f.worker) === r.worker));
+
+  const distinct = (col: "pipeline" | "worker" | "model") =>
+    (s.db.prepare(`SELECT DISTINCT ${col} AS v FROM ai_calls WHERE ${col} IS NOT NULL ORDER BY ${col}`).all() as { v: string }[]).map((r) => r.v);
+  return { running, calls, options: { pipelines: distinct("pipeline"), workers: distinct("worker"), models: distinct("model") } };
+}
+
+// ───────────────────────── usage ─────────────────────────
+
+const BY_COLUMNS: Record<UsageBy, "pipeline" | "worker" | "model" | "task" | "provider"> = {
+  pipeline: "pipeline",
+  worker: "worker",
+  model: "model",
+  task: "task",
+  provider: "provider",
+};
+
+interface UsageRow {
+  at: number;
+  pipeline: string | null;
+  worker: string | null;
+  model: string | null;
+  task: string | null;
+  provider: string;
+  cost_usd: number | null;
+  cost_source: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read: number | null;
+  cache_write: number | null;
+}
+
+export interface UsageArgs {
+  from: number;
+  to: number;
+  by?: UsageBy;
+  stack?: "pipeline" | "model";
+  /** "previous": the same length just before; or an explicit range; or none. */
+  compare?: "previous" | { from: number; to: number } | null;
+  /** The viewer's offset from UTC in minutes east (for day buckets), e.g. -300 for UTC-5. */
+  tzOffsetMin?: number;
+}
+
+const median = (xs: number[]) => {
+  if (!xs.length) return 0;
+  const a = [...xs].sort((x, y) => x - y);
+  const m = Math.floor(a.length / 2);
+  return a.length % 2 ? a[m]! : (a[m - 1]! + a[m]!) / 2;
+};
+
+export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
+  const s = e.store;
+  const from = Number(a.from);
+  const to = Number(a.to);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw new Error("A range (from < to, in ms) is needed.");
+  const by = BY_COLUMNS[a.by ?? "pipeline"];
+  if (!by) throw new Error("by is pipeline, worker, model, task or provider.");
+  const stack = a.stack === "model" ? "model" : "pipeline";
+
+  const rowsIn = (f: number, t: number) =>
+    s.db
+      .prepare("SELECT at, pipeline, worker, model, task, provider, cost_usd, cost_source, input_tokens, output_tokens, cache_read, cache_write FROM ai_calls WHERE at >= ? AND at < ? ORDER BY at")
+      .all(f, t) as unknown as UsageRow[];
+  const tokens = (r: UsageRow) => (r.input_tokens ?? 0) + (r.output_tokens ?? 0) + (r.cache_read ?? 0) + (r.cache_write ?? 0);
+  const totalsOf = (rows: UsageRow[], f: number, t: number): UsageTotals => {
+    const known = rows.filter((r) => r.cost_usd !== null);
+    const cost = known.reduce((x, r) => x + r.cost_usd!, 0);
+    const completed = (s.db.prepare("SELECT COUNT(*) AS n FROM work WHERE stage = 'done' AND updated_at >= ? AND updated_at < ?").get(f, t) as { n: number }).n;
+    return {
+      cost,
+      apiEquivalent: known.filter((r) => r.cost_source === "api-equivalent").reduce((x, r) => x + r.cost_usd!, 0),
+      unknownCost: rows.length - known.length,
+      tokens: rows.reduce((x, r) => x + tokens(r), 0),
+      inputTokens: rows.reduce((x, r) => x + (r.input_tokens ?? 0), 0),
+      outputTokens: rows.reduce((x, r) => x + (r.output_tokens ?? 0), 0),
+      runs: rows.length,
+      avgCost: known.length ? cost / known.length : 0,
+      medianCost: median(known.map((r) => r.cost_usd!)),
+      completed,
+      costPerCompleted: completed ? cost / completed : null,
+    };
+  };
+
+  const rows = rowsIn(from, to);
+  let compare: UsageSummary["compare"] = null;
+  if (a.compare === "previous") compare = { from: from - (to - from), to: from, totals: totalsOf(rowsIn(from - (to - from), from), from - (to - from), from) };
+  else if (a.compare && typeof a.compare === "object" && Number(a.compare.to) > Number(a.compare.from)) {
+    const cf = Number(a.compare.from);
+    const ct = Number(a.compare.to);
+    compare = { from: cf, to: ct, totals: totalsOf(rowsIn(cf, ct), cf, ct) };
+  }
+
+  // ── cost over time, stacked ──
+  const bucket: "hour" | "day" = to - from <= 2 * DAY ? "hour" : "day";
+  const size = bucket === "hour" ? HOUR : DAY;
+  const tz = (Number(a.tzOffsetMin) || 0) * 60_000;
+  const startOf = (t: number) => Math.floor((t + tz) / size) * size - tz;
+  const keyTotals = new Map<string, number>();
+  for (const r of rows) keyTotals.set(r[stack] ?? "(none)", (keyTotals.get(r[stack] ?? "(none)") ?? 0) + (r.cost_usd ?? 0));
+  const ranked = [...keyTotals.entries()].sort((x, y) => y[1] - x[1]).map(([k]) => k);
+  const top = new Set(ranked.slice(0, 6));
+  const keyOf = (r: UsageRow) => {
+    const k = r[stack] ?? "(none)";
+    return top.has(k) ? k : "other";
+  };
+  const keys = [...ranked.slice(0, 6), ...(ranked.length > 6 ? ["other"] : [])];
+  const points: UsageSummary["series"]["points"] = [];
+  const index = new Map<number, Record<string, number>>();
+  const maxBuckets = 400;
+  for (let t = startOf(from), i = 0; t < to && i < maxBuckets; t += size, i++) {
+    const values: Record<string, number> = {};
+    points.push({ start: t, values });
+    index.set(t, values);
+  }
+  for (const r of rows) {
+    const v = index.get(startOf(r.at));
+    if (!v || r.cost_usd === null) continue;
+    const k = keyOf(r);
+    v[k] = (v[k] ?? 0) + r.cost_usd;
+  }
+
+  // ── breakdown ──
+  const groups = new Map<string, UsageRow[]>();
+  for (const r of rows) {
+    const k = r[by] ?? "(none)";
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const breakdown = [...groups.entries()]
+    .map(([key, rs]) => {
+      const known = rs.filter((r) => r.cost_usd !== null);
+      const cost = known.reduce((x, r) => x + r.cost_usd!, 0);
+      return {
+        key,
+        cost,
+        apiEquivalent: known.filter((r) => r.cost_source === "api-equivalent").reduce((x, r) => x + r.cost_usd!, 0),
+        unknownCost: rs.length - known.length,
+        tokens: rs.reduce((x, r) => x + tokens(r), 0),
+        runs: rs.length,
+        avgCost: known.length ? cost / known.length : 0,
+      };
+    })
+    .sort((x, y) => y.cost - x.cost || y.runs - x.runs);
+
+  return { from, to, totals: totalsOf(rows, from, to), compare, series: { bucket, keys, points }, breakdown };
+}
+
+export function fmtAge(ms: number) {
+  const m = Math.round(ms / 60_000);
+  if (m < 60) return `${m}m`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h}h`;
+  return `${Math.round(h / 24)}d`;
+}

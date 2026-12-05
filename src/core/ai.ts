@@ -191,9 +191,11 @@ export class AiGateway {
     return this.store.setting<Record<string, Choice[]>>("models.routing", {});
   }
 
-  setRouting(task: string, choices: Choice[]) {
+  /** Sets a task kind's ranked choices; none clears them (back to the default); `off` turns the task off. */
+  setRouting(task: string, choices: Choice[], off = false) {
     const r = this.routing();
-    if (choices.length) r[task] = choices;
+    if (off) r[task] = [];
+    else if (choices.length) r[task] = choices;
     else delete r[task];
     this.store.setSetting("models.routing", r);
   }
@@ -273,6 +275,12 @@ export class AiGateway {
     return { model: ch.model };
   }
 
+  /** The owner turned this task kind off (Settings, Models, "None"). */
+  isOff(task: string) {
+    const list = this.routing()[task];
+    return !!list && list.length === 0;
+  }
+
   /** The ranked candidates for a call, before availability checks. */
   candidates(task: string, r: RouteReq = {}): Choice[] {
     const providers = new Set(this.store.listConfig("provider").map((p) => p.id));
@@ -280,6 +288,8 @@ export class AiGateway {
       const list = o?.[task] ?? o?.default;
       if (list?.length) return list;
     }
+    // An empty app-wide list means the owner turned this task off.
+    if (this.isOff(task)) return [];
     const pref = typeof r.pref === "string" ? { model: r.pref } : r.pref;
     if (r.provider) return [{ provider: r.provider, ...(pref?.model && (!pref.provider || pref.provider === r.provider) ? { model: pref.model } : {}) }];
     const routing = this.routing();
@@ -306,6 +316,7 @@ export class AiGateway {
   private async route(kind: CallKind, task: string, r: RouteReq, jsonSchema?: object): Promise<{ cfg: ProviderConfig; impl: ProviderImpl; model?: string; reason: string }> {
     const list = this.candidates(task, r);
     if (!list.length) {
+      if (this.isOff(task)) throw new Error(`"${task}" is turned off in Settings (Models)`);
       const all = this.store.listConfig("provider");
       throw new Error(all.length ? `No model is chosen for "${task}" and no default AI provider is set` : "No AI provider is set up");
     }
