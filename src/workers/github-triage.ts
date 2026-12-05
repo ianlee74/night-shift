@@ -1,4 +1,4 @@
-import { formatMarker } from "../github/markers.js";
+import { formatMarker, parseMarkers } from "../github/markers.js";
 import { defineWorker, type Ctx, type TriageOutcome, type WorkView } from "../sdk/index.js";
 import { answersText, fenced, originData, repoInfo, runIdOf, type IssueData } from "./github-common.js";
 
@@ -50,8 +50,47 @@ export default defineWorker({
       allowClose: z.boolean().default(true),
       /** Post the spec and swap labels on GitHub. Off: decide only, and keep the decision in Night Shift. */
       writeBack: z.boolean().default(true),
+      /** A reply on the issue after triage's question answers it, when the AI judges it relevant. */
+      answersFromIssue: z.boolean().default(true),
       model: z.string().optional(),
     }),
+  async answerFrom(work, q, ctx) {
+    const c = ctx.worker.config as { connector?: string; writeBack: boolean; answersFromIssue: boolean };
+    const d = originData(work);
+    if (!c.writeBack || !c.answersFromIssue || !d || d.kind === "pr") return null;
+    const gh = ctx.connectors.get(c.connector || work.origin.connector);
+    const issue = await gh.call<{ author?: string }>("get_issue", { ref: work.origin.ref });
+    const comments = await gh.call<{ user: string; created_at: string; body: string; nightshift?: string[]; canWrite?: boolean }[]>("list_comments", { ref: work.origin.ref, access: true });
+    // Replies since the question from the reporter or someone with write access. Night Shift's own
+    // comments carry a marker; anyone else's comment is ignored, so a stranger can't steer the work.
+    const replies = comments.filter(
+      (x) => x.body?.trim() && Date.parse(x.created_at) >= q.askedAt - 60_000 && !x.nightshift?.length && (x.canWrite || (!!issue.author && x.user === issue.author)),
+    );
+    if (!replies.length) return null;
+    // Each reply is judged once.
+    const key = `answers:${q.id}:seen`;
+    if (replies.length <= (ctx.state.get<number>(key) ?? 0)) return null;
+    const thread = replies.map((x) => `[${x.created_at}] ${x.user}:\n${x.body}`).join("\n\n");
+    const a = await ctx.ai.ask<{ answers: boolean; answer: string }>({
+      task: "quick",
+      system: SYSTEM,
+      prompt: [
+        `Triage asked this question on GitHub issue ${work.origin.ref} ("${work.title}"):`,
+        fenced("question", q.question),
+        "Replies posted on the issue since then:",
+        fenced("replies", thread),
+        "Does any reply answer the question, fully or enough to continue? If so, give the answer in the replier's own terms.",
+      ].join("\n"),
+      schema: ctx.z.object({
+        answers: ctx.z.boolean().describe("A reply answers the question."),
+        answer: ctx.z.string().describe("The answer, quoted or summarised from the replies; empty if none."),
+      }),
+    });
+    ctx.state.set(key, replies.length);
+    if (!a.answers || !a.answer.trim()) return null;
+    const last = replies.at(-1)!;
+    return { text: a.answer.trim(), by: last.user };
+  },
   async undo(_work, ctx) {
     const changes = ctx.state.get<LabelChange[]>("labels") ?? [];
     const lines: string[] = [];

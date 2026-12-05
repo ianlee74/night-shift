@@ -499,6 +499,13 @@ export interface WorkerPreset {
   accepts?: { type: string; target?: string; description?: string }[];
 }
 
+export interface AskedQuestion {
+  id: number;
+  question: string;
+  /** When it was asked (ms since epoch). Replies before this aren't answers. */
+  askedAt: number;
+}
+
 export interface WorkerModule {
   kind: "worker";
   /** Module name, e.g. "generic-triage", "code-builder". */
@@ -525,6 +532,13 @@ export interface WorkerModule {
    * Returns one line per thing undone or that couldn't be undone.
    */
   undo?(work: WorkView, ctx: Ctx): Promise<string[]>;
+  /**
+   * While the work waits on a question this worker asked (not an approval), Night Shift calls this
+   * every couple of minutes. Return an answer that arrived somewhere else, such as a reply on the
+   * issue, ticket or thread the question was posted to, and the question is answered with it; the
+   * owner can still answer in the app first. Return null while there's no relevant reply.
+   */
+  answerFrom?(work: WorkView, question: AskedQuestion, ctx: Ctx): Promise<{ text: string; by?: string } | null>;
   /** Called once when the work ends (done, cancelled, failed), e.g. to remove a worktree. */
   cleanup?(work: WorkView, ctx: Ctx): Promise<void>;
 }

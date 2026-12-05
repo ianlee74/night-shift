@@ -86,6 +86,9 @@ any step → failed (after the retries) | cancelled
   - Approving runs each action once, records the results and links (for example "issue" or "pr"),
     then reruns the step with `ctx.answers`.
   - `ctx.once(key, fn)` makes writes and expensive calls run once per item, across reruns.
+  - A question can also be answered where it was asked: a worker module's `answerFrom` is called
+    every two minutes while its question is open, and an answer it returns (a reply on the issue,
+    ticket or thread) answers the question. The timeline says who answered and where.
 - **Retries:** each step failure waits `retries[i]` seconds (default 60, then 600) and runs again;
   after the last retry the item is `failed`.
   - A provider that is blocked (`usage_limit`, `signed_out`, or paused) is not counted as a

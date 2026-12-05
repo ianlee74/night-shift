@@ -382,8 +382,8 @@ export default defineConnector({
         {
           name: "list_comments",
           access: "read",
-          description: "Lists an issue's or PR's conversation comments, oldest first. Night Shift's hidden markers are stripped from the text.",
-          input: (z) => z.object({ ref: z.string().min(3) }),
+          description: "Lists an issue's or PR's conversation comments, oldest first. Night Shift's hidden markers are stripped from the text. With access, says whether each commenter can write to the repo.",
+          input: (z) => z.object({ ref: z.string().min(3), access: z.boolean().optional() }),
         },
         {
           name: "list_issues",
@@ -487,13 +487,20 @@ export default defineConnector({
           }
           case "list_comments": {
             const { repo, number } = refIn(a.ref);
-            return (await g.listComments(repo, number)).map((c) => ({
-              id: c.id,
-              user: c.user,
-              created_at: c.created_at,
-              body: c.body.replace(/<!--\s*nightshift:[\s\S]*?-->/g, "").trim(),
-              nightshift: parseMarkers(c.body).map((m) => m.kind),
-            }));
+            const writers = new Map<string, boolean>();
+            const out = [];
+            for (const c of await g.listComments(repo, number)) {
+              if (a.access && !writers.has(c.user)) writers.set(c.user, WRITE.has(await g.permission(repo, c.user).catch(() => "none" as const)));
+              out.push({
+                id: c.id,
+                user: c.user,
+                created_at: c.created_at,
+                body: c.body.replace(/<!--\s*nightshift:[\s\S]*?-->/g, "").trim(),
+                nightshift: parseMarkers(c.body).map((m) => m.kind),
+                ...(a.access ? { canWrite: writers.get(c.user)! } : {}),
+              });
+            }
+            return out;
           }
           case "list_issues":
             return (await g.listIssues(repoOf(a.repo).repo, { label: a.label, state: a.state ?? "open" })).map(issueSummary);

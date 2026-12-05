@@ -12,6 +12,8 @@ import { Gateway, secretName, type Secrets } from "./gateway.js";
 import type { Registry } from "./modules.js";
 /** How often open work's external claims are renewed. */
 const CLAIM_RENEW_MS = 10 * 60_000;
+/** How often a worker's `answerFrom` looks for a reply to its open question. */
+const ANSWER_CHECK_MS = 2 * 60_000;
 import { FINAL, Store, type Stage, type WorkRow } from "./store.js";
 
 /**
@@ -65,6 +67,8 @@ export class Engine {
   private stopping = false;
   /** When external claims were last renewed (see renewClaims). */
   private lastRenew = 0;
+  private lastAnswerCheck = 0;
+  private checkingAnswers = new Set<number>();
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly polling = new Set<string>();
   private readonly approving = new Set<number>();
@@ -278,6 +282,10 @@ export class Engine {
       this.lastRenew = now;
       this.track(this.renewClaims().catch((e) => this.log(`renewing claims: ${(e as Error).message}`)));
     }
+    if (!this.paused && now - this.lastAnswerCheck >= ANSWER_CHECK_MS) {
+      this.lastAnswerCheck = now;
+      this.checkAnswers();
+    }
     for (const w of this.store.listWork({ active: true })) {
       if (this.running.has(w.id)) continue;
       try {
@@ -300,6 +308,31 @@ export class Engine {
       if (!impl?.renew) continue;
       await impl.renew(w.origin_ref, p.claim.method, this.machineId).catch((e: Error) => this.log(`renewing the claim on ${w.origin_ref}: ${e.message}`));
     }
+  }
+
+  /** Asks each worker with `answerFrom` whether a reply elsewhere answers its open question. */
+  checkAnswers(): Promise<unknown>[] {
+    const out: Promise<unknown>[] = [];
+    for (const n of this.store.listNeeds({ open: true })) {
+      if (this.checkingAnswers.has(n.id) || this.store.actions(n.id).length) continue;
+      const w = this.store.work(n.work_id);
+      const worker = this.store.getConfig("worker", n.worker);
+      const mod = worker && this.d.registry.workers.get(worker.module);
+      if (!w || w.stage !== "needs_you" || !worker?.enabled || !mod?.answerFrom) continue;
+      this.checkingAnswers.add(n.id);
+      const run = (async () => {
+        const got = await mod.answerFrom!(this.store.view(w), { id: n.id, question: n.question, askedAt: n.created_at }, this.ctx(w, worker, mod, mod.role, false));
+        if (!got?.text?.trim() || this.store.needs(n.id)?.status !== "open") return;
+        this.store.tx(() => {
+          this.store.resolveNeeds(n.id, "answered", { text: got.text });
+          this.resume(n.work_id, n.stage, `Answered${got.by ? ` by ${got.by}` : ""} on ${w.origin_connector}: ${got.text.slice(0, 300)}`);
+        });
+      })()
+        .catch((e) => this.log(`${worker.id}: looking for an answer to #${n.id}: ${(e as Error).message}`))
+        .finally(() => this.checkingAnswers.delete(n.id));
+      out.push(this.track(run));
+    }
+    return out;
   }
 
   private machineCap() {
