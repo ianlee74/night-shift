@@ -108,6 +108,8 @@ export class AiGateway {
   private live = new Map<string, Promise<ProviderImpl>>();
   /** Sign-in problems found by a status check or a call, by provider id. */
   readonly problems = new Map<string, { at: number; text: string }>();
+  /** Called when a provider is newly found signed out (work held on it waits for you to sign in). */
+  onSignedOut?: (id: string, text: string) => void;
   private checked = new Map<string, number>();
   private checking = new Set<string>();
 
@@ -171,7 +173,7 @@ export class AiGateway {
       this.store.setSetting(`provider.paused.${id}`, until);
       this.log(`provider ${id} paused until ${new Date(until).toISOString()}: ${pe.message}`);
     } else if (pe?.code === "signed_out") {
-      this.problems.set(id, { at: this.clock(), text: pe.message ?? "not signed in" });
+      this.problem(id, pe.message ?? "not signed in");
       this.checked.set(id, this.clock());
     }
   }
@@ -189,10 +191,10 @@ export class AiGateway {
         const st: ProviderStatus = impl.status ? await impl.status() : { ok: true };
         out[p.id] = st;
         if (st.ok) this.problems.delete(p.id);
-        else this.problems.set(p.id, { at: this.clock(), text: st.detail ?? "not available" });
+        else this.problem(p.id, st.detail ?? "not available");
       } catch (e) {
         out[p.id] = { ok: false, detail: (e as Error).message };
-        this.problems.set(p.id, { at: this.clock(), text: (e as Error).message });
+        this.problem(p.id, (e as Error).message);
       } finally {
         this.checking.delete(p.id);
       }
@@ -200,6 +202,32 @@ export class AiGateway {
       if (paused) out[p.id] = { ...out[p.id]!, pausedUntil: new Date(paused).toISOString() };
     }
     return out;
+  }
+
+  private problem(id: string, text: string) {
+    const fresh = !this.problems.has(id);
+    this.problems.set(id, { at: this.clock(), text });
+    if (fresh) this.onSignedOut?.(id, text);
+  }
+
+  /** Whether this provider can open its own sign-in for you. */
+  async canSignIn(id: string): Promise<boolean> {
+    const cfg = this.store.getConfig("provider", id);
+    if (!cfg) return false;
+    return !!(await this.instance(cfg).catch(() => null))?.signIn;
+  }
+
+  /**
+   * Opens the provider's sign-in for you. A signed-out provider never fails over: its work waits
+   * for this. When the sign-in window closes, the sign-in is checked again so held work goes on.
+   */
+  async signIn(id: string): Promise<ProviderStatus | undefined> {
+    const cfg = this.store.getConfig("provider", id);
+    if (!cfg) throw new Error(`No AI provider "${id}"`);
+    const impl = await this.instance(cfg);
+    if (!impl.signIn) throw new Error(`${cfg.name} signs in with a key: enter it in Settings → Providers`);
+    await impl.signIn();
+    return (await this.checkStatus(true, id))[id];
   }
 
   private pick(preferred?: string): ProviderConfig {

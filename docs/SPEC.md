@@ -231,7 +231,13 @@ for a day per provider (`models.list --refresh`).
   - `ask` is `claude -p` with a JSON schema; `run` is an agent session.
   - Auth: the local subscription sign-in, or an API key secret passed only to that run's
     environment.
-  - Usage-limit and sign-in detection pause the provider until its reset.
+  - Usage-limit detection pauses the provider until its reset.
+  - Sign-in detection holds the provider's work (no retry used, never failed over) and tells the
+    owner: a Windows notification ("Sign in to X: its work waits until you do."), a Needs
+    attention row with a **Sign in** button, and `ns provider sign-in <id>`. Sign in opens
+    `claude auth login` in its own window with the instance's config folder; once the provider
+    reports signed in, the held work goes on. In API-key mode there is no sign-in window: the row
+    says to enter the key in Settings → Providers.
   - Its model list is the family aliases (opus, sonnet, haiku), marked partial, so explicit ids
     still work.
 - **Anthropic API** (`anthropic`), by API key, through the official `@anthropic-ai/sdk`:
@@ -289,7 +295,7 @@ Each provider has an ordered `failover` list (Settings → Providers, "When it h
 entry is `{to, model?, tasks = [] (all), maxDailyUsd?, switchBack = true}`; pausing until the reset
 is always the implicit last step. A provider can't fail over to itself.
 - **When it applies:** only when the provider is held for its usage limit or a provider budget. A
-  sign-in problem is never failed over. Routing tries the choice first; if it's held, it walks that
+  sign-in problem is never failed over: the owner is asked to sign in instead (see Claude Code above). Routing tries the choice first; if it's held, it walks that
   provider's list (and each target's own list, without loops), skipping entries whose `tasks` don't
   include the call's task, targets that can't do the call (an agent run on a provider without
   `run`), and entries whose `maxDailyUsd` is used up by today's spend failed over from this

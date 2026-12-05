@@ -51,7 +51,7 @@ export function App() {
     () =>
       window.nightShift.on("app.navigate", (d) => {
         const page = (d as { page?: string })?.page;
-        const id = page === "needs" ? "needs" : page === "work" ? "work" : null;
+        const id = page === "needs" ? "needs" : page === "work" ? "work" : page === "overview" ? "overview" : null;
         if (id && PAGES.some((x) => x.id === id)) setWhere((w) => ({ page: id as PageId, params: {}, n: w.n + 1 }));
       }),
     [],

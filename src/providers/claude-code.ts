@@ -126,6 +126,19 @@ export default defineProvider({
           child.once("exit", () => resolve());
         });
       },
+      /** Subscription sign-in: `claude auth login` in a console window of its own, with this instance's account folder. */
+      ...(cfg.auth === "subscription"
+        ? {
+            async signIn() {
+              const e = await env();
+              await new Promise<void>((resolve, reject) => {
+                const child = spawn(file!, [...pre, "auth", "login"], { cwd: neutralDir(), env: e, stdio: "ignore", detached: true, windowsHide: false });
+                child.once("error", (err) => reject((err as NodeJS.ErrnoException).code === "ENOENT" ? notFound() : err));
+                child.once("exit", () => resolve());
+              });
+            },
+          }
+        : {}),
       async ask(req) {
         // Claude Code's validator doesn't know zod's draft 2020-12 "$schema" URI and rejects the
         // whole schema, so drop that key (the schema itself is plain enough for any draft).

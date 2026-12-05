@@ -1,8 +1,8 @@
 import type { Store } from "../core/store.js";
 
 /**
- * Desktop notifications for things that need the owner: new questions and approvals, and failed
- * work. The first notice goes out at once; anything else that arrives within the next minute is
+ * Desktop notifications for things that need the owner: new questions and approvals, a provider
+ * that needs a sign-in, and failed work. The first notice goes out at once; anything else that arrives within the next minute is
  * combined into one notice when the minute ends. Quiet hours hold notices until they end (then one
  * summary). Settings: `notify.enabled` (default on) and `notify.quiet` ({from, to} as "HH:MM").
  */
@@ -11,7 +11,7 @@ export interface Notice {
   title: string;
   body: string;
   /** The page to open when it's clicked. */
-  page: "needs" | "work";
+  page: "needs" | "work" | "overview";
 }
 
 export interface NotifySettings {
@@ -36,7 +36,7 @@ export function inQuiet(q: NotifySettings["quiet"], at: Date): boolean {
 
 export class Notifier {
   private seenNeeds = new Set<number>();
-  private pending: { needs: string[]; failed: string[] } = { needs: [], failed: [] };
+  private pending: { needs: string[]; failed: string[]; signIn: string[] } = { needs: [], failed: [], signIn: [] };
   private lastSent = -Infinity;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -73,6 +73,8 @@ export class Notifier {
     } else if (topic === "work.changed" && data?.stage === "verifying" && data?.from !== "verifying") {
       const w = this.store.work(Number(data.id));
       this.pending.needs.push(`${w?.title ?? `Work ${data.id}`}: ready for you to check`);
+    } else if (topic === "provider.signed-out") {
+      this.pending.signIn.push(String(data?.name ?? data?.id ?? "An AI provider"));
     } else if (topic === "work.changed" && data?.stage === "failed") {
       const w = this.store.work(Number(data.id));
       this.pending.failed.push(w ? `${w.title}${w.reason ? `: ${w.reason}` : ""}` : `Work ${data.id}`);
@@ -82,10 +84,10 @@ export class Notifier {
 
   /** Sends what's pending, or waits for the batch window or quiet hours to end. */
   flush() {
-    if (!this.pending.needs.length && !this.pending.failed.length) return;
+    if (!this.pending.needs.length && !this.pending.failed.length && !this.pending.signIn.length) return;
     const s = this.settings();
     if (!s.enabled) {
-      this.pending = { needs: [], failed: [] };
+      this.pending = { needs: [], failed: [], signIn: [] };
       return;
     }
     const now = this.clock();
@@ -95,13 +97,15 @@ export class Notifier {
       this.timer.unref?.();
       return;
     }
-    const { needs, failed } = this.pending;
-    this.pending = { needs: [], failed: [] };
+    const { needs, failed, signIn } = this.pending;
+    this.pending = { needs: [], failed: [], signIn: [] };
     this.lastSent = now;
     const parts: string[] = [];
+    if (signIn.length) parts.push(`Sign in to ${[...new Set(signIn)].join(", ")}: its work waits until you do.`);
     if (needs.length) parts.push(needs.length === 1 ? needs[0]! : `${needs.length} things need you`);
     if (failed.length) parts.push(failed.length === 1 ? `Failed: ${failed[0]}` : `${failed.length} items failed`);
-    this.send({ title: needs.length ? "Night Shift needs you" : "Night Shift: work failed", body: parts.join("\n").slice(0, 300), page: needs.length ? "needs" : "work" });
+    const page = signIn.length ? "overview" : needs.length ? "needs" : "work";
+    this.send({ title: needs.length || signIn.length ? "Night Shift needs you" : "Night Shift: work failed", body: parts.join("\n").slice(0, 300), page });
   }
 
   stop() {

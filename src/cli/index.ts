@@ -54,6 +54,7 @@ Usage: ns <command> [--json]
   connector test|tools <id>
   provider status [id]           Sign-in and usage-limit pauses
   provider test <id>             Sign-in, then one tiny question (uses a little quota)
+  provider sign-in <id>          Opens the provider's own sign-in (Claude Code's login)
   provider clear-pause <id>      Lifts a usage-limit pause early
   notify list | notify channels  App-wide notices, and the connectors that can send them
   notify test <connector> [--tool send]
@@ -356,6 +357,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       };
     if (a === "provider" && b === "test")
       return { cmd: "provider.test", args: { name: need(c, "id") }, text: (r) => (r.answer ? `OK: ${r.status.detail ?? "signed in"}; it answered ${JSON.stringify(r.answer)}.` : `Not ready: ${r.status?.detail ?? "unknown"}`) };
+    if (a === "provider" && b === "sign-in") return { cmd: "provider.sign-in", args: { name: need(c, "id") }, text: (r) => (r.ok ? `Signed in${r.detail ? ` (${r.detail})` : ""}; waiting work goes on.` : `Still not signed in: ${r.detail ?? "unknown"}`) };
     if (a === "provider" && b === "clear-pause") return { cmd: "provider.clear-pause", args: { name: need(c, "id") }, text: () => "Pause lifted." };
     if (a === "connector" && b === "tools") return { cmd: "connector.tools", args: { id: need(c, "id") }, text: (r) => table(r, ["name", "access", "description"]) };
   }
