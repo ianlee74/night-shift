@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Err, type JsonSchema } from "../../components";
+import { useContext, useMemo, useState, type ReactNode } from "react";
+import { Err, Suggestions, type JsonSchema } from "../../components";
 import { call, useAction, useCall } from "../../lib";
 
 /** Pieces the settings tabs share: installed module types and write-only secrets. */
@@ -40,7 +40,7 @@ export type Scope = "connector" | "worker" | "provider";
  * Secrets for one connector, worker or provider. Values are write-only: the engine only ever
  * returns names, and the inputs are password fields that clear once saved.
  */
-export function Secrets({ scope, id, names, help = {} }: { scope: Scope; id: string; names: string[]; help?: Record<string, string> }) {
+export function Secrets({ scope, id, names, help = {}, onSaved }: { scope: Scope; id: string; names: string[]; help?: Record<string, string>; onSaved?(): void }) {
   const saved = useCall<string[]>("secret.list", { scope, id }, []);
   const [extra, setExtra] = useState("");
   const have = new Set((saved.data ?? []).map((n) => n.split(":").slice(2).join(":")));
@@ -52,7 +52,7 @@ export function Secrets({ scope, id, names, help = {} }: { scope: Scope; id: str
       <Err error={saved.error} />
       {all.map((n) => (
         <div key={n}>
-          <SecretRow scope={scope} id={id} name={n} set={have.has(n)} onDone={() => void saved.reload()} />
+          <SecretRow scope={scope} id={id} name={n} set={have.has(n)} onDone={() => (void saved.reload(), onSaved?.())} />
           {help[n] && <p className="dim small" style={{ margin: "2px 0 8px" }}>{help[n]}</p>}
         </div>
       ))}
@@ -117,4 +117,35 @@ export function freeId(base: string, taken: string[]) {
   let id = slug(base);
   for (let i = 2; taken.includes(id); i++) id = `${slug(base)}-${i}`;
   return id;
+}
+
+export interface SlackChannel {
+  id: string;
+  name: string;
+  member: boolean;
+  private: boolean;
+}
+
+/**
+ * Offers a Slack connector's channels, by name, to the channel fields inside (`suggest:
+ * "slackChannel"`), so nobody has to look up C0123ABCD ids. Other connectors, and a Slack connector
+ * whose bot token isn't saved yet, just render their fields.
+ */
+export function SlackChannels({ connector, type, reload = 0, children }: { connector: string | null; type?: string; reload?: number; children: ReactNode }) {
+  const on = !!connector && type === "slack";
+  const list = useCall<SlackChannel[]>(on ? "slack.channels" : null, { id: connector, reload }, ["config.changed"]);
+  const outer = useContext(Suggestions);
+  const value = useMemo(
+    () =>
+      on && list.data
+        ? {
+            ...outer,
+            slackChannel: [...list.data]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((c) => ({ value: c.id, label: `${c.private ? "🔒 " : "#"}${c.name}${c.member ? "" : " (invite the bot to read it)"}` })),
+          }
+        : outer,
+    [on, list.data, outer],
+  );
+  return <Suggestions.Provider value={value}>{children}</Suggestions.Provider>;
 }

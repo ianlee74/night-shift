@@ -259,17 +259,17 @@ When a taken item changes, by default: `append`.
 
 A Slack workspace: threads in, thread replies and reactions out.
 
-Secrets (set in the app after import, never in the file): `botToken` (Bot token (xoxb-…): your Slack app → OAuth & Permissions.), `appToken` (App-level token (xapp-…) with connections:write, for Socket Mode: Basic Information → App-Level Tokens.), `userToken` (Optional user token (xoxp-…); turns on message search.).
+Secrets (set in the app after import, never in the file): `botToken` (Bot token (xoxb-…): your Slack app → OAuth & Permissions.), `appToken` (Optional. App-level token (xapp-…) with connections:write, for live updates (Socket Mode): Basic Information → App-Level Tokens. Leave it empty if this connector only posts notices.), `userToken` (Optional user token (xoxp-…); turns on message search.).
 
 Settings (`config`):
 - `baseUrl` (Connect through; text): Optional. A different address to reach Slack through, for testing or a proxy. Leave it empty to use Slack itself.
 - `socketMode` (Live updates; true or false; default `true`): Hear about new messages the moment they're posted (needs the appToken secret). Off: Night Shift only checks channels at the regular interval, and mentions or reactions outside the watched channels are missed.
 - `lookbackHours` (Look back (hours); number, at least 1, at most 336; default `24`): How many hours back each check reads the watched channels for new threads and replies.
 - `claimReaction` (Claim emoji; text; default `"eyes"`): The emoji, by its Slack name without colons, that Night Shift adds to a thread to claim it, e.g. eyes for 👀. Threads another computer already reacted to are left to it.
-- `notifyChannel` (Notices channel; text): Optional. The channel notices are posted to, by its ID (e.g. C0123ABCD), found in Slack under the channel's name → About. Leave it empty if this connector won't send notices.
+- `notifyChannel` (Notices channel; text): Optional. The channel notices are posted to: pick it from the list once the bot token is saved, or type its ID (e.g. C0123ABCD, in Slack under the channel's name → About). Leave it empty if this connector won't send notices.
 
 What to watch (`intake[].query`). Checking it uses no AI:
-- `channels` (Channels; list of string): Channels to watch, by ID. Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.
+- `channels` (Channels; list of string): Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.
 - `mentions` (When the bot is mentioned; true or false): Start work only from messages that @mention the bot (plus any other triggers set here), instead of from every message in the channels.
 - `reaction` (When this emoji is added; text): Start work when someone adds this emoji to a message, by its Slack name without colons, e.g. robot_face. When set, messages are no longer taken in just for being in the channels.
 - `dms` (Direct messages; true or false): Also start work from direct messages to the bot.
