@@ -327,4 +327,28 @@ describe("Folder to documents", () => {
       expect(made.pipelines.every((p: any) => p.automation === false), tpl.id).toBe(true);
     }
   });
+
+  it("exports a pipeline without secret values and imports it elsewhere with automation off", async () => {
+    const a = await app();
+    await a.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: a.dir } });
+    await a.call("pipeline.automation", { id: "docs", on: true });
+    await a.call("secret.set", { scope: "connector", id: "docs-folder", name: "apiKey", value: "SECRET-VALUE-123" });
+    const ex = await a.call<any>("pipeline.export", { id: "docs" });
+    expect(ex.yaml).not.toContain("SECRET-VALUE-123");
+    expect(ex.yaml).toContain("nightShift: 1");
+    expect(ex.secrets).toEqual([{ scope: "connector", id: "docs-folder", name: "apiKey" }]);
+
+    const b = await app();
+    const dry = await b.call<any>("pipeline.import", { yaml: ex.yaml, dryRun: true });
+    expect(dry.pipelines.map((p: any) => p.id)).toEqual(["docs"]);
+    expect(b.s.listConfig("pipeline")).toEqual([]);
+    const made = await b.call<any>("pipeline.import", { yaml: ex.yaml });
+    expect(made.workers.length).toBe(3);
+    expect(made.connectors.map((c: any) => c.id)).toEqual(["docs-folder"]);
+    expect(b.s.listConfig("pipeline").map((p) => p.automation)).toEqual([false]);
+    expect(b.s.listConfig("worker").every((w) => w.automation === false)).toBe(true);
+    expect(made.secrets).toEqual(ex.secrets);
+    await expect(b.call("pipeline.import", { yaml: ex.yaml })).rejects.toThrow(/Already exists/);
+    await expect(b.call("pipeline.import", { yaml: "foo: 1" })).rejects.toThrow(/nightShift: 1/);
+  });
 });
