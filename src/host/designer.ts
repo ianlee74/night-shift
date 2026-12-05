@@ -158,10 +158,37 @@ export interface DesignerDeps {
 export class Designer {
   private chats = new Map<string, Chat>();
   private running = new Set<Promise<unknown>>();
+  /** Chats replaced while replying: their folders go when the reply ends. */
+  private retiring = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly d: DesignerDeps) {
     this.now = d.clock ?? Date.now;
+    // Chats don't outlive the host, so chat folders left from before (transcripts, scratch) are orphans.
+    this.sweep();
+  }
+
+  private get chatsDir() {
+    return path.join(this.d.home, "designer");
+  }
+
+  /** Removes chat folders under <home>/designer that belong to no chat in memory. Only folders named like a chat id. */
+  private sweep() {
+    let names: string[];
+    try {
+      names = fs.readdirSync(this.chatsDir);
+    } catch {
+      return;
+    }
+    for (const name of names) if (CHAT_ID_RE.test(name) && !this.chats.has(name) && !this.retiring.has(name)) this.removeFolder(name);
+  }
+
+  private removeFolder(id: string) {
+    try {
+      fs.rmSync(path.join(this.chatsDir, id), { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // A file may still be held open (Windows); the next sweep gets it.
+    }
   }
 
   get folder() {
@@ -175,7 +202,14 @@ export class Designer {
 
   start() {
     const c: Chat = { id: randomUUID(), sessionId: randomUUID(), started: false, messages: [], draft: null, wrote: new Set(), imported: null, replying: null, createdAt: this.now() };
+    // A new chat replaces the earlier ones (their drafts stay in the pipelines folder). One still replying keeps its folder until the reply ends.
+    for (const [id, old] of this.chats) {
+      this.chats.delete(id);
+      if (old.replying) this.retiring.add(id);
+      else this.removeFolder(id);
+    }
     this.chats.set(c.id, c);
+    this.sweep();
     this.changed(c);
     return this.view(c);
   }
@@ -259,6 +293,8 @@ export class Designer {
       .finally(() => {
         e.bridges.revoke(token);
         c.replying = null;
+        // Replaced while it was replying: it's done now, so it goes too.
+        if (this.retiring.delete(c.id)) this.removeFolder(c.id);
         this.changed(c);
       });
     this.running.add(reply);
@@ -394,6 +430,7 @@ export class Designer {
   }
 }
 
+const CHAT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** The chat's commands. Only these change anything, and import runs only when you call it. */
