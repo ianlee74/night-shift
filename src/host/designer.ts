@@ -1,0 +1,409 @@
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { parse as parseYaml } from "yaml";
+import SKILL from "../../skills/night-shift-pipeline/SKILL.md?raw";
+import { BRIDGE_SERVER } from "../core/bridge.js";
+import type { Engine } from "../core/engine.js";
+import type { BridgeTool } from "../bridge/mcp.js";
+import type { McpServer } from "../sdk/index.js";
+import { catalog } from "../skills/catalog.js";
+import { CommandFailure, dispatch, type CommandTable } from "./commands.js";
+
+/**
+ * "Design a pipeline": the night-shift-pipeline skill's interview, run as a chat inside the app.
+ *
+ * The AI gets no shell or file tools, only Night Shift's own: read the modules, templates, catalog
+ * and what's already set up, and write one draft `<id>.night-shift.yml` into the home's `pipelines`
+ * folder, which is checked at once with a dry-run import. It can't import or change settings; the
+ * owner reviews the checked draft and clicks Import, and everything arrives with automation off.
+ * Routing is the owner's (task kind `default`); nothing here picks a provider or model.
+ */
+
+export const DESIGN_TASK = "default";
+
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_MESSAGE = 20_000;
+const MAX_YAML = 200_000;
+
+/** Values that look like a key or token, in a message or a file. */
+const SECRET_VALUE = /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(ant-)?[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
+/** Setting names that hold a secret's value; those belong in the secret store, never the file. */
+const SECRET_KEY = /^(password|passwd|pass|secret|token|apikey|api_key|accesstoken|access_token|clienttoken|clientsecret|client_secret|privatekey|private_key|bottoken|bot_token|apptoken|app_token|webhooksecret|signingsecret|signing_secret|authorization)$/i;
+
+export function looksSecret(text: string): boolean {
+  return SECRET_VALUE.test(text);
+}
+
+/** Why this file must not be saved: a secret's value in it. Empty when it's fine. */
+export function secretProblems(yaml: string): string[] {
+  const out: string[] = [];
+  if (looksSecret(yaml)) out.push("it contains something that looks like a key or token");
+  let doc: unknown;
+  try {
+    doc = parseYaml(yaml);
+  } catch {
+    return out; // the dry run reports the YAML error
+  }
+  const walk = (v: unknown, at: string) => {
+    if (Array.isArray(v)) return v.forEach((x, i) => walk(x, `${at}[${i}]`));
+    if (!v || typeof v !== "object") return;
+    for (const [k, x] of Object.entries(v)) {
+      if (SECRET_KEY.test(k) && typeof x === "string" && x.trim()) out.push(`${at}.${k} holds a value`);
+      else walk(x, `${at}.${k}`);
+    }
+  };
+  const d = doc as { connectors?: unknown; workers?: unknown; pipelines?: unknown; secrets?: unknown } | null;
+  if (d && typeof d === "object") {
+    walk(d.connectors, "connectors");
+    walk(d.workers, "workers");
+    walk(d.pipelines, "pipelines");
+    if (Array.isArray(d.secrets))
+      d.secrets.forEach((x, i) => {
+        if (!x || typeof x !== "object") return;
+        const extra = Object.keys(x).filter((k) => !["scope", "id", "name"].includes(k));
+        if (extra.length) out.push(`secrets[${i}] has ${extra.join(", ")}; list only scope, id and name`);
+      });
+  }
+  return out;
+}
+
+const IN_APP = `
+## Running inside the Night Shift app
+
+You are in the app's "Design a pipeline" chat, not a terminal. The steps above still hold, with these differences:
+
+- You have no shell, files, \`ns\`, \`git\` or \`gh\`. Use your tools instead:
+  - \`list_modules\` for \`ns call module.list\` (connector types and worker modules with their settings schemas and "what to watch" schemas);
+  - \`list_templates\` for \`ns call template.list\`;
+  - \`read_catalog\` for reference/catalog.md (the pipeline file's shape, presets and each template's exact file);
+  - \`list_existing\` for the connectors, workers and pipelines already set up.
+- Save the file only with \`write_draft\` (an id and the whole YAML). It saves \`<id>.night-shift.yml\` in the pipelines folder of the Night Shift home and runs the dry-run import at once; it answers with the errors to fix or with what would be made. Fix every error and write it again until it passes. You can't save anywhere else.
+- You can't import, change settings, set secrets, or turn anything on. When the draft passes, tell the owner that the summary is under the chat and that they import it with the Import button. Never say it has been imported.
+- You can't check or create things in the owner's systems (labels, folders, channels). List what must exist instead.
+- Never ask for a secret's value, and don't repeat one if the owner pastes it. Secret names go under \`secrets:\`; the owner sets them in Settings after importing.
+`;
+
+/** The skill's instructions (without its front matter) plus how they apply in the app. */
+export const DESIGN_SYSTEM = `${SKILL.replace(/^---[\s\S]*?\n---\s*\n/, "").trim()}\n${IN_APP}`;
+
+const TOOLS: BridgeTool[] = [
+  { name: "list_modules", description: "Every connector type and worker module installed, with each one's settings (JSON Schema), its 'what to watch' settings (querySchema) and the secrets it needs.", inputSchema: { type: "object", properties: {} } },
+  { name: "list_templates", description: "The pipeline templates and the values each asks for.", inputSchema: { type: "object", properties: {} } },
+  { name: "read_catalog", description: "The reference catalog: the pipeline file's shape, every built-in module's settings, worker presets, and the exact file each template produces.", inputSchema: { type: "object", properties: {} } },
+  { name: "list_existing", description: "The connectors, workers and pipelines already set up (ids, names, types). A file may refer to these by id; new ids must not clash with them.", inputSchema: { type: "object", properties: {} } },
+  {
+    name: "write_draft",
+    description: "Saves the pipeline file as <id>.night-shift.yml in the Night Shift home's pipelines folder and checks it with a dry-run import (nothing is imported). Returns the errors to fix, or what the import would make.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The pipeline's id: lower-case letters, digits and dashes." },
+        yaml: { type: "string", description: "The whole pipeline file (YAML with nightShift: 1)." },
+      },
+      required: ["id", "yaml"],
+    },
+  },
+];
+
+export interface DesignMessage {
+  who: "you" | "ai" | "note";
+  text: string;
+  at: number;
+}
+
+export interface DraftSummary {
+  pipelines: { id: string; name: string; watches: string[]; kinds: string[] }[];
+  connectors: { id: string; name: string; type: string }[];
+  workers: { id: string; name: string; role: string; module: string; writes: string[] }[];
+  secrets: { scope: string; id: string; name: string }[];
+  droppedPromptFiles: { worker: string; key: string; path: string }[];
+}
+
+export interface DesignDraft {
+  id: string;
+  path: string;
+  ok: boolean;
+  error?: string;
+  summary?: DraftSummary;
+  /** Hash of the file content this check (and its summary) is about. */
+  hash?: string;
+  checkedAt: number;
+}
+
+interface Chat {
+  id: string;
+  sessionId: string;
+  started: boolean;
+  messages: DesignMessage[];
+  draft: DesignDraft | null;
+  /** Files this chat wrote (it may rewrite only these). */
+  wrote: Set<string>;
+  imported: { pipelines: string[]; secrets: DraftSummary["secrets"]; droppedPromptFiles: DraftSummary["droppedPromptFiles"] } | null;
+  replying: AbortController | null;
+  createdAt: number;
+}
+
+export interface DesignerDeps {
+  engine: Engine;
+  home: string;
+  /** The command table, for module.list, template.list and pipeline.import. */
+  table(): CommandTable;
+  publish(topic: string, data: unknown): void;
+  /** How to start the MCP bridge, or null when it isn't built. */
+  bridge(): McpServer | null;
+  clock?(): number;
+}
+
+export class Designer {
+  private chats = new Map<string, Chat>();
+  private running = new Set<Promise<unknown>>();
+  private readonly now: () => number;
+
+  constructor(private readonly d: DesignerDeps) {
+    this.now = d.clock ?? Date.now;
+  }
+
+  get folder() {
+    return path.join(this.d.home, "pipelines");
+  }
+
+  /** Waits for replies in progress (tests). */
+  async idle() {
+    while (this.running.size) await Promise.allSettled([...this.running]);
+  }
+
+  start() {
+    const c: Chat = { id: randomUUID(), sessionId: randomUUID(), started: false, messages: [], draft: null, wrote: new Set(), imported: null, replying: null, createdAt: this.now() };
+    this.chats.set(c.id, c);
+    this.changed(c);
+    return this.view(c);
+  }
+
+  /** A chat, or the newest one; null when there's none yet. */
+  show(id?: string) {
+    const c = id ? this.chats.get(id) : [...this.chats.values()].at(-1);
+    if (id && !c) throw new CommandFailure("bad_args", "That chat is gone (chats last until Night Shift restarts; drafts stay in the pipelines folder).");
+    return { chat: c ? this.view(c) : null, providers: this.d.engine.store.listConfig("provider").length, folder: this.folder };
+  }
+
+  private chat(id: unknown) {
+    const c = typeof id === "string" ? this.chats.get(id) : undefined;
+    if (!c) throw new CommandFailure("bad_args", "That chat is gone; start a new one.");
+    return c;
+  }
+
+  private view(c: Chat) {
+    return { id: c.id, messages: c.messages, replying: !!c.replying, draft: c.draft, imported: c.imported, createdAt: c.createdAt };
+  }
+
+  private changed(c: Chat) {
+    this.d.publish("design.changed", { id: c.id });
+  }
+
+  private note(c: Chat, who: DesignMessage["who"], text: string) {
+    c.messages.push({ who, text, at: this.now() });
+  }
+
+  /** Sends the owner's message; the reply streams on `design.event` and lands in the chat. */
+  say(id: unknown, text: unknown) {
+    const c = this.chat(id);
+    const msg = typeof text === "string" ? text.trim() : "";
+    if (!msg) throw new CommandFailure("bad_args", "Write a message");
+    if (msg.length > MAX_MESSAGE) throw new CommandFailure("bad_args", "That message is too long");
+    if (c.replying) throw new CommandFailure("busy", "It's still answering; wait for the reply or stop it");
+    if (looksSecret(msg)) throw new CommandFailure("bad_args", "That looks like a password, key or token. Don't paste secrets here: the file lists secret names, and you set them in Settings after importing.");
+    const e = this.d.engine;
+    if (!e.store.listConfig("provider").length) throw new CommandFailure("no_provider", "No AI provider is set up. Add one in Settings → Providers, then come back.");
+    const launcher = this.d.bridge();
+    if (!launcher) throw new CommandFailure("failed", "The designer's tools can't start: the MCP bridge isn't available in this build.");
+    const cwd = path.join(this.d.home, "designer", c.id);
+    fs.mkdirSync(cwd, { recursive: true });
+    const token = e.bridges.open({ own: { list: () => TOOLS, call: (name, args) => this.tool(c, name, args) } });
+    const ac = new AbortController();
+    c.replying = ac;
+    this.note(c, "you", msg);
+    this.changed(c);
+    const names = TOOLS.map((t) => `mcp__${BRIDGE_SERVER}__${t.name}`);
+    const reply = e.ai
+      .run(
+        {},
+        {
+          prompt: msg,
+          cwd,
+          system: DESIGN_SYSTEM,
+          sessionId: c.sessionId,
+          resume: c.started,
+          tools: [],
+          allowedTools: names,
+          mcpServers: { [BRIDGE_SERVER]: { ...launcher, env: { ...launcher.env, NIGHT_SHIFT_BRIDGE_TOKEN: token } } },
+          transcriptPath: path.join(cwd, "transcript.jsonl"),
+          dryRun: false,
+          signal: ac.signal,
+          onEvent: (ev) => {
+            c.started = true;
+            this.d.publish("design.event", { chat: c.id, ...ev });
+          },
+        },
+        { task: DESIGN_TASK, stage: "design" },
+      )
+      .then((r) => {
+        c.started = true;
+        if (r.sessionId) c.sessionId = r.sessionId;
+        this.note(c, "ai", r.text.trim() || "(no reply)");
+      })
+      .catch((err) => {
+        const stopped = (err as { code?: string }).code === "aborted";
+        this.note(c, "note", stopped ? "You stopped the reply." : `The reply failed: ${(err as Error).message}`);
+      })
+      .finally(() => {
+        e.bridges.revoke(token);
+        c.replying = null;
+        this.changed(c);
+      });
+    this.running.add(reply);
+    void reply.finally(() => this.running.delete(reply));
+    return { id: c.id };
+  }
+
+  stop(id: unknown) {
+    const c = this.chat(id);
+    if (!c.replying) return false;
+    c.replying.abort();
+    return true;
+  }
+
+  private async tool(c: Chat, name: string, args: unknown): Promise<unknown> {
+    const t = this.d.table();
+    const run = async (cmd: string, a: unknown = {}) => {
+      const r = await dispatch(t, cmd, a, { origin: "ui" });
+      if (!r.ok) throw new Error(r.error.message);
+      return r.result as any;
+    };
+    switch (name) {
+      case "list_modules":
+        // Providers are the owner's choice; the file leaves them out, so they aren't listed.
+        return { types: ((await run("module.list")).types as { kind: string }[]).filter((x) => x.kind !== "provider") };
+      case "list_templates":
+        return run("template.list");
+      case "read_catalog":
+        return catalog();
+      case "list_existing": {
+        const s = this.d.engine.store;
+        return {
+          connectors: s.listConfig("connector").map((x) => ({ id: x.id, name: x.name, type: x.type })),
+          workers: s.listConfig("worker").map((x) => ({ id: x.id, name: x.name, role: x.role, module: x.module })),
+          pipelines: s.listConfig("pipeline").map((x) => ({ id: x.id, name: x.name })),
+        };
+      }
+      case "write_draft":
+        return this.writeDraft(c, args);
+      default:
+        throw new Error(`No tool "${name}"`);
+    }
+  }
+
+  private draftPath(id: string) {
+    const file = path.resolve(this.folder, `${id}.night-shift.yml`);
+    if (path.dirname(file) !== path.resolve(this.folder)) throw new Error("The id is lower-case letters, digits and dashes.");
+    return file;
+  }
+
+  private writeDraft(c: Chat, args: unknown) {
+    const a = (args ?? {}) as { id?: unknown; yaml?: unknown };
+    if (typeof a.id !== "string" || !ID_RE.test(a.id)) throw new Error("The id is lower-case letters, digits and dashes (at most 64).");
+    if (typeof a.yaml !== "string" || !a.yaml.trim()) throw new Error("The file's YAML is needed.");
+    if (a.yaml.length > MAX_YAML) throw new Error("The file is too long.");
+    const problems = secretProblems(a.yaml);
+    if (problems.length) throw new Error(`Not saved: no secret values in the file (${problems.join("; ")}). List secret names under secrets: and the owner sets them after importing.`);
+    const file = this.draftPath(a.id);
+    if (fs.existsSync(file) && !c.wrote.has(file)) throw new Error(`${path.basename(file)} already exists and wasn't written in this chat; choose another id.`);
+    fs.mkdirSync(this.folder, { recursive: true });
+    fs.writeFileSync(file, a.yaml.endsWith("\n") ? a.yaml : `${a.yaml}\n`);
+    c.wrote.add(file);
+    return this.check(c, a.id, file).then((d) =>
+      d.ok
+        ? { saved: file, check: "passed (dry run; nothing imported)", wouldMake: d.summary, next: "Tell the owner the summary is under the chat and that the Import button imports it." }
+        : { saved: file, check: "failed", error: d.error, next: "Fix it and call write_draft again." },
+    );
+  }
+
+  /** Runs the dry-run import on the draft file as it is on disk now. */
+  private async check(c: Chat, id: string, file: string): Promise<DesignDraft> {
+    let draft: DesignDraft;
+    try {
+      const yaml = fs.readFileSync(file, "utf8");
+      const hash = sha(yaml);
+      const problems = secretProblems(yaml);
+      if (problems.length) throw new Error(`No secret values in the file: ${problems.join("; ")}`);
+      const r = await dispatch(this.d.table(), "pipeline.import", { yaml, dryRun: true }, { origin: "ui" });
+      if (!r.ok) throw new Error(r.error.message);
+      draft = { id, path: file, ok: true, summary: this.summarize(r.result as any), hash, checkedAt: this.now() };
+    } catch (e) {
+      draft = { id, path: file, ok: false, error: (e as Error).message, checkedAt: this.now() };
+    }
+    c.draft = draft;
+    this.changed(c);
+    return draft;
+  }
+
+  private summarize(out: { connectors: any[]; workers: any[]; pipelines: any[]; secrets: DraftSummary["secrets"]; droppedPromptFiles: DraftSummary["droppedPromptFiles"] }): DraftSummary {
+    const r = this.d.engine.registry;
+    const secrets = [...out.secrets];
+    const add = (scope: string, id: string, names: string[] | undefined) => {
+      for (const name of names ?? []) if (!secrets.some((x) => x.scope === scope && x.id === id && x.name === name)) secrets.push({ scope, id, name });
+    };
+    for (const x of out.connectors) add("connector", x.id, r.connectors.get(x.type)?.secrets);
+    for (const x of out.workers) add("worker", x.id, r.workers.get(x.module)?.secrets);
+    return {
+      pipelines: out.pipelines.map((p) => ({ id: p.id, name: p.name, watches: p.intake.map((i: { connector: string }) => i.connector), kinds: p.routes.map((x: { type: string }) => x.type) })),
+      connectors: out.connectors.map((x) => ({ id: x.id, name: x.name, type: x.type })),
+      workers: out.workers.map((w) => ({ id: w.id, name: w.name, role: w.role, module: w.module, writes: w.grants.filter((g: { access: string }) => g.access === "write").map((g: { connector: string }) => g.connector) })),
+      secrets,
+      droppedPromptFiles: out.droppedPromptFiles,
+    };
+  }
+
+  /** Checks the draft again (e.g. after you edited the file by hand). */
+  async recheck(id: unknown) {
+    const c = this.chat(id);
+    if (!c.draft) throw new CommandFailure("bad_args", "There's no draft yet.");
+    return this.check(c, c.draft.id, c.draft.path);
+  }
+
+  /** You clicked Import: the draft as it is on disk now is imported, with automation off. */
+  async import(id: unknown) {
+    const c = this.chat(id);
+    if (c.replying) throw new CommandFailure("busy", "It's still answering; wait for the reply or stop it");
+    if (!c.draft) throw new CommandFailure("bad_args", "There's no draft to import yet.");
+    if (c.imported) throw new CommandFailure("bad_args", "This draft is already imported.");
+    const seen = c.draft.ok ? c.draft.hash : undefined;
+    const d = await this.check(c, c.draft.id, c.draft.path);
+    if (!d.ok) throw new CommandFailure("failed", `The draft doesn't pass its check: ${d.error}`);
+    // Import only what you reviewed: if the file changed since its summary was shown, show the new one first.
+    if (!seen || d.hash !== seen) throw new CommandFailure("changed", "The draft changed since you reviewed it. Look over the new summary, then click Import again.");
+    const yaml = fs.readFileSync(d.path, "utf8");
+    if (sha(yaml) !== seen) throw new CommandFailure("changed", "The draft changed while importing. Look over the new summary, then click Import again.");
+    const r = await dispatch(this.d.table(), "pipeline.import", { yaml, dryRun: false }, { origin: "ui" });
+    if (!r.ok) throw new CommandFailure(r.error.code, r.error.message);
+    const out = r.result as { pipelines: { id: string; name: string }[] };
+    c.imported = { pipelines: out.pipelines.map((p) => p.id), secrets: d.summary!.secrets, droppedPromptFiles: d.summary!.droppedPromptFiles };
+    this.note(c, "note", `You imported ${out.pipelines.map((p) => p.name).join(", ") || "the file"}. Automation is off until you turn it on.`);
+    this.changed(c);
+    return c.imported;
+  }
+}
+
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** The chat's commands. Only these change anything, and import runs only when you call it. */
+export function designCommands(dz: Designer): CommandTable {
+  return {
+    "design.start": { access: "write", summary: "Starts a new 'Design a pipeline' chat.", run: () => dz.start() },
+    "design.show": { access: "read", summary: "A design chat (the newest when no id): messages, the checked draft, and whether a provider is set up.", run: (a: { id?: string }) => dz.show(a.id) },
+    "design.say": { access: "write", summary: "Sends your message to the design chat; the reply streams on design.event.", run: (a: { id: string; text: string }) => dz.say(a.id, a.text) },
+    "design.stop": { access: "write", summary: "Stops the design chat's reply.", run: (a: { id: string }) => ({ stopped: dz.stop(a.id) }) },
+    "design.check": { access: "read", summary: "Checks the chat's draft file again with a dry-run import.", run: (a: { id: string }) => dz.recheck(a.id) },
+    "design.import": { access: "write", summary: "Imports the chat's checked draft (automation off).", run: (a: { id: string }) => dz.import(a.id) },
+  };
+}

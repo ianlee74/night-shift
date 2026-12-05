@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE = path.join(root, "test", "fixtures", "fake-claude.mjs");
@@ -175,6 +176,51 @@ try {
   await page.getByLabel("Search").fill("pipelines");
   await page.keyboard.press("Enter");
   await page.locator("main h1", { hasText: "Pipelines" }).waitFor();
+
+  // Design a pipeline: the chat's AI (the fake claude, told what to call) writes a draft through
+  // its own tool; the dry run passes, and only the Import button makes it, with automation off.
+  const exported = parseYaml((await call("pipeline.export", { id: "docs" })).yaml);
+  const rename = (id) => `d2-${id}`;
+  for (const c of exported.connectors) c.id = rename(c.id);
+  for (const w of exported.workers) {
+    w.id = rename(w.id);
+    for (const g of w.grants ?? []) g.connector = rename(g.connector);
+    if (typeof w.config?.instructions === "string") w.config.instructions = w.config.instructions.split(String.fromCharCode(10)).filter((l) => !/^(ASK|CALL):/.test(l)).join(String.fromCharCode(10));
+  }
+  for (const p of exported.pipelines) {
+    p.id = rename(p.id);
+    p.name = "Designed docs";
+    p.triage = rename(p.triage);
+    for (const ik of p.intake) ik.connector = rename(ik.connector);
+    for (const r of p.routes) for (const k of ["builder", "outlet", "monitor"]) if (r[k]) r[k] = rename(r[k]);
+    for (const n of p.notify ?? []) n.connector = rename(n.connector);
+  }
+  for (const x of exported.secrets ?? []) x.id = rename(x.id);
+  const draftMsg = `CALL:write_draft:${JSON.stringify({ id: "d2-docs", yaml: stringifyYaml(exported) })}`;
+  assert.ok(!/HANG|LIMIT/.test(draftMsg), "the scripted message has no other fake-claude triggers");
+  await nav("Pipelines");
+  await page.getByRole("button", { name: "Design a pipeline…" }).click();
+  await page.getByTestId("design-chat").waitFor();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.getByLabel("Message to the designer").fill(draftMsg);
+  await page.keyboard.press("Enter");
+  let chat = null;
+  for (const until = Date.now() + 60_000; Date.now() < until; await page.waitForTimeout(200)) {
+    chat = (await call("design.show")).chat;
+    if (chat?.messages.some((m) => m.who !== "you") && !chat.replying) break;
+  }
+  assert.ok(chat?.draft?.ok, `the draft passes its check: ${JSON.stringify({ draft: chat?.draft, messages: chat?.messages.map((m) => ({ ...m, text: m.text.slice(0, 600) })) })}`);
+  const draft = page.getByTestId("design-draft");
+  await draft.getByText("passes its check").waitFor();
+  await page.getByTestId("design-summary").getByText("Designed docs").waitFor();
+  assert.equal((await call("pipeline.list")).some((p) => p.id === "d2-docs"), false, "nothing is imported before you click Import");
+  await page.screenshot({ path: path.join(shots, "design-draft.png"), fullPage: true });
+  await draft.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByTestId("design-imported").waitFor();
+  const designed = await call("pipeline.show", { id: "d2-docs" });
+  assert.equal(designed.automation, false, "an imported pipeline arrives with automation off");
+  for (const w of exported.workers) assert.equal((await call("worker.show", { id: w.id })).automation, false, `${w.id} arrives with automation off`);
+  await page.screenshot({ path: path.join(shots, "design-imported.png"), fullPage: true });
   assert.deepEqual(consoleErrors, [], "no console errors on any page");
 
   console.log(`ok: notes.txt crossed the Flow page (boxes seen busy: ${[...seen].join(", ") || "none, too quick to catch"}) and moved to done/`);
