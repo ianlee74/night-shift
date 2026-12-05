@@ -4,6 +4,7 @@ import folder from "../connectors/folder.js";
 import freshdesk from "../connectors/freshdesk.js";
 import github from "../connectors/github.js";
 import mcp from "../connectors/mcp.js";
+import script from "../connectors/script.js";
 import slack from "../connectors/slack.js";
 import webSearch from "../connectors/web-search.js";
 import webhook from "../connectors/webhook.js";
@@ -26,7 +27,7 @@ import ticketMonitor from "../workers/ticket-monitor.js";
 /** Modules that ship with the app. Saved configs refer to these names, so they don't change. */
 export const BUILTINS: ModuleDef[] = [
   claudeCode, anthropic, openai, typesafe,
-  folder, github, mcp, webSearch, webhook, discord, email, freshdesk, slack,
+  folder, github, mcp, webSearch, webhook, discord, email, freshdesk, slack, script,
   genericTriage, documentBuilder, fileOutlet,
   githubTriage, codeBuilder, prOutlet, prMonitor,
   replyBuilder, replyOutlet, ticketMonitor,
