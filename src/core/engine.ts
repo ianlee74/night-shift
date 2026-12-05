@@ -90,6 +90,8 @@ export class Engine {
   private readonly previews = new Map<number, ChildProcess>();
   /** Work whose session the owner has open by hand; Night Shift doesn't run it meanwhile. */
   private readonly held = new Set<number>();
+  /** Verify chats with a reply coming, by work item. */
+  private readonly chatting = new Map<number, AbortController>();
 
   constructor(private readonly d: EngineDeps) {
     this.clock = d.clock ?? Date.now;
@@ -294,6 +296,7 @@ export class Engine {
   async shutdown(waitMs = 15_000) {
     this.stopping = true;
     for (const r of this.running.values()) r.abort.abort();
+    for (const c of this.chatting.values()) c.abort();
     await Promise.race([this.idle(), new Promise((r) => setTimeout(r, waitMs).unref?.())]);
   }
 
@@ -1163,7 +1166,70 @@ export class Engine {
     const w = this.mustWork(id);
     if (w.stage !== "verifying") throw new Error(`#${id} isn't waiting for your check (it's ${w.stage})`);
     if (this.held.has(id)) throw new Error("You have its session open in Claude Code; close that window first");
+    if (this.chatting.has(id)) throw new Error("It's still answering your message; wait for the reply or stop it");
     return w;
+  }
+
+  /**
+   * Sends a message into the build's own session (resumed, not a copy) while it waits for your
+   * check. The reply streams on `run.event` (with `chat: true`) and lands on the timeline. One
+   * message at a time; approve and request changes wait for the reply.
+   */
+  verifyChat(id: number, text: string) {
+    const msg = text?.trim();
+    if (!msg) throw new Error("Write a message");
+    const w = this.mustVerify(id);
+    const worker = w.builder ? this.store.getConfig("worker", w.builder) : undefined;
+    if (!worker) throw new Error("The builder that made this is gone");
+    const s = this.buildSession(id);
+    if (!s) throw new Error("This work has no AI session to talk to");
+    const cwd = this.workDir(id);
+    const ac = new AbortController();
+    this.chatting.set(id, ac);
+    this.store.event(id, "verify", `You asked: ${msg}`);
+    this.publish("work.changed", { id, stage: w.stage, from: w.stage });
+    const tools = [...DEFAULT_RUN_TOOLS];
+    const reply = this.ai
+      .run(
+        { provider: worker.provider, overrides: [worker.models, this.store.getConfig("pipeline", w.pipeline)?.models] },
+        {
+          prompt: msg,
+          cwd,
+          sessionId: s.session,
+          resume: true,
+          tools,
+          allowedTools: tools,
+          mcpServers: {},
+          transcriptPath: path.join(this.d.home, "transcripts", String(id), `${s.session}.jsonl`),
+          dryRun: false,
+          signal: ac.signal,
+          onEvent: (e) => this.publish("run.event", { workId: id, sessionId: s.session, chat: true, ...e }),
+        },
+        { pipeline: w.pipeline, worker: worker.id, stage: "verifying", workId: id, task: "build" },
+      )
+      .then((r) => void this.store.event(id, "verify", `Reply: ${r.text.trim().slice(0, 4000) || "(no text)"}`))
+      .catch((e) => {
+        const stopped = (e as { code?: string }).code === "aborted";
+        this.store.event(id, stopped ? "note" : "error", stopped ? "You stopped the reply." : `The reply failed: ${(e as Error).message}`);
+      })
+      .finally(() => {
+        this.chatting.delete(id);
+        this.publish("work.changed", { id, stage: w.stage, from: w.stage });
+      });
+    this.track(reply);
+    return { session: s.session };
+  }
+
+  /** Stops a verify chat's reply. */
+  verifyChatStop(id: number) {
+    const c = this.chatting.get(id);
+    if (!c) return false;
+    c.abort();
+    return true;
+  }
+
+  isChatting(id: number) {
+    return this.chatting.has(id);
   }
 
   /** You checked the work and it's good: it goes on to delivery. */
@@ -1240,7 +1306,7 @@ export class Engine {
     const w = this.mustWork(id);
     const data = (JSON.parse(w.result ?? "null") as { data?: { session?: unknown } } | null)?.data;
     const row = this.d.db
-      .prepare("SELECT provider, session_id FROM ai_calls WHERE work_id = ? AND stage = 'building' AND session_id IS NOT NULL ORDER BY id DESC LIMIT 1")
+      .prepare("SELECT provider, session_id FROM ai_calls WHERE work_id = ? AND stage IN ('building', 'verifying') AND session_id IS NOT NULL ORDER BY id DESC LIMIT 1")
       .get(id) as { provider: string; session_id: string } | undefined;
     const session = typeof data?.session === "string" ? data.session : row?.session_id;
     if (!session) return null;
@@ -1257,6 +1323,7 @@ export class Engine {
     const w = this.mustWork(id);
     if (w.stage !== "verifying") throw new Error(`#${id} isn't waiting for your check`);
     if (this.held.has(id)) throw new Error("It's already open");
+    if (this.chatting.has(id)) throw new Error("It's still answering your message; wait for the reply or stop it");
     const s = this.buildSession(id);
     if (!s) throw new Error("This work has no AI session to open");
     const cwd = this.workDir(id);

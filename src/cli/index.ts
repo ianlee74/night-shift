@@ -35,6 +35,7 @@ Usage: ns <command> [--json]
   verify approve <id> ["note"]   Checked and good: on to delivery
   verify changes <id> "notes"    Checked; the builder makes these changes
   verify preview|open|session <id> [--stop]   Preview, open the folder, continue the session
+  verify chat <id> "message" [--stop]         Ask the build's session something (or stop its reply)
   limits                         What holds AI work: usage limits, sign-ins, budgets
   budgets                        Budgets and this period's spend
   budgets put <file.json>        Replaces the budgets (a JSON list)
@@ -193,6 +194,9 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
           return { cmd: "verify.open-folder", args: { id: need(c, "id") }, text: (r) => `Opened ${r.dir}.` };
         case "session":
           return { cmd: "verify.open-session", args: { id: need(c, "id") }, text: (r) => `Opened session ${r.session} in ${r.cwd}. Close that window when you're done.` };
+        case "chat":
+          if (flags.stop) return { cmd: "verify.chat-stop", args: { id: need(c, "id") }, text: (r) => (r.stopped ? "Stopped the reply." : "No reply was coming.") };
+          return { cmd: "verify.chat", args: { id: need(c, "id"), text: need(rest[0], '"message"') }, text: () => `Sent. The reply goes on its timeline: ns work show ${c}` };
       }
       break;
     case "needs":

@@ -62,6 +62,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       dir,
       session: e.buildSession(w.id)?.session ?? null,
       held: e.isHeld(w.id),
+      chatting: e.isChatting(w.id),
     };
   };
 
@@ -462,6 +463,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       summary: "Opens the build's own AI session for you to continue by hand; the work is held by you until you close it.",
       run: (a: { id: unknown }) => e.openSession(num(a.id)),
     },
+    "verify.chat": {
+      access: "write",
+      summary: "Sends a message into the build's own session while it waits for your check; the reply streams live and lands on the timeline.",
+      run: (a: { id: unknown; text?: string }) => e.verifyChat(num(a.id), String(a.text ?? "")),
+    },
+    "verify.chat-stop": { access: "write", summary: "Stops the reply to your verify chat message.", run: (a: { id: unknown }) => ({ stopped: e.verifyChatStop(num(a.id)) }) },
 
     // ── needs you ──
     "needs.list": {
