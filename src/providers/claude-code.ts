@@ -111,6 +111,8 @@ export default defineProvider({
     }
 
     return {
+      sessionScope: () => `claude-code:${cfg.configDir ? path.resolve(cfg.configDir).toLowerCase() : "default"}`,
+      eventsOf,
       /**
        * Continues a session by hand: `claude --resume <id>` in a console window of its own, in the
        * work's folder, with this instance's account. The same session, not a fork.

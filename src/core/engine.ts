@@ -653,14 +653,16 @@ export class Engine {
     if (this.stopping || !this.current(id, token)) return;
     const w = this.store.work(id)!;
     // A provider that hit its usage limit or lost its sign-in holds the step; that costs no retry.
-    const worker = this.store.leaseOf(id)?.worker;
+    // It's decided by the error and the provider that served the call: a provider just paused is
+    // tried again soon, when routing can fail over or pick another.
     const code = (e as { code?: string }).code;
+    const servedBy = (e as { provider?: string }).provider;
     const held =
       e instanceof ProviderBlocked
         ? e
-        : (this.ai.blocked(this.ai.providerFor(worker ? this.store.getConfig("worker", worker)?.provider : undefined)) ??
-          // A provider chosen by model routing just hit a limit: try again soon, when routing can pick another.
-          (code === "usage_limit" || code === "signed_out" ? new ProviderBlocked(e.message, code, this.clock() + 60_000) : null));
+        : code === "usage_limit" || code === "signed_out"
+          ? new ProviderBlocked(e.message, code, Math.min(this.clock() + 60_000, this.ai.blocked(servedBy)?.until ?? Infinity))
+          : null;
     if (held) {
       this.store.tx(() => {
         this.store.dropLease(id);
@@ -909,7 +911,7 @@ export class Engine {
       state.set(key, { sessionId: r.sessionId ?? sessionId, status: "done", cwd });
       return { ...r, toolCalls: [...calls] };
     } catch (e) {
-      if ((e as { code?: string }).code !== "aborted") state.set(key, { sessionId, status: "failed", cwd });
+      if ((e as { code?: string }).code !== "aborted") state.set(key, { sessionId: (e as { sessionId?: string }).sessionId ?? sessionId, status: "failed", cwd });
       throw e;
     } finally {
       if (token) this.bridges.revoke(token);

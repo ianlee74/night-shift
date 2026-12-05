@@ -14,7 +14,17 @@ interface Provider {
   type: string;
   config: unknown;
   isDefault: boolean;
+  failover?: Failover[];
 }
+interface Failover {
+  to: string;
+  model?: string;
+  tasks: string[];
+  maxDailyUsd?: number;
+  switchBack: boolean;
+}
+/** Task kinds an entry can be limited to (Settings → Models uses the same names). */
+const TASKS = ["understand", "build", "quick", "deliver", "monitor", "summarize", "decide", "image"];
 interface Status {
   ok: boolean;
   detail?: string;
@@ -66,6 +76,7 @@ export function ProvidersTab({ initial }: { initial?: string }) {
           key={draft ? `new:${draft.id}` : current.id}
           p={current}
           isNew={!!draft}
+          others={list.data.filter((x) => x.id !== current.id)}
           problem={problemOf(current.id)}
           type={types.find((t) => t.name === current.type)}
           onSaved={(id) => {
@@ -106,7 +117,7 @@ export function ProvidersTab({ initial }: { initial?: string }) {
   );
 }
 
-function ProviderEditor({ p, isNew, type, problem, onSaved, onRemoved, onCancel }: { p: Provider; isNew: boolean; type?: ModuleType; problem?: string; onSaved(id: string): void; onRemoved(): void; onCancel(): void }) {
+function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, onCancel }: { p: Provider; isNew: boolean; others: Provider[]; type?: ModuleType; problem?: string; onSaved(id: string): void; onRemoved(): void; onCancel(): void }) {
   const [v, setV] = useState(p);
   const act = useAction();
   const check = useAction();
@@ -147,6 +158,7 @@ function ProviderEditor({ p, isNew, type, problem, onSaved, onRemoved, onCancel 
         </div>
         <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
       </section>
+      <FailoverList value={v.failover ?? []} others={others} name={v.name} onChange={(failover) => setV({ ...v, failover })} />
       {type && type.secrets.length > 0 && (
         <section className="card">
           {isNew ? (
@@ -208,5 +220,87 @@ function ProviderEditor({ p, isNew, type, problem, onSaved, onRemoved, onCancel 
         </Modal>
       )}
     </div>
+  );
+}
+
+/**
+ * What happens when this provider hits a usage limit or a budget: try each entry in order, then
+ * pause until it resets (always the last step).
+ */
+function FailoverList({ value, others, name, onChange }: { value: Failover[]; others: Provider[]; name: string; onChange(v: Failover[]): void }) {
+  const set = (i: number, f: Partial<Failover>) => onChange(value.map((x, j) => (j === i ? { ...x, ...f } : x)));
+  const move = (i: number, d: number) => {
+    const v = [...value];
+    const [x] = v.splice(i, 1);
+    v.splice(i + d, 0, x!);
+    onChange(v);
+  };
+  const free = others.filter((o) => !value.some((f) => f.to === o.id));
+  return (
+    <section className="card">
+      <h2>When it hits a limit</h2>
+      <p className="dim small">
+        If {name || "this provider"} reaches its usage limit or a budget, Night Shift tries these in order, then pauses until it resets. Use only accounts you're entitled to use under
+        the vendor's terms; Night Shift doesn't hide or rotate accounts to get around limits.
+      </p>
+      {value.length === 0 && <p className="dim">Pause until it resets.</p>}
+      <ol className="stack">
+        {value.map((f, i) => {
+          const to = others.find((o) => o.id === f.to);
+          return (
+            <li key={f.to} className="card inner">
+              <div className="row">
+                <b>{to?.name ?? `${f.to} (missing)`}</b>
+                <span className="grow" />
+                <button disabled={i === 0} onClick={() => move(i, -1)} title="Earlier">
+                  ↑
+                </button>
+                <button disabled={i === value.length - 1} onClick={() => move(i, 1)} title="Later">
+                  ↓
+                </button>
+                <button onClick={() => onChange(value.filter((_, j) => j !== i))}>Remove</button>
+              </div>
+              <div className="row">
+                <Field label="Model (blank: its own routing)">
+                  <input value={f.model ?? ""} onChange={(e) => set(i, { model: e.target.value || undefined })} />
+                </Field>
+                <Field label="Only while today's failover spend is under ($, blank: no limit)">
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={f.maxDailyUsd ?? ""}
+                    onChange={(e) => set(i, { maxDailyUsd: e.target.value === "" ? undefined : Number(e.target.value) })}
+                  />
+                </Field>
+                <Toggle on={f.switchBack} onChange={(on) => set(i, { switchBack: on })} label={`Switch back to ${name || "it"} when it resets`} />
+              </div>
+              <div className="row small">
+                <span className="dim">For:</span>
+                <Toggle on={f.tasks.length === 0} onChange={(on) => set(i, { tasks: on ? [] : ["understand"] })} label="every kind of work" />
+                {f.tasks.length > 0 &&
+                  TASKS.map((t) => (
+                    <label key={t} className="row" style={{ gap: 4 }}>
+                      <input type="checkbox" checked={f.tasks.includes(t)} onChange={(e) => set(i, { tasks: e.target.checked ? [...f.tasks, t] : f.tasks.filter((x) => x !== t) })} />
+                      {t}
+                    </label>
+                  ))}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {free.length > 0 && (
+        <select value="" onChange={(e) => e.target.value && onChange([...value, { to: e.target.value, tasks: [], switchBack: true }])}>
+          <option value="">Add a provider to fail over to…</option>
+          {free.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {value.length > 0 && <p className="dim small">Then: pause until it resets.</p>}
+    </section>
   );
 }

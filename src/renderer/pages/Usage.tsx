@@ -148,7 +148,7 @@ function Body({ d, stack, setStack, by, setBy }: { d: UsageSummary; stack: "pipe
           <label className="small">
             By{" "}
             <select value={by} onChange={(e) => setBy(e.target.value as UsageBy)}>
-              {(["pipeline", "worker", "model", "task", "provider"] as const).map((b) => (
+              {(["pipeline", "worker", "model", "task", "provider", "failover"] as const).map((b) => (
                 <option key={b}>{b}</option>
               ))}
             </select>
