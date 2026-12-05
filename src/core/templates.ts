@@ -268,4 +268,81 @@ export const TEMPLATES: PipelineTemplate[] = [
       };
     },
   },
+  {
+    id: "github-issues-to-prs",
+    title: "GitHub issues to PRs",
+    description:
+      "Watches GitHub repos. Triage researches each issue waiting for triage, posts a spec and marks it ready (or closes it, or asks). A code builder makes the change in its own git worktree and pushes a branch, the outlet opens the pull request, and the monitor watches its checks and reviews, sends it back on a conflict or failure, and merges it only if you allow that. Open PRs of yours that conflict or fail checks are fixed too. Claims are comment markers, so several machines can share the repos.",
+    fields: [
+      { name: "repos", label: "Repos", required: true, help: "owner/name, comma-separated. The first is the default repo." },
+      { name: "checkouts", label: "Local checkouts", help: "This machine's checkout of each repo, comma-separated in the same order. Builders make worktrees from these." },
+      { name: "name", label: "Name", default: "GitHub issues to PRs" },
+      { name: "merge", label: "Merging", default: "never", help: "never: a person merges. approve: you approve each merge. auto: merge when GitHub allows it." },
+    ],
+    build(id, v) {
+      const repos = (v.repos ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const paths = (v.checkouts ?? "").split(",").map((s) => s.trim());
+      const merge = ["auto", "approve", "never"].includes(v.merge ?? "") ? v.merge! : "never";
+      return githubPipeline(id, {
+        name: v.name || "GitHub issues to PRs",
+        github: { repos: repos.map((repo, i) => ({ repo, default: i === 0, ...(paths[i] ? { path: paths[i] } : {}) })) },
+        monitor: { merge },
+      });
+    },
+  },
 ];
+
+/** What a GitHub issues-to-PRs setup is made from; the template and the Night Shift 1 import fill it. */
+export interface GitHubSetup {
+  name: string;
+  /** The GitHub connector's config. */
+  github: Record<string, unknown>;
+  triage?: Record<string, unknown>;
+  builder?: Record<string, unknown>;
+  outlet?: Record<string, unknown>;
+  monitor?: Record<string, unknown>;
+  /** Intakes to include; all by default. */
+  intake?: { triage?: boolean; ready?: boolean; maintenance?: boolean };
+  intervalSec?: number;
+}
+
+/** The connector, four workers and pipeline of a GitHub issues-to-PRs setup, all with automation off. */
+export function githubPipeline(id: string, s: GitHubSetup): TemplateConfigs {
+  const gh = `${id}-github`;
+  const ids = { triage: `${id}-triage`, builder: `${id}-builder`, outlet: `${id}-outlet`, monitor: `${id}-monitor` };
+  const write = [{ connector: gh, access: "write" as const }];
+  const every = s.intervalSec ?? 300;
+  const on = { triage: true, ready: true, maintenance: true, ...s.intake };
+  const kinds = [
+    { type: "code-change", description: "A change to the code for a GitHub issue" },
+    { type: "pr-maintenance", description: "Fix an open pull request that conflicts or fails checks" },
+  ];
+  return {
+    connectors: [{ id: gh, name: `${s.name}: GitHub`, type: "github", config: s.github, enabled: true }],
+    workers: [
+      { id: ids.triage, name: `${s.name}: triage`, role: "triage", module: "github-triage", grants: write, config: s.triage ?? {} },
+      { id: ids.builder, name: `${s.name}: code builder`, role: "builder", module: "code-builder", grants: write, accepts: kinds, config: s.builder ?? {} },
+      { id: ids.outlet, name: `${s.name}: PR outlet`, role: "outlet", module: "pr-outlet", grants: write, accepts: [{ type: "github-pr" }], config: s.outlet ?? {} },
+      { id: ids.monitor, name: `${s.name}: PR monitor`, role: "monitor", module: "pr-monitor", grants: write, accepts: [{ type: "github-pr" }], config: s.monitor ?? {} },
+    ],
+    pipelines: [
+      {
+        id,
+        name: s.name,
+        intake: [
+          ...(on.triage ? [{ connector: gh, query: { queue: "triage" }, intervalSec: every }] : []),
+          ...(on.ready ? [{ connector: gh, query: { queue: "ready" }, intervalSec: every }] : []),
+          ...(on.maintenance ? [{ connector: gh, query: { prs: "maintenance" }, intervalSec: every }] : []),
+        ],
+        triage: ids.triage,
+        routes: kinds.map((k) => ({ type: k.type, builder: ids.builder, outlet: ids.outlet, monitor: ids.monitor })),
+        // A PR that needs maintenance again (a new conflict or failure) is new work.
+        changedItems: "new",
+        claim: { method: "comment" },
+      },
+    ],
+  };
+}
