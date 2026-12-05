@@ -99,6 +99,12 @@ any step → failed (after the retries) | cancelled
   - **Open in Claude Code** opens the build's own session (`claude --resume <id>`, the same
     session, not a fork) in a window of its own. The item is held by you until that window closes;
     approve and request changes wait for it.
+  - **Chat** sends a message into that same session (`verify.chat`, `ns verify chat <id>
+    "message"`): it resumes the session in the work's folder through the builder's provider
+    routing, with the default file tools (Read, Glob, Grep, Edit, Write) and no connectors. The
+    reply streams on the card and lands on the timeline. One message at a time; Stop
+    (`verify.chat-stop`) ends a reply, and approve, request changes and Open in Claude Code wait
+    until it's in.
   - Cancel works as anywhere else and stops a running preview.
 - **Needs you:** a question (optionally with choices), or an approval carrying `actions` (connector
   writes).
@@ -436,7 +442,7 @@ in [GITHUB.md](GITHUB.md).
 - **Processes** are spawned with argument arrays only, never through a shell.
 - **Verify commands:** `ns verify list`, `ns verify approve <id> ["note"]`, `ns verify changes <id>
   "notes"`, `ns verify preview <id> [--stop]`, `ns verify open <id>` (the folder), `ns verify
-  session <id>` (Open in Claude Code).
+  session <id>` (Open in Claude Code), `ns verify chat <id> "message" [--stop]`.
 
 **Home:** `%LOCALAPPDATA%\night-shift-2`, or `night-shift-2-dev` for unpackaged runs, or
 `NIGHT_SHIFT_HOME` when set. It holds:
@@ -481,7 +487,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Flow**, **Lanes** (one pipeline's board), **Work** (list, filters, detail with timeline and
   actions), **Needs you**.
 - **Verify:** the items waiting for your check, each with its reason, checklist, Launch preview,
-  Open folder, Open in Claude Code, Approve and continue, and Request changes; then delivered work
+  Open folder, Open in Claude Code, a chat into the build's session, Approve and continue, and Request changes; then delivered work
   being followed up. The same cards appear on Needs you and on the work's detail page.
 - **Runs** (`runs.list`) and **Usage** (`usage.summary`: range, compare, breakdowns, CSV).
 - **Pipelines:** list, templates, and the five-step editor.
@@ -490,8 +496,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 ## Not built yet
 
 These parts of the plan aren't built yet:
-- a chat into the build's session from the verify card (Request changes sends notes instead), and
-  screenshots on the card;
+- screenshots on the verify card;
 - copying a session's transcript between Claude Code accounts (config folders): failover to
   another account always hands off with a summary instead of resuming;
 - Windows notification action buttons (Electron supports them only on macOS);

@@ -272,6 +272,8 @@ export interface VerifyCheck {
   dir: string | null;
   session: string | null;
   held: boolean;
+  /** A reply to your chat message is coming. */
+  chatting?: boolean;
 }
 
 interface Step {
@@ -306,7 +308,7 @@ export function VerifyCard({
   const act = useAction();
   const [notes, setNotes] = useState("");
   const [ticked, setTicked] = useState<Set<number>>(new Set());
-  const busy = act.busy || v.held;
+  const busy = act.busy || v.held || !!v.chatting;
   return (
     <section className="card" aria-label="Your check">
       <h2>Your check</h2>
@@ -384,6 +386,7 @@ export function VerifyCard({
           </button>
         )}
       </div>
+      {v.session && <VerifyChat id={id} v={v} onDone={onDone} />}
       {v.held && (
         <p className="warn-box">
           Held by you: its session is open in another window. Close it to
@@ -431,6 +434,68 @@ export function VerifyCard({
       <Err error={act.error} />
       {act.done && <p className="ok-text small">{act.done}</p>}
     </section>
+  );
+}
+
+/**
+ * Talk to the build's own session while you check it: each message resumes that session and the
+ * reply streams here. The conversation also lands on the timeline.
+ */
+function VerifyChat({ id, v, onDone }: { id: number; v: VerifyCheck; onDone(): void }) {
+  const act = useAction();
+  const [text, setText] = useState("");
+  const [log, setLog] = useState<{ who: "you" | "it"; text: string }[]>([]);
+  useEffect(
+    () =>
+      window.nightShift.on("run.event", (ev) => {
+        const e = ev as { workId: number; chat?: boolean } & Step;
+        if (e.workId !== id || !e.chat) return;
+        if (e.type === "text" && e.text) setLog((l) => [...l.slice(-50), { who: "it", text: e.text! }]);
+        else if (e.type === "tool" && e.text) setLog((l) => [...l.slice(-50), { who: "it", text: `↳ ${e.text}` }]);
+      }),
+    [id],
+  );
+  const send = () => {
+    const msg = text.trim();
+    if (!msg) return;
+    void act.run(() => call("verify.chat", { id, text: msg }), "").then((r) => {
+      if (r === undefined) return;
+      setLog((l) => [...l.slice(-50), { who: "you", text: msg }]);
+      setText("");
+      onDone();
+    });
+  };
+  return (
+    <div aria-label="Chat with the build's session" style={{ marginTop: 8 }}>
+      {log.length > 0 && (
+        <ul className="plain small" style={{ maxHeight: 240, overflowY: "auto" }}>
+          {log.map((m, i) => (
+            <li key={i} style={{ whiteSpace: "pre-wrap" }}>
+              <strong>{m.who === "you" ? "You" : "Builder"}:</strong> {m.text}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="row">
+        <input
+          className="grow"
+          placeholder={v.chatting ? "Replying…" : "Ask the build's session something"}
+          aria-label="Message to the build's session"
+          value={text}
+          disabled={v.held}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && !v.chatting && send()}
+        />
+        {v.chatting ? (
+          <button onClick={() => void act.run(() => call("verify.chat-stop", { id }), "Stopped the reply.").then(onDone)}>Stop</button>
+        ) : (
+          <button disabled={act.busy || v.held || !text.trim()} onClick={send} title="Resumes the build's own session with your message">
+            Send
+          </button>
+        )}
+      </div>
+      <Err error={act.error} />
+    </div>
   );
 }
 
