@@ -415,6 +415,8 @@ export interface ProviderImpl {
    * own (e.g. `claude --resume <id>` in a terminal). Resolves when that window closes.
    */
   openSession?(req: { sessionId: string; cwd: string }): Promise<void>;
+  /** Opens the vendor's own sign-in for you (e.g. a console running its login); resolves when it closes. */
+  signIn?(): Promise<void>;
   /**
    * Where this instance keeps its sessions. Another instance of the same type with the same scope
    * can resume them (Claude Code: its config folder); otherwise a failover hands off to a new

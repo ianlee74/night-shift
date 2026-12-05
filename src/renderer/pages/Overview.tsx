@@ -13,6 +13,8 @@ interface Problem {
   key: string;
   at: number;
   text: string;
+  /** A signed-out provider that can open its own sign-in. */
+  signIn?: boolean;
 }
 
 type Flash = "in" | "out" | "bad";
@@ -160,11 +162,29 @@ function useFlashes(g: WorkGrid | null) {
 
 function SystemRow({ p }: { p: Problem }) {
   const nav = useNav();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const [kind, id] = p.key.split(":");
+  const signIn = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const st = await call<{ ok: boolean; detail?: string }>("provider.sign-in", { name: id });
+      if (!st.ok) setErr(`Still not signed in: ${st.detail ?? "unknown"}`);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const action =
-    kind === "intake"
+    kind === "provider" && p.signIn
+      ? { label: busy ? "Waiting for the sign-in window…" : "Sign in", go: () => void signIn() }
+      : kind === "provider"
+        ? { label: "Enter key", go: () => nav.go("settings", { tab: "providers", id }) }
+        : kind === "intake"
       ? { label: "Open pipeline", go: () => nav.go("pipelines", { id }) }
-      : kind === "provider" || kind === "limit"
+      : kind === "limit"
         ? { label: "Open provider", go: () => nav.go("settings", { tab: "providers", id }) }
         : kind === "model"
           ? { label: "Open models", go: () => nav.go("settings", { tab: "models" }) }
@@ -174,8 +194,13 @@ function SystemRow({ p }: { p: Problem }) {
       <div className="row">
         <span>{p.text}</span>
         <span className="grow" />
-        {action && <button onClick={action.go}>{action.label}</button>}
+        {action && (
+          <button disabled={busy} onClick={action.go}>
+            {action.label}
+          </button>
+        )}
       </div>
+      <Err error={err} />
     </li>
   );
 }

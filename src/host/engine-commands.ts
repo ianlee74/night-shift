@@ -330,12 +330,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return rows;
       },
     },
+    "provider.sign-in": {
+      access: "write",
+      summary: "Opens a provider's own sign-in (e.g. Claude Code's login in a console window). Work waiting on it goes on once it's signed in.",
+      run: async (a: { name: string }) => e.signIn(resolve("provider", a.name)),
+    },
     "provider.clear-pause": {
       access: "write",
       summary: "Lifts a provider's usage-limit pause early (e.g. after you add credits).",
       run: (a: { name: string }) => {
         const id = resolve("provider", a.name);
         e.ai.clearPause(id);
+        e.wakeHeld();
         return { ok: true };
       },
     },
@@ -817,9 +823,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "engine.attention": {
       access: "read",
       summary: "Problems not tied to one item (an intake that can't be read, a provider that's signed out or paused).",
-      run: () => [
+      run: async () => [
         ...[...e.attention.entries()].map(([key, v]) => ({ key, ...v })),
-        ...[...e.ai.problems.entries()].map(([id, v]) => ({ key: `provider:${id}`, ...v })),
+        ...(await Promise.all([...e.ai.problems.entries()].map(async ([id, v]) => ({ key: `provider:${id}`, ...v, signIn: await e.ai.canSignIn(id) })))),
         ...s
           .listConfig("provider")
           .flatMap((p) => {

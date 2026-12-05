@@ -110,6 +110,7 @@ export class Engine {
       for (const h of hints) this.recordCreated(workId, { connector, ref: `${h.tool} ${JSON.stringify(h.input)}`, title: h.summary, role: "change", created: true, undo: { tool: h.tool, input: h.input, summary: h.summary } });
     };
     this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock);
+    this.ai.onSignedOut = (id, text) => this.publish("provider.signed-out", { id, name: this.store.getConfig("provider", id)?.name ?? id, text });
     this.bridges = new Bridges(this.gateway);
     this.machineId = this.store.setting<string | null>("machineId", null) ?? this.newMachineId();
   }
@@ -1269,6 +1270,26 @@ export class Engine {
       });
     this.track(done.catch(() => {}));
     return { session: s.session, cwd };
+  }
+
+  /** Lets work held by a provider or budget try again now (after a sign-in or a lifted pause). */
+  wakeHeld() {
+    const now = this.clock();
+    let n = 0;
+    for (const w of this.store.listWork({ active: true, limit: 100_000 })) {
+      if (!w.not_before || w.not_before <= now || this.running.has(w.id)) continue;
+      if (this.store.timeline(w.id).at(-1)?.kind !== "hold") continue;
+      this.store.update(w.id, { not_before: null });
+      n++;
+    }
+    return n;
+  }
+
+  /** Opens a provider's own sign-in; once it's signed in, work waiting on it goes on. */
+  async signIn(provider: string) {
+    const st = await this.ai.signIn(provider);
+    if (st?.ok) this.wakeHeld();
+    return st ?? { ok: false, detail: "unknown" };
   }
 
   isHeld(id: number) {
