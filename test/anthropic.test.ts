@@ -240,6 +240,8 @@ describe("agent runs through the Agent SDK", () => {
     expect(other.code).toBeUndefined();
     // A retried overload followed by a normal reply is a success.
     expect((await run(() => [init, err("overloaded"), asst("m2", "fine"), ok])).r?.text).toBe("done");
+    const rl = { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 2_000_000_000 } };
+    expect((await run(() => [init, rl, asst("m2", "fine"), ok])).r?.text).toBe("done");
     const mcp = (await run(() => [{ ...init, mcp_servers: [{ name: "c", status: "failed" }] }, asst("m1", "hi"), ok])).err;
     expect(mcp.message).toMatch(/MCP servers didn't connect: c \(failed\)/);
   });
