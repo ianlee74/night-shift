@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { pipeName, resolveHome } from "../shared/home.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
 import { callPipe, NotRunning, readToken } from "./client.js";
+import { complete, POWERSHELL_SCRIPT } from "./complete.js";
 
 /**
  * `ns`: talks to the running app over the pipe. Every app command is reachable with `ns call`; the
@@ -61,6 +62,9 @@ Usage: ns <command> [--json]
   secret list [scope] [id] | secret delete <scope> <id> <name>
   module list | module trust <name> [hash]
   import nightshift1 [--dry-run] [--home DIR]   One-time import of Night Shift 1's projects (automation off)
+
+  completion powershell          Prints tab completion; add to your profile with
+                                   ns completion powershell | Out-String | Invoke-Expression
 
   mcp-bridge                     Internal: the MCP server an AI run uses (needs a run's token)
 
@@ -359,7 +363,16 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === "__complete") return completeWords(argv.slice(1));
   const { pos, flags } = parse(argv);
+  if (pos[0] === "completion") {
+    if (pos[1] !== "powershell") {
+      console.error("Only PowerShell completion is available: ns completion powershell");
+      return EXIT.error;
+    }
+    process.stdout.write(POWERSHELL_SCRIPT);
+    return EXIT.ok;
+  }
   if (pos[0] === "mcp-bridge") {
     // Runs as the MCP server for one AI run; Night Shift passes the pipe and the run's token.
     const { runBridge } = await import("../bridge/index.js");
@@ -401,6 +414,21 @@ async function main(argv: string[]): Promise<number> {
     return r.error.code === "unauthorized" || r.error.code === "not_allowed" ? EXIT.notAllowed : EXIT.error;
   }
   console.log(json || !p.text ? JSON.stringify(r.result, null, 2) : p.text(r.result));
+  return EXIT.ok;
+}
+
+/** Tab completion candidates, one per line. Ids come from the app when it's running (quietly). */
+async function completeWords(args: string[]): Promise<number> {
+  const cur = (args[0] ?? "").replace(/^cur=/, "");
+  const ids = async (kind: string): Promise<string[]> => {
+    const home = resolveHome(dev);
+    const token = readToken(home);
+    if (!token) return [];
+    const cmd = kind === "work" ? "work.list" : `${kind}.list`;
+    const r = await callPipe(pipeName(home, dev), token, cmd, kind === "work" ? { active: true, limit: 200 } : {}, 1500);
+    return r.ok && Array.isArray(r.result) ? (r.result as { id: string | number }[]).map((x) => String(x.id)) : [];
+  };
+  for (const w of await complete(HELP, args.slice(1), cur, ids)) console.log(w);
   return EXIT.ok;
 }
 

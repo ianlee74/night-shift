@@ -397,6 +397,10 @@ in [GITHUB.md](GITHUB.md).
   - `ns pipeline export <id> > p.yml` writes a pipeline with its workers and connectors, listing
     secret names but never values. `ns pipeline import p.yml [--dry-run]` makes them elsewhere with
     automation off and prints the secrets to set.
+  - **Tab completion:** `ns completion powershell` prints a completer for command words (taken
+    from the help text) and for pipeline, worker, connector, provider and active work ids (asked of
+    the running app, with a short timeout; nothing when it's down). Night Shift doesn't edit your
+    profile; add `ns completion powershell | Out-String | Invoke-Expression` to it yourself.
 - **Processes** are spawned with argument arrays only, never through a shell.
 - **Verify commands:** `ns verify list`, `ns verify approve <id> ["note"]`, `ns verify changes <id>
   "notes"`, `ns verify preview <id> [--stop]`, `ns verify open <id>` (the folder), `ns verify
@@ -458,6 +462,5 @@ These parts of the plan aren't built yet:
   screenshots on the card;
 - copying a session's transcript between Claude Code accounts (config folders): failover to
   another account always hands off with a summary instead of resuming;
-- PowerShell tab completion;
 - Windows notification action buttons (Electron supports them only on macOS);
 - Slack DM approvals.
