@@ -200,6 +200,25 @@ describe("design a pipeline", () => {
     expect(st.runs).toHaveLength(1);
   });
 
+  it("imports only the draft you reviewed", async () => {
+    const { e, dz, home, cmd } = setup();
+    const c = await cmd("design.start");
+    st.script = [{ tool: "write_draft", args: { id: "dz", yaml: stringifyYaml(goodDoc()) } }];
+    await cmd("design.say", { id: c.id, text: "go" });
+    await dz.idle();
+    // The file changes after its summary was shown: Import stops and shows the new summary instead.
+    const edited = goodDoc();
+    edited.pipelines[0]!.name = "Edited";
+    fs.writeFileSync(path.join(home, "pipelines", "dz.night-shift.yml"), stringifyYaml(edited));
+    await expect(cmd("design.import", { id: c.id })).rejects.toThrow(/changed since you reviewed it/);
+    expect(e.store.listConfig("pipeline")).toEqual([]);
+    const shown = await cmd("design.show", { id: c.id });
+    expect(shown.chat.draft.summary.pipelines[0].name).toBe("Edited");
+    // Clicking Import again imports what is now shown.
+    await cmd("design.import", { id: c.id });
+    expect(e.store.getConfig("pipeline", "dz")!.name).toBe("Edited");
+  });
+
   it("won't overwrite a file it didn't write", async () => {
     const { dz, home, cmd } = setup();
     fs.mkdirSync(path.join(home, "pipelines"), { recursive: true });

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -126,6 +126,8 @@ export interface DesignDraft {
   ok: boolean;
   error?: string;
   summary?: DraftSummary;
+  /** Hash of the file content this check (and its summary) is about. */
+  hash?: string;
   checkedAt: number;
 }
 
@@ -331,11 +333,12 @@ export class Designer {
     let draft: DesignDraft;
     try {
       const yaml = fs.readFileSync(file, "utf8");
+      const hash = sha(yaml);
       const problems = secretProblems(yaml);
       if (problems.length) throw new Error(`No secret values in the file: ${problems.join("; ")}`);
       const r = await dispatch(this.d.table(), "pipeline.import", { yaml, dryRun: true }, { origin: "ui" });
       if (!r.ok) throw new Error(r.error.message);
-      draft = { id, path: file, ok: true, summary: this.summarize(r.result as any), checkedAt: this.now() };
+      draft = { id, path: file, ok: true, summary: this.summarize(r.result as any), hash, checkedAt: this.now() };
     } catch (e) {
       draft = { id, path: file, ok: false, error: (e as Error).message, checkedAt: this.now() };
     }
@@ -374,9 +377,13 @@ export class Designer {
     if (c.replying) throw new CommandFailure("busy", "It's still answering; wait for the reply or stop it");
     if (!c.draft) throw new CommandFailure("bad_args", "There's no draft to import yet.");
     if (c.imported) throw new CommandFailure("bad_args", "This draft is already imported.");
+    const seen = c.draft.ok ? c.draft.hash : undefined;
     const d = await this.check(c, c.draft.id, c.draft.path);
     if (!d.ok) throw new CommandFailure("failed", `The draft doesn't pass its check: ${d.error}`);
+    // Import only what you reviewed: if the file changed since its summary was shown, show the new one first.
+    if (!seen || d.hash !== seen) throw new CommandFailure("changed", "The draft changed since you reviewed it. Look over the new summary, then click Import again.");
     const yaml = fs.readFileSync(d.path, "utf8");
+    if (sha(yaml) !== seen) throw new CommandFailure("changed", "The draft changed while importing. Look over the new summary, then click Import again.");
     const r = await dispatch(this.d.table(), "pipeline.import", { yaml, dryRun: false }, { origin: "ui" });
     if (!r.ok) throw new CommandFailure(r.error.code, r.error.message);
     const out = r.result as { pipelines: { id: string; name: string }[] };
@@ -386,6 +393,8 @@ export class Designer {
     return c.imported;
   }
 }
+
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** The chat's commands. Only these change anything, and import runs only when you call it. */
 export function designCommands(dz: Designer): CommandTable {
