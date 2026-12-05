@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Modal, ModelOverrides, SchemaForm, Toggle, type Choice, type ModelsByProvider } from "../../components";
 import { call, cls, useAction, useCall } from "../../lib";
 import type { Connector } from "./Connectors";
+import { lineDiff } from "../../../shared/diff";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
 
 /**
@@ -26,6 +27,8 @@ export interface Worker {
   intervalSec: number;
   models?: Record<string, Choice[]>;
   verify?: VerifySetting;
+  /** Prompts read from a file instead of the config, by prompt key. */
+  promptFiles?: Record<string, string>;
 }
 interface VerifySetting {
   mode: "off" | "always" | "when";
@@ -267,6 +270,10 @@ function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel
         <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => set({ config })} />
       </section>
 
+      {((type?.prompts?.length ?? 0) > 0 || (v.verify?.mode === "when" && v.verify.when)) && (
+        <PromptsEditor w={v} saved={w} isNew={isNew} keys={type?.prompts ?? []} onChange={(promptFiles) => set({ promptFiles })} onReverted={() => onSaved(w.id)} />
+      )}
+
       <section className="card">
         <h2>Grants</h2>
         <p className="dim small">The connectors this worker may use. Read lets it look; write lets it change things there (writes on a builder or triage go through approvals).</p>
@@ -387,5 +394,122 @@ function VerifyEditor({ v, onChange }: { v?: VerifySetting; onChange(v: VerifySe
         />
       </Field>
     </section>
+  );
+}
+
+interface PromptVersion {
+  version: number;
+  hash: string;
+  text: string;
+  source: string;
+  at: number;
+}
+interface PromptInfo {
+  key: string;
+  file: string | null;
+  text: string | null;
+  current: number | null;
+  versions: PromptVersion[];
+}
+
+const VERIFY_PROMPT = "verify.when";
+const promptLabel = (key: string) => (key === VERIFY_PROMPT ? "Your check's rule" : key[0]!.toUpperCase() + key.slice(1));
+
+/**
+ * Where each prompt comes from (written in the app, or read from a file each time a step starts),
+ * and its saved versions with a compare and a revert.
+ */
+function PromptsEditor({ w, saved, isNew, keys, onChange, onReverted }: { w: Worker; saved: Worker; isNew: boolean; keys: string[]; onChange(f: Record<string, string>): void; onReverted(): void }) {
+  const files = w.promptFiles ?? {};
+  const [history, setHistory] = useState<string | null>(null);
+  const setFile = (key: string, path: string | undefined) => {
+    const { [key]: _old, ...rest } = files;
+    onChange(path === undefined ? rest : { ...rest, [key]: path });
+  };
+  const all = [...keys, ...(saved.verify?.mode === "when" && saved.verify.when ? [VERIFY_PROMPT] : [])];
+  return (
+    <section className="card">
+      <h2>Prompts</h2>
+      <p className="dim small">Each version is kept. Every AI call records which version it used.</p>
+      {all.map((key) => (
+        <div key={key} className="stack" style={{ gap: 4 }}>
+          <div className="row">
+            <strong>{promptLabel(key)}</strong>
+            {key !== VERIFY_PROMPT && (
+              <select aria-label={`${key} source`} value={files[key] !== undefined ? "file" : "app"} onChange={(e) => setFile(key, e.target.value === "file" ? (files[key] ?? "") : undefined)}>
+                <option value="app">Written in the app</option>
+                <option value="file">Read from a file</option>
+              </select>
+            )}
+            <span className="grow" />
+            {!isNew && <button onClick={() => setHistory(key)}>History…</button>}
+          </div>
+          {files[key] !== undefined ? (
+            <Field label="File" help="Read each time a step starts (up to 256 KB). If it can't be read, the step fails and says why.">
+              <input className="grow" placeholder="C:\path\to\instructions.md" value={files[key]} onChange={(e) => setFile(key, e.target.value)} />
+            </Field>
+          ) : (
+            <p className="dim small">{key === VERIFY_PROMPT ? "Edit it under Your check." : "Edit it under Settings above."}</p>
+          )}
+        </div>
+      ))}
+      {history && <PromptHistory worker={saved} keyName={history} onClose={() => setHistory(null)} onReverted={() => (setHistory(null), onReverted())} />}
+    </section>
+  );
+}
+
+function PromptHistory({ worker, keyName, onClose, onReverted }: { worker: Worker; keyName: string; onClose(): void; onReverted(): void }) {
+  const info = useCall<PromptInfo[]>("worker.prompts", { id: worker.id }, ["config.changed"]);
+  const act = useAction();
+  const p = info.data?.find((x) => x.key === keyName);
+  const [pick, setPick] = useState<number | null>(null);
+  const versions = p?.versions ?? [];
+  const chosen = versions.find((v) => v.version === pick) ?? versions[1] ?? versions[0];
+  const against = versions.find((v) => v.version === p?.current) ?? versions[0];
+  return (
+    <Modal title={`${promptLabel(keyName)}: history`} onClose={onClose}>
+      {info.loading && !info.data ? (
+        <Loading />
+      ) : !versions.length ? (
+        <Empty>No saved versions yet.</Empty>
+      ) : (
+        <div className="stack">
+          <div className="row">
+            <Field label="Compare">
+              <select value={chosen?.version} onChange={(e) => setPick(Number(e.target.value))}>
+                {versions.map((v) => (
+                  <option key={v.version} value={v.version}>
+                    v{v.version} · {new Date(v.at).toLocaleString()} · {v.source === "app" ? "app" : "file"}
+                    {v.version === p?.current ? " (in use)" : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <span className="dim small">with v{against?.version} (in use)</span>
+            <span className="grow" />
+            <button className="primary" disabled={!chosen || chosen.version === p?.current || act.busy} onClick={() => void act.run(() => call("worker.prompt-revert", { id: worker.id, key: keyName, version: chosen!.version })).then((r) => r && onReverted())}>
+              Use v{chosen?.version} again
+            </button>
+          </div>
+          {chosen?.source.startsWith("file:") && <p className="dim small">Read from {chosen.source.slice(5)}. Using it again copies this text into the app.</p>}
+          <Err error={act.error} />
+          <LineDiff from={chosen?.text ?? ""} to={against?.text ?? ""} />
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function LineDiff({ from, to }: { from: string; to: string }) {
+  const d = lineDiff(from, to);
+  if (from === to) return <p className="dim small">Same text.</p>;
+  return (
+    <pre className="diff" style={{ maxHeight: 400, overflow: "auto", whiteSpace: "pre-wrap" }}>
+      {d.map((r, k) => (
+        <div key={k} className={cls(r.op === "-" && "diff-del", r.op === "+" && "diff-add")}>
+          {r.op} {r.line}
+        </div>
+      ))}
+    </pre>
   );
 }

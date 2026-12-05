@@ -152,6 +152,29 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
 - **Dry run** (`pipeline.try`): write tools are refused, nothing is saved, and image generation is
   refused.
 
+### Prompts
+
+A worker module lists the config keys that hold prompts the owner writes (`prompts: ["instructions"]`).
+For each of them, and for a builder's verify rule (`verify.when`):
+- **Versions.** Every saved text that differs from the last one becomes a new version
+  (`prompt_versions`: worker, key, version, a sha256 prefix, text, source, time). Workers saved
+  before this existed get their current text as version 1 at startup.
+- **From a file.** `promptFiles: {key: path}` reads the prompt from a file each time a step starts
+  (up to 256 KB). A file that can't be read fails the step with the reason, and the normal retries
+  apply. Each new file content is saved as a version with source `file:<path>`. Only the module's
+  own prompt keys are accepted.
+- **What a call used.** Every AI call a step makes records the versions in `ai_calls.prompts`, e.g.
+  `{"instructions": "v3"}`.
+- **Revert.** `worker.prompt-revert` puts an old version's text back as the in-app prompt (dropping
+  that key's file) and saves it as a new version; history is never rewritten.
+- **Import.** A pipeline file never brings prompt file paths: they point at the other machine, and
+  reading one could send any local file to a provider. Imported workers keep their in-app prompts,
+  and the import lists the paths it left out.
+
+The Workers page shows each prompt's source, a file path field, and a History view with a line
+diff against the version in use. CLI: `ns worker prompt <id> [--history]`,
+`ns worker prompt-revert <id> <key> <version>`.
+
 ## 4. AI
 
 - **Gateway:** `src/core/ai.ts` routes every call and records it in `ai_calls`. A record holds:
@@ -427,7 +450,6 @@ These parts of the plan aren't built yet:
   screenshots on the card;
 - copying a session's transcript between Claude Code accounts (config folders): failover to
   another account always hands off with a summary instead of resuming;
-- prompt version history;
 - transcript retention pruning;
 - PowerShell tab completion;
 - Windows notification action buttons (Electron supports them only on macOS);

@@ -54,6 +54,7 @@ export default defineWorker({
   title: "Code builder",
   role: "builder",
   description: "Builds a code change in its own git worktree with an AI run, commits and pushes the branch, and hands it on as a pull request.",
+  prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
       /** The GitHub connector. Empty: the one the item came from. */

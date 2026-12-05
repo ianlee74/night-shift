@@ -5,7 +5,7 @@ import { z } from "zod";
 import { eventsOf } from "../providers/claude-code.js";
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import type { Engine } from "../core/engine.js";
-import { verifyOf, type WorkRow } from "../core/store.js";
+import { VERIFY_PROMPT, verifyOf, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
 import { TEMPLATES, type TemplateConfigs } from "../core/templates.js";
 import { TASK_KINDS } from "../core/ai.js";
@@ -97,6 +97,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       if (!m) throw bad(`Worker module "${v.module}" isn't installed.`);
       if (m.role !== v.role) throw bad(`"${v.module}" is a ${m.role} module, not ${v.role}.`);
       check(m.configSchema, v.config, m.title);
+      for (const key of Object.keys(v.promptFiles ?? {}))
+        if (!(m.prompts ?? []).includes(key)) throw bad(`${m.title} has no prompt "${key}"${m.prompts?.length ? ` (it has ${m.prompts.join(", ")})` : ""}.`);
       for (const g of v.grants) if (!s.getConfig("connector", g.connector) && !planned?.connectors.has(g.connector)) throw bad(`Grant names connector "${g.connector}", which doesn't exist.`);
     } else if (kind === "provider") {
       const m = r.providers.get(v.type);
@@ -177,7 +179,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     const r = e.registry;
     return [
       ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
-      ...[...r.workers.values()].map((m) => ({ kind: "worker" as const, name: m.name, title: m.title, description: m.description, role: m.role, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
+      ...[...r.workers.values()].map((m) => ({ kind: "worker" as const, name: m.name, title: m.title, description: m.description, role: m.role, prompts: m.prompts ?? [], secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
   };
@@ -536,9 +538,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         }
         if (!doc || doc.nightShift !== 1) throw bad("Not a Night Shift pipeline file (no `nightShift: 1`).");
         const arr = (v: unknown) => (Array.isArray(v) ? v : []);
-        const out = applyConfigs({ connectors: arr(doc.connectors), workers: arr(doc.workers), pipelines: arr(doc.pipelines) }, "Change the ids in the file, or remove the existing ones.", !!a.dryRun);
+        // A prompt file is a path on the machine that wrote the file; reading it could send any local
+        // file to an AI provider, so imported workers keep their in-app prompts and the paths are listed.
+        const droppedPromptFiles: { worker: string; key: string; path: string }[] = [];
+        const workers = arr(doc.workers).map((w: any) => {
+          if (!w || typeof w !== "object" || !w.promptFiles || typeof w.promptFiles !== "object") return w;
+          for (const [key, p] of Object.entries(w.promptFiles)) droppedPromptFiles.push({ worker: String(w.id), key, path: String(p) });
+          const { promptFiles: _drop, ...rest } = w;
+          return rest;
+        });
+        const out = applyConfigs({ connectors: arr(doc.connectors), workers, pipelines: arr(doc.pipelines) }, "Change the ids in the file, or remove the existing ones.", !!a.dryRun);
         const secrets = arr(doc.secrets).filter((x: any) => x && typeof x.scope === "string" && typeof x.id === "string" && typeof x.name === "string");
-        return { ...out, secrets, dryRun: !!a.dryRun };
+        return { ...out, secrets, droppedPromptFiles, dryRun: !!a.dryRun };
       },
     },
     "pipeline.check-now": {
@@ -571,6 +582,42 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const next = { ...w, enabled: true, automation: a.automation ?? w.automation };
         s.putConfig("worker", next);
         return { id: w.id, enabled: true, automation: next.automation };
+      },
+    },
+    "worker.prompts": {
+      access: "read",
+      summary: "A worker's prompts: where each comes from now, and its saved versions (newest first).",
+      run: (a: { id: string }) => {
+        const w = s.getConfig("worker", resolve("worker", a.id))!;
+        const m = e.registry.workers.get(w.module);
+        const cfg = (w.config ?? {}) as Record<string, unknown>;
+        const keys = [...(m?.prompts ?? []), ...(w.verify?.when ? [VERIFY_PROMPT] : [])];
+        return keys.map((key) => {
+          const file = key === VERIFY_PROMPT ? undefined : w.promptFiles?.[key];
+          const text = key === VERIFY_PROMPT ? w.verify?.when : typeof cfg[key] === "string" ? (cfg[key] as string) : undefined;
+          const versions = s.promptHistory(w.id, key);
+          const current = file ? versions.find((v) => v.source === `file:${path.resolve(file)}`) : versions.find((v) => v.source === "app" && v.text === text);
+          return { key, file: file ?? null, text: text ?? null, current: current?.version ?? null, versions };
+        });
+      },
+    },
+    "worker.prompt-revert": {
+      access: "write",
+      summary: "Puts an earlier prompt version back as the worker's in-app prompt (saved as a new version).",
+      run: (a: { id: string; key: string; version: number }) => {
+        const w = s.getConfig("worker", resolve("worker", a.id))!;
+        const old = s.promptHistory(w.id, a.key).find((v) => v.version === Number(a.version));
+        if (!old) throw bad(`${w.name} has no version ${a.version} of "${a.key}".`);
+        let next: any;
+        if (a.key === VERIFY_PROMPT) {
+          if (!w.verify) throw bad(`${w.name} has no verify rule.`);
+          next = { ...w, verify: { ...w.verify, mode: "when", when: old.text } };
+        } else {
+          const { [a.key]: _f, ...files } = w.promptFiles ?? {};
+          next = { ...w, config: { ...((w.config ?? {}) as object), [a.key]: old.text }, promptFiles: files };
+        }
+        s.putConfig("worker", validate("worker", next));
+        return { id: w.id, key: a.key, version: s.promptHistory(w.id, a.key)[0]?.version ?? null };
       },
     },
     "worker.disable": {

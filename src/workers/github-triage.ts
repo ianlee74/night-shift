@@ -34,6 +34,7 @@ export default defineWorker({
   title: "GitHub issue triage",
   role: "triage",
   description: "Researches each GitHub issue in the repo, posts a spec and marks it ready, closes it, or asks a question on it.",
+  prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
       /** The GitHub connector to write to. Empty: the one the item came from. */

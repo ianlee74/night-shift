@@ -534,6 +534,11 @@ export interface WorkerModule {
   description?: string;
   configSchema?: SchemaFactory;
   /**
+   * Config keys (top-level strings) that hold prompts the owner writes. Night Shift keeps their
+   * version history, lets each come from a file instead, and records which version a run used.
+   */
+  prompts?: string[];
+  /**
    * Secrets each worker of this module needs (an API key for a service it calls directly, say).
    * They're set per worker in Settings → Workers and read with `ctx.secrets.get(name)`.
    */

@@ -24,6 +24,7 @@ export default defineWorker({
   title: "Reply builder",
   role: "builder",
   description: "Drafts a reply to a ticket or a message from the work and its context. Doesn't post it.",
+  prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
       /** Tone, what to include, what never to promise; written by the owner. */
