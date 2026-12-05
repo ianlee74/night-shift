@@ -51,3 +51,15 @@ Decisions made while working unattended, for the owner to confirm or change.
   across all its entries to that target.
 - **Switching back** happens at the next resume (a retry, a rework, a verify change), not in the
   middle of a running turn.
+
+## Data retention
+
+- **Failed work's transcripts are kept** until the item is retried to done or cancelled, since a
+  retry resumes the session. Say if failed work should expire too.
+- **Only transcripts are pruned.** Builders don't save screenshots yet, so there are none to prune.
+
+## Tab completion
+
+- **The installer doesn't edit your PowerShell profile.** `ns completion powershell` prints the
+  script; add `ns completion powershell | Out-String | Invoke-Expression` to your profile yourself.
+  Say if the installer should offer to do it.
