@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import logo from "../../build/icon.svg?url";
 import type { AppStatus } from "../shared/protocol";
+import { Suggestions, type ModelsByProvider } from "./components";
 import { cls, NavContext, PAGES, useCall, type Nav, type PageId, type Params } from "./lib";
 import { Flow } from "./pages/Flow";
 import { Lanes } from "./pages/Lanes";
@@ -42,6 +43,7 @@ export function App() {
   const [palette, setPalette] = useState(false);
   const { status, error } = useStatus();
   const needs = useCall<unknown[]>("needs.list", {}, ["needs.changed", "work.changed", "app.ready"]);
+  const suggestions = useSuggestions();
   const paused = status?.paused ?? false;
   const togglePause = () => void window.nightShift.call(paused ? "app.resume" : "app.pause");
 
@@ -75,59 +77,79 @@ export function App() {
   const key = `${p}:${where.n}`;
   return (
     <NavContext.Provider value={nav}>
-      <div className="shell">
-        <nav className="side" aria-label="Pages">
-          <div className="brand">
-            <img src={logo} alt="" width={22} height={22} />
-            Night Shift
-          </div>
-          {PAGES.map((pg) => (
-            <button key={pg.id} className={cls("nav", pg.id === p && "on")} aria-current={pg.id === p ? "page" : undefined} onClick={() => nav.go(pg.id)}>
-              {pg.label}
-              {pg.id === "needs" && needCount > 0 && (
-                <span className="badge amber" aria-hidden="true">
-                  {needCount}
-                </span>
-              )}
-            </button>
-          ))}
-          <div className="side-foot dim">
-            <span className="kbd">Ctrl</span> <span className="kbd">K</span> to jump
-          </div>
-        </nav>
-        <main className="main">
-          <header className="top">
-            <h1>{PAGES.find((x) => x.id === p)!.label}</h1>
-            <span className="grow" />
-            {error && <span className="bad small">Engine: {error}</span>}
-            <button className={paused ? "pause on" : "pause"} onClick={togglePause} disabled={!status} title="Global pause: no new work starts anywhere. Running turns finish.">
-              {paused ? "Paused · Resume" : "Pause all"}
-            </button>
-          </header>
-          {p === "overview" ? (
-            <Overview key={key} />
-          ) : p === "flow" ? (
-            <Flow key={key} />
-          ) : p === "lanes" ? (
-            <Lanes key={key} />
-          ) : p === "work" ? (
-            <Work key={key} />
-          ) : p === "needs" ? (
-            <Needs key={key} />
-          ) : p === "verify" ? (
-            <Verify key={key} />
-          ) : p === "runs" ? (
-            <Runs key={key} />
-          ) : p === "usage" ? (
-            <Usage key={key} />
-          ) : p === "pipelines" ? (
-            <Pipelines key={key} />
-          ) : (
-            <Settings key={key} status={status} />
-          )}
-        </main>
-      </div>
-      {palette && <Palette paused={paused} onClose={() => setPalette(false)} />}
+      <Suggestions.Provider value={suggestions}>
+        <div className="shell">
+          <nav className="side" aria-label="Pages">
+            <div className="brand">
+              <img src={logo} alt="" width={22} height={22} />
+              Night Shift
+            </div>
+            {PAGES.map((pg) => (
+              <button key={pg.id} className={cls("nav", pg.id === p && "on")} aria-current={pg.id === p ? "page" : undefined} onClick={() => nav.go(pg.id)}>
+                {pg.label}
+                {pg.id === "needs" && needCount > 0 && (
+                  <span className="badge amber" aria-hidden="true">
+                    {needCount}
+                  </span>
+                )}
+              </button>
+            ))}
+            <div className="side-foot dim">
+              <span className="kbd">Ctrl</span> <span className="kbd">K</span> to jump
+            </div>
+          </nav>
+          <main className="main">
+            <header className="top">
+              <h1>{PAGES.find((x) => x.id === p)!.label}</h1>
+              <span className="grow" />
+              {error && <span className="bad small">Engine: {error}</span>}
+              <button className={paused ? "pause on" : "pause"} onClick={togglePause} disabled={!status} title="Global pause: no new work starts anywhere. Running turns finish.">
+                {paused ? "Paused · Resume" : "Pause all"}
+              </button>
+            </header>
+            {p === "overview" ? (
+              <Overview key={key} />
+            ) : p === "flow" ? (
+              <Flow key={key} />
+            ) : p === "lanes" ? (
+              <Lanes key={key} />
+            ) : p === "work" ? (
+              <Work key={key} />
+            ) : p === "needs" ? (
+              <Needs key={key} />
+            ) : p === "verify" ? (
+              <Verify key={key} />
+            ) : p === "runs" ? (
+              <Runs key={key} />
+            ) : p === "usage" ? (
+              <Usage key={key} />
+            ) : p === "pipelines" ? (
+              <Pipelines key={key} />
+            ) : (
+              <Settings key={key} status={status} />
+            )}
+          </main>
+        </div>
+        {palette && <Palette paused={paused} onClose={() => setPalette(false)} />}
+      </Suggestions.Provider>
     </NavContext.Provider>
   );
+}
+
+/**
+ * What settings fields suggest while typing: the configured providers' models, and the kinds of
+ * work and results already in use by workers and pipelines.
+ */
+function useSuggestions(): Record<string, string[]> {
+  const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
+  const workers = useCall<{ accepts?: { type: string }[]; config?: Record<string, unknown> }[]>("worker.list", {}, ["config.changed", "app.ready"]);
+  const pipelines = useCall<{ routes?: { type: string }[] }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
+  return useMemo(() => {
+    const model = new Set<string>();
+    for (const p of Object.values(models.data ?? {})) for (const m of p.models) model.add(m.id);
+    const kind = new Set<string>();
+    for (const w of workers.data ?? []) for (const a of w.accepts ?? []) if (a.type) kind.add(a.type);
+    for (const p of pipelines.data ?? []) for (const r of p.routes ?? []) if (r.type) kind.add(r.type);
+    return { model: [...model].sort(), kind: [...kind].sort() };
+  }, [models.data, workers.data, pipelines.data]);
 }
