@@ -275,8 +275,10 @@ export default defineProvider({
       if (timedOut) throw new Error(`The run took longer than ${cfg.runTimeoutMin} minutes and was stopped`);
       const why = [mcpError, apiError, thrown ? String((thrown as Error).message ?? thrown) : "", ...(result?.errors ?? []), result?.is_error ? String(result?.result ?? "") : ""].filter(Boolean).join("; ");
       if (resume && !result?.session_id && /no conversation found|session .* not found/i.test(why)) return { text: "", missingSession: true };
-      if (limited) throw perr("usage_limit", `${ctx.name} is rate limited${limited.resetsAt ? ` until ${limited.resetsAt}` : ""}.`, limited.resetsAt);
-      if (!result || result.is_error || result.subtype !== "success" || apiError || mcpError || thrown) throw classify(why, apiError) ?? new Error(`${ctx.name}: ${why.slice(0, 300) || "the run ended without a result"}`);
+      const succeeded = !!result && !result.is_error && result.subtype === "success" && !apiError && !mcpError && !thrown;
+      // A rejected request the SDK retried past doesn't undo a finished run.
+      if (limited && !succeeded) throw perr("usage_limit", `${ctx.name} is rate limited${limited.resetsAt ? ` until ${limited.resetsAt}` : ""}.`, limited.resetsAt);
+      if (!succeeded) throw classify(why, apiError) ?? new Error(`${ctx.name}: ${why.slice(0, 300) || "the run ended without a result"}`);
       const mu = Object.values(result.modelUsage ?? {}) as any[];
       const total = (k: string, alt: string) => (mu.length ? mu.reduce((n, u) => n + (Number(u?.[k]) || 0), 0) : Number(result.usage?.[alt]) || 0);
       return {
