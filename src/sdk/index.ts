@@ -102,6 +102,8 @@ export interface ConnectorInstanceCtx {
   secret(name: string): Promise<string | undefined>;
   log(msg: string): void;
   z: Zod;
+  /** A folder of this instance's own, for state it keeps on disk (providers only; created on first use). */
+  dataDir?: string;
   /**
    * Tells Night Shift the intake has something new (e.g. a file watcher fired), so pipelines that
    * read this connector poll it soon instead of waiting for their interval. Polls stay the source

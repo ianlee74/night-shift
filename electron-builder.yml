@@ -9,6 +9,9 @@ directories:
 files:
   - out/**
   - package.json
+# The Claude Agent SDK runs a native binary, which can't run from inside app.asar.
+asarUnpack:
+  - node_modules/@anthropic-ai/claude-agent-sdk-*/**
 extraResources:
   # `ns` on the PATH: the installer adds resources\bin to the user's PATH.
   - from: build/bin

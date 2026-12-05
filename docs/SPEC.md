@@ -252,7 +252,23 @@ for a day per provider (`models.list --refresh`).
   - The key is required before any call, so the SDK never falls back to `ANTHROPIC_API_KEY` or
     other credentials on the machine. A bad key is `signed_out`; billing errors and spend limits
     are `usage_limit`; rate limits and overloads are retried, then pause it briefly.
-  - Usage includes cache reads and writes, priced from the Models page. No agent runs.
+  - Usage includes cache reads and writes, priced from the Models page.
+  - `run` (agent runs) goes through the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) with
+    the same key:
+    - The run's process gets only OS variables, this key, the instance's `baseUrl`, and a config
+      folder of the instance's own (`providers/<id>/claude` in the home). It loads no settings
+      files (`settingSources: []`), so no stored sign-in or project settings apply.
+    - The run's tools, allow and deny rules and MCP servers are passed as given, with
+      `permissionMode: "dontAsk"`: anything that would ask is refused. A dry run keeps read-only
+      tools.
+    - Sessions resume with the same id; a session that was never written starts fresh. They live
+      in the instance's config folder, so a failover to another instance hands off with a summary.
+    - Live usage is reported per API message, so budgets can stop a run mid-way; the final cost is
+      the SDK's own figure.
+    - A refused key is `signed_out`; a rate limit or billing error is `usage_limit`.
+    - The SDK's bundled Claude Code binary is unpacked from `app.asar` when packaged; `claudePath`
+      points at another one. `runTimeoutMin` (default 60) and `maxTurns` limit a run.
+    - Every model it lists is tagged `agent`.
 - **OpenAI** (`openai`):
   - `ask` uses the Responses API with a strict JSON schema output.
   - `generateImage` uses the Images API (`gpt-image-*` models).
