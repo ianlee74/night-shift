@@ -1,7 +1,10 @@
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import { afterEach, describe, expect, it } from "vitest";
-import anthropic, { apiSchema, capabilitiesOf } from "../src/providers/anthropic.js";
+import anthropic, { apiSchema, capabilitiesOf, setAgentQuery } from "../src/providers/anthropic.js";
 import type { ProviderImpl } from "../src/sdk/index.js";
 
 /** The Anthropic API provider against a fake Messages/Models server. */
@@ -153,10 +156,85 @@ describe("Anthropic API provider", () => {
     const p = await make(f.url);
     const models = await p.listModels!();
     expect(models.map((m) => m.id)).toEqual(["big-1", "plain-1"]);
-    expect(models[0]).toMatchObject({ title: "Big", released: "2026-10-01", capabilities: ["ask", "vision", "long-context"] });
-    expect(models[1]!.capabilities).toEqual([]);
+    expect(models[0]).toMatchObject({ title: "Big", released: "2026-10-01", capabilities: ["ask", "agent", "vision", "long-context"] });
+    expect(models[1]!.capabilities).toEqual(["agent"]);
     expect(models[1]!.description).toMatch(/Deprecated/);
-    expect(capabilitiesOf({ capabilities: null })).toEqual(["ask"]);
+    expect(capabilitiesOf({ capabilities: null })).toEqual(["ask", "agent"]);
     expect(await p.status!()).toMatchObject({ ok: true });
+  });
+});
+
+describe("agent runs through the Agent SDK", () => {
+  const run = async (msgs: (opts: any) => any[], over: Partial<import("../src/sdk/index.js").ProviderRunRequest> = {}, key: string | undefined = "sk-ant-test") => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-agent-"));
+    const calls: any[] = [];
+    setAgentQuery(({ prompt, options }) => {
+      calls.push({ prompt, options });
+      return (async function* () {
+        for (const m of msgs(options)) {
+          if (m === "throw") throw new Error("Claude Code process exited with code 1: Invalid API key");
+          yield m;
+        }
+      })();
+    });
+    const events: any[] = [];
+    const p = (await anthropic.create({ id: "a", name: "Anthropic", config: anthropic.configSchema!(z).parse({ model: "m-cfg" }), secret: async () => key, log: () => {}, z, dataDir: dir } as any)) as ProviderImpl;
+    const req = { prompt: "do it", cwd: dir, sessionId: "s-1", resume: false, tools: ["Read", "Edit", "Bash(git:*)"], allowedTools: ["Read", "Edit", "mcp__c__read"], deniedTools: ["Bash"], mcpServers: { c: { command: "node", args: ["b.js"], env: { T: "1" } } }, transcriptPath: path.join(dir, "t", "s-1.jsonl"), dryRun: false, signal: new AbortController().signal, onEvent: (e: any) => events.push(e), ...over };
+    try {
+      return { r: await p.run!(req), calls, events, dir, err: undefined as any };
+    } catch (err) {
+      return { r: undefined, calls, events, dir, err: err as any };
+    } finally {
+      setAgentQuery(null);
+    }
+  };
+  const init = { type: "system", subtype: "init", session_id: "s-1", model: "m-cfg", mcp_servers: [{ name: "c", status: "connected" }] };
+  const asst = (id: string, text: string, input = 10) => ({ type: "assistant", message: { id, content: [{ type: "text", text }], usage: { input_tokens: input, output_tokens: 2 } } });
+  const ok = { type: "result", subtype: "success", is_error: false, result: "done", session_id: "s-1", total_cost_usd: 0.25, modelUsage: { "m-cfg": { inputTokens: 30, outputTokens: 4, cacheReadInputTokens: 5, cacheCreationInputTokens: 1 } } };
+
+  it("passes only the run's tools, rules, servers and this key, and reports usage", async () => {
+    process.env.NS_SHOULD_NOT_LEAK = "x";
+    const { r, calls, events, dir } = await run(() => [init, asst("m1", "hi"), asst("m1", "hi"), asst("m2", "more", 20), ok]);
+    delete process.env.NS_SHOULD_NOT_LEAK;
+    const o = calls[0].options;
+    expect(o).toMatchObject({ cwd: dir, model: "m-cfg", sessionId: "s-1", permissionMode: "dontAsk", settingSources: [], tools: ["Read", "Edit", "Bash"], allowedTools: ["Read", "Edit", "mcp__c__read"], disallowedTools: ["Bash"], mcpServers: { c: { type: "stdio", command: "node", args: ["b.js"], env: { T: "1" } } } });
+    expect(o.resume).toBeUndefined();
+    expect(o.env.ANTHROPIC_API_KEY).toBe("sk-ant-test");
+    expect(o.env.CLAUDE_CONFIG_DIR).toBe(path.join(dir, "claude"));
+    expect(o.env.NS_SHOULD_NOT_LEAK).toBeUndefined();
+    expect(Object.keys(o.env).some((k) => /^path$/i.test(k))).toBe(true);
+    expect(r).toMatchObject({ text: "done", sessionId: "s-1", model: "m-cfg", usage: { inputTokens: 30, outputTokens: 4, cacheReadTokens: 5, cacheWriteTokens: 1, costUsd: 0.25, costSource: "vendor" } });
+    // Usage so far counts each API message once.
+    expect(events.filter((e) => e.type === "usage").at(-1).usage).toMatchObject({ inputTokens: 30, outputTokens: 4 });
+    expect(events.some((e) => e.type === "text" && e.text === "more")).toBe(true);
+    expect(fs.readFileSync(path.join(dir, "t", "s-1.jsonl"), "utf8").trim().split("\n")).toHaveLength(6);
+  });
+
+  it("resumes the same session, and starts fresh when it was never written", async () => {
+    const a = await run(() => [init, ok], { resume: true });
+    expect(a.calls[0].options).toMatchObject({ resume: "s-1" });
+    expect(a.calls[0].options.sessionId).toBeUndefined();
+    const b = await run((o) => (o.resume ? [{ type: "result", subtype: "error_during_execution", is_error: true, errors: ["No conversation found with session ID: s-1"] }] : [init, ok]), { resume: true });
+    expect(b.calls).toHaveLength(2);
+    expect(b.calls[1].options).toMatchObject({ sessionId: "s-1" });
+    expect(b.r?.text).toBe("done");
+  });
+
+  it("maps a refused key, a rate limit and a stop to the codes routing understands", async () => {
+    expect((await run(() => [init, "throw"])).err).toMatchObject({ code: "signed_out" });
+    // As the SDK reports a refused key: an error on a synthetic assistant message, then a "success" result.
+    expect((await run(() => [init, { type: "assistant", error: "authentication_failed", message: { id: "x", model: "<synthetic>", content: [{ type: "text", text: "Invalid API key" }] } }, { ...ok, result: "Invalid API key" }])).err).toMatchObject({ code: "signed_out" });
+    expect((await run(() => [init, { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 2_000_000_000 } }, { type: "result", subtype: "error_during_execution", is_error: true, errors: ["rate limited"] }])).err).toMatchObject({ code: "usage_limit", resetsAt: new Date(2_000_000_000_000).toISOString() });
+    const ac = new AbortController();
+    ac.abort();
+    expect((await run(() => [init, ok], { signal: ac.signal })).err).toMatchObject({ code: "aborted" });
+    expect((await run(() => [init, ok], {}, "")).err).toMatchObject({ code: "signed_out" });
+  });
+
+  it("a dry run gets read-only tools; models are tagged agent", async () => {
+    const { calls } = await run(() => [init, ok], { dryRun: true });
+    expect(calls[0].options.tools).toEqual(["Read"]);
+    expect(calls[0].options.allowedTools).toEqual(["Read", "mcp__c__read"]);
+    expect(capabilitiesOf({ capabilities: { structured_outputs: { supported: true } } })).toContain("agent");
   });
 });

@@ -131,6 +131,8 @@ export class AiGateway {
     private readonly secrets: Secrets,
     private readonly log: (m: string) => void,
     private readonly clock: () => number,
+    /** Night Shift's home; each provider instance gets `providers/<id>` in it for its own files. */
+    private readonly home?: string,
   ) {
     this.budgets = new BudgetBook(store, clock);
   }
@@ -335,6 +337,7 @@ export class AiGateway {
           secret: (n) => this.secrets.get(secretName("provider", p.id, n)),
           log: (m) => this.log(`[${p.id}] ${m}`),
           z,
+          ...(this.home ? { dataDir: path.join(this.home, "providers", p.id) } : {}),
         }),
       );
       this.live.set(p.id, i);
