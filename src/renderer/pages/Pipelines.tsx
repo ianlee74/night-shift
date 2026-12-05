@@ -693,7 +693,7 @@ function StageTimes({ p, set }: StepProps) {
                         suggested: {dur(r.p90Sec)} (from {r.n} {r.n === 1 ? "run" : "runs"}; median {dur(r.medianSec)})
                         {r.medianUsd !== undefined ? ` · usually $${r.medianUsd.toFixed(2)}, up to $${r.p90Usd!.toFixed(2)}` : ""}
                       </span>
-                      {v !== r.p90Sec && (
+                      {v !== r.p90Sec && r.p90Sec >= 60 && (
                         <button className="ghost" onClick={() => put(r.stage, r.p90Sec)}>
                           Use it
                         </button>

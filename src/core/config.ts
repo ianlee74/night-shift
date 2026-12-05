@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TASK_KINDS } from "./ai.js";
 
 /**
  * The owner's configuration: connectors, workers, pipelines and provider instances. Stored in
@@ -156,7 +157,7 @@ export const FailoverEntry = z.object({
   /** A model on it; its default otherwise (the held provider's model isn't carried over). */
   model: z.string().optional(),
   /** Task kinds it applies to (e.g. ["understand"]); empty for all. */
-  tasks: z.array(z.string()).default([]),
+  tasks: z.array(z.enum(TASK_KINDS.filter((k) => k !== "default") as [string, ...string[]])).default([]),
   /** Only while today's failover spend on it is under this. */
   maxDailyUsd: z.number().positive().optional(),
   /** A session moved here goes back (a second handoff) once the original is free. */
