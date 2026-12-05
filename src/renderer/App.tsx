@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import logo from "../../build/icon.svg?url";
 import type { AppStatus } from "../shared/protocol";
 import { cls, NavContext, PAGES, useCall, type Nav, type PageId, type Params } from "./lib";
 import { Flow } from "./pages/Flow";
@@ -76,7 +77,10 @@ export function App() {
     <NavContext.Provider value={nav}>
       <div className="shell">
         <nav className="side" aria-label="Pages">
-          <div className="brand">Night Shift</div>
+          <div className="brand">
+            <img src={logo} alt="" width={22} height={22} />
+            Night Shift
+          </div>
           {PAGES.map((pg) => (
             <button key={pg.id} className={cls("nav", pg.id === p && "on")} aria-current={pg.id === p ? "page" : undefined} onClick={() => nav.go(pg.id)}>
               {pg.label}

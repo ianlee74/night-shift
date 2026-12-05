@@ -166,6 +166,8 @@ function createWindow() {
     minHeight: 600,
     show: false,
     title: "Night Shift",
+    // The installed app takes its icon from the exe; a dev run needs it given.
+    ...(dev ? { icon: path.join(app.getAppPath(), "build", "icon.png") } : {}),
     backgroundColor: "#111318",
     webPreferences: {
       preload: path.join(here, "../preload/index.cjs"),
