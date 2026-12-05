@@ -50,8 +50,19 @@ export default defineConnector({
   },
   configSchema: (z) =>
     z.object({
-      format: z.enum(["discord", "slack", "teams", "json"]).default("json"),
-      allowPrivate: z.boolean().default(false),
+      format: z
+        .enum(["discord", "slack", "teams", "json"])
+        .default("json")
+        .describe("The kind of service the webhook belongs to, so messages are laid out the way it expects. Choose Other for any service not listed.")
+        .meta({
+          title: "Service",
+          options: { discord: "Discord", slack: "Slack", teams: "Microsoft Teams", json: "Other (plain text and title)" },
+        }),
+      allowPrivate: z
+        .boolean()
+        .default(false)
+        .describe("Turn on to post to a service on this computer or your local network (also allows plain http addresses). Leave it off for internet services.")
+        .meta({ title: "Allow a local address" }),
     }),
   create(ctx) {
     const cfg = ctx.config as { format: Format; allowPrivate: boolean };

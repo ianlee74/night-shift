@@ -47,11 +47,28 @@ export default defineProvider({
   },
   configSchema: (z) =>
     z.object({
-      baseUrl: z.string().url().default("https://api.openai.com/v1"),
-      organization: z.string().optional(),
+      baseUrl: z
+        .string()
+        .url({ error: "Enter a full web address, starting with https://" })
+        .default("https://api.openai.com/v1")
+        .describe("The web address Night Shift sends requests to. Leave empty to use OpenAI's own service; change it only to go through a proxy or a compatible service.")
+        .meta({ title: "Service address" }),
+      organization: z
+        .string()
+        .optional()
+        .describe("The OpenAI organization to bill, if your account belongs to more than one. Leave empty to use your account's default organization.")
+        .meta({ title: "Organization" }),
       /** Used when model routing doesn't name one. */
-      model: z.string().optional(),
-      imageModel: z.string().optional(),
+      model: z
+        .string()
+        .optional()
+        .describe("A model to fall back on for questions when Settings → Models doesn't pick one for the job. Leave empty to rely on Settings → Models alone.")
+        .meta({ title: "Default model" }),
+      imageModel: z
+        .string()
+        .optional()
+        .describe("A model to fall back on for making images when Settings → Models doesn't pick one. Leave empty to rely on Settings → Models alone.")
+        .meta({ title: "Default image model" }),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;

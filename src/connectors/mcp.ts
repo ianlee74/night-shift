@@ -35,30 +35,92 @@ export default defineConnector({
   configSchema: (z) =>
     z
       .object({
-        transport: z.enum(["stdio", "http"]).default("stdio"),
+        transport: z
+          .enum(["stdio", "http"])
+          .default("stdio")
+          .describe("How Night Shift reaches the server: by starting a program on this computer, or at a web address.")
+          .meta({ title: "Connect by", options: { stdio: "Start a program on this computer", http: "Connect to a web address" } }),
         /** stdio: the program and its arguments (no shell). */
-        command: z.string().optional(),
-        args: z.array(z.string()).default([]),
-        cwd: z.string().optional(),
-        env: z.record(z.string(), z.string()).default({}),
+        command: z
+          .string()
+          .optional()
+          .describe("For a program: the program to start, e.g. npx or the full path to the server. Put each extra word in Arguments, not here.")
+          .meta({ title: "Program" }),
+        args: z
+          .array(z.string().describe("One argument, exactly as the program should receive it."))
+          .default([])
+          .describe("For a program: the words passed to it, one per entry, e.g. -y then @modelcontextprotocol/server-github. Leave it empty for none.")
+          .meta({ title: "Arguments" }),
+        cwd: z
+          .string()
+          .optional()
+          .describe("For a program: the folder it runs in. Left empty, it runs in Night Shift's own folder.")
+          .meta({ title: "Start in folder" }),
+        env: z
+          .record(z.string(), z.string().describe("The setting's value."))
+          .default({})
+          .describe("For a program: extra environment settings it gets, as name and value. Don't put passwords or keys here; use Secret environment settings.")
+          .meta({ title: "Environment settings" }),
         /** stdio: environment variables whose values are this connector's secrets, e.g. { GITHUB_TOKEN: "token" }. */
-        secretEnv: z.record(z.string(), z.string()).default({}),
+        secretEnv: z
+          .record(z.string(), z.string().describe("The name of one of this connector's secrets, e.g. token."))
+          .default({})
+          .describe("For a program: environment settings filled from this connector's secrets. Give the setting's name (e.g. GITHUB_TOKEN) and which secret holds its value (e.g. token).")
+          .meta({ title: "Secret environment settings" }),
         /** http: the server's URL. */
-        url: z.string().url().optional(),
-        headers: z.record(z.string(), z.string()).default({}),
+        url: z
+          .string()
+          .url("Type a full web address, starting with https://")
+          .optional()
+          .describe("For a web address: the server's address, e.g. https://example.com/mcp.")
+          .meta({ title: "Server address" }),
+        headers: z
+          .record(z.string(), z.string().describe("The header's value."))
+          .default({})
+          .describe("For a web address: extra headers sent with every request, as name and value. Don't put passwords or keys here; use Secret headers.")
+          .meta({ title: "Headers" }),
         /** http: headers whose values are this connector's secrets, e.g. { Authorization: "token" }. A value without a scheme gets "Bearer ". */
-        secretHeaders: z.record(z.string(), z.string()).default({}),
+        secretHeaders: z
+          .record(z.string(), z.string().describe("The name of one of this connector's secrets, e.g. token."))
+          .default({})
+          .describe("For a web address: headers filled from this connector's secrets. Give the header's name (e.g. Authorization) and which secret holds its value (e.g. token). An Authorization value that is a bare token gets \"Bearer \" put in front.")
+          .meta({ title: "Secret headers" }),
         /** Tool names (with * and ?) that only read. */
-        readTools: z.array(z.string()).default([]),
+        readTools: z
+          .array(z.string().describe("A tool name. * stands for any text and ? for one character, e.g. get_* or list_*."))
+          .default([])
+          .describe("Tools that only look things up and never change anything. Every tool not listed is treated as one that makes changes, so it needs write access.")
+          .meta({ title: "Read-only tools" }),
         /** Tool names that always count as writes, whatever the server says. */
-        writeTools: z.array(z.string()).default([]),
+        writeTools: z
+          .array(z.string().describe("A tool name. * stands for any text and ? for one character."))
+          .default([])
+          .describe("Tools always treated as making changes, whatever the server or the read-only list says.")
+          .meta({ title: "Tools that make changes" }),
         /** Tool names to leave out. */
-        hideTools: z.array(z.string()).default([]),
+        hideTools: z
+          .array(z.string().describe("A tool name. * stands for any text and ? for one character."))
+          .default([])
+          .describe("Tools to leave out entirely, so no run can use them.")
+          .meta({ title: "Hidden tools" }),
         /** Count tools the server marks read-only as reads. Off: only `readTools` are reads. */
-        trustReadOnlyHints: z.boolean().default(false),
-        timeoutSec: z.number().int().min(1).max(3600).default(120),
+        trustReadOnlyHints: z
+          .boolean()
+          .default(false)
+          .describe("Turn on to treat tools the server itself marks as read-only as read-only. Off: only the tools in your read-only list count.")
+          .meta({ title: "Trust the server's read-only marks" }),
+        timeoutSec: z
+          .number()
+          .int("Type a whole number of seconds")
+          .min(1, "Use 1 to 3600 seconds")
+          .max(3600, "Use 1 to 3600 seconds")
+          .default(120)
+          .describe("How many seconds a tool may take before Night Shift gives up on it.")
+          .meta({ title: "Time limit (seconds)" }),
       })
-      .refine((c) => (c.transport === "stdio" ? !!c.command : !!c.url), { message: "stdio needs a command; http needs a url" }),
+      .refine((c) => (c.transport === "stdio" ? !!c.command : !!c.url), {
+        message: "Fill in the program to start, or the server's web address if it connects by web address",
+      }),
   create(ctx) {
     const cfg = ctx.config as {
       transport: "stdio" | "http";

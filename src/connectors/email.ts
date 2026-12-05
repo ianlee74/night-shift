@@ -37,15 +37,54 @@ export default defineConnector({
   },
   configSchema: (z) =>
     z.object({
-      host: z.string().min(1),
-      port: z.number().int().min(1).max(65535).default(465),
-      security: z.enum(["tls", "starttls", "none"]).default("tls"),
-      username: z.string().optional(),
-      from: z.string().min(3),
-      to: z.array(z.string().min(3)).min(1),
-      subjectPrefix: z.string().max(60).default("Night Shift: "),
+      host: z
+        .string()
+        .min(1, "Type the mail server's address, e.g. smtp.gmail.com")
+        .describe("The outgoing mail server's address, e.g. smtp.gmail.com for Gmail or smtp.office365.com for Outlook.")
+        .meta({ title: "Mail server" }),
+      port: z
+        .number()
+        .int("Type a whole number")
+        .min(1, "Ports run from 1 to 65535")
+        .max(65535, "Ports run from 1 to 65535")
+        .default(465)
+        .describe("The mail server's port. Usually 465 for a secure connection, or 587 for a connection that turns secure.")
+        .meta({ title: "Port" }),
+      security: z
+        .enum(["tls", "starttls", "none"])
+        .default("tls")
+        .describe("How the connection to the mail server is protected. Use what your mail provider says; Gmail uses a secure connection on port 465, Outlook upgrades on port 587.")
+        .meta({
+          title: "Connection security",
+          options: { tls: "Secure from the start (usually port 465)", starttls: "Upgrade to secure (usually port 587)", none: "Not encrypted (local relay only)" },
+        }),
+      username: z
+        .string()
+        .optional()
+        .describe("Optional. The account name to sign in to the mail server with, usually your email address. Leave it empty if the server needs no sign-in; when set, the password secret is used.")
+        .meta({ title: "Sign-in name" }),
+      from: z
+        .string()
+        .min(3, "Type the sender's email address")
+        .describe("The sender's email address shown on the notices, e.g. night-shift@example.com.")
+        .meta({ title: "From address" }),
+      to: z
+        .array(z.string().min(3, "Type an email address").describe("A recipient's email address."))
+        .min(1, "Add at least one recipient")
+        .describe("Who receives the notices. Only these addresses are ever mailed.")
+        .meta({ title: "Recipients" }),
+      subjectPrefix: z
+        .string()
+        .max(60, "Keep it under 60 characters")
+        .default("Night Shift: ")
+        .describe("Text put in front of every subject line, so the notices are easy to spot or filter. Clear it for no prefix.")
+        .meta({ title: "Subject starts with" }),
       /** A server on this machine or the local network (a relay). Plain "none" needs it. */
-      allowPrivate: z.boolean().default(false),
+      allowPrivate: z
+        .boolean()
+        .default(false)
+        .describe("Turn on to use a mail server on this computer or your local network. Needed for an unencrypted connection; leave it off for internet mail services.")
+        .meta({ title: "Allow a local mail server" }),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { choicesOf, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
 import { cls } from "./lib";
 
 /** Small shared pieces: states, dialogs, tabs, a JSON Schema form and a ranked model list. */
@@ -111,41 +112,31 @@ export function JsonField({ value, onChange, rows = 6, label }: { value: unknown
   );
 }
 
-// ───────────────────────── JSON Schema form ─────────────────────────
+// ───────────────────────── settings form ─────────────────────────
 
-export type JsonSchema = {
-  type?: string | string[];
-  properties?: Record<string, JsonSchema>;
-  required?: string[];
-  items?: JsonSchema;
-  enum?: unknown[];
-  const?: unknown;
-  default?: unknown;
-  description?: string;
-  title?: string;
-  anyOf?: JsonSchema[];
-  oneOf?: JsonSchema[];
-  minimum?: number;
-  maximum?: number;
-};
+export type { JsonSchema };
 
-const typeOf = (s: JsonSchema) => (Array.isArray(s.type) ? s.type.find((t) => t !== "null") : s.type);
-const words = (k: string) => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase());
-
-/** A form for a module's config schema. Anything it can't draw as a field is edited as JSON. */
+/**
+ * A form for a module's settings schema. Every built-in module's settings become real fields:
+ * choices, switches, boxes, lists with Add and Remove, and named values. Only a third-party module
+ * that describes nothing (or something with no field for it) is edited as JSON, under Advanced.
+ */
 export function SchemaForm({ schema, value, onChange }: { schema: JsonSchema | null | undefined; value: unknown; onChange(v: unknown): void }) {
-  if (!schema || typeOf(schema) !== "object" || !schema.properties) {
+  const s = schema ? unwrap(schema) : null;
+  if (!s || !s.properties) {
     return (
-      <Field label="Settings (JSON)" help={schema ? undefined : "This module doesn't describe its settings; edit them as JSON."}>
+      <details className="advanced">
+        <summary>Advanced: settings as JSON</summary>
+        <p className="field-help dim">{schema ? "These settings have no form." : "This module doesn't describe its settings."} Edit them as JSON if its instructions say how.</p>
         <JsonField value={value ?? {}} onChange={onChange} label="Settings (JSON)" />
-      </Field>
+      </details>
     );
   }
-  const obj = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const obj = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
   return (
     <div className="schema-form">
-      {Object.entries(schema.properties).map(([k, s]) => (
-        <SchemaField key={k} name={k} schema={s} required={schema.required?.includes(k) ?? false} value={obj[k]} onChange={(v) => onChange(setKey(obj, k, v))} />
+      {Object.entries(s.properties).map(([k, f]) => (
+        <SchemaField key={k} name={k} schema={f} required={s.required?.includes(k) ?? false} value={obj[k]} onChange={(v) => onChange(setKey(obj, k, v))} />
       ))}
     </div>
   );
@@ -158,91 +149,199 @@ function setKey(obj: Record<string, unknown>, k: string, v: unknown) {
   return next;
 }
 
+const show = (v: unknown, choices: { value: unknown; label: string }[] | null) =>
+  choices?.find((c) => c.value === v)?.label ?? (typeof v === "boolean" ? (v ? "on" : "off") : String(v));
+
 function SchemaField({ name, schema, required, value, onChange }: { name: string; schema: JsonSchema; required: boolean; value: unknown; onChange(v: unknown): void }) {
-  const label = `${schema.title ?? words(name)}${required ? " *" : ""}`;
-  const help = schema.description;
-  const t = typeOf(schema);
-  const placeholder = schema.default !== undefined && typeof schema.default !== "object" ? `default: ${String(schema.default)}` : undefined;
-  const opts = schema.enum ?? (schema.anyOf?.every((x) => x.const !== undefined) ? schema.anyOf.map((x) => x.const) : undefined);
-  if (opts) {
-    return (
-      <Field label={label} help={help}>
-        <select value={value === undefined ? "" : String(value)} onChange={(e) => onChange(e.target.value === "" ? undefined : opts.find((o) => String(o) === e.target.value))}>
-          <option value="">{placeholder ?? "(not set)"}</option>
+  const s = unwrap(schema);
+  const label = `${labelOf(name, schema)}${required && s.default === undefined ? " *" : ""}`;
+  const help = schema.description ?? s.description;
+  const widget = widgetOf(name, schema);
+  const choices = choicesOf(s);
+  const hasDefault = s.default !== undefined && s.default !== null && typeof s.default !== "object";
+  const placeholder = hasDefault ? `Default: ${show(s.default, choices)}` : undefined;
+  switch (widget) {
+    case "select":
+      return (
+        <Field label={label} help={help}>
+          <select value={value === undefined || value === null ? "" : String(value)} onChange={(e) => onChange(e.target.value === "" ? undefined : choices!.find((o) => String(o.value) === e.target.value)?.value)}>
+            <option value="">{placeholder ?? "Not set"}</option>
+            {choices!.map((o) => (
+              <option key={String(o.value)} value={String(o.value)}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      );
+    case "checks": {
+      const opts = choicesOf(unwrap(s.items!))!;
+      const list = Array.isArray(value) ? value : Array.isArray(s.default) ? s.default : [];
+      return (
+        <fieldset className="sub">
+          <legend>{label}</legend>
+          {help && <p className="field-help dim">{help}</p>}
           {opts.map((o) => (
-            <option key={String(o)} value={String(o)}>
-              {String(o)}
-            </option>
+            <Toggle
+              key={String(o.value)}
+              label={o.label}
+              on={list.includes(o.value)}
+              onChange={(on) => onChange(on ? [...list, o.value] : list.filter((x) => x !== o.value))}
+            />
           ))}
-        </select>
-      </Field>
-    );
+        </fieldset>
+      );
+    }
+    case "toggle": {
+      const on = value === undefined || value === null ? s.default === true : !!value;
+      return (
+        <div className="field">
+          <Toggle on={on} onChange={onChange} label={label} />
+          {help && <span className="field-help dim">{help}</span>}
+        </div>
+      );
+    }
+    case "text":
+    case "longtext":
+      return (
+        <Field label={label} help={help}>
+          {widget === "longtext" ? (
+            <textarea rows={5} value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
+          ) : (
+            <input value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
+          )}
+        </Field>
+      );
+    case "number":
+      return (
+        <Field label={label} help={help}>
+          <input
+            type="number"
+            step={typeOfS(s) === "integer" ? 1 : "any"}
+            min={s.minimum}
+            max={s.maximum}
+            value={value === undefined || value === null ? "" : String(value)}
+            placeholder={placeholder}
+            onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
+          />
+        </Field>
+      );
+    case "list":
+      return <ListField label={label} help={help} items={s.items!} value={value} fallback={s.default} onChange={onChange} />;
+    case "rows":
+      return <RowsField label={label} help={help} items={s.items!} value={value} onChange={onChange} />;
+    case "pairs":
+      return <PairsField label={label} help={help} value={value} onChange={onChange} />;
+    case "group":
+      return (
+        <fieldset className="sub">
+          <legend>{label}</legend>
+          {help && <p className="field-help dim">{help}</p>}
+          <SchemaForm schema={s} value={value} onChange={(v) => onChange(v && typeof v === "object" && !Object.keys(v).length ? undefined : v)} />
+        </fieldset>
+      );
+    default:
+      return (
+        <details className="advanced">
+          <summary>{label} (advanced)</summary>
+          {help && <p className="field-help dim">{help}</p>}
+          <JsonField value={value ?? s.default ?? null} onChange={onChange} rows={4} label={label} />
+        </details>
+      );
   }
-  if (t === "boolean") {
-    const on = value === undefined ? schema.default === true : !!value;
-    return (
-      <div className="field">
-        <Toggle on={on} onChange={onChange} label={label} />
-        {help && <span className="field-help dim">{help}</span>}
-      </div>
-    );
-  }
-  if (t === "string") {
-    const long = /prompt|instruction|template|body|text/i.test(name);
-    return (
-      <Field label={label} help={help}>
-        {long ? (
-          <textarea rows={5} value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
-        ) : (
-          <input value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
-        )}
-      </Field>
-    );
-  }
-  if (t === "number" || t === "integer") {
-    return (
-      <Field label={label} help={help}>
-        <input
-          type="number"
-          step={t === "integer" ? 1 : "any"}
-          min={schema.minimum}
-          max={schema.maximum}
-          value={value === undefined || value === null ? "" : String(value)}
-          placeholder={placeholder}
-          onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
-        />
-      </Field>
-    );
-  }
-  if (t === "array" && schema.items && ["string", "number", "integer"].includes(typeOf(schema.items) ?? "") && !schema.items.enum) {
-    const list = Array.isArray(value) ? value : [];
-    const num = typeOf(schema.items) !== "string";
-    return (
-      <Field label={label} help={help ? `${help} (one per line)` : "One per line."}>
-        <textarea
-          rows={Math.min(8, Math.max(2, list.length + 1))}
-          value={list.join("\n")}
-          onChange={(e) => {
-            const xs = e.target.value.split(/\r?\n/).filter((x) => x.trim() !== "");
-            onChange(xs.length ? (num ? xs.map(Number) : xs) : undefined);
-          }}
-        />
-      </Field>
-    );
-  }
-  if (t === "object" && schema.properties) {
-    return (
-      <fieldset className="sub">
-        <legend>{label}</legend>
-        {help && <p className="field-help dim">{help}</p>}
-        <SchemaForm schema={schema} value={value} onChange={onChange} />
-      </fieldset>
-    );
-  }
+}
+
+const typeOfS = (s: JsonSchema) => (Array.isArray(s.type) ? s.type.find((t) => t !== "null") : s.type);
+
+/** A list of words or numbers: one box each, with Add and Remove. */
+function ListField({ label, help, items, value, fallback, onChange }: { label: string; help?: string; items: JsonSchema; value: unknown; fallback: unknown; onChange(v: unknown): void }) {
+  const set = Array.isArray(value);
+  const list = (set ? value : Array.isArray(fallback) ? fallback : []) as unknown[];
+  const num = typeOfS(unwrap(items)) !== "string";
+  const save = (xs: unknown[]) => onChange(xs.length || set ? xs : undefined);
   return (
-    <Field label={`${label} (JSON)`} help={help}>
-      <JsonField value={value ?? schema.default ?? null} onChange={onChange} rows={4} label={label} />
-    </Field>
+    <fieldset className="sub">
+      <legend>{label}</legend>
+      {help && <p className="field-help dim">{help}</p>}
+      {!set && list.length > 0 && <p className="field-help dim">Using the default.</p>}
+      {list.map((x, i) => (
+        <div className="row" key={i}>
+          <input
+            className="grow"
+            type={num ? "number" : "text"}
+            aria-label={`${label} ${i + 1}`}
+            value={x === undefined || x === null ? "" : String(x)}
+            onChange={(e) => save(list.map((y, j) => (j === i ? (num ? Number(e.target.value) : e.target.value) : y)))}
+          />
+          <button type="button" className="ghost" aria-label={`Remove ${label} ${i + 1}`} onClick={() => save(list.filter((_, j) => j !== i))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <div className="row">
+        <button type="button" onClick={() => onChange([...list, num ? 0 : ""])}>
+          Add
+        </button>
+        {set && fallback !== undefined && (
+          <button type="button" className="ghost" onClick={() => onChange(undefined)}>
+            Use the default
+          </button>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
+/** A list of things that each have their own fields (e.g. a connector's repos). */
+function RowsField({ label, help, items, value, onChange }: { label: string; help?: string; items: JsonSchema; value: unknown; onChange(v: unknown): void }) {
+  const list = (Array.isArray(value) ? value : []) as unknown[];
+  const one = unwrap(items).title ?? "one";
+  return (
+    <fieldset className="sub">
+      <legend>{label}</legend>
+      {help && <p className="field-help dim">{help}</p>}
+      {list.map((x, i) => (
+        <div className="card nested" key={i}>
+          <div className="row">
+            <strong>
+              {label} {i + 1}
+            </strong>
+            <span className="grow" />
+            <button type="button" className="ghost" onClick={() => onChange(list.filter((_, j) => j !== i))}>
+              Remove
+            </button>
+          </div>
+          <SchemaForm schema={items} value={x} onChange={(v) => onChange(list.map((y, j) => (j === i ? v : y)))} />
+        </div>
+      ))}
+      <button type="button" onClick={() => onChange([...list, {}])}>
+        Add {one === "one" ? "another" : one.toLowerCase()}
+      </button>
+    </fieldset>
+  );
+}
+
+/** Names with values, e.g. environment variables or headers. */
+function PairsField({ label, help, value, onChange }: { label: string; help?: string; value: unknown; onChange(v: unknown): void }) {
+  const pairs = Object.entries((value && typeof value === "object" ? value : {}) as Record<string, unknown>);
+  const save = (ps: [string, unknown][]) => onChange(ps.length ? Object.fromEntries(ps) : undefined);
+  return (
+    <fieldset className="sub">
+      <legend>{label}</legend>
+      {help && <p className="field-help dim">{help}</p>}
+      {pairs.map(([k, v], i) => (
+        <div className="row" key={i}>
+          <input aria-label={`${label} name ${i + 1}`} placeholder="Name" value={k} onChange={(e) => save(pairs.map((p, j) => (j === i ? [e.target.value, p[1]] : p)))} />
+          <input className="grow" aria-label={`${label} value ${i + 1}`} placeholder="Value" value={v && typeof v === "object" ? JSON.stringify(v) : String(v ?? "")} onChange={(e) => save(pairs.map((p, j) => (j === i ? [p[0], e.target.value] : p)))} />
+          <button type="button" className="ghost" onClick={() => save(pairs.filter((_, j) => j !== i))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <button type="button" onClick={() => save([...pairs, [pairs.some(([k]) => k === "") ? `name${pairs.length + 1}` : "", ""]])}>
+        Add
+      </button>
+    </fieldset>
   );
 }
 

@@ -57,20 +57,52 @@ export default defineWorker({
   prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
-      /** The GitHub connector. Empty: the one the item came from. */
-      connector: z.string().optional(),
-      /** The project's own rules for building, written by the owner. */
-      instructions: z.string().default(""),
-      docsToRead: z.array(z.string()).default([]),
-      /** Paths the run must never change. */
-      neverEdit: z.array(z.string()).default([]),
-      branchPrefix: z.string().regex(/^[A-Za-z0-9_./-]{0,60}$/).default("nightshift/"),
-      /** Tools the run may use, e.g. "Bash(npm test:*)" to let it run the tests. */
-      tools: z.array(z.string()).default(DEFAULT_TOOLS),
-      /** Push the branch when done. Off: the branch stays local, for trying the builder out. */
-      push: z.boolean().default(true),
-      model: z.string().optional(),
-      resultKind: z.string().min(1).default("github-pr"),
+      connector: z
+        .string()
+        .optional()
+        .describe("Which connector to use for GitHub: reading the issue, keeping it claimed and recording the pushed branch. Empty: the GitHub connector the work came from.")
+        .meta({ title: "GitHub connector" }),
+      instructions: z
+        .string()
+        .default("")
+        .describe("Your project's own rules for building changes, in your words: coding style, what to test, what to avoid. Given to the AI at the start of every build. Empty: it just builds what the spec asks for, with tests where the project has them."),
+      docsToRead: z
+        .array(z.string().describe("A file in the repo, written the way it appears in the repo, such as docs/CONTRIBUTING.md."))
+        .default([])
+        .describe("Files in the repo the AI should read before it starts, such as a contributing guide or architecture notes. Empty: it reads whatever it finds useful.")
+        .meta({ title: "Files to read first" }),
+      neverEdit: z
+        .array(z.string().describe("A file or folder in the repo, such as migrations/ or .env."))
+        .default([])
+        .describe("Files or folders the AI is told never to change. This is an instruction to the AI, not a lock, so check the pull request too. Empty: no such rule.")
+        .meta({ title: "Never change these files" }),
+      branchPrefix: z
+        .string()
+        .regex(/^[A-Za-z0-9_./-]{0,60}$/, "Use up to 60 letters, numbers, dots, dashes, underscores or slashes, with no spaces.")
+        .default("nightshift/")
+        .describe("The start of the name of each new branch; the issue number and title are added after it, as in nightshift/123-fix-login. Empty: branch names have no prefix.")
+        .meta({ title: "Branch name prefix" }),
+      tools: z
+        .array(z.string().describe("One tool or permission, written as the AI tool expects it, such as Edit or Bash(npm test:*)."))
+        .default(DEFAULT_TOOLS)
+        .describe("What the AI may do while building. The starting list lets it read, search, edit and write files and use git to see and commit its work. Add Bash(npm test:*) to let it run the tests. An empty list gives it no tools at all, so it can't change anything.")
+        .meta({ title: "Allowed tools" }),
+      push: z
+        .boolean()
+        .default(true)
+        .describe("Push the finished branch to GitHub so a pull request can be opened. Off: the branch stays on this computer, which is handy for trying the builder out. Nothing is pushed in a dry run either way.")
+        .meta({ title: "Push the branch" }),
+      model: z
+        .string()
+        .optional()
+        .describe("The AI model to build with, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.")
+        .meta({ title: "Preferred AI model" }),
+      resultKind: z
+        .string()
+        .min(1, "Give the result a name, such as github-pr.")
+        .default("github-pr")
+        .describe("The name of what this builder hands on. Outlets and monitors pick up results by this name, so if you change it, change the matching pull request outlet and monitor to the same name.")
+        .meta({ title: "Result name" }),
     }),
   async build(work, ctx) {
     const c = ctx.worker.config as Config;

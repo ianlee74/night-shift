@@ -37,23 +37,70 @@ export default defineWorker({
   prompts: ["instructions"],
   configSchema: (z) =>
     z.object({
-      /** The folder connector to act on. Empty: the one the item came from. */
-      connector: z.string().optional(),
+      connector: z
+        .string()
+        .optional()
+        .describe("Which folder connector to act on. Empty: the folder connector the item came from.")
+        .meta({ title: "Folder connector" }),
       steps: z
         .array(
-          z.object({
-            do: z.enum(ACTIONS),
-            path: z.string().min(1).default("{path}"),
-            to: z.string().optional(),
-            name: z.string().optional(),
-            content: z.string().optional(),
-            ifExists: z.boolean().default(false),
-          }),
+          z
+            .object({
+              do: z
+                .enum(ACTIONS)
+                .describe("What to do with the file.")
+                .meta({
+                  title: "Action",
+                  options: {
+                    move: "Move it",
+                    copy: "Copy it",
+                    rename: "Rename it",
+                    delete: "Delete it",
+                    write: "Write a file (replacing what's there)",
+                    append: "Add text to the end of a file",
+                  },
+                }),
+              path: z
+                .string()
+                .min(1, "Say which file this step works on; {path} means the item's own file.")
+                .default("{path}")
+                .describe("The file this step works on, inside the folder. {path} is the item's own file; you can also build a name from {dir}, {name}, {stem} (the name without its ending), {ext}, {id}, {date} and {time}, as in notes/{stem}.md. Empty: the item's own file.")
+                .meta({ title: "File" }),
+              to: z
+                .string()
+                .optional()
+                .describe("For move and copy: where the file goes, inside the folder, as in done/{path}. The same {name}-style blanks work here. Needed for move and copy; ignored otherwise.")
+                .meta({ title: "Move or copy to" }),
+              name: z
+                .string()
+                .optional()
+                .describe("For rename: the file's new name, as in {stem}-done.{ext}. Needed for rename; ignored otherwise.")
+                .meta({ title: "New name" }),
+              content: z
+                .string()
+                .optional()
+                .describe("For write and append: the text to put in the file. Besides the file blanks you can use {title}, {summary} (what the builder said it did) and {touched} (the files it changed). Empty: an empty file, or nothing added.")
+                .meta({ title: "Text" }),
+              ifExists: z
+                .boolean()
+                .default(false)
+                .describe("Skip this step quietly when its file isn't there. Off: a missing file stops the delivery with an error.")
+                .meta({ title: "Skip if the file is missing" }),
+            })
+            .describe("One thing to do with the files, done once per item, in order."),
         )
-        .default([]),
-      /** Optional: an AI run for anything the steps can't say. Runs after the steps. */
-      instructions: z.string().optional(),
-      model: z.string().optional(),
+        .default([])
+        .describe("Plain steps to do with the files once the work is built, such as moving the original to done/. Each runs once per item, in order. Empty: no steps; only the instructions below, if any, run.")
+        .meta({ title: "Steps" }),
+      instructions: z
+        .string()
+        .optional()
+        .describe("Anything the steps can't say, in your words, for an AI to do with the files after the steps have run. Empty: no AI run; only the steps happen."),
+      model: z
+        .string()
+        .optional()
+        .describe("The AI model for the instructions, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.")
+        .meta({ title: "Preferred AI model" }),
     }),
   presets: [
     {

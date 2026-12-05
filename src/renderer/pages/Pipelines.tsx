@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AUTO_MIN_SAMPLES, DEFAULT_EXPECTED, STAGE_LABELS, type StageStat, type WorkGrid } from "../../shared/ui";
-import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, Toggle, type Choice, type ModelsByProvider } from "../components";
+import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, SchemaForm, Toggle, type Choice, type JsonSchema, type ModelsByProvider } from "../components";
 import { call, cls, useAction, useCall, useNav } from "../lib";
 
 /**
@@ -55,11 +55,64 @@ interface Connector {
   name: string;
   type: string;
 }
+interface Tool {
+  name: string;
+  access: "read" | "write";
+  description: string;
+  input: JsonSchema | null;
+}
+
+/** What a connector type reads on each check, as a form (from the module's `intakeQuery`). */
+function useQuerySchemas() {
+  const mods = useCall<{ types: { kind: string; name: string; querySchema?: JsonSchema | null }[] }>("module.list", {}, []);
+  return (type: string) => mods.data?.types.find((t) => t.kind === "connector" && t.name === type)?.querySchema ?? null;
+}
+
+/** A query or tool input: a form when the module describes it, JSON only for modules that don't. */
+function ValueForm({ schema, value, onChange, label }: { schema: JsonSchema | null; value: Record<string, unknown> | undefined; onChange(v: Record<string, unknown>): void; label: string }) {
+  if (schema?.properties && Object.keys(schema.properties).length) return <SchemaForm schema={schema} value={value ?? {}} onChange={(v) => onChange((v ?? {}) as Record<string, unknown>)} />;
+  return (
+    <details className="advanced">
+      <summary>{label} (advanced)</summary>
+      <JsonField value={value ?? {}} onChange={(v) => onChange(v && typeof v === "object" ? (v as Record<string, unknown>) : {})} rows={3} label={label} />
+    </details>
+  );
+}
+
+function ToolInput({ connector, tool, value, onChange }: { connector: string; tool: string; value: Record<string, unknown> | undefined; onChange(v: Record<string, unknown> | undefined): void }) {
+  const tools = useCall<Tool[]>("connector.tools", { id: connector }, []);
+  const t = tools.data?.find((x) => x.name === tool);
+  return <ValueForm schema={t?.input ?? null} value={value} onChange={(v) => onChange(Object.keys(v).length ? v : undefined)} label="What to send" />;
+}
+
+function ToolSelect({ connector, value, onChange }: { connector: string; value: string; onChange(v: string): void }) {
+  const tools = useCall<Tool[]>("connector.tools", { id: connector }, []);
+  const ts = (tools.data ?? []).filter((t) => t.access === "write");
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      {!ts.some((t) => t.name === value) && <option value={value}>{value}</option>}
+      {ts.map((t) => (
+        <option key={t.name} value={t.name} title={t.description}>
+          {t.description ? `${t.name}: ${t.description.split(/[.\n]/)[0]}` : t.name}
+        </option>
+      ))}
+    </select>
+  );
+}
 interface Template {
   id: string;
   title: string;
   description: string;
-  fields: { name: string; label: string; required?: boolean; default?: string; help?: string }[];
+  fields: {
+    name: string;
+    label: string;
+    required?: boolean;
+    default?: unknown;
+    help?: string;
+    kind?: "text" | "choice" | "list" | "rows";
+    options?: Record<string, string>;
+    columns?: { name: string; label: string; help?: string }[];
+  }[];
 }
 
 export function Pipelines() {
@@ -194,9 +247,23 @@ function Templates({ onMade }: { onMade(id: string): void }) {
   );
 }
 
+/** A template's values as a settings schema, so the dialog draws choices, lists and rows like every form. */
+function templateSchema(t: Template): JsonSchema {
+  const str = (title: string, description?: string): JsonSchema => ({ type: "string", title, ...(description ? { description } : {}) });
+  const prop = (f: Template["fields"][number]): JsonSchema => {
+    const base = { title: f.label, ...(f.help ? { description: f.help } : {}), ...(f.default !== undefined ? { default: f.default } : {}) };
+    if (f.kind === "choice" && f.options) return { ...base, type: "string", enum: Object.keys(f.options), options: f.options };
+    if (f.kind === "list") return { ...base, type: "array", items: { type: "string" } };
+    if (f.kind === "rows")
+      return { ...base, type: "array", items: { type: "object", title: f.label.replace(/s$/, ""), properties: Object.fromEntries((f.columns ?? []).map((c) => [c.name, str(c.label, c.help)])), required: f.columns?.[0] ? [f.columns[0].name] : [] } };
+    return { ...base, type: "string" };
+  };
+  return { type: "object", properties: Object.fromEntries(t.fields.map((f) => [f.name, prop(f)])), required: t.fields.filter((f) => f.required).map((f) => f.name) };
+}
+
 function ApplyTemplate({ t, onClose, onMade }: { t: Template; onClose(): void; onMade(id: string): void }) {
   const [id, setId] = useState(t.id.split("-")[0] ?? "");
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(t.fields.map((f) => [f.name, f.default ?? ""])));
+  const [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(t.fields.filter((f) => f.default !== undefined).map((f) => [f.name, f.default])));
   const act = useAction();
   return (
     <Modal title={t.title} onClose={onClose}>
@@ -204,11 +271,7 @@ function ApplyTemplate({ t, onClose, onMade }: { t: Template; onClose(): void; o
       <Field label="Id prefix" help="Every connector, worker and pipeline it makes starts with this.">
         <input value={id} onChange={(e) => setId(e.target.value)} />
       </Field>
-      {t.fields.map((f) => (
-        <Field key={f.name} label={`${f.label}${f.required ? " *" : ""}`} help={f.help}>
-          <input value={values[f.name] ?? ""} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })} />
-        </Field>
-      ))}
+      <SchemaForm schema={templateSchema(t)} value={values} onChange={(v) => setValues((v ?? {}) as Record<string, unknown>)} />
       <p className="dim small">Everything is made with automation off, so nothing runs until you turn it on.</p>
       <Err error={act.error} />
       <div className="row">
@@ -218,7 +281,7 @@ function ApplyTemplate({ t, onClose, onMade }: { t: Template; onClose(): void; o
           className="primary"
           disabled={act.busy || !id}
           onClick={() =>
-            void act.run(() => call<{ pipelines: { id: string }[] }>("template.apply", { template: t.id, id, values: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== "")) })).then((r) => {
+            void act.run(() => call<{ pipelines: { id: string }[] }>("template.apply", { template: t.id, id, values })).then((r) => {
               if (!r) return;
               onClose();
               if (r.pipelines[0]) onMade(r.pipelines[0].id);
@@ -351,6 +414,7 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
 type StepProps = { p: Pipeline; set(patch: Partial<Pipeline>): void };
 
 function WatchStep({ p, set, cs }: StepProps & { cs: Connector[] }) {
+  const querySchema = useQuerySchemas();
   const upd = (i: number, patch: Partial<Intake>) => set({ intake: p.intake.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   return (
     <>
@@ -378,9 +442,10 @@ function WatchStep({ p, set, cs }: StepProps & { cs: Connector[] }) {
                 Remove
               </button>
             </div>
-            <Field label="Query (JSON)" help="What to read, in the connector's own terms (e.g. a label or a folder).">
-              <JsonField value={x.query ?? {}} onChange={(v) => upd(i, { query: v })} rows={3} label="Query" />
-            </Field>
+            <fieldset className="sub">
+              <legend>What to watch</legend>
+              <ValueForm schema={querySchema(cs.find((c) => c.id === x.connector)?.type ?? "")} value={x.query as Record<string, unknown>} onChange={(v) => upd(i, { query: v })} label="What to watch" />
+            </fieldset>
           </div>
         ))}
       </div>
@@ -522,17 +587,15 @@ function DeliverStep({ p, set, ws, cs }: StepProps & { ws: Worker[]; cs: Connect
                   ))}
                 </select>
               </Field>
-              <Field label="Tool">
-                <input value={n.tool} onChange={(e) => updN(i, { tool: e.target.value })} />
+              <Field label="Send with">
+                <ToolSelect connector={n.connector} value={n.tool} onChange={(v) => updN(i, { tool: v })} />
               </Field>
               <span className="grow" />
               <button className="ghost" onClick={() => set({ notify: p.notify.filter((_, j) => j !== i) })}>
                 Remove
               </button>
             </div>
-            <Field label="Input (JSON, optional)">
-              <JsonField value={n.input ?? null} onChange={(v) => updN(i, { input: v && typeof v === "object" ? (v as Record<string, unknown>) : undefined })} rows={3} label="Notice input" />
-            </Field>
+            <ToolInput connector={n.connector} tool={n.tool} value={n.input} onChange={(v) => updN(i, { input: v })} />
           </div>
         ))}
       </div>
@@ -545,7 +608,6 @@ function DeliverStep({ p, set, ws, cs }: StepProps & { ws: Worker[]; cs: Connect
 
 function FollowStep({ p, set, ws }: StepProps & { ws: Worker[] }) {
   const updR = (i: number, patch: Partial<Route>) => set({ routes: p.routes.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
-  const [retries, setRetries] = useState(p.retries.join(", "));
   return (
     <>
       <h2>Follow up</h2>
@@ -556,19 +618,11 @@ function FollowStep({ p, set, ws }: StepProps & { ws: Worker[] }) {
           <WorkerSelect value={r.monitor} onChange={(v) => updR(i, { monitor: v })} ws={ws} role="monitor" none="Any that handles it" />
         </div>
       ))}
-      <Field label="Retries (seconds before each, comma-separated)" help="After the last retry the work fails. Leave empty for no retries.">
-        <input
-          value={retries}
-          onChange={(e) => {
-            setRetries(e.target.value);
-            const xs = e.target.value
-              .split(/[,\s]+/)
-              .filter(Boolean)
-              .map(Number);
-            if (xs.every((x) => Number.isInteger(x) && x >= 0)) set({ retries: xs });
-          }}
-        />
-      </Field>
+      <SchemaForm
+        schema={{ type: "object", properties: { retries: { type: "array", title: "Retries", description: "How long to wait (in seconds) before each retry. After the last retry the work fails. Remove them all for no retries.", items: { type: "integer", minimum: 0 } } } }}
+        value={{ retries: p.retries }}
+        onChange={(v) => set({ retries: ((v as { retries?: number[] } | undefined)?.retries ?? []).filter((x) => Number.isInteger(x) && x >= 0) })}
+      />
       <Field label="Cost ceiling per item (dollars)" help="When one item's cost reaches it, the item stops and asks you. Empty uses the app's ceiling (Settings → Budgets).">
         <input
           type="number"

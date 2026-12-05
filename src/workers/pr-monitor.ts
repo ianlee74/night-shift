@@ -47,12 +47,32 @@ export default defineWorker({
   description: "Watches a pull request's checks, reviews and conflicts; sends it back to the builder when it needs work, and merges it when allowed.",
   configSchema: (z) =>
     z.object({
-      connector: z.string().optional(),
-      /** auto: merge when GitHub allows it. approve: ask the owner first. never: a person merges it. */
-      merge: z.enum(["auto", "approve", "never"]).default("never"),
-      maxReworks: z.number().int().min(0).max(20).default(3),
-      /** Seconds between checks while waiting. */
-      intervalSec: z.number().int().min(30).max(86_400).default(300),
+      connector: z
+        .string()
+        .optional()
+        .describe("Which connector to read the pull request from and merge it through. Empty: the GitHub connector the pull request was made with.")
+        .meta({ title: "GitHub connector" }),
+      merge: z
+        .enum(["auto", "approve", "never"])
+        .default("never")
+        .describe("What happens when the pull request is ready to merge. The repo's own GitHub rules (required checks and reviews) still decide when that is.")
+        .meta({ title: "Merging", options: { never: "Never; a person merges", approve: "Ask me before each merge", auto: "Merge when GitHub allows it" } }),
+      maxReworks: z
+        .number()
+        .int("Use a whole number.")
+        .min(0, "Use 0 or more.")
+        .max(20, "Use 20 or fewer.")
+        .default(3)
+        .describe("How many times a pull request is sent back to the builder for a conflict, failing checks or requested changes before you're asked to step in. 0: you're asked every time.")
+        .meta({ title: "Rounds of fixes before asking me" }),
+      intervalSec: z
+        .number()
+        .int("Use a whole number of seconds.")
+        .min(30, "Check at most every 30 seconds.")
+        .max(86_400, "Check at least once a day (86400 seconds).")
+        .default(300)
+        .describe("How long to wait between looks at the pull request while it waits for checks, reviews or a merge, in seconds. 300 is five minutes.")
+        .meta({ title: "Seconds between checks" }),
     }),
   presets: [{ name: "watch-and-merge", title: "Watch, and merge when allowed", config: { merge: "auto" }, accepts: [{ type: "github-pr" }] }],
   async check(work, ctx) {

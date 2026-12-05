@@ -86,42 +86,183 @@ export default defineConnector({
   },
   changedItems: "ignore",
   configSchema: (z) => {
-    const label = z.string().min(1).max(50).nullable();
+    const label = z
+      .string()
+      .min(1, "Type a label name, or clear the box if you don't use this label")
+      .max(50, "GitHub label names are at most 50 characters")
+      .nullable();
+    const search = (what: string) =>
+      z
+        .string()
+        .max(300, "Keep the search under 300 characters")
+        .optional()
+        .describe(
+          `Optional. A GitHub issue search that picks the ${what} issues instead of a label, for example: no:label, or label:bug -label:wontfix. Only open issues in the repo are searched. Leave it empty to use the label.`,
+        );
     return (
     z.object({
       repos: z
         .array(
-          z.object({
-            repo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/name"),
-            short: z.string().regex(/^[a-z0-9_-]+$/).optional(),
-            default: z.boolean().default(false),
-            path: z.string().optional(),
-            defaultBranch: z.string().optional(),
-            labels: z
-              .object({ needs_triage: label.optional(), ready: label.optional(), question: label.optional(), manual_review: label.optional() })
-              .optional(),
-            queues: z.object({ triage: z.string().max(300).optional(), ready: z.string().max(300).optional() }).optional(),
-          }),
+          z
+            .object({
+              repo: z
+                .string()
+                .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "Write it as owner/name, e.g. octocat/hello-world")
+                .describe("The repo on GitHub, written as owner/name, e.g. octocat/hello-world.")
+                .meta({ title: "Repository" }),
+              short: z
+                .string()
+                .regex(/^[a-z0-9_-]+$/, "Use only lowercase letters, digits, - and _, e.g. hello-world")
+                .optional()
+                .describe("Optional. A nickname for the repo, used in place of owner/name when talking about it. Left empty, it is the repo's name in lowercase.")
+                .meta({ title: "Short name" }),
+              default: z
+                .boolean()
+                .default(false)
+                .describe("The repo used when nothing says which repo to use. If no repo is marked, the first one in the list is the default.")
+                .meta({ title: "Default repo" }),
+              path: z
+                .string()
+                .optional()
+                .describe("Optional. Where this repo is checked out on this computer, so builders and research runs can work in it. Leave it empty if there is no local copy.")
+                .meta({ title: "Local folder" }),
+              defaultBranch: z
+                .string()
+                .optional()
+                .describe("Optional. The repo's main branch, e.g. main. Left empty, Night Shift asks GitHub for it.")
+                .meta({ title: "Main branch" }),
+              labels: z
+                .object({
+                  needs_triage: label
+                    .optional()
+                    .describe("This repo's label for issues waiting to be triaged, if it differs from the shared one. Leave it empty to use the shared label.")
+                    .meta({ title: "Needs-triage label" }),
+                  ready: label
+                    .optional()
+                    .describe("This repo's label for issues ready to be built, if it differs from the shared one. Leave it empty to use the shared label.")
+                    .meta({ title: "Ready label" }),
+                  question: label
+                    .optional()
+                    .describe("This repo's label for issues waiting on a person's answer, if it differs from the shared one. Leave it empty to use the shared label.")
+                    .meta({ title: "Question label" }),
+                  manual_review: label
+                    .optional()
+                    .describe("This repo's label for issues a person must test before their pull requests merge, if it differs from the shared one. Leave it empty to use the shared label.")
+                    .meta({ title: "Manual-review label" }),
+                })
+                .optional()
+                .describe("Optional. Label names for this repo only, where they differ from the shared labels below.")
+                .meta({ title: "This repo's labels" }),
+              queues: z
+                .object({ triage: search("waiting-for-triage").meta({ title: "Triage search" }), ready: search("ready-to-build").meta({ title: "Ready search" }) })
+                .optional()
+                .describe("Optional. Searches that pick this repo's issues instead of labels. A search set here wins over this repo's label and over the shared searches.")
+                .meta({ title: "This repo's searches" }),
+            })
+            .describe("One GitHub repo this connector works with."),
         )
-        .min(1),
+        .min(1, "Add at least one repo")
+        .describe("The GitHub repos this connector works with. Add at least one.")
+        .meta({ title: "Repositories" }),
       labels: z
         .object({
-          needs_triage: label.default("needs-triage"),
-          ready: label.default("ai-ready"),
-          question: label.default("question"),
-          manual_review: label.default(null),
+          needs_triage: label
+            .default("needs-triage")
+            .describe("Issues with this label wait to be triaged. Leave it empty if you don't use a triage label; then set a triage search instead.")
+            .meta({ title: "Needs-triage label" }),
+          ready: label
+            .default("ai-ready")
+            .describe("Issues with this label are ready to be built. Leave it empty if you don't use a ready label; then set a ready search instead.")
+            .meta({ title: "Ready label" }),
+          question: label
+            .default("question")
+            .describe("Marks an issue waiting on a person's answer; such issues are skipped until the label comes off. Leave it empty if you don't use one.")
+            .meta({ title: "Question label" }),
+          manual_review: label
+            .default(null)
+            .describe("An issue with this label waits for a person to test it before any of its pull requests merge. Empty by default, which means no issue waits for testing.")
+            .meta({ title: "Manual-review label" }),
         })
-        .prefault({}),
-      queues: z.object({ triage: z.string().max(300).optional(), ready: z.string().max(300).optional() }).default({}),
-      token: z.enum(["gh", "secret"]).default("gh"),
-      apiBase: z.string().url().optional(),
-      claimJob: z.enum(["triage", "implement"]).default("implement"),
-      claimLabel: z.string().min(1).max(50).default("night-shift"),
-      mergeMethod: z.enum(["merge", "squash", "rebase"]).default("merge"),
-      instance: z.string().regex(/^[A-Za-z0-9_.@-]{1,80}$/).optional(),
-      order: z.array(z.string()).default([]),
+        .prefault({})
+        .describe("The label names your repos use. A repo can use different names in its own settings above.")
+        .meta({ title: "Labels" }),
+      queues: z
+        .object({ triage: search("waiting-for-triage").meta({ title: "Triage search" }), ready: search("ready-to-build").meta({ title: "Ready search" }) })
+        .default({})
+        .describe("Optional. Searches that pick issues for every repo instead of the labels above. A repo's own label or search still wins.")
+        .meta({ title: "Searches" }),
+      token: z
+        .enum(["gh", "secret"])
+        .default("gh")
+        .describe("How Night Shift signs in to GitHub. Normally it uses the GitHub CLI's sign-in on this computer.")
+        .meta({ title: "Sign-in", options: { gh: "Use the GitHub CLI's sign-in (gh)", secret: "A token saved in Night Shift" } }),
+      apiBase: z
+        .string()
+        .url("Type a full web address, starting with https://")
+        .optional()
+        .describe("Optional. Only for GitHub Enterprise: your server's API address, e.g. https://github.example.com/api/v3. Leave it empty for github.com.")
+        .meta({ title: "GitHub API address" }),
+      claimJob: z
+        .enum(["triage", "implement"])
+        .default("implement")
+        .describe("Which job this connector's comment claims on issues belong to, so machines doing the same job don't pick the same issue. Pull requests are always claimed for fixing.")
+        .meta({ title: "Which step claims an issue", options: { triage: "Triage (sorting new issues)", implement: "Implementation (building the change)" } }),
+      claimLabel: z
+        .string()
+        .min(1, "Type a label name")
+        .max(50, "GitHub label names are at most 50 characters")
+        .default("night-shift")
+        .describe("The label added to an issue to claim it when claims are made by label. Issues that already carry it are skipped, unless this machine added it.")
+        .meta({ title: "Claim label" }),
+      mergeMethod: z
+        .enum(["merge", "squash", "rebase"])
+        .default("merge")
+        .describe("How pull requests are merged when Night Shift merges them.")
+        .meta({ title: "Merge method", options: { merge: "Merge commit", squash: "Squash into one commit", rebase: "Rebase onto the branch" } }),
+      instance: z
+        .string()
+        .regex(/^[A-Za-z0-9_.@-]{1,80}$/, "Use up to 80 letters, digits, and . _ @ - (no spaces)")
+        .optional()
+        .describe("Optional. This computer's name in the claims it leaves on GitHub. Left empty, it is your GitHub login and this computer's name.")
+        .meta({ title: "This machine's name" }),
+      order: z
+        .array(z.string().describe("An issue, written as owner/name#number, e.g. octocat/hello-world#12."))
+        .default([])
+        .describe("Optional. Issues to work on first, in this order. All other issues are worked on oldest first.")
+        .meta({ title: "Work these first" }),
     }));
   },
+  intakeQuery: (z) =>
+    z
+      .object({
+        queue: z
+          .enum(["triage", "ready"])
+          .optional()
+          .describe("Watch one of the work queues set in the connector's labels and searches.")
+          .meta({ title: "Queue", options: { triage: "Issues waiting for triage", ready: "Issues ready to build" } }),
+        label: z
+          .string()
+          .optional()
+          .describe("Watch open issues with this label. Used only when no queue is chosen.")
+          .meta({ title: "Label" }),
+        search: z
+          .string()
+          .optional()
+          .describe("Watch open issues matching this GitHub search, e.g. label:bug -label:wontfix. Used only when no queue or label is set.")
+          .meta({ title: "Search" }),
+        prs: z
+          .enum(["maintenance"])
+          .optional()
+          .describe("Watch pull requests instead of issues. When set, the queue, label and search are ignored.")
+          .meta({ title: "Pull requests", options: { maintenance: "Our open pull requests that conflict or fail checks" } }),
+        repos: z
+          .array(z.string().describe("A repo, as owner/name or its short name."))
+          .optional()
+          .describe("Only these repos. Leave it empty to watch all of the connector's repos.")
+          .meta({ title: "Repos" }),
+      })
+      .describe("What to watch. Choose a queue, a label, a search, or pull requests.")
+      .meta({ title: "What to watch" }),
   create(ctx) {
     const cfg = normaliseConfig(ctx.config);
     let client: Promise<GitHub> | null = null;

@@ -44,13 +44,50 @@ export default defineConnector({
   configSchema: (z) =>
     z.object({
       /** e.g. "acme.freshdesk.com" (or just "acme"). */
-      domain: z.string().min(1),
+      domain: z
+        .string()
+        .min(1, "Type your helpdesk's address, e.g. acme.freshdesk.com")
+        .describe("Your helpdesk's address, e.g. acme.freshdesk.com, or just acme.")
+        .meta({ title: "Helpdesk address" }),
       /** For tests or a proxy; defaults to https://<domain>. */
-      baseUrl: z.string().url().optional(),
+      baseUrl: z
+        .string()
+        .url("Type a full web address, starting with https://")
+        .optional()
+        .describe("Optional. A different address to reach Freshdesk through, for testing or a proxy. Leave it empty to use the helpdesk address above.")
+        .meta({ title: "Connect through" }),
       /** The agent Night Shift claims tickets as (assignee claims). */
-      agentId: z.number().int().optional(),
-      maxPages: z.number().int().min(1).max(30).default(5),
+      agentId: z
+        .number()
+        .int("Type the agent's number")
+        .optional()
+        .describe("Optional. The number of the Freshdesk agent that tickets are assigned to when Night Shift claims them by assigning. Needed only for that kind of claim.")
+        .meta({ title: "Agent number" }),
+      maxPages: z
+        .number()
+        .int("Type a whole number")
+        .min(1, "Use 1 to 30")
+        .max(30, "Use 1 to 30")
+        .default(5)
+        .describe("The most pages of results read each time tickets or a ticket's conversation are fetched. Higher reads more but uses more of Freshdesk's request allowance.")
+        .meta({ title: "Pages to read" }),
     }),
+  intakeQuery: (z) =>
+    z
+      .object({
+        filter: z
+          .string()
+          .optional()
+          .describe("One of Freshdesk's built-in ticket views, e.g. new_and_my_open or watching. Leave it empty for Freshdesk's standard ticket list. Ignored when a search is set.")
+          .meta({ title: "Built-in view" }),
+        search: z
+          .string()
+          .optional()
+          .describe("Only tickets matching this Freshdesk search, e.g. status:2 AND tag:'billing' (status 2 is open, 3 pending). Used instead of the built-in view.")
+          .meta({ title: "Search" }),
+      })
+      .describe("Which tickets become work. Leave both empty to use Freshdesk's standard ticket list.")
+      .meta({ title: "Which tickets" }),
   create(ctx) {
     const cfg = ctx.config as Cfg;
     const host = cfg.domain.includes(".") ? cfg.domain : `${cfg.domain}.freshdesk.com`;

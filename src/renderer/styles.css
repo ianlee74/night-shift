@@ -435,6 +435,26 @@ fieldset.sub legend {
   font-size: 12px;
   color: var(--dim);
 }
+fieldset.sub > .row,
+fieldset.sub > button {
+  margin-bottom: 8px;
+}
+fieldset.sub > .row input:not([type="checkbox"]) {
+  max-width: 520px;
+}
+.card.nested {
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--bg);
+}
+details.advanced {
+  margin: 0 0 12px;
+}
+details.advanced > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--dim);
+}
 .toggle {
   display: inline-flex;
   align-items: center;

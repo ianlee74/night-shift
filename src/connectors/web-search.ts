@@ -76,14 +76,52 @@ export default defineConnector({
   },
   configSchema: (z) =>
     z.object({
-      backend: z.enum(["native", "brave", "tavily"]).default("native"),
-      allowedDomains: z.array(z.string()).default([]),
-      blockedDomains: z.array(z.string()).default([]),
-      maxSearchesPerItem: z.number().int().min(1).max(500).default(20),
-      maxFetchesPerItem: z.number().int().min(1).max(1000).default(40),
-      maxPageKb: z.number().int().min(4).max(5000).default(200),
+      backend: z
+        .enum(["native", "brave", "tavily"])
+        .default("native")
+        .describe("Which search service is used. The AI provider's own web search needs no key; Brave and Tavily need their API key saved as the apiKey secret.")
+        .meta({ title: "Search service", options: { native: "The AI provider's own web search", brave: "Brave Search (needs a key)", tavily: "Tavily (needs a key)" } }),
+      allowedDomains: z
+        .array(z.string().describe("A website, e.g. example.com. Its subdomains are included."))
+        .default([])
+        .describe("Only these websites may be read. Leave it empty to allow any public website.")
+        .meta({ title: "Only these websites" }),
+      blockedDomains: z
+        .array(z.string().describe("A website, e.g. example.com. Its subdomains are included."))
+        .default([])
+        .describe("These websites are never read, even if they are in the allowed list. Leave it empty to block none.")
+        .meta({ title: "Never these websites" }),
+      maxSearchesPerItem: z
+        .number()
+        .int("Type a whole number")
+        .min(1, "Use 1 to 500")
+        .max(500, "Use 1 to 500")
+        .default(20)
+        .describe("The most searches one piece of work may make. With the AI provider's own search this is passed on as an instruction rather than enforced.")
+        .meta({ title: "Searches per work item" }),
+      maxFetchesPerItem: z
+        .number()
+        .int("Type a whole number")
+        .min(1, "Use 1 to 1000")
+        .max(1000, "Use 1 to 1000")
+        .default(40)
+        .describe("The most web pages one piece of work may read. Applies to Brave and Tavily only; the AI provider's own search isn't limited by it.")
+        .meta({ title: "Page reads per work item" }),
+      maxPageKb: z
+        .number()
+        .int("Type a whole number")
+        .min(4, "Use 4 to 5000 KB")
+        .max(5000, "Use 4 to 5000 KB")
+        .default(200)
+        .describe("How much text of each page is kept, in kilobytes; the rest is cut off. Applies to Brave and Tavily only.")
+        .meta({ title: "Page size limit (KB)" }),
       /** Search API base URL, for testing or a proxy. */
-      baseUrl: z.string().url().optional(),
+      baseUrl: z
+        .string()
+        .url("Type a full web address, starting with https://")
+        .optional()
+        .describe("Optional. A different address for the Brave or Tavily service, for testing or a proxy. Leave it empty to use the service's own address.")
+        .meta({ title: "Search service address" }),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;
