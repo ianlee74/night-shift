@@ -29,6 +29,16 @@ const STATUS_EVERY_MS = 5 * 60_000;
 /** Work held by a budget looks again this often, so raising the budget frees it soon. */
 const BUDGET_RECHECK_MS = 5 * 60_000;
 
+interface Inflight {
+  provider: string;
+  model?: string;
+  pipeline?: string;
+  workId?: number;
+  live?: Usage;
+  ctl: AbortController;
+  stopped?: ProviderBlocked;
+}
+
 export type BlockCode = "usage_limit" | "signed_out" | "budget";
 
 export class ProviderBlocked extends Error {
@@ -112,6 +122,8 @@ export class AiGateway {
   onSignedOut?: (id: string, text: string) => void;
   private checked = new Map<string, number>();
   private checking = new Set<string>();
+  /** Agent runs going now, with their usage so far, so a budget can stop them mid-run. */
+  private readonly inflight = new Set<Inflight>();
 
   constructor(
     private readonly registry: Registry,
@@ -157,6 +169,65 @@ export class AiGateway {
   private budgetBlock(s: BudgetState) {
     const until = Math.min(s.resetsAt, this.clock() + BUDGET_RECHECK_MS);
     return new ProviderBlocked(`${this.budgets.describe(s)} is used up; new AI work waits until ${new Date(s.resetsAt).toLocaleString()} or until you raise it.`, "budget", until);
+  }
+
+  private record(r: Parameters<Store["recordAi"]>[0]) {
+    this.store.recordAi(r);
+    this.checkBudgets();
+  }
+
+  /** A run's usage so far, priced (subscription usage stays marked as not billed). */
+  private liveUsage(f: Inflight): Usage | undefined {
+    if (!f.live) return undefined;
+    const u = this.costed(f.provider, f.model, f.live);
+    return u && f.live.costSource === "api-equivalent" && u.costSource === "price" ? { ...u, costSource: "api-equivalent" } : u;
+  }
+
+  private liveUsd(f: Inflight, includeEquivalent: boolean): number {
+    const u = this.liveUsage(f);
+    if (!u?.costUsd || u.costSource === "unknown" || (u.costSource === "api-equivalent" && !includeEquivalent)) return 0;
+    return u.costUsd;
+  }
+
+  private stopRun(f: Inflight, why: ProviderBlocked) {
+    if (f.stopped) return;
+    f.stopped = why;
+    this.log(`stopping a run on ${f.provider}${f.workId != null ? ` (work ${f.workId})` : ""}: ${why.message}`);
+    f.ctl.abort(why);
+  }
+
+  /**
+   * Stops agent runs as soon as a budget is reached, counting what's recorded plus what runs in
+   * flight have used so far. A run stopped this way holds its work, which resumes the same session
+   * once the budget allows (or, for an item's ceiling, after you answer). Called after every
+   * recorded call, on each usage report from a run, and on the engine's tick (a lowered budget).
+   */
+  checkBudgets() {
+    if (!this.inflight.size) return;
+    const now = this.clock();
+    const runs = () => [...this.inflight].filter((f) => !f.stopped);
+    for (const b of this.budgets.list()) {
+      if (!b.enabled) continue;
+      const hit = runs().filter((f) => b.scope === "app" || (b.scope === "pipeline" ? f.pipeline === b.target : f.provider === b.target));
+      if (!hit.length) continue;
+      const st = this.budgets.state(b, now);
+      const spent = st.spent + hit.reduce((n, f) => n + this.liveUsd(f, b.includeEquivalent), 0);
+      if (spent < b.limitUsd) continue;
+      const why = this.budgetBlock({ ...st, spent, state: "over" });
+      for (const f of hit) this.stopRun(f, why);
+    }
+    const eq = this.store.setting("budget.itemIncludesEquivalent", false);
+    for (const id of new Set(runs().map((f) => f.workId).filter((x): x is number => x != null))) {
+      const w = this.store.work(id);
+      const ceiling = w ? this.budgets.itemCeiling(w) : null;
+      if (ceiling == null) continue;
+      const mine = runs().filter((f) => f.workId === id);
+      const spent = this.budgets.itemSpent(id) + mine.reduce((n, f) => n + this.liveUsd(f, eq), 0);
+      if (spent < ceiling) continue;
+      // Held only until the next look, which stops the item at its ceiling and asks you.
+      const why = new ProviderBlocked(`This work reached its ${fmtUsd(ceiling)} cost ceiling (${fmtUsd(spent)}); its run was stopped.`, "budget", now);
+      for (const f of mine) this.stopRun(f, why);
+    }
   }
 
   /** Budgets (app or pipeline) that hold every call for this pipeline right now. */
@@ -537,13 +608,13 @@ export class AiGateway {
       const r = await impl.ask({ prompt: o.prompt, system: o.system, jsonSchema, ...(model ? { model } : {}) });
       const parsed = schema.safeParse(r.value);
       const used = r.model ?? model;
-      this.store.recordAi({ kind: "ask", provider: cfg.id, model: used, reason, failoverFrom, ...meta, sessionId: r.sessionId, usage: this.costed(cfg.id, used, r.usage), durationMs: this.clock() - started, ok: parsed.success, error: parsed.success ? undefined : "answer didn't match the schema" });
+      this.record({ kind: "ask", provider: cfg.id, model: used, reason, failoverFrom, ...meta, sessionId: r.sessionId, usage: this.costed(cfg.id, used, r.usage), durationMs: this.clock() - started, ok: parsed.success, error: parsed.success ? undefined : "answer didn't match the schema" });
       if (!parsed.success) throw new Error(`The AI's answer didn't match the expected shape: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
       return { ...r, value: parsed.data };
     } catch (e) {
       this.noteError(cfg.id, e);
       served(e, cfg.id);
-      if (!(e as Error).message.startsWith("The AI's answer")) this.store.recordAi({ kind: "ask", provider: cfg.id, model, reason, failoverFrom, ...meta, durationMs: this.clock() - started, ok: false, error: (e as Error).message });
+      if (!(e as Error).message.startsWith("The AI's answer")) this.record({ kind: "ask", provider: cfg.id, model, reason, failoverFrom, ...meta, durationMs: this.clock() - started, ok: false, error: (e as Error).message });
       throw e;
     }
   }
@@ -569,12 +640,12 @@ export class AiGateway {
     try {
       const r = await impl.generateImage!({ ...req, ...(model ? { model } : {}) });
       const used = r.model ?? model;
-      this.store.recordAi({ kind: "image", provider: cfg.id, model: used, reason, failoverFrom, ...meta, task: "image", usage: this.costed(cfg.id, used, { images: r.images.length, ...r.usage }), durationMs: this.clock() - started, ok: true });
+      this.record({ kind: "image", provider: cfg.id, model: used, reason, failoverFrom, ...meta, task: "image", usage: this.costed(cfg.id, used, { images: r.images.length, ...r.usage }), durationMs: this.clock() - started, ok: true });
       return r;
     } catch (e) {
       this.noteError(cfg.id, e);
       served(e, cfg.id);
-      this.store.recordAi({ kind: "image", provider: cfg.id, model, reason, failoverFrom, ...meta, task: "image", durationMs: this.clock() - started, ok: false, error: (e as Error).message });
+      this.record({ kind: "image", provider: cfg.id, model, reason, failoverFrom, ...meta, task: "image", durationMs: this.clock() - started, ok: false, error: (e as Error).message });
       throw e;
     }
   }
@@ -600,18 +671,41 @@ export class AiGateway {
       call = await this.handoff(req, owner.provider, cfg, why, meta);
     }
     const started = this.clock();
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort(req.signal.reason);
+    if (req.signal.aborted) onAbort();
+    else req.signal.addEventListener("abort", onAbort, { once: true });
+    const fl: Inflight = { provider: cfg.id, model, pipeline: meta.pipeline, workId: meta.workId, ctl };
+    this.inflight.add(fl);
     try {
-      const r = await impl.run!({ ...call, ...(model ? { model } : {}) });
+      const r = await impl.run!({
+        ...call,
+        ...(model ? { model } : {}),
+        signal: ctl.signal,
+        onEvent: (e) => {
+          if (e.type !== "usage") return call.onEvent(e);
+          fl.live = e.usage;
+          this.checkBudgets();
+        },
+      });
+      this.inflight.delete(fl);
       const used = r.model ?? model;
-      this.store.recordAi({ kind: "run", provider: cfg.id, model: used, reason, failoverFrom, ...meta, sessionId: r.sessionId ?? call.sessionId, usage: this.costed(cfg.id, used, r.usage), durationMs: this.clock() - started, ok: true });
+      this.record({ kind: "run", provider: cfg.id, model: used, reason, failoverFrom, ...meta, sessionId: r.sessionId ?? call.sessionId, usage: this.costed(cfg.id, used, r.usage), durationMs: this.clock() - started, ok: true });
       return { ...r, sessionId: r.sessionId ?? call.sessionId };
-    } catch (e) {
+    } catch (err) {
+      this.inflight.delete(fl);
+      // Stopped at a budget: the work waits (no retry used) and resumes this session later.
+      const e = fl.stopped && !req.signal.aborted ? new ProviderBlocked(fl.stopped.message, fl.stopped.code, fl.stopped.until) : err;
       this.noteError(cfg.id, e);
       served(e, cfg.id);
       // A handoff started a new session; a retry resumes that one if it got going (else hands off again).
       if (e && typeof e === "object" && call.sessionId !== req.sessionId && hasContent(call.transcriptPath)) (e as { sessionId?: string }).sessionId = call.sessionId;
-      this.store.recordAi({ kind: "run", provider: cfg.id, model, reason, failoverFrom, ...meta, sessionId: call.sessionId, durationMs: this.clock() - started, ok: false, error: (e as Error).message });
+      // What the run used before it ended still counts.
+      const usage = this.liveUsage(fl);
+      this.record({ kind: "run", provider: cfg.id, model, reason, failoverFrom, ...meta, sessionId: call.sessionId, ...(usage ? { usage } : {}), durationMs: this.clock() - started, ok: false, error: (e as Error).message });
       throw e;
+    } finally {
+      req.signal.removeEventListener("abort", onAbort);
     }
   }
 

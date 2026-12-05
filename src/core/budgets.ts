@@ -6,8 +6,8 @@ import type { Store } from "./store.js";
  *
  * - **Budgets** (setting `budgets`): a limit per day, week (from Monday) or month, for the whole
  *   app, one pipeline or one provider instance. Past `warnAt` they show as a warning; at 100% new AI
- *   calls in that scope are held until the period resets or the budget is raised. A call already
- *   running finishes.
+ *   calls in that scope are held until the period resets or the budget is raised. Agent runs already
+ *   going are stopped at once (`AiGateway.checkBudgets`) and resume their session later.
  * - **Per item** (`budget.itemUsd`, or a pipeline's `itemBudgetUsd`): when one work item's cost
  *   reaches it, the item stops and asks you whether to continue, raise it, or stop.
  *

@@ -276,13 +276,19 @@ All optional and off by default (`src/core/budgets.ts`; Settings → Budgets; `n
   - At 100%, an app or pipeline budget holds every new AI call in its scope. A provider budget
     makes routing pass over that provider for the next choice; when no choice is left the call is
     held. A held step waits without using a retry and looks again every 5 minutes (or at the
-    period's reset, if sooner), so raising the budget frees it soon. A call already running
-    finishes.
+    period's reset, if sooner), so raising the budget frees it soon.
+  - **Running agent runs stop at once.** Each run reports its usage as it goes (Claude Code: per
+    API message); Night Shift prices it and adds it to what's recorded. When a budget in the run's
+    scope, or the item's ceiling, is reached — by the run itself, by spend recorded elsewhere, or
+    by a budget lowered (checked every tick) — the run is stopped, what it used is recorded, and
+    its work is held like any budget hold. It resumes the same session later. A run whose usage
+    can't be priced counts only once it ends with a reported cost. Structured `ask` calls are short
+    and aren't stopped mid-call.
 - **What counts:** cost the vendor reported, or priced from tokens on the Models page. A
   subscription's API-equivalent cost counts only when a budget's `includeEquivalent` is on. Calls
   with no known cost are counted and shown, never guessed.
 - **Per item:** `budget.itemUsd` (app), a pipeline's `itemBudgetUsd`, or the item's own raised
-  ceiling (`work.budget_usd`). Before each step, an item whose cost has reached its ceiling goes to
+  ceiling (`work.budget_usd`). Before each step (and mid-run: the run is stopped), an item whose cost has reached its ceiling goes to
   Needs you with a question from Night Shift itself (not a worker): **Continue** raises the ceiling
   by one step (the pipeline's or app's ceiling), a **dollar amount** sets it, **Stop** fails the item
   and keeps what it made. The answer never reaches a worker. `budget.itemIncludesEquivalent`
