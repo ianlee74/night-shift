@@ -21,6 +21,13 @@ const SYSTEM = [
   "Decide technical details yourself; ask only when the issue's intent is unclear.",
 ].join(" ");
 
+interface LabelChange {
+  connector: string;
+  ref: string;
+  label: string;
+  op: "add" | "remove";
+}
+
 export default defineWorker({
   kind: "worker",
   name: "github-triage",
@@ -45,6 +52,23 @@ export default defineWorker({
       writeBack: z.boolean().default(true),
       model: z.string().optional(),
     }),
+  async undo(_work, ctx) {
+    const changes = ctx.state.get<LabelChange[]>("labels") ?? [];
+    const lines: string[] = [];
+    for (const ch of [...changes].reverse()) {
+      const gh = ctx.connectors.get(ch.connector);
+      const add = ch.op === "add";
+      try {
+        if (add) await gh.call("remove_label", { ref: ch.ref, label: ch.label });
+        else await gh.call("add_labels", { ref: ch.ref, labels: [ch.label] });
+        lines.push(`${add ? "removed" : "put back"} the "${ch.label}" label on ${ch.ref}`);
+      } catch (e) {
+        lines.push(`couldn't ${add ? "remove" : "put back"} the "${ch.label}" label on ${ch.ref}: ${(e as Error).message}`);
+      }
+    }
+    ctx.state.set("labels", []);
+    return lines;
+  },
   async triage(work, ctx) {
     const c = ctx.worker.config as {
       connector?: string;
@@ -160,11 +184,26 @@ async function triageIssue(
   const write = c.writeBack && !ctx.dryRun;
   const run = runIdOf(work);
   const round = ctx.answers.length;
+  // Every write is recorded so a cancel can reverse it: comments are deleted, labels swapped back.
+  const comment = async (key: string, body: string) => {
+    const r = await ctx.once(key, () => gh.call<{ id: number; ref: string; url: string }>("comment", { ref, body }));
+    if (r?.id) ctx.created({ connector, ref: `${ref}#comment-${r.id}`, url: r.url, title: "Night Shift comment", role: "comment", undo: { tool: "delete_comment", input: { ref, id: r.id }, summary: `Delete Night Shift's comment on ${ref}` } });
+  };
+  const labelLog = () => ctx.state.get<LabelChange[]>("labels") ?? [];
+  const addLabel = async (label: string) => {
+    await gh.call("add_labels", { ref, labels: [label] });
+    ctx.state.set("labels", [...labelLog(), { connector, ref, label, op: "add" }]);
+  };
+  const removeLabel = async (label: string) => {
+    await gh.call("remove_label", { ref, label });
+    ctx.state.set("labels", [...labelLog(), { connector, ref, label, op: "remove" }]);
+  };
 
   if (a.decision === "close" && c.allowClose) {
     if (write) {
-      await ctx.once("close:comment", () => gh.call("comment", { ref, body: `${a.reason}\n\n${formatMarker("spec", { run, outcome: "closed" })}` }));
+      await comment("close:comment", `${a.reason}\n\n${formatMarker("spec", { run, outcome: "closed" })}`);
       await ctx.once("close:issue", () => gh.call("close_issue", { ref, reason: a.closeAs ?? "not_planned" }));
+      ctx.created({ connector, ref, url: work.origin.url, title: work.title, role: "closed", undo: { tool: "reopen_issue", input: { ref }, summary: `Reopen ${ref}` } });
     }
     return { kind: "close", reason: a.reason || "Not actionable." };
   }
@@ -172,10 +211,10 @@ async function triageIssue(
   if (a.decision === "question") {
     const q = a.question || a.reason || `What should happen with ${ref}?`;
     if (write) {
-      await ctx.once(`question:${round}:comment`, () => gh.call("comment", { ref, body: `${q}\n\n${formatMarker("question", { run, job: "triage" })}` }));
+      await comment(`question:${round}:comment`, `${q}\n\n${formatMarker("question", { run, job: "triage" })}`);
       await ctx.once(`question:${round}:labels`, async () => {
-        if (L.question) await gh.call("add_labels", { ref, labels: [L.question] });
-        if (L.needs_triage) await gh.call("remove_label", { ref, label: L.needs_triage });
+        if (L.question) await addLabel(L.question);
+        if (L.needs_triage) await removeLabel(L.needs_triage);
         return true;
       });
     }
@@ -184,11 +223,11 @@ async function triageIssue(
 
   const spec = a.spec.trim() || research || work.description;
   if (write) {
-    await ctx.once("spec:comment", () => gh.call("comment", { ref, body: `${spec}\n\n${formatMarker("spec", { run, outcome: "ready" })}` }));
+    await comment("spec:comment", `${spec}\n\n${formatMarker("spec", { run, outcome: "ready" })}`);
     await ctx.once("spec:labels", async () => {
-      if (L.ready) await gh.call("add_labels", { ref, labels: [L.ready] });
-      if (L.needs_triage) await gh.call("remove_label", { ref, label: L.needs_triage });
-      if (L.question && round > 0) await gh.call("remove_label", { ref, label: L.question });
+      if (L.ready) await addLabel(L.ready);
+      if (L.needs_triage) await removeLabel(L.needs_triage);
+      if (L.question && round > 0) await removeLabel(L.question);
       return true;
     });
   }

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { defineConnector, type ConnectorImpl, type IntakeItem } from "../sdk/index.js";
+import { defineConnector, type ConnectorImpl, type IntakeItem, type UndoHint } from "../sdk/index.js";
 
 /**
  * Folder connector: a directory on this machine (or a shared drive).
@@ -144,6 +144,12 @@ export default defineConnector({
           description: "Deletes a file by moving it to the folder's .night-shift/trash, so it can be recovered.",
           input: (z) => z.object({ path: z.string().min(1) }),
         },
+        {
+          name: "restore",
+          access: "write",
+          description: "Puts a file back from .night-shift/trash (a deleted file, or the copy kept before a change), replacing what's at path.",
+          input: (z) => z.object({ backup: z.string().min(1), path: z.string().min(1) }),
+        },
       ],
 
       async call(tool, input) {
@@ -168,6 +174,8 @@ export default defineConnector({
           }
           case "delete":
             return f.trash(a.path);
+          case "restore":
+            return f.restore(a.backup, a.path);
         }
         throw new Error(`The folder connector has no tool "${tool}"`);
       },
@@ -237,6 +245,11 @@ export default defineConnector({
           return true;
         }
         return false;
+      },
+      async renew(ref, method, holder) {
+        if (method !== "claim-file") return;
+        const file = f.claimFile(ref);
+        if (readClaim(file)?.holder === holder) fs.writeFileSync(file, JSON.stringify({ ref, holder, at: new Date().toISOString() }));
       },
       async release(ref, method, holder) {
         if (method !== "claim-file") return;
@@ -394,22 +407,60 @@ export class FolderFs {
     }
   }
 
+  /**
+   * Keeps a copy of a file in .night-shift/trash before it's changed, so the change can be undone.
+   * Returns the copy's path, or undefined when there was no file.
+   */
+  private keep(abs: string, rel: string, move = false): string | undefined {
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return undefined;
+    const stamp = `${new Date().toISOString().replace(/[:.]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
+    const dest = path.join(this.root, RESERVED, "trash", stamp, ...rel.split("/"));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    if (move) fs.renameSync(abs, dest);
+    else fs.copyFileSync(abs, dest);
+    return path.relative(this.root, dest).split(path.sep).join("/");
+  }
+
+  /** How to reverse a change to `rel`: put the kept copy back, or remove the new file. */
+  private undoChange(rel: string, kept: string | undefined): UndoHint {
+    return kept ? { tool: "restore", input: { backup: kept, path: rel }, summary: `Put back the earlier ${rel}` } : { tool: "delete", input: { path: rel }, summary: `Remove ${rel}` };
+  }
+
   write(p: string, content: string, overwrite: boolean) {
     const abs = this.abs(p);
+    const rel = this.rel(p);
     if (abs === this.root) throw new PathError("A file path is needed");
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     this.checkReal(abs);
-    fs.writeFileSync(abs, content, { flag: overwrite ? "w" : "wx" });
-    return { path: this.rel(p), bytes: Buffer.byteLength(content) };
+    if (!overwrite && fs.existsSync(abs)) throw new Error(`"${p}" already exists`);
+    const kept = this.keep(abs, rel);
+    fs.writeFileSync(abs, content);
+    return { path: rel, bytes: Buffer.byteLength(content), undo: this.undoChange(rel, kept) };
   }
 
   append(p: string, content: string) {
     const abs = this.abs(p);
+    const rel = this.rel(p);
     if (abs === this.root) throw new PathError("A file path is needed");
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     this.checkReal(abs);
+    const kept = this.keep(abs, rel);
     fs.appendFileSync(abs, content);
-    return { path: this.rel(p), bytes: Buffer.byteLength(content) };
+    return { path: rel, bytes: Buffer.byteLength(content), undo: this.undoChange(rel, kept) };
+  }
+
+  restore(backup: string, p: string) {
+    const b = String(backup ?? "").replaceAll("\\", "/");
+    const n = path.posix.normalize(b);
+    if (!n.startsWith(`${RESERVED}/trash/`) || n.split("/").includes("..")) throw new PathError(`"${backup}" isn't in ${RESERVED}/trash`);
+    const src = path.resolve(this.root, ...n.split("/"));
+    if (!fs.existsSync(src)) throw new Error(`"${backup}" is gone`);
+    const abs = this.abs(p);
+    if (abs === this.root) throw new PathError("A file path is needed");
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    this.checkReal(abs);
+    fs.copyFileSync(src, abs);
+    return { restored: this.rel(p), from: n };
   }
 
   move(from: string, to: string, overwrite: boolean, copy: boolean) {
@@ -421,6 +472,14 @@ export class FolderFs {
     if (!overwrite && fs.existsSync(b)) throw new Error(`"${to}" already exists`);
     fs.mkdirSync(path.dirname(b), { recursive: true });
     this.checkReal(b);
+    const rf = this.rel(from);
+    const rt = this.rel(to);
+    // Undo runs newest first: take the file back (or remove the copy), then put back what it replaced.
+    const kept = this.keep(b, rt);
+    const undo: UndoHint[] = [
+      ...(kept ? [{ tool: "restore", input: { backup: kept, path: rt }, summary: `Put back the earlier ${rt}` }] : []),
+      copy ? { tool: "delete", input: { path: rt }, summary: `Remove the copy ${rt}` } : { tool: "move", input: { from: rt, to: rf, overwrite: false }, summary: `Move ${rt} back to ${rf}` },
+    ];
     if (copy) fs.copyFileSync(a, b);
     else {
       try {
@@ -431,7 +490,7 @@ export class FolderFs {
         fs.rmSync(a);
       }
     }
-    return { from: this.rel(from), to: this.rel(to) };
+    return { from: rf, to: rt, undo };
   }
 
   trash(p: string) {
@@ -441,6 +500,7 @@ export class FolderFs {
     const dest = path.join(this.root, RESERVED, "trash", stamp, ...this.rel(p).split("/"));
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.renameSync(a, dest);
-    return { deleted: this.rel(p), trash: path.relative(this.root, dest).split(path.sep).join("/") };
+    const trash = path.relative(this.root, dest).split(path.sep).join("/");
+    return { deleted: this.rel(p), trash, undo: { tool: "restore", input: { backup: trash, path: this.rel(p) }, summary: `Put back ${this.rel(p)}` } satisfies UndoHint };
   }
 }

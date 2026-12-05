@@ -3,6 +3,8 @@ import { STAGE_LABELS } from "../../shared/ui";
 import { Empty, Err, Loading, Modal, Toggle } from "../components";
 import { age, call, cls, LIVE, money, ms, tokens, useAction, useCall, useNav, useNow, when } from "../lib";
 
+const RECORD_ROLES = new Set(["change", "comment", "note", "reaction", "closed"]);
+
 /** Work: a filterable list and a detail view (links, stage bar, timeline, live run, actions). */
 
 interface WorkItem {
@@ -191,7 +193,9 @@ function WorkDetail({ id, onBack }: { id: number; onBack(): void }) {
   const reached = new Set(w.stages.map((s) => (s.stage === "waiting" ? "ready" : s.stage)));
   // Needs you, failed and cancelled mark the stage the item was in when it stopped.
   const cur = BAR.includes(barStage) ? barStage : ([...w.stages].reverse().map((s) => (s.stage === "waiting" ? "ready" : s.stage)).find((s) => BAR.includes(s)) ?? "intake");
-  const ordered = [...w.links.filter((l) => l.role === "origin"), ...w.links.filter((l) => l.role !== "origin")];
+  // The chain shows places (ticket, issue, PR, thread); single writes kept for undo (a comment, a file change) don't.
+  const chain = w.links.filter((l) => !RECORD_ROLES.has(l.role ?? ""));
+  const ordered = [...chain.filter((l) => l.role === "origin"), ...chain.filter((l) => l.role !== "origin")];
 
   return (
     <div className="stack">
@@ -324,46 +328,55 @@ function WorkDetail({ id, onBack }: { id: number; onBack(): void }) {
 
 function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDone(): void }) {
   const act = useAction();
-  const made = w.links.filter((l) => l.created);
+  const plan = useCall<{ undo: { role?: string; ref: string; url?: string; summary: string }[]; manual: { role?: string; ref: string; url?: string; title?: string }[] }>("work.undo-plan", { id: w.id });
+  const p = plan.data;
   return (
     <Modal title={`Cancel #${w.id}?`} onClose={onClose}>
       <p>
-        Cancelling stops any running step and ends <b>{w.title}</b>. Its workspace is cleaned up.
+        Cancelling stops any running step, ends <b>{w.title}</b>, and undoes everything done for it. Its workspace is cleaned up.
       </p>
-      {made.length ? (
-        <>
-          <p>Night Shift created these elsewhere. Cancelling doesn't close or delete them; close any you no longer want in their own system:</p>
-          <ul>
-            {made.map((l, i) => (
-              <li key={i}>
-                <span className="badge">{l.role ?? "link"}</span>{" "}
-                {l.url ? (
-                  <a href={l.url} target="_blank" rel="noreferrer">
-                    {l.title ?? l.ref}
-                  </a>
-                ) : (
-                  (l.title ?? l.ref)
-                )}{" "}
-                <span className="dim small">({l.connector})</span>
-              </li>
-            ))}
-          </ul>
-        </>
+      {!p ? (
+        <Loading />
       ) : (
-        <p className="dim">Night Shift hasn't recorded creating anything elsewhere for this item.</p>
+        <>
+          {p.undo.length > 0 && (
+            <>
+              <p>These will be undone:</p>
+              <ul>
+                {p.undo.map((u, i) => (
+                  <li key={i}>
+                    <span className="badge">{u.role ?? "link"}</span> {u.url ? <a href={u.url} target="_blank" rel="noreferrer">{u.summary}</a> : u.summary}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {p.manual.length > 0 && (
+            <>
+              <p>These can't be reversed automatically (for example a merged PR or a sent reply). Check them in their own system:</p>
+              <ul>
+                {p.manual.map((m, i) => (
+                  <li key={i}>
+                    <span className="badge">{m.role ?? "link"}</span> {m.url ? <a href={m.url} target="_blank" rel="noreferrer">{m.title ?? m.ref}</a> : (m.title ?? m.ref)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p className="dim small">Workers also reverse their own changes (labels, moved or edited files). Each step is recorded on the timeline.</p>
+        </>
       )}
-      <Err error={act.error} />
+      <Err error={act.error ?? plan.error} />
       <div className="row">
         <span className="grow" />
         <button onClick={onClose}>Keep it</button>
-        <button className="primary" disabled={act.busy} onClick={() => void act.run(() => call("work.cancel", { id: w.id })).then((r) => r && onDone())}>
-          Cancel the work
+        <button className="primary" disabled={act.busy || !p} onClick={() => void act.run(() => call("work.cancel", { id: w.id })).then((r) => r && onDone())}>
+          Cancel and undo
         </button>
       </div>
     </Modal>
   );
 }
-
 /** Steps of the item's AI runs (from the transcripts), plus live events while it runs. */
 function LiveRun({ id, running }: { id: number; running: boolean }) {
   const [full, setFull] = useState(false);

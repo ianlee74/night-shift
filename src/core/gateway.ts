@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Access, ConnectorHandle, ConnectorImpl, ToolDef } from "../sdk/index.js";
+import type { Access, ConnectorHandle, ConnectorImpl, ToolDef, UndoHint } from "../sdk/index.js";
 import type { ConnectorConfig, WorkerConfig } from "./config.js";
 import type { Registry } from "./modules.js";
 
@@ -56,6 +56,9 @@ export class Gateway {
     /** A connector says its intake has something new. */
     private readonly onChanged: (id: string) => void = () => {},
   ) {}
+
+  /** Told when a write for a work item says how to undo it (the result's `undo`). */
+  onUndo?: (workId: number, connector: string, tool: string, hints: UndoHint[]) => void;
 
   /** The running instance for a connector, created on first use. */
   instance(id: string): Promise<ConnectorImpl> {
@@ -128,7 +131,20 @@ export class Gateway {
     if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
     if (t.access === "write" && p.dryRun) throw new GrantError(`Dry run: ${tool} on "${connector}" would write, so it was not run`);
     const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    return (await this.instance(connector)).call(tool, parsed, { workId: p.workId, worker: p.worker.id });
+    const r = await (await this.instance(connector)).call(tool, parsed, { workId: p.workId, worker: p.worker.id });
+    if (t.access === "write" && p.workId !== undefined && r && typeof r === "object" && "undo" in r) {
+      const { undo, ...rest } = r as { undo: unknown };
+      const hints = (Array.isArray(undo) ? undo : [undo]).filter((h): h is UndoHint => !!h && typeof (h as UndoHint).tool === "string" && typeof (h as UndoHint).summary === "string");
+      if (hints.length) {
+        try {
+          this.onUndo?.(p.workId, connector, tool, hints);
+        } catch (e) {
+          this.log(`couldn't record how to undo ${connector}.${tool}: ${(e as Error).message}`);
+        }
+      }
+      return rest;
+    }
+    return r;
   }
 
   /**

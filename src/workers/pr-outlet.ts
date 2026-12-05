@@ -36,7 +36,7 @@ export default defineWorker({
         return {
           kind: "needs_you",
           question: `Open a pull request for "${d.title}"?`,
-          actions: [{ connector, tool: "create_pr", input, summary: `Open a PR from ${d.branch} into ${d.base} in ${d.repo}`, link: { role: "pr" } }],
+          actions: [{ connector, tool: "create_pr", input, summary: `Open a PR from ${d.branch} into ${d.base} in ${d.repo}`, link: { role: "pr", undo: { tool: "close_pr", input: { comment: "Cancelled in Night Shift." }, summary: `Close the PR from ${d.branch}` } } }],
         };
       }
       if (a.approved === false) return { kind: "done", outcome: `not opened: ${a.text ?? "the owner said no"}` };
@@ -47,6 +47,8 @@ export default defineWorker({
 
     const pr = await ctx.once("create_pr", () => ctx.connectors.get(connector).call<{ ref: string; url: string; existing: boolean }>("create_pr", input));
     ctx.state.set("pr", pr.ref);
+    if (!pr.existing)
+      ctx.created({ connector, ref: pr.ref, url: pr.url, title: d.title, role: "pr", undo: { tool: "close_pr", input: { ref: pr.ref, comment: "Cancelled in Night Shift." }, summary: `Close ${pr.ref}` } });
     return { kind: "done", outcome: `${pr.existing ? "found" : "opened"} ${pr.url}` };
   },
 });

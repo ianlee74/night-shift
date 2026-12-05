@@ -340,7 +340,16 @@ export class Store {
   addLink(id: number, link: Link) {
     const w = this.work(id)!;
     const links = p<Link[]>(w.links, []);
+    // The same thing recorded twice (a step run again) stays one link.
+    if (links.some((l) => l.connector === link.connector && l.ref === link.ref && l.role === link.role)) return;
     links.push(link);
+    this.update(id, { links: JSON.stringify(links) });
+  }
+
+  /** Marks a created link as undone (cancel). */
+  markUndone(id: number, index: number) {
+    const links = p<Link[]>(this.work(id)!.links, []);
+    if (links[index]) links[index] = { ...links[index]!, undone: true };
     this.update(id, { links: JSON.stringify(links) });
   }
 
