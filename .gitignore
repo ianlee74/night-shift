@@ -6,3 +6,7 @@ release/
 .vite/
 legacy/node_modules/
 legacy/dist/
+
+# Pipeline files are machine setup, not source
+*.night-shift.yml
+*.night-shift.yaml

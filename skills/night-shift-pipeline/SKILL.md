@@ -61,7 +61,10 @@ Ask for corrections, and change only what they ask.
 ## 4. Write and check the file
 
 1. Write the YAML, following the shape in the catalog's "The pipeline file" (or a template's example output). Keys and value types must match the schemas exactly; leave out settings you're leaving at their defaults unless the owner chose them. Every worker named in a route must exist in the file or already on the machine, with the matching `role`; every connector named in an intake, grant or notice likewise.
-2. Save it as `<pipeline-id>.night-shift.yml`, in the folder the owner names, or else the current folder. If you are running inside a Night Shift work item, save it in that work's folder and report the path.
+2. Save it as `<pipeline-id>.night-shift.yml`. A pipeline file is the owner's machine setup (their repos, folders, paths), not project source, so it never goes into a code repository:
+   - Default folder: `pipelines` in the Night Shift home (`%LOCALAPPDATA%\night-shift-2\pipelines` on Windows, `~/Library/Application Support/night-shift-2/pipelines` on macOS, `~/.local/share/night-shift-2/pipelines` on Linux; `NIGHT_SHIFT_HOME` replaces the home when set). Create the folder if needed.
+   - If the owner names another folder, use it. If that folder is inside a git repository (`git rev-parse --show-toplevel` succeeds), warn them, suggest the default instead, and never `git add` or commit the file.
+   - If you are running inside a Night Shift work item, save it in that work's folder and report the path.
 3. If the app is running, check it without saving anything: `ns pipeline import <file> --dry-run`. Fix every error it reports and run it again until it passes. If the app isn't running, re-read the file against the catalog yourself and tell the owner it hasn't been checked by the app.
 4. Ask whether to import it now. Only on a yes, run `ns pipeline import <file>`, then pass on the secrets it lists (`ns secret set …`) and any prompt files it says it dropped.
 
