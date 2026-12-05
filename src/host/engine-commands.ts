@@ -13,7 +13,8 @@ import type { Capability, Price } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
 import { planNightShift1Import } from "./import-nightshift1.js";
 import { flowGraph } from "./flow.js";
-import { runsList, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
+import { DEFAULT_EXPECTED } from "../shared/ui.js";
+import { expectedSec, runsList, stageStats, STATS_DAYS, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 
 /**
@@ -490,6 +491,16 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
         s.putConfig("pipeline", { ...p, automation: !!a.on });
         return { id: p.id, automation: !!a.on };
+      },
+    },
+    "pipeline.times": {
+      access: "read",
+      summary: `Time and cost per stage from items that finished in the last ${STATS_DAYS} days (median and 90th percentile), with the expected time in use.`,
+      run: (a: { id: string }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
+        const stats = stageStats(e, p.id);
+        const stages = [...new Set([...Object.keys(DEFAULT_EXPECTED), ...Object.keys(p.expected), ...Object.keys(stats)])];
+        return stages.map((stage) => ({ stage, setting: p.expected[stage] ?? null, expectedSec: expectedSec(p.expected[stage], stage, stats[stage]), ...(stats[stage] ?? { n: 0, costN: 0 }) }));
       },
     },
     "pipeline.export": {

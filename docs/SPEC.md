@@ -402,6 +402,14 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Overview:** totals, Needs attention (grouped problems, each with one action) and the
   pipelines × stages grid (`work.grid`). Cells turn amber past the stage's expected time, which is
   the pipeline's `expected` setting or a default.
+  - **From real runs:** for each pipeline and stage, the median and 90th percentile of the time
+    items that finished in the last 30 days spent there (visits add up; time waiting on you is left
+    out), and the same for their cost (`pipeline.times`, `ns pipeline times <p>`). The pipeline
+    editor shows "suggested: 12m (from 48 runs)" with **Use it**, or a stage can be set to
+    **Auto**, which follows the 90th percentile once there are 10 samples and uses the default
+    before that.
+  - An active item whose cost in its stage passes twice that stage's usual 90th-percentile cost
+    (with 10 samples) shows under Needs attention as "costing far more than usual".
 - **Flow**, **Lanes** (one pipeline's board), **Work** (list, filters, detail with timeline and
   actions), **Needs you**.
 - **Verify:** the items waiting for your check, each with its reason, checklist, Launch preview,
@@ -418,7 +426,6 @@ These parts of the plan aren't built yet:
   screenshots on the card;
 - copying a session's transcript between Claude Code accounts (config folders): failover to
   another account always hands off with a summary instead of resuming;
-- expected times suggested from real runs (median and 90th percentile, Auto);
 - prompt version history;
 - transcript retention pruning;
 - PowerShell tab completion;

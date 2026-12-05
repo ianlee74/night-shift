@@ -19,6 +19,30 @@ export const STAGE_LABELS: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
+/** Expected seconds per stage when the pipeline sets none (0: no limit). */
+export const DEFAULT_EXPECTED: Record<string, number> = {
+  intake: 15 * 60,
+  triaging: 30 * 60,
+  ready: 15 * 60,
+  waiting: 60 * 60,
+  building: 2 * 3600,
+  delivering: 30 * 60,
+  monitoring: 0,
+};
+/** Samples a stage needs before "auto" follows them. */
+export const AUTO_MIN_SAMPLES = 10;
+
+/** Time and cost an item spent in one stage, from finished items. */
+export interface StageStat {
+  n: number;
+  medianSec: number;
+  p90Sec: number;
+  /** Items with a known cost in this stage. */
+  costN: number;
+  medianUsd?: number;
+  p90Usd?: number;
+}
+
 /** gray: normal; amber: waiting on you or over its expected time; red: failed or stuck (3× over). */
 export type CellState = "normal" | "amber" | "red";
 
@@ -49,7 +73,7 @@ export interface AttentionItem {
 /** A Needs attention row: one cause, its items, and one action. */
 export interface AttentionGroup {
   key: string;
-  kind: "failed" | "overdue" | "unrouted" | "approvals" | "questions" | "verify";
+  kind: "failed" | "overdue" | "costly" | "unrouted" | "approvals" | "questions" | "verify";
   severity: "amber" | "red";
   title: string;
   items: AttentionItem[];
