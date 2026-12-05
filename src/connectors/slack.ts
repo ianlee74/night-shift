@@ -23,6 +23,7 @@ interface Cfg {
   socketMode: boolean;
   lookbackHours: number;
   claimReaction: string;
+  notifyChannel?: string;
 }
 
 export interface SlackQuery {
@@ -111,6 +112,8 @@ export default defineConnector({
       /** How far back polls read channel history, for new threads and new replies. */
       lookbackHours: z.number().min(1).max(24 * 14).default(24),
       claimReaction: z.string().default("eyes"),
+      /** Where `send` posts (notifications): a channel id, e.g. C0123ABCD. */
+      notifyChannel: z.string().regex(/^[CDG][A-Z0-9]+$/, "a channel id, e.g. C0123ABCD").optional(),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;
@@ -260,6 +263,12 @@ export default defineConnector({
       { name: "list_channels", access: "read", description: "Channels the bot can see.", input: (z) => z.object({}) },
       { name: "search_messages", access: "read", description: "Search messages (needs the user token).", input: (z) => z.object({ query: z.string().min(1).max(500), count: z.number().int().min(1).max(100).default(20) }) },
       { name: "reply_in_thread", access: "write", description: "Reply in a thread.", input: (z) => z.object({ channel: ch(z), threadTs: ts(z), text: z.string().min(1).max(40_000) }) },
+      {
+        name: "send",
+        access: "write",
+        description: "Post a notice to the connector's notify channel (Settings → Notifications uses this).",
+        input: (z) => z.object({ text: z.string().min(1).max(40_000), title: z.string().max(300).optional() }),
+      },
       { name: "post_message", access: "write", description: "Post a new top-level message to a channel or DM.", input: (z) => z.object({ channel: ch(z), text: z.string().min(1).max(40_000) }) },
       { name: "add_reaction", access: "write", description: "Add an emoji reaction (name without colons) to a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: z.string().min(1) }) },
       { name: "delete_message", access: "write", description: "Delete a message the bot posted.", input: (z) => z.object({ channel: ch(z), ts: ts(z) }) },
@@ -327,6 +336,11 @@ export default defineConnector({
           case "reply_in_thread": {
             const r = await api("chat.postMessage", { channel: i.channel, thread_ts: i.threadTs, text: i.text, unfurl_links: false });
             return { ref: threadRef(i.channel, i.threadTs), ts: r.ts };
+          }
+          case "send": {
+            if (!cfg.notifyChannel) throw new Error(`${ctx.name} has no notify channel; set notifyChannel in its settings`);
+            const r = await api("chat.postMessage", { channel: cfg.notifyChannel, text: i.title ? `*${i.title}*\n${i.text}` : i.text, unfurl_links: false });
+            return { ref: threadRef(r.channel ?? cfg.notifyChannel, r.ts), ts: r.ts };
           }
           case "post_message": {
             const r = await api("chat.postMessage", { channel: i.channel, text: i.text, unfurl_links: false });

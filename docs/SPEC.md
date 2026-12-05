@@ -205,7 +205,9 @@ for a day per provider (`models.list --refresh`).
 | `folder` | connector | Intake: `fs.watch` plus rescan, include/exclude globs, path+hash identity. Tools: list, read, write, append, move, rename, delete. Claim file for several machines. |
 | `mcp` | connector | stdio command or HTTP URL plus headers; the server's own tools. |
 | `web-search` | connector | Backends: provider-native (Claude Code WebSearch/WebFetch), Brave, Tavily. Allowed and blocked domains, max searches per item; pages are untrusted. |
-| `webhook` | connector | `send` posts JSON (Slack/Discord/Teams-style incoming webhooks or any URL). Used by pipeline `notify` rules. |
+| `webhook` | connector | `send` posts JSON (Slack/Discord/Teams-style incoming webhooks or any URL). A notification channel. |
+| `discord` | connector | `send` to a Discord channel webhook, mentions off. A notification channel. |
+| `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. A notification channel. |
 | `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags; tag or assignee claims. |
 | `slack` | connector | Bot plus app token (Socket Mode); one item per thread; channels, @mentions, reaction trigger, DMs; reaction claims; app manifest generator (`slack.manifest`). |
 | `github` | connector | Repos or a project; label/search queues and PR maintenance intake; comment, assignee or label claims. See [GITHUB.md](GITHUB.md). |
@@ -234,12 +236,26 @@ in [GITHUB.md](GITHUB.md).
   - The first notice is sent at once; the rest within a minute are combined into one.
   - Quiet hours hold notices until they end.
   - Settings: `notify.settings` / `notify.set`.
-- **Pipeline `notify` rules:** on chosen stages (`done`, `failed`, `needs_you`, `cancelled`,
-  `monitoring`, `waiting`), call any connector tool.
-  - Usually this is the webhook connector's `send` (Slack, Discord, Teams), or Slack
-    `post_message`, or an MCP tool such as email.
-  - `input` may use `{{id}}`, `{{title}}`, `{{stage}}`, `{{outcome}}`, `{{reason}}`, `{{url}}` and
-    `{{pipeline}}`.
+- **Channels are connectors.** Night Shift decides what a notice says and when it's sent; a
+  connector delivers it. By convention a channel is any connector with a write tool
+  `send {text, title?}`:
+  - `discord` (a channel webhook; mentions off), `email` (SMTP: Gmail with an app password,
+    Outlook, any server; recipients come from its settings only), `slack` (posts to its
+    `notifyChannel`), `webhook` (Teams, Slack incoming webhooks, any JSON endpoint).
+  - A folder module can add another channel the same way; see
+    [examples/notify-channel](examples/notify-channel/README.md).
+  - Signing in to Gmail with Google (OAuth) isn't built; use an app password.
+- **App-wide notices** (Settings → Notifications, `ns notify …`, commands `notifications.*`):
+  rules `{id, name?, on, connector, tool = "send", input?, pipelines = [] (all), enabled}`, kept in
+  the `notifications` setting. "Send test" sends a sample notice through a channel.
+- **Pipeline `notify` rules** (Pipelines → Deliver): the same rule shape, for one pipeline.
+- When work reaches a stage, the pipeline's rules are sent, then the app-wide rules that cover the
+  pipeline. An app-wide rule for a connector and tool the pipeline already sent to is skipped, so
+  nobody gets the same notice twice.
+- Rules may set `input` with `{{id}}`, `{{title}}`, `{{stage}}`, `{{outcome}}`, `{{reason}}`,
+  `{{url}}` and `{{pipeline}}`. Without it the tool gets `{ text }` with a short default message.
+- Notices are sent as the owner and are never undone by a cancel. A failed notice is noted on the
+  item's timeline and never affects the work.
 
 ## 8. Processes, CLI and security
 

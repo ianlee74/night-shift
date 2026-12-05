@@ -64,6 +64,15 @@ export const notes = {
 - Return plain JSON. Keep results small and useful to a model: map vendor fields to a few clear
   ones.
 
+### A notification channel
+
+Any connector with a write tool named `send` that takes `{ text, title? }` is a notification
+channel: it shows up in Settings → Notifications, where the owner picks which notices it gets and
+can send a test. Night Shift only decides what to say and when; your `send` delivers it (a chat,
+a pager, an SMS gateway, a log). Take the destination from `configSchema` and secrets, never from
+the tool's input, so an AI run with write access can't redirect it. A complete example is in
+[examples/notify-channel](examples/notify-channel/README.md).
+
 ### Intake
 
 - **`ref`** is the item's stable id in the source system. Night Shift remembers the refs it has

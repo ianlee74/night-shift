@@ -16,12 +16,20 @@ export interface Connector {
   enabled: boolean;
 }
 
-export function ConnectorsTab({ initial }: { initial?: string }) {
+export function ConnectorsTab({ initial, add }: { initial?: string; add?: string }) {
   const list = useCall<Connector[]>("connector.list", {}, ["config.changed", "app.ready"]);
   const mods = useModules();
   const [sel, setSel] = useState<string | null>(initial ?? null);
   const [draft, setDraft] = useState<Connector | null>(null);
   const [gallery, setGallery] = useState(false);
+  // Opened to add a given type (e.g. from Notifications): start its form once the lists are in.
+  const [adding, setAdding] = useState(add);
+  useEffect(() => {
+    const t = adding && (mods.data?.types ?? []).find((x) => x.kind === "connector" && x.name === adding);
+    if (!t || !list.data) return;
+    setDraft({ id: freeId(t.name, list.data.map((c) => c.id)), name: t.title, type: t.name, config: {}, enabled: true });
+    setAdding(undefined);
+  }, [adding, mods.data, list.data]);
   if (list.error) return <Err error={list.error} />;
   if (!list.data) return <Loading />;
   const types = (mods.data?.types ?? []).filter((t) => t.kind === "connector");

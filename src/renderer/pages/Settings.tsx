@@ -6,16 +6,18 @@ import { getTheme, setTheme, type Theme } from "../theme";
 import { ConnectorsTab } from "./settings/Connectors";
 import { ModelsTab } from "./settings/Models";
 import { ModulesTab } from "./settings/Modules";
+import { NotificationsTab } from "./settings/Notifications";
 import { ProvidersTab } from "./settings/Providers";
 import { WorkersTab } from "./settings/Workers";
 
-/** Settings: connectors, workers, providers, models, modules and the app itself. */
+/** Settings: connectors, workers, providers, models, notifications, modules and the app itself. */
 
 const TABS = [
   { id: "connectors", label: "Connectors" },
   { id: "workers", label: "Workers" },
   { id: "providers", label: "Providers" },
   { id: "models", label: "Models" },
+  { id: "notifications", label: "Notifications" },
   { id: "modules", label: "Modules" },
   { id: "app", label: "App" },
 ] as const;
@@ -27,13 +29,15 @@ export function Settings({ status }: { status: AppStatus | null }) {
   const [tab, setTab] = useState<Tab>(first);
   // An id from a link applies to the tab it was opened with only.
   const id = tab === first ? nav.params.id : undefined;
+  const [addType, setAddType] = useState<string | undefined>(undefined);
   return (
     <div className="stack">
       <Tabs tabs={TABS} value={tab} onChange={(v) => setTab(v as Tab)} />
-      {tab === "connectors" && <ConnectorsTab initial={id} />}
+      {tab === "connectors" && <ConnectorsTab initial={id} add={addType} />}
       {tab === "workers" && <WorkersTab initial={id} />}
       {tab === "providers" && <ProvidersTab initial={id} />}
       {tab === "models" && <ModelsTab />}
+      {tab === "notifications" && <NotificationsTab onAdd={(t) => (setAddType(t), setTab("connectors"))} />}
       {tab === "modules" && <ModulesTab />}
       {tab === "app" && <AppTab status={status} />}
     </div>
