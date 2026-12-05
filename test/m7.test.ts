@@ -215,6 +215,10 @@ function fakeSlack() {
     acks: [] as string[],
     sock: null as null | { send(t: string): void },
     tsN: 0,
+    /** An error code chat.postMessage answers with, to test refusals. */
+    refuse: "",
+    /** A scope conversations.history says is missing, to test a notices-only app asked to read. */
+    missingScope: "",
   };
   const nextTs = () => `${1_800_000_000 + ++st.tsN}.000100`;
   let base = "";
@@ -237,6 +241,7 @@ function fakeSlack() {
         if (req.headers.authorization !== "Bearer xapp-1") return json(res, 200, { ok: false, error: "invalid_auth" });
         return json(res, 200, { ok: true, url: `${base.replace("http", "ws")}/socket` });
       case "conversations.history":
+        if (st.missingScope) return json(res, 200, { ok: false, error: "missing_scope", needed: st.missingScope });
         return json(res, 200, { ok: true, messages: all(params.channel!).filter((m) => !m.thread_ts || m.thread_ts === m.ts).filter((m) => Number(m.ts) >= Number(params.oldest ?? 0)).map((m) => withReplies(params.channel!, m)).reverse() });
       case "conversations.replies": {
         const t = thread(params.channel!, params.ts!);
@@ -245,6 +250,7 @@ function fakeSlack() {
         return json(res, 200, { ok: true, messages: params.limit === "1" ? msgs.slice(0, 1) : msgs });
       }
       case "chat.postMessage": {
+        if (st.refuse) return json(res, 200, { ok: false, error: st.refuse });
         const m: FakeMsg = { ts: nextTs(), user: "UBOT", bot_id: "BBOT", text: params.text!, ...(params.thread_ts ? { thread_ts: params.thread_ts } : {}) };
         st.channels.set(params.channel!, [...all(params.channel!), m]);
         return json(res, 200, { ok: true, channel: params.channel, ts: m.ts });
@@ -371,7 +377,33 @@ describe("Slack connector", () => {
     expect(m.settings.socket_mode_enabled).toBe(true);
     expect(m.oauth_config.scopes.bot).toEqual(expect.arrayContaining(["channels:history", "app_mentions:read", "chat:write", "reactions:write", "im:history"]));
     expect(m.oauth_config.scopes.user).toEqual(["search:read"]);
-    expect(m.settings.event_subscriptions.bot_events).toContain("app_mention");
+    expect(m.settings.event_subscriptions!.bot_events).toContain("app_mention");
+    expect(m.oauth_config.scopes.bot).toContain("chat:write.public");
+  });
+
+  it("makes a notices-only manifest: post anywhere public with just a bot token, no Socket Mode", () => {
+    const m = slackManifest("NS", true, "notices");
+    expect(m.settings.socket_mode_enabled).toBe(false);
+    expect(m.settings.event_subscriptions).toBeUndefined();
+    expect(m.oauth_config.scopes.bot).toEqual(["chat:write", "chat:write.public", "channels:read", "groups:read"]);
+    expect(m.oauth_config.scopes.user).toBeUndefined();
+  });
+
+  it("posts notices with only a bot token, and says how to fix a channel it can't post to", async () => {
+    const sl = fakeSlack();
+    const c = await open(slack, { baseUrl: await sl.url, notifyChannel: "C9" }, { botToken: "xoxb-1" });
+    expect(await c.status!()).toMatchObject({ ok: true, detail: expect.stringContaining("no live updates") });
+    expect(await c.call("send", { text: "done", title: "Build" })).toMatchObject({ ref: expect.stringMatching(/^C9:/) });
+    expect(sl.st.channels.get("C9")?.[0]?.text).toBe("*Build*\ndone");
+    expect(sl.st.calls.some((x) => x.method === "apps.connections.open")).toBe(false);
+    sl.st.refuse = "not_in_channel";
+    await expect(c.call("send", { text: "x" })).rejects.toThrow(/isn't in channel C9.*\/invite/);
+    sl.st.refuse = "channel_not_found";
+    await expect(c.call("post_message", { channel: "C8", text: "x" })).rejects.toThrow(/can't find channel C8/);
+    // A notices-only app asked to read: say how to give it the permissions.
+    sl.st.refuse = "";
+    sl.st.missingScope = "channels:history";
+    await expect(c.call("read_channel", { channel: "C9" })).rejects.toThrow(/lacks the permission this needs \(channels:history\).*manifest/);
   });
 });
 
