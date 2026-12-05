@@ -43,13 +43,13 @@ export default defineWorker({
         .string()
         .optional()
         .describe("The AI model to write with, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.")
-        .meta({ title: "Preferred AI model" }),
+        .meta({ suggest: "model", title: "Preferred AI model" }),
       resultKind: z
         .string()
         .min(1, "Give the result a name, such as document.")
         .default("document")
         .describe("The name of what this builder hands on. Outlets and monitors pick up results by this name, so if you change it, change the matching outlet or monitor to the same name.")
-        .meta({ title: "Result name" }),
+        .meta({ suggest: "kind", title: "Result name" }),
     }),
   presets: [
     {
