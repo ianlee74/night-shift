@@ -237,6 +237,29 @@ for a day per provider (`models.list --refresh`).
   - 429 and 529 (overloaded) are retried with backoff, honouring Retry-After. 413 (over 32 MiB)
     and `max_tokens_exceeded` (longer than the model's context) get plain explanations.
 
+### Budgets
+
+All optional and off by default (`src/core/budgets.ts`; Settings → Budgets; `ns budgets`).
+- **Budgets** (setting `budgets`): `{id, scope: app|pipeline|provider, target?, period:
+  day|week|month, limitUsd, warnAt = 0.8, includeEquivalent = false, enabled = true}`. Periods are
+  in local time; weeks start on Monday.
+  - Past `warnAt` a budget shows under Needs attention.
+  - At 100%, an app or pipeline budget holds every new AI call in its scope. A provider budget
+    makes routing pass over that provider for the next choice; when no choice is left the call is
+    held. A held step waits without using a retry and looks again every 5 minutes (or at the
+    period's reset, if sooner), so raising the budget frees it soon. A call already running
+    finishes.
+- **What counts:** cost the vendor reported, or priced from tokens on the Models page. A
+  subscription's API-equivalent cost counts only when a budget's `includeEquivalent` is on. Calls
+  with no known cost are counted and shown, never guessed.
+- **Per item:** `budget.itemUsd` (app), a pipeline's `itemBudgetUsd`, or the item's own raised
+  ceiling (`work.budget_usd`). Before each step, an item whose cost has reached its ceiling goes to
+  Needs you with a question from Night Shift itself (not a worker): **Continue** raises the ceiling
+  by one step (the pipeline's or app's ceiling), a **dollar amount** sets it, **Stop** fails the item
+  and keeps what it made. The answer never reaches a worker. `budget.itemIncludesEquivalent`
+  counts API-equivalent cost toward it.
+- `ns limits` lists what holds AI work now: usage-limit pauses, sign-in problems and budgets.
+
 ### Agent runs and the MCP bridge
 
 - For each run, Night Shift writes an MCP config holding only the run's granted connectors:
@@ -361,14 +384,15 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   being followed up. The same cards appear on Needs you and on the work's detail page.
 - **Runs** (`runs.list`) and **Usage** (`usage.summary`: range, compare, breakdowns, CSV).
 - **Pipelines:** list, templates, and the five-step editor.
-- **Settings:** connectors, workers, providers, models, modules, app.
+- **Settings:** connectors, workers, providers, models, budgets, notifications, modules, app.
 - **Ctrl+K** opens the command palette; **Pause all** is the global pause.
 ## Not built yet
 
 These parts of the plan aren't built yet:
 - a chat into the build's session from the verify card (Request changes sends notes instead), and
   screenshots on the card;
-- budgets, spend caps and provider failover;
+- provider failover lists (a provider at its limit pauses; model routing's ranked list is the only
+  fallback);
 - expected times suggested from real runs (median and 90th percentile, Auto);
 - prompt version history;
 - transcript retention pruning;

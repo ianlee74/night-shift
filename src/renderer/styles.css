@@ -1200,3 +1200,26 @@ ul.plain {
   list-style: none;
   padding-left: 0;
 }
+
+/* budgets */
+.card.inner {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: var(--bg);
+}
+.meter {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+.meter .fill {
+  height: 100%;
+  background: var(--ok, #2e9d5b);
+}
+.meter .fill.warn {
+  background: var(--warn-text);
+}
+.meter .fill.over {
+  background: var(--bad, #d0453a);
+}

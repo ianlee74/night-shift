@@ -131,6 +131,8 @@ export const PipelineConfig = z.object({
   models: ModelOverrides.optional(),
   /** External claim, when the intake connector offers it (several machines sharing work). */
   claim: z.object({ method: z.string().min(1) }).optional(),
+  /** A cost ceiling per work item (dollars); overrides the app's `budget.itemUsd`. */
+  itemBudgetUsd: z.number().positive().optional(),
   /** Expected seconds per stage (overview colours). Filled from real runs later. */
   expected: z.record(z.string(), z.number()).default({}),
 });

@@ -41,6 +41,7 @@ export interface Pipeline {
   models?: Record<string, Choice[]>;
   claim?: { method: string };
   expected: Record<string, number>;
+  itemBudgetUsd?: number;
 }
 interface Worker {
   id: string;
@@ -565,6 +566,20 @@ function FollowStep({ p, set, ws }: StepProps & { ws: Worker[] }) {
               .filter(Boolean)
               .map(Number);
             if (xs.every((x) => Number.isInteger(x) && x >= 0)) set({ retries: xs });
+          }}
+        />
+      </Field>
+      <Field label="Cost ceiling per item (dollars)" help="When one item's cost reaches it, the item stops and asks you. Empty uses the app's ceiling (Settings → Budgets).">
+        <input
+          type="number"
+          min="0.01"
+          step="any"
+          style={{ width: 120 }}
+          value={p.itemBudgetUsd ?? ""}
+          placeholder="app default"
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            set({ itemBudgetUsd: e.target.value === "" || !(v > 0) ? undefined : v });
           }}
         />
       </Field>

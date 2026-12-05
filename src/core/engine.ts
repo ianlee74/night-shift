@@ -8,6 +8,7 @@ import type { Ctx, IntakeItem, Link, McpServer, ProposedAction, Role, RunRequest
 import { DEFAULT_RUN_TOOLS } from "../providers/claude-code.js";
 import { BRIDGE_SERVER, Bridges } from "./bridge.js";
 import { AiGateway, ProviderBlocked, type RouteReq } from "./ai.js";
+import { fmtUsd } from "./budgets.js";
 import { AppNotifyRule, type NotifyRule, type PipelineConfig, type WorkerConfig } from "./config.js";
 import { Gateway, secretName, type Secrets } from "./gateway.js";
 import type { Registry } from "./modules.js";
@@ -52,6 +53,9 @@ const NOTIFY_TEXT: Partial<Record<Stage, string>> = {
 
 const STEP_STAGE: Record<Role, Stage> = { triage: "triaging", builder: "building", outlet: "delivering", monitor: "monitoring" };
 const TASK: Record<Role, string> = { triage: "understand", builder: "build", outlet: "deliver", monitor: "monitor" };
+
+/** The asker on Night Shift's own questions (cost ceilings); not a worker, so answers never reach a module. */
+export const BUDGET_ASKER = "night-shift";
 
 export class Engine {
   readonly store: Store;
@@ -405,7 +409,57 @@ export class Engine {
     if (!forced && this.busy(worker.id) >= worker.cap) return this.setReason(w, `Waiting for ${worker.name} (${worker.cap} at a time).`);
     const mod = this.d.registry.workers.get(worker.module);
     if (!mod) return this.setReason(w, `Worker module "${worker.module}" isn't installed.`);
+    if (this.overItemBudget(w)) return;
     this.start(w, worker, mod, role);
+  }
+
+  /** When the item's cost has reached its ceiling, stops it and asks you; true when it did. */
+  private overItemBudget(w: WorkRow) {
+    const ceiling = this.ai.budgets.itemCeiling(w);
+    if (ceiling == null) return false;
+    const spent = this.ai.budgets.itemSpent(w.id);
+    if (spent < ceiling) return false;
+    const step = this.itemBudgetStep(w);
+    const q = `This work has cost ${fmtUsd(spent)}, reaching its ${fmtUsd(ceiling)} ceiling. Continue (the ceiling goes up by ${fmtUsd(step)}), answer with a new ceiling in dollars, or stop it here?`;
+    this.store.tx(() => {
+      const nid = this.store.addNeeds(w.id, w.stage, BUDGET_ASKER, q, ["Continue", "Stop"], []);
+      this.store.move(w.id, "needs_you", { resume_stage: w.stage, reason: null }, `Stopped at its cost ceiling: ${fmtUsd(spent)} of ${fmtUsd(ceiling)}.`);
+      this.publish("needs.changed", { id: nid, workId: w.id });
+    });
+    return true;
+  }
+
+  /** How much Continue adds: the pipeline's or app's ceiling, else the item's own. */
+  private itemBudgetStep(w: WorkRow) {
+    return this.ai.budgets.itemCeiling({ budget_usd: null, pipeline: w.pipeline }) ?? w.budget_usd ?? 1;
+  }
+
+  /** Your answer to a cost-ceiling question: continue, a new ceiling, or stop (the item fails and keeps what it made). */
+  private answerBudget(n: { id: number; work_id: number; stage: string }, a: { text?: string; choice?: string }) {
+    const w = this.mustWork(n.work_id);
+    const spent = this.ai.budgets.itemSpent(w.id);
+    if (a.choice === "Stop") {
+      this.store.tx(() => {
+        this.store.resolveNeeds(n.id, "answered", a);
+        this.store.consumeNeeds(n.id);
+        this.store.update(w.id, { resume_stage: n.stage as Stage });
+        this.finish(w.id, "failed", null, `Stopped by you at its cost ceiling (${fmtUsd(spent)} spent).`);
+      });
+      return;
+    }
+    let ceiling: number;
+    if (a.choice === "Continue") ceiling = Math.max(spent, this.ai.budgets.itemCeiling(w) ?? 0) + this.itemBudgetStep(w);
+    else {
+      const v = Number(String(a.text ?? "").replace(/[$,\s]/g, ""));
+      if (!Number.isFinite(v) || v <= spent) throw new Error(`Give a new ceiling above ${fmtUsd(spent)} in dollars, or choose Continue or Stop`);
+      ceiling = v;
+    }
+    this.store.tx(() => {
+      this.store.resolveNeeds(n.id, "answered", a);
+      this.store.consumeNeeds(n.id);
+      this.store.update(w.id, { budget_usd: ceiling });
+      this.resume(w.id, n.stage as Stage, `You raised its cost ceiling to ${fmtUsd(ceiling)}.`);
+    });
   }
 
   private route(w: WorkRow, p: PipelineConfig, forced: boolean, go: boolean): { builder?: WorkerConfig; outlet?: string; monitor?: string; wait?: string } {
@@ -948,6 +1002,7 @@ export class Engine {
 
   answer(needsId: number, a: { text?: string; choice?: string }) {
     const n = this.openNeeds(needsId);
+    if (n.worker === BUDGET_ASKER) return this.answerBudget(n, a);
     if (this.store.actions(needsId).length) throw new Error("This is an approval; approve or reject it.");
     if (n.question && a.choice !== undefined && n.choices && !(JSON.parse(n.choices) as string[]).includes(a.choice)) throw new Error(`Choose one of: ${JSON.parse(n.choices).join(", ")}`);
     this.store.tx(() => {
@@ -1322,6 +1377,7 @@ export class Engine {
       outcome: null,
       rework: null,
       verify: null,
+      budget_usd: null,
       links: "[]",
       attempts: 0,
       not_before: null,
