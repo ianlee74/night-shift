@@ -850,9 +850,9 @@ connectors:
     type: github
     config:
       repos:
-        - repo: example-repo
+        - repo: octocat/hello-world
           default: true
-          path: example-checkout
+          path: C:\Code\hello-world
     enabled: true
 workers:
   - id: example-triage
