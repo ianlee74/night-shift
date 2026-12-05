@@ -1392,6 +1392,7 @@ export class Engine {
     // running step's result harmless, and its AI run is stopped.
     const r = this.running.get(id);
     r?.abort.abort();
+    this.chatting.get(id)?.abort();
     this.finish(id, "cancelled", "cancelled", "Cancelled by you. Undoing what was done for it.", r?.step);
   }
 

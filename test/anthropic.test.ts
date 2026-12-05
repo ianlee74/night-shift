@@ -231,6 +231,19 @@ describe("agent runs through the Agent SDK", () => {
     expect((await run(() => [init, ok], {}, "")).err).toMatchObject({ code: "signed_out" });
   });
 
+  it("reads the SDK's typed errors first, ignores ones it recovered from, and doesn't guess from stray numbers", async () => {
+    const err = (code: string, text = "") => ({ type: "assistant", error: code, message: { id: code, model: "<synthetic>", content: [{ type: "text", text }] } });
+    expect((await run(() => [init, err("billing_error", "Your credit balance is too low"), ok])).err).toMatchObject({ code: "usage_limit" });
+    expect((await run(() => [init, err("overloaded"), ok])).err).toMatchObject({ code: "usage_limit" });
+    const other = (await run(() => [init, err("invalid_request", "file 401.txt not found"), ok])).err;
+    expect(other).toBeInstanceOf(Error);
+    expect(other.code).toBeUndefined();
+    // A retried overload followed by a normal reply is a success.
+    expect((await run(() => [init, err("overloaded"), asst("m2", "fine"), ok])).r?.text).toBe("done");
+    const mcp = (await run(() => [{ ...init, mcp_servers: [{ name: "c", status: "failed" }] }, asst("m1", "hi"), ok])).err;
+    expect(mcp.message).toMatch(/MCP servers didn't connect: c \(failed\)/);
+  });
+
   it("a dry run gets read-only tools; models are tagged agent", async () => {
     const { calls } = await run(() => [init, ok], { dryRun: true });
     expect(calls[0].options.tools).toEqual(["Read"]);
