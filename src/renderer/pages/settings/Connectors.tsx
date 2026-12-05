@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../components";
 import { call, cls, copy, useAction, useCall } from "../../lib";
+import { ConnectorIcon } from "./ConnectorIcon";
 import { freeId, Secrets, SlackChannels, Split, useModules, type ModuleType } from "./shared";
 
 /**
@@ -45,11 +46,16 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
           <ul className="pick-list">
             {list.data.map((c) => (
               <li key={c.id}>
-                <button className={cls("pick", c.id === current?.id && !draft && "on")} onClick={() => (setDraft(null), setSel(c.id))}>
-                  <b>{c.name}</b>
-                  <span className="dim small">
-                    {c.type}
-                    {c.enabled ? "" : " · off"}
+                <button className={cls("pick", "pick-icon", c.id === current?.id && !draft && "on", !c.enabled && "off")} onClick={() => (setDraft(null), setSel(c.id))}>
+                  <span className="connector-badge">
+                    <ConnectorIcon type={c.type} />
+                  </span>
+                  <span className="pick-text">
+                    <b>{c.name}</b>
+                    <span className="dim small">
+                      {c.type}
+                      {c.enabled ? "" : " · off"}
+                    </span>
                   </span>
                 </button>
               </li>
@@ -91,7 +97,12 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
                   setGallery(false);
                 }}
               >
-                <b>{t.title}</b>
+                <span className="tile-head">
+                  <span className="connector-badge">
+                    <ConnectorIcon type={t.name} size={20} />
+                  </span>
+                  <b>{t.title}</b>
+                </span>
                 <span className="dim small">{t.description ?? t.name}</span>
               </button>
             ))}
@@ -128,6 +139,9 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
     <div className="stack">
       <section className="card">
         <div className="row">
+          <span className="connector-badge">
+            <ConnectorIcon type={c.type} size={20} />
+          </span>
           <h2 style={{ margin: 0 }}>{isNew ? `New ${type?.title ?? c.type} connector` : c.name}</h2>
           <span className="badge">{c.type}</span>
           <span className="grow" />
