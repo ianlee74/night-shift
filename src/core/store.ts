@@ -105,6 +105,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE work ADD COLUMN budget_usd REAL;
   CREATE INDEX IF NOT EXISTS ai_calls_at ON ai_calls (at);
   `,
+  // 4: calls that went to a failover provider, and which provider they stood in for.
+  `
+  ALTER TABLE ai_calls ADD COLUMN failover_from TEXT;
+  CREATE INDEX IF NOT EXISTS ai_calls_session ON ai_calls (session_id);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): number {
@@ -492,12 +497,13 @@ export class Store {
     durationMs: number;
     ok: boolean;
     error?: string;
+    failoverFrom?: string;
   }) {
     const u = r.usage ?? {};
     this.db
       .prepare(
-        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         this.now(),
@@ -521,18 +527,26 @@ export class Store {
         u.costSource ?? (u.costUsd === undefined ? "unknown" : "vendor"),
         r.ok ? 1 : 0,
         r.error ?? null,
+        r.failoverFrom ?? null,
       );
+  }
+
+  /** The provider that last ran a session, and the one it stood in for if it was a failover. */
+  sessionOwner(sessionId: string): { provider: string; failoverFrom: string | null } | null {
+    const r = this.db.prepare("SELECT provider, failover_from FROM ai_calls WHERE session_id = ? ORDER BY id DESC LIMIT 1").get(sessionId) as { provider: string; failover_from: string | null } | undefined;
+    return r ? { provider: r.provider, failoverFrom: r.failover_from } : null;
   }
   /**
    * Billed spend since `from`: vendor-reported or priced cost, plus API-equivalent cost when asked.
    * `unknown` counts calls whose cost isn't known.
    */
-  spend(f: { from: number; pipeline?: string; provider?: string; workId?: number; includeEquivalent?: boolean }): { usd: number; unknown: number } {
+  spend(f: { from: number; pipeline?: string; provider?: string; workId?: number; includeEquivalent?: boolean; failoverFrom?: string }): { usd: number; unknown: number } {
     const where = ["at >= ?"];
     const args: (string | number)[] = [f.from];
     if (f.pipeline) (where.push("pipeline = ?"), args.push(f.pipeline));
     if (f.provider) (where.push("provider = ?"), args.push(f.provider));
     if (f.workId !== undefined) (where.push("work_id = ?"), args.push(f.workId));
+    if (f.failoverFrom) (where.push("failover_from = ?"), args.push(f.failoverFrom));
     const counted = f.includeEquivalent ? "('vendor','price','api-equivalent')" : "('vendor','price')";
     const r = this.db
       .prepare(`SELECT COALESCE(SUM(CASE WHEN cost_source IN ${counted} THEN cost_usd END), 0) AS usd, SUM(CASE WHEN cost_source = 'unknown' AND ok = 1 THEN 1 ELSE 0 END) AS unknown FROM ai_calls WHERE ${where.join(" AND ")}`)

@@ -39,3 +39,15 @@ Decisions made while working unattended, for the owner to confirm or change.
   above what's spent.
 - **Stop** fails the item rather than cancelling it, so nothing it made (an issue, a PR) is undone.
   Cancel it afterwards to clean up.
+
+## Provider failover
+
+- **Sign-in problems don't fail over.** Only a usage limit or a provider budget does; a signed-out
+  provider needs you. Say if signed-out should fail over too.
+- **Handoff, not transcript copying,** between Claude Code accounts. Copying a session file between
+  config folders isn't a documented Claude Code feature, so Night Shift starts a new session with a
+  summary instead.
+- **The cost guard** counts only spend failed over *from this provider* today (local midnight),
+  across all its entries to that target.
+- **Switching back** happens at the next resume (a retry, a rework, a verify change), not in the
+  middle of a running turn.

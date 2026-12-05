@@ -205,7 +205,9 @@ describe("Claude Code provider", () => {
     const w = t.s.work(id)!;
     expect(w.stage).toBe("building");
     expect(w.attempts).toBe(0);
-    expect(w.not_before).toBe(reset * 1000);
+    // Looked at again within a minute, when routing can fail over; until then it waits.
+    expect(w.not_before).toBeGreaterThan(Date.now());
+    expect(w.not_before).toBeLessThanOrEqual(Date.now() + 60_000);
     expect(w.reason).toMatch(/usage limit/);
     expect(t.engine.ai.pausedUntil("cc")).toBe(reset * 1000);
     // Nothing else starts against that provider until the reset.
@@ -216,6 +218,8 @@ describe("Claude Code provider", () => {
     expect(t.invocations().length).toBe(n);
     expect(t.s.work(id2)!.reason).toMatch(/usage limit/);
     expect(t.s.work(id2)!.attempts).toBe(0);
+    // With no failover, routing holds it until the reset.
+    expect(t.s.work(id2)!.not_before).toBe(reset * 1000);
   }, 30_000);
 
   it("cancel stops a hung run and its process", async () => {

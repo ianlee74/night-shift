@@ -138,13 +138,38 @@ export const PipelineConfig = z.object({
 });
 export type PipelineConfig = z.infer<typeof PipelineConfig>;
 
-export const ProviderConfig = z.object({
-  id,
-  name: z.string().min(1),
-  type: z.string().min(1),
-  config: z.unknown().default({}),
-  isDefault: z.boolean().default(false),
+/**
+ * Where a provider's calls go while it's held (usage limit or budget), in order. With none left,
+ * calls wait until it resets.
+ */
+export const FailoverEntry = z.object({
+  /** Another provider instance. */
+  to: z.string().min(1),
+  /** A model on it; its default otherwise (the held provider's model isn't carried over). */
+  model: z.string().optional(),
+  /** Task kinds it applies to (e.g. ["understand"]); empty for all. */
+  tasks: z.array(z.string()).default([]),
+  /** Only while today's failover spend on it is under this. */
+  maxDailyUsd: z.number().positive().optional(),
+  /** A session moved here goes back (a second handoff) once the original is free. */
+  switchBack: z.boolean().default(true),
 });
+export type FailoverEntry = z.infer<typeof FailoverEntry>;
+
+export const ProviderConfig = z
+  .object({
+    id,
+    name: z.string().min(1),
+    type: z.string().min(1),
+    config: z.unknown().default({}),
+    isDefault: z.boolean().default(false),
+    failover: z.array(FailoverEntry).default([]),
+  })
+  .superRefine((p, ctx) => {
+    p.failover.forEach((f, i) => {
+      if (f.to === p.id) ctx.addIssue({ code: "custom", path: ["failover", i, "to"], message: "a provider can't fail over to itself" });
+    });
+  });
 export type ProviderConfig = z.infer<typeof ProviderConfig>;
 
 export const CONFIG_KINDS = {

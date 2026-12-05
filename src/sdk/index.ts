@@ -415,6 +415,14 @@ export interface ProviderImpl {
    * own (e.g. `claude --resume <id>` in a terminal). Resolves when that window closes.
    */
   openSession?(req: { sessionId: string; cwd: string }): Promise<void>;
+  /**
+   * Where this instance keeps its sessions. Another instance of the same type with the same scope
+   * can resume them (Claude Code: its config folder); otherwise a failover hands off to a new
+   * session with a summary.
+   */
+  sessionScope?(): string;
+  /** Steps from one line of this provider's raw transcript, for summaries and the Work page. */
+  eventsOf?(line: unknown): RunEvent[];
 }
 
 export interface ProviderModule {

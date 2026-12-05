@@ -101,6 +101,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       const m = r.providers.get(v.type);
       if (!m) throw bad(`Provider type "${v.type}" isn't installed.`);
       check(m.configSchema, v.config, m.title);
+      for (const f of v.failover) if (!s.getConfig("provider", f.to)) throw bad(`Failover names provider "${f.to}", which doesn't exist.`);
     } else if (kind === "pipeline") {
       const role = s.getConfig("worker", v.triage)?.role ?? planned?.workers.get(v.triage);
       if (role !== "triage") throw bad(`Triage worker "${v.triage}" doesn't exist or isn't a triage worker.`);
@@ -301,7 +302,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const rows: { kind: string; name: string; state: string; detail: string; until?: number }[] = [];
         for (const p of s.listConfig("provider")) {
           const b = e.ai.blocked(p.id);
-          rows.push({ kind: "provider", name: p.name, state: b ? (b.code === "usage_limit" ? "paused" : b.code === "budget" ? "over budget" : "signed out") : "ok", detail: b?.message ?? "available", ...(b ? { until: b.until } : {}) });
+          const fo = e.ai.failoverTargets(p.id);
+          const detail = (b?.message ?? "available") + (fo.length ? `; fails over to ${fo.join(", then ")}` : "");
+          rows.push({ kind: "provider", name: p.name, state: b ? (b.code === "usage_limit" ? "paused" : b.code === "budget" ? "over budget" : "signed out") : "ok", detail, ...(b ? { until: b.until } : {}) });
         }
         for (const st of e.ai.budgets.states())
           rows.push({ kind: "budget", name: st.budget.id, state: st.state, detail: `${e.ai.budgets.describe(st)}; resets ${new Date(st.resetsAt).toLocaleString()}${st.unknownCalls ? `; ${st.unknownCalls} calls with unknown cost` : ""}`, until: st.resetsAt });

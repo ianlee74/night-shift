@@ -260,6 +260,31 @@ All optional and off by default (`src/core/budgets.ts`; Settings → Budgets; `n
   counts API-equivalent cost toward it.
 - `ns limits` lists what holds AI work now: usage-limit pauses, sign-in problems and budgets.
 
+### Provider failover
+
+Each provider has an ordered `failover` list (Settings → Providers, "When it hits a limit"). Each
+entry is `{to, model?, tasks = [] (all), maxDailyUsd?, switchBack = true}`; pausing until the reset
+is always the implicit last step. A provider can't fail over to itself.
+- **When it applies:** only when the provider is held for its usage limit or a provider budget. A
+  sign-in problem is never failed over. Routing tries the choice first; if it's held, it walks that
+  provider's list (and each target's own list, without loops), skipping entries whose `tasks` don't
+  include the call's task, targets that can't do the call (an agent run on a provider without
+  `run`), and entries whose `maxDailyUsd` is used up by today's spend failed over from this
+  provider. If nothing is left the step waits without using a retry.
+- **Recorded:** every call made on a stand-in has `failover_from` set; the reason reads "Beta,
+  failing over because Alpha …". Usage can be split by "failover". `ns limits` shows each list.
+- **Sessions in flight:** a step whose run hit a limit is retried within a minute. If the new route
+  is a different provider:
+  - Same type and the same `sessionScope()` (Claude Code with the same config folder, e.g.
+    subscription → API key on this machine): the same session resumes.
+  - Otherwise a **handoff**: a new session in the same folder whose prompt has the work item, a
+    summary of the old transcript (task `summarize`, or its last steps if that fails; marked
+    untrusted) and the step's prompt. The timeline says "Continued on X because …".
+- **Switching back:** with `switchBack` on, the next resume after the original is free goes back to
+  it (a handoff again unless the scopes match). Off, the session stays on the stand-in until it ends.
+- Accounts must be ones you're entitled to use under the vendor's terms; Night Shift doesn't hide or
+  rotate accounts.
+
 ### Agent runs and the MCP bridge
 
 - For each run, Night Shift writes an MCP config holding only the run's granted connectors:
@@ -391,8 +416,8 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 These parts of the plan aren't built yet:
 - a chat into the build's session from the verify card (Request changes sends notes instead), and
   screenshots on the card;
-- provider failover lists (a provider at its limit pauses; model routing's ranked list is the only
-  fallback);
+- copying a session's transcript between Claude Code accounts (config folders): failover to
+  another account always hands off with a summary instead of resuming;
 - expected times suggested from real runs (median and 90th percentile, Auto);
 - prompt version history;
 - transcript retention pruning;

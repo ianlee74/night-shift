@@ -258,7 +258,8 @@ export function runsList(e: Engine, f: RunsFilter = {}): RunsList {
 
 // ───────────────────────── usage ─────────────────────────
 
-const BY_COLUMNS: Record<UsageBy, "pipeline" | "worker" | "model" | "task" | "provider"> = {
+const BY_COLUMNS: Record<UsageBy, "pipeline" | "worker" | "model" | "task" | "provider" | "failover"> = {
+  failover: "failover",
   pipeline: "pipeline",
   worker: "worker",
   model: "model",
@@ -273,6 +274,8 @@ interface UsageRow {
   model: string | null;
   task: string | null;
   provider: string;
+  /** "failover for <provider>", or "normal routing". */
+  failover: string;
   cost_usd: number | null;
   cost_source: string | null;
   input_tokens: number | null;
@@ -305,12 +308,12 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
   const to = Number(a.to);
   if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw new Error("A range (from < to, in ms) is needed.");
   const by = BY_COLUMNS[a.by ?? "pipeline"];
-  if (!by) throw new Error("by is pipeline, worker, model, task or provider.");
+  if (!by) throw new Error("by is pipeline, worker, model, task, provider or failover.");
   const stack = a.stack === "model" ? "model" : "pipeline";
 
   const rowsIn = (f: number, t: number) =>
     s.db
-      .prepare("SELECT at, pipeline, worker, model, task, provider, cost_usd, cost_source, input_tokens, output_tokens, cache_read, cache_write FROM ai_calls WHERE at >= ? AND at < ? ORDER BY at")
+      .prepare("SELECT at, pipeline, worker, model, task, provider, CASE WHEN failover_from IS NULL THEN 'normal routing' ELSE 'failover for ' || failover_from END AS failover, cost_usd, cost_source, input_tokens, output_tokens, cache_read, cache_write FROM ai_calls WHERE at >= ? AND at < ? ORDER BY at")
       .all(f, t) as unknown as UsageRow[];
   const tokens = (r: UsageRow) => (r.input_tokens ?? 0) + (r.output_tokens ?? 0) + (r.cache_read ?? 0) + (r.cache_write ?? 0);
   const totalsOf = (rows: UsageRow[], f: number, t: number): UsageTotals => {
