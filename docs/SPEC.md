@@ -362,6 +362,7 @@ is always the implicit last step. A provider can't fail over to itself.
 |---|---|---|
 | `folder` | connector | Intake: `fs.watch` plus rescan, include/exclude globs, path+hash identity. Tools: list, read, write, append, move, rename, delete. Claim file for several machines. |
 | `mcp` | connector | stdio command or HTTP URL plus headers; the server's own tools. |
+| `script` | connector | Intake only: runs an owner-chosen program (argument list, no shell) on each check and takes the items it prints as a JSON array or JSON lines of `{ref, title, body?, url?, version?, data?}`. Secrets reach it as environment settings and are scrubbed from logs. A non-zero exit, timeout or bad output takes nothing in. No AI. |
 | `web-search` | connector | Backends: provider-native (Claude Code WebSearch/WebFetch), Brave, Tavily. Allowed and blocked domains, max searches per item; pages are untrusted. |
 | `webhook` | connector | `send` posts JSON (Slack/Discord/Teams-style incoming webhooks or any URL). A notification channel. |
 | `discord` | connector | `send` to a Discord channel webhook, mentions off. A notification channel. |
