@@ -31,6 +31,9 @@ const SECRET_VALUE = /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}
 /** Setting names that hold a secret's value; those belong in the secret store, never the file. */
 const SECRET_KEY = /^(password|passwd|pass|secret|token|apikey|api_key|accesstoken|access_token|clienttoken|clientsecret|client_secret|privatekey|private_key|bottoken|bot_token|apptoken|app_token|webhooksecret|signingsecret|signing_secret|authorization)$/i;
 
+/** Setting names whose values name a secret rather than hold one. */
+const SECRET_NAMES = /^(secretEnv|secretRefs?|secretNames?)$/;
+
 export function looksSecret(text: string): boolean {
   return SECRET_VALUE.test(text);
 }
@@ -49,6 +52,9 @@ export function secretProblems(yaml: string): string[] {
     if (Array.isArray(v)) return v.forEach((x, i) => walk(x, `${at}[${i}]`));
     if (!v || typeof v !== "object") return;
     for (const [k, x] of Object.entries(v)) {
+      // Settings that map names to *which secret* holds the value (e.g. the script connector's
+      // secretEnv) carry secret names, not values; the shape check above still covers them.
+      if (SECRET_NAMES.test(k)) continue;
       if (SECRET_KEY.test(k) && typeof x === "string" && x.trim()) out.push(`${at}.${k} holds a value`);
       else walk(x, `${at}.${k}`);
     }
