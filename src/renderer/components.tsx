@@ -153,10 +153,40 @@ const show = (v: unknown, choices: { value: unknown; label: string }[] | null) =
   choices?.find((c) => c.value === v)?.label ?? (typeof v === "boolean" ? (v ? "on" : "off") : String(v));
 
 /**
- * Values text fields offer while typing, by the field's `suggest` name ("model", "kind"). The app
- * fills it from what's configured; typing anything else still works.
+ * Values text fields offer while typing, by the field's `suggest` name ("model", "kind",
+ * "slackChannel"). The app fills it from what's configured; typing anything else still works. A
+ * suggestion with a label is offered by its label ("#general") and saved as its value (C0123ABCD).
  */
-export const Suggestions = createContext<Record<string, string[]>>({});
+export type Suggestion = string | { value: string; label: string };
+export const Suggestions = createContext<Record<string, Suggestion[]>>({});
+
+const sugValue = (x: Suggestion) => (typeof x === "string" ? x : x.value);
+const sugLabel = (x: Suggestion) => (typeof x === "string" ? undefined : x.label);
+
+/** The datalist for a text box's suggestions, and what the typed value stands for (e.g. "#general"). */
+function SuggestList({ id, list }: { id: string; list: Suggestion[] }) {
+  if (!list.length) return null;
+  return (
+    <datalist id={id}>
+      {list.map((x) => (
+        <option key={sugValue(x)} value={sugValue(x)} label={sugLabel(x)}>
+          {sugLabel(x)}
+        </option>
+      ))}
+    </datalist>
+  );
+}
+/** A typed name ("builds", "#builds") that matches a labelled suggestion becomes its value. */
+const sugName = (t: string) => t.replace(/^[#🔒\s]+/u, "").replace(/\s*\(.*\)$/, "").trim().toLowerCase();
+function resolveTyped(v: unknown, list: Suggestion[]) {
+  if (typeof v !== "string" || !v.trim()) return v;
+  const hit = list.find((x) => typeof x !== "string" && sugName(x.label) === sugName(v));
+  return hit ? sugValue(hit) : v;
+}
+function SuggestMeaning({ value, list }: { value: unknown; list: Suggestion[] }) {
+  const hit = list.find((x) => typeof x !== "string" && x.value === value);
+  return hit ? <span className="field-help dim">{sugLabel(hit)}</span> : null;
+}
 
 function SchemaField({ name, schema, required, value, onChange }: { name: string; schema: JsonSchema; required: boolean; value: unknown; onChange(v: unknown): void }) {
   const s = unwrap(schema);
@@ -217,14 +247,18 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
             <textarea rows={5} value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
           ) : (
             <>
-              <input list={suggestions.length ? listId : undefined} value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
-              {suggestions.length > 0 && (
-                <datalist id={listId}>
-                  {suggestions.map((x) => (
-                    <option key={x} value={x} />
-                  ))}
-                </datalist>
-              )}
+              <input
+                list={suggestions.length ? listId : undefined}
+                value={(value as string) ?? ""}
+                placeholder={placeholder}
+                onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
+                onBlur={() => {
+                  const r = resolveTyped(value, suggestions);
+                  if (r !== value) onChange(r);
+                }}
+              />
+              <SuggestList id={listId} list={suggestions} />
+              <SuggestMeaning value={value} list={suggestions} />
             </>
           )}
         </Field>
@@ -272,6 +306,8 @@ const typeOfS = (s: JsonSchema) => (Array.isArray(s.type) ? s.type.find((t) => t
 
 /** A list of words or numbers: one box each, with Add and Remove. */
 function ListField({ label, help, items, value, fallback, onChange }: { label: string; help?: string; items: JsonSchema; value: unknown; fallback: unknown; onChange(v: unknown): void }) {
+  const suggestions = useContext(Suggestions)[(items.suggest ?? unwrap(items).suggest) as string] ?? [];
+  const listId = useId();
   const set = Array.isArray(value);
   const list = (set ? value : Array.isArray(fallback) ? fallback : []) as unknown[];
   const num = typeOfS(unwrap(items)) !== "string";
@@ -287,14 +323,21 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
             className="grow"
             type={num ? "number" : "text"}
             aria-label={`${label} ${i + 1}`}
+            list={!num && suggestions.length ? listId : undefined}
             value={x === undefined || x === null ? "" : String(x)}
             onChange={(e) => save(list.map((y, j) => (j === i ? (num ? Number(e.target.value) : e.target.value) : y)))}
+            onBlur={() => {
+              const r = resolveTyped(x, suggestions);
+              if (r !== x) save(list.map((y, j) => (j === i ? r : y)));
+            }}
           />
+          <SuggestMeaning value={x} list={suggestions} />
           <button type="button" className="ghost" aria-label={`Remove ${label} ${i + 1}`} onClick={() => save(list.filter((_, j) => j !== i))}>
             Remove
           </button>
         </div>
       ))}
+      {!num && <SuggestList id={listId} list={suggestions} />}
       <div className="row">
         <button type="button" onClick={() => onChange([...list, num ? 0 : ""])}>
           Add

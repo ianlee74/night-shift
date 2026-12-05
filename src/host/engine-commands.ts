@@ -755,7 +755,16 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "slack.manifest": {
       access: "read",
       summary: "The Slack app manifest a Slack connector needs (Create an app → From a manifest).",
-      run: (a: { name?: string; search?: boolean } = {}) => slackManifest(a.name || "Night Shift", !!a.search),
+      run: (a: { name?: string; search?: boolean; mode?: string } = {}) => slackManifest(a.name || "Night Shift", !!a.search, a.mode === "notices" ? "notices" : "full"),
+    },
+    "slack.channels": {
+      access: "read",
+      summary: "The channels a Slack connector's bot can see, for picking one by name: id, name, private, and whether the bot is in it.",
+      run: async (a: { id: string }) => {
+        const id = resolve("connector", a.id);
+        if (s.getConfig("connector", id)?.type !== "slack") throw bad(`${a.id} isn't a Slack connector.`);
+        return (await e.gateway.instance(id)).call("list_channels", {});
+      },
     },
     "template.list": {
       access: "read",
