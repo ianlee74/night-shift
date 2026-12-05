@@ -140,7 +140,7 @@ function Conversation({ chat, disabled }: { chat: Chat; disabled: boolean }) {
           </li>
         ))}
         {chat.replying && (
-          <li className="dim small" style={{ whiteSpace: "pre-wrap" }}>
+          <li className="dim small" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
             {live.length ? live.join("\n") : "Thinking…"}
           </li>
         )}
