@@ -1261,3 +1261,37 @@ pre.diff .diff-del {
 pre.diff .diff-add {
   color: var(--ok);
 }
+
+/* ── Connector icons ── */
+.connector-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--side);
+  border: 1px solid var(--border);
+  color: var(--accent, currentColor);
+}
+.pick-list .pick.pick-icon {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.pick-icon .pick-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pick-icon.off .connector-badge {
+  opacity: 0.5;
+}
+.gallery .tile-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 2px;
+}
