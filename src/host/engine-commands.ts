@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { eventsOf } from "../providers/claude-code.js";
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
@@ -386,6 +387,44 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
         s.putConfig("pipeline", { ...p, automation: !!a.on });
         return { id: p.id, automation: !!a.on };
+      },
+    },
+    "pipeline.export": {
+      access: "read",
+      summary: "Exports a pipeline with its workers and connectors as YAML. Secret names are listed; values never are.",
+      run: async (a: { id: string }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
+        const wids = new Set([p.triage, ...p.routes.flatMap((r) => [r.builder, r.outlet, r.monitor])].filter((x): x is string => !!x));
+        const workers = [...wids].map((id) => s.getConfig("worker", id)).filter((w) => !!w);
+        const cids = new Set([...p.intake.map((i) => i.connector), ...p.notify.map((n) => n.connector), ...workers.flatMap((w) => w.grants.map((g) => g.connector))]);
+        const connectors = [...cids].map((id) => s.getConfig("connector", id)).filter((c) => !!c);
+        const saved = await e.secrets.list();
+        const secrets: { scope: string; id: string; name: string }[] = [];
+        const add = (scope: string, id: string, names: string[]) => {
+          for (const name of names) if (!secrets.some((x) => x.scope === scope && x.id === id && x.name === name)) secrets.push({ scope, id, name });
+        };
+        for (const c of connectors) add("connector", c.id, [...(e.registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]);
+        for (const w of workers) add("worker", w.id, saved.filter((n) => n.startsWith(`worker:${w.id}:`)).map((n) => n.slice(`worker:${w.id}:`.length)));
+        const doc = { nightShift: 1, connectors, workers: workers.map((w) => ({ ...w, automation: false })), pipelines: [{ ...p, automation: false }], secrets };
+        return { yaml: stringifyYaml(doc), secrets };
+      },
+    },
+    "pipeline.import": {
+      access: "write",
+      summary: "Imports a pipeline file from pipeline.export (automation off). Lists the secrets to set.",
+      run: (a: { yaml: string; dryRun?: boolean }) => {
+        if (typeof a.yaml !== "string" || !a.yaml.trim()) throw bad("The file's YAML is needed.");
+        let doc: any;
+        try {
+          doc = parseYaml(a.yaml);
+        } catch (err) {
+          throw bad(`Not valid YAML: ${(err as Error).message}`);
+        }
+        if (!doc || doc.nightShift !== 1) throw bad("Not a Night Shift pipeline file (no `nightShift: 1`).");
+        const arr = (v: unknown) => (Array.isArray(v) ? v : []);
+        const out = applyConfigs({ connectors: arr(doc.connectors), workers: arr(doc.workers), pipelines: arr(doc.pipelines) }, "Change the ids in the file, or remove the existing ones.", !!a.dryRun);
+        const secrets = arr(doc.secrets).filter((x: any) => x && typeof x.scope === "string" && typeof x.id === "string" && typeof x.name === "string");
+        return { ...out, secrets, dryRun: !!a.dryRun };
       },
     },
     "pipeline.check-now": {

@@ -240,6 +240,9 @@ in [GITHUB.md](GITHUB.md).
   folder.
   - Every app command is reachable with `ns call <command> [json]`; `ns commands` lists them.
   - Exit codes: 0 OK, 1 error, 2 not allowed, 3 not running.
+  - `ns pipeline export <id> > p.yml` writes a pipeline with its workers and connectors, listing
+    secret names but never values. `ns pipeline import p.yml [--dry-run]` makes them elsewhere with
+    automation off and prints the secrets to set.
 - **Processes** are spawned with argument arrays only, never through a shell.
 
 **Home:** `%LOCALAPPDATA%\night-shift-2`, or `night-shift-2-dev` for unpackaged runs, or
@@ -280,7 +283,6 @@ These parts of the plan aren't built yet:
 - budgets, spend caps and provider failover;
 - expected times suggested from real runs (median and 90th percentile, Auto);
 - the Anthropic API provider;
-- config export and import (`.yml`);
 - prompt version history;
 - transcript retention pruning;
 - PowerShell tab completion;

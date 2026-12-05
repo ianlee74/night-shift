@@ -35,6 +35,8 @@ Usage: ns <command> [--json]
   pipeline|worker|connector|provider remove <id>
   pipeline automation on|off <id>
   pipeline check-now <id>
+  pipeline export <id> > p.yml        (no secret values)
+  pipeline import <p.yml> [--dry-run] (automation off)
   worker enable|disable <id> [--automation on|off]
   connector test|tools <id>
   provider status [id]           Sign-in and usage-limit pauses
@@ -211,6 +213,17 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         return { cmd: `${a}.remove`, args: { id: need(c, "id") }, text: (r) => (r.removed ? "Removed." : "Nothing to remove.") };
     }
     if (a === "pipeline" && b === "automation") return { cmd: "pipeline.automation", args: { on: onOff(c), id: need(rest[0], "id") }, text: (r) => `Automation ${r.automation ? "on" : "off"} for ${r.id}.` };
+    if (a === "pipeline" && b === "export") return { cmd: "pipeline.export", args: { id: need(c, "id") }, text: (r) => r.yaml };
+    if (a === "pipeline" && b === "import")
+      return {
+        cmd: "pipeline.import",
+        args: { yaml: fs.readFileSync(need(c, "file"), "utf8"), dryRun: !!flags["dry-run"] },
+        text: (r) =>
+          [
+            `${r.dryRun ? "Would import" : "Imported"} ${r.pipelines.length} pipeline(s), ${r.workers.length} worker(s), ${r.connectors.length} connector(s), automation off.`,
+            ...r.secrets.map((x: any) => `  set secret: ns secret set ${x.scope} ${x.id} ${x.name}`),
+          ].join("\n"),
+      };
     if (a === "pipeline" && b === "check-now") return { cmd: "pipeline.check-now", args: { id: need(c, "id") }, text: (r) => `${r.new} new item(s).` };
     if (a === "worker" && (b === "enable" || b === "disable"))
       return {
