@@ -107,7 +107,7 @@ try {
   // Ctrl+K opens the palette.
   const nav = (name) => page.locator("nav.side").getByRole("button", { name, exact: true }).click();
   const pages = ["Overview", "Flow", "Lanes", "Work", "Needs you", "Verify", "Runs", "Usage", "Pipelines", "Settings"];
-  const tabs = ["Connectors", "Workers", "Providers", "Models", "Modules", "App"];
+  const tabs = ["Connectors", "Workers", "Providers", "Models", "Budgets", "Notifications", "Modules", "App"];
   for (const theme of ["Light", "Dark"]) {
     await nav("Settings");
     await page.getByRole("tab", { name: "App" }).click();
@@ -127,6 +127,41 @@ try {
     }
   }
   await page.getByLabel("Follow Windows").check();
+
+  // Later additions: a worker's prompt history, a provider's failover list, a pipeline's stage
+  // times, and data retention each render and work.
+  const shot = async (name, loc) => {
+    await loc.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    await loc.screenshot({ path: path.join(shots, `later-${name}.png`) });
+  };
+  await call("provider.put", { config: { id: "cc2", name: "Claude Code (second account)", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: false } });
+  await call("provider.put", { config: { ...(await call("provider.show", { id: "cc" })), failover: [{ to: "cc2", tasks: ["triage"], maxDailyUsd: 5 }] } });
+  await nav("Settings");
+  await page.getByRole("tab", { name: "Workers" }).click();
+  await page.locator("button.pick", { hasText: /build/i }).first().click();
+  const prompts = page.locator("section.card", { has: page.getByRole("heading", { name: "Prompts" }) });
+  await shot("worker-prompts", prompts);
+  await prompts.getByRole("button", { name: "History…" }).first().click();
+  const dlg = page.getByRole("dialog");
+  await dlg.locator("pre.diff").waitFor();
+  assert.ok((await dlg.locator(".diff-add, .diff-del").count()) > 0, "the history shows the edited instructions as a diff");
+  await dlg.screenshot({ path: path.join(shots, "later-prompt-history.png") });
+  await dlg.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("tab", { name: "Providers" }).click();
+  await page.locator("button.pick", { hasText: "Claude Code (fake)" }).first().click();
+  const fo = page.locator("section.card", { has: page.getByRole("heading", { name: "When it hits a limit" }) });
+  await fo.waitFor();
+  await shot("provider-failover", fo);
+  await page.getByRole("tab", { name: "App" }).click();
+  const ret = page.locator("section.card", { has: page.getByRole("heading", { name: "Data retention" }) });
+  await ret.getByText(/Transcripts use/).waitFor();
+  await shot("retention", ret);
+  await nav("Pipelines");
+  await page.getByTestId("pipeline-list").locator("button.link").first().click();
+  await page.getByRole("tab", { name: /Follow up/ }).click();
+  await page.getByText(/Expected time/i).first().waitFor();
+  await page.screenshot({ path: path.join(shots, "later-stage-times.png"), fullPage: true });
   // The overview shows the pipeline and its done item's absence of trouble.
   await nav("Overview");
   await page.getByTestId("stage-grid").waitFor();

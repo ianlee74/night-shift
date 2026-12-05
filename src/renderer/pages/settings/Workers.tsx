@@ -467,7 +467,7 @@ function PromptHistory({ worker, keyName, onClose, onReverted }: { worker: Worke
   const chosen = versions.find((v) => v.version === pick) ?? versions[1] ?? versions[0];
   const against = versions.find((v) => v.version === p?.current) ?? versions[0];
   return (
-    <Modal title={`${promptLabel(keyName)}: history`} onClose={onClose}>
+    <Modal wide title={`${promptLabel(keyName)}: history`} onClose={onClose}>
       {info.loading && !info.data ? (
         <Loading />
       ) : !versions.length ? (
