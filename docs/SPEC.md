@@ -13,7 +13,7 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | **Connector** | How Night Shift reaches one system: a folder, a Freshdesk helpdesk, a Slack workspace, a GitHub repo or project, an MCP server, a web search backend, a webhook. | `{id, name, type, config, enabled}` plus secrets |
 | **Worker** | Does one role in a pipeline and is granted connectors. Roles: `triage`, `builder`, `outlet`, `monitor`. | `{id, name, role, module, config, provider?, grants, accepts, automation, enabled, cap, priority, intervalSec, models?}` |
 | **Pipeline** | Intake → triage → routes. One row on the overview. | `{id, name, automation, intake[], triage, routes[], retries, changedItems?, notify[], models?, claim?, expected}` |
-| **Provider** | An AI backend instance: Claude Code, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault}` plus secrets |
+| **Provider** | An AI backend instance: Claude Code, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault}` plus secrets |
 
 Connector types, providers and worker modules declare the **secrets** an instance needs
 (`secrets: ["apiKey"]`) and a line of help for each (`secretHelp`: what it is and where to get
@@ -192,6 +192,19 @@ for a day per provider (`models.list --refresh`).
   - Usage-limit and sign-in detection pause the provider until its reset.
   - Its model list is the family aliases (opus, sonnet, haiku), marked partial, so explicit ids
     still work.
+- **Anthropic API** (`anthropic`), by API key, through the official `@anthropic-ai/sdk`:
+  - `ask` uses the Messages API with `output_config.format` (JSON schema). Constraints the API
+    doesn't support (number ranges, string lengths, item limits) are removed from the schema sent
+    and still checked when the answer is validated. Schemas with open maps are refused (`canAsk`).
+  - Refusals and answers cut off at `maxTokens` (default 16000) are reported as errors.
+  - Optional `effort`. No thinking setting is sent, so each model uses its default.
+  - Models come from the Models API, with capabilities from its metadata: structured outputs →
+    `ask`, image input → `vision`, 500k+ input tokens → `long-context`. Retired models are left
+    out and deprecated ones are marked.
+  - The key is required before any call, so the SDK never falls back to `ANTHROPIC_API_KEY` or
+    other credentials on the machine. A bad key is `signed_out`; billing errors and spend limits
+    are `usage_limit`; rate limits and overloads are retried, then pause it briefly.
+  - Usage includes cache reads and writes, priced from the Models page. No agent runs.
 - **OpenAI** (`openai`):
   - `ask` uses the Responses API with a strict JSON schema output.
   - `generateImage` uses the Images API (`gpt-image-*` models).
@@ -231,7 +244,7 @@ for a day per provider (`models.list --refresh`).
 | `slack` | connector | Bot plus app token (Socket Mode); one item per thread; channels, @mentions, reaction trigger, DMs; reaction claims; app manifest generator (`slack.manifest`). |
 | `github` | connector | Repos or a project; label/search queues and PR maintenance intake; comment, assignee or label claims. See [GITHUB.md](GITHUB.md). |
 | `github-triage`, `code-builder`, `pr-outlet`, `pr-monitor` | workers | Issues to PRs; see [GITHUB.md](GITHUB.md). |
-| `claude-code`, `openai`, `typesafe` | providers | See §4. |
+| `claude-code`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
 | `generic-triage` | triage | Prompted triage; presets for folder intake, support tickets and Slack. |
 | `document-builder` | builder | Agent run over the item's files through folder grants. |
 | `reply-builder` | builder | Drafts a `text-reply`. |
