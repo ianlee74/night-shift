@@ -405,8 +405,12 @@ in [GITHUB.md](GITHUB.md).
     automation off and prints the secrets to set.
   - **Tab completion:** `ns completion powershell` prints a completer for command words (taken
     from the help text) and for pipeline, worker, connector, provider and active work ids (asked of
-    the running app, with a short timeout; nothing when it's down). Night Shift doesn't edit your
-    profile; add `ns completion powershell | Out-String | Invoke-Expression` to it yourself.
+    the running app, with a short timeout; nothing when it's down). **On by default:** the installer
+    runs `ns completion install`, which adds the script in a marked block to PowerShell 7's profile
+    (created if missing) and to Windows PowerShell's profile if one exists (a new one would only
+    error under that shell's default Restricted execution policy, which Night Shift doesn't
+    change). The uninstaller runs `ns completion uninstall`, which removes only that block.
+    Installing again replaces the block; the profile's own lines and encoding are kept.
 - **Processes** are spawned with argument arrays only, never through a shell.
 - **Verify commands:** `ns verify list`, `ns verify approve <id> ["note"]`, `ns verify changes <id>
   "notes"`, `ns verify preview <id> [--stop]`, `ns verify open <id>` (the folder), `ns verify
