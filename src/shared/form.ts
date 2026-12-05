@@ -16,7 +16,7 @@ export type JsonSchema = {
   title?: string;
   /** Labels for enum values, from the module's `.meta({ options })`. */
   options?: Record<string, string>;
-  /** Values the form offers while typing, from `.meta({ suggest })`: "model" (the configured providers' models) or "kind" (kinds of work and results in use). Free text is still allowed. */
+  /** Values the form offers while typing, from `.meta({ suggest })`: "model" (the configured providers' models), "kind" (kinds of work and results in use) or "slackChannel" (the channels a Slack connector's bot can see, offered by name and saved by ID). Free text is still allowed. */
   suggest?: string;
   anyOf?: JsonSchema[];
   oneOf?: JsonSchema[];

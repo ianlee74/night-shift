@@ -4,6 +4,7 @@ import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, SchemaFor
 import { choicesOf, labelOf } from "../../shared/form";
 import { call, cls, useAction, useCall, useNav } from "../lib";
 import { DesignChat } from "./DesignChat";
+import { SlackChannels } from "./settings/shared";
 
 /**
  * Pipelines: a list with health, a plain-language editor in five steps (Watch → Understand → Do
@@ -478,7 +479,9 @@ function WatchStep({ p, set, cs }: StepProps & { cs: Connector[] }) {
             </div>
             <fieldset className="sub">
               <legend>What to watch</legend>
-              <ValueForm schema={querySchema(cs.find((c) => c.id === x.connector)?.type ?? "")} value={x.query as Record<string, unknown>} onChange={(v) => upd(i, { query: v })} label="What to watch" />
+              <SlackChannels connector={x.connector} type={cs.find((c) => c.id === x.connector)?.type}>
+                <ValueForm schema={querySchema(cs.find((c) => c.id === x.connector)?.type ?? "")} value={x.query as Record<string, unknown>} onChange={(v) => upd(i, { query: v })} label="What to watch" />
+              </SlackChannels>
             </fieldset>
           </div>
         ))}

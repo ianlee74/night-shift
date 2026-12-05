@@ -368,7 +368,7 @@ is always the implicit last step. A provider can't fail over to itself.
 | `discord` | connector | `send` to a Discord channel webhook, mentions off. A notification channel. |
 | `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. A notification channel. |
 | `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags; tag or assignee claims. |
-| `slack` | connector | Bot plus app token (Socket Mode); one item per thread; channels, @mentions, reaction trigger, DMs; reaction claims; app manifest generator (`slack.manifest`). |
+| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread; channels, @mentions, reaction trigger, DMs; reaction claims; app manifest generator (`slack.manifest`, full or notices-only); channels picked by name (`slack.channels`). |
 | `github` | connector | Repos or a project; label/search queues and PR maintenance intake; comment, assignee or label claims. See [GITHUB.md](GITHUB.md). |
 | `github-triage`, `code-builder`, `pr-outlet`, `pr-monitor` | workers | Issues to PRs; see [GITHUB.md](GITHUB.md). |
 | `claude-code`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
