@@ -24,6 +24,8 @@ const st = {
   script: [] as Step[],
   results: [] as { tool: string; ok: boolean; value: unknown }[],
   engine: null as Engine | null,
+  /** When set, a run waits for it before replying. */
+  gate: null as Promise<void> | null,
 };
 
 const tickets = defineConnector({
@@ -42,6 +44,7 @@ const provider = defineProvider({
     ask: async () => ({ value: {} }),
     run: async (req) => {
       st.runs.push(req);
+      if (st.gate) await st.gate;
       const token = req.mcpServers.nightshift?.env?.NIGHT_SHIFT_BRIDGE_TOKEN;
       for (const s of st.script) {
         try {
@@ -80,7 +83,7 @@ afterEach(() => {
 });
 
 function setup({ withProvider = true } = {}) {
-  Object.assign(st, { runs: [], script: [], results: [] });
+  Object.assign(st, { runs: [], script: [], results: [], gate: null });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-design-"));
   dirs.push(home);
   const db = new DatabaseSync(path.join(home, "t.db"));
@@ -217,6 +220,39 @@ describe("design a pipeline", () => {
     // Clicking Import again imports what is now shown.
     await cmd("design.import", { id: c.id });
     expect(e.store.getConfig("pipeline", "dz")!.name).toBe("Edited");
+  });
+
+  it("cleans up chat folders", async () => {
+    const { e, dz, home, cmd } = setup();
+    const dir = path.join(home, "designer");
+    const a = await cmd("design.start");
+    await cmd("design.say", { id: a.id, text: "go" });
+    await dz.idle();
+    expect(fs.existsSync(path.join(dir, a.id))).toBe(true);
+
+    // A new chat replaces the old one and its folder.
+    const b = await cmd("design.start");
+    expect(fs.existsSync(path.join(dir, a.id))).toBe(false);
+    await expect(cmd("design.show", { id: a.id })).rejects.toThrow(/gone/);
+
+    // One replaced while replying keeps its folder until the reply ends.
+    let release!: () => void;
+    st.gate = new Promise((r) => (release = r));
+    await cmd("design.say", { id: b.id, text: "go" });
+    await cmd("design.start");
+    expect(fs.existsSync(path.join(dir, b.id))).toBe(true);
+    release();
+    await dz.idle();
+    expect(fs.existsSync(path.join(dir, b.id))).toBe(false);
+
+    // After a restart, leftover chat folders go; anything not named like a chat stays.
+    const orphan = path.join(dir, "0b6a3c1e-1111-4222-8333-944455556666");
+    fs.mkdirSync(orphan, { recursive: true });
+    fs.writeFileSync(path.join(orphan, "transcript.jsonl"), "{}");
+    fs.mkdirSync(path.join(dir, "notes"));
+    new Designer({ engine: e, home, table: () => ({}), publish: () => {}, bridge: () => null });
+    expect(fs.existsSync(orphan)).toBe(false);
+    expect(fs.existsSync(path.join(dir, "notes"))).toBe(true);
   });
 
   it("won't overwrite a file it didn't write", async () => {
