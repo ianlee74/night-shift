@@ -129,7 +129,7 @@ function Retention() {
     <section className="card">
       <h2>Data retention</h2>
       <p className="dim">
-        Usage, cost and timing records are kept forever. Transcripts of finished work (done or cancelled) are removed after the days below; 0 keeps them.
+        Usage, cost and timing records are kept forever. Transcripts of finished work (done, cancelled or failed) are removed after the days below; 0 keeps them.
       </p>
       <div className="row">
         <Field label="Keep transcripts (days)">

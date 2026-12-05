@@ -10,8 +10,8 @@ import type { Store } from "./store.js";
 export const RETENTION_KEY = "retention.transcriptDays";
 export const RETENTION_DEFAULT_DAYS = 90;
 const DAY = 86_400_000;
-/** Stages after which a transcript is no longer needed (failed work may still be retried). */
-const FINISHED = new Set(["done", "cancelled"]);
+/** Stages that end work. A failed item retried after its transcript went starts a fresh session. */
+const FINISHED = new Set(["done", "cancelled", "failed"]);
 
 export const retentionDays = (s: Store): number => s.setting<number>(RETENTION_KEY, RETENTION_DEFAULT_DAYS);
 
@@ -43,7 +43,7 @@ export function transcriptDisk(home: string): { bytes: number; items: number } {
 }
 
 /**
- * Removes the transcripts of work that finished (done or cancelled) more than `days` ago. 0 keeps
+ * Removes the transcripts of work that finished (done, cancelled or failed) more than `days` ago. 0 keeps
  * them forever. `busy` lists work ids with a step running, which are always skipped.
  */
 export function pruneTranscripts(s: Store, home: string, now: number, days: number, busy: (id: number) => boolean = () => false): { removed: number; bytes: number } {
