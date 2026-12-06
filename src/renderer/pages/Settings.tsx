@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SETTINGS_TABS } from "../../shared/nav";
 import type { AppStatus } from "../../shared/protocol";
 import { Err, Field, Tabs, Toggle } from "../components";
 import { call, useAction, useCall, useNav } from "../lib";
@@ -19,16 +20,7 @@ import "./settings/settings.css";
  * the App tab under "Where to reach me".
  */
 
-const TABS = [
-  { id: "connectors", label: "Connectors" },
-  { id: "workers", label: "Workers" },
-  { id: "providers", label: "Providers" },
-  { id: "models", label: "Models" },
-  { id: "budgets", label: "Budgets" },
-  { id: "projects", label: "Projects" },
-  { id: "modules", label: "Modules" },
-  { id: "app", label: "App" },
-] as const;
+const TABS = SETTINGS_TABS;
 type Tab = (typeof TABS)[number]["id"];
 
 export function Settings({ status }: { status: AppStatus | null }) {
