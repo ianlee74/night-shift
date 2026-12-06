@@ -166,7 +166,7 @@ describe("Discord connector", () => {
 });
 
 describe("Slack send", () => {
-  it("posts to the notify channel, and says when there isn't one", async () => {
+  it("posts to the notice's channel or the default one, and says when there's neither", async () => {
     const posts: any[] = [];
     vi.stubGlobal("fetch", async (u: URL, init: RequestInit) => {
       posts.push({ method: String(u).split("/").pop(), body: Object.fromEntries(new URLSearchParams(String(init.body))) });
@@ -175,8 +175,12 @@ describe("Slack send", () => {
     const c = await open(slack, { socketMode: false, notifyChannel: "C1" }, { botToken: "xoxb-test" });
     expect(await c.call("send", { text: "#4 is done", title: "Done" })).toMatchObject({ ts: "1.2" });
     expect(posts.at(-1)).toMatchObject({ method: "chat.postMessage", body: { channel: "C1", text: "*Done*\n#4 is done" } });
+    await c.call("send", { text: "elsewhere", channel: "G7" });
+    expect(posts.at(-1)).toMatchObject({ body: { channel: "G7", text: "elsewhere" } });
     const none = await open(slack, { socketMode: false }, { botToken: "xoxb-test" });
-    await expect(none.call("send", { text: "x" })).rejects.toThrow(/no notify channel/);
+    await expect(none.call("send", { text: "x" })).rejects.toThrow(/Choose a Slack channel for this notice/);
+    await none.call("send", { text: "y", channel: "C3" });
+    expect(posts.at(-1)).toMatchObject({ body: { channel: "C3", text: "y" } });
   });
 });
 
