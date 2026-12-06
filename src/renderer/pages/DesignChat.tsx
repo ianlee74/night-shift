@@ -105,24 +105,25 @@ function Conversation({ chat, disabled }: { chat: Chat; disabled: boolean }) {
   const nav = useNav();
   const act = useAction();
   const [text, setText] = useState("");
-  const [live, setLive] = useState<string[]>([]);
+  // While the AI works, only a plain status shows: its raw stream and tool calls mean nothing to the owner.
+  const [doing, setDoing] = useState<string | null>(null);
   const end = useRef<HTMLLIElement>(null);
   useEffect(
     () =>
       window.nightShift.on("design.event", (ev) => {
         const e = ev as { chat: string; type: string; text?: string };
-        if (e.chat !== chat.id || !e.text) return;
-        if (e.type === "text") setLive((l) => [...l.slice(-30), e.text!]);
-        else if (e.type === "tool") setLive((l) => [...l.slice(-30), `↳ ${e.text}`]);
+        if (e.chat !== chat.id || e.type !== "tool" || !e.text) return;
+        const next = activity(e.text);
+        if (next) setDoing(next);
       }),
     [chat.id],
   );
   useEffect(() => {
-    if (!chat.replying) setLive([]);
+    if (!chat.replying) setDoing(null);
   }, [chat.replying]);
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: "nearest" });
-  }, [chat.messages.length, live.length]);
+  }, [chat.messages.length, chat.replying]);
   const send = () => {
     const msg = text.trim();
     if (!msg) return;
@@ -140,8 +141,8 @@ function Conversation({ chat, disabled }: { chat: Chat; disabled: boolean }) {
           </li>
         ))}
         {chat.replying && (
-          <li className="dim small" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            {live.length ? live.join("\n") : "Thinking…"}
+          <li className="working dim small" role="status" aria-live="polite">
+            <span className="spinner" aria-hidden="true" /> {doing ?? "Thinking"}… <Elapsed />
           </li>
         )}
         <li ref={end} aria-hidden="true" />
@@ -178,6 +179,26 @@ function Conversation({ chat, disabled }: { chat: Chat; disabled: boolean }) {
       )}
     </div>
   );
+}
+
+/** A plain word on what the designer is doing, from the tool it called; null keeps the last one. */
+function activity(tool: string): string | null {
+  if (/write_draft/.test(tool)) return "Writing and checking the draft";
+  if (/list_slack_channels/.test(tool)) return "Checking your Slack channels";
+  if (/list_modules|read_catalog|list_templates|list_existing/.test(tool)) return "Looking up what Night Shift can do";
+  return null;
+}
+
+/** Seconds since the reply started, so a long think doesn't look stuck. */
+function Elapsed() {
+  const [start] = useState(() => Date.now());
+  const [now, setNow] = useState(start);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.floor((now - start) / 1000);
+  return s < 5 ? null : <span className="dim">({s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`})</span>;
 }
 
 function DraftCard({ chat, onOpen }: { chat: Chat; onOpen(id: string): void }) {
