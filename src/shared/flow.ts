@@ -26,9 +26,27 @@ export interface FlowEdge {
   implied?: boolean;
 }
 
+/**
+ * Work a running pipeline is holding back because the worker for its next step is set to Manual
+ * (automation off) or turned off. Items started by hand, running, or waiting on you aren't listed.
+ */
+export interface FlowHeld {
+  pipeline: string;
+  /** The worker's id and name. */
+  worker: string;
+  name: string;
+  role: Exclude<FlowKind, "connector">;
+  why: "manual" | "off";
+  /** The held work items' ids. */
+  items: number[];
+}
+
 export interface FlowGraph {
   nodes: FlowNode[];
   edges: FlowEdge[];
   pipelines: { id: string; name: string; automation: boolean; triage: string }[];
   totals: { active: number; needsYou: number; failed24h: number; done24h: number };
+  /** The same counts as on the nodes, for one pipeline's work only: pipeline id → node key → counts. */
+  byPipeline: Record<string, Record<string, FlowNode["counts"]>>;
+  held: FlowHeld[];
 }

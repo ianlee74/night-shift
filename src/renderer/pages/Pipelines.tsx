@@ -1,63 +1,27 @@
 import { useEffect, useState } from "react";
 import { AUTO_MIN_SAMPLES, DEFAULT_EXPECTED, STAGE_LABELS, type StageStat, type WorkGrid } from "../../shared/ui";
-import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, SchemaForm, Toggle, type Choice, type JsonSchema, type ModelsByProvider } from "../components";
+import type { FlowGraph } from "../../shared/flow";
+import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../components";
 import { choicesOf, labelOf } from "../../shared/form";
-import { call, cls, useAction, useCall, useNav } from "../lib";
+import { call, cls, LIVE, useAction, useCall, useNav } from "../lib";
 import { DesignChat } from "./DesignChat";
+import { ExportView, ImportBox } from "./pipeline/FileTab";
+import { FlowTab } from "./pipeline/FlowTab";
+import { heldBy, heldSummary, HeldWarnings } from "./pipeline/Held";
+import { WorkerSelect } from "./pipeline/parts";
+import type { Connector, Intake, Notify, Pipeline, Route, Worker } from "./pipeline/types";
 import { SlackChannelPick, SlackChannels } from "./settings/shared";
+import "./pipeline/pipeline.css";
+
+export type { Pipeline } from "./pipeline/types";
 
 /**
- * Pipelines: a list with health, a plain-language editor in five steps (Watch → Understand → Do
- * the work → Deliver → Follow up) where each card reads as one sentence, a "Try it" dry run, and
- * the templates gallery.
+ * Pipelines: the list with one Start/Stop each, and a pipeline's page with three tabs. Flow draws
+ * the pipeline and is where routes and step notices are edited; Steps is the plain-language editor
+ * in five steps (Watch → Understand → Do the work → Deliver → Follow up); File shows the pipeline
+ * as YAML and imports one. Edits are a draft until Apply. New pipelines always arrive stopped.
  */
 
-interface Intake {
-  connector: string;
-  query?: unknown;
-  intervalSec: number;
-}
-interface Route {
-  type: string;
-  target?: string;
-  description?: string;
-  builder?: string;
-  outlet?: string;
-  monitor?: string;
-}
-interface Notify {
-  on: string[];
-  connector: string;
-  tool: string;
-  input?: Record<string, unknown>;
-}
-export interface Pipeline {
-  id: string;
-  name: string;
-  automation: boolean;
-  intake: Intake[];
-  triage: string;
-  routes: Route[];
-  retries: number[];
-  changedItems?: "ignore" | "new" | "append";
-  notify: Notify[];
-  models?: Record<string, Choice[]>;
-  claim?: { method: string };
-  expected: Record<string, number | "auto">;
-  itemBudgetUsd?: number;
-}
-interface Worker {
-  id: string;
-  name: string;
-  role: "triage" | "builder" | "outlet" | "monitor";
-  enabled: boolean;
-  accepts: { type: string; target?: string }[];
-}
-interface Connector {
-  id: string;
-  name: string;
-  type: string;
-}
 interface Tool {
   name: string;
   access: "read" | "write";
@@ -137,10 +101,28 @@ export function Pipelines() {
 
 // ───────────────────────── list ─────────────────────────
 
+/** Starts or stops a pipeline: the one switch that decides whether it runs. */
+function StartStop({ p, busy, onToggle }: { p: Pipeline; busy: boolean; onToggle(on: boolean): void }) {
+  return (
+    <button
+      className={p.automation ? undefined : "primary"}
+      disabled={busy}
+      onClick={() => onToggle(!p.automation)}
+      data-testid={`pipeline-toggle-${p.id}`}
+      title={p.automation ? "Stop: nothing new is watched or started. Steps already running finish." : "Start: watch for new work and run every step on its own."}
+    >
+      {p.automation ? "Stop" : "Start"}
+    </button>
+  );
+}
+
 function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void }) {
   const list = useCall<Pipeline[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
+  const workers = useCall<Worker[]>("worker.list", {}, ["config.changed", "app.ready"]);
   const grid = useCall<WorkGrid>("work.grid", {});
+  const graph = useCall<FlowGraph>("flow.graph", {}, LIVE);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const act = useAction();
   if (list.error) return <Err error={list.error} />;
   if (!list.data) return <Loading />;
@@ -151,22 +133,20 @@ function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void
         <div className="row">
           <h2 style={{ margin: 0 }}>Pipelines</h2>
           <span className="grow" />
-          <button onClick={onDesign} title="Talk it through with your AI provider; it writes a draft file you import">
-            Design a pipeline…
-          </button>
-          <button onClick={() => setAdding(true)}>New pipeline…</button>
         </div>
         <Err error={act.error} />
         {!list.data.length ? (
           <Empty>No pipelines yet. Start from a template below, or design one by talking it through.</Empty>
         ) : (
-          <table className="list" data-testid="pipeline-list">
+          <table className="list pl-list" data-testid="pipeline-list">
             <thead>
               <tr>
                 <th>Name</th>
-                <th>Health</th>
+                <th>State</th>
                 <th className="num">Active</th>
-                <th>Automation</th>
+                <th>
+                  <span className="dim small">Start or stop</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -174,20 +154,29 @@ function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void
                 const r = rows.get(p.id);
                 const cells = r ? Object.values(r.cells) : [];
                 const active = cells.reduce((a, c) => a + c.count, 0) - (r?.cells.failed.count ?? 0);
-                const red = cells.some((c) => c.state === "red");
-                const amber = cells.some((c) => c.state === "amber");
+                const failed = r?.cells.failed.count ?? 0;
+                const needs = r?.cells.needs_you?.count ?? 0;
+                const held = heldBy(p, workers.data ?? [], graph.data);
                 return (
-                  <tr key={p.id} className="click" onClick={() => onOpen(p.id)}>
+                  <tr key={p.id} data-testid={`pipeline-row-${p.id}`}>
                     <td>
-                      <button className="link" onClick={(e) => (e.stopPropagation(), onOpen(p.id))}>
+                      <button className="link" onClick={() => onOpen(p.id)}>
                         {p.name}
                       </button>{" "}
-                      <span className="dim small">{p.id}</span>
+                      <span className="dim small mono">{p.id}</span>
+                      {held.length > 0 && <HeldWarnings p={p} workers={workers.data ?? []} graph={graph.data} compact onChanged={() => void graph.reload()} />}
                     </td>
-                    <td>{red ? <span className="badge red">needs attention</span> : amber ? <span className="badge amber">slow or waiting on you</span> : <span className="badge ok">healthy</span>}</td>
+                    <td>
+                      <span className={cls("pl-state", p.automation && "on")} data-testid={`pipeline-state-${p.id}`}>
+                        {p.automation ? "Running" : "Stopped"}
+                      </span>
+                      {held.length > 0 && <span className="warn-text small">, {heldSummary(held)}</span>}
+                      {needs > 0 && <span className="warn-text small"> · {needs} need{needs === 1 ? "s" : ""} you</span>}
+                      {failed > 0 && <span className="bad small"> · {failed} failed</span>}
+                    </td>
                     <td className="num">{active}</td>
-                    <td onClick={(e) => e.stopPropagation()}>
-                      <Toggle on={p.automation} label={p.automation ? "on" : "off"} disabled={act.busy} onChange={(on) => void act.run(() => call("pipeline.automation", { id: p.id, on })).then(() => list.reload())} />
+                    <td className="act">
+                      <StartStop p={p} busy={act.busy} onToggle={(on) => void act.run(() => call("pipeline.automation", { id: p.id, on })).then(() => list.reload())} />
                     </td>
                   </tr>
                 );
@@ -196,8 +185,30 @@ function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void
           </table>
         )}
       </section>
-      <Templates onMade={onOpen} />
+      <section className="card" data-testid="pipeline-new">
+        <h2>New pipeline</h2>
+        <p className="dim" style={{ marginTop: 0 }}>
+          Every new pipeline arrives stopped, and so do its workers. Review it in the Flow editor, try it on a sample, then press Start.
+        </p>
+        <div className="pl-new">
+          <button onClick={onDesign} title="Talk it through with your AI provider; it writes a draft file you import. AI is used only while you chat.">
+            Design a pipeline…
+          </button>
+          <button onClick={() => setAdding(true)} title="An empty pipeline with a triage worker you already have.">
+            Start empty…
+          </button>
+          <button onClick={() => setImporting(true)} title="A pipeline file written by Night Shift (File tab, or the designer).">
+            Import a file…
+          </button>
+        </div>
+        <Templates onMade={onOpen} />
+      </section>
       {adding && <NewPipeline onClose={() => setAdding(false)} onMade={onOpen} />}
+      {importing && (
+        <Modal title="Import a pipeline file" onClose={() => setImporting(false)} wide>
+          <ImportBox onMade={(id) => (setImporting(false), onOpen(id))} />
+        </Modal>
+      )}
     </div>
   );
 }
@@ -210,7 +221,8 @@ function NewPipeline({ onClose, onMade }: { onClose(): void; onMade(id: string):
   const act = useAction();
   const triages = (workers.data ?? []).filter((w) => w.role === "triage");
   return (
-    <Modal title="New pipeline" onClose={onClose}>
+    <Modal title="New empty pipeline" onClose={onClose}>
+      <p className="dim small">It arrives stopped, with no intake and no routes; add them in its Flow and Steps tabs, then press Start.</p>
       <Field label="Id" help="Lower-case letters, digits and dashes.">
         <input value={id} onChange={(e) => setId(e.target.value)} />
       </Field>
@@ -247,8 +259,8 @@ function Templates({ onMade }: { onMade(id: string): void }) {
   const list = useCall<Template[]>("template.list", {}, []);
   const [pick, setPick] = useState<Template | null>(null);
   return (
-    <section className="card">
-      <h2>Start from a template</h2>
+    <>
+      <h3>Start from a template</h3>
       <Err error={list.error} />
       <div className="gallery" data-testid="templates">
         {(list.data ?? []).map((t) => (
@@ -259,7 +271,7 @@ function Templates({ onMade }: { onMade(id: string): void }) {
         ))}
       </div>
       {pick && <ApplyTemplate t={pick} onClose={() => setPick(null)} onMade={onMade} />}
-    </section>
+    </>
   );
 }
 
@@ -288,7 +300,7 @@ function ApplyTemplate({ t, onClose, onMade }: { t: Template; onClose(): void; o
         <input value={id} onChange={(e) => setId(e.target.value)} />
       </Field>
       <SchemaForm schema={templateSchema(t)} value={values} onChange={(v) => setValues((v ?? {}) as Record<string, unknown>)} />
-      <p className="dim small">Everything is made with automation off, so nothing runs until you turn it on.</p>
+      <p className="dim small">It arrives stopped, and its workers are set to Manual: review it, set the workers to Automatic, then press Start.</p>
       <Err error={act.error} />
       <div className="row">
         <span className="grow" />
@@ -312,6 +324,30 @@ function ApplyTemplate({ t, onClose, onMade }: { t: Template; onClose(): void; o
 }
 
 // ───────────────────────── editor ─────────────────────────
+
+type PageTab = "flow" | "steps" | "file";
+const PAGE_TABS: { id: PageTab; label: string }[] = [
+  { id: "flow", label: "Flow" },
+  { id: "steps", label: "Steps" },
+  { id: "file", label: "File" },
+];
+
+/** What a draft changes, in a few words: "1 route and 2 notices". */
+function draftText(p: Pipeline, saved: Pipeline): string {
+  // An edited entry counts once, not as one added and one removed.
+  const diff = (a: unknown[], b: unknown[]) => {
+    const was = b.map((x) => JSON.stringify(x));
+    const now = a.map((x) => JSON.stringify(x));
+    return Math.max(now.filter((x) => !was.includes(x)).length, was.filter((x) => !now.includes(x)).length);
+  };
+  const routes = diff(p.routes, saved.routes);
+  const notices = diff(p.notify, saved.notify);
+  const { routes: _r, notify: _n, ...rest } = p;
+  const { routes: _sr, notify: _sn, ...restSaved } = saved;
+  const other = JSON.stringify(rest) !== JSON.stringify(restSaved);
+  const bits = [routes && `${routes} route${routes > 1 ? "s" : ""}`, notices && `${notices} notice${notices > 1 ? "s" : ""}`, other && "other settings"].filter(Boolean) as string[];
+  return bits.length <= 1 ? (bits[0] ?? "changes") : `${bits.slice(0, -1).join(", ")} and ${bits.at(-1)}`;
+}
 
 type Step = "watch" | "understand" | "work" | "deliver" | "follow";
 const STEPS: { id: Step; label: string }[] = [
@@ -346,7 +382,9 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
   const models = useCall<ModelsByProvider>("models.list", {}, []);
   const routing = useCall<{ tasks: string[] }>("models.routing", {}, []);
   const querySchema = useQuerySchemas();
+  const graph = useCall<FlowGraph>("flow.graph", {}, LIVE, 60_000);
   const [p, setP] = useState<Pipeline | null>(null);
+  const [tab, setTab] = useState<PageTab>("flow");
   const [step, setStep] = useState<Step>("watch");
   const [trying, setTrying] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -367,8 +405,22 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
   const cs = connectors.data;
   const wname = (wid?: string) => ws.find((w) => w.id === wid)?.name ?? wid ?? "";
   const cname = (cid: string) => cs.find((c) => c.id === cid)?.name ?? cid;
-  const dirty = JSON.stringify(p) !== JSON.stringify(loaded.data);
+  const saved = loaded.data!;
+  const dirty = JSON.stringify(p) !== JSON.stringify(saved);
   const set = (patch: Partial<Pipeline>) => setP({ ...p, ...patch });
+  // Start and Stop act at once and are never part of the draft.
+  const toggle = (on: boolean) =>
+    void act.run(() => call<{ automation: boolean }>("pipeline.automation", { id: p.id, on })).then((r) => {
+      if (!r) return;
+      loaded.setData({ ...saved, automation: r.automation });
+      setP({ ...p, automation: r.automation });
+    });
+  const apply = () =>
+    void act.run(() => call<Pipeline>("pipeline.put", { config: p }), "Applied.").then((r) => {
+      if (!r) return;
+      loaded.setData(r);
+      setP(r);
+    });
 
   const sentences: Record<Step, string> = {
     watch: p.intake.length
@@ -400,60 +452,103 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
   };
 
   return (
-    <div className="stack">
+    <div className="stack" data-testid="pipeline-page">
       <section className="card">
-        <div className="row">
+        <div className="pl-head">
           <button onClick={onBack}>← Pipelines</button>
-          <h2 style={{ margin: 0 }}>{p.name}</h2>
-          <span className="dim small">{p.id}</span>
+          <h2>{p.name}</h2>
+          <span className="dim small mono">{p.id}</span>
+          <span className={cls("pl-state", p.automation && "on")} data-testid="pipeline-state">
+            {p.automation ? "Running" : "Stopped"}
+          </span>
+          <StartStop p={p} busy={act.busy} onToggle={toggle} />
           <span className="grow" />
-          <Toggle on={p.automation} onChange={(on) => set({ automation: on })} label="Automation" />
-          <button onClick={() => setTrying(true)}>Try it…</button>
-          <button disabled={!dirty || act.busy} onClick={() => setP(loaded.data)}>
-            Undo changes
-          </button>
-          <button
-            className="primary"
-            disabled={!dirty || act.busy}
-            onClick={() =>
-              void act.run(() => call<Pipeline>("pipeline.put", { config: p }), "Saved.").then((r) => {
-                if (!r) return;
-                loaded.setData(r);
-                setP(r);
-              })
-            }
-          >
-            Save
+          <button onClick={() => setTrying(true)} title={dirty ? "Tries the applied pipeline, not your draft." : undefined}>
+            Try it…
           </button>
           <button className="danger" disabled={act.busy} onClick={() => setConfirm(true)}>
             Remove…
           </button>
         </div>
-        <Err error={act.error} />
-        {act.done && !dirty && <p className="ok-text small">{act.done}</p>}
-        <div className="steps5" role="tablist" aria-label="Pipeline steps">
-          {STEPS.map((s) => (
-            <button key={s.id} role="tab" aria-selected={step === s.id} className={cls("step-card", step === s.id && "on")} onClick={() => setStep(s.id)}>
-              <span className="step-name">{s.label}</span>
-              <span>{sentences[s.id]}</span>
+        <p className="pl-note" style={{ marginTop: 8 }}>
+          {p.automation
+            ? "Running: new work is watched for and every step starts on its own. A worker set to Manual shows below as the reason work is waiting."
+            : "Stopped: nothing is watched and no step starts on its own. Review it, then press Start."}
+        </p>
+        {p.automation && (
+          <div style={{ marginTop: 8 }}>
+            <HeldWarnings p={saved} workers={ws} graph={graph.data} onChanged={() => void graph.reload()} />
+          </div>
+        )}
+      </section>
+
+      <div className="pl-bar">
+        <div className="pl-tabs" role="tablist" aria-label="Pipeline views">
+          {PAGE_TABS.map((t) => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} data-testid={`pipeline-tab-${t.id}`}>
+              {t.label}
             </button>
           ))}
         </div>
-      </section>
+        <span className="grow" />
+        {dirty && <span className="pl-draft" data-testid="pipeline-draft">Draft: {draftText(p, saved)} not applied</span>}
+        {act.done && !dirty && <span className="ok-text small">{act.done}</span>}
+        <button disabled={!dirty || act.busy} onClick={() => setP(saved)} data-testid="pipeline-discard">
+          Discard
+        </button>
+        <button className="primary" disabled={!dirty || act.busy} onClick={apply} data-testid="pipeline-apply">
+          Apply
+        </button>
+      </div>
+      <Err error={act.error} />
 
-      <section className="card">
-        {step === "watch" && <WatchStep p={p} set={set} cs={cs} />}
-        {step === "understand" && <UnderstandStep p={p} set={set} ws={ws} models={models.data} />}
-        {step === "work" && <RoutesStep p={p} set={set} ws={ws} />}
-        {step === "deliver" && <DeliverStep p={p} set={set} ws={ws} cs={cs} />}
-        {step === "follow" && <FollowStep p={p} set={set} ws={ws} />}
-      </section>
+      {tab === "flow" && (
+        <section className="card">
+          <FlowTab p={p} saved={saved} set={set} ws={ws} cs={cs} graph={graph.data} dirty={dirty} />
+        </section>
+      )}
 
-      <section className="card">
-        <h2>Model choices for this pipeline</h2>
-        <p className="dim small">These win over the app's lists (Settings → Models); a worker's own choices win over these.</p>
-        <ModelOverrides value={p.models} onChange={(v) => set({ models: v })} models={models.data} tasks={routing.data?.tasks ?? ["default"]} />
-      </section>
+      {tab === "steps" && (
+        <>
+          <section className="card">
+            <div className="steps5" role="tablist" aria-label="Pipeline steps">
+              {STEPS.map((s) => (
+                <button key={s.id} role="tab" aria-selected={step === s.id} className={cls("step-card", step === s.id && "on")} onClick={() => setStep(s.id)}>
+                  <span className="step-name">{s.label}</span>
+                  <span>{sentences[s.id]}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="card">
+            {step === "watch" && <WatchStep p={p} set={set} cs={cs} />}
+            {step === "understand" && <UnderstandStep p={p} set={set} ws={ws} models={models.data} />}
+            {step === "work" && <RoutesStep p={p} set={set} ws={ws} />}
+            {step === "deliver" && <DeliverStep p={p} set={set} ws={ws} cs={cs} />}
+            {step === "follow" && <FollowStep p={p} set={set} ws={ws} />}
+          </section>
+
+          <section className="card">
+            <h2>Model choices for this pipeline</h2>
+            <p className="dim small">These win over the app's lists (Settings → Models); a worker's own choices win over these.</p>
+            <ModelOverrides value={p.models} onChange={(v) => set({ models: v })} models={models.data} tasks={routing.data?.tasks ?? ["default"]} />
+          </section>
+        </>
+      )}
+
+      {tab === "file" && (
+        <>
+          <section className="card">
+            <h2>{p.name} as a file</h2>
+            <ExportView id={p.id} dirty={dirty} />
+          </section>
+          <section className="card">
+            <h2>Import a file as a new pipeline</h2>
+            <ImportBox />
+          </section>
+        </>
+      )}
       {trying && <TryIt p={p} onClose={() => setTrying(false)} />}
       {confirm && (
         <Modal title={`Remove ${p.name}?`} onClose={() => setConfirm(false)}>
@@ -561,22 +656,6 @@ function UnderstandStep({ p, set, ws, models }: StepProps & { ws: Worker[]; mode
   );
 }
 
-function WorkerSelect({ value, onChange, ws, role, none }: { value?: string; onChange(v?: string): void; ws: Worker[]; role: Worker["role"]; none: string }) {
-  const opts = ws.filter((w) => w.role === role);
-  return (
-    <select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
-      <option value="">{none}</option>
-      {value && !opts.some((w) => w.id === value) && <option value={value}>{value}</option>}
-      {opts.map((w) => (
-        <option key={w.id} value={w.id}>
-          {w.name}
-          {w.enabled ? "" : " (off)"}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 function RoutesStep({ p, set, ws }: StepProps & { ws: Worker[] }) {
   const upd = (i: number, patch: Partial<Route>) => set({ routes: p.routes.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   return (
@@ -628,12 +707,14 @@ function DeliverStep({ p, set, ws, cs }: StepProps & { ws: Worker[]; cs: Connect
           <WorkerSelect value={r.outlet} onChange={(v) => updR(i, { outlet: v })} ws={ws} role="outlet" none="Any that handles it" />
         </div>
       ))}
-      <h3>Notices</h3>
+      <h3>Notices for the whole pipeline</h3>
       <p className="dim small">
-        Sent when work reaches a stage, through any connector tool. Input may use {"{{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}}, {{url}}, {{pipeline}}"}.
+        Sent when any work in this pipeline reaches a stage, through any connector tool. Input may use {"{{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}}, {{url}}, {{pipeline}}"}. A notice about one step (one worker) is set on its card in the Flow tab
+        {p.notify.some((n) => n.worker) ? `; this pipeline has ${p.notify.filter((n) => n.worker).length} there` : ""}.
       </p>
       <div className="list-rows">
-        {p.notify.map((n, i) => (
+        {p.notify.map((n, i) =>
+          n.worker ? null : (
           <div key={i}>
             <div className="row">
               <span>When</span>
@@ -677,7 +758,8 @@ function DeliverStep({ p, set, ws, cs }: StepProps & { ws: Worker[]; cs: Connect
               <ToolInput connector={n.connector} tool={n.tool} value={n.input} onChange={(v) => updN(i, { input: v })} />
             )}
           </div>
-        ))}
+          ),
+        )}
       </div>
       <button disabled={!cs.length} onClick={() => set({ notify: [...p.notify, { on: ["failed"], connector: cs[0]!.id, tool: "send" }] })}>
         Add a notice

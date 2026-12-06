@@ -1,0 +1,218 @@
+/* Connector setup wizards: the shared frame, the type gallery and the script writer. */
+
+.wiz {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wiz-head h2 {
+  margin: 0;
+}
+.wiz-crumbs {
+  margin-bottom: 8px;
+}
+.wiz .wizard-progress li button.link {
+  color: inherit;
+  font: inherit;
+  padding: 0;
+}
+.wiz .wizard-progress li button.link:focus-visible,
+.wiz-choice:focus-visible,
+.conn-gallery .tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wiz-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.wiz-body.with-help {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+}
+@media (max-width: 900px) {
+  .wiz-body.with-help {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.wiz-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.wiz-main > p {
+  margin: 0;
+}
+.wiz-help {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--side);
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.wiz-help ol,
+.wiz-help ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.wiz-help li {
+  margin-bottom: 6px;
+  line-height: 1.5;
+}
+.wiz-help .wiz-tech {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--dim);
+  font-size: 12px;
+}
+
+/* A secret's field: write-only, with whether one is saved. */
+.wiz-secret .row {
+  gap: 8px;
+}
+.wiz-secret input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The test result. */
+.wiz-result {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 0;
+}
+.wiz-result[data-ok="true"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.wiz-result[data-ok="false"] {
+  border-color: var(--bad);
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.wiz-result .mono {
+  word-break: break-word;
+}
+
+.wiz-tools {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Two-way choices inside a step. */
+.wiz-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.wiz-choice {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 8px;
+}
+.wiz-choice.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* The script writer. */
+.script-gen {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.script-gen textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.script-preview {
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 2;
+}
+.script-preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.script-cost {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12px;
+}
+.script-env {
+  margin: 0;
+  padding-left: 18px;
+}
+.script-items {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.script-items th,
+.script-items td {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  word-break: break-word;
+}
+.script-items th {
+  color: var(--dim);
+  font-weight: 500;
+}
+
+/* The gallery of connector types. */
+.conn-gallery-head h2 {
+  margin: 0 0 4px;
+}
+.conn-gallery .tile .tile-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.conn-gallery .tile .tile-go {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* An existing connector: its settings at a glance. */
+.conn-summary {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 12px 0 0;
+}
+.conn-summary dt {
+  color: var(--dim);
+}
+.conn-summary dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.wiz-warn {
+  color: var(--warn-text);
+}

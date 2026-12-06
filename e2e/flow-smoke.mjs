@@ -70,9 +70,16 @@ try {
   await call("pipeline.automation", { id: "docs", on: true });
 
   // The Flow page shows the wiring.
-  await page.getByRole("button", { name: "Flow", exact: true }).click();
-  for (const id of ["flow-connector-docs-folder", "flow-triage-docs-triage", "flow-builder-docs-builder", "flow-outlet-docs-outlet"]) await page.getByTestId(id).waitFor();
-  assert.equal(await page.locator("path.wire").count(), 3, "three wires: intake, route, deliver");
+  // The side menu has five sections; a section with several views shows them as tabs.
+  const nav = (name) => page.locator("nav.side").getByRole("button", { name, exact: true }).click();
+  const view = async (section, id) => {
+    await nav(section);
+    if (id) await page.getByTestId(`view-${id}`).click();
+  };
+  await view("Pipelines", "flow");
+  for (const id of ["flow-triage-docs-triage", "flow-builder-docs-builder", "flow-outlet-docs-outlet"]) await page.getByTestId(id).waitFor();
+  assert.ok((await page.locator("path.wire").count()) >= 2, "wires: triage to builder, builder to outlet");
+  assert.equal(await page.locator('[data-testid^="flow-connector-"]').count(), 0, "no connector boxes");
   await page.screenshot({ path: path.join(shots, "1-wired.png") });
 
   // Drop a file and watch the boxes it passes through light up.
@@ -106,19 +113,26 @@ try {
 
   // Milestone 8: every page and settings tab renders in both themes without a console error, and
   // Ctrl+K opens the palette.
-  const nav = (name) => page.locator("nav.side").getByRole("button", { name, exact: true }).click();
-  const pages = ["Overview", "Flow", "Lanes", "Work", "Needs you", "Verify", "Runs", "Usage", "Pipelines", "Settings"];
-  const tabs = ["Connectors", "Workers", "Providers", "Models", "Budgets", "Notifications", "Modules", "App"];
+  const pages = [
+    ["Home"],
+    ["Work"],
+    ["Pipelines", "pipelines"],
+    ["Pipelines", "flow"],
+    ["Pipelines", "lanes"],
+    ["Spend"],
+    ["Settings"],
+  ];
+  const tabs = ["Connectors", "Workers", "Providers", "Models", "Budgets", "Modules", "App"];
   for (const theme of ["Light", "Dark"]) {
     await nav("Settings");
     await page.getByRole("tab", { name: "App" }).click();
     await page.getByLabel(theme, { exact: true }).check();
     assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), theme.toLowerCase());
-    for (const p of pages) {
-      await nav(p);
-      await page.locator("main h1", { hasText: p }).waitFor();
+    for (const [section, id] of pages) {
+      await view(section, id);
+      await page.locator("main h1", { hasText: section }).waitFor();
       await page.waitForTimeout(250);
-      await page.screenshot({ path: path.join(shots, `m8-${theme}-${p.replace(/\s+/g, "-")}.png`) });
+      await page.screenshot({ path: path.join(shots, `m8-${theme}-${section}${id ? `-${id}` : ""}.png`) });
     }
     await nav("Settings");
     for (const t of tabs) {
@@ -128,6 +142,8 @@ try {
     }
   }
   await page.getByLabel("Follow Windows").check();
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), "system");
+  await page.getByLabel("Dark", { exact: true }).check();
 
   // Later additions: a worker's prompt history, a provider's failover list, a pipeline's stage
   // times, and data retention each render and work.
@@ -160,11 +176,12 @@ try {
   await shot("retention", ret);
   await nav("Pipelines");
   await page.getByTestId("pipeline-list").locator("button.link").first().click();
+  await page.getByRole("tab", { name: "Steps", exact: true }).click();
   await page.getByRole("tab", { name: /Follow up/ }).click();
   await page.getByText(/Expected time/i).first().waitFor();
   await page.screenshot({ path: path.join(shots, "later-stage-times.png"), fullPage: true });
   // The overview shows the pipeline and its done item's absence of trouble.
-  await nav("Overview");
+  await nav("Home");
   await page.getByTestId("stage-grid").waitFor();
   // A work item opens from the list.
   await nav("Work");
@@ -172,10 +189,16 @@ try {
   await page.getByText("Timeline").waitFor();
   // Ctrl+K opens the palette; Escape closes it.
   await page.keyboard.press("Control+k");
-  await page.getByTestId("palette-list").waitFor();
-  await page.getByLabel("Search").fill("pipelines");
+  await page.getByTestId("assistant").waitFor();
+  await page.getByTestId("assistant-input").fill("/help");
+  await page.keyboard.press("Enter");
+  await page.getByTestId("assistant-log").getByText("/pipelines").first().waitFor();
+  await page.getByTestId("assistant-input").fill("/pipelines");
   await page.keyboard.press("Enter");
   await page.locator("main h1", { hasText: "Pipelines" }).waitFor();
+  await page.screenshot({ path: path.join(shots, "assistant.png") });
+  await page.keyboard.press("Control+k");
+  await page.getByTestId("assistant").waitFor({ state: "hidden" });
 
   // Design a pipeline: the chat's AI (the fake claude, told what to call) writes a draft through
   // its own tool; the dry run passes, and only the Import button makes it, with automation off.
@@ -221,6 +244,208 @@ try {
   assert.equal(designed.automation, false, "an imported pipeline arrives with automation off");
   for (const w of exported.workers) assert.equal((await call("worker.show", { id: w.id })).automation, false, `${w.id} arrives with automation off`);
   await page.screenshot({ path: path.join(shots, "design-imported.png"), fullPage: true });
+
+  // The redesign: one Start/Stop per pipeline, with the reason work would wait and its fix.
+  await nav("Pipelines");
+  await page.getByTestId("pipeline-toggle-d2-docs").click();
+  await page.getByTestId("held-d2-docs").waitFor();
+  assert.equal((await call("pipeline.show", { id: "d2-docs" })).automation, true, "Start turns the pipeline on");
+  await page.screenshot({ path: path.join(shots, "r-held.png"), fullPage: true });
+  await page.getByTestId("let-all-run-d2-docs").click();
+  await page.getByTestId("held-d2-docs").waitFor({ state: "detached" });
+  for (const w of exported.workers) assert.equal((await call("worker.show", { id: w.id })).automation, true, `${w.id} now runs on its own`);
+  await page.getByTestId("pipeline-toggle-d2-docs").click();
+  await page.getByTestId("pipeline-state-d2-docs").getByText("Stopped").waitFor();
+  assert.equal((await call("pipeline.show", { id: "d2-docs" })).automation, false, "Stop turns it off");
+
+  // The Flow editor: add a route as a draft, then Apply.
+  await page.getByTestId("pipeline-list").locator("button.link", { hasText: "Designed docs" }).click();
+  await page.getByTestId("flow-editor").waitFor();
+  await page.screenshot({ path: path.join(shots, "r-flow-editor.png"), fullPage: true });
+  await page.getByTestId("flow-add-route").click();
+  await page.getByTestId("route-kind").fill("memo");
+  await page.getByTestId("route-description").fill("A short memo.");
+  await page.screenshot({ path: path.join(shots, "r-route-form.png"), fullPage: true });
+  await page.getByTestId("route-add").click();
+  await page.getByTestId("flow-port-memo").waitFor();
+  assert.equal((await call("pipeline.show", { id: "d2-docs" })).routes.some((r) => r.type === "memo"), false, "a draft changes nothing until Apply");
+  await page.getByTestId("pipeline-apply").click();
+  for (let i = 0; i < 50 && !(await call("pipeline.show", { id: "d2-docs" })).routes.some((r) => r.type === "memo"); i++) await page.waitForTimeout(100);
+  assert.ok((await call("pipeline.show", { id: "d2-docs" })).routes.some((r) => r.type === "memo"), "Apply saves the new route");
+
+  // A notice on a step: the builder tells a webhook when it fails.
+  await call("connector.put", { config: { id: "hook", name: "Hook", type: "webhook", config: { url: "http://127.0.0.1:9/notice" } } });
+  await page.getByTestId("flow-builder-d2-docs-builder").click();
+  await page.getByTestId("step-notices").waitFor();
+  await page.screenshot({ path: path.join(shots, "r-step-panel.png"), fullPage: true });
+  await page.locator('[data-testid^="notice-add-"]').first().click();
+  await page.getByTestId("step-notice").waitFor();
+  await page.screenshot({ path: path.join(shots, "r-step-notice.png"), fullPage: true });
+  await page.getByTestId("pipeline-apply").click();
+  let rule;
+  for (let i = 0; i < 50 && !rule; i++) {
+    rule = (await call("pipeline.show", { id: "d2-docs" })).notify?.find((n) => n.worker === "d2-docs-builder");
+    if (!rule) await page.waitForTimeout(100);
+  }
+  assert.ok(rule && rule.connector === "hook", `the step's notice is saved on the pipeline: ${JSON.stringify(rule)}`);
+
+  // A connector wizard, from the gallery through its test.
+  await nav("Settings");
+  await page.getByRole("tab", { name: "Connectors" }).click();
+  await page.getByTestId("connector-add").click();
+  await page.getByTestId("connector-gallery").waitFor();
+  await page.screenshot({ path: path.join(shots, "r-gallery.png"), fullPage: true });
+  await page.getByTestId("gallery-folder").click();
+  await page.getByTestId("wizard").waitFor();
+  await page.screenshot({ path: path.join(shots, "r-wizard-1.png"), fullPage: true });
+  await page.getByTestId("wizard-field-dir").locator("input").first().fill(dir);
+  for (let i = 0; i < 6 && !(await page.getByTestId("wizard-test-result").count()); i++) {
+    await page.getByTestId("wizard-next").click();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(shots, `r-wizard-${i + 2}.png`), fullPage: true });
+    if (await page.getByTestId("wizard-test-run").count()) await page.getByTestId("wizard-test-run").click();
+  }
+  await page.getByTestId("wizard-test-result").waitFor();
+  await page.screenshot({ path: path.join(shots, "r-wizard-test.png"), fullPage: true });
+  assert.match((await page.getByTestId("wizard-test-result").textContent()) ?? "", /ok|works|passed|can read|found/i);
+
+  // The script wizard's "Write one for me" screen renders (no AI call is made here).
+  await page.getByTestId("wizard-close").click();
+  await page.getByTestId("connector-add").click();
+  await page.getByTestId("gallery-script").click();
+  await page.getByTestId("script-write").click();
+  await page.getByTestId("script-prompt").waitFor();
+  await page.screenshot({ path: path.join(shots, "r-script-writer.png"), fullPage: true });
+  await page.getByTestId("wizard-close").click();
+
+  // Work: the ledger with its inspector.
+  await nav("Work");
+  await page.getByTestId("work-list").getByRole("button", { name: /notes|Meeting/i }).first().click();
+  await page.getByTestId("work-inspector").waitFor();
+  await page.getByTestId("work-tab-ai").click();
+  await page.screenshot({ path: path.join(shots, "r-work-inspector.png") });
+  await page.getByTestId("work-tab-raw").click();
+  await page.getByTestId("work-raw").waitFor();
+  await page.screenshot({ path: path.join(shots, "r-work-raw.png") });
+  await nav("Spend");
+  await page.getByTestId("spend-tab-calls").click();
+  await page.screenshot({ path: path.join(shots, "r-spend-calls.png") });
+
+  // Backends behind the Assistant and the script writer, with the fake provider (it answers with
+  // the JSON after ASK: in the prompt).
+  const fails = async (fn) => {
+    try {
+      await fn();
+      return null;
+    } catch (e) {
+      return String(e);
+    }
+  };
+  const ans = await call("assistant.ask", { text: `How is it going? ASK:${JSON.stringify({ answer: "All quiet." })}`, attach: [{ cmd: "engine.summary", args: {} }] });
+  console.log("assistant.ask:", JSON.stringify(ans).slice(0, 600));
+  assert.match(JSON.stringify(ans), /All quiet\./, "the AI's answer comes back");
+  assert.match(JSON.stringify(ans), /fake-model/, "with the model that was really used");
+  assert.match((await fails(() => call("assistant.ask", { text: "x", attach: [{ cmd: "app.pause", args: {} }] }))) ?? "", /can't be attached/, "a write command can't be attached");
+  const code = 'console.log(JSON.stringify([{ ref: "a1", title: "First" }]));';
+  const gen = await call("script.generate", { prompt: `List things. ASK:${JSON.stringify({ script: code, explanation: "Prints one item.", env: [] })}`, language: "node" });
+  console.log("script.generate:", JSON.stringify(gen).slice(0, 600));
+  assert.match(JSON.stringify(gen), /a1/, "the generated script comes back");
+  assert.match(JSON.stringify(gen), /fake-model/, "with the model that was really used");
+  assert.ok(await fails(() => call("script.save", { id: "../evil", language: "node", text: "x" })), "a path trick is refused");
+  const saved = await call("script.save", { id: "probe", language: "node", text: code });
+  await call("connector.put", { config: { id: "probe", name: "Probe", type: "script", config: { command: saved.command, args: saved.args, env: saved.env ?? {} } } });
+  const tried = await call("script.try", { id: "probe" });
+  assert.equal(tried.ok && tried.items[0].ref, "a1", "the saved script runs and its item is read");
+
+  // The Assistant asks the AI only after a confirming click, and shows what the call cost.
+  await page.keyboard.press("Control+k");
+  await page.getByTestId("assistant-input").fill(`Anything stuck? ASK:${JSON.stringify({ answer: "Nothing is stuck." })}`);
+  await page.keyboard.press("Enter");
+  await page.getByTestId("assistant-confirm").waitFor();
+  await page.screenshot({ path: path.join(shots, "r-assistant-confirm.png") });
+  await page.getByTestId("assistant-confirm").getByRole("button").first().click();
+  await page.getByTestId("assistant-log").getByText("Nothing is stuck.").waitFor();
+  await page.getByTestId("assistant-expand").click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(shots, "r-assistant-full.png") });
+  await page.keyboard.press("Control+k");
+
+  // The owner's complaint: a running pipeline whose worker is Manual holds work. The pipeline says
+  // so, names the worker, and "Start these once" moves the item.
+  const bw = await call("worker.show", { id: "docs-builder" });
+  await call("worker.put", { config: { ...bw, automation: false } });
+  fs.writeFileSync(path.join(dir, "memo.txt"), "Memo: lunch is at noon.");
+  let heldItem = null;
+  for (const until = Date.now() + 60_000; Date.now() < until && !heldItem; await page.waitForTimeout(200)) {
+    heldItem = (await call("work.list", {})).find((x) => x.stage === "ready" || x.stage === "waiting") ?? null;
+  }
+  assert.ok(heldItem, "the new file waits before the Manual builder");
+  await nav("Pipelines");
+  await page.getByTestId("held-docs").getByText(/1 item is waiting on it/).waitFor();
+  await page.screenshot({ path: path.join(shots, "r-held-item.png"), fullPage: true });
+  await nav("Work");
+  await page.getByTestId(`work-row-${heldItem.id}`).getByRole("button").first().click();
+  await page.getByTestId("work-hold").getByText(/Manual/).waitFor();
+  await page.screenshot({ path: path.join(shots, "r-work-hold.png") });
+  await nav("Pipelines");
+  await page.getByTestId("start-once-docs-builder").click();
+  for (const until = Date.now() + 60_000; Date.now() < until; await page.waitForTimeout(200)) {
+    if ((await call("work.show", { id: heldItem.id })).stage === "done") break;
+  }
+  assert.equal((await call("work.show", { id: heldItem.id })).stage, "done", "Start these once runs the held item");
+  assert.equal((await call("worker.show", { id: "docs-builder" })).automation, false, "the worker stays Manual");
+  await page.getByTestId("let-run-docs-builder").click();
+  await page.getByTestId("held-docs").waitFor({ state: "detached" });
+
+  // A template arrives stopped, with its workers set to Manual.
+  await call("template.apply", { template: "folder-to-documents", id: "t2", values: { dir } });
+  assert.equal((await call("pipeline.show", { id: "t2" })).automation, false, "a template's pipeline arrives stopped");
+  for (const w of await call("worker.list")) if (w.id.startsWith("t2-")) assert.equal(w.automation, false, `${w.id} arrives Manual`);
+
+  // Every connector type's wizard opens; an existing connector offers setup again and all settings.
+  await nav("Settings");
+  await page.getByRole("tab", { name: "Connectors" }).click();
+  await page.getByTestId("connector-add").click();
+  const types = await page.locator('[data-testid^="gallery-"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
+  console.log("wizard types:", types.join(", "));
+  assert.ok(types.length >= 10, "ten connector types in the gallery");
+  for (const t of types) {
+    if (!(await page.getByTestId("connector-gallery").count())) await page.getByTestId("connector-add").click();
+    await page.getByTestId(t).click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(shots, `wiz-${t}.png`), fullPage: true });
+    const close = page.getByTestId("wizard-close");
+    if (await close.count()) await close.click();
+    else await page.getByRole("button", { name: /Cancel|Close|Back/ }).first().click();
+    await page.waitForTimeout(150);
+  }
+  await page.getByRole("tab", { name: "Workers" }).click();
+  await page.getByRole("tab", { name: "Connectors" }).click();
+  await page.getByTestId("connector-docs-folder").click();
+  await page.getByTestId("connector-detail").waitFor();
+  await page.getByTestId("connector-all-settings").click();
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(shots, "r-connector-detail.png"), fullPage: true });
+  await page.getByTestId("connector-rerun").click();
+  await page.getByTestId("wizard").waitFor();
+  await page.getByTestId("wizard-close").click();
+  for (const theme of ["Light"]) {
+    await page.getByRole("tab", { name: "App" }).click();
+    await page.getByLabel(theme, { exact: true }).check();
+    await nav("Work");
+    await page.getByTestId(`work-row-${heldItem.id}`).getByRole("button").first().click();
+    await page.screenshot({ path: path.join(shots, "light-work.png") });
+    await nav("Pipelines");
+    await page.getByTestId("pipeline-list").locator("button.link", { hasText: "Designed docs" }).click();
+    await page.getByTestId("flow-builder-d2-docs-builder").click();
+    await page.keyboard.press("Control+k");
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(shots, "light-flow-assistant.png") });
+    await page.keyboard.press("Control+k");
+    await nav("Settings");
+    await page.getByRole("tab", { name: "App" }).click();
+    await page.getByLabel("Dark", { exact: true }).check();
+  }
   assert.deepEqual(consoleErrors, [], "no console errors on any page");
 
   console.log(`ok: notes.txt crossed the Flow page (boxes seen busy: ${[...seen].join(", ") || "none, too quick to catch"}) and moved to done/`);

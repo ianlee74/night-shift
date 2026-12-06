@@ -75,10 +75,12 @@ secrets: [...]      # names only, never values: {scope: connector|worker, id, na
 - `retries` (Retries; list of integer; default `[60,600]`): Seconds to wait before each retry; after the last, the work fails.
 - `changedItems` (Changed items; one of `"ignore"` (ignore), `"new"` (new), `"append"` (append)): When an item changes after it's taken: ignore it, start new work, or add it to the open work. Leave out for the connector's default.
 - `notify` (Notify; list of objects; default `[]`): Notices sent when work reaches a stage.
-  - `on` (On; any of `"done"` (done), `"failed"` (failed), `"needs_you"` (needs_you), `"verifying"` (verifying), `"cancelled"` (cancelled), `"monitoring"` (monitoring), `"waiting"` (waiting); required): The stages that send it.
+  - `on` (On; any of `"done"` (done), `"failed"` (failed), `"needs_you"` (needs_you), `"verifying"` (verifying), `"cancelled"` (cancelled), `"monitoring"` (monitoring), `"waiting"` (waiting), `"building"` (building); required): The stages that send it.
   - `connector` (Connector; text; required): Which connector sends it.
   - `tool` (Tool; text; default `"send"`): The connector's tool that sends it.
   - `input` (Input; names with values): What to give the tool; text may use {{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}}, {{url}} and {{pipeline}}.
+  - `worker` (Worker; text): Only when it happens at this worker's step. Leave out for the whole pipeline.
+  - `from` (From; any of `"intake"` (intake), `"triaging"` (triaging), `"ready"` (ready), `"waiting"` (waiting), `"building"` (building), `"verifying"` (verifying), `"delivering"` (delivering), `"monitoring"` (monitoring), `"needs_you"` (needs_you), `"done"` (done), `"failed"` (failed), `"cancelled"` (cancelled)): Only when the work was in one of these stages just before.
 - `models` (Models; any value): The owner's model choices by task kind, in order. Leave out to use the app's settings.
 - `claim` (Claim; object): Let several machines share the work by claiming items in the source system.
   - `method` (Method; text; required): One of the intake connector's claim methods.

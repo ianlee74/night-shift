@@ -65,7 +65,11 @@ export function Lanes() {
             ))}
           </select>
         </label>
-        {row && !row.automation && <span className="badge amber">automation off</span>}
+        {row && (
+          <button className="ghost" onClick={() => nav.go("pipelines", { id: row.pipeline })} title="Open this pipeline to start or stop it">
+            {row.automation ? "Running" : "Stopped: nothing here starts on its own"}
+          </button>
+        )}
         <span className="grow" />
         <span className="dim small">Done shows the last 24 hours.</span>
       </section>
