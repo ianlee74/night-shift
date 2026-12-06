@@ -3,6 +3,7 @@ import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../com
 import { call, cls, copy, useAction, useCall } from "../../lib";
 import { ConnectorIcon } from "./ConnectorIcon";
 import { freeId, Secrets, SlackChannels, Split, useModules, type ModuleType } from "./shared";
+import { SlackWizard, type WizardConnector } from "./SlackWizard";
 
 /**
  * Connectors: a gallery of installed types, a form from each type's JSON Schema, write-only
@@ -24,13 +25,16 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
   const [sel, setSel] = useState<string | null>(initial ?? null);
   const [draft, setDraft] = useState<Connector | null>(null);
   const [gallery, setGallery] = useState(false);
+  // Slack is set up with a step-by-step guide rather than the bare form.
+  const [wizard, setWizard] = useState<{ existing?: WizardConnector; mode?: "notices" | "full" } | null>(null);
   // Opened to add a given type (e.g. from Notifications): start its form once the lists are in.
   const [adding, setAdding] = useState(add);
   useEffect(() => {
     const t = adding && (mods.data?.types ?? []).find((x) => x.kind === "connector" && x.name === adding);
     if (!t || !list.data) return;
-    setDraft({ id: freeId(t.name, list.data.map((c) => c.id)), name: t.title, type: t.name, config: {}, enabled: true });
     setAdding(undefined);
+    if (t.name === "slack") return setWizard({ mode: "notices" });
+    setDraft({ id: freeId(t.name, list.data.map((c) => c.id)), name: t.title, type: t.name, config: {}, enabled: true });
   }, [adding, mods.data, list.data]);
   if (list.error) return <Err error={list.error} />;
   if (!list.data) return <Loading />;
@@ -80,9 +84,29 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
             void list.reload();
           }}
           onCancel={() => setDraft(null)}
+          onWizard={(mode) => setWizard({ existing: { id: current.id, name: current.name, config: (current.config ?? {}) as Record<string, unknown> }, mode })}
         />
       ) : (
         <Empty>Choose a connector, or add one. A connector is a place work comes from or goes to: a tracker, a chat, a folder, a web service.</Empty>
+      )}
+      {wizard && (
+        <SlackWizard
+          existing={wizard.existing}
+          startMode={wizard.mode}
+          taken={list.data.map((c) => c.id)}
+          onClose={(made) => {
+            // Closed part way: a connector it already made is shown, so it isn't made twice.
+            setWizard(null);
+            if (made) (setDraft(null), setSel(made));
+            void list.reload();
+          }}
+          onDone={(id) => {
+            setWizard(null);
+            setDraft(null);
+            setSel(id);
+            void list.reload();
+          }}
+        />
       )}
       {gallery && (
         <Modal title="Add a connector" onClose={() => setGallery(false)} wide>
@@ -93,8 +117,9 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
                 key={t.name}
                 className="tile"
                 onClick={() => {
-                  setDraft({ id: freeId(t.name, list.data!.map((c) => c.id)), name: t.title, type: t.name, config: {}, enabled: true });
                   setGallery(false);
+                  if (t.name === "slack") return setWizard({});
+                  setDraft({ id: freeId(t.name, list.data!.map((c) => c.id)), name: t.title, type: t.name, config: {}, enabled: true });
                 }}
               >
                 <span className="tile-head">
@@ -113,7 +138,23 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
   );
 }
 
-function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: Connector; isNew: boolean; type?: ModuleType; onSaved(id: string): void; onRemoved(): void; onCancel(): void }) {
+function ConnectorEditor({
+  c,
+  isNew,
+  type,
+  onSaved,
+  onRemoved,
+  onCancel,
+  onWizard,
+}: {
+  c: Connector;
+  isNew: boolean;
+  type?: ModuleType;
+  onSaved(id: string): void;
+  onRemoved(): void;
+  onCancel(): void;
+  onWizard(mode: "notices" | "full"): void;
+}) {
   const [v, setV] = useState(c);
   const act = useAction();
   const test = useAction();
@@ -137,6 +178,7 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
   const dirty = isNew || JSON.stringify(v) !== JSON.stringify(c);
   return (
     <div className="stack">
+      {c.type === "slack" && !isNew && <SlackSetup id={c.id} onWizard={onWizard} />}
       <section className="card">
         <div className="row">
           <span className="connector-badge">
@@ -219,7 +261,6 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
         </section>
       )}
 
-      {c.type === "slack" && <SlackSetup id={c.id} />}
 
       {confirm && (
         <Modal title={`Remove ${c.name}?`} onClose={() => setConfirm(false)}>
@@ -238,10 +279,11 @@ function ConnectorEditor({ c, isNew, type, onSaved, onRemoved, onCancel }: { c: 
 }
 
 /**
- * Setting up the Slack app. Posting notices needs only a bot token; watching channels also wants the
- * app token for live updates. A connector a pipeline already watches starts on the full steps.
+ * Setting up the Slack app: the step-by-step guide (SlackWizard), or by hand with the manifest.
+ * Posting notices needs only a bot token; watching channels also wants the app token for live
+ * updates. A connector a pipeline already watches starts on the full steps.
  */
-function SlackSetup({ id }: { id: string }) {
+function SlackSetup({ id, onWizard }: { id: string; onWizard(mode: "notices" | "full"): void }) {
   const pipelines = useCall<{ intake?: { connector: string }[] }[]>("pipeline.list", {}, []);
   const watched = !!pipelines.data?.some((p) => p.intake?.some((x) => x.connector === id));
   const [picked, setMode] = useState<"notices" | "full" | null>(null);
@@ -253,15 +295,27 @@ function SlackSetup({ id }: { id: string }) {
   const text = m.data ? JSON.stringify(m.data, null, 2) : "";
   return (
     <section className="card">
-      <h2>Set up the Slack app</h2>
-      <div className="row" role="radiogroup" aria-label="What this connector does">
-        <label>
-          <input type="radio" name={`slack-mode-${id}`} checked={mode === "notices"} onChange={() => setMode("notices")} /> Post notices only
-        </label>
-        <label>
-          <input type="radio" name={`slack-mode-${id}`} checked={mode === "full"} onChange={() => setMode("full")} /> Watch channels and reply
-        </label>
+      <div className="row">
+        <div className="grow">
+          <h2 style={{ margin: 0 }}>Set up Slack</h2>
+          <p className="dim small" style={{ margin: "4px 0 0" }}>
+            A step-by-step guide: it opens Slack with the app already filled in, shows where to click, checks the connection, and lets you pick a channel by name.
+          </p>
+        </div>
+        <button className="primary" onClick={() => onWizard(watched ? "full" : "notices")}>
+          Set up step by step…
+        </button>
       </div>
+      <details className="advanced">
+        <summary>Set it up by hand</summary>
+        <div className="row" role="radiogroup" aria-label="What this connector does">
+          <label>
+            <input type="radio" name={`slack-mode-${id}`} checked={mode === "notices"} onChange={() => setMode("notices")} /> Post notices only
+          </label>
+          <label>
+            <input type="radio" name={`slack-mode-${id}`} checked={mode === "full"} onChange={() => setMode("full")} /> Watch channels and reply
+          </label>
+        </div>
       <p className="dim small">
         {mode === "notices"
           ? "Night Shift posts to a channel. You need one token; no live connection to set up."
@@ -300,6 +354,7 @@ function SlackSetup({ id }: { id: string }) {
       <pre className="raw" data-testid="slack-manifest">
         {text}
       </pre>
+      </details>
     </section>
   );
 }

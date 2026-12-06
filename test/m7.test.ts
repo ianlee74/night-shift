@@ -15,6 +15,7 @@ import { Engine } from "../src/core/engine.js";
 import { MemorySecrets, secretName } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { TEMPLATES } from "../src/core/templates.js";
+import { explainSlackError, tokenProblem } from "../src/shared/slack-setup.js";
 import { defineProvider, type ConnectorImpl, type ConnectorType, type ProviderRunRequest } from "../src/sdk/index.js";
 import genericTriage from "../src/workers/generic-triage.js";
 import replyBuilder from "../src/workers/reply-builder.js";
@@ -379,6 +380,29 @@ describe("Slack connector", () => {
     expect(m.oauth_config.scopes.user).toEqual(["search:read"]);
     expect(m.settings.event_subscriptions!.bot_events).toContain("app_mention");
     expect(m.oauth_config.scopes.bot).toContain("chat:write.public");
+  });
+
+  it("checks a new app-level token when tested, not on the next poll", async () => {
+    const sl = fakeSlack();
+    const bad = await open(slack, { baseUrl: await sl.url }, { botToken: "xoxb-1", appToken: "xapp-wrong" });
+    const r = await bad.status!();
+    expect(r.ok).toBe(false);
+    expect(explainSlackError(r.detail!)).toMatch(/didn't accept the app-level token/);
+    const good = await open(slack, { baseUrl: await sl.url }, { botToken: "xoxb-1", appToken: "xapp-1" });
+    expect(await good.status!()).toMatchObject({ ok: true, detail: expect.stringMatching(/signed in as nightshift in Test; Socket Mode (connecting|connected)/) });
+  });
+
+  it("tells a newcomer which Slack code they pasted and what went wrong, in plain words", () => {
+    expect(tokenProblem("bot", " xoxb-123 ")).toBeNull();
+    expect(tokenProblem("bot", "")).toBeNull();
+    expect(tokenProblem("bot", "xoxp-1")).toMatch(/User OAuth Token.*xoxb-/);
+    expect(tokenProblem("bot", "xapp-1")).toMatch(/app-level token, which comes later/);
+    expect(tokenProblem("bot", "8f3a…secret")).toMatch(/doesn't look like the Bot User OAuth Token/);
+    expect(tokenProblem("app", "xapp-1")).toBeNull();
+    expect(tokenProblem("app", "xoxb-1")).toMatch(/bot token from the last step/);
+    expect(explainSlackError("Slack auth.test failed: invalid_auth")).toMatch(/didn't accept that token/);
+    expect(explainSlackError("Slack auth.test failed: token_revoked")).toMatch(/turned off in Slack/);
+    expect(explainSlackError("fetch failed")).toMatch(/Couldn't reach Slack/);
   });
 
   it("makes a notices-only manifest: post anywhere public with just a bot token, no Socket Mode", () => {
