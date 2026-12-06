@@ -1441,6 +1441,9 @@ li.working {
   border-top: 1px solid var(--border);
   align-items: flex-end;
 }
+.proj-add > .field {
+  margin-bottom: 0;
+}
 .proj-confirm {
   display: flex;
   align-items: center;
