@@ -21,14 +21,16 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty dim">{children}</div>;
 }
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose(): void; children: ReactNode; wide?: boolean }) {
+/** A dialog. `sticky` ones close only from their ✕ (not Escape or a click outside), for flows where losing your place costs. */
+export function Modal({ title, onClose, children, wide, sticky }: { title: string; onClose(): void; children: ReactNode; wide?: boolean; sticky?: boolean }) {
   useEffect(() => {
+    if (sticky) return;
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  }, [onClose, sticky]);
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="overlay" onMouseDown={(e) => !sticky && e.target === e.currentTarget && onClose()}>
       <div className={cls("modal", wide && "wide")} role="dialog" aria-modal="true" aria-label={title}>
         <header className="modal-head">
           <h2>{title}</h2>
