@@ -283,7 +283,13 @@ export default defineConnector({
 
     // ── Socket Mode ──
     let query: SlackQuery = {};
-    async function connect() {
+    let opening: Promise<void> | null = null;
+    /** Opens the socket; a call while one is already opening waits for that one. */
+    function connect(): Promise<void> {
+      opening ??= open().finally(() => (opening = null));
+      return opening;
+    }
+    async function open() {
       if (closed || ws || !cfg.socketMode || !(await ctx.secret("appToken"))) return;
       socketState = "connecting";
       try {
@@ -502,8 +508,13 @@ export default defineConnector({
         try {
           const a = await api("auth.test");
           me = { userId: a.user_id, botId: a.bot_id };
-          const live = cfg.socketMode && (await ctx.secret("appToken")) ? `Socket Mode ${socketState}` : "no live updates (posts, and checks watched channels on each poll)";
-          return { ok: true, detail: `signed in as ${a.user ?? a.user_id} in ${a.team ?? "the workspace"}; ${live}` };
+          const who = `signed in as ${a.user ?? a.user_id} in ${a.team ?? "the workspace"}`;
+          const hasApp = cfg.socketMode && !!(await ctx.secret("appToken"));
+          // Check the app token now (a new one, or one that changed), not on the next poll.
+          if (hasApp && !ws) await connect();
+          if (hasApp && socketState.startsWith("failed")) return { ok: false, detail: `${who}, but the app-level token (appToken) didn't work: ${socketState.replace(/^failed: /, "")}` };
+          const live = hasApp ? `Socket Mode ${socketState}` : "no live updates (posts, and checks watched channels on each poll)";
+          return { ok: true, detail: `${who}; ${live}` };
         } catch (e) {
           return { ok: false, detail: (e as Error).message };
         }
