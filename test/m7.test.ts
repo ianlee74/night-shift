@@ -220,6 +220,8 @@ function fakeSlack() {
     refuse: "",
     /** A scope conversations.history says is missing, to test a notices-only app asked to read. */
     missingScope: "",
+    /** Channel names conversations.list knows, by ID. */
+    names: new Map<string, string>([["C1", "support"], ["C2", "builds"]]),
   };
   const nextTs = () => `${1_800_000_000 + ++st.tsN}.000100`;
   let base = "";
@@ -244,6 +246,8 @@ function fakeSlack() {
       case "conversations.history":
         if (st.missingScope) return json(res, 200, { ok: false, error: "missing_scope", needed: st.missingScope });
         return json(res, 200, { ok: true, messages: all(params.channel!).filter((m) => !m.thread_ts || m.thread_ts === m.ts).filter((m) => Number(m.ts) >= Number(params.oldest ?? 0)).map((m) => withReplies(params.channel!, m)).reverse() });
+      case "conversations.list":
+        return json(res, 200, { ok: true, channels: [...st.names].map(([id, name]) => ({ id, name, is_member: true, is_private: id.startsWith("G") })) });
       case "conversations.replies": {
         const t = thread(params.channel!, params.ts!);
         const root = all(params.channel!).find((m) => m.ts === params.ts);
@@ -319,6 +323,26 @@ describe("Slack connector", () => {
     expect((await c.intake!.poll({ channels: ["C1"], mentions: true, allowedUsers: ["U9"] }, null)).items).toEqual([]);
     // No mentions or reaction: every message in the channel starts work.
     expect((await c.intake!.poll({ channels: ["C1"] }, null)).items).toHaveLength(2);
+  });
+
+  it("takes channels by name, looking up their IDs, and says when a name isn't found", async () => {
+    const sl = fakeSlack();
+    const q = sl.say("C1", { ts: recent(), user: "U1", text: "help please" });
+    const c = await open(slack, { baseUrl: await sl.url, socketMode: false, notifyChannel: "#builds" }, { botToken: "xoxb-1" });
+    const { items } = await c.intake!.poll({ channels: ["#Support"] }, null);
+    expect(items.map((i) => i.ref)).toEqual([`C1:${q.ts}`]);
+    await c.call("post_message", { channel: "builds", text: "hi" });
+    expect(sl.st.calls.at(-1)).toMatchObject({ method: "chat.postMessage", params: { channel: "C2" } });
+    await c.call("send", { text: "default channel by name" });
+    expect(sl.st.calls.at(-1)).toMatchObject({ method: "chat.postMessage", params: { channel: "C2" } });
+    // A channel made after the names were looked up is found on a fresh look.
+    sl.st.names.set("G7", "leads");
+    await c.call("send", { text: "x", channel: "#leads" });
+    expect(sl.st.calls.at(-1)).toMatchObject({ params: { channel: "G7" } });
+    await expect(c.intake!.poll({ channels: ["#nope"] }, null)).rejects.toThrow(/can't find a Slack channel named #nope/);
+    // Names are checked as names: no spaces or odd characters.
+    expect(slack.intakeQuery!(z).safeParse({ channels: ["#builds", "C0123ABCD"] }).success).toBe(true);
+    expect(slack.intakeQuery!(z).safeParse({ channels: ["two words"] }).success).toBe(false);
   });
 
   it("starts work from a trigger reaction found in history", async () => {
