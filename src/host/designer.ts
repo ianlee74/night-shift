@@ -80,24 +80,80 @@ const IN_APP = `
 You are in the app's "Design a pipeline" chat, not a terminal. The steps above still hold, with these differences:
 
 - You have no shell, files, \`ns\`, \`git\` or \`gh\`. Use your tools instead:
-  - \`list_modules\` for \`ns call module.list\` (connector types and worker modules with their settings schemas and "what to watch" schemas);
+  - \`list_modules\` for \`ns call module.list\`: with no names it lists every connector type and worker module (name, role, what it's for); with \`names\` it gives those modules' exact settings (JSON Schema) and "what to watch" settings. Ask only for the modules you're using, a few at a time;
   - \`list_templates\` for \`ns call template.list\`;
-  - \`read_catalog\` for reference/catalog.md (the pipeline file's shape, presets and each template's exact file);
-  - \`list_existing\` for the connectors, workers and pipelines already set up.
+  - \`read_catalog\` for reference/catalog.md, in parts: with no parts it gives the pipeline file's shape and the list of parts; with \`parts\` (module or template names) it gives those sections (settings in plain words, presets, each template's exact file);
+  - \`list_existing\` for the connectors, workers and pipelines already set up;
+  - \`list_slack_channels\` for the channels an existing Slack connector can see, by name, and whether Night Shift is in each.
+- Never guess a module, setting or key name: look it up with \`list_modules\` (names) or \`read_catalog\` (parts) first.
+- Write Slack channels by name (\`#support\`), never by ID: Night Shift looks the name up in Slack. Don't ask the owner for channel IDs. When a Slack connector already exists, check the names with \`list_slack_channels\`; a channel Night Shift isn't in yet must be added to it (in Slack: \`/invite @the app's name\` in the channel), so list that under what must exist.
 - Save the file only with \`write_draft\` (an id and the whole YAML). It saves \`<id>.night-shift.yml\` in the pipelines folder of the Night Shift home and runs the dry-run import at once; it answers with the errors to fix or with what would be made. Fix every error and write it again until it passes. You can't save anywhere else.
 - You can't import, change settings, set secrets, or turn anything on. When the draft passes, tell the owner that the summary is under the chat and that they import it with the Import button. Never say it has been imported.
-- You can't check or create things in the owner's systems (labels, folders, channels). List what must exist instead.
+- You can't create things in the owner's systems (labels, folders, channels), and apart from Slack channel names you can't check them. List what must exist instead.
 - Never ask for a secret's value, and don't repeat one if the owner pastes it. Secret names go under \`secrets:\`; the owner sets them in Settings after importing.
 `;
 
 /** The skill's instructions (without its front matter) plus how they apply in the app. */
 export const DESIGN_SYSTEM = `${SKILL.replace(/^---[\s\S]*?\n---\s*\n/, "").trim()}\n${IN_APP}`;
 
+interface ModuleInfo {
+  kind: string;
+  name: string;
+  title?: string;
+  description?: string;
+  role?: string;
+  secrets?: string[];
+  querySchema?: unknown;
+}
+
+const firstSentence = (s?: string) => (s ? (s.match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] ?? s).slice(0, 300) : undefined);
+
+/**
+ * The catalog in parts, since all of it at once is more than an AI tool result can carry: the
+ * opening (the file's shape and section intros) plus one part per module or template section.
+ */
+export function catalogParts(text = catalog()) {
+  const parts = new Map<string, string>();
+  let overview = "";
+  for (const chunk of text.split(/^(?=## |### `)/m)) {
+    const name = chunk.match(/^### `([^`]+)`/)?.[1];
+    if (name) parts.set(name, chunk.trim());
+    else overview += chunk;
+  }
+  return { overview: overview.trim(), parts };
+}
+
+function catalogPart(want: unknown) {
+  const { overview, parts } = catalogParts();
+  const index = [...parts.values()].map((p) => "- " + p.split("\n")[0]!.replace(/^### /, "")).join("\n");
+  if (!Array.isArray(want) || !want.length) return `${overview}\n\n## Parts\n\nRead any of these with \`parts\` (by name):\n\n${index}`;
+  const names = want.map(String);
+  const missing = names.filter((n) => !parts.has(n));
+  const found = names.filter((n) => parts.has(n)).map((n) => parts.get(n)!);
+  if (missing.length) found.push(`No part named ${missing.map((m) => `\`${m}\``).join(", ")}. The parts are:\n\n${index}`);
+  return found.join("\n\n");
+}
+
 const TOOLS: BridgeTool[] = [
-  { name: "list_modules", description: "Every connector type and worker module installed, with each one's settings (JSON Schema), its 'what to watch' settings (querySchema) and the secrets it needs.", inputSchema: { type: "object", properties: {} } },
+  {
+    name: "list_modules",
+    description:
+      "Without names: every connector type and worker module installed (kind, name, title, role, what it's for, secrets). With names: those modules' exact settings (schema, JSON Schema), connectors' 'what to watch' settings (querySchema) and secret help. Ask for the few you need.",
+    inputSchema: { type: "object", properties: { names: { type: "array", items: { type: "string" }, description: "Module names (connector types or worker modules), e.g. [\"slack\", \"reply-builder\"]." } } },
+  },
   { name: "list_templates", description: "The pipeline templates and the values each asks for.", inputSchema: { type: "object", properties: {} } },
-  { name: "read_catalog", description: "The reference catalog: the pipeline file's shape, every built-in module's settings, worker presets, and the exact file each template produces.", inputSchema: { type: "object", properties: {} } },
+  {
+    name: "read_catalog",
+    description:
+      "The reference catalog, in parts. Without parts: the pipeline file's shape and the names of the other parts. With parts: those sections, by module or template name (each module's settings in plain words and worker presets; each template's exact file).",
+    inputSchema: { type: "object", properties: { parts: { type: "array", items: { type: "string" }, description: "Module or template names, e.g. [\"slack\", \"slack-questions-to-replies\"]." } } },
+  },
   { name: "list_existing", description: "The connectors, workers and pipelines already set up (ids, names, types). A file may refer to these by id; new ids must not clash with them.", inputSchema: { type: "object", properties: {} } },
+  {
+    name: "list_slack_channels",
+    description: "The channels each Slack connector already set up can see, by name: whether each is private and whether Night Shift is in it (it can only read channels it's in). Give a connector id, or none for every Slack connector.",
+    inputSchema: { type: "object", properties: { connector: { type: "string", description: "A Slack connector's id (optional)." } } },
+  },
   {
     name: "write_draft",
     description: "Saves the pipeline file as <id>.night-shift.yml in the Night Shift home's pipelines folder and checks it with a dry-run import (nothing is imported). Returns the errors to fix, or what the import would make.",
@@ -323,13 +379,24 @@ export class Designer {
       return r.result as any;
     };
     switch (name) {
-      case "list_modules":
+      case "list_modules": {
         // Providers are the owner's choice; the file leaves them out, so they aren't listed.
-        return { types: ((await run("module.list")).types as { kind: string }[]).filter((x) => x.kind !== "provider") };
+        const types = ((await run("module.list")).types as ModuleInfo[]).filter((x) => x.kind !== "provider");
+        const names = (args as { names?: unknown } | null)?.names;
+        if (!Array.isArray(names) || !names.length) {
+          return {
+            note: "Call again with names to get the settings of the modules you use.",
+            types: types.map((x) => ({ kind: x.kind, name: x.name, title: x.title, role: x.role, about: firstSentence(x.description), secrets: x.secrets, watches: x.kind === "connector" ? !!x.querySchema : undefined })),
+          };
+        }
+        const found = types.filter((x) => names.includes(x.name));
+        const missing = names.filter((n) => !types.some((x) => x.name === n));
+        return { types: found, ...(missing.length ? { unknown: missing, known: types.map((x) => x.name) } : {}) };
+      }
       case "list_templates":
         return run("template.list");
       case "read_catalog":
-        return catalog();
+        return catalogPart((args as { parts?: unknown } | null)?.parts);
       case "list_existing": {
         const s = this.d.engine.store;
         return {
@@ -337,6 +404,21 @@ export class Designer {
           workers: s.listConfig("worker").map((x) => ({ id: x.id, name: x.name, role: x.role, module: x.module })),
           pipelines: s.listConfig("pipeline").map((x) => ({ id: x.id, name: x.name })),
         };
+      }
+      case "list_slack_channels": {
+        const want = (args as { connector?: string } | null)?.connector;
+        const slack = this.d.engine.store.listConfig("connector").filter((x) => x.type === "slack" && (!want || x.id === want));
+        if (!slack.length) return { note: want ? `No Slack connector "${want}".` : "No Slack connector is set up yet; write channels by name and the owner adds Night Shift to them." };
+        const out: Record<string, unknown> = {};
+        for (const x of slack) {
+          try {
+            const cs = (await run("slack.channels", { id: x.id })) as { name: string; private: boolean; member: boolean }[];
+            out[x.id] = cs.map((ch) => ({ name: `#${ch.name}`, private: ch.private, nightShiftIsIn: ch.member }));
+          } catch (e) {
+            out[x.id] = { error: (e as Error).message };
+          }
+        }
+        return out;
       }
       case "write_draft":
         return this.writeDraft(c, args);
