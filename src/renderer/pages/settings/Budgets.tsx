@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Err, Field, Loading, Toggle } from "../../components";
 import { call, useAction, useCall } from "../../lib";
 import { freeId } from "./shared";
+import "./settings.css";
 
 /**
  * Budgets: optional spending limits. A budget covers the app, one pipeline or one provider for a
@@ -64,9 +65,13 @@ export function BudgetsTab() {
     <div className="stack">
       <section className="card">
         <h2>Budgets</h2>
-        <p className="dim">
-          All optional. At a budget's limit, new AI work in its scope waits until the period resets or you raise it; a call already running finishes. Only billed cost counts (reported by the vendor, or priced from tokens). A subscription's API-equivalent cost counts only when you tick it. Calls with no known cost are counted and shown, never guessed. Weeks start on Monday.
-        </p>
+        <p className="dim">All optional. At a budget's limit, new AI work in its scope waits until the period resets or you raise it; a call already running finishes.</p>
+        <details className="set-details">
+          <summary>Details: what counts toward a budget</summary>
+          <p className="dim small">
+            Only billed cost counts (reported by the vendor, or priced from tokens). A subscription's API-equivalent cost counts only when you tick it. Calls with no known cost are counted and shown, never guessed. Weeks start on Monday.
+          </p>
+        </details>
         {draft.map((b, i) => {
           const s = live.get(b.id);
           const pct = s ? Math.min(100, (s.spent / b.limitUsd) * 100) : 0;
@@ -94,11 +99,11 @@ export function BudgetsTab() {
                 </select>
                 <label>
                   $
-                  <input type="number" min="0.01" step="any" style={{ width: 90 }} value={b.limitUsd} onChange={(e) => upd(i, { limitUsd: Number(e.target.value) })} aria-label="Limit in dollars" />
+                  <input type="number" className="mono" min="0.01" step="any" style={{ width: 90 }} value={b.limitUsd} onChange={(e) => upd(i, { limitUsd: Number(e.target.value) })} aria-label="Limit in dollars" />
                 </label>
                 <label>
                   warn at
-                  <input type="number" min="5" max="100" style={{ width: 60 }} value={Math.round(b.warnAt * 100)} onChange={(e) => upd(i, { warnAt: Math.min(1, Math.max(0.05, Number(e.target.value) / 100)) })} aria-label="Warn at percent" />%
+                  <input type="number" className="mono" min="5" max="100" style={{ width: 60 }} value={Math.round(b.warnAt * 100)} onChange={(e) => upd(i, { warnAt: Math.min(1, Math.max(0.05, Number(e.target.value) / 100)) })} aria-label="Warn at percent" />%
                 </label>
                 <Toggle on={b.includeEquivalent} onChange={(v) => upd(i, { includeEquivalent: v })} label="Count API-equivalent" />
                 <Toggle on={b.enabled} onChange={(v) => upd(i, { enabled: v })} label="On" />
@@ -111,7 +116,7 @@ export function BudgetsTab() {
                   <div className="meter" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
                     <div className={`fill ${s.state}`} style={{ width: `${pct}%` }} />
                   </div>
-                  <span className="dim small">
+                  <span className="dim small mono">
                     {s.text}; resets {new Date(s.resetsAt).toLocaleString()}
                     {s.unknownCalls ? `; ${s.unknownCalls} call${s.unknownCalls === 1 ? "" : "s"} with unknown cost` : ""}
                   </span>
@@ -127,7 +132,7 @@ export function BudgetsTab() {
       <section className="card">
         <h2>Per work item</h2>
         <Field label="Cost ceiling for one item (dollars)" help="When one item's cost reaches it, the item stops and asks you whether to continue, raise it or stop. A pipeline can set its own. Empty for none.">
-          <input value={item} onChange={(e) => setItem(e.target.value)} placeholder="none" style={{ width: 120 }} />
+          <input className="mono" value={item} onChange={(e) => setItem(e.target.value)} placeholder="none" style={{ width: 120 }} />
         </Field>
         <Toggle on={itemEq} onChange={setItemEq} label="Count API-equivalent cost toward it" />
       </section>

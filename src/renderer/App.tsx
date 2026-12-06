@@ -1,18 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import logo from "../../build/icon.svg?url";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
-import { cls, NavContext, PAGES, useCall, type Nav, type PageId, type Params } from "./lib";
+import { cls, NavContext, PAGES, SECTIONS, sectionOf, useCall, type Nav, type PageId, type Params } from "./lib";
 import { Flow } from "./pages/Flow";
 import { Lanes } from "./pages/Lanes";
-import { Needs } from "./pages/Needs";
 import { Overview } from "./pages/Overview";
-import { Palette } from "./pages/Palette";
+import { Assistant } from "./assistant/Assistant";
 import { Pipelines } from "./pages/Pipelines";
-import { Runs } from "./pages/Runs";
 import { Settings } from "./pages/Settings";
-import { Usage } from "./pages/Usage";
-import { Verify } from "./pages/Verify";
+import { Spend } from "./pages/Spend";
 import { Work } from "./pages/Work";
 
 /**
@@ -73,64 +69,65 @@ export function App() {
 
   const needCount = needs.data?.length ?? 0;
   const p = where.page;
+  const section = sectionOf(p);
   // The key remounts a page when it's opened again with new parameters.
   const key = `${p}:${where.n}`;
   return (
     <NavContext.Provider value={nav}>
       <Suggestions.Provider value={suggestions}>
         <div className="shell">
-          <nav className="side" aria-label="Pages">
-            <div className="brand">
-              <img src={logo} alt="" width={22} height={22} />
-              Night Shift
-            </div>
-            {PAGES.map((pg) => (
-              <button key={pg.id} className={cls("nav", pg.id === p && "on")} aria-current={pg.id === p ? "page" : undefined} onClick={() => nav.go(pg.id)}>
-                {pg.label}
-                {pg.id === "needs" && needCount > 0 && (
-                  <span className="badge amber" aria-hidden="true">
+          <nav className="side" aria-label="Sections">
+            {SECTIONS.map((s) => (
+              <button key={s.id} className={cls("nav", s.id === section.id && "on")} aria-current={s.id === section.id ? "page" : undefined} onClick={() => nav.go(s.views[0].id)}>
+                {s.label}
+                {s.id === "work" && needCount > 0 && (
+                  <span className="badge amber" title={`${needCount} waiting for you`}>
                     {needCount}
                   </span>
                 )}
               </button>
             ))}
-            <div className="side-foot dim">
-              <span className="kbd">Ctrl</span> <span className="kbd">K</span> to jump
-            </div>
           </nav>
           <main className="main">
             <header className="top">
-              <h1>{PAGES.find((x) => x.id === p)!.label}</h1>
+              <h1>{section.label}</h1>
               <span className="grow" />
               {error && <span className="bad small">Engine: {error}</span>}
+              <button className={cls("ghost", palette && "on")} onClick={() => setPalette((v) => !v)} aria-pressed={palette} title="Assistant (Ctrl+K)" data-testid="assistant-toggle">
+                Assistant <span className="kbd">Ctrl K</span>
+              </button>
               <button className={paused ? "pause on" : "pause"} onClick={togglePause} disabled={!status} title="Global pause: no new work starts anywhere. Running turns finish.">
                 {paused ? "Paused · Resume" : "Pause all"}
               </button>
             </header>
+            {section.views.length > 1 && (
+              <div className="views" role="tablist" aria-label={`${section.label} views`}>
+                {section.views.map((v) => (
+                  <button key={v.id} role="tab" aria-selected={v.id === p} className={cls("view", v.id === p && "on")} onClick={() => nav.go(v.id)} data-testid={`view-${v.id}`}>
+                    {v.label}
+                    {v.id === "needs" && needCount > 0 && <span className="badge amber">{needCount}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
             {p === "overview" ? (
               <Overview key={key} />
             ) : p === "flow" ? (
               <Flow key={key} />
             ) : p === "lanes" ? (
               <Lanes key={key} />
-            ) : p === "work" ? (
+            ) : p === "work" || p === "needs" || p === "verify" ? (
               <Work key={key} />
-            ) : p === "needs" ? (
-              <Needs key={key} />
-            ) : p === "verify" ? (
-              <Verify key={key} />
-            ) : p === "runs" ? (
-              <Runs key={key} />
-            ) : p === "usage" ? (
-              <Usage key={key} />
+            ) : p === "runs" || p === "usage" ? (
+              <Spend key={key} />
             ) : p === "pipelines" ? (
               <Pipelines key={key} />
             ) : (
               <Settings key={key} status={status} />
             )}
           </main>
+          <Assistant open={palette} onClose={() => setPalette(false)} paused={paused} />
         </div>
-        {palette && <Palette paused={paused} onClose={() => setPalette(false)} />}
       </Suggestions.Provider>
     </NavContext.Provider>
   );

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { STAGE_LABELS, type AttentionGroup, type GridStage, type WorkGrid } from "../../shared/ui";
+import { STAGE_LABELS, type AttentionGroup, type GridStage, type RunsList, type UsageSummary, type WorkGrid } from "../../shared/ui";
 import { Err, Loading } from "../components";
-import { age, call, cls, LIVE, useCall, useNav, useNow } from "../lib";
+import { age, call, cls, LIVE, money, tokens, useAction, useCall, useNav, useNow } from "../lib";
+import { FirstRun } from "./home/FirstRun";
+import "./home/home.css";
 
 /**
- * Overview (home, attention first): totals, Needs attention (worst first, one action each), and
- * the pipelines × stages grid. Cells flash when their count changes: green when work leaves, blue
- * when it arrives, red on a failure (static outlines under reduced motion).
+ * Home: what needs the owner first (approvals, checks, failures: one row and one action each),
+ * then every pipeline with its Start/Stop and its stages (cells flash when their count changes:
+ * green when work leaves, blue when it arrives, red on a failure), what is running now, and
+ * today's spend in one line. With no pipeline and no provider yet, the first-run steps instead.
  */
 
 interface Problem {
@@ -19,57 +22,81 @@ interface Problem {
 
 type Flash = "in" | "out" | "bad";
 
+const DAY = 86_400_000;
+const startOfDay = (t: number) => {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
 export function Overview() {
   const grid = useCall<WorkGrid>("work.grid", {}, LIVE, 60_000);
   const problems = useCall<Problem[]>("engine.attention", {}, LIVE, 60_000);
+  const providers = useCall<unknown[]>("provider.list", {}, ["config.changed", "app.ready"]);
+  const runs = useCall<RunsList>("runs.list", { limit: 1 }, ["work.changed", "app.ready"], 30_000);
   const nav = useNav();
   const now = useNow();
   const flash = useFlashes(grid.data);
+  const toggle = useAction();
+  const [toggling, setToggling] = useState<string | null>(null);
 
   if (grid.error) return <section className="card bad">Engine error: {grid.error}</section>;
-  if (!grid.data) return <Loading />;
+  if (!grid.data || (!grid.data.rows.length && !providers.data && !providers.error)) return <Loading />;
   const g = grid.data;
+  if (!g.rows.length && providers.data && !providers.data.length) return <FirstRun />;
   const t = g.totals;
   const sys = problems.data ?? [];
   const healthy = !sys.length && !g.attention.length;
+  const running = runs.data?.running ?? [];
+  const setAutomation = (id: string, on: boolean) => {
+    setToggling(id);
+    void toggle.run(() => call("pipeline.automation", { id, on })).then(() => grid.reload());
+  };
 
   return (
-    <div className="stack">
-      <section className="card totals" data-testid="overview-totals">
-        <button className="link total" onClick={() => nav.go("work", { active: "1" })}>
-          <b data-testid="ov-active">{t.active}</b>active
+    <div className="home" data-testid="home">
+      <p className="home-totals mono small" data-testid="overview-totals">
+        <button className="link" onClick={() => nav.go("work", { active: "1" })}>
+          <b data-testid="ov-active">{t.active}</b> active
         </button>
-        <button className={cls("link total", t.needsYou > 0 && "warn")} onClick={() => nav.go("needs")}>
-          <b>{t.needsYou}</b>need you
+        <span aria-hidden="true">·</span>
+        <button className={cls("link", t.needsYou > 0 && "warn")} onClick={() => nav.go("needs")}>
+          <b>{t.needsYou}</b> need you
         </button>
-        <button className={cls("link total", t.failed24h > 0 && "bad")} onClick={() => nav.go("work", { stage: "failed" })}>
-          <b>{t.failed24h}</b>failed today
+        <span aria-hidden="true">·</span>
+        <button className={cls("link", t.failed24h > 0 && "bad")} onClick={() => nav.go("work", { stage: "failed" })}>
+          <b>{t.failed24h}</b> failed today
         </button>
-        <span className="total">
-          <b>{t.done24h}</b>done today
+        <span aria-hidden="true">·</span>
+        <span>
+          <b>{t.done24h}</b> done today
         </span>
+      </p>
+
+      <section className="home-section">
+        <h2 className="cap">Needs attention</h2>
+        {healthy ? (
+          <p className="quiet healthy" data-testid="healthy">
+            ✓ Nothing needs you. Everything else is healthy.
+          </p>
+        ) : (
+          <>
+            {sys.length > 0 && (
+              <ul className="home-rows">
+                {sys.map((p) => (
+                  <SystemRow key={p.key} p={p} />
+                ))}
+              </ul>
+            )}
+            {g.attention.map((a) => (
+              <AttentionRows key={a.key} a={a} now={now} gridAt={g.at} onDone={() => void grid.reload()} />
+            ))}
+          </>
+        )}
       </section>
 
-      {healthy ? (
-        <p className="quiet healthy" data-testid="healthy">
-          ✓ Everything else is healthy.
-        </p>
-      ) : (
-        <section className="card">
-          <h2>Needs attention</h2>
-          <ul className="attention">
-            {sys.map((p) => (
-              <SystemRow key={p.key} p={p} />
-            ))}
-            {g.attention.map((a) => (
-              <AttentionRow key={a.key} a={a} now={now} gridAt={g.at} onDone={() => void grid.reload()} />
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="card">
-        <h2>Pipelines</h2>
+      <section className="home-section">
+        <h2 className="cap">Pipelines</h2>
         {!g.rows.length ? (
           <p className="dim">
             No pipelines yet.{" "}
@@ -80,49 +107,134 @@ export function Overview() {
           </p>
         ) : (
           <div className="grid-wrap">
-            <table className="stage-grid" data-testid="stage-grid">
+            <table className="stage-grid home-grid" data-testid="stage-grid">
               <thead>
                 <tr>
-                  <th />
                   {g.stages.map((s) => (
-                    <th key={s}>{STAGE_LABELS[s]}</th>
+                    <th key={s} scope="col">
+                      {STAGE_LABELS[s]}
+                    </th>
                   ))}
                 </tr>
               </thead>
-              <tbody>
-                {g.rows.map((r) => (
-                  <tr key={r.pipeline}>
-                    <th className="pl" scope="row">
-                      <button className="link" onClick={() => nav.go("pipelines", { id: r.pipeline })}>
-                        {r.name}
-                      </button>
-                      {!r.automation && <div className="dim small">automation off</div>}
-                    </th>
-                    {g.stages.map((s) => (
-                      <td key={s}>
-                        <Cell
-                          stage={s}
-                          c={r.cells[s]}
-                          now={now}
-                          flash={flash[`${r.pipeline}:${s}`]}
-                          testid={`cell-${r.pipeline}-${s}`}
-                          open={() => (s === "needs_you" ? nav.go("needs", { pipeline: r.pipeline }) : nav.go("work", { pipeline: r.pipeline, stage: s }))}
-                        />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
+              {g.rows.map((r) => {
+                const needs = r.cells.needs_you?.count ?? 0;
+                const failed = r.cells.failed?.count ?? 0;
+                return (
+                  <tbody key={r.pipeline} data-testid={`pl-${r.pipeline}`}>
+                    <tr>
+                      <th className="pl" scope="rowgroup" colSpan={g.stages.length}>
+                        <div className="home-pl">
+                          <button className="link home-pl-name" onClick={() => nav.go("pipelines", { id: r.pipeline })}>
+                            {r.name}
+                          </button>
+                          <span className="mono small dim">{r.pipeline}</span>
+                          <span className="grow" />
+                          <span className={cls("home-state small", r.automation ? "on" : "off")} data-testid={`pl-state-${r.pipeline}`} data-state={r.automation ? "running" : "stopped"}>
+                            <span className="home-dot" aria-hidden="true" />
+                            {r.automation ? "Running" : "Stopped"}
+                            {needs > 0 && ` · ${needs} waiting for you`}
+                            {failed > 0 && ` · ${failed} failed`}
+                          </span>
+                          <button
+                            className="home-toggle"
+                            disabled={toggle.busy}
+                            aria-label={`${r.automation ? "Stop" : "Start"} ${r.name}`}
+                            title={r.automation ? "Stop: nothing new is picked up or started. Steps already running finish." : "Start: watch for new work and run its steps."}
+                            data-testid={`pl-toggle-${r.pipeline}`}
+                            onClick={() => setAutomation(r.pipeline, !r.automation)}
+                          >
+                            {r.automation ? "Stop" : "Start"}
+                          </button>
+                        </div>
+                        {toggling === r.pipeline && <Err error={toggle.error} />}
+                      </th>
+                    </tr>
+                    <tr>
+                      {g.stages.map((s) => (
+                        <td key={s}>
+                          <Cell
+                            stage={s}
+                            name={r.name}
+                            c={r.cells[s]}
+                            now={now}
+                            flash={flash[`${r.pipeline}:${s}`]}
+                            testid={`cell-${r.pipeline}-${s}`}
+                            open={() => (s === "needs_you" ? nav.go("needs", { pipeline: r.pipeline }) : nav.go("work", { pipeline: r.pipeline, stage: s }))}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                );
+              })}
             </table>
           </div>
         )}
       </section>
+
+      {running.length > 0 && (
+        <section className="home-section">
+          <h2 className="cap">Running now</h2>
+          <ul className="home-rows mono small" data-testid="home-running">
+            {running.map((x) => (
+              <li key={x.workId}>
+                <span className="dim home-id">#{x.workId}</span>
+                <button className="link home-title" onClick={() => nav.go("work", { id: String(x.workId) })}>
+                  {x.title}
+                </button>
+                <span>{STAGE_LABELS[x.stage] ?? x.stage}</span>
+                <span className="dim">{x.worker}</span>
+                <span className="dim">{age(now - x.startedAt)}</span>
+                <span>{money(x.costSoFar)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <SpendLine />
     </div>
   );
 }
 
-function Cell({ stage, c, now, flash, open, testid }: { stage: GridStage; c: WorkGrid["rows"][number]["cells"][GridStage]; now: number; flash?: Flash; open(): void; testid: string }) {
-  const label = `${STAGE_LABELS[stage]}: ${c.count}${c.oldestSince ? `, oldest ${age(now - c.oldestSince)}` : ""}`;
+interface BudgetRow {
+  scope: string;
+  period: string;
+  limitUsd: number;
+  enabled: boolean;
+  spent: number;
+  state: string;
+}
+
+/** Today's spend in one line; the whole line opens Spend. */
+function SpendLine() {
+  const nav = useNav();
+  // The window is the whole of today, so the arguments only change at midnight.
+  const from = startOfDay(useNow(60_000));
+  const u = useCall<UsageSummary>("usage.summary", { from, to: from + DAY, by: "pipeline", stack: "pipeline", compare: null, tzOffsetMin: -new Date().getTimezoneOffset() }, ["work.changed", "app.ready"], 60_000);
+  const b = useCall<{ budgets: BudgetRow[] }>("budgets.list", {}, ["config.changed", "app.ready", "work.changed"]);
+  if (!u.data) return null;
+  const t = u.data.totals;
+  const day = b.data?.budgets.find((x) => x.enabled && x.scope === "app" && x.period === "day");
+  return (
+    <button className="home-spend mono small" onClick={() => nav.go("usage")} data-testid="home-spend">
+      <span className="home-spend-label">Today</span>
+      <b className={cls(day?.state === "over" && "bad", day?.state === "warn" && "warn-text")}>{money(t.cost)}</b>
+      {day && <span className="dim">of {money(day.limitUsd)}</span>}
+      <span className="dim">
+        · {t.runs} AI call{t.runs === 1 ? "" : "s"} · {tokens(t.tokens)} tokens
+        {t.apiEquivalent > 0 ? ` · ${money(t.apiEquivalent)} of it API-equivalent, not billed` : ""}
+        {t.unknownCost ? ` · ${t.unknownCost} with cost unknown` : ""}
+      </span>
+      <span className="grow" />
+      <span className="home-spend-go">Spend →</span>
+    </button>
+  );
+}
+
+function Cell({ stage, name, c, now, flash, open, testid }: { stage: GridStage; name: string; c: WorkGrid["rows"][number]["cells"][GridStage]; now: number; flash?: Flash; open(): void; testid: string }) {
+  const label = `${name}, ${STAGE_LABELS[stage]}: ${c.count}${c.oldestSince ? `, oldest ${age(now - c.oldestSince)}` : ""}`;
   if (!c.count)
     return (
       <div className={cls("cell zero", flash && `flash-${flash}`)} data-testid={testid} data-count={0} aria-label={label}>
@@ -190,25 +302,37 @@ function SystemRow({ p }: { p: Problem }) {
           ? { label: "Open models", go: () => nav.go("settings", { tab: "models" }) }
           : null;
   return (
-    <li className="red">
-      <div className="row">
-        <span>{p.text}</span>
-        <span className="grow" />
-        {action && (
-          <button disabled={busy} onClick={action.go}>
-            {action.label}
-          </button>
-        )}
-      </div>
+    <li data-testid={`attention-system-${kind}`}>
+      <span className="home-dot red" aria-hidden="true" />
+      <span className="home-title">{p.text}</span>
+      {action && (
+        <button disabled={busy} onClick={action.go}>
+          {action.label}
+        </button>
+      )}
       <Err error={err} />
     </li>
   );
 }
 
-function AttentionRow({ a, now, gridAt, onDone }: { a: AttentionGroup; now: number; gridAt: number; onDone(): void }) {
+/** Where a row of each kind of trouble leads, and what its one button says. */
+const ROW: Record<AttentionGroup["kind"], { page: "needs" | "verify" | "work"; label: string }> = {
+  approvals: { page: "needs", label: "Review" },
+  questions: { page: "needs", label: "Answer" },
+  verify: { page: "verify", label: "Check" },
+  failed: { page: "work", label: "Retry" },
+  overdue: { page: "work", label: "Open" },
+  costly: { page: "work", label: "Open" },
+  unrouted: { page: "work", label: "Open" },
+};
+
+/** One cause of trouble: a row per work item, each a link into Work with one action. */
+function AttentionRows({ a, now, gridAt, onDone }: { a: AttentionGroup; now: number; gridAt: number; onDone(): void }) {
   const nav = useNav();
   const [err, setErr] = useState<string | null>(null);
   const shown = a.items.slice(0, 5);
+  const row = ROW[a.kind] ?? { page: "work", label: "Open" };
+  const open = (id: number) => nav.go(row.page, { id: String(id) });
   const retry = async (id: number) => {
     try {
       await call("work.retry", { id });
@@ -218,32 +342,39 @@ function AttentionRow({ a, now, gridAt, onDone }: { a: AttentionGroup; now: numb
     }
   };
   return (
-    <li className={a.severity} data-testid={`attention-${a.kind}`}>
-      <div className="row">
-        <b>{a.title}</b>
-        <span className="grow" />
-        <button onClick={() => (a.action.page === "needs" ? nav.go("needs") : nav.go("work", (a.action.filter ?? {}) as Record<string, string>))}>{a.action.label}</button>
-      </div>
-      <ul className="items">
-        {shown.map((i) => (
-          <li key={`${i.id}-${i.detail ?? ""}`}>
-            <button className="link" onClick={() => nav.go("work", { id: String(i.id) })}>
-              #{i.id} {i.title}
+    <ul className="home-rows" data-testid={`attention-${a.kind}`} aria-label={a.title}>
+      {shown.map((i) => (
+        <li key={`${i.id}-${i.detail ?? ""}`} data-testid={`attention-item-${i.id}`}>
+          <span className={cls("home-dot", a.severity)} aria-hidden="true" />
+          <span className="mono dim home-id">#{i.id}</span>
+          <span className="home-title">
+            <button className="link" onClick={() => open(i.id)}>
+              {i.title}
             </button>
-            <span className="dim detail" title={i.detail}>
-              {i.detail}
+            <span className="dim" title={i.detail ?? a.title}>
+              {" · "}
+              {i.detail ?? a.title}
             </span>
-            <span className="dim">{age(i.ageMs + Math.max(0, now - gridAt))}</span>
-            {a.kind === "failed" && (
-              <button className="ghost" onClick={() => void retry(i.id)}>
-                Retry
-              </button>
-            )}
-          </li>
-        ))}
-        {a.items.length > shown.length && <li className="dim">and {a.items.length - shown.length} more</li>}
-      </ul>
-      <Err error={err} />
-    </li>
+          </span>
+          <span className="mono small dim">{age(i.ageMs + Math.max(0, now - gridAt))}</span>
+          <button onClick={() => (a.kind === "failed" ? void retry(i.id) : open(i.id))} aria-label={`${row.label} #${i.id} ${i.title}`}>
+            {row.label}
+          </button>
+        </li>
+      ))}
+      {a.items.length > shown.length && (
+        <li>
+          <span className="home-dot" aria-hidden="true" />
+          <button className="link" onClick={() => (a.action.page === "needs" ? nav.go("needs") : nav.go("work", (a.action.filter ?? {}) as Record<string, string>))}>
+            and {a.items.length - shown.length} more: {a.title}
+          </button>
+        </li>
+      )}
+      {err && (
+        <li>
+          <Err error={err} />
+        </li>
+      )}
+    </ul>
   );
 }

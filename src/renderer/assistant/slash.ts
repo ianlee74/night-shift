@@ -1,0 +1,193 @@
+/**
+ * The Assistant's slash commands, as plain data and pure functions (no React, no engine calls), so
+ * the parsing can be tested by itself. None of these use AI; skills (which do) come from the
+ * engine's `assistant.skills`.
+ */
+
+export interface SlashCommand {
+  name: string;
+  /** How it's typed, e.g. `/retry <work id>`. */
+  usage: string;
+  summary: string;
+  /** More for `/help <name>`. */
+  detail?: string;
+  group: "Go to" | "Look" | "Do" | "Assistant";
+}
+
+export const COMMANDS: SlashCommand[] = [
+  { name: "home", usage: "/home", summary: "Opens Home.", group: "Go to" },
+  {
+    name: "work",
+    usage: "/work [filter]",
+    summary: "Opens Work; with a filter, lists the matching items here.",
+    detail: "No filter opens the Work page. A number opens that item. Otherwise the filter is a stage (failed, building, done…), \"active\", a pipeline's name, or several of those: /work failed invoices.",
+    group: "Go to",
+  },
+  { name: "pipelines", usage: "/pipelines [name]", summary: "Opens Pipelines, or one pipeline by name.", group: "Go to" },
+  { name: "spend", usage: "/spend", summary: "Opens Spend.", group: "Go to" },
+  { name: "settings", usage: "/settings [tab]", summary: "Opens Settings, or one of its tabs (connectors, workers, providers, models…).", group: "Go to" },
+  {
+    name: "open",
+    usage: "/open <name or work id>",
+    summary: "Jumps to a pipeline, worker, connector, work item or screen by name.",
+    detail: "Searches pipelines, workers, connectors, work items (by number or title) and screens. One match opens; several are listed to pick from.",
+    group: "Go to",
+  },
+  { name: "status", usage: "/status", summary: "What's active, what needs you, and any problems.", group: "Look" },
+  { name: "needs", usage: "/needs", summary: "Lists the questions and approvals waiting for you.", group: "Look" },
+  { name: "commands", usage: "/commands [filter]", summary: "Lists the engine commands /run can run.", group: "Look" },
+  { name: "pause", usage: "/pause", summary: "Pauses everything: no new work starts anywhere.", group: "Do" },
+  { name: "resume", usage: "/resume", summary: "Lifts the pause.", group: "Do" },
+  { name: "start", usage: "/start <pipeline>", summary: "Starts a pipeline (turns its automation on).", group: "Do" },
+  { name: "stop", usage: "/stop <pipeline>", summary: "Stops a pipeline (turns its automation off).", group: "Do" },
+  { name: "check", usage: "/check <pipeline>", summary: "Checks a pipeline's intake for new work now.", group: "Do" },
+  { name: "retry", usage: "/retry <work id>", summary: "Runs a failed item's step again.", group: "Do" },
+  {
+    name: "run",
+    usage: "/run <command> [json]",
+    summary: "Runs any engine command. One that changes something asks you to confirm first.",
+    detail: "The commands are the same ones as `ns call` on the command line; /commands lists them. Arguments are a JSON object, or name=value pairs: /run work.show id=12. Read commands run straight away; a command that changes something shows what will run and waits for Enter.",
+    group: "Do",
+  },
+  { name: "help", usage: "/help [name]", summary: "Lists the commands and skills, or explains one.", group: "Assistant" },
+  { name: "skills", usage: "/skills", summary: "Shows the AI skills, yours included, and where your skills folder is.", group: "Assistant" },
+  { name: "clear", usage: "/clear", summary: "Clears this conversation (the AI forgets it too).", group: "Assistant" },
+];
+
+export type Parsed = { kind: "empty" } | { kind: "question"; text: string } | { kind: "slash"; name: string; rest: string };
+
+/** Splits what was typed: a slash command with the rest of the line, or a question for the AI. */
+export function parseInput(input: string): Parsed {
+  const text = input.trim();
+  if (!text) return { kind: "empty" };
+  if (!text.startsWith("/")) return { kind: "question", text };
+  const m = text.match(/^\/(\S*)\s*([\s\S]*)$/)!;
+  return { kind: "slash", name: m[1]!.toLowerCase(), rest: m[2]!.trim() };
+}
+
+/** A value typed as `name=value`: JSON when it reads as JSON, else the text itself. */
+function loose(v: string): unknown {
+  const s = v.replace(/^(["'])(.*)\1$/, "$2");
+  if (s !== v) return s;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
+}
+
+/**
+ * The rest of `/run`: a command name, then its arguments as a JSON object or `name=value` pairs
+ * (values may be quoted).
+ */
+export function parseRun(rest: string): { cmd: string; args: Record<string, unknown> } | { error: string } {
+  const m = rest.trim().match(/^(\S+)\s*([\s\S]*)$/);
+  if (!m) return { error: "Which command? /run <command> [json]. /commands lists them." };
+  const cmd = m[1]!;
+  const tail = m[2]!.trim();
+  if (!/^[a-z][\w.-]*$/i.test(cmd)) return { error: `"${cmd}" isn't a command name. /commands lists them.` };
+  if (!tail) return { cmd, args: {} };
+  if (tail.startsWith("{")) {
+    try {
+      const args = JSON.parse(tail) as unknown;
+      if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("not an object");
+      return { cmd, args: args as Record<string, unknown> };
+    } catch {
+      return { error: "The arguments aren't a valid JSON object, e.g. {\"id\": 12}." };
+    }
+  }
+  const args: Record<string, unknown> = {};
+  const pairs = tail.match(/[\w.-]+=(?:"[^"]*"|'[^']*'|\S*)|\S+/g) ?? [];
+  for (const p of pairs) {
+    const eq = p.indexOf("=");
+    if (eq <= 0) return { error: `Arguments are a JSON object or name=value pairs; "${p}" is neither.` };
+    args[p.slice(0, eq)] = loose(p.slice(eq + 1));
+  }
+  return { cmd, args };
+}
+
+/** A work id as typed: `12` or `#12`. */
+export function workId(text: string): number | null {
+  const m = text.trim().match(/^#?(\d{1,9})$/);
+  const n = m ? Number(m[1]) : 0;
+  return n > 0 ? n : null;
+}
+
+export const WORK_STAGES = ["intake", "triaging", "ready", "waiting", "building", "verifying", "delivering", "monitoring", "needs_you", "failed", "done", "cancelled"];
+const STAGE_WORDS: Record<string, string> = { "needs-you": "needs_you", needs: "needs_you", understanding: "triaging", triage: "triaging", canceled: "cancelled", finished: "done", checking: "verifying" };
+
+/** What `/work <filter>` asks for: a stage, "active", and the words left over (a pipeline's name). */
+export function parseWorkFilter(rest: string): { stage?: string; active?: boolean; pipeline?: string } {
+  const out: { stage?: string; active?: boolean; pipeline?: string } = {};
+  const left: string[] = [];
+  for (const word of rest.trim().split(/\s+/).filter(Boolean)) {
+    const w = word.toLowerCase();
+    const stage = WORK_STAGES.includes(w) ? w : STAGE_WORDS[w];
+    if (stage && !out.stage) out.stage = stage;
+    else if (w === "active" && !out.active) out.active = true;
+    else left.push(word);
+  }
+  if (left.length) out.pipeline = left.join(" ");
+  return out;
+}
+
+export interface Named {
+  id: string;
+  name: string;
+}
+
+/** Finds things by what was typed: an exact id or name wins, then a prefix, then any part. */
+export function matchNamed<T extends Named>(items: T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const exact = items.filter((x) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
+  if (exact.length) return exact;
+  const prefix = items.filter((x) => x.id.toLowerCase().startsWith(q) || x.name.toLowerCase().startsWith(q));
+  if (prefix.length) return prefix;
+  const words = q.split(/\s+/);
+  return items.filter((x) => words.every((w) => `${x.id} ${x.name}`.toLowerCase().includes(w)));
+}
+
+/** What `/analyze` is pointed at. */
+export function analyzeTarget(rest: string): { kind: "overview" } | { kind: "spend" } | { kind: "work"; id: number } | { kind: "pipeline"; name: string } {
+  const t = rest.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+  if (!t) return { kind: "overview" };
+  if (/^(spend|spending|cost|costs|usage)$/i.test(t)) return { kind: "spend" };
+  const id = workId(t);
+  if (id) return { kind: "work", id };
+  return { kind: "pipeline", name: t };
+}
+
+export interface Suggestion {
+  /** What Tab puts in the box. */
+  text: string;
+  label: string;
+  summary: string;
+  ai?: boolean;
+}
+
+/**
+ * Completions for what's typed so far: slash names while the first word is being typed, engine
+ * command names after `/run `. Nothing once the command has its arguments.
+ */
+export function suggest(input: string, names: { name: string; usage: string; summary: string; ai?: boolean }[], engine: { name: string; summary: string }[] = []): Suggestion[] {
+  if (!input.startsWith("/")) return [];
+  const run = input.match(/^\/run\s+(\S*)$/i);
+  if (run) {
+    const q = run[1]!.toLowerCase();
+    const hits = [...engine.filter((c) => c.name.toLowerCase().startsWith(q)), ...engine.filter((c) => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q))];
+    return hits.slice(0, 8).map((c) => ({ text: `/run ${c.name} `, label: c.name, summary: c.summary }));
+  }
+  if (/\s/.test(input)) return [];
+  const q = input.slice(1).toLowerCase();
+  const hits = [...names.filter((c) => c.name.startsWith(q)), ...names.filter((c) => !c.name.startsWith(q) && c.name.includes(q))];
+  return hits.slice(0, 8).map((c) => ({ text: `/${c.name}${/[<[]/.test(c.usage) ? " " : ""}`, label: c.usage, summary: c.summary, ...(c.ai ? { ai: true } : {}) }));
+}
+
+/** One line for an AI answer: who answered and what it cost, from what was recorded for the call. */
+export function costLine(a: { costUsd: number | null; costSource: string }): string {
+  if (a.costUsd === null || a.costSource === "unknown") return "cost not known";
+  const d = Math.abs(a.costUsd) >= 1 ? 2 : Math.abs(a.costUsd) >= 0.01 ? 3 : 4;
+  const usd = `$${a.costUsd.toFixed(d)}`;
+  return a.costSource === "api-equivalent" ? `${usd} (API price; not billed on your subscription)` : usd;
+}

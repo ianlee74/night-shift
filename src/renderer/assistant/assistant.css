@@ -1,0 +1,249 @@
+/* The Assistant: a panel docked on the right of the shell, or over the main area when expanded. */
+.assistant {
+  flex: none;
+  width: 380px;
+  max-width: 100vw;
+  min-width: 0;
+  height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: var(--side);
+  border-left: 1px solid var(--border);
+}
+.assistant.full {
+  flex: 1 1 auto;
+  width: auto;
+  border-left: none;
+  background: var(--bg);
+}
+/* Full screen takes the main area's place; the side menu stays. */
+.shell:has(> .assistant.full) > :not(.assistant):not(nav):not(.side) {
+  display: none;
+}
+
+.as-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.as-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.as-head .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.as-log {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.assistant.full .as-log,
+.assistant.full .as-compose {
+  width: 100%;
+  max-width: 920px;
+  margin-left: auto;
+  margin-right: auto;
+  box-sizing: border-box;
+}
+.as-design {
+  display: block;
+}
+.as-hint {
+  margin: 0;
+}
+
+.as-you {
+  align-self: flex-end;
+  max-width: 88%;
+  background: var(--raised);
+  border-radius: 10px;
+  padding: 8px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.as-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.as-meta {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.as-meta.as-free {
+  color: var(--ok);
+}
+.as-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.as-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 72ch;
+}
+.as-actions {
+  gap: 6px;
+}
+.as-card,
+.as-confirm {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.as-confirm {
+  border-color: var(--accent);
+}
+.as-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.as-check input {
+  width: auto;
+}
+
+.as-help {
+  gap: 14px;
+}
+.as-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.as-group .cap {
+  padding-bottom: 4px;
+}
+button.as-help-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  text-align: left;
+  border-radius: 5px;
+}
+button.as-help-row:hover:not(:disabled) {
+  background: var(--raised);
+}
+.as-help-row .mono {
+  font-size: 13px;
+  flex: 0 0 200px;
+  max-width: 100%;
+}
+.as-help-row .dim {
+  flex: 1 1 140px;
+}
+
+.as-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+table.as-table {
+  font-size: 13px;
+}
+table.as-table td {
+  overflow-wrap: anywhere;
+}
+.as-kv {
+  grid-template-columns: minmax(80px, max-content) 1fr;
+  font-size: 13px;
+}
+.as-pair {
+  display: contents;
+}
+.as-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.as-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.as-code {
+  margin: 6px 0 0;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre;
+  font-size: 12px;
+}
+
+.as-compose {
+  position: relative;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--border);
+}
+.assistant.full .as-compose {
+  border-top: none;
+}
+.as-compose input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border-radius: 8px;
+}
+.as-options {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 100%;
+  margin: 0 0 -4px;
+  padding: 4px;
+  list-style: none;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  z-index: 5;
+}
+.as-options li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.as-options li.on {
+  background: var(--panel);
+  outline: 1px solid var(--accent);
+}
+.as-options li .mono {
+  font-size: 13px;
+}
+.as-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

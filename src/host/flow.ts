@@ -1,6 +1,6 @@
 import type { Engine } from "../core/engine.js";
 import type { Stage, WorkRow } from "../core/store.js";
-import type { FlowEdge, FlowGraph, FlowKind, FlowNode } from "../shared/flow.js";
+import type { FlowEdge, FlowGraph, FlowHeld, FlowKind, FlowNode } from "../shared/flow.js";
 
 export type { FlowGraph } from "../shared/flow.js";
 
@@ -56,17 +56,20 @@ export function flowGraph(e: Engine, now = Date.now()): FlowGraph {
         return undefined;
     }
   };
+  // The same counts again, per pipeline (the pipeline's own Flow tab shows only its work).
+  const byPipeline: FlowGraph["byPipeline"] = {};
+  const own = (w: WorkRow, n: FlowNode) => ((byPipeline[w.pipeline] ??= {})[n.key] ??= zero());
   for (const w of rows) {
     if (w.stage === "done") {
       totals.done24h++;
       const last = (w.outlet && nodes.get(key("outlet", w.outlet))) || (w.builder && nodes.get(key("builder", w.builder))) || (w.triage_worker && nodes.get(key("triage", w.triage_worker)));
-      if (last) last.counts.done24h++;
+      if (last) (last.counts.done24h++, own(w, last).done24h++);
       continue;
     }
     if (w.stage === "failed") {
       totals.failed24h++;
       const n = owner(w, w.resume_stage);
-      if (n) n.counts.failed++;
+      if (n) (n.counts.failed++, own(w, n).failed++);
       continue;
     }
     totals.active++;
@@ -78,8 +81,53 @@ export function flowGraph(e: Engine, now = Date.now()): FlowGraph {
     if (w.stage === "needs_you" || w.stage === "verifying") {
       totals.needsYou++;
       n.counts.needsYou++;
-    } else if (eff === "ready" || eff === "waiting") n.counts.waiting++;
-    else n.counts.active++;
+      own(w, n).needsYou++;
+    } else if (eff === "ready" || eff === "waiting") (n.counts.waiting++, own(w, n).waiting++);
+    else (n.counts.active++, own(w, n).active++);
+  }
+
+  // ── held work: a running pipeline whose next worker is Manual or off (the same checks dispatch makes) ──
+  const configs = new Map(s.listConfig("pipeline").map((p) => [p.id, p]));
+  const byId = new Map(workers.map((w) => [w.id, w]));
+  const held = new Map<string, FlowHeld>();
+  for (const w of rows) {
+    const p = configs.get(w.pipeline);
+    if (!p?.automation || w.force !== 0 || e.isRunning(w.id)) continue;
+    let worker: (typeof workers)[number] | undefined;
+    switch (w.stage) {
+      case "intake":
+      case "triaging":
+        worker = byId.get(w.triage_worker ?? "");
+        break;
+      case "building":
+        worker = byId.get(w.builder ?? "");
+        break;
+      case "delivering":
+        worker = byId.get(w.outlet ?? "");
+        break;
+      case "monitoring":
+        worker = byId.get(w.monitor ?? "");
+        break;
+      case "ready":
+      case "waiting": {
+        // As routing does: the route's builder, or the builders that accept the kind, best first.
+        const r = p.routes.find((x) => x.type === w.type && (!x.target || x.target === w.target));
+        if (p.routes.length && !r) break;
+        const all = workers.filter((b) => b.role === "builder" && (r?.builder ? b.id === r.builder : b.accepts.some((a) => a.type === w.type && (!a.target || a.target === w.target))));
+        const on = all.filter((b) => b.enabled).sort((a, b) => b.priority - a.priority);
+        if (!on.length) worker = all[0];
+        else if (on.every((b) => !b.automation)) worker = on[0];
+        break;
+      }
+      default:
+        break;
+    }
+    if (!worker || (worker.enabled && worker.automation)) continue;
+    const why = worker.enabled ? "manual" : "off";
+    const k = `${p.id}|${worker.id}`;
+    const h = held.get(k) ?? { pipeline: p.id, worker: worker.id, name: worker.name, role: worker.role, why, items: [] };
+    h.items.push(w.id);
+    held.set(k, h);
   }
 
   // ── wiring ──
@@ -121,5 +169,7 @@ export function flowGraph(e: Engine, now = Date.now()): FlowGraph {
     edges,
     pipelines: pipelines.map((p) => ({ id: p.id, name: p.name, automation: p.automation, triage: p.triage })),
     totals,
+    byPipeline,
+    held: [...held.values()],
   };
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Err, Loading, Modal } from "../../components";
 import { call, useAction } from "../../lib";
 import { useModules, type FolderModule } from "./shared";
+import "./settings.css";
 
 /** Modules: what's built in, and folder modules with their trust state and a Trust button. */
 
@@ -39,12 +40,12 @@ export function ModulesTab() {
             <tbody>
               {d.folder.map((f) => (
                 <tr key={f.name}>
-                  <td>{f.name}</td>
+                  <td className="mono">{f.name}</td>
                   <td className="mono small">{f.hash.slice(0, 16)}…</td>
                   <td>
                     {f.error ? <span className="badge red">{f.error}</span> : f.loaded ? <span className="badge ok">loaded</span> : f.trusted ? <span className="badge">trusted</span> : <span className="badge amber">not trusted</span>}
                   </td>
-                  <td className="small">{f.provides.join(", ")}</td>
+                  <td className="small mono">{f.provides.join(", ")}</td>
                   <td>{!f.trusted && <button onClick={() => setTrusting(f)}>Trust…</button>}</td>
                 </tr>
               ))}
@@ -54,26 +55,32 @@ export function ModulesTab() {
       </section>
       <section className="card">
         <h2>Installed</h2>
-        <table className="list">
-          <thead>
-            <tr>
-              <th>Kind</th>
-              <th>Name</th>
-              <th>Title</th>
-              <th>From</th>
-            </tr>
-          </thead>
-          <tbody>
-            {d.modules.map((x) => (
-              <tr key={`${x.kind}:${x.name}`}>
-                <td>{x.kind}</td>
-                <td className="mono">{x.name}</td>
-                <td>{x.title}</td>
-                <td className="dim">{x.from}</td>
+        <p className="dim small">
+          {d.modules.length} module{d.modules.length === 1 ? "" : "s"} installed. They provide the connector, worker and provider types you can add.
+        </p>
+        <details className="set-details" data-testid="installed-modules">
+          <summary>Details: every installed module</summary>
+          <table className="list">
+            <thead>
+              <tr>
+                <th>Kind</th>
+                <th>Name</th>
+                <th>Title</th>
+                <th>From</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {d.modules.map((x) => (
+                <tr key={`${x.kind}:${x.name}`}>
+                  <td>{x.kind}</td>
+                  <td className="mono">{x.name}</td>
+                  <td>{x.title}</td>
+                  <td className="dim mono small">{x.from}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
       </section>
       {trusting && <Trust f={trusting} onClose={() => setTrusting(null)} onDone={() => (setTrusting(null), void m.reload())} />}
     </div>

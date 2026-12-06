@@ -1,0 +1,104 @@
+/* Spend: the range chips, flat figures, dense tables, budget meters and the transcript steps. */
+
+.spend-page > .tabs {
+  margin-bottom: 14px;
+}
+.spend-bar {
+  padding: 0;
+}
+.spend-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.spend-chip {
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--soft);
+}
+.spend-chip.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.spend-chip:focus-visible,
+.spend-page .tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The totals read as one line of figures, not six boxes. */
+.spend .stat-row {
+  gap: 18px 28px;
+  padding: 4px 2px 0;
+}
+.spend .stat {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+}
+.spend .stat .value {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-weight: 500;
+}
+.spend .stat .label {
+  color: var(--text);
+}
+.spend .chart text,
+.spend .chart-tip {
+  font-family: Consolas, "Cascadia Mono", monospace;
+}
+
+.spend-table td,
+.spend-table th {
+  font-size: 13px;
+}
+.spend-table td.num,
+.spend-table td.key {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+}
+
+.spend-budgets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px 24px;
+  margin-top: 10px;
+}
+.spend-budget {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.spend-steps {
+  font-size: 13px;
+  max-height: 60vh;
+  overflow: auto;
+}
+.spend-steps ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.spend-steps li {
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.spend-steps li.tool {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+  color: var(--dim);
+}
+.spend-steps li.result {
+  color: var(--ok);
+}
+.spend-steps li.bad {
+  color: var(--bad);
+}
