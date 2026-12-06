@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../components";
 import { call, cls, useAction, useCall } from "../../lib";
+import { ProviderIcon } from "./ProviderIcon";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
 import "./settings.css";
+import "./wizard/wizard.css";
 
 /**
- * Providers: the AI providers, their status (checked when you press it, since it can use quota),
+ * Providers: the AI providers, a gallery of types to add (in place of the list, like Connectors), their status (checked when you press it, since it can use quota),
  * a test question, clearing a usage-limit pause, settings and secrets.
  */
 
@@ -48,21 +50,85 @@ export function ProvidersTab({ initial }: { initial?: string }) {
   const types = (mods.data?.types ?? []).filter((t) => t.kind === "provider");
   const current = draft ?? list.data.find((p) => p.id === sel) ?? null;
   const problemOf = (id: string) => (problems.data ?? []).find((p) => p.key === `provider:${id}` || p.key === `limit:${id}`)?.text;
+
+  if (adding) {
+    return (
+      <section className="card conn-gallery" data-testid="provider-gallery">
+        <div className="conn-gallery-head">
+          <nav className="wiz-crumbs small dim" aria-label="Where you are">
+            <button className="link" onClick={() => setAdding(false)}>
+              Providers
+            </button>
+            <span aria-hidden="true"> › </span>
+            <span>Add</span>
+          </nav>
+          <h2>Which AI service should workers use?</h2>
+          <p className="dim">Pick one to set it up. You can add several and choose which one each kind of work uses, or fall back to another when one hits a limit.</p>
+        </div>
+        <Err error={mods.error} />
+        {!mods.data && !mods.error && <p className="dim">Loading…</p>}
+        <div className="gallery">
+          {types.map((t) => (
+            <button
+              key={t.name}
+              className="tile"
+              data-testid={`provider-gallery-${t.name}`}
+              onClick={() => {
+                setDraft({ id: freeId(t.name, list.data!.map((p) => p.id)), name: t.title, type: t.name, config: {}, isDefault: !list.data!.length });
+                setAdding(false);
+              }}
+            >
+              <span className="tile-head">
+                <span className="connector-badge">
+                  <ProviderIcon type={t.name} size={20} />
+                </span>
+                <b>{t.title}</b>
+              </span>
+              <span className="dim small">{t.description ?? t.name}</span>
+              <span className="tile-foot small">
+                <span className="grow" />
+                <span className="tile-go">Set up</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <Split
       list={
         <>
-          <button className="primary" onClick={() => setAdding(true)}>
+          <button className="primary" onClick={() => setAdding(true)} data-testid="provider-add">
             Add provider…
           </button>
           <ul className="pick-list">
+            {draft && (
+              <li>
+                <button className="pick pick-icon on">
+                  <span className="connector-badge">
+                    <ProviderIcon type={draft.type} />
+                  </span>
+                  <span className="pick-text">
+                    <b>{draft.name || "New provider"}</b>
+                    <span className="dim small">{draft.type} · not saved</span>
+                  </span>
+                </button>
+              </li>
+            )}
             {list.data.map((p) => (
               <li key={p.id}>
-                <button className={cls("pick", p.id === current?.id && !draft && "on")} onClick={() => (setDraft(null), setSel(p.id))}>
-                  <b>{p.name}</b>
-                  <span className="dim small mono">
-                    {p.type}
-                    {p.isDefault ? " · default" : ""}
+                <button className={cls("pick", "pick-icon", p.id === current?.id && !draft && "on")} onClick={() => (setDraft(null), setSel(p.id))} data-testid={`provider-${p.id}`}>
+                  <span className="connector-badge">
+                    <ProviderIcon type={p.type} />
+                  </span>
+                  <span className="pick-text">
+                    <b>{p.name}</b>
+                    <span className="dim small">
+                      {p.type}
+                      {p.isDefault ? " · default" : ""}
+                    </span>
                   </span>
                   {problemOf(p.id) && <span className="badge red">problem</span>}
                 </button>
@@ -94,26 +160,6 @@ export function ProvidersTab({ initial }: { initial?: string }) {
       ) : (
         <Empty>Choose a provider, or add one. Providers are the AI services workers use (a subscription CLI or an API).</Empty>
       )}
-      {adding && (
-        <Modal title="Add a provider" onClose={() => setAdding(false)} wide>
-          <Err error={mods.error} />
-          <div className="gallery">
-            {types.map((t) => (
-              <button
-                key={t.name}
-                className="tile"
-                onClick={() => {
-                  setDraft({ id: freeId(t.name, list.data!.map((p) => p.id)), name: t.title, type: t.name, config: {}, isDefault: !list.data!.length });
-                  setAdding(false);
-                }}
-              >
-                <b>{t.title}</b>
-                <span className="dim small">{t.name}</span>
-              </button>
-            ))}
-          </div>
-        </Modal>
-      )}
     </Split>
   );
 }
@@ -130,6 +176,9 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
     <div className="stack">
       <section className="card">
         <div className="row">
+          <span className="connector-badge">
+            <ProviderIcon type={p.type} size={20} />
+          </span>
           <h2 style={{ margin: 0 }}>{isNew ? `New ${type?.title ?? p.type}` : p.name}</h2>
           <span className="badge mono">{p.type}</span>
           <span className="grow" />
@@ -144,6 +193,7 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
             Save
           </button>
         </div>
+        {type?.description && <p className="dim">{type.description}</p>}
         <Err error={act.error} />
         {act.done && !dirty && <p className="ok-text small">{act.done}</p>}
         {problem && <p className="bad-box">{problem}</p>}
