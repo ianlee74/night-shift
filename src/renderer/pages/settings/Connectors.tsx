@@ -223,7 +223,7 @@ function ConnectorEditor({
             <button disabled={test.busy} onClick={() => void test.run(() => call<{ ok: boolean; detail?: string }>("connector.test", { id: c.id }), (r) => (r.ok ? `Works. ${r.detail ?? ""}` : `Not working: ${r.detail ?? ""}`))}>
               {test.busy ? "Testing…" : "Test"}
             </button>
-            {canSend && (
+            {canSend && (c.type !== "slack" || !!(c.config as Record<string, unknown> | undefined)?.notifyChannel) && (
               <button
                 disabled={test.busy}
                 title="Posts a short test message through this connector, so you can see it arrive."
@@ -329,8 +329,8 @@ function SlackSetup({ id, onWizard }: { id: string; onWizard(mode: "notices" | "
         <li>Install the app to the workspace, then copy its Bot User OAuth Token (xoxb-…) into the botToken secret above and save it. (The secrets appear once this connector is saved.)</li>
         {mode === "notices" ? (
           <>
-            <li>Pick the Notices channel above (the list fills in once the token is saved) and save. Public channels need no invite; for a private one, invite the app first (in Slack: /invite @{name || "the app"}).</li>
-            <li>Press Send a test message. Leave appToken and userToken empty.</li>
+            <li>Add the app to each channel it should post in (in Slack, send /invite @{name || "the app"} in the channel). Leave appToken and userToken empty.</li>
+            <li>Choose the channel on each notice: in Notifications, or a pipeline's Deliver step.</li>
           </>
         ) : (
           <>

@@ -4,7 +4,7 @@ import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, SchemaFor
 import { choicesOf, labelOf } from "../../shared/form";
 import { call, cls, useAction, useCall, useNav } from "../lib";
 import { DesignChat } from "./DesignChat";
-import { SlackChannels } from "./settings/shared";
+import { SlackChannelPick, SlackChannels } from "./settings/shared";
 
 /**
  * Pipelines: a list with health, a plain-language editor in five steps (Watch → Understand → Do
@@ -82,10 +82,18 @@ function ValueForm({ schema, value, onChange, label }: { schema: JsonSchema | nu
   );
 }
 
-function ToolInput({ connector, tool, value, onChange }: { connector: string; tool: string; value: Record<string, unknown> | undefined; onChange(v: Record<string, unknown> | undefined): void }) {
+function ToolInput({ connector, tool, value, onChange, omit }: { connector: string; tool: string; value: Record<string, unknown> | undefined; onChange(v: Record<string, unknown> | undefined): void; omit?: string }) {
   const tools = useCall<Tool[]>("connector.tools", { id: connector }, []);
   const t = tools.data?.find((x) => x.name === tool);
-  return <ValueForm schema={t?.input ?? null} value={value} onChange={(v) => onChange(Object.keys(v).length ? v : undefined)} label="What to send" />;
+  // A field shown elsewhere (a Slack notice's channel, picked by name) is left out of the form.
+  let schema = t?.input ?? null;
+  if (schema && omit && schema.properties?.[omit]) {
+    const { [omit]: _, ...properties } = schema.properties;
+    schema = { ...schema, properties, required: (schema.required as string[] | undefined)?.filter((r) => r !== omit) };
+  }
+  // A notice sent with `send` gets the default message when its text is left empty.
+  if (schema && tool === "send") schema = { ...schema, required: (schema.required as string[] | undefined)?.filter((r) => r !== "text") };
+  return <ValueForm schema={schema} value={value} onChange={(v) => onChange(Object.keys(v).length ? v : undefined)} label="What to send" />;
 }
 
 function ToolSelect({ connector, value, onChange }: { connector: string; value: string; onChange(v: string): void }) {
@@ -652,7 +660,22 @@ function DeliverStep({ p, set, ws, cs }: StepProps & { ws: Worker[]; cs: Connect
                 Remove
               </button>
             </div>
-            <ToolInput connector={n.connector} tool={n.tool} value={n.input} onChange={(v) => updN(i, { input: v })} />
+            {cs.find((c) => c.id === n.connector)?.type === "slack" && n.tool === "send" ? (
+              <>
+                <SlackChannelPick
+                  connector={n.connector}
+                  value={typeof n.input?.channel === "string" ? n.input.channel : undefined}
+                  onChange={(ch) => {
+                    const { channel: _, ...rest } = n.input ?? {};
+                    const next = ch ? { ...rest, channel: ch } : rest;
+                    updN(i, { input: Object.keys(next).length ? next : undefined });
+                  }}
+                />
+                <ToolInput connector={n.connector} tool={n.tool} value={n.input} onChange={(v) => updN(i, { input: v })} omit="channel" />
+              </>
+            ) : (
+              <ToolInput connector={n.connector} tool={n.tool} value={n.input} onChange={(v) => updN(i, { input: v })} />
+            )}
           </div>
         ))}
       </div>

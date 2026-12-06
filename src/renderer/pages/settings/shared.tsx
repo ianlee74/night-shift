@@ -1,5 +1,5 @@
 import { useContext, useMemo, useState, type ReactNode } from "react";
-import { Err, Suggestions, type JsonSchema } from "../../components";
+import { Err, Field, Suggestions, type JsonSchema } from "../../components";
 import { call, useAction, useCall } from "../../lib";
 
 /** Pieces the settings tabs share: installed module types and write-only secrets. */
@@ -148,4 +148,31 @@ export function SlackChannels({ connector, type, reload = 0, children }: { conne
     [on, list.data, outer],
   );
   return <Suggestions.Provider value={value}>{children}</Suggestions.Provider>;
+}
+
+/**
+ * Where a Slack notice goes: the channels Night Shift has been added to, by name. Each notice
+ * chooses its own, so one Slack connector can post to many channels. Empty means the connector's
+ * default notices channel, if it has one.
+ */
+export function SlackChannelPick({ connector, value, onChange }: { connector: string; value: string | undefined; onChange(v: string | undefined): void }) {
+  const list = useCall<SlackChannel[]>("slack.channels", { id: connector }, ["config.changed"]);
+  const joined = (list.data ?? []).filter((c) => c.member).sort((a, b) => a.name.localeCompare(b.name));
+  const label = (c: SlackChannel) => `${c.private ? "🔒 " : "#"}${c.name}`;
+  return (
+    <Field
+      label="Channel"
+      help={list.error ? "Couldn't list channels: check the Slack connector." : "Only channels Night Shift is in are listed. To add it to one, send /invite @your-app-name in that channel in Slack."}
+    >
+      <select aria-label="Slack channel" value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
+        <option value="">{list.data ? "Choose a channel…" : "Loading channels…"}</option>
+        {value && list.data && !joined.some((c) => c.id === value) && <option value={value}>{list.data.find((c) => c.id === value)?.name ?? value} (Night Shift isn't in it)</option>}
+        {joined.map((c) => (
+          <option key={c.id} value={c.id}>
+            {label(c)}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
 }

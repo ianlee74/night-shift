@@ -266,7 +266,7 @@ Settings (`config`):
 - `socketMode` (Live updates; true or false; default `true`): Hear about new messages the moment they're posted (needs the appToken secret). Off: Night Shift only checks channels at the regular interval, and mentions or reactions outside the watched channels are missed.
 - `lookbackHours` (Look back (hours); number, at least 1, at most 336; default `24`): How many hours back each check reads the watched channels for new threads and replies.
 - `claimReaction` (Claim emoji; text; default `"eyes"`): The emoji, by its Slack name without colons, that Night Shift adds to a thread to claim it, e.g. eyes for 👀. Threads another computer already reacted to are left to it.
-- `notifyChannel` (Notices channel; text): Optional. The channel notices are posted to: pick it from the list once the bot token is saved, or type its ID (e.g. C0123ABCD, in Slack under the channel's name → About). Leave it empty if this connector won't send notices.
+- `notifyChannel` (Default notices channel; text): Optional. Each notice (a pipeline's Deliver step, or Settings → Notifications) chooses its own channel; this one is only used by notices that don't.
 
 What to watch (`intake[].query`). Checking it uses no AI:
 - `channels` (Channels; list of string): Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.

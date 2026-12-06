@@ -689,8 +689,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "notifications.channels": { access: "read", summary: "Connectors that can carry notices (they have a send tool).", run: () => e.noticeChannels() },
     "notifications.test": {
       access: "write",
-      summary: "Sends a test notice through a connector.",
-      run: (a: { connector: string; tool?: string }) => e.testNotice(resolve("connector", a.connector), a.tool ?? "send"),
+      summary: "Sends a test notice through a connector (optionally to a channel, for connectors like Slack).",
+      run: (a: { connector: string; tool?: string; channel?: string }) => e.testNotice(resolve("connector", a.connector), a.tool ?? "send", a.channel || undefined),
     },
 
     // ── secrets: names only ever leave the engine ──
