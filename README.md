@@ -11,6 +11,9 @@ A Windows desktop work coordinator (Electron).
 
 Workers never talk to an AI themselves, and they reach only the connectors they're granted.
 
+- [docs/USER-GUIDE.md](docs/USER-GUIDE.md): the user guide. The app shows it under Help, `ns guide`
+  prints it, and the Assistant's AI reads it. Keep it up to date with every change (see
+  [CLAUDE.md](CLAUDE.md)).
 - [docs/SPEC.md](docs/SPEC.md): how it works.
 - [docs/WRITING-MODULES.md](docs/WRITING-MODULES.md): add a connector, worker or provider.
 - [docs/PLAN.md](docs/PLAN.md): the design and what's still planned.

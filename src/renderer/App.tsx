@@ -3,6 +3,7 @@ import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
 import { cls, NavContext, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, type Nav, type PageId, type Params, type ProjectScope } from "./lib";
 import { Flow } from "./pages/Flow";
+import { Help } from "./pages/Help";
 import { Lanes } from "./pages/Lanes";
 import { Overview } from "./pages/Overview";
 import { Assistant } from "./assistant/Assistant";
@@ -181,6 +182,8 @@ export function App() {
               <Spend key={key} />
             ) : p === "pipelines" ? (
               <Pipelines key={key} />
+            ) : p === "help" ? (
+              <Help key={key} />
             ) : (
               <Settings key={key} status={status} />
             )}

@@ -102,7 +102,6 @@
   overflow-wrap: anywhere;
 }
 .as-answer {
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-width: 72ch;
 }
