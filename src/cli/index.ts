@@ -36,6 +36,7 @@ Usage: ns <command> [--json]
   verify changes <id> "notes"    Checked; the builder makes these changes
   verify preview|open|session <id> [--stop]   Preview, open the folder, continue the session
   verify chat <id> "message" [--stop]         Ask the build's session something (or stop its reply)
+  guide [topic]                  The user guide (as Help shows it), or its sections about a topic
   limits                         What holds AI work: usage limits, sign-ins, budgets
   budgets                        Budgets and this period's spend
   budgets put <file.json>        Replaces the budgets (a JSON list)
@@ -166,6 +167,8 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       return { cmd: "needs.reject", args: { id: need(b, "id"), note: str(flags.note) }, text: () => "Rejected." };
     case "answer":
       return { cmd: "needs.answer", args: { id: need(b, "id"), text: c, choice: str(flags.choice) }, text: () => "Answered." };
+    case "guide":
+      return { cmd: "help.guide", args: b ? { section: [b, c, ...rest].filter(Boolean).join(" ") } : {}, text: (r) => (r as { text: string }).text };
     case "limits":
       return { cmd: "limits.list", text: (r) => table(r, ["kind", "name", "state", "detail"]) };
     case "budgets":

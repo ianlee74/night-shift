@@ -84,57 +84,8 @@ export function useAction() {
 
 // ── navigation ──
 
-export const PAGES = [
-  { id: "overview", label: "Overview" },
-  { id: "flow", label: "Flow" },
-  { id: "lanes", label: "Lanes" },
-  { id: "work", label: "Work" },
-  { id: "needs", label: "Needs you" },
-  { id: "verify", label: "Verify" },
-  { id: "runs", label: "Runs" },
-  { id: "usage", label: "Usage" },
-  { id: "pipelines", label: "Pipelines" },
-  { id: "settings", label: "Settings" },
-] as const;
-export type PageId = (typeof PAGES)[number]["id"];
-
-/**
- * The five sections of the side menu. Each holds one or more views (the page ids above); a view
- * opened by id (a link, a notification) lands in its section.
- */
-export interface Section {
-  id: string;
-  label: string;
-  views: [{ id: PageId; label: string }, ...{ id: PageId; label: string }[]];
-  /** Page ids that open in this section without a tab of their own. */
-  also?: PageId[];
-}
-export const SECTIONS: [Section, ...Section[]] = [
-  { id: "home", label: "Home", views: [{ id: "overview", label: "Overview" }] },
-  {
-    id: "work",
-    label: "Work",
-    views: [{ id: "work", label: "Work" }],
-    also: ["needs", "verify"],
-  },
-  {
-    id: "pipelines",
-    label: "Pipelines",
-    views: [
-      { id: "pipelines", label: "Design" },
-      { id: "flow", label: "Live flow" },
-      { id: "lanes", label: "Lanes" },
-    ],
-  },
-  {
-    id: "spend",
-    label: "Spend",
-    views: [{ id: "usage", label: "Spend" }],
-    also: ["runs"],
-  },
-  { id: "settings", label: "Settings", views: [{ id: "settings", label: "Settings" }] },
-];
-export const sectionOf = (page: PageId) => SECTIONS.find((s) => s.views.some((v) => v.id === page) || s.also?.includes(page)) ?? SECTIONS[0];
+export { PAGES, SECTIONS, sectionOf, type PageId, type Section } from "../shared/nav";
+import type { PageId } from "../shared/nav";
 export type Params = Record<string, string | undefined>;
 
 export interface Nav {

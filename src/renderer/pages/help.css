@@ -1,0 +1,42 @@
+.help-page {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.help-toc {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 120px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.help-search {
+  width: 100%;
+}
+.help-toc nav {
+  display: flex;
+  flex-direction: column;
+}
+.help-toc nav a {
+  color: var(--soft);
+  text-decoration: none;
+  padding: 3px 6px;
+  border-radius: 4px;
+  line-height: 1.3;
+}
+.help-toc nav a.toc-sub {
+  padding-left: 18px;
+  font-size: 0.92em;
+  color: var(--dim);
+}
+.help-toc nav a:hover,
+.help-toc nav a.on {
+  background: var(--raised);
+  color: var(--text);
+}
+.help-body {
+  max-width: 860px;
+}

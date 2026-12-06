@@ -495,7 +495,11 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Runs** (`runs.list`) and **Usage** (`usage.summary`: range, compare, breakdowns, CSV).
 - **Pipelines:** list, templates, and the five-step editor.
 - **Settings:** connectors, workers, providers, models, budgets, notifications, modules, app.
-- **Ctrl+K** opens the command palette; **Pause all** is the global pause.
+- **Help:** the user guide ([USER-GUIDE.md](USER-GUIDE.md)) with contents and search; `/guide
+  [topic]` and `ns guide [topic]` open or print it, and command `help.guide` returns it.
+- **Ctrl+K** opens the Assistant; **Pause all** is the global pause. Every Assistant question
+  carries the user guide as trusted reference, plus the catalog's file shape and the named
+  modules' sections when the question is about pipelines.
 ## Not built yet
 
 These parts of the plan aren't built yet:
