@@ -399,8 +399,9 @@ in [GITHUB.md](GITHUB.md).
   connector delivers it. By convention a channel is any connector with a write tool
   `send {text, title?}`:
   - `discord` (a channel webhook; mentions off), `email` (SMTP: Gmail with an app password,
-    Outlook, any server; recipients come from its settings only), `slack` (posts to its
-    `notifyChannel`), `webhook` (Teams, Slack incoming webhooks, any JSON endpoint).
+    Outlook, any server; recipients come from its settings only), `slack` (posts to the
+    notice's own `channel`, else the connector's default `notifyChannel`, so one Slack
+    connector serves every channel), `webhook` (Teams, Slack incoming webhooks, any JSON endpoint).
   - A folder module can add another channel the same way; see
     [examples/notify-channel](examples/notify-channel/README.md).
   - Signing in to Gmail with Google (OAuth) isn't built; use an app password.

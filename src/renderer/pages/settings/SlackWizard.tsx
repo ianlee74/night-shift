@@ -19,7 +19,7 @@ const STEPS: Record<Mode, { id: Step; label: string }[]> = {
     { id: "choose", label: "What it's for" },
     { id: "create", label: "Make the app" },
     { id: "connect", label: "Connect" },
-    { id: "channels", label: "Pick a channel" },
+    { id: "channels", label: "Channels" },
     { id: "done", label: "Done" },
   ],
   full: [
@@ -121,14 +121,18 @@ export function SlackWizard({ existing, taken, startMode = "notices", onClose, o
         {step === "live" && id && <LiveStep id={id} onBack={back} onNext={next} onSkip={async () => (await save({ socketMode: false }), next())} turnOn={() => save({ socketMode: true })} />}
 
         {step === "channels" && id && (
-          <ChannelsStep id={id} mode={mode} appName={appName.trim() || "Night Shift"} notifyChannel={config.notifyChannel as string | undefined} save={save} onBack={back} onNext={next} />
+          <ChannelsStep id={id} mode={mode} appName={appName.trim() || "Night Shift"} onBack={back} onNext={next} />
         )}
 
         {step === "done" && id && (
           <>
             <h3>Slack is set up ✓</h3>
             {mode === "notices" ? (
-              <p>Night Shift will post its updates to the channel you picked. To choose which updates it sends, open the Notifications tab.</p>
+              <p>
+                The last step is to choose which updates go where. Each notice picks its own channel, so one Slack connection can post to as many channels as you like: open the
+                Notifications tab for notices about every pipeline, or a pipeline's Deliver step for notices about just that one, add a notice, choose this Slack connection and
+                pick a channel.
+              </p>
             ) : (
               <p>
                 Night Shift can now read the channels its app was invited to and reply in threads. The last step is to tell it what to do with those messages: on the Pipelines page, make a pipeline
@@ -362,44 +366,46 @@ function LiveStep({ id, onBack, onNext, onSkip, turnOn }: { id: string; onBack()
   );
 }
 
-function ChannelsStep({
-  id,
-  mode,
-  appName,
-  notifyChannel,
-  save,
-  onBack,
-  onNext,
-}: {
-  id: string;
-  mode: Mode;
-  appName: string;
-  notifyChannel?: string;
-  save(p: Record<string, unknown>): Promise<string>;
-  onBack(): void;
-  onNext(): void;
-}) {
+function ChannelsStep({ id, mode, appName, onBack, onNext }: { id: string; mode: Mode; appName: string; onBack(): void; onNext(): void }) {
   const [list, setList] = useState<SlackChannel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pick, setPick] = useState(notifyChannel ?? "");
+  const [pick, setPick] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
-  const load = () => {
-    setError(null);
-    call<SlackChannel[]>("slack.channels", { id })
-      .then((cs) => setList([...cs].sort((a, b) => Number(a.private) - Number(b.private) || a.name.localeCompare(b.name))))
-      .catch((e) => setError(explainSlackError((e as Error).message)));
-  };
-  useEffect(load, [id]);
-  const chosen = list?.find((c) => c.id === pick);
+  const [copied, setCopied] = useState(false);
+  // Only channels the app is in: the ones it can surely post to (and, for private ones, the only ones Slack shows it).
+  // The list refreshes every few seconds, so a channel appears soon after the app is invited to it.
+  useEffect(() => {
+    let live = true;
+    let failed = false;
+    const load = () =>
+      call<SlackChannel[]>("slack.channels", { id })
+        .then((cs) => {
+          if (!live) return;
+          failed = false;
+          setError(null);
+          setList(cs.filter((c) => c.member).sort((a, b) => a.name.localeCompare(b.name)));
+        })
+        .catch((e) => {
+          if (!live || failed) return;
+          failed = true;
+          setError(explainSlackError((e as Error).message));
+        });
+    void load();
+    const timer = setInterval(() => void load(), 5000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [id]);
   const label = (c: SlackChannel) => `${c.private ? "🔒 " : "#"}${c.name}`;
+  const chosen = list?.find((c) => c.id === pick);
   async function test() {
     setBusy(true);
     setError(null);
     setSent(null);
     try {
-      await save({ notifyChannel: pick });
-      await call("notifications.test", { connector: id });
+      await call("notifications.test", { connector: id, channel: pick });
       setSent(`Sent a test message to ${chosen ? label(chosen) : "the channel"}. Check that it arrived in Slack.`);
     } catch (e) {
       setError((e as Error).message);
@@ -407,81 +413,59 @@ function ChannelsStep({
       setBusy(false);
     }
   }
-  const invite = <span className="mono">/invite @{appName}</span>;
-  const picker = (
-    <div className="row">
-      <select aria-label="Channel for updates" value={pick} onChange={(e) => (setPick(e.target.value), setSent(null))}>
-        <option value="">{mode === "notices" ? "Choose a channel…" : "No updates (optional)"}</option>
-        {(list ?? []).map((c) => (
-          <option key={c.id} value={c.id}>
-            {label(c)}
-          </option>
-        ))}
-      </select>
-      <button className="ghost" onClick={load}>
-        Refresh list
-      </button>
-    </div>
-  );
+  const inviteText = `/invite @${appName}`;
   return (
     <>
-      {mode === "notices" ? (
-        <>
-          <h3>Where should updates go?</h3>
-          {picker}
-          <p className="dim small">Any public channel works. Don't see a private channel? In Slack, open it and type {invite}, then click Refresh list.</p>
-        </>
-      ) : (
-        <>
-          <h3>Invite the app to the channels it should read</h3>
-          <p>Night Shift can only read channels its app has joined. In Slack, open each channel people will ask in and type {invite}. Then click Refresh list.</p>
-          {list && (
-            <ul className="channel-list">
-              {list.map((c) => (
-                <li key={c.id}>
-                  {c.member ? <span className="ok-text">✓</span> : <span className="dim">–</span>} {label(c)}{" "}
-                  <span className="dim small">{c.member ? "the app is in this channel" : "not invited yet"}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <h3>Post updates too? (optional)</h3>
-          {picker}
-        </>
+      <h3>{mode === "notices" ? "Add Night Shift to the channels for updates" : "Add Night Shift to the channels it should read"}</h3>
+      <p>Night Shift only sees channels it has been added to, public or private. Channels it isn't in yet don't show up below. To add it to a channel:</p>
+      <ol className="howto">
+        <li>In Slack, open the channel.</li>
+        <li>
+          Send this message in it: <span className="mono">{inviteText}</span>{" "}
+          <button className="ghost small" onClick={() => void copy(inviteText).then(setCopied)}>
+            {copied ? "Copied" : "Copy"}
+          </button>
+          <br />
+          <span className="dim small">If Slack asks whether to add the app, click Add.</span>
+        </li>
+        <li>The channel shows up below within a few seconds. Repeat for any other channels{mode === "notices" ? " you might want updates in" : " people will ask in"}.</li>
+      </ol>
+      <p className="dim small">
+        You can add Night Shift to more channels at any time, the same way. It doesn't have to be while this guide is open.
+        {mode === "notices" && " You'll choose which channel each kind of update goes to when you set up notices."}
+      </p>
+      <h4 className="channels-head">Channels Night Shift is in</h4>
+      {list && list.length === 0 && <p className="dim">None yet. Add it to a channel as above; this list checks again every few seconds.</p>}
+      {list && list.length > 0 && (
+        <ul className="channel-list">
+          {list.map((c) => (
+            <li key={c.id}>
+              <span className="ok-text">✓</span> {label(c)}
+            </li>
+          ))}
+        </ul>
       )}
+      {list && <p className="dim small">Watching for new channels…</p>}
       {!list && !error && <p className="dim small">Loading channels…</p>}
-      {error && <p className="bad">{error}</p>}
-      {sent && <p className="ok-text">{sent}</p>}
-      <div className="wizard-nav">
-        <button className="ghost" onClick={onBack}>
-          ← Back
-        </button>
-        <span className="grow" />
-        {pick && (
-          <button disabled={busy} onClick={() => void test()}>
+      {list && list.length > 0 && (
+        <div className="row">
+          <span className="dim small">Try it (optional):</span>
+          <select aria-label="Channel for a test message" value={pick} onChange={(e) => (setPick(e.target.value), setSent(null))}>
+            <option value="">Choose a channel…</option>
+            {list.map((c) => (
+              <option key={c.id} value={c.id}>
+                {label(c)}
+              </option>
+            ))}
+          </select>
+          <button disabled={busy || !pick} onClick={() => void test()}>
             {busy ? "Sending…" : "Send a test message"}
           </button>
-        )}
-        <button
-          className="primary"
-          disabled={busy || (mode === "notices" && !pick)}
-          onClick={() =>
-            void (async () => {
-              setBusy(true);
-              try {
-                await save(pick ? { notifyChannel: pick } : { notifyChannel: undefined });
-                onNext();
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            })()
-          }
-        >
-          Next
-        </button>
-      </div>
+        </div>
+      )}
+      {error && <p className="bad">{error}</p>}
+      {sent && <p className="ok-text">{sent}</p>}
+      <Nav onBack={onBack} onNext={onNext} />
     </>
   );
 }

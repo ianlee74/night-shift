@@ -138,7 +138,9 @@ export class Engine {
       };
       const fill = (v: unknown): unknown =>
         typeof v === "string" ? v.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m) : Array.isArray(v) ? v.map(fill) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)])) : v;
-      const input = fill(r.input ?? { text: NOTIFY_TEXT[stage] ?? "#{{id}} {{title}}: {{stage}}" });
+      // A `send` notice that only chooses where it goes (e.g. a Slack channel) still gets the default message.
+      const text = NOTIFY_TEXT[stage] ?? "#{{id}} {{title}}: {{stage}}";
+      const input = fill(!r.input ? { text } : r.tool === "send" && !r.input.text ? { ...r.input, text } : r.input);
       this.track(
         this.gateway
           .callAsOwner(r.connector, r.tool, input, w.id)
@@ -153,16 +155,17 @@ export class Engine {
 
   /**
    * The notices due when work in a pipeline reaches a stage: the pipeline's own rules, then the
-   * app-wide ones that cover it. A connector and tool already sent to by the pipeline's rules
-   * isn't sent to again by an app-wide one.
+   * app-wide ones that cover it. A connector, tool and channel already sent to by the pipeline's
+   * rules isn't sent to again by an app-wide one.
    */
   private noticesFor(pipeline: string, own: NotifyRule[], stage: Stage): NotifyRule[] {
     const hit = (r: NotifyRule) => r.on.includes(stage as NotifyRule["on"][number]);
     const out = own.filter(hit);
-    const seen = new Set(out.map((r) => `${r.connector}/${r.tool}`));
+    const key = (r: NotifyRule) => `${r.connector}/${r.tool}/${typeof r.input?.channel === "string" ? r.input.channel : ""}`;
+    const seen = new Set(out.map(key));
     for (const r of this.notificationRules()) {
       if (!r.enabled || !hit(r) || (r.pipelines.length && !r.pipelines.includes(pipeline))) continue;
-      const k = `${r.connector}/${r.tool}`;
+      const k = key(r);
       if (seen.has(k)) continue;
       seen.add(k);
       out.push(r);
@@ -193,8 +196,9 @@ export class Engine {
   }
 
   /** Sends a test notice through a connector, as the owner. */
-  async testNotice(connector: string, tool = "send") {
-    await this.gateway.callAsOwner(connector, tool, { text: "This is a test notice from Night Shift. If you can read it, notices will arrive here.", title: "Test notice" });
+  async testNotice(connector: string, tool = "send", channel?: string) {
+    const input = { text: "This is a test notice from Night Shift. If you can read it, notices will arrive here.", title: "Test notice" };
+    await this.gateway.callAsOwner(connector, tool, channel ? { ...input, channel } : input);
     return { sent: true };
   }
 
