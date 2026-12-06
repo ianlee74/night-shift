@@ -41,6 +41,7 @@ export default defineProvider({
   kind: "provider",
   type: "openai",
   title: "OpenAI",
+  description: "OpenAI models by API key, for structured answers and images (not agent runs); pay per use.",
   secrets: ["apiKey"],
   secretHelp: {
     apiKey: "An OpenAI API key, from platform.openai.com → API keys.",

@@ -40,6 +40,7 @@ export default defineProvider({
   kind: "provider",
   type: "claude-code",
   title: "Claude Code",
+  description: "Runs the Claude Code program on this computer, signed in with your Claude subscription or an API key.",
   secrets: ["apiKey"],
   secretHelp: {
     apiKey: "Only for auth \"api_key\": an Anthropic API key from the Claude Console (API keys). Subscription mode uses your Claude Code sign-in instead.",
