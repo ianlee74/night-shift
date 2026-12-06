@@ -354,7 +354,7 @@ function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel
 
       <section className="card">
         <h2>Grants</h2>
-        <p className="dim small">The connectors this worker may use. Read lets it look; write lets it change things there (writes on a builder or triage go through approvals).</p>
+        <p className="dim small">The connectors this worker may use. Read lets it look; write lets it change things there directly. A write waits for your approval only where the worker's own settings ask for one (e.g. a pull request outlet's "Ask me first").</p>
         {v.grants.map((g, i) => (
           <div key={i} className="row">
             <select aria-label="Connector" value={g.connector} onChange={(e) => updG(i, { connector: e.target.value })}>

@@ -25,7 +25,14 @@ export const COMMANDS: SlashCommand[] = [
   },
   { name: "pipelines", usage: "/pipelines [name]", summary: "Opens Pipelines, or one pipeline by name.", group: "Go to" },
   { name: "spend", usage: "/spend", summary: "Opens Spend.", group: "Go to" },
-  { name: "settings", usage: "/settings [tab]", summary: "Opens Settings, or one of its tabs (connectors, workers, providers, models…).", group: "Go to" },
+  {
+    name: "guide",
+    usage: "/guide [topic]",
+    summary: "Opens Help, the user guide; with a topic, at the section about it.",
+    detail: "The topic is matched against the guide's headings: /guide routes, /guide budgets, /guide slack. To ask a question about Night Shift instead, just type it: the AI reads the same guide.",
+    group: "Go to",
+  },
+  { name: "settings", usage: "/settings [tab]", summary: "Opens Settings, or one of its tabs (connectors, workers, providers, models, budgets, projects, modules, app).", group: "Go to" },
   {
     name: "open",
     usage: "/open <name or work id>",
