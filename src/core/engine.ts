@@ -109,7 +109,7 @@ export class Engine {
     this.store.promptKeys = (module) => d.registry.workers.get(module)?.prompts ?? [];
     // Workers saved before prompt history existed get their current prompts as version 1.
     for (const w of this.store.listConfig("worker")) this.store.notePrompts(w);
-    this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log, (id) => this.woken.add(id));
+    this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log, (id) => this.woken.add(id), (pipeline, connector) => this.store.getConfig("pipeline", pipeline)?.uses[connector]);
     // Writes that say how to reverse themselves (a folder write keeps the old file) are undone on cancel.
     this.gateway.onUndo = (workId, connector, _tool, hints) => {
       for (const h of hints) this.recordCreated(workId, { connector, ref: `${h.tool} ${JSON.stringify(h.input)}`, title: h.summary, role: "change", created: true, undo: { tool: h.tool, input: h.input, summary: h.summary } });
@@ -146,7 +146,7 @@ export class Engine {
       const input = fill(!r.input ? { text } : r.tool === "send" && !r.input.text ? { ...r.input, text } : r.input);
       this.track(
         this.gateway
-          .callAsOwner(r.connector, r.tool, input, w.id)
+          .callAsOwner(r.connector, r.tool, input, w.id, w.pipeline)
           .then(() => this.store.event(id, "notify", `Sent a ${stage} notice through ${r.connector}/${r.tool}.`))
           .catch((e) => {
             this.store.event(id, "notify", `Couldn't send the ${stage} notice through ${r.connector}/${r.tool}: ${(e as Error).message}`);
@@ -167,8 +167,9 @@ export class Engine {
     const out = own.filter(hit);
     const key = (r: NotifyRule) => `${r.connector}/${r.tool}/${typeof r.input?.channel === "string" ? r.input.channel : ""}`;
     const seen = new Set(out.map(key));
+    const project = this.store.getConfig("pipeline", pipeline)?.project;
     for (const r of this.notificationRules()) {
-      if (!r.enabled || !hit(r) || (r.pipelines.length && !r.pipelines.includes(pipeline))) continue;
+      if (!r.enabled || !hit(r) || (r.pipelines.length && !r.pipelines.includes(pipeline)) || (r.projects.length && !(project && r.projects.includes(project)))) continue;
       const k = key(r);
       if (seen.has(k)) continue;
       seen.add(k);
@@ -320,6 +321,18 @@ export class Engine {
   setPaused(p: boolean) {
     this.store.setSetting("paused", p);
   }
+  /** Projects paused on their own: their pipelines take in and start nothing new. */
+  get pausedProjects(): string[] {
+    return this.store.setting<string[]>("pausedProjects", []);
+  }
+  setProjectPaused(project: string, on: boolean) {
+    const rest = this.pausedProjects.filter((x) => x !== project);
+    this.store.setSetting("pausedProjects", on ? [...rest, project] : rest);
+  }
+  /** True when nothing new may start for this pipeline: the global pause, or its project's. */
+  private onHold(p: { project?: string } | undefined) {
+    return this.paused || (!!p?.project && this.pausedProjects.includes(p.project));
+  }
 
   /** Waits for every running step and poll (tests, shutdown). */
   async idle() {
@@ -355,7 +368,7 @@ export class Engine {
     const woken = new Set(this.woken);
     this.woken.clear();
     if (!this.paused) {
-      for (const p of this.store.listConfig("pipeline")) if (p.automation) this.pollDue(p, now, false, woken);
+      for (const p of this.store.listConfig("pipeline")) if (p.automation && !this.onHold(p)) this.pollDue(p, now, false, woken);
     }
     if (now - this.lastRenew >= CLAIM_RENEW_MS) {
       this.lastRenew = now;
@@ -387,7 +400,7 @@ export class Engine {
     for (const w of this.store.listWork({ active: true })) {
       const p = this.store.getConfig("pipeline", w.pipeline);
       if (!p?.claim) continue;
-      const impl = await this.gateway.instance(w.origin_connector).catch(() => null);
+      const impl = await this.gateway.instance(w.origin_connector, w.pipeline).catch(() => null);
       if (!impl?.renew) continue;
       await impl.renew(w.origin_ref, p.claim.method, this.machineId).catch((e: Error) => this.log(`renewing the claim on ${w.origin_ref}: ${e.message}`));
     }
@@ -402,6 +415,7 @@ export class Engine {
       const worker = this.store.getConfig("worker", n.worker);
       const mod = worker && this.d.registry.workers.get(worker.module);
       if (!w || w.stage !== "needs_you" || !worker?.enabled || !mod?.answerFrom) continue;
+      if (this.onHold(this.store.getConfig("pipeline", w.pipeline))) continue;
       this.checkingAnswers.add(n.id);
       const run = (async () => {
         const got = await mod.answerFrom!(this.store.view(w), { id: n.id, question: n.question, askedAt: n.created_at }, this.ctx(w, worker, mod, mod.role, false));
@@ -443,7 +457,7 @@ export class Engine {
     if (!p) return this.setReason(w, `Pipeline "${w.pipeline}" no longer exists.`);
     const forced = w.force === FORCE_ALL;
     const go = w.force !== 0;
-    if (!forced && this.paused) return;
+    if (!forced && this.onHold(p)) return;
     if (!go && !p.automation) return this.setReason(w, `Automation is off for ${p.name}; start it with "work start-now".`);
     if (!forced && this.running.size >= this.machineCap()) return;
 
@@ -613,7 +627,7 @@ export class Engine {
 
     if (out.kind === "needs_you") {
       try {
-        for (const a of out.actions ?? []) await this.gateway.checkProposal({ worker }, a.connector, a.tool, a.input);
+        for (const a of out.actions ?? []) await this.gateway.checkProposal({ worker, pipeline: this.store.work(id)?.pipeline }, a.connector, a.tool, a.input);
       } catch (e) {
         return this.failed(id, token, e as Error);
       }
@@ -781,7 +795,7 @@ export class Engine {
   private async afterFinish(w: WorkRow) {
     const p = this.store.getConfig("pipeline", w.pipeline);
     if (p?.claim) {
-      const impl = await this.gateway.instance(w.origin_connector).catch(() => null);
+      const impl = await this.gateway.instance(w.origin_connector, w.pipeline).catch(() => null);
       await impl?.release?.(w.origin_ref, p.claim.method, this.machineId);
     }
     const fresh = this.store.work(w.id)!;
@@ -850,7 +864,7 @@ export class Engine {
         models: () => this.ai.available(),
       },
       connectors: {
-        get: (id) => this.gateway.handle({ worker, dryRun, workId: w.id }, id),
+        get: (id) => this.gateway.handle({ worker, dryRun, workId: w.id, pipeline: w.pipeline }, id),
         list: () =>
           [...new Set(worker.grants.map((g) => g.connector))].map((id) => {
             const c = this.store.getConfig("connector", id);
@@ -955,7 +969,7 @@ export class Engine {
     // Connectors may turn on the provider's own tools (e.g. native web search) and add a note to
     // the run's instructions (e.g. that their content is untrusted).
     for (const c of wanted) {
-      const impl = await this.gateway.instance(c);
+      const impl = await this.gateway.instance(c, w.pipeline);
       if (impl.instructions) notes.push(impl.instructions);
       const rt = await impl.runTools?.();
       if (rt) (tools.push(...rt.tools), allowed.push(...rt.allowed), denied.push(...(rt.denied ?? [])));
@@ -968,6 +982,7 @@ export class Engine {
         dryRun,
         connectors: wanted,
         workId: w.id,
+        pipeline: w.pipeline,
         onCall: (c) => {
           calls.push({ connector: c.connector, tool: c.tool, access: c.access, input: c.input, ok: c.ok, ...(c.error ? { error: c.error } : {}) });
           state.set(callsKey, calls);
@@ -1055,7 +1070,7 @@ export class Engine {
 
   private async pollOne(p: PipelineConfig, idx: number, cursor: string | null, now: number) {
     const ik = p.intake[idx]!;
-    const impl = await this.gateway.instance(ik.connector);
+    const impl = await this.gateway.instance(ik.connector, p.id);
     if (!impl.intake) throw new Error(`connector "${ik.connector}" has no intake`);
     const r = await impl.intake.poll(ik.query, cursor);
     for (const item of r.items) await this.take(p, ik.connector, impl, item);
@@ -1141,7 +1156,7 @@ export class Engine {
         this.store.setAction(a.id, "executing");
         let result: unknown;
         try {
-          result = await this.gateway.call({ worker, workId: n.work_id }, a.connector, a.tool, JSON.parse(a.input));
+          result = await this.gateway.call({ worker, workId: n.work_id, pipeline: this.store.work(n.work_id)?.pipeline }, a.connector, a.tool, JSON.parse(a.input));
         } catch (e) {
           const msg = (e as Error).message;
           const already = done.length ? ` Already done: ${done.map((d) => `"${d}"`).join(", ")}.` : "";
@@ -1451,7 +1466,7 @@ export class Engine {
     const u = link.undo!;
     this.track(
       this.gateway
-        .callAsOwner(link.connector, u.tool, u.input, workId)
+        .callAsOwner(link.connector, u.tool, u.input, workId, this.store.work(workId)?.pipeline)
         .then(() => this.store.event(workId, "undo", `Undone (it landed after the cancel): ${u.summary}`))
         .catch((e) => this.store.event(workId, "error", `Couldn't undo "${u.summary}": ${(e as Error).message}`)),
     );
@@ -1503,7 +1518,7 @@ export class Engine {
       }
       try {
         // The owner asked for the cancel, so this runs as the owner, like an approved action.
-        await this.gateway.callAsOwner(l.connector, l.undo.tool, l.undo.input, w.id);
+        await this.gateway.callAsOwner(l.connector, l.undo.tool, l.undo.input, w.id, w.pipeline);
         this.store.tx(() => {
           this.store.markUndone(w.id, i);
           this.store.event(w.id, "undo", `Undone: ${l.undo!.summary}`);

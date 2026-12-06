@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { STAGE_LABELS } from "../../../shared/ui";
 import { Err, Loading, Modal, Toggle } from "../../components";
 import { age, call, cls, copy, LIVE, money, ms, tokens, useAction, useCall, useNow, when } from "../../lib";
+import { ProjectTag } from "../home/ProjectNote";
 import { NeedBlock } from "./needs";
 import { callTokens, FINAL, holdReason, stageWorker, type AiCall, type Detail, type PipelineLite, type Step, type WorkerLite } from "./types";
 import { VerifyCard } from "./VerifyCard";
@@ -69,6 +70,7 @@ function useRun(id: number, full: boolean) {
 export function Inspector({
   id,
   paused,
+  pausedProjects,
   pipelines,
   workers,
   onClose,
@@ -76,6 +78,8 @@ export function Inspector({
 }: {
   id: number;
   paused: boolean;
+  /** Projects paused on their own: id and name. */
+  pausedProjects?: { id: string; name: string }[];
   pipelines: PipelineLite[];
   workers: WorkerLite[];
   onClose(): void;
@@ -135,7 +139,7 @@ export function Inspector({
   const open = w.needs.filter((n) => n.status === "open");
   const closed = w.needs.filter((n) => n.status !== "open");
   const check = w.stage === "verifying" && w.verifyCheck ? w.verifyCheck : null;
-  const hold = open.length ? null : holdReason(w, paused, pipeline, workers);
+  const hold = open.length ? null : holdReason(w, paused, pipeline, workers, pausedProjects?.find((x) => x.id === pipeline?.project)?.name);
   const canStart = !final && !w.running && w.stage !== "needs_you" && w.stage !== "verifying" && (hold?.startable ?? true);
   const undoLeft = w.stage === "cancelled" && w.links.some((l) => l.created && l.undo && !l.undone);
   const actor = workerName(stageWorker(w));
@@ -175,6 +179,7 @@ export function Inspector({
       <div className="row small">
         <StageBadge stage={w.stage} running={w.running} />
         <span className="wk-soft">{pipeline?.name ?? w.pipeline}</span>
+        <ProjectTag pipeline={w.pipeline} />
         {enteredNow && !final && <span className="dim">{age(now - enteredNow)} in this stage</span>}
         {actor && !final && (
           <span className="dim">

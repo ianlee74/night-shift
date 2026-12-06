@@ -80,7 +80,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
    * Checks a config against its zod schema and its module's own config schema. `planned` names
    * connectors and workers about to be made with it, which grants and pipelines may refer to.
    */
-  const validate = (kind: ConfigKind, raw: unknown, planned?: { connectors: Set<string>; workers: Map<string, string> }) => {
+  const validate = (kind: ConfigKind, raw: unknown, planned?: { connectors: Set<string>; workers: Map<string, string>; types?: Map<string, string> }) => {
     const parsed = CONFIG_KINDS[kind].safeParse(raw);
     if (!parsed.success) throw bad(parsed.error.issues.map((i) => `${i.path.join(".") || kind}: ${i.message}`).join("; "));
     const v = parsed.data as any;
@@ -97,6 +97,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     } else if (kind === "worker") {
       const m = r.workers.get(v.module);
       if (!m) throw bad(`Worker module "${v.module}" isn't installed.`);
+      if (v.project && !s.getConfig("project", v.project)) throw bad(`Project "${v.project}" doesn't exist.`);
       if (m.role !== v.role) throw bad(`"${v.module}" is a ${m.role} module, not ${v.role}.`);
       check(m.configSchema, v.config, m.title);
       for (const key of Object.keys(v.promptFiles ?? {}))
@@ -108,9 +109,19 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       check(m.configSchema, v.config, m.title);
       for (const f of v.failover) if (!s.getConfig("provider", f.to)) throw bad(`Failover names provider "${f.to}", which doesn't exist.`);
     } else if (kind === "pipeline") {
+      if (v.project && !s.getConfig("project", v.project)) throw bad(`Project "${v.project}" doesn't exist.`);
       const role = s.getConfig("worker", v.triage)?.role ?? planned?.workers.get(v.triage);
       if (role !== "triage") throw bad(`Triage worker "${v.triage}" doesn't exist or isn't a triage worker.`);
       for (const ik of v.intake) if (!s.getConfig("connector", ik.connector) && !planned?.connectors.has(ik.connector)) throw bad(`Intake connector "${ik.connector}" doesn't exist.`);
+      // What it uses of a connector is checked against that connector type's own shape.
+      for (const [cid, use] of Object.entries(v.uses as Record<string, unknown>)) {
+        const type = s.getConfig("connector", cid)?.type ?? planned?.types?.get(cid);
+        if (!type) throw bad(`"uses" names connector "${cid}", which doesn't exist.`);
+        const t = r.connectors.get(type);
+        if (!t?.pipelineSchema) throw bad(`A ${t?.title ?? type} connector has nothing for a pipeline to choose.`);
+        const parsed = t.pipelineSchema(z).safeParse(use);
+        if (!parsed.success) throw bad(`${cid}: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
+      }
     }
     return v;
   };
@@ -126,11 +137,13 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       ...made.pipelines.filter((c) => s.getConfig("pipeline", c.id!)).map((c) => `pipeline ${c.id}`),
     ];
     if (exist.length) throw bad(`Already exists: ${exist.join(", ")}. ${taken}`);
-    const planned = { connectors: new Set(made.connectors.map((c) => c.id!)), workers: new Map(made.workers.map((w) => [w.id!, w.role!])) };
+    const known = (project: unknown) => (typeof project === "string" && s.getConfig("project", project) ? project : undefined);
+    const planned = { connectors: new Set(made.connectors.map((c) => c.id!)), workers: new Map(made.workers.map((w) => [w.id!, w.role!])), types: new Map(made.connectors.map((c) => [c.id!, c.type!])) };
     const out = {
       connectors: made.connectors.map((c) => validate("connector", c, planned)),
-      workers: made.workers.map((w) => validate("worker", { ...w, automation: false }, planned)),
-      pipelines: made.pipelines.map((p) => validate("pipeline", { ...p, automation: false }, planned)),
+      // A project named in a file from another machine may not exist here: such configs arrive with none.
+      workers: made.workers.map((w) => validate("worker", { ...w, project: known(w.project), automation: false }, planned)),
+      pipelines: made.pipelines.map((p) => validate("pipeline", { ...p, project: known(p.project), automation: false }, planned)),
     };
     if (dryRun) return out;
     // One transaction: nothing is half-made.
@@ -153,6 +166,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         s.putConfig(kind, v);
         if (kind === "connector") await e.gateway.reset(v.id);
         if (kind === "provider") e.ai.reset(v.id);
+        if (kind === "pipeline") await e.gateway.resetPipeline(v.id);
         return v;
       },
     },
@@ -162,7 +176,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: async (a: { id: string }) => {
         const id = resolve(kind, a.id);
         if (kind === "connector") await e.gateway.reset(id);
+        if (kind === "pipeline") await e.gateway.resetPipeline(id);
         if (kind === "provider") e.ai.reset(id);
+        if (kind === "project") {
+          // Its pipelines and workers stay, with no project; its budgets and notice filters go.
+          s.tx(() => {
+            for (const p of s.listConfig("pipeline")) if (p.project === id) s.putConfig("pipeline", { ...p, project: undefined });
+            for (const w of s.listConfig("worker")) if (w.project === id) s.putConfig("worker", { ...w, project: undefined });
+          });
+          e.ai.budgets.set(e.ai.budgets.list().filter((b) => !(b.scope === "project" && b.target === id)));
+          s.setSetting("notifications", e.notificationRules().map((r) => ({ ...r, projects: r.projects.filter((x) => x !== id) })));
+          e.setProjectPaused(id, false);
+        }
         return { removed: s.deleteConfig(kind, id) };
       },
     },
@@ -180,7 +205,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const moduleTypes = () => {
     const r = e.registry;
     return [
-      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery) })),
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), pipelineSchema: schemaOf(m.pipelineSchema) })),
       ...[...r.workers.values()].map((m) => ({ kind: "worker" as const, name: m.name, title: m.title, description: m.description, role: m.role, prompts: m.prompts ?? [], secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
@@ -196,6 +221,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     ...configCommands("worker"),
     ...configCommands("connector"),
     ...configCommands("provider"),
+    ...configCommands("project"),
 
     // ── providers ──
     "provider.status": {
@@ -296,7 +322,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "budgets.set": {
       access: "write",
-      summary: "Replaces the budgets ({id, scope: app|pipeline|provider, target?, period: day|week|month, limitUsd, warnAt?, includeEquivalent?, enabled?}) and/or sets the per-item ceiling (itemUsd, null for none).",
+      summary: "Replaces the budgets ({id, scope: app|project|pipeline|provider, target?, period: day|week|month, limitUsd, warnAt?, includeEquivalent?, enabled?}) and/or sets the per-item ceiling (itemUsd, null for none).",
       run: (a: { budgets?: unknown; itemUsd?: unknown; itemIncludesEquivalent?: unknown }) => {
         if (a.budgets !== undefined) {
           try {

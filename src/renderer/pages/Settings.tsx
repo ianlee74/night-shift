@@ -8,6 +8,7 @@ import { ConnectorsTab } from "./settings/Connectors";
 import { ModelsTab } from "./settings/Models";
 import { ModulesTab } from "./settings/Modules";
 import { ReachMe } from "./settings/Notifications";
+import { ProjectsTab } from "./settings/Projects";
 import { ProvidersTab } from "./settings/Providers";
 import { WorkersTab } from "./settings/Workers";
 import "./settings/settings.css";
@@ -24,6 +25,7 @@ const TABS = [
   { id: "providers", label: "Providers" },
   { id: "models", label: "Models" },
   { id: "budgets", label: "Budgets" },
+  { id: "projects", label: "Projects" },
   { id: "modules", label: "Modules" },
   { id: "app", label: "App" },
 ] as const;
@@ -46,6 +48,7 @@ export function Settings({ status }: { status: AppStatus | null }) {
       {tab === "providers" && <ProvidersTab initial={id} />}
       {tab === "models" && <ModelsTab />}
       {tab === "budgets" && <BudgetsTab />}
+      {tab === "projects" && <ProjectsTab />}
       {tab === "modules" && <ModulesTab />}
       {tab === "app" && <AppTab status={status} onAdd={(t) => (setAddType(t), setTab("connectors"))} />}
     </div>

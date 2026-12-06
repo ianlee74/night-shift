@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
-import { cls, NavContext, PAGES, SECTIONS, sectionOf, useCall, type Nav, type PageId, type Params } from "./lib";
+import { cls, NavContext, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, type Nav, type PageId, type Params, type ProjectScope } from "./lib";
 import { Flow } from "./pages/Flow";
 import { Lanes } from "./pages/Lanes";
 import { Overview } from "./pages/Overview";
@@ -40,8 +40,19 @@ export function App() {
   const { status, error } = useStatus();
   const needs = useCall<unknown[]>("needs.list", {}, ["needs.changed", "work.changed", "app.ready"]);
   const suggestions = useSuggestions();
+  const project = useProjectScope();
   const paused = status?.paused ?? false;
-  const togglePause = () => void window.nightShift.call(paused ? "app.resume" : "app.pause");
+  // Projects paused on their own. Removed ones are left out.
+  const pausedProjects = (status?.pausedProjects ?? []).flatMap((id) => project.projects.filter((x) => x.id === id));
+  const herePaused = !!project.id && pausedProjects.some((x) => x.id === project.id);
+  const [askPause, setAskPause] = useState(false);
+  const pause = (id?: string) => {
+    setAskPause(false);
+    void window.nightShift.call("app.pause", id ? { project: id } : {});
+  };
+  const resume = (id?: string) => void window.nightShift.call("app.resume", id ? { project: id } : {});
+  // With a project chosen, Pause all asks first: this project, or everything.
+  const togglePause = () => (paused ? resume() : herePaused ? resume(project.id!) : project.id ? setAskPause((v) => !v) : pause());
 
   const nav: Nav = useMemo(() => ({ page: where.page, params: where.params, go: (page, params = {}) => setWhere((w) => ({ page, params, n: w.n + 1 })) }), [where]);
 
@@ -75,8 +86,26 @@ export function App() {
   return (
     <NavContext.Provider value={nav}>
       <Suggestions.Provider value={suggestions}>
+       <ProjectContext.Provider value={project}>
         <div className="shell">
           <nav className="side" aria-label="Sections">
+            <label className="project-pick">
+              <span className="small dim">Project</span>
+              <select
+                value={project.id ?? ""}
+                data-testid="project-switch"
+                onChange={(e) => (e.target.value === "+" ? nav.go("settings", { tab: "projects" }) : project.set(e.target.value || null))}
+                title="Show one project everywhere: Home, Work, Pipelines and Spend follow it."
+              >
+                <option value="">All projects</option>
+                {project.projects.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+                <option value="+">{project.projects.length ? "Manage projects…" : "Add a project…"}</option>
+              </select>
+            </label>
             {SECTIONS.map((s) => (
               <button key={s.id} className={cls("nav", s.id === section.id && "on")} aria-current={s.id === section.id ? "page" : undefined} onClick={() => nav.go(s.views[0].id)}>
                 {s.label}
@@ -96,9 +125,39 @@ export function App() {
               <button className={cls("ghost", palette && "on")} onClick={() => setPalette((v) => !v)} aria-pressed={palette} title="Assistant (Ctrl+K)" data-testid="assistant-toggle">
                 Assistant <span className="kbd">Ctrl K</span>
               </button>
-              <button className={paused ? "pause on" : "pause"} onClick={togglePause} disabled={!status} title="Global pause: no new work starts anywhere. Running turns finish.">
-                {paused ? "Paused · Resume" : "Pause all"}
-              </button>
+              {!paused &&
+                pausedProjects
+                  .filter((x) => x.id !== project.id)
+                  .map((x) => (
+                    <button key={x.id} className="pause on" onClick={() => resume(x.id)} title={`${x.name} is paused: nothing new starts in its pipelines. Click to resume it.`} data-testid={`resume-${x.id}`}>
+                      {x.name} paused · Resume
+                    </button>
+                  ))}
+              <span className="pause-wrap">
+                <button
+                  className={paused || herePaused ? "pause on" : "pause"}
+                  onClick={togglePause}
+                  disabled={!status}
+                  aria-expanded={project.id && !paused && !herePaused ? askPause : undefined}
+                  title={herePaused && !paused ? `${project.name} is paused: nothing new starts in its pipelines.` : "Pause: no new work starts. Running turns finish."}
+                  data-testid="pause"
+                >
+                  {paused ? "Paused · Resume" : herePaused ? `${project.name} paused · Resume` : "Pause all"}
+                </button>
+                {askPause && project.id && !paused && !herePaused && (
+                  <div className="pause-ask" role="menu" aria-label="What to pause" data-testid="pause-ask">
+                    <button role="menuitem" onClick={() => pause(project.id!)} data-testid="pause-project">
+                      Pause {project.name} only
+                    </button>
+                    <button role="menuitem" onClick={() => pause()} data-testid="pause-everything">
+                      Pause all projects
+                    </button>
+                    <button role="menuitem" className="ghost" onClick={() => setAskPause(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </span>
             </header>
             {section.views.length > 1 && (
               <div className="views" role="tablist" aria-label={`${section.label} views`}>
@@ -128,6 +187,7 @@ export function App() {
           </main>
           <Assistant open={palette} onClose={() => setPalette(false)} paused={paused} />
         </div>
+       </ProjectContext.Provider>
       </Suggestions.Provider>
     </NavContext.Provider>
   );
@@ -149,4 +209,37 @@ function useSuggestions(): Record<string, string[]> {
     for (const p of pipelines.data ?? []) for (const r of p.routes ?? []) if (r.type) kind.add(r.type);
     return { model: [...model].sort(), kind: [...kind].sort() };
   }, [models.data, workers.data, pipelines.data]);
+}
+
+/** The project switcher's state: the choice is kept on this machine; a removed project falls back to all. */
+function useProjectScope(): ProjectScope {
+  const projects = useCall<{ id: string; name: string; description?: string }[]>("project.list", {}, ["config.changed", "app.ready"]);
+  const pipelines = useCall<{ id: string; project?: string }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
+  const [chosen, setChosen] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem("ns.project");
+    } catch {
+      return null;
+    }
+  });
+  return useMemo(() => {
+    const list = projects.data ?? [];
+    const cur = list.find((x) => x.id === chosen) ?? null;
+    const of = new Map((pipelines.data ?? []).map((x) => [x.id, x.project]));
+    return {
+      id: cur?.id ?? null,
+      name: cur?.name ?? null,
+      projects: list,
+      has: (pl) => !cur || (!!pl && of.get(pl) === cur.id),
+      hasWorker: (w) => !cur || !w?.project || w.project === cur.id,
+      of: (pl) => list.find((x) => x.id === (pl ? of.get(pl) : undefined)) ?? null,
+      set: (id) => {
+        try {
+          if (id) localStorage.setItem("ns.project", id);
+          else localStorage.removeItem("ns.project");
+        } catch {}
+        setChosen(id);
+      },
+    };
+  }, [projects.data, pipelines.data, chosen]);
 }

@@ -43,6 +43,8 @@ export interface Principal {
   dryRun?: boolean;
   /** The work item the call is for, so connectors can keep per-item limits. */
   workId?: number;
+  /** The pipeline the call is made for: it reaches only what that pipeline uses of the connector. */
+  pipeline?: string;
 }
 
 export class Gateway {
@@ -55,29 +57,44 @@ export class Gateway {
     private readonly log: (m: string) => void,
     /** A connector says its intake has something new. */
     private readonly onChanged: (id: string) => void = () => {},
+    /** What a pipeline uses of a connector (its `uses` setting). None: the connector as it is. */
+    private readonly useOf: (pipeline: string, connector: string) => unknown = () => undefined,
   ) {}
 
   /** Told when a write for a work item says how to undo it (the result's `undo`). */
   onUndo?: (workId: number, connector: string, tool: string, hints: UndoHint[]) => void;
 
-  /** The running instance for a connector, created on first use. */
-  instance(id: string): Promise<ConnectorImpl> {
-    let p = this.live.get(id);
+  /**
+   * The running instance for a connector, created on first use. A pipeline that says what it uses
+   * of the connector gets its own instance that reaches only that; every other caller shares one.
+   */
+  instance(id: string, pipeline?: string): Promise<ConnectorImpl> {
+    const use = pipeline ? this.useFor(id, pipeline) : undefined;
+    const key = use !== undefined ? `${id}\n${pipeline}` : id;
+    let p = this.live.get(key);
     if (!p) {
-      p = this.create(id);
-      this.live.set(id, p);
-      p.catch(() => this.live.delete(id));
+      p = this.create(id, use);
+      this.live.set(key, p);
+      p.catch(() => this.live.delete(key));
     }
     return p;
   }
 
-  private async create(id: string): Promise<ConnectorImpl> {
+  /** What the pipeline uses of this connector, when the connector's type takes such a setting and one is set. */
+  private useFor(id: string, pipeline: string): unknown {
+    const c = this.getConnector(id);
+    if (!c || !this.registry.connectors.get(c.type)?.forPipeline) return undefined;
+    return this.useOf(pipeline, id) ?? undefined;
+  }
+
+  private async create(id: string, use?: unknown): Promise<ConnectorImpl> {
     const c = this.getConnector(id);
     if (!c) throw new Error(`No connector "${id}"`);
     if (!c.enabled) throw new Error(`Connector "${c.name}" is turned off`);
     const type = this.registry.connectors.get(c.type);
     if (!type) throw new Error(`Connector type "${c.type}" isn't installed`);
-    const config = type.configSchema ? type.configSchema(z).parse(c.config) : c.config;
+    const whole = type.configSchema ? type.configSchema(z).parse(c.config) : c.config;
+    const config = use !== undefined ? type.forPipeline!(whole, type.pipelineSchema ? type.pipelineSchema(z).parse(use) : use) : whole;
     return type.create({
       id: c.id,
       name: c.name,
@@ -89,15 +106,24 @@ export class Gateway {
     });
   }
 
-  /** Drops a running instance after its config changes. */
+  /** Drops a connector's running instances (the shared one and each pipeline's) after its config changes. */
   async reset(id: string) {
-    const p = this.live.get(id);
-    this.live.delete(id);
-    if (p) await p.then((i) => i.close?.()).catch(() => {});
+    await this.drop((key) => key === id || key.startsWith(`${id}\n`));
+  }
+
+  /** Drops the instances made for one pipeline, after what it uses changes. */
+  async resetPipeline(pipeline: string) {
+    await this.drop((key) => key.endsWith(`\n${pipeline}`));
   }
 
   async closeAll() {
-    await Promise.all([...this.live.keys()].map((id) => this.reset(id)));
+    await this.drop(() => true);
+  }
+
+  private async drop(which: (key: string) => boolean) {
+    const gone = [...this.live.entries()].filter(([key]) => which(key));
+    for (const [key] of gone) this.live.delete(key);
+    await Promise.all(gone.map(([, p]) => p.then((i) => i.close?.()).catch(() => {})));
   }
 
   grantOf(worker: WorkerConfig, connector: string): Access | undefined {
@@ -106,15 +132,15 @@ export class Gateway {
     return gs.some((g) => g.access === "write") ? "write" : "read";
   }
 
-  async tool(connector: string, tool: string): Promise<ToolDef> {
-    const t = (await (await this.instance(connector)).tools()).find((x) => x.name === tool);
+  async tool(connector: string, tool: string, pipeline?: string): Promise<ToolDef> {
+    const t = (await (await this.instance(connector, pipeline)).tools()).find((x) => x.name === tool);
     if (!t) throw new Error(`Connector "${connector}" has no tool "${tool}"`);
     return t;
   }
 
   /** Checks a proposed write before it's shown for approval. */
   async checkProposal(p: Principal, connector: string, tool: string, input?: unknown) {
-    const t = await this.tool(connector, tool);
+    const t = await this.tool(connector, tool, p.pipeline);
     const g = this.grantOf(p.worker, connector);
     if (!g) throw new GrantError(`${p.worker.name} has no grant for connector "${connector}"`);
     if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
@@ -127,11 +153,11 @@ export class Gateway {
   async call(p: Principal, connector: string, tool: string, input: unknown): Promise<unknown> {
     const g = this.grantOf(p.worker, connector);
     if (!g) throw new GrantError(`${p.worker.name} has no grant for connector "${connector}"`);
-    const t = await this.tool(connector, tool);
+    const t = await this.tool(connector, tool, p.pipeline);
     if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
     if (t.access === "write" && p.dryRun) throw new GrantError(`Dry run: ${tool} on "${connector}" would write, so it was not run`);
     const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    const r = await (await this.instance(connector)).call(tool, parsed, { workId: p.workId, worker: p.worker.id });
+    const r = await (await this.instance(connector, p.pipeline)).call(tool, parsed, { workId: p.workId, worker: p.worker.id });
     if (t.access === "write" && p.workId !== undefined && r && typeof r === "object" && "undo" in r) {
       const { undo, ...rest } = r as { undo: unknown };
       const hints = (Array.isArray(undo) ? undo : [undo]).filter((h): h is UndoHint => !!h && typeof (h as UndoHint).tool === "string" && typeof (h as UndoHint).summary === "string");
@@ -151,10 +177,10 @@ export class Gateway {
    * A call the owner set up in config (a pipeline's notify rules). No worker grant is involved; the
    * owner's own configuration is the permission. Input is still checked.
    */
-  async callAsOwner(connector: string, tool: string, input: unknown, workId?: number): Promise<unknown> {
-    const t = await this.tool(connector, tool);
+  async callAsOwner(connector: string, tool: string, input: unknown, workId?: number, pipeline?: string): Promise<unknown> {
+    const t = await this.tool(connector, tool, pipeline);
     const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    return (await this.instance(connector)).call(tool, parsed, { workId, worker: "owner" });
+    return (await this.instance(connector, pipeline)).call(tool, parsed, { workId, worker: "owner" });
   }
 
   handle(p: Principal, connector: string): ConnectorHandle {
@@ -167,7 +193,7 @@ export class Gateway {
       type: c?.type ?? "?",
       access,
       tools: async () => {
-        const all = await (await this.instance(connector)).tools();
+        const all = await (await this.instance(connector, p.pipeline)).tools();
         return access === "write" ? all : all.filter((t) => t.access === "read");
       },
       call: async <T>(tool: string, input?: unknown) => (await this.call(p, connector, tool, input)) as T,

@@ -27,6 +27,7 @@ const status = (): AppStatus => ({
   node: process.versions.node,
   electron: null,
   paused,
+  pausedProjects: [],
   storage: { driver: "node:sqlite", sqlite: "x" },
 });
 const table: CommandTable = coreCommands({

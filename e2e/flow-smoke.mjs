@@ -446,6 +446,127 @@ try {
     await page.getByRole("tab", { name: "App" }).click();
     await page.getByLabel("Dark", { exact: true }).check();
   }
+
+  // Projects: make two, put a pipeline in one, and the whole app follows the switcher.
+  await nav("Settings");
+  await page.getByRole("tab", { name: "Projects" }).click();
+  await page.getByTestId("project-name").fill("Website");
+  await page.getByTestId("project-add").click();
+  await page.getByTestId("project-website").waitFor();
+  await call("project.put", { config: { id: "ops", name: "Operations" } });
+  await page.getByTestId("project-ops").waitFor();
+  await page.screenshot({ path: path.join(shots, "p-projects.png") });
+  await nav("Pipelines");
+  await page.getByTestId("pipeline-list").locator("button.link", { hasText: "Folder to documents" }).first().click();
+  await page.getByTestId("pipeline-project").selectOption({ label: "Website" });
+  await page.getByTestId("pipeline-apply").click();
+  for (let i = 0; i < 50 && (await call("pipeline.show", { id: "docs" })).project !== "website"; i++) await page.waitForTimeout(100);
+  assert.equal((await call("pipeline.show", { id: "docs" })).project, "website", "Apply saves the pipeline's project");
+  await page.screenshot({ path: path.join(shots, "p-pipeline-project.png") });
+  const switcher = page.getByTestId("project-switch");
+  await switcher.selectOption({ label: "Website" });
+  await nav("Pipelines");
+  await page.getByTestId("pipeline-row-docs").waitFor();
+  assert.equal(await page.getByTestId("pipeline-row-d2-docs").count(), 0, "another project's pipeline is not listed");
+  await page.screenshot({ path: path.join(shots, "p-pipelines-scoped.png"), fullPage: true });
+  await nav("Home");
+  await page.getByTestId("project-scope").first().waitFor();
+  await page.getByTestId("pl-docs").waitFor();
+  assert.equal(await page.getByTestId("pl-d2-docs").count(), 0, "Home shows the project's pipelines only");
+  await page.screenshot({ path: path.join(shots, "p-home-scoped.png") });
+  await nav("Work");
+  await page.getByTestId(`work-row-${heldItem.id}`).waitFor();
+  await page.screenshot({ path: path.join(shots, "p-work-scoped.png") });
+  await nav("Spend");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(shots, "p-spend-scoped.png") });
+  await view("Pipelines", "flow");
+  await page.getByTestId("flow-triage-docs-triage").waitFor();
+  assert.equal(await page.getByTestId("flow-triage-d2-docs-triage").count(), 0, "Live flow shows the project's pipelines only");
+  await switcher.selectOption({ label: "Operations" });
+  await nav("Home");
+  await page.getByTestId("home-empty-project").waitFor();
+  await nav("Work");
+  assert.equal(await page.locator('[data-testid^="work-row-"]').count(), 0, "an empty project has no work");
+  await page.screenshot({ path: path.join(shots, "p-empty-project.png") });
+  // Figures added up on the engine follow the project too, and a project budget counts its pipelines.
+  const range = { from: Date.now() - 86_400_000, to: Date.now() + 60_000 };
+  assert.ok((await call("usage.summary", { ...range, project: "website" })).totals.runs >= 2, "the project's calls are counted");
+  assert.equal((await call("usage.summary", { ...range, project: "ops" })).totals.runs, 0, "an empty project has no calls");
+  assert.equal((await call("runs.list", { project: "ops" })).calls.length, 0);
+  await call("budgets.set", { budgets: [{ id: "web", scope: "project", target: "website", period: "day", limitUsd: 100, includeEquivalent: true }] });
+  const bl = await call("budgets.list");
+  const webBudget = (bl.budgets ?? bl.states ?? bl).find((x) => (x.budget ?? x).id === "web");
+  assert.ok(webBudget && webBudget.spent > 0, `the project budget counts its pipelines' spend: ${JSON.stringify(webBudget)}`);
+  await nav("Settings");
+  await page.getByRole("tab", { name: "Budgets" }).click();
+  await page.getByTestId("budget-web").waitFor();
+  await page.screenshot({ path: path.join(shots, "p-budgets.png"), fullPage: true });
+  await page.getByRole("tab", { name: "Workers" }).click();
+  await page.waitForTimeout(200);
+  await page.getByRole("tab", { name: "App" }).click();
+  await page.getByTestId("reach-me").waitFor();
+  await page.screenshot({ path: path.join(shots, "p-reach-me.png"), fullPage: true });
+  // Pause all asks which when a project is chosen: that project only, or everything.
+  await switcher.selectOption({ label: "Website" });
+  await page.getByTestId("pause").click();
+  await page.getByTestId("pause-ask").waitFor();
+  await page.screenshot({ path: path.join(shots, "p-pause-ask.png") });
+  await page.getByTestId("pause-project").click();
+  for (let i = 0; i < 50 && !(await call("app.status")).pausedProjects.includes("website"); i++) await page.waitForTimeout(100);
+  let stat = await call("app.status");
+  assert.deepEqual([stat.paused, stat.pausedProjects], [false, ["website"]], "only the project is paused");
+  await page.getByTestId("pause").getByText("Website paused").waitFor();
+  await switcher.selectOption("");
+  await page.getByTestId("resume-website").waitFor();
+  await page.screenshot({ path: path.join(shots, "p-paused-project.png") });
+  await page.getByTestId("resume-website").click();
+  for (let i = 0; i < 50 && (await call("app.status")).pausedProjects.length; i++) await page.waitForTimeout(100);
+  assert.deepEqual((await call("app.status")).pausedProjects, [], "the project is resumed from the top bar");
+  // With all projects shown, Pause all pauses everything at once, as before.
+  await page.getByTestId("pause").click();
+  for (let i = 0; i < 50 && !(await call("app.status")).paused; i++) await page.waitForTimeout(100);
+  assert.equal((await call("app.status")).paused, true);
+  assert.equal(await page.getByTestId("pause-ask").count(), 0, "no question when no project is chosen");
+  await page.getByTestId("pause").click();
+  for (let i = 0; i < 50 && (await call("app.status")).paused; i++) await page.waitForTimeout(100);
+  assert.equal((await call("app.status")).paused, false);
+  // An Assistant question asked while showing a project is recorded for that project.
+  const before = (await call("runs.list", { project: "website" })).calls.length;
+  await call("assistant.ask", { text: `How is Website? ASK:${JSON.stringify({ answer: "Fine." })}`, project: "website" });
+  await call("assistant.ask", { text: `How is everything? ASK:${JSON.stringify({ answer: "Fine." })}` });
+  const mine = (await call("runs.list", { project: "website" })).calls;
+  assert.equal(mine.length, before + 1, "one more call for the project, and the generic one is not counted");
+  assert.equal(mine[0].stage, "assistant");
+  const byProject = (await call("usage.summary", { ...range, to: Date.now() + 60_000, by: "project" })).breakdown.map((b) => b.key);
+  assert.ok(byProject.includes("Website") && byProject.includes("No project"), `spend by project: ${byProject}`);
+  // A GitHub connector is only the sign-in: the pipeline says which repos it works in.
+  await call("connector.put", { config: { id: "gh", name: "GitHub", type: "github", config: {}, enabled: false } });
+  const docsNow = await call("pipeline.show", { id: "docs" });
+  assert.match((await fails(() => call("pipeline.put", { config: { ...docsNow, uses: { gh: { repos: [{ repo: "nope" }] } } } }))) ?? "", /owner\/name/, "a pipeline's repos are checked");
+  await call("pipeline.put", { config: { ...docsNow, uses: { gh: { repos: [{ repo: "octo/site" }] } } } });
+  await switcher.selectOption("");
+  await nav("Pipelines");
+  await page.getByTestId("pipeline-row-docs").locator("button.link").first().click();
+  await page.getByTestId("pipeline-uses-gh").waitFor();
+  for (let i = 0; i < 50 && !(await page.getByTestId("pipeline-uses-gh").locator("input").evaluateAll((els) => els.some((e) => e.value === "octo/site"))); i++) await page.waitForTimeout(100);
+  assert.ok(await page.getByTestId("pipeline-uses-gh").locator("input").evaluateAll((els) => els.some((e) => e.value === "octo/site")), "the pipeline's repo is shown on its page");
+  await page.getByTestId("pipeline-uses-gh").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(shots, "p-pipeline-repos.png"), fullPage: true });
+  // Under "All projects" every pipeline row says which project it is in.
+  await nav("Work");
+  await page.getByTestId("project-tag").first().waitFor();
+  await page.screenshot({ path: path.join(shots, "p-project-tags.png") });
+  await call("pipeline.put", { config: docsNow });
+  await call("connector.remove", { id: "gh" });
+  // Removing a project keeps its pipelines, with no project, and the switcher falls back to all.
+  await switcher.selectOption({ label: "Website" });
+  await call("project.remove", { id: "website" });
+  assert.equal((await call("pipeline.show", { id: "docs" })).project, undefined, "the pipeline stays, with no project");
+  assert.equal(((await call("budgets.list")).budgets ?? []).some((x) => (x.budget ?? x).id === "web"), false, "its budget is removed");
+  await nav("Pipelines");
+  await page.getByTestId("pipeline-row-d2-docs").waitFor();
+  assert.equal(await switcher.inputValue(), "", "the switcher shows all projects again");
   assert.deepEqual(consoleErrors, [], "no console errors on any page");
 
   console.log(`ok: notes.txt crossed the Flow page (boxes seen busy: ${[...seen].join(", ") || "none, too quick to catch"}) and moved to done/`);

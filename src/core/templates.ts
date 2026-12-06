@@ -354,7 +354,7 @@ export const TEMPLATES: PipelineTemplate[] = [
 /** What a GitHub issues-to-PRs setup is made from; the template and the Night Shift 1 import fill it. */
 export interface GitHubSetup {
   name: string;
-  /** The GitHub connector's config. */
+  /** The GitHub connector's config. Its `repos` go on the pipeline: the connector is only the sign-in. */
   github: Record<string, unknown>;
   triage?: Record<string, unknown>;
   builder?: Record<string, unknown>;
@@ -372,12 +372,13 @@ export function githubPipeline(id: string, s: GitHubSetup): TemplateConfigs {
   const write = [{ connector: gh, access: "write" as const }];
   const every = s.intervalSec ?? 300;
   const on = { triage: true, ready: true, maintenance: true, ...s.intake };
+  const { repos, ...account } = s.github;
   const kinds = [
     { type: "code-change", description: "A change to the code for a GitHub issue" },
     { type: "pr-maintenance", description: "Fix an open pull request that conflicts or fails checks" },
   ];
   return {
-    connectors: [{ id: gh, name: `${s.name}: GitHub`, type: "github", config: s.github, enabled: true }],
+    connectors: [{ id: gh, name: `${s.name}: GitHub`, type: "github", config: account, enabled: true }],
     workers: [
       { id: ids.triage, name: `${s.name}: triage`, role: "triage", module: "github-triage", grants: write, config: s.triage ?? {} },
       { id: ids.builder, name: `${s.name}: code builder`, role: "builder", module: "code-builder", grants: write, accepts: kinds, config: s.builder ?? {} },
@@ -388,6 +389,7 @@ export function githubPipeline(id: string, s: GitHubSetup): TemplateConfigs {
       {
         id,
         name: s.name,
+        ...(Array.isArray(repos) && repos.length ? { uses: { [gh]: { repos } } } : {}),
         intake: [
           ...(on.triage ? [{ connector: gh, query: { queue: "triage" }, intervalSec: every }] : []),
           ...(on.ready ? [{ connector: gh, query: { queue: "ready" }, intervalSec: every }] : []),

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Err, Loading } from "../../components";
-import { call, copy, download, useAction, useCall } from "../../lib";
+import { call, copy, download, useAction, useCall, useProject } from "../../lib";
+import { putInProject } from "./parts";
 import "./pipeline.css";
 
 /** A pipeline as a file: the YAML that `pipeline.export` writes, and importing one (`pipeline.import`). */
@@ -42,18 +43,40 @@ export function ExportView({ id, dirty }: { id: string; dirty: boolean }) {
   );
 }
 
-/** Paste or choose a pipeline file, check it, then import it. Everything it makes arrives stopped. */
+/**
+ * Paste or choose a pipeline file, check it, then import it. Everything it makes arrives stopped,
+ * and in the project chosen in the switcher when there is one.
+ */
 export function ImportBox({ onMade }: { onMade?(id: string): void }) {
   const [yaml, setYaml] = useState("");
   const [checked, setChecked] = useState<Imported | null>(null);
   const [made, setMade] = useState<Imported | null>(null);
   const act = useAction();
-  const edit = (v: string) => (setYaml(v), setChecked(null), setMade(null), act.setError(null));
+  const project = useProject();
+  // Where the import ended up: the chosen project's name, or why it couldn't be put there.
+  const [placed, setPlaced] = useState<{ name: string; error?: string } | null>(null);
+  const edit = (v: string) => (setYaml(v), setChecked(null), setMade(null), setPlaced(null), act.setError(null));
+  // The import command takes no project, so what it made is put in the chosen one right after.
+  const run = async () => {
+    const r = await call<Imported>("pipeline.import", { yaml, dryRun: false });
+    if (project.id && project.name) {
+      try {
+        await putInProject(project.id, { pipelines: r.pipelines.map((x) => x.id), workers: r.workers.map((x) => x.id) });
+        setPlaced({ name: project.name });
+      } catch (err) {
+        setPlaced({ name: project.name, error: (err as Error).message });
+      }
+    }
+    // Shown only now, so "Open" can't be pressed before the project is saved.
+    setMade(r);
+    return r;
+  };
   const names = (r: Imported) => [...r.pipelines.map((x) => `pipeline ${x.name}`), ...r.workers.map((x) => `${x.role} ${x.name}`), ...r.connectors.map((x) => `connector ${x.name}`)].join(", ");
   return (
     <div className="pl-file" data-testid="pipeline-import">
       <p className="dim" style={{ marginTop: 0 }}>
         Paste a pipeline file here or choose one. It is checked first; the pipeline and its workers arrive stopped, so review them, then Start.
+        {project.name && <span data-testid="import-project"> It will be added to {project.name}.</span>}
       </p>
       <div className="row" style={{ marginBottom: 8 }}>
         <label className="pl-note" htmlFor="pl-import-file">
@@ -73,12 +96,19 @@ export function ImportBox({ onMade }: { onMade?(id: string): void }) {
       <Err error={act.error} />
       {checked && !made && (
         <p className="ok-text small" data-testid="import-checked">
-          It passes its check. It would make: {names(checked)}.
+          It passes its check. It would make{project.name ? ` in ${project.name}` : ""}: {names(checked)}.
         </p>
       )}
       {made && (
         <div data-testid="import-made">
-          <p className="ok-text small">Imported, stopped: {names(made)}.</p>
+          <p className="ok-text small">
+            Imported, stopped{placed && !placed.error ? `, in ${placed.name}` : ""}: {names(made)}.
+          </p>
+          {placed?.error && (
+            <p className="bad small">
+              It couldn't all be added to {placed.name} ({placed.error}). Set the project on the pipeline's page and on its workers in Settings.
+            </p>
+          )}
           {made.secrets.length > 0 && <p className="small">Set these secrets in Settings before you start it: {made.secrets.map((s) => `${s.id} ${s.name}`).join(", ")}.</p>}
           {made.droppedPromptFiles.length > 0 && <p className="small dim">Prompt files weren't carried over (they are paths on another machine): {made.droppedPromptFiles.map((d) => `${d.worker} ${d.key}`).join(", ")}.</p>}
           {onMade && made.pipelines[0] && (
@@ -94,7 +124,7 @@ export function ImportBox({ onMade }: { onMade?(id: string): void }) {
           <button disabled={act.busy || !yaml.trim()} onClick={() => void act.run(() => call<Imported>("pipeline.import", { yaml, dryRun: true })).then((r) => r && setChecked(r))}>
             Check it
           </button>
-          <button className="primary" disabled={act.busy || !checked} title={checked ? undefined : "Check it first"} onClick={() => void act.run(() => call<Imported>("pipeline.import", { yaml, dryRun: false })).then((r) => r && setMade(r))}>
+          <button className="primary" disabled={act.busy || !checked} title={checked ? undefined : "Check it first"} onClick={() => void act.run(run)}>
             Import, stopped
           </button>
         </div>
