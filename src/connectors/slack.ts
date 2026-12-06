@@ -170,8 +170,8 @@ export default defineConnector({
         .string()
         .regex(/^[CDG][A-Z0-9]+$/, "Pick a channel from the list, or type its ID, e.g. C0123ABCD (in Slack: channel name → About → Channel ID)")
         .optional()
-        .describe("Optional. The channel notices are posted to: pick it from the list once the bot token is saved, or type its ID (e.g. C0123ABCD, in Slack under the channel's name → About). Leave it empty if this connector won't send notices.")
-        .meta({ title: "Notices channel", suggest: "slackChannel" }),
+        .describe("Optional. Each notice (a pipeline's Deliver step, or Settings → Notifications) chooses its own channel; this one is only used by notices that don't.")
+        .meta({ title: "Default notices channel", suggest: "slackChannel" }),
     }),
   intakeQuery: (z) =>
     z
@@ -361,8 +361,16 @@ export default defineConnector({
       {
         name: "send",
         access: "write",
-        description: "Post a notice to the connector's notify channel (Settings → Notifications uses this).",
-        input: (z) => z.object({ text: z.string().min(1).max(40_000), title: z.string().max(300).optional() }),
+        description: "Post a notice to a channel (notices use this).",
+        input: (z) =>
+          z.object({
+            channel: ch(z)
+              .optional()
+              .describe("The channel to post to. Night Shift has to be in it: in Slack, send /invite @your-app-name in the channel to add it.")
+              .meta({ title: "Channel", suggest: "slackChannel" }),
+            text: z.string().min(1).max(40_000),
+            title: z.string().max(300).optional(),
+          }),
       },
       { name: "post_message", access: "write", description: "Post a new top-level message to a channel or DM.", input: (z) => z.object({ channel: ch(z), text: z.string().min(1).max(40_000) }) },
       { name: "add_reaction", access: "write", description: "Add an emoji reaction (name without colons) to a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: z.string().min(1) }) },
@@ -433,9 +441,10 @@ export default defineConnector({
             return { ref: threadRef(i.channel, i.threadTs), ts: r.ts };
           }
           case "send": {
-            if (!cfg.notifyChannel) throw new Error(`${ctx.name} has no notify channel; set notifyChannel in its settings`);
-            const r = await api("chat.postMessage", { channel: cfg.notifyChannel, text: i.title ? `*${i.title}*\n${i.text}` : i.text, unfurl_links: false }).catch((e) => postFailed(e, cfg.notifyChannel!));
-            return { ref: threadRef(r.channel ?? cfg.notifyChannel, r.ts), ts: r.ts };
+            const channel: string | undefined = i.channel || cfg.notifyChannel;
+            if (!channel) throw new Error(`Choose a Slack channel for this notice (${ctx.name} has no default notices channel)`);
+            const r = await api("chat.postMessage", { channel, text: i.title ? `*${i.title}*\n${i.text}` : i.text, unfurl_links: false }).catch((e) => postFailed(e, channel));
+            return { ref: threadRef(r.channel ?? channel, r.ts), ts: r.ts };
           }
           case "post_message": {
             const r = await api("chat.postMessage", { channel: i.channel, text: i.text, unfurl_links: false }).catch((e) => postFailed(e, i.channel));

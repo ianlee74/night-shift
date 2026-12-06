@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Toggle } from "../../components";
 import { call, useAction, useCall } from "../../lib";
-import { freeId } from "./shared";
+import { freeId, SlackChannelPick } from "./shared";
 
 /**
  * Notifications: app-wide notices. Night Shift only decides *what* to say and *when*; how it's
@@ -50,6 +50,8 @@ export function NotificationsTab({ onAdd }: { onAdd(type: string): void }) {
   const [draft, setDraft] = useState<Rule[] | null>(null);
   const save = useAction();
   const test = useAction();
+  const ruleTest = useAction();
+  const [tested, setTested] = useState<string | null>(null);
   useEffect(() => {
     if (rules.data && draft === null) setDraft(rules.data);
   }, [rules.data, draft]);
@@ -79,9 +81,13 @@ export function NotificationsTab({ onAdd }: { onAdd(type: string): void }) {
                     <b>{c.name}</b> <span className="dim small">{c.type}</span>
                   </td>
                   <td style={{ textAlign: "right" }}>
-                    <button disabled={test.busy} onClick={() => void test.run(() => call("notifications.test", { connector: c.id }), `Sent a test notice to ${c.name}.`)}>
-                      Send test
-                    </button>
+                    {c.type === "slack" ? (
+                      <span className="dim small">Each notice picks its channel; test it from the notice below.</span>
+                    ) : (
+                      <button disabled={test.busy} onClick={() => void test.run(() => call("notifications.test", { connector: c.id }), `Sent a test notice to ${c.name}.`)}>
+                        Send test
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -103,7 +109,7 @@ export function NotificationsTab({ onAdd }: { onAdd(type: string): void }) {
       <section className="card">
         <h2>Notices</h2>
         <p className="dim small">
-          These apply to every pipeline, or only the ones you pick. A pipeline can also have its own notices (Pipelines → Deliver); when both would send to the same connector, it's sent once. Needs-you notices stay until you answer; the overview only changes their colour as they age.
+          These apply to every pipeline, or only the ones you pick. A pipeline can also have its own notices (Pipelines → Deliver); when both would send to the same connector (and channel), it's sent once. Needs-you notices stay until you answer; the overview only changes their colour as they age.
         </p>
         <div className="list-rows">
           {draft.map((r, i) => (
@@ -124,6 +130,19 @@ export function NotificationsTab({ onAdd }: { onAdd(type: string): void }) {
                   </select>
                 </Field>
                 <span className="grow" />
+                <button
+                  className="ghost"
+                  disabled={ruleTest.busy}
+                  title="Sends a test message the way this notice would."
+                  onClick={() =>
+                    void (setTested(r.id), ruleTest).run(
+                      () => call("notifications.test", { connector: r.connector, tool: r.tool, channel: typeof r.input?.channel === "string" ? r.input.channel : undefined }),
+                      `Sent a test notice${r.name ? ` for “${r.name}”` : ""}.`,
+                    )
+                  }
+                >
+                  Send test
+                </button>
                 <button className="ghost" onClick={() => setDraft(draft.filter((_, j) => j !== i))}>
                   Remove
                 </button>
@@ -142,11 +161,28 @@ export function NotificationsTab({ onAdd }: { onAdd(type: string): void }) {
                     <Toggle key={p.id} on={r.pipelines.includes(p.id)} label={p.name} onChange={(v) => upd(i, { pipelines: v ? [...r.pipelines, p.id] : r.pipelines.filter((x) => x !== p.id) })} />
                   ))}
               </div>
+              {cs.find((c) => c.id === r.connector)?.type === "slack" && (
+                <SlackChannelPick
+                  connector={r.connector}
+                  value={typeof r.input?.channel === "string" ? r.input.channel : undefined}
+                  onChange={(ch) => {
+                    const { channel: _, ...rest } = r.input ?? {};
+                    const next = ch ? { ...rest, channel: ch } : rest;
+                    upd(i, { input: Object.keys(next).length ? next : undefined });
+                  }}
+                />
+              )}
+              {tested === r.id && <Err error={ruleTest.error} />}
+              {tested === r.id && ruleTest.done && <p className="ok-text small">{ruleTest.done}</p>}
               <Field label="Message (optional)" help={`Leave empty for the default message. May use ${VARS}.`}>
                 <input
                   value={typeof r.input?.text === "string" ? r.input.text : ""}
                   placeholder="e.g. {{pipeline}}: #{{id}} {{title}} is {{stage}} {{url}}"
-                  onChange={(e) => upd(i, { input: e.target.value ? { ...(r.input ?? {}), text: e.target.value } : undefined })}
+                  onChange={(e) => {
+                    const { text: _, ...rest } = r.input ?? {};
+                    const next = e.target.value ? { ...rest, text: e.target.value } : rest;
+                    upd(i, { input: Object.keys(next).length ? next : undefined });
+                  }}
                 />
               </Field>
             </div>
