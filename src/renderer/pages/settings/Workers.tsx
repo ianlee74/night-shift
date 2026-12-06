@@ -4,10 +4,12 @@ import { call, cls, useAction, useCall } from "../../lib";
 import type { Connector } from "./Connectors";
 import { lineDiff } from "../../../shared/diff";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
+import "./settings.css";
 
 /**
- * Workers: add from a module's preset, then its schema form, grants, what it accepts, provider,
- * automation, cap, interval and model overrides. A worker that can both read the open web and
+ * Workers: add from a module's preset, then how it starts work (Automatic, or Manual: every item
+ * waits for "Start now", meant for testing), its schema form, grants, what it accepts, provider,
+ * cap, interval and model overrides. A worker that can both read the open web and
  * write anywhere is flagged: text from a web page could steer its writes.
  */
 
@@ -98,10 +100,15 @@ export function WorkersTab({ initial }: { initial?: string }) {
                     <li key={w.id}>
                       <button className={cls("pick", w.id === current?.id && !draft && "on")} onClick={() => (setDraft(null), setSel(w.id))}>
                         <b>{w.name}</b>
-                        <span className="dim small">
+                        <span className="dim small mono">
                           {w.module}
-                          {!w.enabled ? " · off" : !w.automation ? " · automation off" : ""}
+                          {!w.enabled ? " · off" : ""}
                         </span>
+                        {w.enabled && !w.automation && (
+                          <span className="badge amber" data-testid={`worker-manual-${w.id}`} title="Manual: every item waits for you to press Start now on it, even while its pipeline is running.">
+                            Manual
+                          </span>
+                        )}
                         {webAndWrite(w, cs) && <WebWriteBadge />}
                       </button>
                     </li>
@@ -204,7 +211,7 @@ function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel
         <div className="row">
           <h2 style={{ margin: 0 }}>{isNew ? `New ${v.role}` : w.name}</h2>
           <span className="badge">{v.role}</span>
-          <span className="dim small">{v.module}</span>
+          <span className="dim small mono">{v.module}</span>
           {risky && <WebWriteBadge />}
           <span className="grow" />
           {isNew ? (
@@ -230,15 +237,33 @@ function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel
         {type?.description && <p className="dim">{type.description}</p>}
         <div className="row">
           <Field label="Id">
-            <input value={v.id} disabled={!isNew} onChange={(e) => set({ id: e.target.value })} />
+            <input className="mono" value={v.id} disabled={!isNew} onChange={(e) => set({ id: e.target.value })} />
           </Field>
           <Field label="Name">
             <input value={v.name} onChange={(e) => set({ name: e.target.value })} />
           </Field>
-        </div>
-        <div className="row">
           <Toggle on={v.enabled} onChange={(on) => set({ enabled: on })} label="Enabled" />
-          <Toggle on={v.automation} onChange={(on) => set({ automation: on })} label="Automation (starts work by itself)" />
+        </div>
+        <div className="set-mode">
+          <span className="field-label" id="worker-mode-label">
+            Starts work
+          </span>
+          <div className="row">
+            <div className="set-seg" role="radiogroup" aria-labelledby="worker-mode-label">
+              <button type="button" role="radio" aria-checked={v.automation} data-testid="worker-mode-auto" onClick={() => set({ automation: true })}>
+                Automatic
+              </button>
+              <button type="button" role="radio" aria-checked={!v.automation} className="manual" data-testid="worker-mode-manual" onClick={() => set({ automation: false })}>
+                Manual
+              </button>
+            </div>
+            {v.automation !== w.automation && !isNew && <span className="dim small">Save to apply.</span>}
+          </div>
+          <span className="dim small" data-testid="worker-mode-help">
+            {v.automation
+              ? "Automatic: it starts each item by itself while its pipeline is running."
+              : "Manual: it holds every item until you press Start now on it, even while the pipeline is running. Useful while you test a new pipeline."}
+          </span>
         </div>
         <div className="row">
           <Field label="Provider">

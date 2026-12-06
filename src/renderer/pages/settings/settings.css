@@ -1,0 +1,126 @@
+/* Settings tabs: compact rows, the Automatic / Manual switch, and small blocks inside a card. */
+
+.set-block {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.set-block > h3.cap {
+  margin: 0 0 8px;
+}
+.set-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.set-rows {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+.set-rows > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.set-rows > li.set-rule {
+  display: block;
+}
+button.link.set-rule-name {
+  color: var(--text);
+  font-weight: 600;
+}
+.set-rule-edit {
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+/* A two-way switch: Automatic / Manual. */
+.set-seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.set-seg button {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+  padding: 5px 14px;
+}
+.set-seg button + button {
+  border-left: 1px solid var(--border);
+}
+.set-seg button[aria-checked="true"] {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+.set-seg button.manual[aria-checked="true"] {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.set-seg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.set-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+
+/* Technical detail one click away. */
+details.set-details {
+  margin: 0 0 12px;
+}
+details.set-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--dim);
+  padding: 2px 0;
+}
+details.set-details > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+details.set-details[open] > summary {
+  margin-bottom: 8px;
+}
+
+/* Key / value lines (About, a budget's figures). */
+.set-kv {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+.set-kv dt {
+  color: var(--dim);
+}
+.set-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.set-budget-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.set-budget-head .fig {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+  color: var(--dim);
+}

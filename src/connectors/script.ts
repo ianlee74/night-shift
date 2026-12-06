@@ -19,7 +19,7 @@ const MAX_OUT = 10 * 1024 * 1024;
 const MAX_ERR = 64 * 1024;
 const SNIPPET = 500;
 
-const ITEM_FORMAT =
+export const ITEM_FORMAT =
   "Each work item is a JSON object with ref (a stable id, the same every time the item is printed), title, and optionally body (the description), url, version (change it when the item changes) and data (anything else).";
 
 interface ScriptConfig {
