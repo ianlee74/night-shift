@@ -8,7 +8,10 @@ import { TASK_KINDS } from "./ai.js";
  */
 
 /** Stages a notice can be sent on. */
-export const NOTIFY_STAGES = ["done", "failed", "needs_you", "verifying", "cancelled", "monitoring", "waiting"] as const;
+export const NOTIFY_STAGES = ["done", "failed", "needs_you", "verifying", "cancelled", "monitoring", "waiting", "building"] as const;
+
+/** Every stage, for a notice's `from` (the stage the work was in just before). */
+export const NOTIFY_FROM_STAGES = ["intake", "triaging", "ready", "waiting", "building", "verifying", "delivering", "monitoring", "needs_you", "done", "failed", "cancelled"] as const;
 
 const id = z
   .string()
@@ -18,12 +21,20 @@ const id = z
  * A notice: when work reaches one of `on`, call `connector`'s `tool` (by convention `send`, which
  * takes `{ text, title? }`). `input` may use {{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}},
  * {{url}} and {{pipeline}}; without it, the tool gets `{ text }` with a short default message.
+ * `worker` and `from` narrow it to one step of the pipeline (set in the Flow editor).
  */
 export const NotifyRule = z.object({
   on: z.array(z.enum(NOTIFY_STAGES)).min(1).describe("The stages that send it."),
   connector: id.describe("Which connector sends it."),
   tool: z.string().default("send").describe("The connector's tool that sends it."),
   input: z.record(z.string(), z.unknown()).optional().describe("What to give the tool; text may use {{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}}, {{url}} and {{pipeline}}."),
+  /**
+   * A notice on one step: sent only when it happens at this worker's step (the worker that asked,
+   * failed, or just finished). Leave out for the whole pipeline.
+   */
+  worker: id.optional().describe("Only when it happens at this worker's step. Leave out for the whole pipeline."),
+  /** Only when the work was in one of these stages just before (e.g. monitoring, for work a monitor sent back). */
+  from: z.array(z.enum(NOTIFY_FROM_STAGES)).min(1).optional().describe("Only when the work was in one of these stages just before."),
 });
 export type NotifyRule = z.infer<typeof NotifyRule>;
 

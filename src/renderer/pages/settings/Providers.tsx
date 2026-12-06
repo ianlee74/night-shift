@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../components";
 import { call, cls, useAction, useCall } from "../../lib";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
+import "./settings.css";
 
 /**
  * Providers: the AI providers, their status (checked when you press it, since it can use quota),
@@ -59,7 +60,7 @@ export function ProvidersTab({ initial }: { initial?: string }) {
               <li key={p.id}>
                 <button className={cls("pick", p.id === current?.id && !draft && "on")} onClick={() => (setDraft(null), setSel(p.id))}>
                   <b>{p.name}</b>
-                  <span className="dim small">
+                  <span className="dim small mono">
                     {p.type}
                     {p.isDefault ? " · default" : ""}
                   </span>
@@ -130,7 +131,7 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
       <section className="card">
         <div className="row">
           <h2 style={{ margin: 0 }}>{isNew ? `New ${type?.title ?? p.type}` : p.name}</h2>
-          <span className="badge">{p.type}</span>
+          <span className="badge mono">{p.type}</span>
           <span className="grow" />
           {isNew ? (
             <button onClick={onCancel}>Cancel</button>
@@ -149,7 +150,7 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
         {!type && <p className="warn-box">The "{p.type}" provider type isn't installed.</p>}
         <div className="row">
           <Field label="Id">
-            <input value={v.id} disabled={!isNew} onChange={(e) => setV({ ...v, id: e.target.value })} />
+            <input className="mono" value={v.id} disabled={!isNew} onChange={(e) => setV({ ...v, id: e.target.value })} />
           </Field>
           <Field label="Name">
             <input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} />
@@ -262,7 +263,7 @@ function FailoverList({ value, others, name, onChange }: { value: Failover[]; ot
               </div>
               <div className="row">
                 <Field label="Model (blank: its own routing)">
-                  <input value={f.model ?? ""} onChange={(e) => set(i, { model: e.target.value || undefined })} />
+                  <input className="mono" value={f.model ?? ""} onChange={(e) => set(i, { model: e.target.value || undefined })} />
                 </Field>
                 <Field label="Only while today's failover spend is under ($, blank: no limit)">
                   <input

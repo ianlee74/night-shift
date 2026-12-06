@@ -2,11 +2,14 @@ import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Toggle } from "../../components";
 import { call, useAction, useCall } from "../../lib";
 import { freeId, SlackChannelPick } from "./shared";
+import "./settings.css";
 
 /**
- * Notifications: app-wide notices. Night Shift only decides *what* to say and *when*; how it's
- * delivered is up to the connector (Discord, Email, Slack, a webhook, or any module whose
- * connector has a `send` tool).
+ * "Where to reach me" (Settings → App): the app-wide notices. A notice about one pipeline step is
+ * set on that step in the Flow editor; these are where everything else goes (a budget reached, a
+ * provider paused, the app needs you). Windows notifications and their quiet hours come first, then
+ * the connectors that can send, then the rules. Night Shift decides what to say and when; the
+ * connector delivers it.
  */
 
 interface Rule {
@@ -23,6 +26,10 @@ interface Channel {
   id: string;
   name: string;
   type: string;
+}
+interface NotifySettings {
+  enabled: boolean;
+  quiet: { from: string; to: string } | null;
 }
 
 const STAGES: [string, string][] = [
@@ -43,11 +50,69 @@ const KINDS: [string, string][] = [
 
 const VARS = "{{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}}, {{url}}, {{pipeline}}";
 
-export function NotificationsTab({ onAdd }: { onAdd(type: string): void }) {
+export function ReachMe({ onAdd }: { onAdd(type: string): void }) {
+  return (
+    <section className="card" data-testid="reach-me">
+      <h2>Where to reach me</h2>
+      <p className="dim small">
+        A notice about one pipeline step is set on that step, in the pipeline's Flow editor. This is where the rest goes: work that needs you or failed, a provider that signed out, a budget
+        reached.
+      </p>
+      <DesktopNotices />
+      <Rules onAdd={onAdd} />
+    </section>
+  );
+}
+
+/** Windows notifications: on or off, and quiet hours (held notices arrive as one when they end). */
+function DesktopNotices() {
+  const s = useCall<NotifySettings>("notify.settings", {}, ["app.ready"]);
+  const act = useAction();
+  const set = (patch: Partial<NotifySettings>) => void act.run(() => call<NotifySettings>("notify.set", patch)).then((r) => r && s.setData(r));
+  const d = s.data;
+  const time = /^\d{1,2}:\d{2}$/;
+  return (
+    <div className="set-block" data-testid="desktop-notices">
+      <h3 className="cap">Windows notifications</h3>
+      {!d ? (
+        s.error ? null : (
+          <Loading />
+        )
+      ) : (
+        <div className="row">
+          <Toggle on={d.enabled} disabled={act.busy} onChange={(v) => set({ enabled: v })} label="Show a Windows notification" />
+          <Toggle on={!!d.quiet} disabled={act.busy || !d.enabled} onChange={(v) => set({ quiet: v ? { from: "22:00", to: "07:00" } : null })} label="Quiet hours" />
+          {d.quiet && (
+            <>
+              <label className="set-inline">
+                from
+                <input type="time" className="mono" aria-label="Quiet hours start" value={d.quiet.from.padStart(5, "0")} disabled={!d.enabled} onChange={(e) => time.test(e.target.value) && set({ quiet: { from: e.target.value, to: d.quiet!.to } })} />
+              </label>
+              <label className="set-inline">
+                to
+                <input type="time" className="mono" aria-label="Quiet hours end" value={d.quiet.to.padStart(5, "0")} disabled={!d.enabled} onChange={(e) => time.test(e.target.value) && set({ quiet: { from: d.quiet!.from, to: e.target.value } })} />
+              </label>
+            </>
+          )}
+        </div>
+      )}
+      <p className="dim small">Shown when something needs you, a provider needs a sign-in, or work fails. During quiet hours they are held and arrive as one when the hours end.</p>
+      <Err error={s.error ?? act.error} />
+    </div>
+  );
+}
+
+const stageWords = (on: string[]) =>
+  STAGES.filter(([s]) => on.includes(s))
+    .map(([, l]) => l.toLowerCase())
+    .join(", ") || "never";
+
+function Rules({ onAdd }: { onAdd(type: string): void }) {
   const rules = useCall<Rule[]>("notifications.list", {}, ["config.changed", "app.ready"]);
   const channels = useCall<Channel[]>("notifications.channels", {}, ["config.changed", "app.ready"]);
   const pipelines = useCall<{ id: string; name: string }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
   const [draft, setDraft] = useState<Rule[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const save = useAction();
   const test = useAction();
   const ruleTest = useAction();
@@ -62,139 +127,154 @@ export function NotificationsTab({ onAdd }: { onAdd(type: string): void }) {
   const ps = pipelines.data ?? [];
   const dirty = JSON.stringify(draft) !== JSON.stringify(rules.data);
   const upd = (i: number, patch: Partial<Rule>) => setDraft(draft.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const add = () => {
+    const id = freeId("notice", draft.map((r) => r.id));
+    setDraft([...draft, { id, on: ["failed", "needs_you"], connector: cs[0]!.id, tool: "send", pipelines: [], enabled: true }]);
+    setOpen(id);
+  };
 
   return (
-    <div className="stack">
-      <section className="card">
-        <h2>Where notices go</h2>
-        <p className="dim">
-          Notices go out through a connector that can send: Discord, Email (Gmail with an app password, Outlook, any mail server), a Slack channel, a webhook, or a connector module you add. Night Shift decides what to say and when; the connector delivers it.
-        </p>
+    <>
+      <div className="set-block">
+        <h3 className="cap">Other places</h3>
         {!cs.length ? (
           <Empty>No connector can send notices yet. Add one:</Empty>
         ) : (
-          <table className="list">
-            <tbody>
-              {cs.map((c) => (
-                <tr key={c.id}>
-                  <td>
-                    <b>{c.name}</b> <span className="dim small">{c.type}</span>
-                  </td>
-                  <td style={{ textAlign: "right" }}>
-                    {c.type === "slack" ? (
-                      <span className="dim small">Each notice picks its channel; test it from the notice below.</span>
-                    ) : (
-                      <button disabled={test.busy} onClick={() => void test.run(() => call("notifications.test", { connector: c.id }), `Sent a test notice to ${c.name}.`)}>
-                        Send test
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ul className="set-rows" data-testid="notice-channels">
+            {cs.map((c) => (
+              <li key={c.id}>
+                <b>{c.name}</b>
+                <span className="mono small dim">{c.type}</span>
+                <span className="grow" />
+                {c.type === "slack" ? (
+                  <span className="dim small">Each notice picks its channel; test it from the notice.</span>
+                ) : (
+                  <button className="ghost" disabled={test.busy} onClick={() => void test.run(() => call("notifications.test", { connector: c.id }), `Sent a test notice to ${c.name}.`)}>
+                    Send test
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
         )}
         <Err error={test.error} />
         {test.done && <p className="ok-text small">{test.done}</p>}
         <div className="row">
-          <span className="dim small">Add a channel:</span>
+          <span className="dim small">Add a place:</span>
           {KINDS.map(([t, label]) => (
             <button key={t} className="ghost" onClick={() => onAdd(t)}>
               {label}
             </button>
           ))}
         </div>
-      </section>
+      </div>
 
-      <section className="card">
-        <h2>Notices</h2>
-        <p className="dim small">
-          These apply to every pipeline, or only the ones you pick. A pipeline can also have its own notices (Pipelines → Deliver); when both would send to the same connector (and channel), it's sent once. Needs-you notices stay until you answer; the overview only changes their colour as they age.
-        </p>
-        <div className="list-rows">
-          {draft.map((r, i) => (
-            <div key={r.id} className="stack" style={{ gap: 6 }}>
-              <div className="row">
-                <Toggle on={r.enabled} label="On" onChange={(v) => upd(i, { enabled: v })} />
-                <Field label="Name">
-                  <input value={r.name ?? ""} placeholder="e.g. Failures to Discord" onChange={(e) => upd(i, { name: e.target.value || undefined })} />
-                </Field>
-                <Field label="Send through">
-                  <select value={r.connector} onChange={(e) => upd(i, { connector: e.target.value })}>
-                    {!cs.some((c) => c.id === r.connector) && <option value={r.connector}>{r.connector} (can't send)</option>}
-                    {cs.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <span className="grow" />
-                <button
-                  className="ghost"
-                  disabled={ruleTest.busy}
-                  title="Sends a test message the way this notice would."
-                  onClick={() =>
-                    void (setTested(r.id), ruleTest).run(
-                      () => call("notifications.test", { connector: r.connector, tool: r.tool, channel: typeof r.input?.channel === "string" ? r.input.channel : undefined }),
-                      `Sent a test notice${r.name ? ` for “${r.name}”` : ""}.`,
-                    )
-                  }
-                >
-                  Send test
-                </button>
-                <button className="ghost" onClick={() => setDraft(draft.filter((_, j) => j !== i))}>
-                  Remove
-                </button>
-              </div>
-              <div className="row">
-                <span>When work is</span>
-                {STAGES.map(([s, label]) => (
-                  <Toggle key={s} on={r.on.includes(s)} label={label} onChange={(v) => upd(i, { on: v ? [...r.on, s] : r.on.filter((x) => x !== s) })} />
-                ))}
-              </div>
-              <div className="row">
-                <span>In</span>
-                <Toggle on={!r.pipelines.length} label="Every pipeline" onChange={(v) => upd(i, { pipelines: v ? [] : ps.slice(0, 1).map((p) => p.id) })} />
-                {r.pipelines.length > 0 &&
-                  ps.map((p) => (
-                    <Toggle key={p.id} on={r.pipelines.includes(p.id)} label={p.name} onChange={(v) => upd(i, { pipelines: v ? [...r.pipelines, p.id] : r.pipelines.filter((x) => x !== p.id) })} />
-                  ))}
-              </div>
-              {cs.find((c) => c.id === r.connector)?.type === "slack" && (
-                <SlackChannelPick
-                  connector={r.connector}
-                  value={typeof r.input?.channel === "string" ? r.input.channel : undefined}
-                  onChange={(ch) => {
-                    const { channel: _, ...rest } = r.input ?? {};
-                    const next = ch ? { ...rest, channel: ch } : rest;
-                    upd(i, { input: Object.keys(next).length ? next : undefined });
-                  }}
-                />
-              )}
-              {tested === r.id && <Err error={ruleTest.error} />}
-              {tested === r.id && ruleTest.done && <p className="ok-text small">{ruleTest.done}</p>}
-              <Field label="Message (optional)" help={`Leave empty for the default message. May use ${VARS}.`}>
-                <input
-                  value={typeof r.input?.text === "string" ? r.input.text : ""}
-                  placeholder="e.g. {{pipeline}}: #{{id}} {{title}} is {{stage}} {{url}}"
-                  onChange={(e) => {
-                    const { text: _, ...rest } = r.input ?? {};
-                    const next = e.target.value ? { ...rest, text: e.target.value } : rest;
-                    upd(i, { input: Object.keys(next).length ? next : undefined });
-                  }}
-                />
-              </Field>
-            </div>
-          ))}
-        </div>
+      <div className="set-block">
+        <h3 className="cap">Notices</h3>
+        {!draft.length && <p className="dim small">None yet. Windows notifications above still reach you.</p>}
+        <ul className="set-rows" data-testid="notice-rules">
+          {draft.map((r, i) => {
+            const ch = cs.find((c) => c.id === r.connector);
+            const isOpen = open === r.id;
+            return (
+              <li key={r.id} className="set-rule">
+                <div className="row">
+                  <Toggle on={r.enabled} label="On" onChange={(v) => upd(i, { enabled: v })} />
+                  <button className="link set-rule-name" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : r.id)}>
+                    {r.name || `When work is ${stageWords(r.on)}`}
+                  </button>
+                  <span className="dim small">
+                    {r.name ? `${stageWords(r.on)} · ` : ""}
+                    {r.pipelines.length ? `${r.pipelines.length} pipeline${r.pipelines.length === 1 ? "" : "s"}` : "every pipeline"} → {ch?.name ?? `${r.connector} (can't send)`}
+                  </span>
+                  <span className="grow" />
+                  <button
+                    className="ghost"
+                    disabled={ruleTest.busy}
+                    title="Sends a test message the way this notice would."
+                    onClick={() =>
+                      void (setTested(r.id), ruleTest).run(
+                        () => call("notifications.test", { connector: r.connector, tool: r.tool, channel: typeof r.input?.channel === "string" ? r.input.channel : undefined }),
+                        `Sent a test notice${r.name ? ` for “${r.name}”` : ""}.`,
+                      )
+                    }
+                  >
+                    Send test
+                  </button>
+                  <button className="ghost" onClick={() => setOpen(isOpen ? null : r.id)}>
+                    {isOpen ? "Close" : "Edit"}
+                  </button>
+                  <button className="ghost" onClick={() => setDraft(draft.filter((_, j) => j !== i))}>
+                    Remove
+                  </button>
+                </div>
+                {tested === r.id && <Err error={ruleTest.error} />}
+                {tested === r.id && ruleTest.done && <p className="ok-text small">{ruleTest.done}</p>}
+                {isOpen && (
+                  <div className="set-rule-edit stack">
+                    <div className="row">
+                      <Field label="Name">
+                        <input value={r.name ?? ""} placeholder="e.g. Failures to Discord" onChange={(e) => upd(i, { name: e.target.value || undefined })} />
+                      </Field>
+                      <Field label="Send through">
+                        <select value={r.connector} onChange={(e) => upd(i, { connector: e.target.value })}>
+                          {!ch && <option value={r.connector}>{r.connector} (can't send)</option>}
+                          {cs.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                    </div>
+                    <div className="row">
+                      <span>When work is</span>
+                      {STAGES.map(([s, label]) => (
+                        <Toggle key={s} on={r.on.includes(s)} label={label} onChange={(v) => upd(i, { on: v ? [...r.on, s] : r.on.filter((x) => x !== s) })} />
+                      ))}
+                    </div>
+                    <div className="row">
+                      <span>In</span>
+                      <Toggle on={!r.pipelines.length} label="Every pipeline" onChange={(v) => upd(i, { pipelines: v ? [] : ps.slice(0, 1).map((p) => p.id) })} />
+                      {r.pipelines.length > 0 &&
+                        ps.map((p) => (
+                          <Toggle key={p.id} on={r.pipelines.includes(p.id)} label={p.name} onChange={(v) => upd(i, { pipelines: v ? [...r.pipelines, p.id] : r.pipelines.filter((x) => x !== p.id) })} />
+                        ))}
+                    </div>
+                    {ch?.type === "slack" && (
+                      <SlackChannelPick
+                        connector={r.connector}
+                        value={typeof r.input?.channel === "string" ? r.input.channel : undefined}
+                        onChange={(c) => {
+                          const { channel: _, ...rest } = r.input ?? {};
+                          const next = c ? { ...rest, channel: c } : rest;
+                          upd(i, { input: Object.keys(next).length ? next : undefined });
+                        }}
+                      />
+                    )}
+                    <Field label="Message (optional)" help={`Leave empty for the default message. May use ${VARS}.`}>
+                      <input
+                        className="mono"
+                        value={typeof r.input?.text === "string" ? r.input.text : ""}
+                        placeholder="e.g. {{pipeline}}: #{{id}} {{title}} is {{stage}} {{url}}"
+                        onChange={(e) => {
+                          const { text: _, ...rest } = r.input ?? {};
+                          const next = e.target.value ? { ...rest, text: e.target.value } : rest;
+                          upd(i, { input: Object.keys(next).length ? next : undefined });
+                        }}
+                      />
+                    </Field>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
         <div className="row">
-          <button
-            disabled={!cs.length}
-            onClick={() => setDraft([...draft, { id: freeId("notice", draft.map((r) => r.id)), on: ["failed", "needs_you"], connector: cs[0]!.id, tool: "send", pipelines: [], enabled: true }])}
-          >
+          <button disabled={!cs.length} onClick={add}>
             Add a notice
           </button>
+          <span className="dim small">When a pipeline step would send the same notice to the same place, it is sent once.</span>
           <span className="grow" />
           {dirty && (
             <button className="ghost" onClick={() => setDraft(rules.data)}>
@@ -206,12 +286,12 @@ export function NotificationsTab({ onAdd }: { onAdd(type: string): void }) {
             disabled={!dirty || save.busy || draft.some((r) => !r.on.length)}
             onClick={() => void save.run(() => call<Rule[]>("notifications.set", { rules: draft }), "Saved.").then((r) => r && (rules.setData(r), setDraft(r)))}
           >
-            Save
+            Save notices
           </button>
         </div>
         <Err error={save.error} />
         {save.done && !dirty && <p className="ok-text small">{save.done}</p>}
-      </section>
-    </div>
+      </div>
+    </>
   );
 }

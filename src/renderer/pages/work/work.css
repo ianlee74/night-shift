@@ -1,0 +1,450 @@
+/* ── Work: the ledger and the inspector beside it ── */
+.wk {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  min-width: 0;
+}
+.wk-ledger {
+  flex: 999 1 520px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Filter chips with counts */
+.wk-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.wk-chip {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+  padding: 8px 0;
+  font-size: 13px;
+}
+.wk-chip:hover:not(:disabled) {
+  color: var(--text);
+}
+.wk-chip.on {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.wk-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.wk-tools input {
+  min-width: 160px;
+}
+.wk-tools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The ledger table */
+.wk-scroll {
+  overflow-x: auto;
+}
+.wk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wk-table th {
+  text-align: left;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--dim);
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+.wk-table td {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.wk-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.wk-table tbody tr {
+  cursor: pointer;
+}
+.wk-table tbody tr:hover td,
+.wk-table tbody tr.cur td {
+  background: var(--panel);
+}
+.wk-table tbody tr.sel td {
+  background: var(--raised);
+}
+.wk-table td.wk-title {
+  width: 100%;
+  max-width: 0;
+  min-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wk-table td.wk-title button.link {
+  color: var(--text);
+  text-align: left;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.wk-table td.wk-title button.link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.wk-soft {
+  color: var(--soft);
+}
+.wk-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--soft);
+}
+.wk-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.wk-stage.run {
+  color: var(--accent);
+}
+.wk-stage.warn {
+  color: var(--warn-text);
+}
+.wk-stage.bad {
+  color: var(--bad);
+}
+.wk-stage.ok {
+  color: var(--ok);
+}
+
+/* Several alike approvals, approved together */
+.wk-group {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn-text);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 8px 12px;
+}
+.wk-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.wk-group-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.wk-group-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.wk-group-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* The inspector */
+.wk-insp {
+  flex: 1 1 420px;
+  max-width: 480px;
+  min-width: 0;
+  box-sizing: border-box;
+  margin-left: 20px;
+  padding: 14px 18px 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  font-size: 13px;
+}
+.wk-insp p {
+  margin: 0;
+}
+.wk-insp-nav {
+  margin: -4px -6px -8px 0;
+}
+.wk-back {
+  display: none;
+}
+.wk-h {
+  margin: 4px 0 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.wk-bar {
+  display: flex;
+  gap: 3px;
+}
+.wk-bar span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.wk-bar span.past {
+  background: var(--ok);
+}
+.wk-bar span.now {
+  background: var(--accent);
+}
+.wk-bar span.now.needs {
+  background: var(--warn-text);
+}
+.wk-bar span.now.failed {
+  background: var(--bad);
+}
+.wk-hold {
+  font-weight: 500;
+}
+.wk-pre,
+.wk-question {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wk-question {
+  font-weight: 500;
+}
+
+.wk-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.wk-tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+  padding: 8px 0;
+  font-size: 13px;
+}
+.wk-tab:hover:not(:disabled) {
+  color: var(--text);
+}
+.wk-tab.on {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.wk-chip:focus-visible,
+.wk-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.wk-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.wk-panel[hidden] {
+  display: none;
+}
+.wk-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.wk-block + .wk-block {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.wk-block h2,
+.wk-block p,
+.wk-block ul {
+  margin: 0;
+}
+.wk-cap {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.wk-wrap {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+/* Events, AI calls, steps */
+.wk-events,
+.wk-calls,
+.wk-steps,
+.wk-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wk-events li {
+  display: grid;
+  grid-template-columns: 104px 64px minmax(0, 1fr);
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.wk-calls li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.wk-steps {
+  max-height: 420px;
+  overflow: auto;
+}
+.wk-steps li {
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wk-steps li.tool {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+  color: var(--dim);
+}
+.wk-steps li.result {
+  color: var(--ok);
+}
+.wk-steps li.bad {
+  color: var(--bad);
+}
+.wk-links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.wk-links a {
+  color: var(--accent);
+}
+.wk-code {
+  margin: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+  color: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+}
+.wk-code.wk-raw {
+  max-height: 60vh;
+}
+
+/* Needs you and Your check inside the inspector */
+.wk-action {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wk-quote {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wk-need textarea,
+.wk-need input.grow {
+  min-width: 0;
+}
+.wk-notes {
+  width: 100%;
+  box-sizing: border-box;
+}
+.wk-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  color: var(--soft);
+}
+.wk-facts dt {
+  color: var(--dim);
+}
+.wk-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.wk-chat-log {
+  max-height: 240px;
+  overflow-y: auto;
+}
+.wk-chat-log li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Narrow: the inspector takes over, with a Back button to the ledger. */
+@media (max-width: 1100px) {
+  .wk.open .wk-ledger {
+    display: none;
+  }
+  .wk-insp {
+    flex-basis: 100%;
+    max-width: none;
+    margin-left: 0;
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+  }
+  .wk-back {
+    display: inline-block;
+  }
+  .wk-close {
+    display: none;
+  }
+}

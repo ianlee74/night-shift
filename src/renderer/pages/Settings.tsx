@@ -1,17 +1,22 @@
 import { useState } from "react";
 import type { AppStatus } from "../../shared/protocol";
-import { Err, Field, Tabs } from "../components";
+import { Err, Field, Tabs, Toggle } from "../components";
 import { call, useAction, useCall, useNav } from "../lib";
 import { getTheme, setTheme, type Theme } from "../theme";
 import { BudgetsTab } from "./settings/Budgets";
 import { ConnectorsTab } from "./settings/Connectors";
 import { ModelsTab } from "./settings/Models";
 import { ModulesTab } from "./settings/Modules";
-import { NotificationsTab } from "./settings/Notifications";
+import { ReachMe } from "./settings/Notifications";
 import { ProvidersTab } from "./settings/Providers";
 import { WorkersTab } from "./settings/Workers";
+import "./settings/settings.css";
 
-/** Settings: connectors, workers, providers, models, notifications, modules and the app itself. */
+/**
+ * Settings: connectors, workers, providers, models, budgets, modules and the app itself. Notices
+ * that belong to a pipeline step are set in the pipeline's Flow editor; the app-wide ones live in
+ * the App tab under "Where to reach me".
+ */
 
 const TABS = [
   { id: "connectors", label: "Connectors" },
@@ -19,7 +24,6 @@ const TABS = [
   { id: "providers", label: "Providers" },
   { id: "models", label: "Models" },
   { id: "budgets", label: "Budgets" },
-  { id: "notifications", label: "Notifications" },
   { id: "modules", label: "Modules" },
   { id: "app", label: "App" },
 ] as const;
@@ -27,7 +31,9 @@ type Tab = (typeof TABS)[number]["id"];
 
 export function Settings({ status }: { status: AppStatus | null }) {
   const nav = useNav();
-  const first = TABS.some((t) => t.id === nav.params.tab) ? (nav.params.tab as Tab) : "connectors";
+  // Old links to the Notifications tab land where its settings moved to.
+  const asked = nav.params.tab === "notifications" ? "app" : nav.params.tab;
+  const first = TABS.some((t) => t.id === asked) ? (asked as Tab) : "connectors";
   const [tab, setTab] = useState<Tab>(first);
   // An id from a link applies to the tab it was opened with only.
   const id = tab === first ? nav.params.id : undefined;
@@ -35,31 +41,31 @@ export function Settings({ status }: { status: AppStatus | null }) {
   return (
     <div className="stack">
       <Tabs tabs={TABS} value={tab} onChange={(v) => setTab(v as Tab)} />
-      {tab === "connectors" && <ConnectorsTab initial={id} add={addType} />}
+      {tab === "connectors" && <ConnectorsTab initial={id} add={nav.params.add ?? addType} />}
       {tab === "workers" && <WorkersTab initial={id} />}
       {tab === "providers" && <ProvidersTab initial={id} />}
       {tab === "models" && <ModelsTab />}
       {tab === "budgets" && <BudgetsTab />}
-      {tab === "notifications" && <NotificationsTab onAdd={(t) => (setAddType(t), setTab("connectors"))} />}
       {tab === "modules" && <ModulesTab />}
-      {tab === "app" && <AppTab status={status} />}
+      {tab === "app" && <AppTab status={status} onAdd={(t) => (setAddType(t), setTab("connectors"))} />}
     </div>
   );
 }
 
-function AppTab({ status }: { status: AppStatus | null }) {
+function AppTab({ status, onAdd }: { status: AppStatus | null; onAdd(type: string): void }) {
   const [theme, setT] = useState<Theme>(getTheme());
   const paused = status?.paused ?? false;
   return (
     <div className="stack">
+      <ReachMe onAdd={onAdd} />
       <section className="card">
         <h2>Theme</h2>
         <div className="row" role="radiogroup" aria-label="Theme">
           {(
             [
-              ["system", "Follow Windows"],
-              ["light", "Light"],
               ["dark", "Dark"],
+              ["light", "Light"],
+              ["system", "Follow Windows"],
             ] as const
           ).map(([v, label]) => (
             <label key={v} className="toggle">
@@ -77,6 +83,7 @@ function AppTab({ status }: { status: AppStatus | null }) {
           ))}
         </div>
       </section>
+      <Running />
       <section className="card">
         <h2>Global pause</h2>
         <p className="dim">While paused, no new work starts anywhere. Running turns finish.</p>
@@ -88,32 +95,55 @@ function AppTab({ status }: { status: AppStatus | null }) {
       {status && (
         <section className="card">
           <h2>About</h2>
-          <table className="list">
-            <tbody>
-              <tr>
-                <td>Version</td>
-                <td>{status.version}</td>
-              </tr>
-              <tr>
-                <td>Data folder</td>
-                <td className="mono">{status.home}</td>
-              </tr>
-              <tr>
-                <td>Storage</td>
-                <td>{status.storage.driver === "node:sqlite" ? `SQLite ${status.storage.sqlite}` : `unavailable: ${status.storage.error}`}</td>
-              </tr>
-              <tr>
-                <td>Runtime</td>
-                <td>
-                  Node {status.node}
-                  {status.electron ? ` · Electron ${status.electron}` : ""}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <dl className="set-kv" data-testid="about">
+            <dt>Version</dt>
+            <dd className="mono">{status.version}</dd>
+            <dt>Data folder</dt>
+            <dd className="mono">{status.home}</dd>
+            <dt>Storage</dt>
+            <dd className="mono">{status.storage.driver === "node:sqlite" ? `SQLite ${status.storage.sqlite}` : `unavailable: ${status.storage.error}`}</dd>
+            <dt>Runtime</dt>
+            <dd className="mono">
+              Node {status.node}
+              {status.electron ? ` · Electron ${status.electron}` : ""}
+            </dd>
+          </dl>
         </section>
       )}
     </div>
+  );
+}
+
+/** Starting when you sign in to the PC, and updating itself. */
+function Running() {
+  const login = useCall<{ on: boolean; available: boolean; why?: string }>("desktop.login-item", {}, ["app.ready"]);
+  const update = useCall<{ auto: boolean }>("update.settings", {}, ["app.ready"]);
+  const act = useAction();
+  return (
+    <section className="card" data-testid="app-running">
+      <h2>Starting and updates</h2>
+      <div className="stack">
+        <div>
+          <Toggle
+            on={login.data?.on ?? false}
+            disabled={!login.data?.available || act.busy}
+            onChange={(on) => void act.run(() => call<{ on: boolean }>("desktop.set-login-item", { on })).then((r) => r && login.reload())}
+            label="Start Night Shift when I sign in to this PC"
+          />
+          <div className="dim small">{login.data && !login.data.available ? (login.data.why ?? "Not available here.") : "It starts minimized. Nothing runs until a pipeline is started."}</div>
+        </div>
+        <div>
+          <Toggle
+            on={update.data?.auto ?? true}
+            disabled={!update.data || act.busy}
+            onChange={(auto) => void act.run(() => call<{ auto: boolean }>("update.set", { auto })).then((r) => r && update.setData(r))}
+            label="Update automatically"
+          />
+          <div className="dim small">Downloads in the background and installs when nothing is running.</div>
+        </div>
+      </div>
+      <Err error={act.error ?? login.error ?? update.error} />
+    </section>
   );
 }
 
@@ -133,7 +163,7 @@ function Retention() {
       </p>
       <div className="row">
         <Field label="Keep transcripts (days)">
-          <input type="number" min={0} value={shown} onChange={(e) => setDays(e.target.value)} />
+          <input type="number" className="mono" min={0} value={shown} onChange={(e) => setDays(e.target.value)} />
         </Field>
         <button
           className="primary"

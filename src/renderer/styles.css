@@ -1,25 +1,60 @@
 /*
- * Tokens. Light by default; dark follows Windows unless App settings chose a theme, which sets
- * data-theme on :root ("light" or "dark") and overrides the media query.
+ * Tokens. Dark by default. App settings can choose light or "follow Windows"; theme.ts sets
+ * data-theme on :root ("dark", "light" or "system").
  */
 :root {
+  color-scheme: dark;
+  --bg: #12151c;
+  --panel: #191d27;
+  --raised: #212634;
+  --side: #0f1218;
+  --text: #e7e9ee;
+  --soft: #c5cbd6;
+  --dim: #9aa3b2;
+  --border: #2c3342;
+  --accent: #8ea6ff;
+  --on-accent: #0b0d12;
+  --bad: #ff8a7a;
+  --bad-bg: #3a1a17;
+  --warn-bg: #3a2e12;
+  --warn-text: #f0b860;
+  --ok: #6fd3a0;
+  --flash-in: rgba(142, 166, 255, 0.35);
+  --flash-out: rgba(111, 211, 160, 0.35);
+  --flash-bad: rgba(255, 138, 122, 0.45);
+  --overlay: rgba(0, 0, 0, 0.55);
+  --grid: #262b37;
+  --axis: #394152;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-6: #9085e9;
+  --series-other: #898781;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+}
+:root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f7f9;
+  --bg: #f5f6f8;
   --panel: #ffffff;
+  --raised: #e9ecf2;
   --side: #eceef2;
-  --text: #1b1e24;
-  --dim: #5f6673;
-  --border: #d9dde4;
-  --accent: #3a6df0;
+  --text: #1b1f29;
+  --soft: #3d4553;
+  --dim: #5a6373;
+  --border: #d5dae3;
+  --accent: #3457d5;
   --on-accent: #ffffff;
-  --bad: #c0392b;
+  --bad: #b3261e;
   --bad-bg: #fde8e5;
   --warn-bg: #fff1d6;
   --warn-text: #8a5a00;
-  --ok: #1f8a4c;
-  --flash-in: rgba(58, 109, 240, 0.35);
-  --flash-out: rgba(31, 138, 76, 0.35);
-  --flash-bad: rgba(192, 57, 43, 0.4);
+  --ok: #1a7a45;
+  --flash-in: rgba(52, 87, 213, 0.35);
+  --flash-out: rgba(26, 122, 69, 0.35);
+  --flash-bad: rgba(179, 38, 30, 0.4);
   --overlay: rgba(20, 24, 32, 0.35);
   --grid: #e1e0d9;
   --axis: #c3c2b7;
@@ -30,66 +65,39 @@
   --series-5: #e87ba4;
   --series-6: #6250d6;
   --series-other: #898781;
-  font-family: "Segoe UI", system-ui, sans-serif;
-  font-size: 14px;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #111318;
-    --panel: #181b22;
-    --side: #14161c;
-    --text: #e6e8ec;
-    --dim: #9aa1ad;
-    --border: #2a2f3a;
-    --accent: #6f95ff;
-    --on-accent: #0b0d12;
-    --bad: #ff7b6b;
-    --bad-bg: #3a1a17;
-    --warn-bg: #3a2e12;
-    --warn-text: #f3c66b;
-    --ok: #5fd08f;
-    --flash-in: rgba(111, 149, 255, 0.35);
-    --flash-out: rgba(95, 208, 143, 0.35);
-    --flash-bad: rgba(255, 123, 107, 0.45);
-    --overlay: rgba(0, 0, 0, 0.55);
-    --grid: #2c2c2a;
-    --axis: #383835;
-    --series-1: #3987e5;
-    --series-2: #d95926;
-    --series-3: #199e70;
-    --series-4: #c98500;
-    --series-5: #d55181;
-    --series-6: #9085e9;
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+    color-scheme: light;
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --raised: #e9ecf2;
+    --side: #eceef2;
+    --text: #1b1f29;
+    --soft: #3d4553;
+    --dim: #5a6373;
+    --border: #d5dae3;
+    --accent: #3457d5;
+    --on-accent: #ffffff;
+    --bad: #b3261e;
+    --bad-bg: #fde8e5;
+    --warn-bg: #fff1d6;
+    --warn-text: #8a5a00;
+    --ok: #1a7a45;
+    --flash-in: rgba(52, 87, 213, 0.35);
+    --flash-out: rgba(26, 122, 69, 0.35);
+    --flash-bad: rgba(179, 38, 30, 0.4);
+    --overlay: rgba(20, 24, 32, 0.35);
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --series-1: #2a78d6;
+    --series-2: #eb6834;
+    --series-3: #1baf7a;
+    --series-4: #eda100;
+    --series-5: #e87ba4;
+    --series-6: #6250d6;
+    --series-other: #898781;
   }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #111318;
-  --panel: #181b22;
-  --side: #14161c;
-  --text: #e6e8ec;
-  --dim: #9aa1ad;
-  --border: #2a2f3a;
-  --accent: #6f95ff;
-  --on-accent: #0b0d12;
-  --bad: #ff7b6b;
-  --bad-bg: #3a1a17;
-  --warn-bg: #3a2e12;
-  --warn-text: #f3c66b;
-  --ok: #5fd08f;
-  --flash-in: rgba(111, 149, 255, 0.35);
-  --flash-out: rgba(95, 208, 143, 0.35);
-  --flash-bad: rgba(255, 123, 107, 0.45);
-  --overlay: rgba(0, 0, 0, 0.55);
-  --grid: #2c2c2a;
-  --axis: #383835;
-  --series-1: #3987e5;
-  --series-2: #d95926;
-  --series-3: #199e70;
-  --series-4: #c98500;
-  --series-5: #d55181;
-  --series-6: #9085e9;
 }
 
 * {
@@ -238,6 +246,27 @@ h3 {
 }
 .grow {
   flex: 1;
+}
+.views {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  margin: -4px 0 16px;
+}
+.view {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.view.on {
+  color: var(--text);
+  border-bottom-color: var(--accent);
 }
 .pause.on {
   background: var(--warn-bg);

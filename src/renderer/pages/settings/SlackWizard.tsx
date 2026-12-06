@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
-import { Err, Field, Modal } from "../../components";
+import { Err, Field } from "../../components";
 import { call, cls, copy, useNav } from "../../lib";
 import { explainSlackError, tokenProblem } from "../../../shared/slack-setup";
 import type { SlackChannel } from "./shared";
+import { WizardShell } from "./wizard/Frame";
 
 /**
  * Setting up Slack, one step at a time, for someone who has never made a Slack app: what Night
  * Shift should do there, a button that opens Slack with the app already filled in, where to click
  * to install it and which code to copy, a check that the code works, and a channel picked by name
  * with a test message. Makes the connector itself (or finishes setting up one that exists).
+ * It sits in the same frame as every other connector's guided setup.
  */
 
 type Mode = "notices" | "full";
@@ -71,9 +73,9 @@ export function SlackWizard({ existing, taken, startMode = "notices", onClose, o
   }
 
   return (
-    <Modal title="Set up Slack" onClose={() => onClose(id ?? undefined)} wide sticky>
-      <div className="wizard">
-        <ol className="wizard-progress" aria-label="Steps">
+    <WizardShell title="Set up Slack" type="slack" onClose={() => onClose(id ?? undefined)}>
+      <>
+        <ol className="wizard-progress" aria-label="Steps" data-testid="wizard-steps">
           {steps.map((s, i) => (
             <li key={s.id} className={cls(i === at && "on", i < at && "done")} aria-current={i === at ? "step" : undefined}>
               {i < at ? "✓ " : `${i + 1}. `}
@@ -129,9 +131,8 @@ export function SlackWizard({ existing, taken, startMode = "notices", onClose, o
             <h3>Slack is set up ✓</h3>
             {mode === "notices" ? (
               <p>
-                The last step is to choose which updates go where. Each notice picks its own channel, so one Slack connection can post to as many channels as you like: open the
-                Notifications tab for notices about every pipeline, or a pipeline's Deliver step for notices about just that one, add a notice, choose this Slack connection and
-                pick a channel.
+                The last step is to choose which updates go where. Each notice picks its own channel, so one Slack connection can post to as many channels as you like: wherever a
+                pipeline step sends a notice, choose this Slack connection and pick a channel.
               </p>
             ) : (
               <p>
@@ -148,8 +149,8 @@ export function SlackWizard({ existing, taken, startMode = "notices", onClose, o
             </div>
           </>
         )}
-      </div>
-    </Modal>
+      </>
+    </WizardShell>
   );
 }
 

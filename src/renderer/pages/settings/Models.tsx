@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChoiceList, Err, Field, Loading, Toggle, type Choice, type ModelInfoLite, type ModelsByProvider } from "../../components";
 import { call, useAction, useCall } from "../../lib";
+import "./settings.css";
 
 /**
  * Models: each provider's models (from the vendor, cached a day) with editable capability tags and
@@ -68,27 +69,33 @@ export function ModelsTab() {
           <p className="dim">No providers yet (Providers tab).</p>
         ) : (
           Object.entries(models.data).map(([pid, p]) => (
-            <div key={pid}>
+            <div key={pid} data-testid={`models-${pid}`}>
               <h3>
-                {p.name} <span className="dim small">{p.type}</span>
+                {p.name} <span className="dim small mono">{p.type}</span>
               </h3>
               {p.error && <p className="bad">{p.error}</p>}
               {!p.models.length && !p.error && <p className="dim small">This provider lists no models.</p>}
               {p.models.length > 0 && (
-                <table className="list models-table">
-                  <thead>
-                    <tr>
-                      <th>Model</th>
-                      <th>Can do</th>
-                      <th>Price</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {p.models.map((m) => (
-                      <ModelRow key={m.id} provider={pid} m={m} onSaved={() => void models.reload()} />
-                    ))}
-                  </tbody>
-                </table>
+                <details className="set-details">
+                  <summary>
+                    Details: {p.models.length} model{p.models.length === 1 ? "" : "s"}, what each can do and its price
+                    {p.models.some((m) => !m.price || !Object.values(m.price).some((x) => typeof x === "number")) ? " (some with cost unknown)" : ""}
+                  </summary>
+                  <table className="list models-table">
+                    <thead>
+                      <tr>
+                        <th>Model</th>
+                        <th>Can do</th>
+                        <th>Price</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {p.models.map((m) => (
+                        <ModelRow key={m.id} provider={pid} m={m} onSaved={() => void models.reload()} />
+                      ))}
+                    </tbody>
+                  </table>
+                </details>
               )}
             </div>
           ))

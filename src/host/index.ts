@@ -11,6 +11,9 @@ import { coreCommands, dispatch, type CommandTable } from "./commands.js";
 import { Designer, designCommands } from "./designer.js";
 import { DesktopBridge, desktopCommands } from "./desktop.js";
 import { engineCommands } from "./engine-commands.js";
+import { assistantCommands } from "./assistant.js";
+import { scriptCommands } from "./script-gen.js";
+import { workCommands } from "./work-commands.js";
 import { Notifier } from "./notifier.js";
 import { startPipeServer } from "./pipe.js";
 import { HostSecrets } from "./secrets.js";
@@ -95,6 +98,9 @@ async function main() {
     ...engineCommands({ engine, home, modulesDir, reloadModules }),
     ...desktopCommands({ desktop, notifier, store: engine.store }),
     ...designCommands(designer),
+    ...workCommands({ engine }),
+    ...scriptCommands({ engine, home, execPath: process.execPath, electron: !!process.versions.electron }),
+    ...assistantCommands({ engine, home, table: () => table }),
   };
 
   port.on("message", async (e: { data: HostRequest }) => {

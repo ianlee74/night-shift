@@ -56,6 +56,9 @@ const NOTIFY_TEXT: Partial<Record<Stage, string>> = {
   cancelled: "{{pipeline}}: #{{id}} {{title}} was cancelled.",
 };
 
+/** The default text when a monitor sends work back to its builder. */
+const REWORK_TEXT = "↩ {{pipeline}}: #{{id}} {{title}} was sent back for changes. {{url}}";
+
 const STEP_STAGE: Record<Role, Stage> = { triage: "triaging", builder: "building", outlet: "delivering", monitor: "monitoring" };
 const TASK: Record<Role, string> = { triage: "understand", builder: "build", outlet: "deliver", monitor: "monitor" };
 
@@ -100,7 +103,7 @@ export class Engine {
     this.store = new Store(d.db, this.clock);
     this.store.onMove = (id, stage, from) => {
       this.publish("work.changed", { id, stage, from });
-      if (stage !== from) this.notify(id, stage);
+      if (stage !== from) this.notify(id, stage, from);
     };
     this.store.onConfig = (kind, id) => this.publish("config.changed", { kind, id });
     this.store.promptKeys = (module) => d.registry.workers.get(module)?.prompts ?? [];
@@ -122,11 +125,11 @@ export class Engine {
    * connector's tool (a webhook to Discord or Teams, a Slack post, an email connector, any MCP
    * tool). Failures are logged on the timeline and never affect the work.
    */
-  private notify(id: number, stage: Stage) {
+  private notify(id: number, stage: Stage, from?: Stage) {
     const w = this.store.work(id);
     const p = w && this.store.getConfig("pipeline", w.pipeline);
     if (!w || !p) return;
-    for (const r of this.noticesFor(p.id, p.notify ?? [], stage)) {
+    for (const r of this.noticesFor(p.id, p.notify ?? [], stage, from, this.stepWorker(w, stage, from))) {
       const vars: Record<string, string> = {
         id: String(w.id),
         title: w.title,
@@ -139,7 +142,7 @@ export class Engine {
       const fill = (v: unknown): unknown =>
         typeof v === "string" ? v.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m) : Array.isArray(v) ? v.map(fill) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)])) : v;
       // A `send` notice that only chooses where it goes (e.g. a Slack channel) still gets the default message.
-      const text = NOTIFY_TEXT[stage] ?? "#{{id}} {{title}}: {{stage}}";
+      const text = (stage === "building" && from === "monitoring" ? REWORK_TEXT : NOTIFY_TEXT[stage]) ?? "#{{id}} {{title}}: {{stage}}";
       const input = fill(!r.input ? { text } : r.tool === "send" && !r.input.text ? { ...r.input, text } : r.input);
       this.track(
         this.gateway
@@ -158,8 +161,9 @@ export class Engine {
    * app-wide ones that cover it. A connector, tool and channel already sent to by the pipeline's
    * rules isn't sent to again by an app-wide one.
    */
-  private noticesFor(pipeline: string, own: NotifyRule[], stage: Stage): NotifyRule[] {
-    const hit = (r: NotifyRule) => r.on.includes(stage as NotifyRule["on"][number]);
+  private noticesFor(pipeline: string, own: NotifyRule[], stage: Stage, from?: Stage, worker?: string | null): NotifyRule[] {
+    // A rule on one step (`worker`) or after one stage (`from`) is sent only there.
+    const hit = (r: NotifyRule) => r.on.includes(stage as NotifyRule["on"][number]) && (!r.worker || r.worker === worker) && (!r.from || (!!from && r.from.includes(from)));
     const out = own.filter(hit);
     const key = (r: NotifyRule) => `${r.connector}/${r.tool}/${typeof r.input?.channel === "string" ? r.input.channel : ""}`;
     const seen = new Set(out.map(key));
@@ -171,6 +175,32 @@ export class Engine {
       out.push(r);
     }
     return out;
+  }
+
+  /**
+   * The worker whose step a move belongs to, for notices set on one step: the worker that asked or
+   * failed (work that needs you or failed keeps the stage to resume in), else the worker of the
+   * stage the work just left (the triage that closed it, the outlet that delivered it).
+   */
+  private stepWorker(w: WorkRow, stage: Stage, from?: Stage): string | null {
+    const parked = (s?: Stage | null) => s === "needs_you" || s === "failed";
+    const at = parked(stage) || parked(from) ? w.resume_stage : from;
+    switch (at) {
+      case "intake":
+      case "triaging":
+      case "ready":
+      case "waiting":
+        return w.triage_worker;
+      case "building":
+      case "verifying":
+        return w.builder;
+      case "delivering":
+        return w.outlet;
+      case "monitoring":
+        return w.monitor;
+      default:
+        return null;
+    }
   }
 
   /** App-wide notices (Settings → Notifications). Bad entries are skipped, not fatal. */
