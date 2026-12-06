@@ -139,13 +139,13 @@ function RouteForm({ p, ws, route, index, onChange, onAdd, onCancel, onRemove }:
           <input value={r.type} list={listId} onChange={(e) => upd({ type: e.target.value })} data-testid="route-kind" />
         </Field>
         <Field label="Send it to (builder)">
-          <WorkerSelect value={r.builder} onChange={(v) => upd({ builder: v })} ws={ws} role="builder" none={NONE_LABEL.builder} />
+          <WorkerSelect value={r.builder} onChange={(v) => upd({ builder: v })} ws={ws} role="builder" none={NONE_LABEL.builder} project={p.project} />
         </Field>
         <Field label="Then deliver with (outlet)">
-          <WorkerSelect value={r.outlet} onChange={(v) => upd({ outlet: v })} ws={ws} role="outlet" none={NONE_LABEL.outlet} />
+          <WorkerSelect value={r.outlet} onChange={(v) => upd({ outlet: v })} ws={ws} role="outlet" none={NONE_LABEL.outlet} project={p.project} />
         </Field>
         <Field label="Then follow up with (monitor)">
-          <WorkerSelect value={r.monitor} onChange={(v) => upd({ monitor: v })} ws={ws} role="monitor" none={NONE_LABEL.monitor} />
+          <WorkerSelect value={r.monitor} onChange={(v) => upd({ monitor: v })} ws={ws} role="monitor" none={NONE_LABEL.monitor} project={p.project} />
         </Field>
         <label className="field wide">
           <span className="field-label">How triage recognises it</span>
@@ -299,7 +299,7 @@ function StepPanel(props: {
               ) : (
                 <>
                   <span className="dim small">{role}</span>
-                  <WorkerSelect value={r[role]} onChange={(v) => props.setRoute(i, { [role]: v })} ws={ws} role={role} none={NONE_LABEL[role]} label={`${ROLE_LABEL[role]} for ${r.type}`} />
+                  <WorkerSelect value={r[role]} onChange={(v) => props.setRoute(i, { [role]: v })} ws={ws} role={role} none={NONE_LABEL[role]} project={p.project} label={`${ROLE_LABEL[role]} for ${r.type}`} />
                   {!r[role] && <span className="dim small">matched by what it accepts</span>}
                 </>
               )}

@@ -124,3 +124,16 @@ details.set-details[open] > summary {
   font-size: 12px;
   color: var(--dim);
 }
+
+/* "Showing <project>" over a list, with the way back to all projects. */
+.set-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 8px 0 2px;
+}
+/* A group of budgets under a small heading. */
+h3.set-group {
+  margin: 14px 0 0;
+}

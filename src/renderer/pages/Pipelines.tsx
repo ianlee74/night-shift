@@ -3,13 +3,13 @@ import { AUTO_MIN_SAMPLES, DEFAULT_EXPECTED, STAGE_LABELS, type StageStat, type 
 import type { FlowGraph } from "../../shared/flow";
 import { Empty, Err, Field, JsonField, Loading, Modal, ModelOverrides, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../components";
 import { choicesOf, labelOf } from "../../shared/form";
-import { call, cls, LIVE, useAction, useCall, useNav } from "../lib";
+import { call, cls, LIVE, useAction, useCall, useNav, useProject } from "../lib";
 import { DesignChat } from "./DesignChat";
 import { ExportView, ImportBox } from "./pipeline/FileTab";
 import { FlowTab } from "./pipeline/FlowTab";
 import { heldBy, heldSummary, HeldWarnings } from "./pipeline/Held";
-import { WorkerSelect } from "./pipeline/parts";
-import type { Connector, Intake, Notify, Pipeline, Route, Worker } from "./pipeline/types";
+import { putInProject, WorkerOptions, WorkerSelect } from "./pipeline/parts";
+import { namedWorkers, type Connector, type Intake, type Notify, type Pipeline, type Route, type Worker } from "./pipeline/types";
 import { SlackChannelPick, SlackChannels } from "./settings/shared";
 import "./pipeline/pipeline.css";
 
@@ -20,6 +20,7 @@ export type { Pipeline } from "./pipeline/types";
  * the pipeline and is where routes and step notices are edited; Steps is the plain-language editor
  * in five steps (Watch → Understand → Do the work → Deliver → Follow up); File shows the pipeline
  * as YAML and imports one. Edits are a draft until Apply. New pipelines always arrive stopped.
+ * The list follows the project chosen in the switcher, and new pipelines are put in it.
  */
 
 interface Tool {
@@ -124,24 +125,45 @@ function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const act = useAction();
+  const project = useProject();
+  const nav = useNav();
   if (list.error) return <Err error={list.error} />;
   if (!list.data) return <Loading />;
   const rows = new Map((grid.data?.rows ?? []).map((r) => [r.pipeline, r]));
+  // One project's pipelines when one is chosen; with all of them, a column says which each is in.
+  const shown = project.id ? list.data.filter((p) => p.project === project.id) : list.data;
+  const column = !project.id && project.projects.length > 0;
+  const pname = (id?: string) => project.projects.find((x) => x.id === id)?.name;
   return (
     <div className="stack">
       <section className="card">
         <div className="row">
           <h2 style={{ margin: 0 }}>Pipelines</h2>
           <span className="grow" />
+          {project.id && (
+            <>
+              <span className="dim small" data-testid="project-showing">
+                Showing {project.name}
+              </span>
+              <button className="ghost" onClick={() => (project.set(null), nav.go("pipelines"))} data-testid="project-scope">
+                Show all projects
+              </button>
+            </>
+          )}
         </div>
         <Err error={act.error} />
-        {!list.data.length ? (
-          <Empty>No pipelines yet. Start from a template below, or design one by talking it through.</Empty>
+        {!shown.length ? (
+          <Empty>
+            {project.id && list.data.length
+              ? `No pipelines in ${project.name} yet. Make one below, or set the project on a pipeline's page.`
+              : "No pipelines yet. Start from a template below, or design one by talking it through."}
+          </Empty>
         ) : (
           <table className="list pl-list" data-testid="pipeline-list">
             <thead>
               <tr>
                 <th>Name</th>
+                {column && <th>Project</th>}
                 <th>State</th>
                 <th className="num">Active</th>
                 <th>
@@ -150,7 +172,7 @@ function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void
               </tr>
             </thead>
             <tbody>
-              {list.data.map((p) => {
+              {shown.map((p) => {
                 const r = rows.get(p.id);
                 const cells = r ? Object.values(r.cells) : [];
                 const active = cells.reduce((a, c) => a + c.count, 0) - (r?.cells.failed.count ?? 0);
@@ -166,6 +188,7 @@ function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void
                       <span className="dim small mono">{p.id}</span>
                       {held.length > 0 && <HeldWarnings p={p} workers={workers.data ?? []} graph={graph.data} compact onChanged={() => void graph.reload()} />}
                     </td>
+                    {column && <td data-testid={`pipeline-project-${p.id}`}>{pname(p.project) ?? <span className="dim">none</span>}</td>}
                     <td>
                       <span className={cls("pl-state", p.automation && "on")} data-testid={`pipeline-state-${p.id}`}>
                         {p.automation ? "Running" : "Stopped"}
@@ -189,6 +212,7 @@ function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void
         <h2>New pipeline</h2>
         <p className="dim" style={{ marginTop: 0 }}>
           Every new pipeline arrives stopped, and so do its workers. Review it in the Flow editor, try it on a sample, then press Start.
+          {project.name && <span data-testid="pipeline-new-project"> It will be added to {project.name}.</span>}
         </p>
         <div className="pl-new">
           <button onClick={onDesign} title="Talk it through with your AI provider; it writes a draft file you import. AI is used only while you chat.">
@@ -219,10 +243,13 @@ function NewPipeline({ onClose, onMade }: { onClose(): void; onMade(id: string):
   const [name, setName] = useState("");
   const [triage, setTriage] = useState("");
   const act = useAction();
+  const project = useProject();
   const triages = (workers.data ?? []).filter((w) => w.role === "triage");
   return (
     <Modal title="New empty pipeline" onClose={onClose}>
-      <p className="dim small">It arrives stopped, with no intake and no routes; add them in its Flow and Steps tabs, then press Start.</p>
+      <p className="dim small">
+        It arrives stopped, with no intake and no routes; add them in its Flow and Steps tabs, then press Start.{project.name ? ` It will be added to ${project.name}.` : ""}
+      </p>
       <Field label="Id" help="Lower-case letters, digits and dashes.">
         <input value={id} onChange={(e) => setId(e.target.value)} />
       </Field>
@@ -232,11 +259,7 @@ function NewPipeline({ onClose, onMade }: { onClose(): void; onMade(id: string):
       <Field label="Triage worker" help={triages.length ? undefined : "Add a triage worker first (Settings → Workers), or use a template."}>
         <select value={triage} onChange={(e) => setTriage(e.target.value)}>
           <option value="">Choose…</option>
-          {triages.map((w) => (
-            <option key={w.id} value={w.id}>
-              {w.name}
-            </option>
-          ))}
+          <WorkerOptions ws={triages} project={project.id ?? undefined} />
         </select>
       </Field>
       <Err error={act.error} />
@@ -246,7 +269,7 @@ function NewPipeline({ onClose, onMade }: { onClose(): void; onMade(id: string):
         <button
           className="primary"
           disabled={act.busy || !id || !name || !triage}
-          onClick={() => void act.run(() => call<Pipeline>("pipeline.put", { config: { id, name, triage, automation: false } })).then((r) => r && (onClose(), onMade(r.id)))}
+          onClick={() => void act.run(() => call<Pipeline>("pipeline.put", { config: { id, name, triage, automation: false, ...(project.id ? { project: project.id } : {}) } })).then((r) => r && (onClose(), onMade(r.id)))}
         >
           Create
         </button>
@@ -293,6 +316,24 @@ function ApplyTemplate({ t, onClose, onMade }: { t: Template; onClose(): void; o
   const [id, setId] = useState(t.id.split("-")[0] ?? "");
   const [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(t.fields.filter((f) => f.default !== undefined).map((f) => [f.name, f.default])));
   const act = useAction();
+  const project = useProject();
+  // Made, but not all of it could be put in the project: say so and still open it.
+  const [made, setMade] = useState<string | null>(null);
+  // The template command takes no project, so what it made is put in the chosen one right after.
+  const make = async () => {
+    const r = await call<{ pipelines: { id: string }[]; workers: { id: string }[] }>("template.apply", { template: t.id, id, values });
+    const first = r.pipelines[0]?.id;
+    if (project.id) {
+      try {
+        await putInProject(project.id, { pipelines: r.pipelines.map((x) => x.id), workers: r.workers.map((x) => x.id) });
+      } catch (err) {
+        setMade(first ?? "");
+        throw new Error(`It was made, but couldn't all be added to ${project.name}: ${(err as Error).message}`);
+      }
+    }
+    onClose();
+    if (first) onMade(first);
+  };
   return (
     <Modal title={t.title} onClose={onClose}>
       <p className="dim">{t.description}</p>
@@ -300,24 +341,24 @@ function ApplyTemplate({ t, onClose, onMade }: { t: Template; onClose(): void; o
         <input value={id} onChange={(e) => setId(e.target.value)} />
       </Field>
       <SchemaForm schema={templateSchema(t)} value={values} onChange={(v) => setValues((v ?? {}) as Record<string, unknown>)} />
-      <p className="dim small">It arrives stopped, and its workers are set to Manual: review it, set the workers to Automatic, then press Start.</p>
+      <p className="dim small">
+        It arrives stopped, and its workers are set to Manual: review it, set the workers to Automatic, then press Start.{project.name ? ` It will be added to ${project.name}.` : ""}
+      </p>
       <Err error={act.error} />
       <div className="row">
         <span className="grow" />
-        <button onClick={onClose}>Cancel</button>
-        <button
-          className="primary"
-          disabled={act.busy || !id}
-          onClick={() =>
-            void act.run(() => call<{ pipelines: { id: string }[] }>("template.apply", { template: t.id, id, values })).then((r) => {
-              if (!r) return;
-              onClose();
-              if (r.pipelines[0]) onMade(r.pipelines[0].id);
-            })
-          }
-        >
-          Make it
-        </button>
+        {made !== null ? (
+          <button className="primary" onClick={() => (onClose(), made && onMade(made))}>
+            {made ? "Open it" : "Close"}
+          </button>
+        ) : (
+          <>
+            <button onClick={onClose}>Cancel</button>
+            <button className="primary" disabled={act.busy || !id} onClick={() => void act.run(make)}>
+              Make it
+            </button>
+          </>
+        )}
       </div>
     </Modal>
   );
@@ -331,6 +372,44 @@ const PAGE_TABS: { id: PageTab; label: string }[] = [
   { id: "steps", label: "Steps" },
   { id: "file", label: "File" },
 ];
+
+/**
+ * What the pipeline uses of its connectors (for GitHub: which repos), one form per connector whose
+ * type has something to choose. A connector is only the connection; the pipeline says where in it
+ * to work, and its workers reach nothing else. Part of the draft.
+ */
+function Uses({ p, set, ws, cs }: { p: Pipeline; set(patch: Partial<Pipeline>): void; ws: Worker[]; cs: Connector[] }) {
+  const mods = useCall<{ types: { kind: string; name: string; pipelineSchema?: JsonSchema | null }[] }>("module.list", {}, []);
+  // The connectors it watches, and the ones its workers may use.
+  const named = namedWorkers(p);
+  const touched = new Set([...p.intake.map((i) => i.connector), ...ws.filter((w) => named.includes(w.id)).flatMap((w) => w.grants.map((g) => g.connector)), ...Object.keys(p.uses ?? {})]);
+  const rows = cs
+    .filter((c) => touched.has(c.id))
+    .map((c) => ({ c, schema: mods.data?.types.find((t) => t.kind === "connector" && t.name === c.type)?.pipelineSchema ?? null }))
+    .filter((x): x is { c: Connector; schema: JsonSchema } => !!x.schema?.properties);
+  if (!rows.length) return null;
+  return (
+    <section className="card" data-testid="pipeline-uses">
+      {rows.map(({ c, schema }) => (
+        <div key={c.id} data-testid={`pipeline-uses-${c.id}`}>
+          <h2>
+            {schema.title ?? c.name} <span className="dim small">through {c.name}</span>
+          </h2>
+          <p className="dim small">{c.name} is only the connection. What this pipeline works in is set here; its workers can't reach anything else. Part of the draft: press Apply to save it.</p>
+          <SchemaForm
+            schema={schema}
+            value={(p.uses?.[c.id] as Record<string, unknown> | undefined) ?? {}}
+            onChange={(v) => {
+              const { [c.id]: _was, ...rest } = p.uses ?? {};
+              const empty = !v || Object.values(v as Record<string, unknown>).every((x) => x === undefined || (Array.isArray(x) && !x.length));
+              set({ uses: empty ? rest : { ...rest, [c.id]: v } });
+            }}
+          />
+        </div>
+      ))}
+    </section>
+  );
+}
 
 /** What a draft changes, in a few words: "1 route and 2 notices". */
 function draftText(p: Pipeline, saved: Pipeline): string {
@@ -390,6 +469,8 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
   const [confirm, setConfirm] = useState(false);
   const active = useCall<{ id: number }[]>(confirm ? "work.list" : null, { pipeline: id, active: true, limit: 500 });
   const act = useAction();
+  const project = useProject();
+  const nav = useNav();
   useEffect(() => {
     if (loaded.data && !p) setP(loaded.data);
   }, [loaded.data, p]);
@@ -458,11 +539,34 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
           <button onClick={onBack}>← Pipelines</button>
           <h2>{p.name}</h2>
           <span className="dim small mono">{p.id}</span>
+          {p.project && (
+            <span className="badge" data-testid="pipeline-project-name" title="The project this pipeline is in">
+              {project.projects.find((x) => x.id === p.project)?.name ?? p.project}
+            </span>
+          )}
           <span className={cls("pl-state", p.automation && "on")} data-testid="pipeline-state">
             {p.automation ? "Running" : "Stopped"}
           </span>
           <StartStop p={p} busy={act.busy} onToggle={toggle} />
           <span className="grow" />
+          {project.projects.length > 0 || p.project ? (
+            <label className="pl-project" title="Part of the draft: press Apply to save it. Its project's workers and the shared ones are offered first in the Flow editor.">
+              <span className="dim small">Project</span>
+              <select value={p.project ?? ""} onChange={(e) => set({ project: e.target.value || undefined })} data-testid="pipeline-project">
+                <option value="">No project</option>
+                {p.project && !project.projects.some((x) => x.id === p.project) && <option value={p.project}>{p.project}</option>}
+                {project.projects.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <button className="link" disabled={dirty} title={dirty ? "Apply or discard the draft first: leaving this page drops it." : "Projects group pipelines and workers."} onClick={() => nav.go("settings", { tab: "projects" })} data-testid="pipeline-add-project">
+              Add a project…
+            </button>
+          )}
           <button onClick={() => setTrying(true)} title={dirty ? "Tries the applied pipeline, not your draft." : undefined}>
             Try it…
           </button>
@@ -501,6 +605,7 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
         </button>
       </div>
       <Err error={act.error} />
+      <Uses p={p} set={set} ws={ws} cs={cs} />
 
       {tab === "flow" && (
         <section className="card">
@@ -633,11 +738,7 @@ function UnderstandStep({ p, set, ws, models }: StepProps & { ws: Worker[]; mode
       <Field label="Triage worker">
         <select value={p.triage} onChange={(e) => set({ triage: e.target.value })}>
           {!triages.some((w) => w.id === p.triage) && <option value={p.triage}>{p.triage}</option>}
-          {triages.map((w) => (
-            <option key={w.id} value={w.id}>
-              {w.name}
-            </option>
-          ))}
+          <WorkerOptions ws={triages} project={p.project} />
         </select>
       </Field>
       <h3>Models for understanding</h3>
@@ -673,7 +774,7 @@ function RoutesStep({ p, set, ws }: StepProps & { ws: Worker[] }) {
                 <input value={r.target ?? ""} onChange={(e) => upd(i, { target: e.target.value || undefined })} />
               </Field>
               <Field label="Builder">
-                <WorkerSelect value={r.builder} onChange={(v) => upd(i, { builder: v })} ws={ws} role="builder" none="Any that accepts it" />
+                <WorkerSelect value={r.builder} onChange={(v) => upd(i, { builder: v })} ws={ws} role="builder" none="Any that accepts it" project={p.project} />
               </Field>
               <span className="grow" />
               <button className="ghost" onClick={() => set({ routes: p.routes.filter((_, j) => j !== i) })}>
@@ -704,7 +805,7 @@ function DeliverStep({ p, set, ws, cs }: StepProps & { ws: Worker[]; cs: Connect
       {p.routes.map((r, i) => (
         <div key={i} className="row">
           <span style={{ minWidth: 140 }}>{r.type}</span>
-          <WorkerSelect value={r.outlet} onChange={(v) => updR(i, { outlet: v })} ws={ws} role="outlet" none="Any that handles it" />
+          <WorkerSelect value={r.outlet} onChange={(v) => updR(i, { outlet: v })} ws={ws} role="outlet" none="Any that handles it" project={p.project} />
         </div>
       ))}
       <h3>Notices for the whole pipeline</h3>
@@ -777,7 +878,7 @@ function FollowStep({ p, set, ws }: StepProps & { ws: Worker[] }) {
       {p.routes.map((r, i) => (
         <div key={i} className="row">
           <span style={{ minWidth: 140 }}>{r.type}</span>
-          <WorkerSelect value={r.monitor} onChange={(v) => updR(i, { monitor: v })} ws={ws} role="monitor" none="Any that handles it" />
+          <WorkerSelect value={r.monitor} onChange={(v) => updR(i, { monitor: v })} ws={ws} role="monitor" none="Any that handles it" project={p.project} />
         </div>
       ))}
       <SchemaForm

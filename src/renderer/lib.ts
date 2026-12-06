@@ -213,3 +213,26 @@ export function useNow(every = 30_000) {
   }, [every]);
   return now;
 }
+
+// ── projects ──
+
+/**
+ * The project the whole app is showing (the switcher at the top of the side menu), or all of
+ * them. Views filter what they list with `has` (by pipeline id) and `hasWorker`; commands that
+ * add figures up on the engine take `id` as their `project` argument.
+ */
+export interface ProjectScope {
+  /** The chosen project's id; null for all projects. */
+  id: string | null;
+  name: string | null;
+  projects: { id: string; name: string; description?: string }[];
+  /** Whether a pipeline is shown: always when no project is chosen. */
+  has(pipeline: string | null | undefined): boolean;
+  /** Whether a worker is shown: its own project's, or one every project shares. */
+  hasWorker(worker: { project?: string } | null | undefined): boolean;
+  /** The project a pipeline is in, for naming it on a row; null when it has none. */
+  of(pipeline: string | null | undefined): { id: string; name: string } | null;
+  set(id: string | null): void;
+}
+export const ProjectContext = createContext<ProjectScope>({ id: null, name: null, projects: [], has: () => true, hasWorker: () => true, of: () => null, set: () => {} });
+export const useProject = () => useContext(ProjectContext);

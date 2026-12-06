@@ -227,6 +227,8 @@ export interface AskArgs {
   skill?: unknown;
   attach?: unknown;
   history?: unknown;
+  /** The project the owner is looking at: the call is recorded for it. Unknown ids are ignored. */
+  project?: unknown;
 }
 
 export interface Attached {
@@ -395,7 +397,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
           | undefined;
       let answer: string;
       try {
-        const r = await e.ai.askFull(undefined, { prompt, system: SYSTEM, schema: z.object({ answer: z.string().describe("The answer for the owner, in plain text.") }) }, { task: ASSISTANT_TASK, stage: ASSISTANT_STAGE });
+        const r = await e.ai.askFull(undefined, { prompt, system: SYSTEM, schema: z.object({ answer: z.string().describe("The answer for the owner, in plain text.") }) }, { task: ASSISTANT_TASK, stage: ASSISTANT_STAGE, ...(typeof a.project === "string" && e.store.getConfig("project", a.project) ? { project: a.project } : {}) });
         answer = (r.value as { answer: string }).answer.trim();
       } catch (err) {
         const code = (err as { code?: unknown }).code;

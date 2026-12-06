@@ -555,3 +555,10 @@ button.pf-row:hover:not(:disabled) {
   align-items: center;
   gap: 8px;
 }
+
+/* The pipeline's project pick in its page header. */
+.pl-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

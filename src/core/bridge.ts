@@ -17,6 +17,8 @@ export interface BridgeSession {
   dryRun: boolean;
   connectors: string[];
   workId: number;
+  /** The work's pipeline: every call reaches only what it uses of a connector. */
+  pipeline?: string;
   /** Called after each tool call, for the work item's timeline. */
   onCall?(c: { connector: string; tool: string; access: Access; input: unknown; ok: boolean; error?: string }): void;
 }
@@ -77,7 +79,7 @@ export class Bridges {
     const out: BridgeTool[] = [];
     const map = new Map<string, { connector: string; tool: string; access: Access }>();
     for (const id of s.connectors) {
-      const h = this.gateway.handle({ worker: s.worker, dryRun: s.dryRun }, id);
+      const h = this.gateway.handle({ worker: s.worker, dryRun: s.dryRun, pipeline: s.pipeline }, id);
       for (const t of await h.tools()) {
         if (s.dryRun && t.access === "write") continue;
         const name = `${safe(id)}__${safe(t.name)}`.slice(0, 64);
@@ -101,7 +103,7 @@ export class Bridges {
     const t = s.tools!.get(name);
     if (!t) throw new Error(`No tool "${name}" in this run`);
     try {
-      const r = await this.gateway.call({ worker: s.worker, dryRun: s.dryRun, workId: s.workId }, t.connector, t.tool, args);
+      const r = await this.gateway.call({ worker: s.worker, dryRun: s.dryRun, workId: s.workId, pipeline: s.pipeline }, t.connector, t.tool, args);
       s.onCall?.({ ...t, input: args, ok: true });
       return r;
     } catch (e) {

@@ -134,7 +134,7 @@ export interface RunsList {
   options: { pipelines: string[]; workers: string[]; models: string[] };
 }
 
-export type UsageBy = "pipeline" | "worker" | "model" | "task" | "provider" | "failover";
+export type UsageBy = "project" | "pipeline" | "worker" | "model" | "task" | "provider" | "failover";
 
 export interface UsageTotals {
   /** Known cost in dollars (vendor-reported, priced, and API-equivalent). */

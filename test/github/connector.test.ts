@@ -120,7 +120,7 @@ describe("GitHub connector intake", () => {
   it("refuses a query it doesn't understand and repos it doesn't have", async () => {
     const { poll } = await connector();
     await expect(poll({})).rejects.toThrow(/needs one of/);
-    await expect(poll({ queue: "triage", repos: ["x/y"] })).rejects.toThrow(/isn't one of this connector's repos/);
+    await expect(poll({ queue: "triage", repos: ["x/y"] })).rejects.toThrow(/isn't one of this pipeline's repos/);
   });
 });
 
@@ -183,7 +183,7 @@ describe("GitHub connector tools", () => {
     expect(await impl.call("get_issue", { ref: "app#1" })).toMatchObject({ ref: `${A}#1`, title: "Crash", labels: ["bug"], isPR: false });
     const comments = (await impl.call("list_comments", { ref: `${A}#1` })) as { body: string; nightshift: string[] }[];
     expect(comments[0]).toMatchObject({ body: "Taking this.", nightshift: ["claim"] });
-    await expect(impl.call("get_issue", { ref: "x/y#1" })).rejects.toThrow(/isn't an issue or PR in this connector's repos/);
+    await expect(impl.call("get_issue", { ref: "x/y#1" })).rejects.toThrow(/isn't an issue or PR in this pipeline's repos/);
     expect(await impl.call("repos", {})).toEqual([
       { repo: A, short: "app", default: true, path: null, defaultBranch: "main", labels: { needs_triage: "needs-triage", ready: "ai-ready", question: "question", manual_review: null } },
       { repo: B, short: "lib", default: false, path: null, defaultBranch: "main", labels: { needs_triage: "needs-triage", ready: "ai-ready", question: "question", manual_review: null } },

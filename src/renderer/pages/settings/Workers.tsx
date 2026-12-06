@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Modal, ModelOverrides, SchemaForm, Toggle, type Choice, type ModelsByProvider } from "../../components";
-import { call, cls, useAction, useCall } from "../../lib";
+import { call, cls, useAction, useCall, useNav, useProject } from "../../lib";
 import type { Connector } from "./Connectors";
 import { lineDiff } from "../../../shared/diff";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
@@ -10,7 +10,8 @@ import "./settings.css";
  * Workers: add from a module's preset, then how it starts work (Automatic, or Manual: every item
  * waits for "Start now", meant for testing), its schema form, grants, what it accepts, provider,
  * cap, interval and model overrides. A worker that can both read the open web and
- * write anywhere is flagged: text from a web page could steer its writes.
+ * write anywhere is flagged: text from a web page could steer its writes. A worker belongs to one
+ * project or is shared by all of them; the list follows the project chosen in the switcher.
  */
 
 export interface Worker {
@@ -31,6 +32,8 @@ export interface Worker {
   verify?: VerifySetting;
   /** Prompts read from a file instead of the config, by prompt key. */
   promptFiles?: Record<string, string>;
+  /** The project it belongs to; left out for a worker every project shares. */
+  project?: string;
 }
 interface VerifySetting {
   mode: "off" | "always" | "when";
@@ -79,11 +82,19 @@ export function WorkersTab({ initial }: { initial?: string }) {
   const [sel, setSel] = useState<string | null>(initial ?? null);
   const [draft, setDraft] = useState<Worker | null>(null);
   const [adding, setAdding] = useState(false);
+  // Unsaved edits in the open worker: leaving the page would drop them.
+  const [editing, setEditing] = useState(false);
+  const project = useProject();
+  const nav = useNav();
   if (list.error) return <Err error={list.error} />;
   if (!list.data) return <Loading />;
   const cs = connectors.data ?? [];
   const current = draft ?? list.data.find((w) => w.id === sel) ?? null;
-  const byRole = (["triage", "builder", "outlet", "monitor"] as const).map((r) => ({ r, ws: list.data!.filter((w) => w.role === r) }));
+  // With a project chosen: its workers and the shared ones (and the open one, wherever it is).
+  const shown = project.id ? list.data.filter((w) => !w.project || w.project === project.id || w.id === sel) : list.data;
+  const hidden = list.data.length - shown.length;
+  const pname = (id: string) => project.projects.find((x) => x.id === id)?.name ?? id;
+  const byRole = (["triage", "builder", "outlet", "monitor"] as const).map((r) => ({ r, ws: shown.filter((w) => w.role === r) }));
   return (
     <Split
       list={
@@ -91,6 +102,23 @@ export function WorkersTab({ initial }: { initial?: string }) {
           <button className="primary" onClick={() => setAdding(true)}>
             Add worker…
           </button>
+          {project.id && (
+            <div className="set-scope">
+              <span className="dim small" data-testid="project-showing">
+                Showing {project.name} and shared workers{hidden ? ` (${hidden} in other projects)` : ""}
+              </span>
+              {/* The shell opens the page again when the project changes: come back to this tab and worker. */}
+              <button
+                className="ghost"
+                disabled={!!draft || editing}
+                title={draft || editing ? "Save the worker first: this opens the page again and would drop your changes." : undefined}
+                onClick={() => (project.set(null), nav.go("settings", sel ? { tab: "workers", id: sel } : { tab: "workers" }))}
+                data-testid="project-scope"
+              >
+                Show all projects
+              </button>
+            </div>
+          )}
           {byRole.map(({ r, ws }) =>
             ws.length ? (
               <div key={r}>
@@ -107,6 +135,11 @@ export function WorkersTab({ initial }: { initial?: string }) {
                         {w.enabled && !w.automation && (
                           <span className="badge amber" data-testid={`worker-manual-${w.id}`} title="Manual: every item waits for you to press Start now on it, even while its pipeline is running.">
                             Manual
+                          </span>
+                        )}
+                        {w.project && (
+                          <span className="badge" data-testid={`worker-project-${w.id}`} title="The project this worker belongs to">
+                            {pname(w.project)}
                           </span>
                         )}
                         {webAndWrite(w, cs) && <WebWriteBadge />}
@@ -127,6 +160,7 @@ export function WorkersTab({ initial }: { initial?: string }) {
           isNew={!!draft}
           type={mods.data?.types.find((t) => t.kind === "worker" && t.name === current.module)}
           connectors={cs}
+          onDirty={setEditing}
           onSaved={(id) => {
             setDraft(null);
             setSel(id);
@@ -147,7 +181,8 @@ export function WorkersTab({ initial }: { initial?: string }) {
           taken={list.data.map((w) => w.id)}
           onClose={() => setAdding(false)}
           onPick={(w) => {
-            setDraft(w);
+            // A new worker starts in the chosen project.
+            setDraft(project.id ? { ...w, project: project.id } : w);
             setAdding(false);
           }}
         />
@@ -192,7 +227,7 @@ function AddWorker({ types, taken, onClose, onPick }: { types: ModuleType[]; tak
   );
 }
 
-function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel }: { w: Worker; isNew: boolean; type?: ModuleType; connectors: Connector[]; onSaved(id: string): void; onRemoved(): void; onCancel(): void }) {
+function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel, onDirty }: { w: Worker; isNew: boolean; type?: ModuleType; connectors: Connector[]; onSaved(id: string): void; onRemoved(): void; onCancel(): void; onDirty?(dirty: boolean): void }) {
   const [v, setV] = useState(w);
   const act = useAction();
   const [confirm, setConfirm] = useState(false);
@@ -201,10 +236,15 @@ function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel
   const routing = useCall<{ tasks: string[] }>("models.routing", {}, []);
   useEffect(() => setV(w), [w]);
   const dirty = isNew || JSON.stringify(v) !== JSON.stringify(w);
+  useEffect(() => {
+    onDirty?.(dirty);
+    return () => onDirty?.(false);
+  }, [dirty, onDirty]);
   const set = (patch: Partial<Worker>) => setV({ ...v, ...patch });
   const updG = (i: number, patch: Partial<Worker["grants"][number]>) => set({ grants: v.grants.map((g, j) => (j === i ? { ...g, ...patch } : g)) });
   const updA = (i: number, patch: Partial<Worker["accepts"][number]>) => set({ accepts: v.accepts.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
   const risky = webAndWrite(v, connectors);
+  const project = useProject();
   return (
     <div className="stack">
       <section className="card">
@@ -242,6 +282,19 @@ function WorkerEditor({ w, isNew, type, connectors, onSaved, onRemoved, onCancel
           <Field label="Name">
             <input value={v.name} onChange={(e) => set({ name: e.target.value })} />
           </Field>
+          {(project.projects.length > 0 || v.project) && (
+            <Field label="Project" help="Its project's pipelines offer it first; a shared worker is offered to every project.">
+              <select value={v.project ?? ""} onChange={(e) => set({ project: e.target.value || undefined })} data-testid="worker-project">
+                <option value="">Shared by every project</option>
+                {v.project && !project.projects.some((x) => x.id === v.project) && <option value={v.project}>{v.project}</option>}
+                {project.projects.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           <Toggle on={v.enabled} onChange={(on) => set({ enabled: on })} label="Enabled" />
         </div>
         <div className="set-mode">

@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { STAGE_LABELS, type WorkGrid } from "../../shared/ui";
 import { Empty, Err, Loading } from "../components";
-import { age, cls, useCall, useNav, useNow } from "../lib";
+import { age, cls, useCall, useNav, useNow, useProject } from "../lib";
+import { ProjectNote, ProjectTag, useProjectLabel } from "./home/ProjectNote";
 
-/** Lanes: a live board for one pipeline, one column per stage; cards flash when they arrive. */
+/**
+ * Lanes: a live board for one pipeline, one column per stage; cards flash when they arrive. With a
+ * project chosen in the side menu, only its pipelines are on offer.
+ */
 
 interface WorkItem {
   id: number;
@@ -23,8 +27,11 @@ export function Lanes() {
   const nav = useNav();
   const grid = useCall<WorkGrid>("work.grid", {});
   const [pipeline, setPipeline] = useState(nav.params.pipeline ?? "");
-  const rows = grid.data?.rows ?? [];
-  const pid = pipeline || rows[0]?.pipeline || "";
+  const project = useProject();
+  const projectLabel = useProjectLabel();
+  const rows = (grid.data?.rows ?? []).filter((r) => project.has(r.pipeline));
+  // A pipeline outside the chosen project isn't shown: the project's first one is.
+  const pid = (project.has(pipeline) ? pipeline : "") || rows[0]?.pipeline || "";
   const work = useCall<WorkItem[]>(pid ? "work.list" : null, { pipeline: pid, limit: 500 });
   const now = useNow(15_000);
   const seen = useRef<Set<number> | null>(null);
@@ -49,11 +56,18 @@ export function Lanes() {
 
   if (grid.error) return <Err error={grid.error} />;
   if (!grid.data) return <Loading />;
-  if (!rows.length) return <Empty>No pipelines yet.</Empty>;
+  if (!rows.length)
+    return (
+      <div className="stack">
+        <ProjectNote />
+        <Empty>{project.id ? `No pipelines in ${project.name} yet.` : "No pipelines yet."}</Empty>
+      </div>
+    );
   const row = rows.find((r) => r.pipeline === pid);
   const items = (work.data ?? []).filter((w) => w.stage !== "cancelled" && (w.stage !== "done" || now - w.updatedAt < DAY));
   return (
     <div className="stack">
+      <ProjectNote />
       <section className="card filters">
         <label>
           Pipeline
@@ -61,10 +75,12 @@ export function Lanes() {
             {rows.map((r) => (
               <option key={r.pipeline} value={r.pipeline}>
                 {r.name}
+                {projectLabel(r.pipeline) ? ` (${projectLabel(r.pipeline)})` : ""}
               </option>
             ))}
           </select>
         </label>
+        <ProjectTag pipeline={pid} />
         {row && (
           <button className="ghost" onClick={() => nav.go("pipelines", { id: row.pipeline })} title="Open this pipeline to start or stop it">
             {row.automation ? "Running" : "Stopped: nothing here starts on its own"}

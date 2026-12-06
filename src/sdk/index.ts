@@ -132,6 +132,14 @@ export interface ConnectorType {
   secretHelp?: Record<string, string>;
   /** What happens by default when an item already taken in changes. Pipelines can override. */
   changedItems?: ChangedItems;
+  /**
+   * What one pipeline uses of this connector (for GitHub: which repos), drawn as a form on the
+   * pipeline. The connector itself is only the connection; a pipeline that sets this gets its own
+   * instance, made from the settings `forPipeline` returns, so it reaches nothing else.
+   */
+  pipelineSchema?: SchemaFactory;
+  /** The settings for one pipeline's instance: the connector's own, with what the pipeline uses. */
+  forPipeline?(config: any, use: any): unknown;
   create(ctx: ConnectorInstanceCtx): ConnectorImpl | Promise<ConnectorImpl>;
 }
 
