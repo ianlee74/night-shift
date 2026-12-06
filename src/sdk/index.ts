@@ -454,6 +454,8 @@ export interface ProviderModule {
   kind: "provider";
   type: string;
   title: string;
+  /** One line for the Add provider gallery: what it is and what it needs. */
+  description?: string;
   configSchema?: SchemaFactory;
   secrets?: string[];
   /** One line per secret, shown next to it in Settings: what it is and where to get it. */

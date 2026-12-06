@@ -124,6 +124,7 @@ export default defineProvider({
   kind: "provider",
   type: "anthropic",
   title: "Anthropic API",
+  description: "Calls Claude through the Anthropic API with your API key; pay per use.",
   secrets: ["apiKey"],
   secretHelp: {
     apiKey: "An Anthropic API key, from platform.claude.com → API keys. Billed by usage, separately from any Claude subscription.",

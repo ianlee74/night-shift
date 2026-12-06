@@ -52,6 +52,7 @@ export default defineProvider({
   kind: "provider",
   type: "typesafe",
   title: "TypeSafe.ai",
+  description: "TypeSafe.ai classifier models by API key: quick yes/no, pick-one and score decisions.",
   secrets: ["apiKey"],
   secretHelp: {
     apiKey: "Your TypeSafe API key, from console.typesafe.ai/keys. The key identifies your account; nothing else is needed.",
