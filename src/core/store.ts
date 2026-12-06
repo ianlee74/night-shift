@@ -116,6 +116,10 @@ const MIGRATIONS: string[] = [
   CREATE TABLE prompt_versions (worker TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, hash TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (worker, key, version));
   ALTER TABLE ai_calls ADD COLUMN prompts TEXT;
   `,
+  // 6: the project a call with no pipeline was made for (the Assistant, the designer, script writing).
+  `
+  ALTER TABLE ai_calls ADD COLUMN project TEXT;
+  `,
 ];
 
 /** One saved version of a worker's prompt. `source` is "app" or "file:<path>". */
@@ -533,6 +537,8 @@ export class Store {
     task?: string;
     reason?: string;
     pipeline?: string;
+    /** For a call with no pipeline: the project it was made for. A pipeline's calls follow the pipeline. */
+    project?: string;
     worker?: string;
     stage?: string;
     workId?: number;
@@ -548,8 +554,8 @@ export class Store {
     const u = r.usage ?? {};
     this.db
       .prepare(
-        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from, prompts)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from, prompts, project)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         this.now(),
@@ -575,6 +581,7 @@ export class Store {
         r.error ?? null,
         r.failoverFrom ?? null,
         r.prompts && Object.keys(r.prompts).length ? JSON.stringify(r.prompts) : null,
+        r.pipeline ? null : (r.project ?? null),
       );
   }
 
@@ -587,10 +594,17 @@ export class Store {
    * Billed spend since `from`: vendor-reported or priced cost, plus API-equivalent cost when asked.
    * `unknown` counts calls whose cost isn't known.
    */
-  spend(f: { from: number; pipeline?: string; provider?: string; workId?: number; includeEquivalent?: boolean; failoverFrom?: string }): { usd: number; unknown: number } {
+  spend(f: { from: number; pipeline?: string; pipelines?: string[]; project?: string; provider?: string; workId?: number; includeEquivalent?: boolean; failoverFrom?: string }): { usd: number; unknown: number } {
     const where = ["at >= ?"];
     const args: (string | number)[] = [f.from];
     if (f.pipeline) (where.push("pipeline = ?"), args.push(f.pipeline));
+    // Several pipelines (a project's). None at all matches nothing.
+    // With `project`: also the calls with no pipeline that were made for that project.
+    if (f.pipelines) {
+      const own = f.project ? "(pipeline IS NULL AND project = ?)" : "0";
+      where.push(f.pipelines.length ? `(pipeline IN (${f.pipelines.map(() => "?").join(",")}) OR ${own})` : own);
+      args.push(...f.pipelines, ...(f.project ? [f.project] : []));
+    }
     if (f.provider) (where.push("provider = ?"), args.push(f.provider));
     if (f.workId !== undefined) (where.push("work_id = ?"), args.push(f.workId));
     if (f.failoverFrom) (where.push("failover_from = ?"), args.push(f.failoverFrom));

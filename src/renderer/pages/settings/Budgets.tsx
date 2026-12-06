@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
 import { Err, Field, Loading, Toggle } from "../../components";
-import { call, useAction, useCall } from "../../lib";
+import { call, useAction, useCall, useProject } from "../../lib";
 import { freeId } from "./shared";
 import "./settings.css";
 
 /**
- * Budgets: optional spending limits. A budget covers the app, one pipeline or one provider for a
- * day, week or month; at its limit new AI work there waits. The per-item ceiling stops one work
- * item and asks you.
+ * Budgets: optional spending limits. A budget covers the app, one project (all its pipelines), one
+ * pipeline or one provider for a day, week or month; at its limit new AI work there waits. The
+ * per-item ceiling stops one work item and asks you. With a project chosen in the switcher, its
+ * budgets and its pipelines' come first.
  */
 
 interface Budget {
   id: string;
-  scope: "app" | "pipeline" | "provider";
+  scope: "app" | "project" | "pipeline" | "provider";
   target?: string;
   period: "day" | "week" | "month";
   limitUsd: number;
@@ -31,7 +32,7 @@ interface List {
   budgets: BudgetRow[];
   item: { usd: number | null; includeEquivalent: boolean };
 }
-type Named = { id: string; name: string };
+type Named = { id: string; name: string; project?: string };
 
 const strip = ({ id, scope, target, period, limitUsd, warnAt, includeEquivalent, enabled }: Budget): Budget => ({ id, scope, ...(scope === "app" ? {} : { target }), period, limitUsd, warnAt, includeEquivalent, enabled });
 
@@ -43,6 +44,7 @@ export function BudgetsTab() {
   const [item, setItem] = useState<string | null>(null);
   const [itemEq, setItemEq] = useState(false);
   const save = useAction();
+  const project = useProject();
   useEffect(() => {
     if (list.data && draft === null) {
       setDraft(list.data.budgets.map(strip));
@@ -60,6 +62,73 @@ export function BudgetsTab() {
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved.b) || item !== saved.i || itemEq !== saved.e;
   const upd = (i: number, patch: Partial<Budget>) => setDraft(draft.map((b, j) => (j === i ? { ...b, ...patch } : b)));
   const itemOk = item === "" || Number(item.replace(/^\$/, "")) > 0;
+  const pj = project.projects;
+  const targets = (scope: Budget["scope"]): Named[] => (scope === "project" ? pj : scope === "pipeline" ? ps : scope === "provider" ? pv : []);
+  // With a project chosen: its own budgets and its pipelines' first, the rest after.
+  const mine = (b: Budget) => (b.scope === "project" ? b.target === project.id : b.scope === "pipeline" && ps.find((p) => p.id === b.target)?.project === project.id);
+  const rows = draft.map((b, i) => ({ b, i }));
+  const first = project.id ? rows.filter(({ b }) => mine(b)) : rows;
+  const rest = project.id ? rows.filter(({ b }) => !mine(b)) : [];
+  // A budget added while a project is chosen starts as that project's.
+  const add = () =>
+    setDraft([...draft, { id: freeId("budget", draft.map((b) => b.id)), scope: project.id ? "project" : "app", ...(project.id ? { target: project.id } : {}), period: "month", limitUsd: 50, warnAt: 0.8, includeEquivalent: false, enabled: true }]);
+
+  const card = ({ b, i }: { b: Budget; i: number }) => {
+    const s = live.get(b.id);
+    const pct = s ? Math.min(100, (s.spent / b.limitUsd) * 100) : 0;
+    const list = targets(b.scope);
+    return (
+      <div key={b.id} className="card inner stack" data-testid={`budget-${b.id}`}>
+        <div className="row">
+          <select value={b.scope} onChange={(e) => upd(i, { scope: e.target.value as Budget["scope"], target: e.target.value === "project" ? (project.id ?? pj[0]?.id) : targets(e.target.value as Budget["scope"])[0]?.id })} aria-label="Scope" data-testid="budget-scope">
+            <option value="app">Whole app</option>
+            {(pj.length > 0 || b.scope === "project") && <option value="project">A project</option>}
+            <option value="pipeline">Pipeline</option>
+            <option value="provider">Provider</option>
+          </select>
+          {b.scope !== "app" && (
+            <select value={b.target ?? ""} onChange={(e) => upd(i, { target: e.target.value })} aria-label="Which" data-testid="budget-target">
+              {b.target && !list.some((x) => x.id === b.target) && <option value={b.target}>{b.target}</option>}
+              {list.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <select value={b.period} onChange={(e) => upd(i, { period: e.target.value as Budget["period"] })} aria-label="Period">
+            <option value="day">per day</option>
+            <option value="week">per week</option>
+            <option value="month">per month</option>
+          </select>
+          <label>
+            $
+            <input type="number" className="mono" min="0.01" step="any" style={{ width: 90 }} value={b.limitUsd} onChange={(e) => upd(i, { limitUsd: Number(e.target.value) })} aria-label="Limit in dollars" />
+          </label>
+          <label>
+            warn at
+            <input type="number" className="mono" min="5" max="100" style={{ width: 60 }} value={Math.round(b.warnAt * 100)} onChange={(e) => upd(i, { warnAt: Math.min(1, Math.max(0.05, Number(e.target.value) / 100)) })} aria-label="Warn at percent" />%
+          </label>
+          <Toggle on={b.includeEquivalent} onChange={(v) => upd(i, { includeEquivalent: v })} label="Count API-equivalent" />
+          <Toggle on={b.enabled} onChange={(v) => upd(i, { enabled: v })} label="On" />
+          <button className="link" onClick={() => setDraft(draft.filter((_, j) => j !== i))}>
+            Remove
+          </button>
+        </div>
+        {s && (
+          <div className="stack">
+            <div className="meter" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+              <div className={`fill ${s.state}`} style={{ width: `${pct}%` }} />
+            </div>
+            <span className="dim small mono">
+              {s.text}; resets {new Date(s.resetsAt).toLocaleString()}
+              {s.unknownCalls ? `; ${s.unknownCalls} call${s.unknownCalls === 1 ? "" : "s"} with unknown cost` : ""}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="stack">
@@ -72,61 +141,28 @@ export function BudgetsTab() {
             Only billed cost counts (reported by the vendor, or priced from tokens). A subscription's API-equivalent cost counts only when you tick it. Calls with no known cost are counted and shown, never guessed. Weeks start on Monday.
           </p>
         </details>
-        {draft.map((b, i) => {
-          const s = live.get(b.id);
-          const pct = s ? Math.min(100, (s.spent / b.limitUsd) * 100) : 0;
-          return (
-            <div key={i} className="card inner stack">
-              <div className="row">
-                <select value={b.scope} onChange={(e) => upd(i, { scope: e.target.value as Budget["scope"], target: e.target.value === "pipeline" ? ps[0]?.id : e.target.value === "provider" ? pv[0]?.id : undefined })} aria-label="Scope">
-                  <option value="app">Whole app</option>
-                  <option value="pipeline">Pipeline</option>
-                  <option value="provider">Provider</option>
-                </select>
-                {b.scope !== "app" && (
-                  <select value={b.target ?? ""} onChange={(e) => upd(i, { target: e.target.value })} aria-label="Which">
-                    {(b.scope === "pipeline" ? ps : pv).map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {x.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <select value={b.period} onChange={(e) => upd(i, { period: e.target.value as Budget["period"] })} aria-label="Period">
-                  <option value="day">per day</option>
-                  <option value="week">per week</option>
-                  <option value="month">per month</option>
-                </select>
-                <label>
-                  $
-                  <input type="number" className="mono" min="0.01" step="any" style={{ width: 90 }} value={b.limitUsd} onChange={(e) => upd(i, { limitUsd: Number(e.target.value) })} aria-label="Limit in dollars" />
-                </label>
-                <label>
-                  warn at
-                  <input type="number" className="mono" min="5" max="100" style={{ width: 60 }} value={Math.round(b.warnAt * 100)} onChange={(e) => upd(i, { warnAt: Math.min(1, Math.max(0.05, Number(e.target.value) / 100)) })} aria-label="Warn at percent" />%
-                </label>
-                <Toggle on={b.includeEquivalent} onChange={(v) => upd(i, { includeEquivalent: v })} label="Count API-equivalent" />
-                <Toggle on={b.enabled} onChange={(v) => upd(i, { enabled: v })} label="On" />
-                <button className="link" onClick={() => setDraft(draft.filter((_, j) => j !== i))}>
-                  Remove
-                </button>
-              </div>
-              {s && (
-                <div className="stack">
-                  <div className="meter" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-                    <div className={`fill ${s.state}`} style={{ width: `${pct}%` }} />
-                  </div>
-                  <span className="dim small mono">
-                    {s.text}; resets {new Date(s.resetsAt).toLocaleString()}
-                    {s.unknownCalls ? `; ${s.unknownCalls} call${s.unknownCalls === 1 ? "" : "s"} with unknown cost` : ""}
-                  </span>
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {project.id && (
+          <>
+            <h3 className="cap set-group" data-testid="budgets-project">
+              {project.name}
+            </h3>
+            {!first.length && <p className="dim small">No budget for {project.name} or its pipelines yet.</p>}
+          </>
+        )}
+        {first.map(card)}
+        {rest.length > 0 && (
+          <>
+            <h3 className="cap set-group" data-testid="budgets-other">
+              Other budgets
+            </h3>
+            {rest.map(card)}
+          </>
+        )}
         <div className="row">
-          <button onClick={() => setDraft([...draft, { id: freeId("budget", draft.map((b) => b.id)), scope: "app", period: "month", limitUsd: 50, warnAt: 0.8, includeEquivalent: false, enabled: true }])}>Add a budget</button>
+          <button onClick={add} data-testid="budget-add">
+            Add a budget
+          </button>
+          {project.name && <span className="dim small">It starts as a budget for {project.name}; change its scope for another.</span>}
         </div>
       </section>
       <section className="card">

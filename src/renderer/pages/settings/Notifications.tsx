@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Toggle } from "../../components";
-import { call, useAction, useCall } from "../../lib";
+import { call, useAction, useCall, useProject } from "../../lib";
 import { freeId, SlackChannelPick } from "./shared";
 import "./settings.css";
 
@@ -9,7 +9,7 @@ import "./settings.css";
  * set on that step in the Flow editor; these are where everything else goes (a budget reached, a
  * provider paused, the app needs you). Windows notifications and their quiet hours come first, then
  * the connectors that can send, then the rules. Night Shift decides what to say and when; the
- * connector delivers it.
+ * connector delivers it. A rule limited to a project is how that project gets its own destination.
  */
 
 interface Rule {
@@ -20,6 +20,8 @@ interface Rule {
   tool: string;
   input?: Record<string, unknown>;
   pipelines: string[];
+  /** Only work in these projects; empty (or left out by an older engine) for any. */
+  projects?: string[];
   enabled: boolean;
 }
 interface Channel {
@@ -117,6 +119,7 @@ function Rules({ onAdd }: { onAdd(type: string): void }) {
   const test = useAction();
   const ruleTest = useAction();
   const [tested, setTested] = useState<string | null>(null);
+  const project = useProject();
   useEffect(() => {
     if (rules.data && draft === null) setDraft(rules.data);
   }, [rules.data, draft]);
@@ -125,11 +128,13 @@ function Rules({ onAdd }: { onAdd(type: string): void }) {
   if (!draft || !channels.data) return <Loading />;
   const cs = channels.data;
   const ps = pipelines.data ?? [];
+  const pj = project.projects;
+  const pjNames = (ids: string[]) => ids.map((id) => pj.find((x) => x.id === id)?.name ?? id).join(", ");
   const dirty = JSON.stringify(draft) !== JSON.stringify(rules.data);
   const upd = (i: number, patch: Partial<Rule>) => setDraft(draft.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const add = () => {
     const id = freeId("notice", draft.map((r) => r.id));
-    setDraft([...draft, { id, on: ["failed", "needs_you"], connector: cs[0]!.id, tool: "send", pipelines: [], enabled: true }]);
+    setDraft([...draft, { id, on: ["failed", "needs_you"], connector: cs[0]!.id, tool: "send", pipelines: [], projects: [], enabled: true }]);
     setOpen(id);
   };
 
@@ -172,10 +177,16 @@ function Rules({ onAdd }: { onAdd(type: string): void }) {
       <div className="set-block">
         <h3 className="cap">Notices</h3>
         {!draft.length && <p className="dim small">None yet. Windows notifications above still reach you.</p>}
+        {pj.length > 0 && (
+          <p className="dim small" data-testid="notice-project-help">
+            To give a project its own destination, limit a notice to it: e.g. work that needs you in {pj[0]!.name} → #{pj[0]!.id} on Slack.
+          </p>
+        )}
         <ul className="set-rows" data-testid="notice-rules">
           {draft.map((r, i) => {
             const ch = cs.find((c) => c.id === r.connector);
             const isOpen = open === r.id;
+            const only = r.projects ?? [];
             return (
               <li key={r.id} className="set-rule">
                 <div className="row">
@@ -185,7 +196,8 @@ function Rules({ onAdd }: { onAdd(type: string): void }) {
                   </button>
                   <span className="dim small">
                     {r.name ? `${stageWords(r.on)} · ` : ""}
-                    {r.pipelines.length ? `${r.pipelines.length} pipeline${r.pipelines.length === 1 ? "" : "s"}` : "every pipeline"} → {ch?.name ?? `${r.connector} (can't send)`}
+                    {r.pipelines.length ? `${r.pipelines.length} pipeline${r.pipelines.length === 1 ? "" : "s"}` : "every pipeline"}
+                    {only.length ? ` · only for ${pjNames(only)}` : ""} → {ch?.name ?? `${r.connector} (can't send)`}
                   </span>
                   <span className="grow" />
                   <button
@@ -241,6 +253,14 @@ function Rules({ onAdd }: { onAdd(type: string): void }) {
                           <Toggle key={p.id} on={r.pipelines.includes(p.id)} label={p.name} onChange={(v) => upd(i, { pipelines: v ? [...r.pipelines, p.id] : r.pipelines.filter((x) => x !== p.id) })} />
                         ))}
                     </div>
+                    {(pj.length > 0 || only.length > 0) && (
+                      <div className="row" data-testid="notice-projects">
+                        <span>Only for</span>
+                        <Toggle on={!only.length} label="Any project" onChange={(v) => upd(i, { projects: v ? [] : [project.id ?? pj[0]?.id].filter((x): x is string => !!x) })} />
+                        {only.length > 0 && pj.map((x) => <Toggle key={x.id} on={only.includes(x.id)} label={x.name} onChange={(v) => upd(i, { projects: v ? [...only, x.id] : only.filter((y) => y !== x.id) })} />)}
+                        {only.length > 0 && r.pipelines.length > 0 && <span className="dim small">Sent only for the chosen pipelines that are in these projects.</span>}
+                      </div>
+                    )}
                     {ch?.type === "slack" && (
                       <SlackChannelPick
                         connector={r.connector}

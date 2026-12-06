@@ -86,7 +86,8 @@ describe("Night Shift 1 import", () => {
     const c = game!.configs!;
     expect(c.connectors).toHaveLength(1);
     const gh = c.connectors[0]!.config as any;
-    expect(gh.repos.map((r: any) => [r.repo, path.resolve(r.path)])).toEqual([
+    expect(gh.repos).toBeUndefined();
+    expect((c.pipelines[0]!.uses as any)[c.connectors[0]!.id!].repos.map((r: any) => [r.repo, path.resolve(r.path)])).toEqual([
       ["o/game", checkout],
       ["o/content", path.join(checkout, "content")],
     ]);

@@ -41,7 +41,8 @@ export async function dispatch(table: CommandTable, cmd: string, args: unknown, 
 
 export interface CoreDeps {
   status(): AppStatus;
-  setPaused(paused: boolean): void;
+  /** With a project: pauses or resumes that project only. */
+  setPaused(paused: boolean, project?: string): void;
   requestQuit(): void;
   publish(topic: string, data: unknown): void;
   /** The whole table, so app.commands lists every command. */
@@ -60,20 +61,20 @@ export function coreCommands(d: CoreDeps): CommandTable {
     },
     "app.pause": {
       access: "write",
-      summary: "Global pause: no new work starts anywhere. Running turns finish.",
-      run: () => {
-        d.setPaused(true);
+      summary: "Global pause: no new work starts anywhere. Running turns finish. With project=<id>: pauses that project only.",
+      run: (a: { project?: string }) => {
+        d.setPaused(true, a.project || undefined);
         d.publish("app.status", d.status());
-        return { paused: true };
+        return { paused: true, ...(a.project ? { project: a.project } : {}) };
       },
     },
     "app.resume": {
       access: "write",
-      summary: "Lifts the global pause.",
-      run: () => {
-        d.setPaused(false);
+      summary: "Lifts the global pause. With project=<id>: resumes that project only.",
+      run: (a: { project?: string }) => {
+        d.setPaused(false, a.project || undefined);
         d.publish("app.status", d.status());
-        return { paused: false };
+        return { paused: false, ...(a.project ? { project: a.project } : {}) };
       },
     },
     "app.stop": {

@@ -39,6 +39,10 @@ export interface Pipeline {
   claim?: { method: string };
   expected: Record<string, number | "auto">;
   itemBudgetUsd?: number;
+  /** The project it belongs to (a project id); none when left out. */
+  project?: string;
+  /** What it uses of a connector, by connector id (for GitHub: its repos). */
+  uses?: Record<string, unknown>;
 }
 export type { Role } from "./model";
 export interface Worker {
@@ -52,6 +56,8 @@ export interface Worker {
   grants: { connector: string; access: "read" | "write" }[];
   cap: number;
   intervalSec: number;
+  /** The project it belongs to; left out for a worker every project shares. */
+  project?: string;
 }
 export interface Connector {
   id: string;

@@ -5,7 +5,7 @@ import type { Store } from "./store.js";
  * Spending limits, all optional and off by default.
  *
  * - **Budgets** (setting `budgets`): a limit per day, week (from Monday) or month, for the whole
- *   app, one pipeline or one provider instance. Past `warnAt` they show as a warning; at 100% new AI
+ *   app, one project (all its pipelines), one pipeline or one provider instance. Past `warnAt` they show as a warning; at 100% new AI
  *   calls in that scope are held until the period resets or the budget is raised. Agent runs already
  *   going are stopped at once (`AiGateway.checkBudgets`) and resume their session later.
  * - **Per item** (`budget.itemUsd`, or a pipeline's `itemBudgetUsd`): when one work item's cost
@@ -18,8 +18,8 @@ import type { Store } from "./store.js";
 
 export const Budget = z.object({
   id: z.string().min(1).max(64),
-  scope: z.enum(["app", "pipeline", "provider"]),
-  /** The pipeline or provider id; unused for the app. */
+  scope: z.enum(["app", "project", "pipeline", "provider"]),
+  /** The project, pipeline or provider id; unused for the app. */
   target: z.string().optional(),
   period: z.enum(["day", "week", "month"]),
   limitUsd: z.number().positive(),
@@ -86,7 +86,15 @@ export class BudgetBook {
 
   state(b: Budget, now = this.clock()): BudgetState {
     const from = periodStart(b.period, now);
-    const s = this.store.spend({ from, includeEquivalent: b.includeEquivalent, ...(b.scope === "pipeline" ? { pipeline: b.target } : b.scope === "provider" ? { provider: b.target } : {}) });
+    const scope =
+      b.scope === "pipeline"
+        ? { pipeline: b.target }
+        : b.scope === "provider"
+          ? { provider: b.target }
+          : b.scope === "project"
+            ? { pipelines: this.store.listConfig("pipeline").filter((p) => p.project === b.target).map((p) => p.id), project: b.target }
+            : {};
+    const s = this.store.spend({ from, includeEquivalent: b.includeEquivalent, ...scope });
     const share = s.usd / b.limitUsd;
     return { budget: b, spent: s.usd, unknownCalls: s.unknown, from, resetsAt: periodEnd(b.period, now), state: share >= 1 ? "over" : share >= b.warnAt ? "warn" : "ok" };
   }
@@ -98,11 +106,13 @@ export class BudgetBook {
       .map((b) => this.state(b, now));
   }
 
-  /** Budgets at their limit that hold a call for this pipeline (app and pipeline scopes). */
-  overFor(pipeline: string | undefined): BudgetState[] {
+  /** Budgets at their limit that hold a call for this pipeline (app, its project's and its own). */
+  overFor(pipeline: string | undefined, own?: string): BudgetState[] {
     const now = this.clock();
+    // A call with no pipeline may still be made for a project.
+    const project = pipeline ? this.store.getConfig("pipeline", pipeline)?.project : own;
     return this.list()
-      .filter((b) => b.enabled && (b.scope === "app" || (b.scope === "pipeline" && !!pipeline && b.target === pipeline)))
+      .filter((b) => b.enabled && (b.scope === "app" || (b.scope === "pipeline" && !!pipeline && b.target === pipeline) || (b.scope === "project" && !!project && b.target === project)))
       .map((b) => this.state(b, now))
       .filter((s) => s.state === "over");
   }
@@ -130,7 +140,7 @@ export class BudgetBook {
 
   describe(s: BudgetState): string {
     const b = s.budget;
-    const who = b.scope === "app" ? "The app's" : `${(b.scope === "pipeline" ? this.store.getConfig("pipeline", b.target!)?.name : this.store.getConfig("provider", b.target!)?.name) ?? b.target}'s`;
+    const who = b.scope === "app" ? "The app's" : `${(b.scope === "pipeline" ? this.store.getConfig("pipeline", b.target!)?.name : b.scope === "project" ? this.store.getConfig("project", b.target!)?.name : this.store.getConfig("provider", b.target!)?.name) ?? b.target}'s`;
     return `${who} ${b.period === "day" ? "daily" : `${b.period}ly`} budget (${fmtUsd(s.spent)} of ${fmtUsd(b.limitUsd)})`;
   }
 }

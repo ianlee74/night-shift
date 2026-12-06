@@ -28,6 +28,7 @@ secrets: [...]      # names only, never values: {scope: connector|worker, id, na
 ### Worker
 - `id` (Id; text; required): Short id pipelines use to refer to this worker.
 - `name` (Name; text; required): The name shown in the app.
+- `project` (Project; text): The project this worker belongs to. Leave out for a worker every project shares.
 - `role` (Role; one of `"triage"` (triage), `"builder"` (builder), `"outlet"` (outlet), `"monitor"` (monitor); required): triage understands new items; a builder does the work; an outlet delivers it; a monitor follows up.
 - `module` (Module; text; required): Which worker module does the job (its role must match).
 - `config` (Config; any value; default `{}`): The module's own settings.
@@ -59,6 +60,8 @@ secrets: [...]      # names only, never values: {scope: connector|worker, id, na
 ### Pipeline
 - `id` (Id; text; required): Short id for the pipeline.
 - `name` (Name; text; required): The name shown in the app.
+- `project` (Project; text): The project this pipeline belongs to. Leave out for none.
+- `uses` (Uses; names with values; default `{}`): What this pipeline uses of a connector, by connector id, in the connector type's own shape (for GitHub: {repos: [{repo: owner/name, path?}]}). The connector is only the connection; the pipeline says which part of it to work in.
 - `automation` (Automation; true or false; default `false`): Off: nothing is watched or started without you. Imported files always arrive off.
 - `intake` (Intake; list of objects; default `[]`): Where new work comes from.
   - `connector` (Connector; text; required): Which connector to watch.
@@ -118,13 +121,13 @@ Issues and pull requests in one or more GitHub repos: label queues and PR mainte
 Secrets (set in the app after import, never in the file): `token` (Only when "token" is set to "secret": a GitHub personal access token. Otherwise your gh sign-in is used.).
 
 Settings (`config`):
-- `repos` (Repositories; list of objects; required): The GitHub repos this connector works with. Add at least one.
+- `repos` (Repositories (older setups); list of objects; default `[]`): Older setups only: repos for pipelines that don't name their own. Set a pipeline's repos on the pipeline instead; the connector is just the sign-in.
   - `repo` (Repository; text; required): The repo on GitHub, written as owner/name, e.g. octocat/hello-world.
   - `short` (Short name; text): Optional. A nickname for the repo, used in place of owner/name when talking about it. Left empty, it is the repo's name in lowercase.
   - `default` (Default repo; true or false; default `false`): The repo used when nothing says which repo to use. If no repo is marked, the first one in the list is the default.
   - `path` (Local folder; text): Optional. Where this repo is checked out on this computer, so builders and research runs can work in it. Leave it empty if there is no local copy.
   - `defaultBranch` (Main branch; text): Optional. The repo's main branch, e.g. main. Left empty, Night Shift asks GitHub for it.
-  - `labels` (This repo's labels; object): Optional. Label names for this repo only, where they differ from the shared labels below.
+  - `labels` (This repo's labels; object): Optional. Label names for this repo only, where they differ from the shared labels in the connector.
     - `needs_triage` (Needs-triage label; text): This repo's label for issues waiting to be triaged, if it differs from the shared one. Leave it empty to use the shared label.
     - `ready` (Ready label; text): This repo's label for issues ready to be built, if it differs from the shared one. Leave it empty to use the shared label.
     - `question` (Question label; text): This repo's label for issues waiting on a person's answer, if it differs from the shared one. Leave it empty to use the shared label.
@@ -869,11 +872,7 @@ connectors:
   - id: example-github
     name: "GitHub issues to PRs: GitHub"
     type: github
-    config:
-      repos:
-        - repo: octocat/hello-world
-          default: true
-          path: C:\Code\hello-world
+    config: {}
     enabled: true
 workers:
   - id: example-triage
@@ -915,6 +914,12 @@ workers:
 pipelines:
   - id: example
     name: GitHub issues to PRs
+    uses:
+      example-github:
+        repos:
+          - repo: octocat/hello-world
+            default: true
+            path: C:\Code\hello-world
     intake:
       - connector: example-github
         query:

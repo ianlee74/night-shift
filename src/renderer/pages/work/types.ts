@@ -19,6 +19,7 @@ export interface PipelineLite {
   id: string;
   name: string;
   automation?: boolean;
+  project?: string;
 }
 export interface WorkerLite {
   id: string;
@@ -165,13 +166,14 @@ export interface Hold {
  * Why an item that could run isn't running: the global pause, a stopped pipeline, or a worker set
  * to Manual or turned off. Null when nothing is holding it (or it's running, waiting on you, or over).
  */
-export function holdReason(w: Detail, paused: boolean, pipeline: PipelineLite | undefined, workers: WorkerLite[]): Hold | null {
+export function holdReason(w: Detail, paused: boolean, pipeline: PipelineLite | undefined, workers: WorkerLite[], projectPaused?: string | null): Hold | null {
   if (w.running || FINAL.includes(w.stage) || w.stage === "needs_you" || w.stage === "verifying") return null;
   const id = stageWorker(w);
   const worker = id ? workers.find((x) => x.id === id) : undefined;
   // A worker that is turned off stops the item whatever else is set, Start now included.
   if (worker?.enabled === false) return { text: `Held: ${worker.name} is turned off. Turn it on in Settings to let it run.`, startable: false };
   if (paused) return { text: "Held: everything is paused (Pause all is on).", startable: true };
+  if (projectPaused) return { text: `Held: the project ${projectPaused} is paused.`, startable: true };
   if (pipeline && pipeline.automation === false) return { text: `Held: the pipeline ${pipeline.name} is stopped.`, startable: true };
   if (worker?.automation === false) return { text: `Held: ${worker.name} is set to Manual.`, startable: true };
   // Before a builder is picked the engine only says so in words.

@@ -204,6 +204,8 @@ interface Chat {
   imported: { pipelines: string[]; secrets: DraftSummary["secrets"]; droppedPromptFiles: DraftSummary["droppedPromptFiles"] } | null;
   replying: AbortController | null;
   createdAt: number;
+  /** The project the chat was started in: its AI calls are recorded for it. */
+  project?: string;
 }
 
 export interface DesignerDeps {
@@ -262,8 +264,9 @@ export class Designer {
     while (this.running.size) await Promise.allSettled([...this.running]);
   }
 
-  start() {
+  start(project?: unknown) {
     const c: Chat = { id: randomUUID(), sessionId: randomUUID(), started: false, messages: [], draft: null, wrote: new Set(), imported: null, replying: null, createdAt: this.now() };
+    if (typeof project === "string" && this.d.engine.store.getConfig("project", project)) c.project = project;
     // A new chat replaces the earlier ones (their drafts stay in the pipelines folder). One still replying keeps its folder until the reply ends.
     for (const [id, old] of this.chats) {
       this.chats.delete(id);
@@ -341,7 +344,7 @@ export class Designer {
             this.d.publish("design.event", { chat: c.id, ...ev });
           },
         },
-        { task: DESIGN_TASK, stage: "design" },
+        { task: DESIGN_TASK, stage: "design", ...(c.project ? { project: c.project } : {}) },
       )
       .then((r) => {
         c.started = true;
@@ -524,7 +527,7 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 /** The chat's commands. Only these change anything, and import runs only when you call it. */
 export function designCommands(dz: Designer): CommandTable {
   return {
-    "design.start": { access: "write", summary: "Starts a new 'Design a pipeline' chat.", run: () => dz.start() },
+    "design.start": { access: "write", summary: "Starts a new 'Design a pipeline' chat. project=<id>: its AI calls are recorded for that project.", run: (a: { project?: unknown }) => dz.start(a?.project) },
     "design.show": { access: "read", summary: "A design chat (the newest when no id): messages, the checked draft, and whether a provider is set up.", run: (a: { id?: string }) => dz.show(a.id) },
     "design.say": { access: "write", summary: "Sends your message to the design chat; the reply streams on design.event.", run: (a: { id: string; text: string }) => dz.say(a.id, a.text) },
     "design.stop": { access: "write", summary: "Stops the design chat's reply.", run: (a: { id: string }) => ({ stopped: dz.stop(a.id) }) },

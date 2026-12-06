@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { STAGE_LABELS } from "../../shared/ui";
 import { Empty, Err } from "../components";
-import { age, cls, money, useCall, useNav, useNow, when, type Nav } from "../lib";
+import { age, cls, money, useCall, useNav, useNow, useProject, when, type Nav } from "../lib";
+import { ProjectNote, ProjectTag, useProjectLabel } from "./home/ProjectNote";
 import { Inspector, StageBadge } from "./work/Inspector";
 import { ApprovalGroup, approvalGroups } from "./work/needs";
 import { FINAL, type Need, type PipelineLite, type WorkerLite, type WorkItem } from "./work/types";
@@ -12,7 +13,8 @@ import "./work/work.css";
  * Work: one screen for everything the pipelines are doing. A dense ledger of work items on the
  * left (filter chips, a text filter, pipeline and stage), and the selected item's inspector on the
  * right: what waits on you, its events, AI calls, links and raw record. The old Needs you and
- * Verify pages are this screen opened on a filter.
+ * Verify pages are this screen opened on a filter. With a project chosen in the side menu the ledger
+ * lists that project's work only; an item opened by its id still opens, whatever its project.
  */
 
 export { StageBadge, VerifyCard };
@@ -54,9 +56,12 @@ const stageFor = (nav: Pick<Nav, "params">) => (nav.params.stage && !["needs_you
 
 export function Work() {
   const nav = useNav();
+  const project = useProject();
   const [chip, setChip] = useState<Chip>(() => chipFor(nav));
   const [stage, setStage] = useState(() => stageFor(nav));
-  const [pipeline, setPipeline] = useState(nav.params.pipeline ?? "");
+  const [picked, setPipeline] = useState(nav.params.pipeline ?? "");
+  // A pipeline outside the chosen project isn't on offer, so it isn't a filter either.
+  const pipeline = picked && project.has(picked) ? picked : "";
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<number | null>(nav.params.id ? Number(nav.params.id) || null : null);
   const [cursor, setCursor] = useState<number | null>(selected);
@@ -76,7 +81,7 @@ export function Work() {
 
   const pipelines = useCall<PipelineLite[]>("pipeline.list", {}, ["config.changed"]);
   const workers = useCall<WorkerLite[]>("worker.list", {}, ["config.changed"]);
-  const status = useCall<{ paused: boolean }>("app.status", {}, ["app.status", "app.ready"]);
+  const status = useCall<{ paused: boolean; pausedProjects?: string[] }>("app.status", {}, ["app.status", "app.ready"]);
   const list = useCall<WorkItem[]>("work.list", { pipeline: pipeline || undefined, limit: 500 });
   const needs = useCall<Need[]>("needs.list", {});
   // Worker and cost columns come from an extra command; without it the ledger shows the rest.
@@ -85,12 +90,12 @@ export function Work() {
 
   const names = useMemo(() => new Map((pipelines.data ?? []).map((p) => [p.id, p.name])), [pipelines.data]);
   const extras = useMemo(() => new Map((extra.data ?? []).map((x) => [x.id, x])), [extra.data]);
-  const openNeeds = useMemo(() => (needs.data ?? []).filter((n) => !pipeline || n.pipeline === pipeline), [needs.data, pipeline]);
+  const openNeeds = useMemo(() => (needs.data ?? []).filter((n) => (!pipeline || n.pipeline === pipeline) && (!project.id || project.has(n.pipeline))), [needs.data, pipeline, project]);
   const needIds = useMemo(() => new Set(openNeeds.map((n) => n.work_id)), [openNeeds]);
 
   // Items past the list's limit that still wait on you get a row made from their question.
   const items = useMemo(() => {
-    const rows = list.data ?? [];
+    const rows = project.id ? (list.data ?? []).filter((w) => project.has(w.pipeline)) : (list.data ?? []);
     const have = new Set(rows.map((w) => w.id));
     const made = new Map<number, WorkItem>();
     for (const n of openNeeds) {
@@ -110,7 +115,7 @@ export function Work() {
       });
     }
     return [...rows, ...made.values()].sort((a, b) => b.id - a.id);
-  }, [list.data, openNeeds]);
+  }, [list.data, openNeeds, project]);
 
   const match = (c: Chip, w: WorkItem) => {
     const mine = w.stage === "needs_you" || w.stage === "verifying" || needIds.has(w.id);
@@ -135,8 +140,10 @@ export function Work() {
   };
   const counts = Object.fromEntries(CHIPS.map((c) => [c.id, items.filter((w) => match(c.id, w)).length])) as Record<Chip, number>;
   const text = q.trim().toLowerCase();
+  // With all projects shown, a row names its pipeline's project, so the text filter finds it too.
+  const projectLabel = useProjectLabel();
   const rows = items.filter(
-    (w) => match(chip, w) && (!stage || w.stage === stage) && (!text || `#${w.id} ${w.title} ${w.type ?? ""} ${names.get(w.pipeline) ?? w.pipeline} ${extras.get(w.id)?.worker ?? ""}`.toLowerCase().includes(text)),
+    (w) => match(chip, w) && (!stage || w.stage === stage) && (!text || `#${w.id} ${w.title} ${w.type ?? ""} ${names.get(w.pipeline) ?? w.pipeline} ${projectLabel(w.pipeline) ?? ""} ${extras.get(w.id)?.worker ?? ""}`.toLowerCase().includes(text)),
   );
   const groups = chip === "needs" ? approvalGroups(openNeeds) : [];
   const hasExtra = !!extra.data;
@@ -171,6 +178,7 @@ export function Work() {
   return (
     <div className={cls("wk", selected !== null && "open")}>
       <section className="wk-ledger" aria-label="Work">
+        <ProjectNote />
         <div className="wk-chips" role="group" aria-label="Filter work">
           {CHIPS.map((c) => (
             <button key={c.id} className={cls("wk-chip", chip === c.id && "on")} aria-pressed={chip === c.id} title={c.hint} onClick={() => setChip(c.id)} data-testid={`work-filter-${c.id}`}>
@@ -184,11 +192,14 @@ export function Work() {
             <span className="dim small">Pipeline</span>
             <select value={pipeline} onChange={(e) => setPipeline(e.target.value)} data-testid="work-pipeline">
               <option value="">All</option>
-              {(pipelines.data ?? []).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+              {(pipelines.data ?? [])
+                .filter((p) => project.has(p.id))
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                    {projectLabel(p.id) ? ` (${projectLabel(p.id)})` : ""}
+                  </option>
+                ))}
             </select>
           </label>
           <label>
@@ -216,7 +227,7 @@ export function Work() {
           {!list.data ? (
             <p className="dim">Loading…</p>
           ) : !rows.length ? (
-            <Empty>{chip === "needs" ? "Nothing needs you right now." : chip === "check" ? "Nothing is waiting for you to check." : "No work matches."}</Empty>
+            <Empty>{chip === "needs" ? "Nothing needs you right now." : chip === "check" ? "Nothing is waiting for you to check." : project.id && !items.length ? `No work in ${project.name} yet.` : "No work matches."}</Empty>
           ) : (
             <table className="wk-table">
               <thead>
@@ -259,7 +270,10 @@ export function Work() {
                         </button>
                         {w.type && <span className="dim small mono"> {w.type}</span>}
                       </td>
-                      <td className="wk-soft">{names.get(w.pipeline) ?? w.pipeline}</td>
+                      <td className="wk-soft">
+                        {names.get(w.pipeline) ?? w.pipeline}
+                        <ProjectTag pipeline={w.pipeline} />
+                      </td>
                       <td>
                         <StageMark stage={w.stage} running={w.running} asked={needIds.has(w.id)} />
                       </td>
@@ -283,7 +297,7 @@ export function Work() {
             </table>
           )}
         </div>
-        {(list.data?.length ?? 0) >= 500 && <p className="dim small">Showing the newest 500. Pick a pipeline to see further back.</p>}
+        {(list.data?.length ?? 0) >= 500 && <p className="dim small">Showing the newest 500{project.id ? " across all projects" : ""}. Pick a pipeline to see further back.</p>}
       </section>
 
       {selected !== null && (
@@ -292,6 +306,7 @@ export function Work() {
             key={selected}
             id={selected}
             paused={status.data?.paused ?? false}
+            pausedProjects={project.projects.filter((x) => status.data?.pausedProjects?.includes(x.id))}
             pipelines={pipelines.data ?? []}
             workers={workers.data ?? []}
             onClose={() => {
