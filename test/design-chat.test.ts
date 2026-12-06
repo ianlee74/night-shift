@@ -108,6 +108,34 @@ function setup({ withProvider = true } = {}) {
 }
 
 describe("design a pipeline", () => {
+  it("hands the AI modules and the catalog in parts small enough for one tool result", async () => {
+    const { catalogParts } = await import("../src/host/designer.js");
+    const { overview, parts } = catalogParts();
+    expect(overview).toContain("## The pipeline file");
+    expect(overview.length).toBeLessThan(20_000);
+    for (const [name, part] of parts) expect(part.length, name).toBeLessThan(20_000);
+    for (const name of ["slack", "generic-triage", "reply-builder", "slack-questions-to-replies"]) expect(parts.has(name), name).toBe(true);
+
+    const { cmd, dz } = setup();
+    const c = await cmd("design.start");
+    st.script = [
+      { tool: "read_catalog" },
+      { tool: "read_catalog", args: { parts: ["slack", "nope"] } },
+      { tool: "list_modules", args: { names: ["dz-tickets", "nope"] } },
+    ];
+    await cmd("design.say", { id: c.id, text: "hi" });
+    await dz.idle();
+    const [index, some, mods] = st.results.map((r) => r.value) as [string, string, any];
+    expect(index).toContain("## Parts");
+    expect(index).toContain("`slack`: Slack");
+    expect(index.length).toBeLessThan(25_000);
+    expect(some).toMatch(/^### `slack`: Slack/);
+    expect(some).toContain("No part named `nope`");
+    expect(mods.types).toHaveLength(1);
+    expect(mods.types[0]).toMatchObject({ name: "dz-tickets", schema: expect.any(Object) });
+    expect(mods.unknown).toEqual(["nope"]);
+  });
+
   it("says so when no AI provider is set up", async () => {
     const { cmd } = setup({ withProvider: false });
     const shown = await cmd("design.show");
@@ -123,7 +151,7 @@ describe("design a pipeline", () => {
     // First turn: the AI looks around and writes a draft that doesn't pass yet.
     const bad = goodDoc();
     bad.pipelines[0]!.triage = "nobody";
-    st.script = [{ tool: "list_existing" }, { tool: "list_modules" }, { tool: "list_templates" }, { tool: "write_draft", args: { id: "dz", yaml: stringifyYaml(bad) } }];
+    st.script = [{ tool: "list_existing" }, { tool: "list_modules" }, { tool: "list_templates" }, { tool: "write_draft", args: { id: "dz", yaml: stringifyYaml(bad) } }, { tool: "list_slack_channels" }];
     await cmd("design.say", { id: c.id, text: "Watch my tickets and write docs" });
     await dz.idle();
     const first = st.runs[0]!;
@@ -133,9 +161,13 @@ describe("design a pipeline", () => {
     expect(first.model).toBeUndefined();
     expect(first.system).toContain("Design a Night Shift pipeline");
     expect(first.system).toContain("Running inside the Night Shift app");
-    expect(st.results.map((x) => x.ok)).toEqual([true, true, true, true]);
-    const mods = st.results[1]!.value as { types: { kind: string }[] };
+    expect(st.results.map((x) => x.ok)).toEqual([true, true, true, true, true]);
+    expect(st.results[4]!.value).toMatchObject({ note: expect.stringMatching(/No Slack connector/) });
+    expect(first.system).toContain("Write Slack channels by name");
+    const mods = st.results[1]!.value as { types: { kind: string; name: string; schema?: unknown }[] };
     expect(mods.types.some((t) => t.kind === "provider")).toBe(false);
+    expect(mods.types.map((t) => t.name).sort()).toEqual(["dz-builder", "dz-tickets", "dz-triage"]);
+    expect(mods.types.some((t) => t.schema)).toBe(false); // the index alone; settings come by name
     expect(st.results[3]!.value).toMatchObject({ check: "failed", error: expect.stringMatching(/Triage worker "nobody"/) });
     let shown = await cmd("design.show", { id: c.id });
     expect(shown.chat.draft).toMatchObject({ id: "dz", ok: false });

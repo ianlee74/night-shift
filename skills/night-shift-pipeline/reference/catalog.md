@@ -654,7 +654,7 @@ Watches Slack for questions (in chosen channels, @mentions of the bot, or a trig
 
 Asks for:
 - `name` (Name; default `"Slack questions to replies"`)
-- `channels` (Channels; a list): Each channel's id, e.g. C0123ABCD (in Slack: the channel's name → About). Leave empty for @mentions and DMs only.
+- `channels` (Channels; a list): Each channel's name, e.g. #support. Night Shift must be in it (in Slack: /invite @the app's name). Leave empty for @mentions and DMs only.
 - `trigger` (What starts work; default `"mentions"`; one of `"mentions"` (A message that @mentions the bot), `"reaction"` (A trigger reaction on a message), `"all"` (Every message in the channels))
 - `reaction` (Trigger reaction; default `"night-shift"`): The emoji's name without colons. Used when a reaction starts work.
 
