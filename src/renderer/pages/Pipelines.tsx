@@ -341,6 +341,8 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
   const [p, setP] = useState<Pipeline | null>(null);
   const [step, setStep] = useState<Step>("watch");
   const [trying, setTrying] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const active = useCall<{ id: number }[]>(confirm ? "work.list" : null, { pipeline: id, active: true, limit: 500 });
   const act = useAction();
   useEffect(() => {
     if (loaded.data && !p) setP(loaded.data);
@@ -415,6 +417,9 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
           >
             Save
           </button>
+          <button className="danger" disabled={act.busy} onClick={() => setConfirm(true)}>
+            Remove…
+          </button>
         </div>
         <Err error={act.error} />
         {act.done && !dirty && <p className="ok-text small">{act.done}</p>}
@@ -442,6 +447,21 @@ function Editor({ id, onBack }: { id: string; onBack(): void }) {
         <ModelOverrides value={p.models} onChange={(v) => set({ models: v })} models={models.data} tasks={routing.data?.tasks ?? ["default"]} />
       </section>
       {trying && <TryIt p={p} onClose={() => setTrying(false)} />}
+      {confirm && (
+        <Modal title={`Remove ${p.name}?`} onClose={() => setConfirm(false)}>
+          <p>
+            It stops watching for new work. Its workers and connectors stay, and so does the history of its finished work.
+            {active.data?.length ? ` Its ${active.data.length} active item${active.data.length > 1 ? "s stop" : " stops"} where ${active.data.length > 1 ? "they are" : "it is"}; cancel ${active.data.length > 1 ? "them" : "it"} from Work if you no longer need ${active.data.length > 1 ? "them" : "it"}.` : ""}
+          </p>
+          <div className="row">
+            <span className="grow" />
+            <button onClick={() => setConfirm(false)}>Keep it</button>
+            <button className="primary" disabled={act.busy} onClick={() => void act.run(() => call("pipeline.remove", { id: p.id })).then((r) => (setConfirm(false), r && onBack()))}>
+              Remove
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
