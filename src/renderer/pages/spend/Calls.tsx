@@ -1,7 +1,8 @@
 import { useState, type ChangeEvent } from "react";
 import type { AiCallRow, RunsList } from "../../../shared/ui";
 import { Empty, Err, Loading, Modal } from "../../components";
-import { age, cls, money, ms, tokens, useCall, useNav, useNow, when } from "../../lib";
+import { age, cls, money, ms, tokens, useCall, useNav, useNow, useProject, when } from "../../lib";
+import { ProjectTag, useProjectLabel } from "../home/ProjectNote";
 import "./spend.css";
 
 /**
@@ -16,14 +17,17 @@ export function Calls() {
   const nav = useNav();
   const [f, setF] = useState({ pipeline: nav.params.pipeline ?? "", worker: "", model: "", outcome: "" });
   const [limit, setLimit] = useState(200);
-  const args = { pipeline: f.pipeline || undefined, worker: f.worker || undefined, model: f.model || undefined, outcome: f.outcome || undefined, limit };
+  const project = useProject();
+  const projectLabel = useProjectLabel();
+  const args = { pipeline: f.pipeline || undefined, worker: f.worker || undefined, model: f.model || undefined, outcome: f.outcome || undefined, limit, project: project.id ?? undefined };
   const r = useCall<RunsList>("runs.list", args, ["work.changed", "config.changed", "app.ready"], 30_000);
   const now = useNow(5000);
   const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const [shown, setShown] = useState<AiCallRow | null>(null);
   if (r.error && !r.data) return <Err error={r.error} />;
   if (!r.data) return <Loading />;
-  const d = r.data;
+  // The engine narrows the calls to the project; what's running and the pipeline choices are narrowed here.
+  const d = project.id ? { ...r.data, running: r.data.running.filter((x) => project.has(x.pipeline)), options: { ...r.data.options, pipelines: r.data.options.pipelines.filter((p) => project.has(p)) } } : r.data;
   return (
     <div className="stack spend">
       <section className="card">
@@ -48,7 +52,10 @@ export function Calls() {
                   <td>
                     #{x.workId} {x.title}
                   </td>
-                  <td>{x.pipeline}</td>
+                  <td>
+                    {x.pipeline}
+                    <ProjectTag pipeline={x.pipeline} />
+                  </td>
                   <td>{x.stage}</td>
                   <td className="mono small">{x.worker}</td>
                   <td className="num">{age(now - x.startedAt)}</td>
@@ -66,7 +73,7 @@ export function Calls() {
         <div className="filters">
           <h2 style={{ margin: 0 }}>Recent calls</h2>
           <span className="grow" />
-          <Select label="Pipeline" value={f.pipeline} onChange={set("pipeline")} options={d.options.pipelines} />
+          <Select label="Pipeline" value={f.pipeline} onChange={set("pipeline")} options={d.options.pipelines} note={projectLabel} />
           <Select label="Worker" value={f.worker} onChange={set("worker")} options={d.options.workers} />
           <Select label="Model" value={f.model} onChange={set("model")} options={d.options.models} />
           <Select label="Outcome" value={f.outcome} onChange={set("outcome")} options={["ok", "error"]} />
@@ -156,15 +163,21 @@ function Transcript({ c, onClose }: { c: AiCallRow; onClose(): void }) {
 
 const total = (c: AiCallRow) => (c.input_tokens ?? 0) + (c.output_tokens ?? 0) + (c.cache_read ?? 0) + (c.cache_write ?? 0);
 
-function Select({ label, value, onChange, options }: { label: string; value: string; onChange(e: ChangeEvent<HTMLSelectElement>): void; options: string[] }) {
+/** A filter dropdown; `note` adds a word after an option's text (a pipeline's project) without changing its value. */
+function Select({ label, value, onChange, options, note }: { label: string; value: string; onChange(e: ChangeEvent<HTMLSelectElement>): void; options: string[]; note?(o: string): string | null }) {
   return (
     <label>
       {label}
       <select value={value} onChange={onChange}>
         <option value="">All</option>
-        {options.map((o) => (
-          <option key={o}>{o}</option>
-        ))}
+        {options.map((o) => {
+          const n = note?.(o);
+          return (
+            <option key={o} value={o}>
+              {n ? `${o} (${n})` : o}
+            </option>
+          );
+        })}
       </select>
     </label>
   );
@@ -191,6 +204,7 @@ function CallRow({ c, onTranscript }: { c: AiCallRow; onTranscript(): void }) {
         ) : (
           <span className="dim">—</span>
         )}
+        <ProjectTag pipeline={c.pipeline} />
         {c.worker && <div className="dim small mono">{c.worker}</div>}
       </td>
       <td className="num" title={`in ${c.input_tokens ?? 0} · out ${c.output_tokens ?? 0} · cache read ${c.cache_read ?? 0} · cache write ${c.cache_write ?? 0}`}>

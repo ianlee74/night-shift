@@ -111,7 +111,7 @@ export default defineWorker({
     const connector = c.connector || work.origin.connector;
     const gh = ctx.connectors.get(connector);
     const info = await repoInfo(ctx, connector, d.repo);
-    if (!info.path) throw new Error(`Set the local checkout of ${info.repo} in the GitHub connector "${connector}" (repos → path)`);
+    if (!info.path) throw new Error(`Set where ${info.repo} is checked out on this computer: on the pipeline's page, under GitHub repos (or, in older setups, in the GitHub connector "${connector}")`);
     const maintenance = d.kind === "pr";
     const previous = (work.result?.data ?? null) as GitHubPrResult | null;
 

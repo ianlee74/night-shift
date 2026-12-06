@@ -33,6 +33,7 @@ interface Inflight {
   provider: string;
   model?: string;
   pipeline?: string;
+  project?: string;
   workId?: number;
   live?: Usage;
   ctl: AbortController;
@@ -84,6 +85,8 @@ function served(e: unknown, provider: string) {
 
 export interface CallMeta {
   pipeline?: string;
+  /** For a call with no pipeline: the project it is made for. */
+  project?: string;
   worker?: string;
   stage?: string;
   workId?: number;
@@ -210,7 +213,8 @@ export class AiGateway {
     const runs = () => [...this.inflight].filter((f) => !f.stopped);
     for (const b of this.budgets.list()) {
       if (!b.enabled) continue;
-      const hit = runs().filter((f) => b.scope === "app" || (b.scope === "pipeline" ? f.pipeline === b.target : f.provider === b.target));
+      const projectOf = (f: Inflight) => (f.pipeline ? this.store.getConfig("pipeline", f.pipeline)?.project : f.project);
+      const hit = runs().filter((f) => b.scope === "app" || (b.scope === "pipeline" ? f.pipeline === b.target : b.scope === "project" ? projectOf(f) === b.target : f.provider === b.target));
       if (!hit.length) continue;
       const st = this.budgets.state(b, now);
       const spent = st.spent + hit.reduce((n, f) => n + this.liveUsd(f, b.includeEquivalent), 0);
@@ -233,8 +237,8 @@ export class AiGateway {
   }
 
   /** Budgets (app or pipeline) that hold every call for this pipeline right now. */
-  scopeBlocked(pipeline: string | undefined): ProviderBlocked | null {
-    const over = this.budgets.overFor(pipeline)[0];
+  scopeBlocked(pipeline: string | undefined, project?: string): ProviderBlocked | null {
+    const over = this.budgets.overFor(pipeline, project)[0];
     return over ? this.budgetBlock(over) : null;
   }
 
@@ -488,7 +492,7 @@ export class AiGateway {
    * limit or budget hands over to its failover list (and theirs, in turn) before the next one.
    */
   private async route(kind: CallKind, task: string, r: RouteReq, meta: CallMeta, jsonSchema?: object): Promise<Picked & { reason: string }> {
-    const scope = this.scopeBlocked(meta.pipeline);
+    const scope = this.scopeBlocked(meta.pipeline, meta.project);
     if (scope) throw scope;
     const list = this.candidates(task, r);
     if (!list.length) {
@@ -681,7 +685,7 @@ export class AiGateway {
     const onAbort = () => ctl.abort(req.signal.reason);
     if (req.signal.aborted) onAbort();
     else req.signal.addEventListener("abort", onAbort, { once: true });
-    const fl: Inflight = { provider: cfg.id, model, pipeline: meta.pipeline, workId: meta.workId, ctl };
+    const fl: Inflight = { provider: cfg.id, model, pipeline: meta.pipeline, project: meta.project, workId: meta.workId, ctl };
     this.inflight.add(fl);
     try {
       const r = await impl.run!({

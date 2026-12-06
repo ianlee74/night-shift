@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { cls, tokens, useNav, when, type PageId, type Params } from "../lib";
+import { cls, tokens, useNav, useProject, when, type PageId, type Params } from "../lib";
 import { DesignChat } from "../pages/DesignChat";
 import { analyzeTarget, COMMANDS, costLine, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type Named, type SlashCommand } from "./slash";
 import "./assistant.css";
@@ -11,6 +11,9 @@ import "./assistant.css";
  * owner asks for it: a skill typed by name, or a plain question, which is shown with what will be
  * attached and sent only after "Ask AI". Every AI answer shows the provider, model, tokens and cost
  * recorded for that call, and the header keeps the session's total.
+ *
+ * With a project chosen in the side menu, /status, /work, /needs and the figures sent with a
+ * question or /analyze follow it, and a line under the header says so.
  */
 
 interface EngineCommand {
@@ -85,7 +88,7 @@ type Entry = { id: number } & (
 type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type NewEntry = DistOmit<Entry, "id">;
 
-type Pending = { type: "run"; cmd: string; args: Record<string, unknown>; summary: string } | { type: "ask"; text: string; skill?: string; attach: Attach[] };
+type Pending = { type: "run"; cmd: string; args: Record<string, unknown>; summary: string } | { type: "ask"; text: string; skill?: string; attach: Attach[]; context?: string };
 
 const SETTINGS_TABS = ["connectors", "workers", "providers", "models", "budgets", "modules", "app"];
 const SCREENS: { name: string; page: PageId; params?: Params }[] = [
@@ -122,6 +125,7 @@ const showArgs = (args: unknown) => (args && typeof args === "object" && Object.
 
 export function Assistant({ open, onClose, paused }: { open: boolean; onClose: () => void; paused: boolean }) {
   const nav = useNav();
+  const project = useProject();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [text, setText] = useState("");
   const [full, setFull] = useState(false);
@@ -225,15 +229,25 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
     return null;
   };
 
+  /**
+   * A line for the AI saying which project the owner is looking at: some attached figures
+   * (engine.summary, work.grid…) cover every project and can't be narrowed. Empty for all projects.
+   */
+  const projectContext = async () => {
+    if (!project.id) return "";
+    const ids = (await pipelines().catch(() => [] as Named[])).filter((p) => project.has(p.id)).map((p) => p.id);
+    return `The owner is looking at the project "${project.name}" (its pipelines: ${ids.join(", ") || "none yet"}). Where the attached data covers every project, answer for these pipelines only.`;
+  };
+
   /** Sends one question to the AI and shows the answer with what was recorded for the call. */
-  const askAi = async (q: { text: string; skill?: string; attach: Attach[] }) => {
+  const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string }) => {
     if (asking) return note("The AI is still answering the last question.", "bad");
     const mine = era.current;
     const label = q.skill ? `/${q.skill}` : "your question";
     const waitId = add({ kind: "thinking", label: `Asking the AI about ${label}` });
     setAsking(true);
     try {
-      const answer = await exec<Answer>("assistant.ask", { text: q.text, skill: q.skill, attach: q.attach, history: history.current.slice(-8) });
+      const answer = await exec<Answer>("assistant.ask", { text: q.context ? `${q.text}\n\n${q.context}`.trim() : q.text, skill: q.skill, attach: q.attach, history: history.current.slice(-8), project: project.id ?? undefined });
       if (mine !== era.current) {
         // The conversation was cleared while this was on its way; its cost still counts.
         const a = answer;
@@ -348,8 +362,11 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       pipeline = await onePipeline(f.pipeline, "/work [stage] [active] [pipeline]");
       if (!pipeline) return;
     }
-    const items = await exec<WorkItem[]>("work.list", { stage: f.stage, active: f.active, pipeline: pipeline?.id, limit: 50 });
-    const what = [f.active ? "active" : "", f.stage ?? "", pipeline ? `in ${pipeline.name}` : ""].filter(Boolean).join(" ");
+    // A pipeline named outright is listed whatever its project; otherwise the chosen project's work only.
+    const scoped = !!project.id && !pipeline;
+    const found = await exec<WorkItem[]>("work.list", { stage: f.stage, active: f.active, pipeline: pipeline?.id, limit: scoped ? 500 : 50 });
+    const items = scoped ? found.filter((w) => project.has(w.pipeline)).slice(0, 50) : found;
+    const what = [f.active ? "active" : "", f.stage ?? "", pipeline ? `in ${pipeline.name}` : scoped ? `in ${project.name}` : ""].filter(Boolean).join(" ");
     add({
       kind: "work",
       title: `${items.length === 50 ? "The newest 50" : items.length} work item${items.length === 1 ? "" : "s"}${what ? `: ${what}` : ""}`,
@@ -359,16 +376,22 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
   };
 
   const status = async () => {
-    const [app, summary, attention] = await Promise.all([
+    const [app, all, problems, needs] = await Promise.all([
       exec<{ version: string; paused: boolean; uptimeSec: number }>("app.status"),
       exec<{ active: { pipeline: string; stage: string; n: number }[]; needsYou: number; paused: boolean }>("engine.summary"),
       exec<{ key: string; text: string }[]>("engine.attention"),
+      // The summary's "needs you" is one figure for the whole app; a project's is counted from the list.
+      project.id ? exec<{ pipeline?: string }[]>("needs.list") : null,
     ]);
+    const summary = needs ? { ...all, active: all.active.filter((r) => project.has(r.pipeline)), needsYou: needs.filter((n) => project.has(n.pipeline)).length } : all;
+    // An intake's trouble belongs to its pipeline; the rest (providers, models, budgets) is shared.
+    const attention = project.id ? problems.filter((a) => !a.key.startsWith("intake:") || project.has(a.key.split(":")[1])) : problems;
     const active = summary.active.reduce((n, r) => n + r.n, 0);
     add({
       kind: "result",
       title: "Status",
       value: {
+        ...(project.id ? { project: project.name } : {}),
         state: summary.paused ? "Paused: no new work starts" : "Running",
         "active work": active,
         "needs you": summary.needsYou,
@@ -377,7 +400,7 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       },
       actions: [...(summary.needsYou ? [{ label: "Open Needs you", run: () => go("needs") }] : []), ...(active ? [{ label: "List active work", run: () => void submit("/work active") }] : [])],
     });
-    if (summary.active.length) add({ kind: "result", title: "Active work by pipeline and stage", value: summary.active, columns: ["pipeline", "stage", "n"] });
+    if (summary.active.length) add({ kind: "result", title: `Active work by pipeline and stage${project.id ? ` in ${project.name}` : ""}`, value: summary.active, columns: ["pipeline", "stage", "n"] });
   };
 
   /** A built-in or owner skill typed by name. */
@@ -397,6 +420,7 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
     const tz = -new Date().getTimezoneOffset();
     let attach: Attach[] = [];
     let question = rest;
+    let context = "";
     if (s.name === "explain") {
       const id = workId(rest.split(/\s+/)[0] ?? "");
       if (!id) return note("Which work item? /explain <work id>", "bad");
@@ -406,9 +430,11 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       const t = analyzeTarget(rest);
       question = "";
       if (t.kind === "spend") {
-        const range = { from: now - 30 * DAY, to: now, tzOffsetMin: tz };
+        const range = { from: now - 30 * DAY, to: now, tzOffsetMin: tz, project: project.id ?? undefined };
         attach = [{ cmd: "usage.summary", args: { ...range, by: "pipeline", compare: "previous" } }, { cmd: "usage.summary", args: { ...range, by: "model" } }, { cmd: "usage.summary", args: { ...range, by: "worker" } }, { cmd: "budgets.list" }];
         question = "This is the last 30 days of spend, broken down by pipeline, by model and by worker, with the budgets.";
+        context = await projectContext();
+        if (context) context += " The spend figures are already this project's; the budgets are everyone's.";
       } else if (t.kind === "work") {
         attach = [{ cmd: "work.show", args: { id: t.id } }];
         question = `This is work item #${t.id}.`;
@@ -418,11 +444,13 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
         attach = [{ cmd: "pipeline.show", args: { id: p.id } }, { cmd: "pipeline.times", args: { id: p.id } }, { cmd: "work.list", args: { pipeline: p.id, limit: 60 } }, { cmd: "runs.list", args: { pipeline: p.id, limit: 40 } }, { cmd: "engine.attention" }];
         question = `This is the pipeline "${p.name}": its settings, time and cost per stage, its newest work items and its latest AI calls.`;
       } else {
-        attach = [{ cmd: "work.grid" }, { cmd: "engine.attention" }, { cmd: "usage.summary", args: { from: now - 7 * DAY, to: now, by: "pipeline", tzOffsetMin: tz } }];
+        attach = [{ cmd: "work.grid" }, { cmd: "engine.attention" }, { cmd: "usage.summary", args: { from: now - 7 * DAY, to: now, by: "pipeline", tzOffsetMin: tz, project: project.id ?? undefined } }];
         question = "This is everything at a glance: work by pipeline and stage, current problems, and the last 7 days of spend by pipeline.";
+        context = await projectContext();
+        if (context) context += " The spend figures are already this project's.";
       }
     }
-    await askAi({ text: question, skill: s.name, attach });
+    await askAi({ text: question, skill: s.name, attach, context: context || undefined });
   };
 
   /** A plain question: shown with what will be attached, and sent only when confirmed. */
@@ -431,9 +459,10 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
     if (list && list.providers === 0) return void add({ kind: "no-provider" });
     const ids = [...new Set([...q.matchAll(/#(\d{1,9})\b/g)].map((m) => Number(m[1])))].filter((n) => n > 0).slice(0, 2);
     const attach: Attach[] = [{ cmd: "engine.summary" }, { cmd: "engine.attention" }, ...ids.map((id) => ({ cmd: "work.show", args: { id } }))];
-    if (skipConfirm) return askAi({ text: q, attach });
+    const context = (await projectContext()) || undefined;
+    if (skipConfirm) return askAi({ text: q, attach, context });
     setDontAsk(false);
-    setPending({ type: "ask", text: q, attach });
+    setPending({ type: "ask", text: q, attach, context });
   };
 
   const slash = async (name: string, rest: string) => {
@@ -470,8 +499,9 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       case "status":
         return status();
       case "needs": {
-        const value = await exec<unknown[]>("needs.list");
-        return void add({ kind: "result", title: value.length ? `${value.length} waiting for you` : "Nothing is waiting for you", value, columns: ["id", "work_id", "workTitle", "pipeline", "kind", "question"], actions: value.length ? [{ label: "Open Needs you", run: () => go("needs") }] : undefined });
+        const value = (await exec<{ pipeline?: string }[]>("needs.list")).filter((n) => project.has(n.pipeline));
+        const where = project.id ? ` in ${project.name}` : "";
+        return void add({ kind: "result", title: value.length ? `${value.length} waiting for you${where}` : `Nothing is waiting for you${where}`, value, columns: ["id", "work_id", "workTitle", "pipeline", "kind", "question"], actions: value.length ? [{ label: "Open Needs you", run: () => go("needs") }] : undefined });
       }
       case "commands": {
         const q = rest.toLowerCase();
@@ -614,6 +644,11 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
           ✕
         </button>
       </header>
+      {project.id && (
+        <p className="as-project small dim" data-testid="assistant-project" title="Chosen in the side menu. /status, /work, /needs and the figures sent with a question follow it; a pipeline you name is used whatever its project.">
+          Looking at {project.name}
+        </p>
+      )}
 
       {designing ? (
         <div className="as-log as-design" data-testid="assistant-log">
@@ -653,7 +688,8 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
                   <div className="as-wrap">{pending.text}</div>
                   <div className="small dim">
                     Sent with: <span className="mono">{pending.attach.map((a) => `${a.cmd}${showArgs(a.args)}`).join(", ") || "nothing"}</span>
-                    {history.current.length > 0 && " and this conversation so far"}. The AI can read these and change nothing.
+                    {history.current.length > 0 && " and this conversation so far"}
+                    {pending.context && `, and a note that you are looking at ${project.name}`}. The AI can read these and change nothing.
                   </div>
                 </>
               )}

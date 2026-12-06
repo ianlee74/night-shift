@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Empty, Err, Loading } from "../components";
-import { call, useAction, useCall, useNav } from "../lib";
+import { call, useAction, useCall, useNav, useProject } from "../lib";
+import { putInProject } from "./pipeline/parts";
 
 /**
  * "Design a pipeline": a chat that runs the pipeline-designer interview with your own AI provider
  * settings. The AI can only read what's installed and write a draft file; you import it here.
+ * What it makes is put in the project chosen in the switcher, when there is one.
  */
 
 interface Message {
@@ -43,6 +45,7 @@ const TOPICS = ["design.changed", "config.changed", "app.ready"];
 
 export function DesignChat({ onBack, onOpen }: { onBack(): void; onOpen(id: string): void }) {
   const nav = useNav();
+  const project = useProject();
   const [id, setId] = useState<string | null>(null);
   const shown = useCall<Shown>("design.show", id ? { id } : {}, TOPICS);
   const act = useAction();
@@ -52,7 +55,7 @@ export function DesignChat({ onBack, onOpen }: { onBack(): void; onOpen(id: stri
   }, [chat, id]);
 
   const fresh = () =>
-    void act.run(() => call<Chat>("design.start")).then((c) => {
+    void act.run(() => call<Chat>("design.start", { project: project.id ?? undefined })).then((c) => {
       if (c) setId(c.id);
     });
 
@@ -204,9 +207,24 @@ function Elapsed() {
 function DraftCard({ chat, onOpen }: { chat: Chat; onOpen(id: string): void }) {
   const nav = useNav();
   const act = useAction();
+  const project = useProject();
   const d = chat.draft!;
   const s = d.summary;
   const imported = chat.imported;
+  // Where this import was put (kept for this visit only: the chat itself doesn't record a project).
+  const [placed, setPlaced] = useState<string | null>(null);
+  // The import command takes no project, so what it made is put in the chosen one right after.
+  const run = async () => {
+    const workers = (s?.workers ?? []).map((w) => w.id);
+    const r = await call<{ pipelines: string[] }>("design.import", { id: chat.id });
+    if (!project.id) return;
+    try {
+      await putInProject(project.id, { pipelines: r.pipelines, workers });
+      setPlaced(project.name);
+    } catch (err) {
+      throw new Error(`It was imported, but couldn't all be added to ${project.name}: ${(err as Error).message}. Set the project on the pipeline's page and on its workers in Settings.`);
+    }
+  };
   return (
     <section className="card" data-testid="design-draft">
       <h2>Draft</h2>
@@ -235,16 +253,18 @@ function DraftCard({ chat, onOpen }: { chat: Chat; onOpen(id: string): void }) {
           )}
           {s.secrets.length > 0 && <p>Secrets to set after importing: {s.secrets.map((x) => `${x.name} (${x.scope} ${x.id})`).join(", ")}.</p>}
           {s.droppedPromptFiles.length > 0 && <p>Prompt files aren't imported (the workers keep their in-app prompts): {s.droppedPromptFiles.map((x) => x.path).join(", ")}.</p>}
-          <p>Everything arrives with automation off.</p>
+          <p>
+            Everything arrives with automation off.{!imported && project.name ? <span data-testid="design-project"> It will be added to {project.name}.</span> : null}
+          </p>
         </div>
       )}
       <Err error={act.error} />
       {imported ? (
         <div className="small" data-testid="design-imported">
-          <p className="ok-text">Imported. Automation is off until you turn it on.</p>
+          <p className="ok-text">Imported{placed ? `, in ${placed}` : ""}. Automation is off until you turn it on.</p>
           <div className="row">
             {imported.pipelines.map((p) => (
-              <button key={p} onClick={() => onOpen(p)}>
+              <button key={p} disabled={act.busy} onClick={() => onOpen(p)}>
                 Open {p}
               </button>
             ))}
@@ -259,7 +279,7 @@ function DraftCard({ chat, onOpen }: { chat: Chat; onOpen(id: string): void }) {
           <button disabled={act.busy || chat.replying} onClick={() => void act.run(() => call("design.check", { id: chat.id }))} title="Checks the file again, e.g. after you edited it">
             Check again
           </button>
-          <button className="primary" disabled={act.busy || chat.replying || !d.ok} onClick={() => void act.run(() => call("design.import", { id: chat.id }))}>
+          <button className="primary" disabled={act.busy || chat.replying || !d.ok} onClick={() => void act.run(run)}>
             Import
           </button>
         </div>

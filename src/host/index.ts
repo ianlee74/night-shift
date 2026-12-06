@@ -84,13 +84,18 @@ async function main() {
     node: process.versions.node,
     electron: process.versions.electron ?? null,
     paused: engine.paused,
+    pausedProjects: engine.pausedProjects,
     storage: storage.info,
   });
   const designer = new Designer({ engine, home, table: () => table, publish, bridge });
   const table: CommandTable = {
     ...coreCommands({
       status,
-      setPaused: (p) => engine.setPaused(p),
+      setPaused: (p, project) => {
+        if (!project) return engine.setPaused(p);
+        if (!engine.store.getConfig("project", project)) throw new Error(`No project "${project}"`);
+        engine.setProjectPaused(project, p);
+      },
       requestQuit: () => post({ type: "quit" }),
       publish,
       table: () => table,

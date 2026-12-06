@@ -43,9 +43,22 @@ export const AppNotifyRule = NotifyRule.extend({
   id: z.string().min(1).max(64),
   name: z.string().max(100).optional(),
   pipelines: z.array(z.string()).default([]),
+  /** Only pipelines in these projects; empty for any. */
+  projects: z.array(z.string()).default([]),
   enabled: z.boolean().default(true),
 });
 export type AppNotifyRule = z.infer<typeof AppNotifyRule>;
+
+/**
+ * A project groups pipelines and workers (and has its own budgets and notices), so the app can
+ * show one project at a time. Connectors and providers are shared by every project.
+ */
+export const ProjectConfig = z.object({
+  id: id.describe("Short id for the project."),
+  name: z.string().min(1).describe("The name shown in the app."),
+  description: z.string().optional().describe("What the project is, in a line."),
+});
+export type ProjectConfig = z.infer<typeof ProjectConfig>;
 
 export const ConnectorConfig = z.object({
   id: id.describe("Short id other settings use to refer to this connector."),
@@ -93,6 +106,8 @@ export type Verify = z.infer<typeof Verify>;
 export const WorkerConfig = z.object({
   id: id.describe("Short id pipelines use to refer to this worker."),
   name: z.string().min(1).describe("The name shown in the app."),
+  /** The project this worker belongs to; none = shared by every project. */
+  project: id.optional().describe("The project this worker belongs to. Leave out for a worker every project shares."),
   role: z.enum(["triage", "builder", "outlet", "monitor"]).describe("triage understands new items; a builder does the work; an outlet delivers it; a monitor follows up."),
   module: z.string().min(1).describe("Which worker module does the job (its role must match)."),
   config: z.unknown().default({}).describe("The module's own settings."),
@@ -136,6 +151,12 @@ export type Route = z.infer<typeof Route>;
 export const PipelineConfig = z.object({
   id: id.describe("Short id for the pipeline."),
   name: z.string().min(1).describe("The name shown in the app."),
+  /** The project this pipeline belongs to; none = no project. */
+  project: id.optional().describe("The project this pipeline belongs to. Leave out for none."),
+  uses: z
+    .record(z.string(), z.unknown())
+    .default({})
+    .describe("What this pipeline uses of a connector, by connector id, in the connector type's own shape (for GitHub: {repos: [{repo: owner/name, path?}]}). The connector is only the connection; the pipeline says which part of it to work in."),
   /** Off: no intake polls and no steps start without an owner command. */
   automation: z.boolean().default(false).describe("Off: nothing is watched or started without you. Imported files always arrive off."),
   intake: z
@@ -213,5 +234,6 @@ export const CONFIG_KINDS = {
   worker: WorkerConfig,
   pipeline: PipelineConfig,
   provider: ProviderConfig,
+  project: ProjectConfig,
 } as const;
 export type ConfigKind = keyof typeof CONFIG_KINDS;

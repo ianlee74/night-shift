@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import type { UsageBy, UsageSummary } from "../../../shared/ui";
 import { Empty, Err, Loading, Toggle } from "../../components";
-import { cls, csv, download, money, tokens, useCall, useNav } from "../../lib";
+import { cls, csv, download, money, tokens, useCall, useNav, useProject } from "../../lib";
+import { ProjectTag } from "../home/ProjectNote";
 import "./spend.css";
 
 /**
@@ -56,7 +57,8 @@ export function Summary({ onCalls }: { onCalls?(): void }) {
   // The range is fixed when it's chosen, so live reloads keep the same window.
   const [now, setNow] = useState(() => Date.now());
   const { from, to } = useMemo(() => rangeOf(range, custom, now), [range, custom, now]);
-  const args = { from, to, by, stack, compare: compare ? "previous" : null, tzOffsetMin: -new Date().getTimezoneOffset() };
+  const project = useProject();
+  const args = { from, to, by, stack, compare: compare ? "previous" : null, tzOffsetMin: -new Date().getTimezoneOffset(), project: project.id ?? undefined };
   const u = useCall<UsageSummary>("usage.summary", args, ["config.changed", "app.ready"]);
 
   const exportCsv = () => {
@@ -116,6 +118,9 @@ export function Summary({ onCalls }: { onCalls?(): void }) {
 }
 
 function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; stack: "pipeline" | "model"; setStack(v: "pipeline" | "model"): void; by: UsageBy; setBy(v: UsageBy): void; onCalls?(): void }) {
+  // Spend by project is offered once there are projects to compare (not while showing just one).
+  const scope = useProject();
+  const projects = scope.projects.length > 0 && (!scope.id || by === "project");
   const t = d.totals;
   const c = d.compare?.totals;
   return (
@@ -141,7 +146,7 @@ function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; sta
             </select>
           </label>
         </div>
-        <Chart s={d.series} />
+        <Chart s={d.series} pipelines={stack === "pipeline"} />
       </section>
 
       <section className="card">
@@ -151,7 +156,7 @@ function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; sta
           <label className="small">
             By{" "}
             <select value={by} onChange={(e) => setBy(e.target.value as UsageBy)}>
-              {(["pipeline", "worker", "model", "task", "provider", "failover"] as const).map((b) => (
+              {([...(projects ? (["project"] as const) : []), "pipeline", "worker", "model", "task", "provider", "failover"] as const).map((b) => (
                 <option key={b}>{b}</option>
               ))}
             </select>
@@ -175,7 +180,10 @@ function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; sta
             <tbody>
               {d.breakdown.map((b) => (
                 <tr key={b.key}>
-                  <td className="key">{b.key || <span className="dim">(none)</span>}</td>
+                  <td className="key">
+                    {b.key || <span className="dim">(none)</span>}
+                    {by === "pipeline" && <ProjectTag pipeline={b.key} />}
+                  </td>
                   <td className="num">{money(b.cost)}</td>
                   <td className="num dim">{b.apiEquivalent ? money(b.apiEquivalent) : ""}</td>
                   <td className="num">{tokens(b.tokens)}</td>
@@ -205,7 +213,7 @@ function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; sta
 
 interface BudgetRow {
   id: string;
-  scope: "app" | "pipeline" | "provider";
+  scope: "app" | "project" | "pipeline" | "provider";
   target?: string;
   period: "day" | "week" | "month";
   limitUsd: number;
@@ -216,12 +224,20 @@ interface BudgetRow {
   text: string;
 }
 
-/** Where each budget stands this period (read only; they are edited in Settings → Budgets). */
+/**
+ * Where each budget stands this period (read only; they are edited in Settings → Budgets). With a
+ * project chosen: its own budgets and its pipelines' only (the whole app's, the providers' and other
+ * projects' are in Settings → Budgets).
+ */
 function Budgets() {
   const nav = useNav();
+  const project = useProject();
   const b = useCall<{ budgets: BudgetRow[] }>("budgets.list", {}, ["config.changed", "app.ready", "work.changed"]);
   if (!b.data) return null;
-  const on = b.data.budgets.filter((x) => x.enabled);
+  const own = (x: BudgetRow) => (x.scope === "project" ? x.target === project.id : x.scope === "pipeline" && project.has(x.target));
+  const all = b.data.budgets.filter((x) => x.enabled);
+  const on = project.id ? all.filter(own) : all;
+  const what = (x: BudgetRow) => (x.scope === "app" ? "Whole app" : x.scope === "project" ? `Project ${project.projects.find((p) => p.id === x.target)?.name ?? x.target}` : (x.target ?? ""));
   return (
     <section className="card" data-testid="spend-budgets">
       <div className="row">
@@ -232,7 +248,7 @@ function Budgets() {
         </button>
       </div>
       {!on.length ? (
-        <p className="dim small">No budget is on. A budget makes new AI work wait once its limit is reached.</p>
+        <p className="dim small">{project.id ? `No budget is on for ${project.name}.` : "No budget is on."} A budget makes new AI work wait once its limit is reached.</p>
       ) : (
         <div className="spend-budgets">
           {on.map((x) => {
@@ -241,14 +257,15 @@ function Budgets() {
               <div key={x.id} className="spend-budget" title={`${x.text}; resets ${new Date(x.resetsAt).toLocaleString()}`}>
                 <div className="row small">
                   <span>
-                    {x.scope === "app" ? "Whole app" : <span className="mono">{x.target}</span>}, per {x.period}
+                    {x.scope === "app" || x.scope === "project" ? what(x) : <span className="mono">{x.target}</span>}, per {x.period}
+                    {x.scope === "pipeline" && <ProjectTag pipeline={x.target} />}
                   </span>
                   <span className="grow" />
                   <span className={cls("mono", x.state === "over" ? "bad" : x.state === "warn" ? "warn-text" : "dim")}>
                     {money(x.spent)} of {money(x.limitUsd)}
                   </span>
                 </div>
-                <div className="meter" role="progressbar" aria-label={`${x.scope === "app" ? "Whole app" : x.target} per ${x.period}`} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+                <div className="meter" role="progressbar" aria-label={`${what(x)} per ${x.period}`} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
                   <div className={`fill ${x.state}`} style={{ width: `${pct}%` }} />
                 </div>
               </div>
@@ -289,8 +306,8 @@ function niceMax(v: number) {
   return 10 * p;
 }
 
-/** Stacked bars of cost per bucket (inline SVG), with a hover readout and a legend. */
-function Chart({ s }: { s: UsageSummary["series"] }) {
+/** Stacked bars of cost per bucket (inline SVG), with a hover readout and a legend. `pipelines`: the keys are pipelines, so the legend names each one's project. */
+function Chart({ s, pipelines }: { s: UsageSummary["series"]; pipelines?: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const W = 760;
   const H = 220;
@@ -367,6 +384,7 @@ function Chart({ s }: { s: UsageSummary["series"] }) {
           <span key={k}>
             <span className="sw" style={{ background: color(k, i) }} />
             {k || "(none)"}
+            {pipelines && <ProjectTag pipeline={k} />}
           </span>
         ))}
       </div>

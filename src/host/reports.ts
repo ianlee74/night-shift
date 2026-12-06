@@ -275,6 +275,8 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
 
 export interface RunsFilter {
   pipeline?: string;
+  /** Only calls made for this project's pipelines. */
+  project?: string;
   worker?: string;
   model?: string;
   provider?: string;
@@ -284,6 +286,13 @@ export interface RunsFilter {
   /** Only calls with a smaller id (paging). */
   before?: number;
 }
+
+/** The ids of a project's pipelines. */
+export const projectPipelines = (e: Engine, project: string) =>
+  e.store
+    .listConfig("pipeline")
+    .filter((p) => p.project === project)
+    .map((p) => p.id);
 
 export function runsList(e: Engine, f: RunsFilter = {}): RunsList {
   const s = e.store;
@@ -299,6 +308,12 @@ export function runsList(e: Engine, f: RunsFilter = {}): RunsList {
   for (const [k, col] of eq) {
     const v = f[k];
     if (typeof v === "string" && v) (where.push(`${col} = ?`), args.push(v));
+  }
+  if (typeof f.project === "string" && f.project) {
+    const ids = projectPipelines(e, f.project);
+    const own = "(c.pipeline IS NULL AND c.project = ?)";
+    where.push(ids.length ? `(c.pipeline IN (${ids.map(() => "?").join(",")}) OR ${own})` : own);
+    args.push(...ids, f.project);
   }
   if (f.outcome === "ok") where.push("c.ok = 1");
   else if (f.outcome === "error") where.push("c.ok = 0");
@@ -339,7 +354,8 @@ export function runsList(e: Engine, f: RunsFilter = {}): RunsList {
 
 // ───────────────────────── usage ─────────────────────────
 
-const BY_COLUMNS: Record<UsageBy, "pipeline" | "worker" | "model" | "task" | "provider" | "failover"> = {
+const BY_COLUMNS: Record<UsageBy, "project" | "pipeline" | "worker" | "model" | "task" | "provider" | "failover"> = {
+  project: "project",
   failover: "failover",
   pipeline: "pipeline",
   worker: "worker",
@@ -350,6 +366,8 @@ const BY_COLUMNS: Record<UsageBy, "pipeline" | "worker" | "model" | "task" | "pr
 
 interface UsageRow {
   at: number;
+  /** The project's name: the pipeline's, or the one a call with no pipeline was made for. */
+  project: string | null;
   pipeline: string | null;
   worker: string | null;
   model: string | null;
@@ -374,6 +392,8 @@ export interface UsageArgs {
   compare?: "previous" | { from: number; to: number } | null;
   /** The viewer's offset from UTC in minutes east (for day buckets), e.g. -300 for UTC-5. */
   tzOffsetMin?: number;
+  /** Only this project: its pipelines' calls, and calls with no pipeline made for it. */
+  project?: string;
 }
 
 const median = (xs: number[]) => {
@@ -392,10 +412,17 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
   if (!by) throw new Error("by is pipeline, worker, model, task, provider or failover.");
   const stack = a.stack === "model" ? "model" : "pipeline";
 
+  const only = typeof a.project === "string" && a.project ? new Set(projectPipelines(e, a.project)) : null;
+  const pipelineProject = new Map(s.listConfig("pipeline").map((p) => [p.id, p.project]));
+  const projectNames = new Map(s.listConfig("project").map((p) => [p.id, p.name]));
   const rowsIn = (f: number, t: number) =>
-    s.db
-      .prepare("SELECT at, pipeline, worker, model, task, provider, CASE WHEN failover_from IS NULL THEN 'normal routing' ELSE 'failover for ' || failover_from END AS failover, cost_usd, cost_source, input_tokens, output_tokens, cache_read, cache_write FROM ai_calls WHERE at >= ? AND at < ? ORDER BY at")
-      .all(f, t) as unknown as UsageRow[];
+    (s.db
+      .prepare("SELECT at, project, pipeline, worker, model, task, provider, CASE WHEN failover_from IS NULL THEN 'normal routing' ELSE 'failover for ' || failover_from END AS failover, cost_usd, cost_source, input_tokens, output_tokens, cache_read, cache_write FROM ai_calls WHERE at >= ? AND at < ? ORDER BY at")
+      .all(f, t) as unknown as UsageRow[])
+      .map((r) => ({ ...r, project: (r.pipeline ? pipelineProject.get(r.pipeline) : r.project) ?? null }))
+      .filter((r) => !only || r.project === a.project)
+      // Shown by name; a project since removed counts as none.
+      .map((r) => ({ ...r, project: (r.project && projectNames.get(r.project)) || null }));
   const tokens = (r: UsageRow) => (r.input_tokens ?? 0) + (r.output_tokens ?? 0) + (r.cache_read ?? 0) + (r.cache_write ?? 0);
   const totalsOf = (rows: UsageRow[], f: number, t: number): UsageTotals => {
     const known = rows.filter((r) => r.cost_usd !== null);
@@ -404,9 +431,9 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
     // including calls made before the range began.
     const done = s.db
       .prepare(
-        "SELECT COUNT(*) AS n, COALESCE(SUM((SELECT SUM(cost_usd) FROM ai_calls c WHERE c.work_id = w.id)), 0) AS cost FROM work w WHERE w.stage = 'done' AND w.updated_at >= ? AND w.updated_at < ?",
+        "SELECT COUNT(*) AS n, COALESCE(SUM((SELECT SUM(cost_usd) FROM ai_calls c WHERE c.work_id = w.id)), 0) AS cost FROM work w WHERE w.stage = 'done' AND w.updated_at >= ? AND w.updated_at < ?" + (only ? (only.size ? ` AND w.pipeline IN (${[...only].map(() => "?").join(",")})` : " AND 0") : ""),
       )
-      .get(f, t) as { n: number; cost: number };
+      .get(f, t, ...(only ?? [])) as { n: number; cost: number };
     const completed = done.n;
     return {
       cost,
@@ -464,7 +491,7 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
   // ── breakdown ──
   const groups = new Map<string, UsageRow[]>();
   for (const r of rows) {
-    const k = r[by] ?? "(none)";
+    const k = r[by] ?? (by === "project" ? "No project" : "(none)");
     groups.set(k, [...(groups.get(k) ?? []), r]);
   }
   const breakdown = [...groups.entries()]
