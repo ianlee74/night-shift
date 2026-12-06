@@ -1295,3 +1295,58 @@ pre.diff .diff-add {
   gap: 10px;
   margin-bottom: 2px;
 }
+
+/* ── Slack setup wizard ── */
+.wizard h3 {
+  margin: 14px 0 8px;
+}
+.wizard-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 6px;
+}
+.wizard-progress li {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--dim);
+}
+.wizard-progress li.on {
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+.wizard-progress li.done {
+  color: var(--ok);
+}
+.wizard .gallery .tile.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.wizard ol.howto {
+  padding-left: 22px;
+}
+.wizard ol.howto li {
+  margin-bottom: 8px;
+  line-height: 1.5;
+}
+.wizard .channel-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  max-height: 200px;
+  overflow: auto;
+}
+.wizard .channel-list li {
+  padding: 2px 0;
+}
+.wizard-nav {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 18px;
+}
