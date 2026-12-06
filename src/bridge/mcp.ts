@@ -44,7 +44,8 @@ export function serveMcp(input: Readable, output: Writable, h: McpHandlers): Pro
         case "tools/call": {
           try {
             const r = await h.call(String(params?.name ?? ""), params?.arguments ?? {});
-            const text = typeof r === "string" ? r : JSON.stringify(r ?? null, null, 2);
+            // Compact JSON: indenting nested schemas can double a result's size, and AI tool results are capped.
+            const text = typeof r === "string" ? r : JSON.stringify(r ?? null);
             return reply({ content: [{ type: "text", text }], isError: false });
           } catch (e) {
             return reply({ content: [{ type: "text", text: (e as Error).message }], isError: true });

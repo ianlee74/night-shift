@@ -136,7 +136,7 @@ export const TEMPLATES: PipelineTemplate[] = [
       "Watches Slack for questions (in chosen channels, @mentions of the bot, or a trigger reaction). Triage decides what each thread needs, a reply builder drafts an answer, you approve it in Needs you, and it's posted in the thread with a ✅. A ticket monitor sends the work back when the person answers.",
     fields: [
       { name: "name", label: "Name", default: "Slack questions to replies" },
-      { name: "channels", label: "Channels", kind: "list", help: "Each channel's id, e.g. C0123ABCD (in Slack: the channel's name → About). Leave empty for @mentions and DMs only." },
+      { name: "channels", label: "Channels", kind: "list", help: "Each channel's name, e.g. #support. Night Shift must be in it (in Slack: /invite @the app's name). Leave empty for @mentions and DMs only." },
       {
         name: "trigger",
         label: "What starts work",
