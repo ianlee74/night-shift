@@ -74,6 +74,12 @@ export interface IntakeItem {
   body?: string;
   /** Changes when the item changes (content hash, updated_at). Used for the changed-item rule. */
   version?: string;
+  /**
+   * The source shows this was already answered (the bot has replied in the thread since the last
+   * request). It never starts new work, in any pipeline, but a change still reaches the item that
+   * took it when the changed-item rule is "append" or "ignore".
+   */
+  answered?: boolean;
   data?: unknown;
 }
 

@@ -328,6 +328,10 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   (anything else the source gave), `source` (the trigger's id), `connector`, `pipeline`, and
   `feedback` (your note from the last Ask me) and `error` (the last failure) once set.
 - **From a GitHub trigger:** `data` holds `repo`, `number`, `labels` and `author`.
+- **From a Slack trigger:** `title` is the thread's first line; `body` is the request: the
+  thread's first message, or the later message that asked again (an @mention part way down the
+  thread). `data` holds `channel`, `threadTs`, `user` (who asked), `requestTs`, `threadText` (the
+  thread's first message), `latestTs` and `latestText` (the latest message not from the bot).
 - **Written by steps:** each AI step declares the fields it writes (**Fields it writes**,
   `writes`) with a type: `text`, `number`, `boolean`, `url`, `list`, `object`, `any`, or a list of
   choices (`{enum: [low, medium, high, critical]}`). The AI answers in exactly that shape. A text
@@ -362,7 +366,7 @@ Watching never uses AI, so make the filter as narrow as the source allows.
 | `folder` | `include` / `exclude` file patterns (on top of the connector's own). With **Watch for changes** on, new files are noticed at once. | ignore |
 | `github` | `label` (open issues with that label) or `search` (open issues matching GitHub search qualifiers), and `repos` to limit it to some of the connector's repos. Oldest first. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
-| `slack` | `channels`, `mentions` (only @mentions of the bot), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. | append |
+| `slack` | `channels`, `mentions` (only @mentions of the bot), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
 | `script` | `args`: extra arguments for this pipeline, so one script can feed several pipelines. | ignore |
 
 `mcp`, `web-search`, `webhook`, `discord` and `email` can't be triggers; steps use them.
@@ -376,6 +380,17 @@ re-saved file.
   default). A change to an item that has no open run is ignored.
 
 Left at **The connection's default**, the table above applies.
+
+**Slack threads are answered once.** Night Shift reads each thread and only starts work when someone
+other than the bot has asked since the bot last posted there. The bot's own replies never count as
+a change. A request is the thread's first message, or a later message that would start work on its
+own (an @mention of the bot, when the trigger is set to mentions). Other replies, like "thanks", are
+a change to the thread under `append` but never a new request, even with `new`. (Watching
+channels or DMs without mentions or an emoji, every message is a request, so with `new` the bot
+answers "thanks" too.) Because this comes
+from the thread itself, stopping and starting the pipeline, restarting Night Shift, or a second
+pipeline on the same bot won't reply again. One exception: a thread started by the trigger emoji
+(`reaction`) isn't checked this way, because a reaction has no time to compare with.
 
 #### On a schedule
 
@@ -405,6 +420,8 @@ pipeline can write its output into the folder it watches without taking it in ag
 Another pipeline's trigger **does** see it. That is how work is handed on: a Slack pipeline that
 creates GitHub issues feeds a GitHub pipeline watching for them; one pipeline writes files into a
 folder another watches.
+The exception is a reply in a Slack thread: a thread the bot has answered doesn't start work in any
+pipeline until someone asks again (see **Slack threads are answered once** above).
 
 ### Step kinds
 
