@@ -149,7 +149,7 @@ When a taken item changes, by default: `ignore`.
 
 Issues and pull requests in one or more GitHub repos: open issues by label or search as intake, and issue and PR tools.
 
-Secrets (set in the app after import, never in the file): `token` (Only when Sign-in is "A token saved in Night Shift": a GitHub personal access token (a fine-grained one is best).), `appKey` (Only when Sign-in is "A GitHub App": the app's private key, the .pem file GitHub gave you (Generate a private key on the app's settings page). Paste the whole file.).
+Secrets (set in the app after import, never in the file): `token` (A GitHub personal access token (a fine-grained one is best).), `appKey` (The GitHub App's private key, the .pem file GitHub gave you (Generate a private key on the app's settings page). Paste the whole file.).
 
 Settings (`config`):
 - `repos` (Repositories; list of objects; default `[]`): The repos this connection works in. Triggers, steps and git workspaces that use it reach these repos and no others.

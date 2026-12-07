@@ -140,6 +140,11 @@ export interface ConnectorType {
   secrets?: string[];
   /** One line per secret, shown next to it in Settings: what it is and where to get it. */
   secretHelp?: Record<string, string>;
+  /**
+   * Secrets used only with some settings, e.g. `{ appKey: { token: "app" } }`: Settings and the
+   * setup guide show them only then (one already saved is still shown, marked as not in use).
+   */
+  secretWhen?: Record<string, Record<string, unknown>>;
   /** Items its intake makes can be answered with Reply to source (the instance has `reply`). */
   replyable?: boolean;
   /** What happens by default when an item already taken in changes. Pipelines can override. */

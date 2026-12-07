@@ -18,11 +18,34 @@ export type JsonSchema = {
   options?: Record<string, string>;
   /** Values the form offers while typing, from `.meta({ suggest })`: "model" (the configured providers' models), "kind" (kinds of work and results in use) or "slackChannel" (the channels a Slack connector's bot can see, offered by name and saved by ID). Free text is still allowed. */
   suggest?: string;
+  /**
+   * From `.meta({ showWhen })`: the field is shown only while other settings have these values,
+   * e.g. `{ token: "app" }` or `{ token: ["secret", "app"] }`. A setting not set counts as its default.
+   */
+  showWhen?: ShowWhen;
   anyOf?: JsonSchema[];
   oneOf?: JsonSchema[];
   minimum?: number;
   maximum?: number;
 };
+
+/** Settings and the value (or values) they must have for something to apply. */
+export type ShowWhen = Record<string, unknown>;
+
+/**
+ * Whether a field or secret applies with these settings (see `showWhen`). A setting not set counts
+ * as its default in `schema`.
+ */
+export function applies(when: ShowWhen | undefined, config: unknown, schema?: JsonSchema | null): boolean {
+  if (!when) return true;
+  const obj = (config && typeof config === "object" ? config : {}) as Record<string, unknown>;
+  const props = schema ? (unwrap(schema).properties ?? {}) : {};
+  return Object.entries(when).every(([k, want]) => {
+    const p = props[k];
+    const cur = obj[k] ?? (p ? unwrap(p).default : undefined);
+    return Array.isArray(want) ? want.includes(cur) : cur === want;
+  });
+}
 
 export type Widget =
   | "select" // one of a few values
