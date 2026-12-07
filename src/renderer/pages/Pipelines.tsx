@@ -5,6 +5,7 @@ import { DesignChat } from "./DesignChat";
 import { PipelineRows } from "./home/PipelineRows";
 import { ExportView, ImportBox } from "./pipeline/FileTab";
 import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
+import { autoArrange } from "./pipeline/layout";
 import { EdgeInspector, StepInspector, TriggerInspector, type InspectorCtx } from "./pipeline/Inspector";
 import { putInProject } from "./pipeline/parts";
 import { freshId, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Problem, type Step, type StepKind, type Trigger } from "./pipeline/types";
@@ -271,6 +272,19 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
             </button>
           ))}
           <span className="dim small">· drag a box by its header; drag from an output's dot onto a step to wire it</span>
+          <span className="grow" />
+          <button
+            className="small"
+            disabled={!p.steps.length && p.triggers.length < 2}
+            title="Lay every box out in columns, the way its lines run, with branches spread evenly and lines kept clear of the boxes. Discard undoes it."
+            onClick={() => {
+              const pos = autoArrange(p);
+              update((g) => ({ ...g, steps: g.steps.map((s) => ({ ...s, ...pos[s.id] })), triggers: g.triggers.map((t) => ({ ...t, ...pos[t.id] })) }));
+            }}
+            data-testid="auto-arrange"
+          >
+            Auto-arrange
+          </button>
         </div>
       )}
       <div className="pc-body">
