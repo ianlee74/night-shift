@@ -334,6 +334,31 @@ export function buildPrompt(o: { text: string; skill?: { name: string; prompt: s
   return parts.join("\n\n");
 }
 
+const SECRET_VALUES = new RegExp(SECRET_VALUE.source, "g");
+/** Replaces anything shaped like a key or token with [secret]. */
+export const scrub = (s: string) => s.replace(SECRET_VALUES, "[secret]");
+
+/** The most a saved conversation holds, in characters of JSON, and how many AI turns it keeps. */
+const MAX_SESSION_CHARS = 4_000_000;
+const MAX_SAVED_HISTORY = 40;
+
+type SavedEntry = { kind?: unknown; text?: unknown };
+const countYou = (json: string) => {
+  try {
+    return (JSON.parse(json) as SavedEntry[]).filter((x) => x?.kind === "you").length;
+  } catch {
+    return 0;
+  }
+};
+
+/** A saved conversation's title: the first thing the owner typed in it, on one line. */
+export function sessionTitle(entries: unknown[]): string {
+  const first = (entries as SavedEntry[]).find((x) => x && typeof x === "object" && x.kind === "you" && typeof x.text === "string");
+  const t = typeof first?.text === "string" ? first.text.replace(/\s+/g, " ").trim() : "";
+  if (!t) return "New conversation";
+  return t.length > 80 ? `${t.slice(0, 79)}…` : t;
+}
+
 export interface AssistantDeps {
   engine: Engine;
   home: string;
@@ -489,7 +514,80 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
     }
   };
 
+  // ── saved conversations (the panel's History) ──
+  type SessionRow = { id: number; title: string; created_at: number; updated_at: number; archived_at: number | null; entries: string; history: string };
+  const sessionId = (v: unknown): number => {
+    if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) throw new CommandFailure("bad_args", "id is a conversation's number.");
+    return v;
+  };
+  const sessionRow = (id: number): SessionRow => {
+    const r = e.store.db.prepare("SELECT * FROM assistant_sessions WHERE id = ?").get(id) as SessionRow | undefined;
+    if (!r) throw new CommandFailure("not_found", `There is no saved conversation ${id}.`);
+    return r;
+  };
+  const sessionInfo = (r: SessionRow) => ({ id: r.id, title: r.title, createdAt: r.created_at, updatedAt: r.updated_at, archivedAt: r.archived_at, messages: countYou(r.entries) });
+
   return {
+    "assistant.sessions": {
+      access: "read",
+      summary: "The Assistant's saved conversations, newest first: {archived?: true} lists the archived ones instead.",
+      run: (a: { archived?: unknown } = {}) => {
+        const rows = e.store.db.prepare(`SELECT * FROM assistant_sessions WHERE archived_at IS ${a?.archived === true ? "NOT NULL" : "NULL"} ORDER BY updated_at DESC, id DESC`).all() as SessionRow[];
+        return rows.map(sessionInfo);
+      },
+    },
+    "assistant.session": {
+      access: "read",
+      summary: "One saved Assistant conversation, with what the panel shows and what the AI is sent as the conversation so far: {id}.",
+      run: (a: { id?: unknown } = {}) => {
+        const r = sessionRow(sessionId(a?.id));
+        return { ...sessionInfo(r), entries: JSON.parse(r.entries) as unknown[], history: JSON.parse(r.history) as unknown[] };
+      },
+    },
+    "assistant.session-save": {
+      access: "write",
+      summary: "Saves an Assistant conversation: {id?, entries, history}. Without an id it starts a new one. Returns its id and title.",
+      run: (a: { id?: unknown; entries?: unknown; history?: unknown } = {}) => {
+        if (!Array.isArray(a?.entries)) throw new CommandFailure("bad_args", "entries is a list.");
+        const history = (Array.isArray(a.history) ? a.history : [])
+          .filter((h): h is { who: "you" | "ai"; text: string } => !!h && typeof h === "object" && ((h as { who?: unknown }).who === "you" || (h as { who?: unknown }).who === "ai") && typeof (h as { text?: unknown }).text === "string")
+          .slice(-MAX_SAVED_HISTORY)
+          .map((h) => ({ who: h.who, text: scrub(h.text) }));
+        // A key or token typed by mistake (the AI was never sent it) isn't kept either.
+        const entries = scrub(JSON.stringify(a.entries));
+        if (entries.length > MAX_SESSION_CHARS) throw new CommandFailure("bad_args", "This conversation is too long to save. Start a new one with /clear.");
+        const title = sessionTitle(JSON.parse(entries) as unknown[]);
+        const t = now();
+        if (a.id === undefined || a.id === null) {
+          const r = e.store.db.prepare("INSERT INTO assistant_sessions (title, created_at, updated_at, entries, history) VALUES (?, ?, ?, ?, ?)").run(title, t, t, entries, JSON.stringify(history));
+          return { id: Number(r.lastInsertRowid), title };
+        }
+        const id = sessionId(a.id);
+        sessionRow(id);
+        e.store.db.prepare("UPDATE assistant_sessions SET title = ?, updated_at = ?, entries = ?, history = ? WHERE id = ?").run(title, t, entries, JSON.stringify(history), id);
+        return { id, title };
+      },
+    },
+    "assistant.session-archive": {
+      access: "write",
+      summary: "Archives a saved Assistant conversation, or brings it back with {id, archived: false}.",
+      run: (a: { id?: unknown; archived?: unknown } = {}) => {
+        const id = sessionId(a?.id);
+        sessionRow(id);
+        e.store.db.prepare("UPDATE assistant_sessions SET archived_at = ? WHERE id = ?").run(a.archived === false ? null : now(), id);
+        return { id, archived: a.archived !== false };
+      },
+    },
+    "assistant.session-delete": {
+      access: "write",
+      summary: "Deletes a saved Assistant conversation for good: {id}.",
+      run: (a: { id?: unknown } = {}) => {
+        const id = sessionId(a?.id);
+        sessionRow(id);
+        e.store.db.prepare("DELETE FROM assistant_sessions WHERE id = ?").run(id);
+        return { id, deleted: true };
+      },
+    },
     "help.guide": {
       access: "read",
       summary: "The user guide (the same text as Help, and the Assistant's reference), as markdown: {section?} gives only the sections whose heading contains that text.",

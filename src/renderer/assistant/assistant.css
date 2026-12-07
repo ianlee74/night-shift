@@ -144,15 +144,6 @@ body.as-resizing {
 .as-confirm {
   border-color: var(--accent);
 }
-.as-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-.as-check input {
-  width: auto;
-}
 
 .as-help {
   gap: 14px;
@@ -230,11 +221,24 @@ table.as-table td {
 .assistant.full .as-compose {
   border-top: none;
 }
-.as-compose input[type="text"] {
+/* The message box: two lines to start, growing with what's typed (set in Assistant.tsx), then scrolling. */
+.as-compose textarea.as-input {
+  display: block;
   width: 100%;
   box-sizing: border-box;
+  min-height: 56px;
   padding: 9px 12px;
   border-radius: 8px;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: hidden;
+}
+.as-keys {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
 }
 .as-options {
   position: absolute;
@@ -274,4 +278,46 @@ table.as-table td {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* History: the saved conversations. */
+.as-head button.on {
+  background: var(--raised);
+}
+.as-history {
+  gap: 8px;
+}
+.as-tabs {
+  gap: 4px;
+}
+.as-tabs button.on {
+  background: var(--raised);
+}
+.as-session {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  min-width: 0;
+}
+.as-session.on {
+  border-color: var(--accent);
+}
+button.as-session-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0;
+  text-align: left;
+  min-width: 0;
+}
+.as-session-title {
+  overflow-wrap: anywhere;
+}
+.as-history:focus {
+  outline: none;
 }
