@@ -315,7 +315,7 @@ function ConnectorEditor({
 
       {confirm && (
         <Modal title={`Remove ${c.name}?`} onClose={() => setConfirm(false)}>
-          <p>Pipelines and workers that use it will stop working until you choose another connector. Its secrets stay saved until you delete them.</p>
+          <p>Pipelines that use it will stop working until you choose another connector. Its secrets stay saved until you delete them.</p>
           <div className="row">
             <span className="grow" />
             <button onClick={() => setConfirm(false)}>Keep it</button>

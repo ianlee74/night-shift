@@ -65,7 +65,7 @@ export function ModulesTab() {
       <section className="card">
         <h2>Installed</h2>
         <p className="dim small">
-          {d.modules.length} module{d.modules.length === 1 ? "" : "s"} installed. They provide the connector, worker and provider types you can add.
+          {d.modules.length} module{d.modules.length === 1 ? "" : "s"} installed. They provide the connector types, functions and providers you can use.
         </p>
         <details className="set-details" data-testid="installed-modules">
           <summary>Details: every installed module</summary>

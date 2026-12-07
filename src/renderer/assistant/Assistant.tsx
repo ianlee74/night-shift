@@ -498,7 +498,7 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       if (t.kind === "spend") {
         const range = { from: now - 30 * DAY, to: now, tzOffsetMin: tz, project: project.id ?? undefined };
         attach = [{ cmd: "usage.summary", args: { ...range, by: "pipeline", compare: "previous" } }, { cmd: "usage.summary", args: { ...range, by: "model" } }, { cmd: "usage.summary", args: { ...range, by: "worker" } }, { cmd: "budgets.list" }];
-        question = "This is the last 30 days of spend, broken down by pipeline, by model and by worker, with the budgets.";
+        question = "This is the last 30 days of spend, broken down by pipeline, by model and by step, with the budgets.";
         context = await projectContext();
         if (context) context += " The spend figures are already this project's; the budgets are everyone's.";
       } else if (t.kind === "work") {
