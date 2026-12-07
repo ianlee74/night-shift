@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Err, Field, Loading, Modal, type JsonSchema, type ModelsByProvider } from "../components";
-import { call, useAction, useCall, useNav, useProject, useViewing } from "../lib";
+import { call, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
 import { DesignChat } from "./DesignChat";
 import { PipelineRows } from "./home/PipelineRows";
 import { ExportView, ImportBox } from "./pipeline/FileTab";
@@ -138,8 +138,22 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const [modal, setModal] = useState<"test" | "file" | "delete" | null>(null);
   const act = useAction();
 
+  /** The draft holds a change the Assistant made (until it's saved or discarded). */
+  const [fromAssistant, setFromAssistant] = useState(false);
   const p = draft ?? saved.data;
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved.data);
+  // The Assistant sees what's here, unsaved changes included, and can put a change here unsaved.
+  useEditorHandle({
+    pipeline: id,
+    current: () => p,
+    dirty: () => dirty,
+    apply: (config) => {
+      setDraft(structuredClone(config) as Pipeline);
+      setMode("edit");
+      setSel(null);
+      setFromAssistant(true);
+    },
+  });
   // Check the draft as it changes (the engine's own checker), so problems show while editing.
   useEffect(() => {
     if (!draft) return setChecked(null);
@@ -185,7 +199,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const save = () =>
     act
       .run(() => call<{ problems: Problem[]; stopped: boolean }>("pipeline.put", { config: p }), (r) => (r.stopped ? "Saved. It has problems to fix, so it was stopped." : "Saved."))
-      .then((r) => r && (setDraft(null), void saved.reload(), void live.reload()));
+      .then((r) => r && (setDraft(null), setFromAssistant(false), void saved.reload(), void live.reload()));
   const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, edit: mode === "edit", live: live.data, setEdges };
   const step = sel?.kind === "step" ? p.steps.find((s) => s.id === sel.id) : undefined;
   const trigger = sel?.kind === "trigger" ? p.triggers.find((t) => t.id === sel.id) : undefined;
@@ -215,7 +229,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
             <button className="primary" disabled={!dirty || act.busy} onClick={() => void save()} data-testid="save">
               Save
             </button>
-            <button disabled={!dirty} onClick={() => (setDraft(null), setSel(null))}>
+            <button disabled={!dirty} onClick={() => (setDraft(null), setSel(null), setFromAssistant(false))} data-testid="discard">
               Discard
             </button>
           </>
@@ -240,6 +254,11 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
       </div>
       <Err error={act.error} />
       {act.done && <p className="ok small" style={{ margin: 0 }}>{act.done}</p>}
+      {fromAssistant && dirty && (
+        <p className="small warn-text" style={{ margin: 0 }} data-testid="assistant-change-note">
+          The Assistant's change is in the editor but not saved. Check it, then Save to keep it or Discard to drop it.
+        </p>
+      )}
       {mode === "edit" && (
         <div className="pc-palette" data-testid="palette">
           <span className="dim small">Add:</span>
