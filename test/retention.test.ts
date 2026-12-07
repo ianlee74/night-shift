@@ -66,7 +66,7 @@ function setup() {
       retries: [],
       triggers: [{ id: "in", kind: "connector", connector: "box" }],
       steps: [
-        { id: "kind", name: "Kind", kind: "triage", method: "ai", prompt: "What is {title}?", outputs: ["doc", "other"] },
+        { id: "kind", name: "Kind", kind: "decision", method: "ai", prompt: "What is {title}?", outputs: ["doc", "other"] },
         { id: "file", name: "File it", kind: "action", connector: "box", tool: "file", input: { title: "{title}" } },
       ],
       edges: [

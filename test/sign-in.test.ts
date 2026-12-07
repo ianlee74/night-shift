@@ -83,7 +83,7 @@ describe("signed-out provider", () => {
       running: true,
       retries: [60],
       triggers: [{ id: "in", kind: "connector", connector: "tickets", intervalSec: 60 }],
-      steps: [{ id: "kind", name: "Kind", kind: "triage", method: "ai", prompt: "x", outputs: ["doc"] }],
+      steps: [{ id: "kind", name: "Kind", kind: "decision", method: "ai", prompt: "x", outputs: ["doc"] }],
       edges: [{ from: "in", to: "kind" }],
     } as never);
     const settle = async () => {

@@ -173,7 +173,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
     const sid = freshId(p, kind === "ask" ? "ask-me" : kind);
     const base: Step = { id: sid, name: STEP_KINDS.find((k) => k.kind === kind)!.label, kind, ...free() };
     const extra: Partial<Step> =
-      kind === "triage" ? { method: "ai", prompt: "{title}\n{body}\n\nWhich is it?", outputs: ["yes", "no"] } : kind === "build" ? { mode: "text", prompt: "Write …\n\n{title}\n{body}" } : kind === "ask" ? { question: "{title}: go on?", outputs: ["yes", "no"] } : kind === "action" ? { function: "reply-to-source", input: { text: "" } } : kind === "wait" ? { waitSec: 3600 } : {};
+      kind === "decision" ? { method: "ai", prompt: "{title}\n{body}\n\nWhich is it?", outputs: ["yes", "no"] } : kind === "build" ? { mode: "text", prompt: "Write …\n\n{title}\n{body}" } : kind === "ask" ? { question: "{title}: go on?", outputs: ["yes", "no"] } : kind === "action" ? { function: "reply-to-source", input: { text: "" } } : kind === "wait" ? { waitSec: 3600 } : {};
     update((x) => ({ ...x, steps: [...x.steps, { ...base, ...extra }] }));
     setSel({ kind: "step", id: sid });
   };

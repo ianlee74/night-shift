@@ -41,7 +41,7 @@ const ctx: CheckContext = {
     ["repo", { type: "github", replyable: true, trigger: true }],
     ["mail", { type: "email", replyable: false, trigger: false }],
   ]),
-  functions: new Map([["match-app", { kind: "triage", outputs: ["a", "b"] }]]),
+  functions: new Map([["match-app", { kind: "decision", outputs: ["a", "b"] }]]),
 };
 
 const base = (over: Partial<PipelineConfig> = {}) =>
@@ -50,7 +50,7 @@ const base = (over: Partial<PipelineConfig> = {}) =>
     name: "P",
     triggers: [{ id: "in", kind: "connector", connector: "slack" }],
     steps: [
-      { id: "kind", name: "Kind", kind: "triage", method: "ai", prompt: "x", outputs: ["joke", "other"] },
+      { id: "kind", name: "Kind", kind: "decision", method: "ai", prompt: "x", outputs: ["joke", "other"] },
       { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "{result}" } },
       { id: "punch", name: "Punch", kind: "build", mode: "text", prompt: "go" },
     ],
@@ -76,12 +76,12 @@ describe("validator", () => {
     const e = errors(p).join("\n");
     expect(e).toMatch(/no output "nope"/);
     expect(e).toMatch(/ghost/);
-    const f = base({ steps: [...base().steps, { id: "m", name: "M", kind: "triage", method: "code", code: { module: "nope" }, outputs: ["x"] } as never] });
+    const f = base({ steps: [...base().steps, { id: "m", name: "M", kind: "decision", method: "code", code: { module: "nope" }, outputs: ["x"] } as never] });
     expect(errors(f).join("\n")).toMatch(/isn't installed/);
   });
 
   it("insists a function's outputs are on the step and its kind matches", () => {
-    const f = base({ steps: [...base().steps, { id: "m", name: "M", kind: "triage", method: "code", code: { module: "match-app" }, outputs: ["a"] } as never] });
+    const f = base({ steps: [...base().steps, { id: "m", name: "M", kind: "decision", method: "code", code: { module: "match-app" }, outputs: ["a"] } as never] });
     expect(errors(f).join("\n")).toMatch(/add it to the step's outputs/);
   });
 

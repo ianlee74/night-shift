@@ -24,7 +24,7 @@ pipelines:
     steps:
       - id: what
         name: What is it?
-        kind: triage
+        kind: decision
         method: ai
         prompt: "Someone asked the bot in Slack: {body}\\n\\nIs it a request for a joke, a bug report, a feature idea, or something else?"
         outputs: [joke, bug, feature, other]
@@ -54,7 +54,7 @@ pipelines:
         y: 110
       - id: which-app
         name: Which app?
-        kind: triage
+        kind: decision
         method: ai
         prompt: "This was reported to the bot: {body}\\n\\nApp A is the game client. App B is the website. Which app is it about?"
         outputs: [app-a, app-b, unknown]
@@ -62,7 +62,7 @@ pipelines:
         y: 330
       - id: app-a-kind
         name: App A triage
-        kind: triage
+        kind: decision
         method: ai
         grants: [{ connector: github }]
         prompt: "This is about App A: {title}\\n{body}\\n\\nSearch App A's open issues to see whether it's already reported. Decide whether it's a bug, a feature, or already reported, and rate how severe it is. If it's already reported, give the issue's ref (owner/name#number) as duplicate_of."
@@ -74,7 +74,7 @@ pipelines:
         y: 440
       - id: severe
         name: Severe?
-        kind: triage
+        kind: decision
         method: rule
         rules: [{ if: "severity in ['high', 'critical']", then: "fix now" }]
         else: backlog
@@ -146,7 +146,7 @@ pipelines:
         y: 330
       - id: from-github
         name: From GitHub?
-        kind: triage
+        kind: decision
         method: rule
         rules: [{ if: "source == 'issues'", then: "yes" }]
         else: "no"

@@ -153,11 +153,15 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       if (missing.length) err(`"${s.name}" uses "${fnName}", which can choose ${missing.map((o) => `"${o}"`).join(", ")}; add ${missing.length > 1 ? "them" : "it"} to the step's outputs.`, s.id);
       if (fn.kind !== s.kind) err(`"${fnName}" is a ${fn.kind} function; "${s.name}" is a ${s.kind} step.`, s.id);
     }
-    if (s.grants.length && s.kind === "triage" && s.method === "rule") warn(`"${s.name}" has read grants, but a rule triage doesn't use them.`, s.id);
+    if (s.grants.length && s.kind === "decision" && (s.method === "rule" || s.method === "decider")) warn(`"${s.name}" has read grants, but ${s.method === "rule" ? "a rule Decide step" : "an AI Decision Maker"} doesn't use them.`, s.id);
     switch (s.kind) {
-      case "triage":
-        need(s.method, "a method (ai, rule or code)");
+      case "decision":
+        need(s.method, "a method (ai, decider, rule or code)");
         if (s.method === "ai") (need(s.prompt?.trim(), "a prompt"), need(s.outputs.length, "outputs to choose from"));
+        if (s.method === "decider") {
+          need(s.outputs.length, "outputs to choose from");
+          if (Object.keys(s.writes).length) warn(`"${s.name}" lists fields it writes, but an AI Decision Maker only picks an output.`, s.id);
+        }
         if (s.method === "rule") need(s.rules.length, "at least one rule");
         if (s.method === "code") {
           need(s.code?.module || s.code?.script, "a module function or a script");
