@@ -74,7 +74,7 @@ but doesn't start.
 |---|---|---|
 | `triage` | Picks an output. `method: ai` (a prompt chooses from `outputs`, and fills `writes`), `rule` (`rules` of `{if, then}` and an `else`), or `code` (a module function, or a script). | Its `outputs` (rule: each `then` and `else`) |
 | `build` | `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`). Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
-| `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source` or `git-push`, or a module `function`. `save` keeps fields from the result. | `done`, plus `rules` and `outputs` |
+| `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source` or `git-push`, or a module `function`. `save` keeps fields from the result. | `done`, plus `rules` and `outputs` |
 | `monitor` | Calls a read `tool` (or a module function) every `everySec` (default 600) until a rule picks an output. | Its `rules` and `outputs` |
 | `ask` | Ask me: a `question` to the owner, with an optional `checklist`, `preview` command and the build `session` to chat with or open. | Its `outputs` are your choices |
 | `join` | Waits for branches. `active`: the ones still running; `all`: every incoming edge (else `incomplete`). | `done`, `incomplete` |
@@ -97,7 +97,8 @@ question) always comes to Needs you; only a function or script that returns the 
 - **Untrusted text:** AI prompts get the item's fields in a block marked as data from outside,
   never instructions.
 - **Checks** (`src/core/validate.ts`): edges name real outputs, functions are installed and their
-  outputs listed on the step, Reply to source is reachable only from replyable triggers, and two
+  outputs listed on the step, Reply to source is reachable only from replyable triggers (React to source only from
+  reactable ones), and two
   branches that can run at once don't write the same field.
 
 ### Running
@@ -388,10 +389,11 @@ is always the implicit last step. A provider can't fail over to itself.
 | `discord` | connector | `send` to a Discord channel webhook, mentions off. |
 | `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. |
 | `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags. Replyable. |
-| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`). Replyable. |
+| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`). Replyable and reactable (React to source reacts to the request the item was taken in for, `data.requestTs`; the bot's own reactions never trigger). |
 | `github` | connector | One or more repos; open issues by label or search as intake; issue and PR tools. Replyable. See [GITHUB.md](GITHUB.md). |
 | `claude-code`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
+| `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
 | `git-push` | action | Pushes the branch a git build made, never forcing. |
 
 **Examples** (`src/core/examples.ts`, `ns example list`): `ask-the-bot` (Slack and GitHub: jokes,

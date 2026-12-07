@@ -49,6 +49,10 @@ like any other output; left unwired, the item goes to the Needs you list with th
 thread, as a comment on the GitHub issue, or by email to the sender. One pipeline can take
 items from several triggers without checking the source before every reply.
 
+**React to source** is its sibling: it adds (or removes) an emoji reaction on the message the item
+came from, e.g. `eyes` on pickup and `white_check_mark` when done. Slack is the one connector that
+takes it today.
+
 ## Item fields
 
 - Triggers declare the fields they make (`text`, `user`, `thread`, `repo`, `number`...).
@@ -249,7 +253,8 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
 - **No parallel writes:** two branches that can run at once may not write the same field. The
   editor flags it and a pipeline with such a clash can't be started.
 - **Reply to source:** a trigger says whether its items can be replied to (`replyable`). Reply to
-  source is offered only when every trigger that can reach it is replyable.
+  source is offered only when every trigger that can reach it is replyable. React to source
+  likewise needs every trigger that can reach it to be `reactable`.
 - **Ask me** always goes to the app's owner (Settings → App: owner name and where notices go).
   Asking anyone else is an ordinary Action that names them.
 - **Overview:** a simple list, one row per pipeline: name, Start/Stop, a strip that pulses when a

@@ -18,7 +18,7 @@ use them is in [PIPELINE-GRAPHS.md](PIPELINE-GRAPHS.md).
     provider runs inside the app with full access to the PC; the Modules screen marks it "full
     access".
 - **Built-ins:** `src/connectors` and `src/providers`, listed in `src/builtin/index.ts`. There are
-  no built-in function modules: the built-in actions `reply-to-source` and `git-push` are part of
+  no built-in function modules: the built-in actions `reply-to-source`, `react-to-source` and `git-push` are part of
   the engine.
 
 **Don't import zod or Night Shift.** Schemas are written as callbacks that receive zod as `z`, and
@@ -111,6 +111,9 @@ connector like this (its README still describes the old notification settings).
 - **Reply to source:** set `replyable: true` on the type and add `reply(origin, text)` to the
   instance. The built-in `reply-to-source` action then answers there (the Slack thread, a comment
   on the issue, the ticket). Return `{ref, url?, undo?}` for what the reply made.
+- **React to source:** set `reactable: true` on the type and add `react(origin, emoji, {remove?})`
+  to the instance. The built-in `react-to-source` action then adds (or removes) that emoji on the
+  message the item came from. Return `{ref, undo}` when it added one, so Cancel can take it away.
 
 ### Provider tools and run instructions
 

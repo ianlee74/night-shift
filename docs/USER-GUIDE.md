@@ -472,6 +472,14 @@ An action is the only kind of step that writes. **Does**:
   **Reply text**: in the Slack thread, as a comment on the GitHub issue, or on the Freshdesk ticket.
   One pipeline fed by several triggers can reply without checking the source first. It's allowed
   only when every trigger that can reach it can be replied to.
+- **React to source** (`function: react-to-source`): puts an emoji reaction on the message that
+  asked: in Slack, the message the item was taken in for (the thread's first message, or a later
+  @mention that started a new item). The bot's own reactions never start work, even with a
+  trigger's **When this emoji is added** set to the same emoji. **Emoji** is the Slack name without colons, e.g. `eyes` or `white_check_mark` (templates fill in fields).
+  Tick **Take it away instead** (`remove: true`) to remove the bot's reaction with that emoji,
+  e.g. take `eyes` away once the work is done. In the file: `input: {emoji: eyes}` or
+  `input: {emoji: eyes, remove: true}`. Adding an emoji that's already there, or taking away one
+  that isn't, is fine. It's allowed only when every trigger that can reach it is a Slack trigger.
 - **Push the build's branch** (`function: git-push`): see
   [Git workspaces](#git-workspaces-and-git-push).
 - A function from an installed module.
@@ -480,7 +488,7 @@ An action leaves by `done`. **Rules** can pick another output from its result (f
 `created` or `similar exists`); list those under **Outputs**.
 
 What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
-a pull request closed, a comment deleted, a Slack reply removed, a Freshdesk note removed, a pushed
+a pull request closed, a comment deleted, a Slack reply or reaction removed, a Freshdesk note removed, a pushed
 branch deleted, a folder write restored). What can't be undone (a sent email) is listed.
 
 **Notices are actions.** To tell a channel or a person something, add an action that calls a
@@ -780,7 +788,7 @@ tool and whether it reads or writes).
 | `folder` | Files in a folder (or a shared drive). New files become work. Tools list, read, write, append, move, copy, rename and delete inside it; every write keeps the earlier file so a cancel can restore it. |
 | `github` | Issues and pull requests in one or more repos: issues by label or search as a trigger; read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`…) and write tools (`comment`, `add_labels`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
 | `freshdesk` | Freshdesk tickets in; notes, replies, status, priority and tags out. Can be replied to. |
-| `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to. |
+| `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to, and reacted to with **React to source**. |
 | `mcp` | Any MCP server, by program or web address. Its tools become the connector's tools. Mark which are read-only; every other tool counts as a write. |
 | `web-search` | Search the web and read pages: the AI provider's own search, Brave or Tavily, with allowed and blocked websites and per-item limits. |
 | `script` | Runs your program on each check and takes in the items it prints. No AI. |
@@ -1061,8 +1069,8 @@ value from standard input, never from the command line.
 
 ## Glossary
 
-- **Action:** the only kind of step that writes: one connector tool call, a reply to source, or a
-  push.
+- **Action:** the only kind of step that writes: one connector tool call, a reply to or reaction
+  on the source, or a push.
 - **Ask me:** a step that asks you; your choice is its output.
 - **Branch:** one path an item is taking; an output drawn to several steps starts several.
 - **Decision maker:** the AI route for short pick-one questions (task kind `decide`).
