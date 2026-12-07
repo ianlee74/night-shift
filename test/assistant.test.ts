@@ -9,7 +9,7 @@ import { Registry } from "../src/core/modules.js";
 import { assistantCommands, attachProblem, buildPrompt, parseDataEntry, parseSkillFile } from "../src/host/assistant.js";
 import { coreCommands, dispatch, type CommandTable } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
-import { analyzeTarget, COMMANDS, costLine, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId } from "../src/renderer/assistant/slash.js";
+import { analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId } from "../src/renderer/assistant/slash.js";
 import { defineProvider, type AskRequest } from "../src/sdk/index.js";
 
 /**
@@ -41,6 +41,7 @@ afterEach(() => {
 
 function setup({ withProvider = true } = {}) {
   st.asks = [];
+  const logged: string[] = [];
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-assistant-"));
   dirs.push(home);
   const db = new DatabaseSync(path.join(home, "t.db"));
@@ -54,11 +55,11 @@ function setup({ withProvider = true } = {}) {
   table = {
     ...coreCommands({ status: () => ({ paused }) as any, setPaused: (p) => void (paused = p), requestQuit: () => {}, publish: () => {}, table: () => table }),
     ...engineCommands({ engine: e, home, modulesDir: path.join(home, "modules"), reloadModules: async () => {} }),
-    ...assistantCommands({ engine: e, home, table: () => table, clock: () => 1_700_000_000_000 }),
+    ...assistantCommands({ engine: e, home, table: () => table, clock: () => 1_700_000_000_000, log: (m) => void logged.push(m) }),
   };
   const run = (name: string, args: object = {}) => dispatch(table, name, args, { origin: "ui" }) as Promise<any>;
   const calls = () => db.prepare("SELECT * FROM ai_calls ORDER BY id").all() as any[];
-  return { e, home, table, run, calls, isPaused: () => paused };
+  return { e, home, table, run, calls, logged, isPaused: () => paused };
 }
 
 describe("slash parsing", () => {
@@ -117,12 +118,6 @@ describe("slash parsing", () => {
     expect(suggest("/run work.re", names, [{ name: "work.retry", summary: "r" }, { name: "work.list", summary: "l" }]).map((s) => s.text)).toEqual(["/run work.retry "]);
     expect(new Set(COMMANDS.map((c) => c.name)).size).toBe(COMMANDS.length);
   });
-
-  it("says what a call cost from what was recorded", () => {
-    expect(costLine({ costUsd: 0.0042, costSource: "vendor" })).toBe("$0.0042");
-    expect(costLine({ costUsd: 0.5, costSource: "api-equivalent" })).toContain("not billed");
-    expect(costLine({ costUsd: null, costSource: "unknown" })).toBe("cost not known");
-  });
 });
 
 describe("skill files", () => {
@@ -175,7 +170,7 @@ describe("assistant.ask", () => {
   });
 
   it("makes one AI call and returns the model, tokens and cost recorded for it", async () => {
-    const { run, calls } = setup();
+    const { run, calls, logged } = setup();
     const r = await run("assistant.ask", { text: "What is going on?", attach: [{ cmd: "engine.summary" }], history: [{ who: "you", text: "earlier question" }, { who: "ai", text: "earlier answer" }, { who: "tool", text: "tool-turn-marker" }] });
     expect(r.ok, JSON.stringify(r.error)).toBe(true);
     const a = r.result;
@@ -198,6 +193,10 @@ describe("assistant.ask", () => {
     expect(req.prompt).not.toContain("tool-turn-marker");
     expect(req.prompt).toContain("What is going on?");
     expect(req).not.toHaveProperty("tools");
+
+    // The call's provider, model, tokens and cost go to the host log (the panel doesn't keep a total).
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/^assistant: question · ai\/as-model-1 · \d+ in \/ \d+ out · \$0\.0042 \(\w[\w-]*\) · \d+ms · call #\d+$/);
   });
 
   it("keeps attached data from closing its own tag", () => {

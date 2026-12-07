@@ -20,7 +20,10 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 
 Connector types and providers declare the **secrets** an instance needs (`secrets: ["apiKey"]`)
 and a line of help for each (`secretHelp`: what it is and where to get it). Settings shows each
-one with its help and whether it's set; values are never shown again. A pipeline export lists the
+one with its help and whether it's set; values are never shown again. A secret used only with
+some settings is declared in `secretWhen` (GitHub: `appKey` only when `token` is `app`), and a
+setting's `.meta({ showWhen })` hides its field the same way; Settings and the setup wizard show
+them only while they apply. A pipeline export lists the
 names to set on import.
 
 Schemas are in `src/core/graph.ts` (pipelines, presets) and `src/core/config.ts` (the rest).
@@ -500,7 +503,11 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   [topic]` and `ns guide [topic]` open or print it, and command `help.guide` returns it.
 - **Ctrl+K** opens the Assistant; **Pause all** is the global pause. Every Assistant question
   carries the user guide as trusted reference, plus the catalog's file shape and the named
-  modules' sections when the question is about pipelines.
+  modules' sections when the question is about pipelines. It also carries what the owner is
+  looking at: pages report the pipeline open on its canvas (and the selected step or trigger) or
+  the work item in the inspector through `useViewing`, and the Assistant attaches that pipeline's
+  `pipeline.show`, `pipeline.live`, `work.list` and `runs.list`, or the item's `work.show`, with a
+  note naming it. Each ask's provider, model, tokens and cost are written to the host log.
 
 ## Not built yet
 

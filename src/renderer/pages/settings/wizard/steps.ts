@@ -24,11 +24,18 @@ export interface StepDef {
   fields?: FieldRef[];
   /** Settings most people leave alone, folded under "More options" on this step. */
   more?: FieldRef[];
-  secrets?: string[];
+  secrets?: FieldRef[];
   /** Secrets the connector can't work without: Next waits for them. */
-  needSecrets?: string[];
-  /** A step drawn by its own component instead of fields (the Script wizard's first step). */
-  custom?: "script-source";
+  needSecrets?: FieldRef[];
+  /** Settings that are optional in the schema but that this step can't go on without. */
+  needFields?: FieldRef[];
+  /**
+   * A part of the step drawn by its own component: the Script wizard's first step, or the GitHub
+   * App choice (enter an App ID, or be walked through making the app).
+   */
+  custom?: "script-source" | "github-app";
+  /** Settings and secrets the custom part draws itself, so the step doesn't draw them again. */
+  drawn?: string[];
 }
 
 export interface WizardDef {
@@ -41,7 +48,7 @@ export interface WizardDef {
 
 const WATCH_NEXT = "What to watch and how often are chosen where it's used: in a pipeline's Watch step, pick this connector, what to take in, and how often to check.";
 const NOTICE_NEXT = "It's ready to carry notices: choose it wherever a pipeline step sends a notice.";
-const GRANT_NEXT = "Workers can use it once you give them access: in Settings → Workers, add it to a worker's connectors.";
+const GRANT_NEXT = "Pipeline steps can use it once you give them access: on a pipeline's canvas, add it to an AI step's Connections it may read, or call its tools from an action.";
 
 export const WIZARDS: Record<string, WizardDef> = {
   folder: {
@@ -61,7 +68,7 @@ export const WIZARDS: Record<string, WizardDef> = {
         intro: "New files that match are picked up once they stop changing. Everything else in the folder is left alone.",
         help: ["Patterns use * for any name and ** for any number of folders: *.pdf takes PDFs at the top, **/*.pdf takes PDFs anywhere inside.", "A pipeline can narrow this further in its own Watch step."],
         fields: ["include", "exclude", "watch"],
-        more: ["maxFileMb", "maxBodyKb", "settleMs", "claimStaleHours"],
+        more: ["maxFileMb", "maxBodyKb", "settleMs"],
       },
     ],
     test: "Checks that the folder exists and can be read.",
@@ -77,10 +84,14 @@ export const WIZARDS: Record<string, WizardDef> = {
         help: [
           "The usual way needs no token: Night Shift uses the GitHub CLI's sign-in on this computer, and acts as you. If you haven't signed in, run gh auth login in a terminal once.",
           "A token: choose \"A token saved in Night Shift\" and paste a personal access token (github.com → Settings → Developer settings → Personal access tokens; a fine-grained one, limited to your repos, is best). It needs Issues and Pull requests (read and write), and Contents if pipelines push code.",
-          "A GitHub App acts as its own bot account, with short-lived tokens and only the repos you install it on. Make one at github.com → Settings → Developer settings → GitHub Apps → New GitHub App (no webhook needed) with the same permissions, install it on your repos, then enter its App ID here and paste its private key (Generate a private key, a .pem file).",
+          "A GitHub App acts as its own bot account, with short-lived tokens and only the repos you install it on. If you have one, enter its App ID and its private key. If not, choose \"Walk me through making one\": it opens GitHub with the app filled in and shows each click.",
         ],
-        fields: ["token", "appId"],
-        secrets: ["token", "appKey"],
+        fields: ["token"],
+        custom: "github-app",
+        drawn: ["appId", "appKey"],
+        secrets: [{ key: "token", when: { key: "token", is: "secret" } }],
+        needSecrets: [{ key: "appKey", when: { key: "token", is: "app" } }],
+        needFields: [{ key: "appId", when: { key: "token", is: "app" } }],
         more: ["installationId", "apiBase"],
       },
       {
@@ -112,7 +123,7 @@ export const WIZARDS: Record<string, WizardDef> = {
         help: [
           "The address is the one you open Freshdesk at, e.g. acme.freshdesk.com.",
           "The API key: in Freshdesk, click your profile picture → Profile settings → View API key.",
-          "Night Shift acts as the agent the key belongs to, so that agent must be allowed to view tickets, and to add notes and replies if workers will answer.",
+          "Night Shift acts as the agent the key belongs to, so that agent must be allowed to view tickets, and to add notes and replies if pipelines will answer.",
         ],
         fields: ["domain"],
         secrets: ["apiKey"],
@@ -121,9 +132,9 @@ export const WIZARDS: Record<string, WizardDef> = {
       {
         id: "options",
         label: "Options",
-        title: "Claiming tickets and reading limits",
-        intro: "Both are optional: the defaults work.",
-        fields: ["agentId", "maxPages"],
+        title: "Reading limits",
+        intro: "Optional: the default works.",
+        fields: ["maxPages"],
         more: ["baseUrl"],
       },
     ],
@@ -242,7 +253,7 @@ export const WIZARDS: Record<string, WizardDef> = {
         id: "tools",
         label: "Tools",
         title: "Which tools only read?",
-        intro: "Night Shift treats every tool as one that makes changes unless you list it as read-only, so a worker needs write access to use it.",
+        intro: "Night Shift treats every tool as one that makes changes unless you list it as read-only, so only an action can use it (AI steps read only).",
         help: ["You can leave these empty now and come back after the test: the Done step lists the tools the server offers."],
         fields: ["readTools", "writeTools", "hideTools", "trustReadOnlyHints"],
         more: ["timeoutSec"],
@@ -316,7 +327,7 @@ export const WIZARDS: Record<string, WizardDef> = {
 export const fieldKey = (f: FieldRef) => (typeof f === "string" ? f : f.key);
 
 /** Every setting a wizard's steps name. */
-export const namedFields = (def: WizardDef) => def.steps.flatMap((s) => [...(s.fields ?? []), ...(s.more ?? [])].map(fieldKey));
+export const namedFields = (def: WizardDef) => def.steps.flatMap((s) => [...[...(s.fields ?? []), ...(s.more ?? [])].map(fieldKey), ...(s.drawn ?? [])]);
 
 /**
  * The steps for a type: its own, plus a "More options" step for any setting none of them names
@@ -329,11 +340,11 @@ export function stepsFor(type: string, schemaKeys: string[], secrets: string[]):
     return {
       steps: [{ id: "settings", label: "Settings", title: "This connector's settings", fields: schemaKeys, secrets }],
       test: "Asks the connector whether it can reach its service.",
-      done: "It's ready to use in pipelines and by workers you give access to it.",
+      done: "It's ready to use in pipelines.",
     };
   }
   const named = new Set(namedFields(def));
-  const namedSecrets = new Set(def.steps.flatMap((s) => s.secrets ?? []));
+  const namedSecrets = new Set(def.steps.flatMap((s) => [...(s.secrets ?? []).map(fieldKey), ...(s.drawn ?? [])]));
   const restFields = schemaKeys.filter((k) => !named.has(k));
   const restSecrets = secrets.filter((n) => !namedSecrets.has(n));
   if (!restFields.length && !restSecrets.length) return def;

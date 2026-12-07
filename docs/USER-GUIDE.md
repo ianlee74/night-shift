@@ -102,7 +102,7 @@ With no providers and no pipelines, Home shows **Three things before the first s
    on this computer, or an API key for Claude Code, the Anthropic API, OpenAI or TypeSafe.ai.
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
-3. **Make your first pipeline** → **Start from a template or design one** (Pipelines): start from
+3. **Make your first pipeline** → **Start from an example or design one** (Pipelines): start from
    an example, design one in a chat, import a file or start empty.
 
 ### A safe way to bring a pipeline up
@@ -601,6 +601,23 @@ The GitHub connector's **Sign-in** (`token`) is one of:
   write to push) and Metadata (read); no webhook. Night Shift trades the key for short-lived
   tokens and renews them itself.
 
+  **Making the app in the setup:** in the GitHub setup's **Sign in** step, choose **A GitHub App
+  (its own bot account)**, then either **I have a GitHub App** (enter its **App ID** and paste its
+  private key, or **Choose the .pem file…**) or **Walk me through making one**. The walkthrough
+  asks who owns the app (**My account** or **An organization**, by its name) and the **App name**,
+  then **Open GitHub with the app filled in** opens GitHub's "Register new GitHub App" page with
+  that name, the permissions above and no webhook already set: click **Create GitHub App** there.
+  It then shows where to copy the **App ID**, how to get the private key (**Generate a private
+  key**, then **Choose the .pem file…** or paste it) and how to install the app on your repos
+  (**Install App** → **Install** → **Only select repositories**). **Next** waits for the App ID
+  and the key. For GitHub Enterprise, set **GitHub API address** under **More options** first,
+  so the walkthrough opens your server.
+
+Settings show only what the chosen **Sign-in** uses: **App ID**, **Installation id** and the
+`appKey` secret only for a GitHub App, the `token` secret only for a saved token, neither for the
+GitHub CLI's sign-in. A secret saved earlier for another sign-in stays listed, marked as not used,
+so you can delete it.
+
   **Co-author credit:** pushes still use this PC's git credentials, so the commits stay yours.
   With a GitHub App connection, `git-push` first adds a `Co-authored-by:` line for the app's bot
   to each commit the remote doesn't have yet, so GitHub shows the app beside you. Author, committer
@@ -742,7 +759,8 @@ relevant parts of it when you ask about a pipeline.
   Spend broken down by step. Set a budget for the pipeline.
 
 Ask the Assistant `/explain <work id>` for an AI explanation of one item's path, or `/analyze
-<pipeline>` for what stands out in a pipeline's figures.
+<pipeline>` for what stands out in a pipeline's figures. With the item or the pipeline open, just
+`/explain` or `/analyze` is enough.
 
 ## Connectors
 
@@ -906,10 +924,19 @@ Notices to channels aren't a setting: they are action steps in a pipeline (see
 
 Press **Ctrl+K** or the **Assistant** button. Slash commands run in the app without AI and cost
 nothing. Anything else you type is a question for the AI: you see what will be sent with it, then
-press **Ask AI** (one AI call; the answer shows its provider, model, tokens and cost). The AI is
+press **Ask AI** (one AI call). The AI is
 given this guide, and for pipeline questions the pipeline file's shape and the exact settings of
 the connectors you mention, plus a summary of the app's state. It can't change anything; it tells
 you what to do.
+
+The AI also knows what you're looking at. With a pipeline open on its canvas, every question goes
+with that pipeline's settings, where its items are now, its newest work items and its latest AI
+calls, and which step or trigger you have selected, so you can ask "why is this step slow?" or
+"what does this pipeline do?" without naming it. With a work item open in Work, its details go
+instead. On any other page, the AI is told which page you're on. **Sent with** lists what went.
+
+The panel doesn't show what calls cost. Each AI call is written to the app's log (`logs/host.log` in the data folder, shown in Settings → About) with its provider,
+model, tokens and cost; **Spend → AI calls** lists them all.
 
 ### Slash commands
 
@@ -936,8 +963,10 @@ you what to do.
 
 ### Skills
 
-- `/analyze [pipeline | work id | spend]`: looks at the figures and says what stands out.
-- `/explain <work id>`: explains why a work item ended up where it is.
+- `/analyze [pipeline | work id | spend]`: looks at the figures and says what stands out. With
+  nothing after it, it looks at the pipeline or work item you have open (or everything, if none).
+- `/explain [work id]`: explains why a work item ended up where it is. Without an id, it explains
+  the item you have open in Work.
 - `/design-pipeline`: opens the pipeline designer chat.
 - `/script-connector`: opens the script connector setup, where the AI helps write the script.
 

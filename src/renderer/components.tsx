@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import { choicesOf, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
+import { applies, choicesOf, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
 import { cls } from "./lib";
 
 /** Small shared pieces: states, dialogs, tabs, a JSON Schema form and a ranked model list. */
@@ -137,7 +137,9 @@ export function SchemaForm({ schema, value, onChange }: { schema: JsonSchema | n
   const obj = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
   return (
     <div className="schema-form">
-      {Object.entries(s.properties).map(([k, f]) => (
+      {Object.entries(s.properties)
+        .filter(([, f]) => applies(f.showWhen ?? unwrap(f).showWhen, obj, s))
+        .map(([k, f]) => (
         <SchemaField key={k} name={k} schema={f} required={s.required?.includes(k) ?? false} value={obj[k]} onChange={(v) => onChange(setKey(obj, k, v))} />
       ))}
     </div>

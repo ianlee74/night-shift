@@ -72,7 +72,7 @@ export function useProjectTotals(rows: GridRow[] | null | undefined): ScopedTota
       if (st === "failed") t.failed24h += n;
       else {
         t.active += n;
-        if (st === "needs_you" || st === "verifying") t.needsYou += n;
+        if (st === "needs_you") t.needsYou += n;
       }
     }
   }

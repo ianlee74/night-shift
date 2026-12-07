@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../components";
-import { call, cls, useAction, useCall } from "../../lib";
+import { call, cls, LIVE, useAction, useCall } from "../../lib";
 import { ProviderIcon } from "./ProviderIcon";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
 import "./settings.css";
@@ -40,7 +40,7 @@ interface Problem {
 
 export function ProvidersTab({ initial }: { initial?: string }) {
   const list = useCall<Provider[]>("provider.list", {}, ["config.changed", "app.ready"]);
-  const problems = useCall<Problem[]>("engine.attention", {});
+  const problems = useCall<Problem[]>("engine.attention", {}, [...LIVE, "provider.signed-out"]);
   const mods = useModules();
   const [sel, setSel] = useState<string | null>(initial ?? null);
   const [draft, setDraft] = useState<Provider | null>(null);
@@ -62,7 +62,7 @@ export function ProvidersTab({ initial }: { initial?: string }) {
             <span aria-hidden="true"> › </span>
             <span>Add</span>
           </nav>
-          <h2>Which AI service should workers use?</h2>
+          <h2>Which AI service should pipelines use?</h2>
           <p className="dim">Pick one to set it up. You can add several and choose which one each kind of work uses, or fall back to another when one hits a limit.</p>
         </div>
         <Err error={mods.error} />
@@ -158,7 +158,7 @@ export function ProvidersTab({ initial }: { initial?: string }) {
           onCancel={() => setDraft(null)}
         />
       ) : (
-        <Empty>Choose a provider, or add one. Providers are the AI services workers use (a subscription CLI or an API).</Empty>
+        <Empty>Choose a provider, or add one. Providers are the AI services pipeline steps use (a subscription CLI or an API).</Empty>
       )}
     </Split>
   );
@@ -260,7 +260,7 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
       )}
       {confirm && (
         <Modal title={`Remove ${p.name}?`} onClose={() => setConfirm(false)}>
-          <p>Workers and model choices that name it will fall back to the next choice or the default provider.</p>
+          <p>Model choices that name it will fall back to the next choice or the default provider.</p>
           <div className="row">
             <span className="grow" />
             <button onClick={() => setConfirm(false)}>Keep it</button>
