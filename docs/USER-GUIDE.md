@@ -933,7 +933,9 @@ read commands' results to the question. They run as `/<name> [question]`, one AI
 
 Typing `/` shows completions (Tab completes, Up and Down move). Up and Down otherwise recall what
 you typed. Esc backs out one step, then closes the panel. **Full screen** / **Side panel** switches
-its size.
+its size. As a side panel, drag its left edge to make it wider or narrower (or focus the edge and
+use the Left and Right arrow keys); double-click the edge for the default width. The width is
+remembered on this computer.
 
 ## The command line
 
