@@ -502,12 +502,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "ask.open-folder": { access: "write", summary: "Opens the work's folder (its worktree) in the file manager.", run: (a: { id: unknown }) => e.openFolder(num(a.id)) },
     "ask.open-session": {
       access: "write",
-      summary: "Opens the build's own AI session for you to continue by hand; the item is held by you until you close it.",
+      summary: "Opens the AI work step's own session for you to continue by hand; the item is held by you until you close it.",
       run: (a: { id: unknown }) => e.openSession(num(a.id)),
     },
     "ask.chat": {
       access: "write",
-      summary: "Sends a message into the build's own session while an Ask me waits; the reply streams live and lands on the timeline.",
+      summary: "Sends a message into the AI work step's own session while an Ask me waits; the reply streams live and lands on the timeline.",
       run: (a: { id: unknown; text?: string }) => e.askChat(num(a.id), String(a.text ?? "")),
     },
     "ask.chat-stop": { access: "write", summary: "Stops the reply to your chat message.", run: (a: { id: unknown }) => ({ stopped: e.askChatStop(num(a.id)) }) },
