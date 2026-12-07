@@ -26,6 +26,8 @@ Usage: ns <command> [--json]
   work list [--pipeline P] [--stage S] [--active]
   work show <id>
   work retry|cancel|start-now|undo-again <id>
+  work cancel <id> --again       Cancels and undoes it, then runs it again with the pipeline as it is now
+  work run-again <id>            Runs a cancelled or failed item again as a new item
   work transcript <id> [--full] [--session S]   The item's AI runs: steps, or every line
   needs list [--all]
   approve <id>...                Runs each approval's actions once
@@ -216,9 +218,12 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         case "show":
           return { cmd: "work.show", args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
         case "retry":
-        case "cancel":
         case "start-now":
           return { cmd: `work.${b}`, args: { id: need(c, "id") }, text: () => "Done." };
+        case "cancel":
+          return { cmd: "work.cancel", args: { id: need(c, "id"), again: !!flags.again }, text: () => (flags.again ? "Cancelled; it runs again once the undo is through." : "Done.") };
+        case "run-again":
+          return { cmd: "work.run-again", args: { id: need(c, "id") }, text: (r) => `Running again as #${(r as { id: number }).id}.` };
         case "step":
           return { cmd: "work.step", args: { id: need(c, "run id") }, text: (r) => JSON.stringify(r, null, 2) };
         case "release":

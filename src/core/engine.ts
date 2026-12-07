@@ -1520,8 +1520,43 @@ ${shape}`,
     });
   }
 
-  /** Cancels the whole run: every branch stops, then what its actions made is undone, newest first. */
-  cancel(id: number) {
+  /**
+   * A cancelled or failed item starts over as a new item: the same source, title, body and data, run
+   * from its trigger by the pipeline as it is now (not the version the old run was pinned to). The
+   * old item is kept as it is; later changes at the source go to the new one.
+   */
+  runAgain(id: number): number {
+    const w = this.mustWork(id);
+    if (w.stage !== "cancelled" && w.stage !== "failed") throw new Error(`#${id} is ${w.stage}; only a cancelled or failed item can be run again`);
+    if (w.graph_version === null || !w.trigger) throw new Error(`#${id} was made by the old pipeline engine and can't be run again`);
+    const p = this.mustPipeline(w.pipeline);
+    const t = p.triggers.find((x) => x.id === w.trigger);
+    if (!t) throw new Error(`${p.name} no longer has the trigger "${w.trigger}" that made #${id}`);
+    const data = w.origin_data ? (JSON.parse(w.origin_data) as unknown) : undefined;
+    const url = w.origin_url ?? undefined;
+    // Fields are taken afresh by the trigger's save rules, from what it saw (a schedule saves from its result row).
+    const src = t.kind === "schedule" ? (data ?? {}) : { ref: w.origin_ref, url, title: w.title, body: w.description, data };
+    const fields: Record<string, unknown> = {};
+    for (const [f, path_] of Object.entries(t.save)) fields[f] = pick(src, path_);
+    return this.store.tx(() => {
+      const nid = this.newItem(p, t, { connector: w.origin_connector, ref: w.origin_ref, url, title: w.title, body: w.description, data, fields, force: isTest(w) });
+      if (t.kind === "schedule") {
+        if (t.key && this.runs.triggerKey(p.id, t.id, w.origin_ref)) this.runs.setTriggerKey(p.id, t.id, w.origin_ref, nid);
+      } else {
+        const seen = this.store.seen(p.id, w.origin_connector, w.origin_ref);
+        if (seen) this.store.markSeen(p.id, w.origin_connector, w.origin_ref, seen.version, nid);
+      }
+      this.store.event(id, "note", `Run again as #${nid}.`);
+      this.store.event(nid, "note", `Run again from #${id}.`);
+      return nid;
+    });
+  }
+
+  /**
+   * Cancels the whole run: every branch stops, then what its actions made is undone, newest first.
+   * With `again`, once the undo is through the item is run again ({@link runAgain}).
+   */
+  cancel(id: number, o: { again?: boolean } = {}) {
     const w = this.mustWork(id);
     if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
     const steps: Promise<unknown>[] = [];
@@ -1532,8 +1567,19 @@ ${shape}`,
       this.runs.setBranch(bid, { token: null });
     }
     this.chatting.get(id)?.abort();
-    this.finish(id, "cancelled", "cancelled", "Cancelled by you. Undoing what was done for it.");
-    this.track(settled(steps).then(() => this.undoAll(id)));
+    this.finish(id, "cancelled", "cancelled", `Cancelled by you. Undoing what was done for it${o.again ? ", then running it again" : ""}.`);
+    this.track(
+      settled(steps)
+        .then(() => this.undoAll(id))
+        .then(() => {
+          if (!o.again) return;
+          try {
+            this.runAgain(id);
+          } catch (e) {
+            this.store.event(id, "error", `Couldn't run it again: ${(e as Error).message}`);
+          }
+        }),
+    );
   }
 
   /** What cancelling would undo, and what it can't. */

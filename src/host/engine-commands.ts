@@ -447,7 +447,16 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       },
     },
     "work.retry": { access: "write", summary: "Retries a failed item, or retries now instead of waiting.", run: (a: { id: unknown }) => (e.retry(num(a.id)), { ok: true }) },
-    "work.cancel": { access: "write", summary: "Cancels a work item and undoes what was done for it.", run: (a: { id: unknown }) => { const plan = e.undoPlan(num(a.id)); e.cancel(num(a.id)); return { ok: true, ...plan }; } },
+    "work.cancel": {
+      access: "write",
+      summary: "Cancels a work item and undoes what was done for it. With again: true, it is then run again from its source with the pipeline as it is now.",
+      run: (a: { id: unknown; again?: unknown }) => {
+        const plan = e.undoPlan(num(a.id));
+        e.cancel(num(a.id), { again: a.again === true });
+        return { ok: true, ...plan };
+      },
+    },
+    "work.run-again": { access: "write", summary: "Runs a cancelled or failed item again as a new item, from its source, with the pipeline as it is now.", run: (a: { id: unknown }) => ({ id: e.runAgain(num(a.id)) }) },
     "work.undo-again": { access: "write", summary: "Tries again the undo steps that failed when a work item was cancelled.", run: (a: { id: unknown }) => e.undoAgain(num(a.id)) },
     "work.undo-plan": { access: "read", summary: "What cancelling a work item would undo, and what it can't.", run: (a: { id: unknown }) => e.undoPlan(num(a.id)) },
     "work.step": {

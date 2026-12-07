@@ -157,6 +157,12 @@ question) always comes to Needs you; only a function or script that returns the 
   Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write that
   lands after the cancel is undone as soon as it's recorded. **Undo again** on the item, or `ns
   work undo-again <id>`, retries failed undo calls.
+- **Run again:** the source stays marked seen after a cancel, so it never comes back as new work on
+  its own. `Engine.runAgain` (`work.run-again`, `ns work run-again <id>`; also `work.cancel` with
+  `again: true`, which runs it once the undo has finished) makes a new item from a cancelled or
+  failed one: same origin connector/ref/url, title, body and data, fields re-taken by the trigger's
+  `save` rules, pinned to the pipeline's current version. The `seen` row (or the schedule's trigger
+  key) is pointed at the new item. Fails when the trigger that made it is gone.
 - **Item stages:** `running`, `needs_you`, then `done`, `failed` or `cancelled`. Items made by the
   old stage engine are closed at start, their history kept.
 
