@@ -2,11 +2,8 @@
 
 export const PAGES = [
   { id: "overview", label: "Overview" },
-  { id: "flow", label: "Flow" },
-  { id: "lanes", label: "Lanes" },
   { id: "work", label: "Work" },
   { id: "needs", label: "Needs you" },
-  { id: "verify", label: "Verify" },
   { id: "runs", label: "Runs" },
   { id: "usage", label: "Usage" },
   { id: "pipelines", label: "Pipelines" },
@@ -32,16 +29,12 @@ export const SECTIONS: [Section, ...Section[]] = [
     id: "work",
     label: "Work",
     views: [{ id: "work", label: "Work" }],
-    also: ["needs", "verify"],
+    also: ["needs"],
   },
   {
     id: "pipelines",
     label: "Pipelines",
-    views: [
-      { id: "pipelines", label: "Design" },
-      { id: "flow", label: "Live flow" },
-      { id: "lanes", label: "Lanes" },
-    ],
+    views: [{ id: "pipelines", label: "Pipelines" }],
   },
   {
     id: "spend",
@@ -57,7 +50,6 @@ export const sectionOf = (page: PageId) => SECTIONS.find((s) => s.views.some((v)
 /** Settings' tabs, in order. `/settings <tab>` and `/open` use the same list. */
 export const SETTINGS_TABS = [
   { id: "connectors", label: "Connectors" },
-  { id: "workers", label: "Workers" },
   { id: "providers", label: "Providers" },
   { id: "models", label: "Models" },
   { id: "budgets", label: "Budgets" },

@@ -96,7 +96,6 @@ const FAILED_SHOWN_MS = 7 * DAY;
 export function workGrid(e: Engine, now = e.now()): WorkGrid {
   const s = e.store;
   const pipelines = s.listConfig("pipeline");
-  const workers = s.listConfig("worker");
   const rows = s.db
     .prepare("SELECT * FROM work WHERE stage NOT IN ('done','failed','cancelled') OR (stage = 'failed' AND updated_at >= ?) OR (stage = 'done' AND updated_at >= ?)")
     .all(now - FAILED_SHOWN_MS, now - DAY) as unknown as WorkRow[];
@@ -111,8 +110,8 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
     return stats;
   };
   const expectedMs = (pipeline: string, stage: string) => {
-    const set = pipelines.find((x) => x.id === pipeline)?.expected?.[stage];
-    const sec = expectedSec(set, stage, set === "auto" ? statsOf(pipeline)[stage] : undefined);
+    void pipeline;
+    const sec = expectedSec(undefined, stage, undefined);
     return sec > 0 ? sec * 1000 : 0;
   };
   const cellState = (pipeline: string, stage: GridStage, cell: GridCell): CellState => {
@@ -131,7 +130,7 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
     if (!r) {
       const p = pipelines.find((x) => x.id === id);
       const cells = Object.fromEntries(GRID_STAGES.map((st) => [st, { count: 0, oldestSince: null, state: "normal" }])) as unknown as Record<GridStage, GridCell>;
-      r = { pipeline: id, name: p?.name ?? id, automation: p?.automation ?? false, cells };
+      r = { pipeline: id, name: p?.name ?? id, automation: p?.running ?? false, cells };
       grid.set(id, r);
     }
     return r;
@@ -145,7 +144,6 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
   const costly: AttentionItem[] = [];
   const stageCost = e.store.db.prepare("SELECT SUM(cost_usd) AS usd FROM ai_calls WHERE work_id = ? AND stage = ? AND cost_usd IS NOT NULL");
   const checks: AttentionItem[] = [];
-  const builders = workers.filter((w) => w.role === "builder" && w.enabled);
   const item = (w: WorkRow, detail?: string): AttentionItem => ({ id: w.id, title: w.title, pipeline: w.pipeline, stage: w.stage, detail: detail ?? w.reason ?? undefined, ageMs: now - w.stage_since });
 
   for (const w of rows) {
@@ -180,10 +178,6 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
         const usd = (stageCost.get(w.id, w.stage) as { usd: number | null } | undefined)?.usd ?? 0;
         if (usd > COSTLY_FACTOR * st.p90Usd) costly.push(item(w, `${STAGE_LABELS[w.stage] ?? w.stage} has cost $${usd.toFixed(2)}; usually up to $${st.p90Usd.toFixed(2)}`));
       }
-    }
-    if (w.stage === "waiting" && w.type) {
-      const takes = builders.some((b) => b.accepts.some((a) => a.type === w.type && (!a.target || !w.target || a.target === w.target)));
-      if (!takes) unrouted.push(item(w, w.reason ?? `No builder takes ${w.type}${w.target ? ` · ${w.target}` : ""}.`));
     }
   }
   for (const r of grid.values()) for (const st of GRID_STAGES) r.cells[st].state = cellState(r.pipeline, st, r.cells[st]);
@@ -327,23 +321,15 @@ export function runsList(e: Engine, f: RunsFilter = {}): RunsList {
       .all(...args, limit) as unknown as AiCallRow[]
   ).map((c) => ({ ...c, providerName: providers.get(c.provider) ?? c.provider }));
 
-  const workerNames = new Map(s.listConfig("worker").map((w) => [w.id, w.name]));
-  const running = s
-    .leases()
-    .map((l) => {
-      const w = s.work(l.work_id);
-      const started = (s.leaseOf(l.work_id)?.started_at ?? 0) as number;
-      const sum = s.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS cost, COUNT(*) AS n FROM ai_calls WHERE work_id = ? AND at >= ?").get(l.work_id, started) as { cost: number; n: number };
-      return {
-        workId: l.work_id,
-        title: w?.title ?? `#${l.work_id}`,
-        pipeline: w?.pipeline ?? "",
-        stage: l.stage,
-        worker: workerNames.get(l.worker) ?? l.worker,
-        startedAt: started,
-        costSoFar: sum.cost,
-        calls: sum.n,
-      };
+  const workerNames = new Map<string, string>();
+  // Steps running now: each branch's open step run, with what its AI calls have cost so far.
+  const open = s.db
+    .prepare("SELECT r.id, r.work_id, r.step, r.kind, r.started_at, w.title, w.pipeline FROM step_runs r JOIN work w ON w.id = r.work_id WHERE r.status = 'running' ORDER BY r.id")
+    .all() as { id: number; work_id: number; step: string; kind: string; started_at: number; title: string; pipeline: string }[];
+  const running = open
+    .map((r) => {
+      const sum = s.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS cost, COUNT(*) AS n FROM ai_calls WHERE step_run = ?").get(r.id) as { cost: number; n: number };
+      return { workId: r.work_id, title: r.title, pipeline: r.pipeline, stage: r.kind, worker: r.step, startedAt: r.started_at, costSoFar: sum.cost, calls: sum.n };
     })
     .filter((r) => (!f.pipeline || r.pipeline === f.pipeline) && (!f.worker || r.worker === f.worker || workerNames.get(f.worker) === r.worker));
 

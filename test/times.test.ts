@@ -7,11 +7,9 @@ import { PipelineConfig } from "../src/core/config.js";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
-import { dispatch } from "../src/host/commands.js";
-import { engineCommands } from "../src/host/engine-commands.js";
 import { expectedSec, stageStats, workGrid } from "../src/host/reports.js";
 
-/** Expected times and costs from real runs: stage statistics, Auto, and the cost outlier row. */
+/** Times and costs from real runs: stage statistics, Auto, and the cost outlier row. */
 
 let dirs: string[] = [];
 let dbs: DatabaseSync[] = [];
@@ -32,7 +30,7 @@ function setup() {
   const clock = { now: Date.parse("2026-12-02T15:00:00Z") };
   const e = new Engine({ db, home: dir, registry: new Registry(), secrets: new MemorySecrets(), clock: () => clock.now });
   const s = e.store;
-  s.putConfig("pipeline", PipelineConfig.parse({ id: "p", name: "Docs", triage: "t", intake: [], routes: [] }));
+  s.putConfig("pipeline", PipelineConfig.parse({ id: "p", name: "Docs" }));
   let ref = 0;
   /** An item that spends `buildMin` minutes building (plus `youMin` waiting on you) and `usd` there. */
   const finished = (buildMin: number, usd?: number, youMin = 0) => {
@@ -49,12 +47,7 @@ function setup() {
     s.move(id, "done");
     return id;
   };
-  const cmd = async (name: string, args: object = {}) => {
-    const res = (await dispatch(engineCommands({ engine: e, home: "", modulesDir: "", reloadModules: async () => {} }), name, args, { origin: "ui" })) as any;
-    if (!res.ok) throw new Error(res.error.message);
-    return res.result;
-  };
-  return { e, s, clock, finished, cmd };
+  return { e, s, clock, finished };
 }
 
 describe("stage statistics", () => {
@@ -93,19 +86,6 @@ describe("stage statistics", () => {
     expect(expectedSec(undefined, "building", undefined)).toBe(2 * 3600);
   });
 
-  it("Auto colours the overview from real runs", () => {
-    const { e, s, clock, finished } = setup();
-    for (let i = 0; i < 10; i++) finished(10);
-    const p = s.getConfig("pipeline", "p")!;
-    s.putConfig("pipeline", { ...p, expected: { building: "auto" } });
-    const id = s.createWork({ pipeline: "p", origin: { connector: "c", ref: "slow" }, title: "slow one", triageWorker: "t" });
-    s.move(id, "building");
-    clock.now += 15 * MIN;
-    const g = workGrid(e);
-    expect(g.rows[0]!.cells.building.state).toBe("amber");
-    expect(g.attention.find((a) => a.kind === "overdue")!.items[0]!.detail).toMatch(/expected 10m/);
-  });
-
   it("a stage costing far more than usual shows under Needs attention", () => {
     const { e, s, finished } = setup();
     for (let i = 0; i < 10; i++) finished(10, 1);
@@ -116,16 +96,5 @@ describe("stage statistics", () => {
     s.recordAi({ kind: "run", provider: "a", durationMs: 1, ok: true, workId: id, pipeline: "p", stage: "building", usage: { costUsd: 1, costSource: "vendor" } });
     const row = workGrid(e).attention.find((a) => a.kind === "costly")!;
     expect(row.items[0]!.detail).toMatch(/cost \$2\.50; usually up to \$1\.00/);
-  });
-
-  it("pipeline.times lists each stage with what's in use", async () => {
-    const { finished, cmd, s } = setup();
-    for (let i = 0; i < 3; i++) finished(10, 2);
-    const p = s.getConfig("pipeline", "p")!;
-    s.putConfig("pipeline", { ...p, expected: { building: "auto", delivering: 120 } });
-    const rows = await cmd("pipeline.times", { id: "p" });
-    expect(rows.find((r: any) => r.stage === "building")).toMatchObject({ setting: "auto", expectedSec: 7200, n: 3, p90Sec: 600, medianUsd: 2 });
-    expect(rows.find((r: any) => r.stage === "delivering")).toMatchObject({ setting: 120, expectedSec: 120, n: 0 });
-    expect(PipelineConfig.safeParse({ ...p, expected: { building: "soon" } }).success).toBe(false);
   });
 });

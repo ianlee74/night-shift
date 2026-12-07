@@ -8,8 +8,6 @@ import type { Store } from "./store.js";
  *   app, one project (all its pipelines), one pipeline or one provider instance. Past `warnAt` they show as a warning; at 100% new AI
  *   calls in that scope are held until the period resets or the budget is raised. Agent runs already
  *   going are stopped at once (`AiGateway.checkBudgets`) and resume their session later.
- * - **Per item** (`budget.itemUsd`, or a pipeline's `itemBudgetUsd`): when one work item's cost
- *   reaches it, the item stops and asks you whether to continue, raise it, or stop.
  *
  * Only billed cost counts (vendor-reported or priced from tokens). A subscription's API-equivalent
  * cost counts only when a budget says so. Calls with no known cost are counted and shown, never
@@ -124,14 +122,6 @@ export class BudgetBook {
       .filter((b) => b.enabled && b.scope === "provider" && b.target === provider)
       .map((b) => this.state(b, now))
       .filter((s) => s.state === "over");
-  }
-
-  /** The cost ceiling for one item: its own raised ceiling, else the pipeline's, else the app's. */
-  itemCeiling(w: { budget_usd: number | null; pipeline: string }): number | null {
-    if (w.budget_usd != null) return w.budget_usd;
-    const p = this.store.getConfig("pipeline", w.pipeline);
-    const v = p?.itemBudgetUsd ?? this.store.setting<number | null>("budget.itemUsd", null);
-    return typeof v === "number" && v > 0 ? v : null;
   }
 
   itemSpent(workId: number): number {

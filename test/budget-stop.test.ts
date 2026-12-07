@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
-import { defineConnector, defineProvider, defineWorker, type IntakeItem, type Usage } from "../src/sdk/index.js";
+import { defineConnector, defineProvider, type IntakeItem, type Usage } from "../src/sdk/index.js";
 
 /** A budget reached mid-run stops the run at once; the work waits and resumes the same session. */
 
@@ -52,18 +52,6 @@ const provider = defineProvider({
     },
   }),
 });
-const triage = defineWorker({ kind: "worker", name: "x-triage", title: "T", role: "triage", triage: async (w) => ({ kind: "ready", type: "doc", description: w.description }) });
-const builder = defineWorker({
-  kind: "worker",
-  name: "x-builder",
-  title: "B",
-  role: "builder",
-  build: async (_w, ctx) => {
-    await ctx.ai.run({ prompt: "build it" });
-    return { kind: "done", result: { kind: "doc", data: {} } };
-  },
-});
-
 let dirs: string[] = [];
 let dbs: DatabaseSync[] = [];
 afterEach(() => {
@@ -80,7 +68,7 @@ function setup() {
   dbs.push(db);
   const clock = { now: new Date(2026, 11, 2, 10, 0, 0).getTime() };
   const r = new Registry();
-  for (const m of [tickets, provider, triage, builder]) r.register(m);
+  for (const m of [tickets, provider]) r.register(m);
   const e = new Engine({ db, home: dir, registry: r, secrets: new MemorySecrets(), clock: () => clock.now });
   const s = e.store;
   s.putConfig("connector", { id: "tickets", name: "Tickets", type: "x-tickets", config: {}, enabled: true });
@@ -88,11 +76,16 @@ function setup() {
   // $1 per input token, so a run's usage reads as dollars.
   e.ai.setPrice("a", "m", { input: 1_000_000, output: 0 });
   s.setSetting("models.routing", { default: [{ provider: "a", model: "m" }] });
-  const w = (id: string, role: string, module: string, extra: object = {}) =>
-    s.putConfig("worker", { id, name: id, role, module, config: {}, grants: [], accepts: [], automation: true, enabled: true, cap: 1, priority: 0, intervalSec: 60, ...extra });
-  w("triage", "triage", "x-triage", { grants: [{ connector: "tickets", access: "read" }] });
-  w("builder", "builder", "x-builder", { accepts: [{ type: "doc" }] });
-  s.putConfig("pipeline", { id: "p", name: "Docs", automation: true, intake: [{ connector: "tickets", query: {}, intervalSec: 60 }], triage: "triage", routes: [{ type: "doc" }], retries: [60, 600], expected: {} });
+  // Tickets come in and an agent build works on each.
+  s.putConfig("pipeline", {
+    id: "p",
+    name: "Docs",
+    running: true,
+    retries: [60, 600],
+    triggers: [{ id: "in", kind: "connector", connector: "tickets", intervalSec: 60 }],
+    steps: [{ id: "build", name: "Build", kind: "build", mode: "agent", prompt: "build it" }],
+    edges: [{ from: "in", to: "build" }],
+  } as never);
   const settle = async (rounds = 8) => {
     for (let i = 0; i < rounds; i++) {
       e.tick();
@@ -101,12 +94,13 @@ function setup() {
   };
   const item = () => s.listWork()[0]!;
   const spent = () => s.spend({ from: 0 }).usd;
-  return { e, s, clock, settle, item, spent };
+  const branch = (id: number) => e.runs.branches(id)[0]!;
+  return { e, s, clock, settle, item, spent, branch };
 }
 
 describe("budgets stop running work", () => {
   it("a pipeline budget reached by a run's own usage stops it; raising it resumes the same session", async () => {
-    const { e, s, clock, settle, item, spent } = setup();
+    const { e, s, clock, settle, item, spent, branch } = setup();
     e.ai.budgets.set([{ id: "pb", scope: "pipeline", target: "p", period: "day", limitUsd: 5 }]);
     st.steps = [2, 4, 8, 16];
     await settle();
@@ -114,9 +108,10 @@ describe("budgets stop running work", () => {
     expect(st.runs).toHaveLength(1);
     expect(s.timeline(w.id).at(-1)).toMatchObject({ kind: "hold" });
     expect(s.timeline(w.id).at(-1)!.text).toMatch(/budget/);
-    expect(s.work(w.id)!.attempts).toBe(0); // a hold uses no retry
+    expect(branch(w.id).attempts).toBe(0); // a hold uses no retry
+    expect(branch(w.id).status).toBe("ready");
     expect(spent()).toBe(8); // what the run used before it stopped still counts
-    expect(s.work(w.id)!.stage).toBe("building");
+    expect(s.work(w.id)!.stage).toBe("running");
 
     e.ai.budgets.set([{ id: "pb", scope: "pipeline", target: "p", period: "day", limitUsd: 100 }]);
     st.steps = [1];
@@ -124,7 +119,7 @@ describe("budgets stop running work", () => {
     await settle();
     expect(st.runs).toHaveLength(2);
     expect(st.runs[1]).toEqual({ sessionId: st.runs[0]!.sessionId, resume: true });
-    expect(s.work(w.id)!.stage).not.toBe("building");
+    expect(s.work(w.id)!.stage).toBe("done");
   });
 
   it("spend recorded elsewhere stops a provider's run on the next tick", async () => {
@@ -143,18 +138,6 @@ describe("budgets stop running work", () => {
     const w = item();
     expect(s.timeline(w.id).at(-1)).toMatchObject({ kind: "hold" });
     expect(s.timeline(w.id).at(-1)!.text).toMatch(/Alpha's daily budget/);
-  });
-
-  it("an item's cost ceiling stops its run and asks you", async () => {
-    const { e, s, settle, item } = setup();
-    s.setSetting("budget.itemUsd", 5);
-    st.steps = [2, 6, 20];
-    await settle();
-    const w = s.work(item().id)!;
-    expect(st.runs).toHaveLength(1);
-    expect(w.stage).toBe("needs_you");
-    expect(s.timeline(w.id).some((t) => t.kind === "hold" && /cost ceiling/.test(t.text))).toBe(true);
-    expect(w.reason ?? s.timeline(w.id).at(-1)!.text).toMatch(/ceiling/);
   });
 
   it("subscription usage doesn't count against a budget that leaves it out", async () => {

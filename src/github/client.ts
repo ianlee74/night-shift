@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { AppTokens } from "./app-auth.js";
 import { run } from "./exec.js";
 
 /**
@@ -71,13 +72,6 @@ export interface Comment {
   user: string;
 }
 
-export interface IssueEvent {
-  event: string;
-  created_at: string;
-  actor: string;
-  assignee?: string;
-}
-
 export interface PullRequest {
   repo: string;
   number: number;
@@ -103,11 +97,6 @@ export interface PullRequest {
   url: string;
   /** APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED, or null when no review is required. */
   reviewDecision?: string | null;
-  /**
-   * The PR's conversation comments, oldest first, when the listing was asked for them and they all
-   * fit in it. Undefined means "read them with listComments".
-   */
-  comments?: Comment[];
 }
 
 export interface Review {
@@ -122,14 +111,11 @@ export type Permission = "admin" | "maintain" | "write" | "triage" | "read" | "n
 
 export interface GitHub {
   viewerLogin(): Promise<string>;
+  /** The app's bot as a commit co-author (`name <id+name@users.noreply.github.com>`) when signed in as a GitHub App; otherwise null. */
+  coAuthor(): Promise<{ name: string; email: string } | null>;
   repo(repo: string): Promise<RepoInfo>;
-  labelNames(repo: string): Promise<string[]>;
-  createLabel(repo: string, name: string, color: string, description: string): Promise<void>;
   /** File text on a branch, or null if it doesn't exist. */
   fileText(repo: string, path: string, ref: string): Promise<string | null>;
-  /** Number of results for a search query (issues and PRs). */
-  searchCount(query: string): Promise<number>;
-  rateLimit(): Promise<{ remaining: number; limit: number; reset: Date }>;
 
   listIssues(repo: string, opts: { label?: string; state?: "open" | "closed" | "all" }): Promise<Issue[]>;
   /** Issues matching a search query in one repo, oldest first (at most 300). */
@@ -137,28 +123,18 @@ export interface GitHub {
   getIssue(repo: string, n: number): Promise<Issue>;
   listComments(repo: string, n: number): Promise<Comment[]>;
   postComment(repo: string, n: number, body: string): Promise<Comment>;
-  updateComment(repo: string, id: number, body: string): Promise<void>;
   addLabels(repo: string, n: number, labels: string[]): Promise<void>;
   removeLabel(repo: string, n: number, label: string): Promise<void>;
   addAssignees(repo: string, n: number, logins: string[]): Promise<void>;
   removeAssignees(repo: string, n: number, logins: string[]): Promise<void>;
-  issueEvents(repo: string, n: number): Promise<IssueEvent[]>;
   closeIssue(repo: string, n: number, reason: "completed" | "not_planned"): Promise<void>;
   reopenIssue(repo: string, n: number): Promise<void>;
   closePR(repo: string, n: number): Promise<void>;
   deleteComment(repo: string, id: number): Promise<void>;
-  updatePRBody(repo: string, n: number, body: string): Promise<void>;
   permission(repo: string, login: string): Promise<Permission>;
 
   listOpenPRs(repo: string): Promise<PullRequest[]>;
-  /**
-   * Open PRs in several repos in one GraphQL query (more pages only for repos that need them),
-   * oldest first per repo. With `comments`, each PR carries its comments when there are at most 100.
-   */
-  listOpenPRsIn(repos: string[], opts?: { comments?: boolean }): Promise<PullRequest[]>;
   getPR(repo: string, n: number): Promise<PullRequest>;
-  /** PRs merged since a time, newest first. */
-  listMergedPRs(repo: string, since: string): Promise<PullRequest[]>;
   mergePR(
     repo: string,
     n: number,
@@ -181,6 +157,8 @@ export interface GitHubOptions {
   apiBase?: string;
   /** For tests; otherwise `gh auth token`. */
   token?: string;
+  /** A token that changes (a GitHub App's installation tokens); wins over `token`. */
+  auth?: { token(): Promise<string>; invalidate?(): void; login?(): Promise<string> };
   fetch?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -232,27 +210,6 @@ const PR_FIELDS = `
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 `;
 
-/** Comments fetched with a PR listing; beyond this many, callers read them through REST. */
-const PR_COMMENTS_MAX = 100;
-const PR_COMMENT_FIELDS = `
-  comments(last: ${PR_COMMENTS_MAX}) { totalCount nodes { fullDatabaseId body createdAt updatedAt author { login __typename } } }
-`;
-
-interface GqlComment {
-  /** BigInt, sent as a string: comment ids no longer fit the 32-bit `databaseId`. */
-  fullDatabaseId: string;
-  body: string;
-  createdAt: string;
-  updatedAt: string;
-  author: { login: string; __typename: string } | null;
-}
-
-function toComment(c: GqlComment): Comment {
-  // REST names bot accounts "<name>[bot]"; GraphQL gives the bare name.
-  const login = c.author ? (c.author.__typename === "Bot" ? `${c.author.login}[bot]` : c.author.login) : "ghost";
-  return { id: Number(c.fullDatabaseId), body: c.body ?? "", created_at: c.createdAt, updated_at: c.updatedAt, user: login };
-}
-
 interface GqlPR {
   number: number;
   title: string;
@@ -275,7 +232,6 @@ interface GqlPR {
   labels: { nodes: { name: string }[] };
   closingIssuesReferences: { nodes: { number: number; repository: { nameWithOwner: string } }[] };
   commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
-  comments?: { totalCount: number; nodes: GqlComment[] };
 }
 
 function toPR(repo: string, p: GqlPR): PullRequest {
@@ -306,7 +262,6 @@ function toPR(repo: string, p: GqlPR): PullRequest {
     })),
     url: p.url,
     reviewDecision: p.reviewDecision ?? null,
-    ...(p.comments && p.comments.totalCount <= p.comments.nodes.length ? { comments: p.comments.nodes.map(toComment) } : {}),
   };
 }
 
@@ -348,7 +303,8 @@ function split(repo: string): [string, string] {
 
 export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
   const apiBase = opts.apiBase ?? "https://api.github.com";
-  const token = opts.token ?? (await ghToken());
+  const fixed = opts.auth ? null : (opts.token ?? (await ghToken()));
+  const tokenOf = async () => fixed ?? (await opts.auth!.token());
   const doFetch = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now;
   const permCache = new Map<string, { p: Permission; at: number }>();
@@ -423,7 +379,7 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       checkBlocked(bucket);
       const accept = init.accept ?? "application/vnd.github+json";
       const headers: Record<string, string> = {
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${await tokenOf()}`,
         accept,
         "x-github-api-version": "2022-11-28",
         "user-agent": "night-shift",
@@ -434,11 +390,14 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       const key = method === "GET" ? `${accept} ${path}` : null;
       const cached = key ? etags.get(key) : undefined;
       if (cached) headers["if-none-match"] = cached.etag;
-      const res = await doFetch(`${apiBase}${path}`, {
-        method,
-        headers,
-        body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      });
+      const send = () => doFetch(`${apiBase}${path}`, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body) });
+      let res = await send();
+      // An app's installation token can be revoked or run out early: get a new one and try once more.
+      if (res.status === 401 && opts.auth?.invalidate) {
+        opts.auth.invalidate();
+        headers.authorization = `Bearer ${await tokenOf()}`;
+        res = await send();
+      }
       if (res.status === 304 && cached && key) {
         strikes.delete(bucket);
         etags.delete(key);
@@ -500,16 +459,17 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       return latest ? new Date(latest) : null;
     },
     async viewerLogin() {
+      if (opts.auth?.login) return opts.auth.login();
       return (await json<{ login: string }>("GET", "/user")).login;
+    },
+    async coAuthor() {
+      if (!opts.auth?.login) return null;
+      const login = await opts.auth.login();
+      const u = await json<{ id: number }>("GET", `/users/${encodeURIComponent(login)}`);
+      return { name: login, email: `${u.id}+${login}@users.noreply.github.com` };
     },
     async repo(repo) {
       return json<RepoInfo>("GET", `/repos/${repo}`);
-    },
-    async labelNames(repo) {
-      return (await paged<{ name: string }>(`/repos/${repo}/labels`)).map((l) => l.name);
-    },
-    async createLabel(repo, name, color, description) {
-      await json("POST", `/repos/${repo}/labels`, { name, color, description });
     },
     async fileText(repo, path, ref) {
       const encoded = path.split("/").map(encodeURIComponent).join("/");
@@ -519,18 +479,6 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       if (res.status === 404) return null;
       if (!res.ok) throw new GitHubError(`GitHub ${res.status} reading ${path}`, res.status);
       return res.text();
-    },
-    async searchCount(query) {
-      const r = await json<{ total_count: number }>("GET", `/search/issues?per_page=1&q=${encodeURIComponent(query)}`);
-      return r.total_count;
-    },
-    async rateLimit() {
-      const r = await json<{ resources: { core: { remaining: number; limit: number; reset: number } } }>(
-        "GET",
-        "/rate_limit",
-      );
-      const c = r.resources.core;
-      return { remaining: c.remaining, limit: c.limit, reset: new Date(c.reset * 1000) };
     },
 
     async listIssues(repo, opts) {
@@ -574,9 +522,6 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       );
       return { id: c.id, body: c.body, created_at: c.created_at, updated_at: c.updated_at, user: c.user.login };
     },
-    async updateComment(repo, id, body) {
-      await json("PATCH", `/repos/${repo}/issues/comments/${id}`, { body });
-    },
     async addLabels(repo, n, labels) {
       await json("POST", `/repos/${repo}/issues/${n}/labels`, { labels });
     },
@@ -591,17 +536,6 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       const res = await request("DELETE", `/repos/${repo}/issues/${n}/assignees`, { body: { assignees: logins } });
       if (!res.ok) throw new GitHubError(`GitHub ${res.status} removing assignees`, res.status);
     },
-    async issueEvents(repo, n) {
-      const all = await paged<{ event: string; created_at: string; actor: { login: string } | null; assignee?: { login: string } }>(
-        `/repos/${repo}/issues/${n}/events`,
-      );
-      return all.map((e) => ({
-        event: e.event,
-        created_at: e.created_at,
-        actor: e.actor?.login ?? "ghost",
-        assignee: e.assignee?.login,
-      }));
-    },
     async closeIssue(repo, n, reason) {
       await json("PATCH", `/repos/${repo}/issues/${n}`, { state: "closed", state_reason: reason });
     },
@@ -614,9 +548,6 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     async deleteComment(repo, id) {
       const res = await request("DELETE", `/repos/${repo}/issues/comments/${id}`);
       if (!res.ok && res.status !== 404) throw new GitHubError(`GitHub ${res.status} deleting a comment`, res.status);
-    },
-    async updatePRBody(repo, n, body) {
-      await json("PATCH", `/repos/${repo}/pulls/${n}`, { body });
     },
     async permission(repo, login) {
       const key = `${repo}|${login}`.toLowerCase();
@@ -656,40 +587,6 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       }
       return out;
     },
-    async listOpenPRsIn(repos, o = {}) {
-      if (!repos.length) return [];
-      const fields = o.comments ? `${PR_FIELDS}${PR_COMMENT_FIELDS}` : PR_FIELDS;
-      // With comments a page is heavier, so take fewer PRs per page.
-      const first = o.comments ? 25 : 50;
-      const byRepo = new Map<string, PullRequest[]>(repos.map((r) => [r, []]));
-      let pending = repos.map((repo) => ({ repo, after: null as string | null }));
-      // Up to 500 open PRs per repo either way.
-      const rounds = Math.ceil(500 / first);
-      for (let round = 0; round < rounds && pending.length; round++) {
-        const vars: Record<string, unknown> = {};
-        const decl: string[] = [];
-        const parts = pending.map((x, i) => {
-          const [owner, name] = split(x.repo);
-          vars[`o${i}`] = owner;
-          vars[`n${i}`] = name;
-          vars[`a${i}`] = x.after;
-          decl.push(`$o${i}:String!,$n${i}:String!,$a${i}:String`);
-          return `r${i}:repository(owner:$o${i},name:$n${i}){pullRequests(states:OPEN,first:${first},after:$a${i},orderBy:{field:CREATED_AT,direction:ASC}){nodes{${fields}} pageInfo{hasNextPage endCursor}}}`;
-        });
-        const d = await gql<Record<string, { pullRequests: { nodes: GqlPR[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>>(
-          `query(${decl.join(",")}){${parts.join(" ")}}`,
-          vars,
-        );
-        const next: typeof pending = [];
-        pending.forEach((x, i) => {
-          const conn = d[`r${i}`]!.pullRequests;
-          byRepo.get(x.repo)!.push(...conn.nodes.map((n) => toPR(x.repo, n)));
-          if (conn.pageInfo.hasNextPage) next.push({ repo: x.repo, after: conn.pageInfo.endCursor });
-        });
-        pending = next;
-      }
-      return [...byRepo.values()].flat();
-    },
     async getPR(repo, n) {
       const [owner, name] = split(repo);
       const d = await gql<{ repository: { pullRequest: GqlPR } }>(
@@ -697,27 +594,6 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
         { owner, name, n },
       );
       return toPR(repo, d.repository.pullRequest);
-    },
-    async listMergedPRs(repo, since) {
-      const [owner, name] = split(repo);
-      const out: PullRequest[] = [];
-      let after: string | null = null;
-      for (let i = 0; i < 10; i++) {
-        const d: {
-          repository: { pullRequests: { nodes: GqlPR[]; pageInfo: { hasNextPage: boolean; endCursor: string } } };
-        } = await gql(
-          `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
-             pullRequests(states:MERGED,first:50,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){
-               nodes{${PR_FIELDS}} pageInfo{hasNextPage endCursor}}}}`,
-          { owner, name, after },
-        );
-        const nodes = d.repository.pullRequests.nodes.map((p) => toPR(repo, p));
-        out.push(...nodes.filter((p) => p.mergedAt && p.mergedAt >= since));
-        if (!d.repository.pullRequests.pageInfo.hasNextPage) break;
-        if (nodes.every((p) => (p.mergedAt ?? "") < since)) break;
-        after = d.repository.pullRequests.pageInfo.endCursor;
-      }
-      return out.sort((a, b) => (b.mergedAt ?? "").localeCompare(a.mergedAt ?? ""));
     },
     async mergePR(repo, n, opts) {
       const r = await json<{ sha: string; merged: boolean }>("PUT", `/repos/${repo}/pulls/${n}/merge`, {
@@ -787,21 +663,41 @@ export function shortRef(repos: { repo: string; short: string }[], repo: string,
 const shared = new Map<string, Promise<GitHub>>();
 
 /** Tests install a fake here. Under vitest a real client is refused unless one is installed. */
-let override: ((o: { apiBase?: string; token?: string }) => GitHub) | null = null;
+/** How a shared client signs in: `gh`, a token, or a GitHub App. */
+export interface SharedAuth {
+  apiBase?: string;
+  token?: string;
+  app?: { appId: string; privateKey: string; installationId?: string; repos?: string[] };
+}
 
-export function setGitHubFactoryForTests(f: ((o: { apiBase?: string; token?: string }) => GitHub) | null) {
+let override: ((o: SharedAuth) => GitHub) | null = null;
+
+export function setGitHubFactoryForTests(f: ((o: SharedAuth) => GitHub) | null) {
   override = f;
   shared.clear();
 }
 
 export function tokenKey(token: string, apiBase = "https://api.github.com"): string {
-  return createHash("sha256").update(`${apiBase}\n${token}`).digest("hex").slice(0, 16);
+  return createHash("sha256").update(`${apiBase}
+${token}`).digest("hex").slice(0, 16);
 }
 
-/** The shared client for a token (from `gh auth token` when none is given). */
-export async function sharedGitHub(o: { token?: string; apiBase?: string } = {}): Promise<GitHub> {
+/** The shared client for a token (from `gh auth token` when none is given), or for a GitHub App installation. */
+export async function sharedGitHub(o: SharedAuth = {}): Promise<GitHub> {
   if (override) return override(o);
   if (process.env.VITEST) throw new GitHubError("Refusing to reach GitHub from a test: install a fake with setGitHubFactoryForTests.", 500);
+  if (o.app) {
+    const app = o.app;
+    const key = tokenKey(`app:${app.appId}:${app.installationId ?? (app.repos ?? []).join(",")}:${app.privateKey}`, o.apiBase);
+    let gh = shared.get(key);
+    if (!gh) {
+      const tokens = new AppTokens({ ...app, apiBase: o.apiBase });
+      gh = createGitHub({ apiBase: o.apiBase, auth: { token: () => tokens.token(), invalidate: () => tokens.invalidate(), login: () => tokens.botLogin() } });
+      shared.set(key, gh);
+      gh.catch(() => shared.delete(key));
+    }
+    return gh;
+  }
   const token = o.token ?? (await ghToken());
   const key = tokenKey(token, o.apiBase);
   let gh = shared.get(key);

@@ -14,10 +14,10 @@ export interface ExecResult {
 export function run(
   file: string,
   args: string[],
-  opts: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
+  opts: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string } = {},
 ): Promise<ExecResult> {
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       file,
       args,
       {
@@ -35,5 +35,6 @@ export function run(
         resolve({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
       },
     );
+    if (opts.input !== undefined) child.stdin?.end(opts.input);
   });
 }

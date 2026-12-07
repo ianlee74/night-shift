@@ -1,0 +1,161 @@
+import { useEffect, useRef, useState } from "react";
+import { Err } from "../../components";
+import { call, cls, money, useAction, useCall, useNav, useNow, useProject } from "../../lib";
+import { ProjectTag } from "./ProjectNote";
+
+/**
+ * The overview's pipelines: one row each with Start/Stop, a strip of the last hour's runs (a tick
+ * when one starts, a dot when one ends) that pulses as they happen, items in flight, needs you,
+ * today's runs and the average cost of a run. A row opens the pipeline's canvas.
+ */
+
+export interface OverviewRow {
+  id: string;
+  name: string;
+  project: string | null;
+  running: boolean;
+  steps: number;
+  errors: number;
+  inFlight: number;
+  needsYou: number;
+  today: number;
+  avgUsd: number;
+  finished: number;
+  starts: number[];
+  ends: { at: number; stage: string }[];
+}
+
+export function PipelineRows() {
+  const rows = useCall<OverviewRow[]>("pipeline.overview", {}, ["work.changed", "needs.changed", "config.changed", "app.ready"], 30_000);
+  const nav = useNav();
+  const project = useProject();
+  const now = useNow(15_000);
+  const toggle = useAction();
+  const [toggling, setToggling] = useState<string | null>(null);
+  const pulse = usePulse(rows.data);
+
+  if (rows.error) return <Err error={rows.error} />;
+  const list = (rows.data ?? []).filter((r) => project.has(r.id));
+  if (rows.data && !list.length)
+    return (
+      <p className="dim">
+        No pipelines yet.{" "}
+        <button className="link" onClick={() => nav.go("pipelines", { new: "1" })}>
+          Make one
+        </button>
+        .
+      </p>
+    );
+  const setRunning = (id: string, on: boolean) => {
+    setToggling(id);
+    void toggle.run(() => call(on ? "pipeline.start" : "pipeline.stop", { id })).then(() => rows.reload());
+  };
+  return (
+    <table className="ov-rows" data-testid="overview-rows">
+      <thead>
+        <tr>
+          <th scope="col">Pipeline</th>
+          <th scope="col" className="ov-strip-h">
+            Last hour
+          </th>
+          <th scope="col" className="num">
+            In flight
+          </th>
+          <th scope="col" className="num">
+            Needs you
+          </th>
+          <th scope="col" className="num">
+            Today
+          </th>
+          <th scope="col" className="num" title="Average AI cost of a finished item">
+            Avg cost
+          </th>
+          <th scope="col" />
+        </tr>
+      </thead>
+      <tbody>
+        {list.map((r) => (
+          <tr key={r.id} className={cls("ov-row", pulse[r.id] && `pulse-${pulse[r.id]}`)} data-testid={`ov-${r.id}`} onClick={() => nav.go("pipelines", { id: r.id })}>
+            <td>
+              <span className={cls("ov-dot", r.running ? "on" : "off")} aria-hidden="true" />
+              <button className="link ov-name" onClick={(e) => (e.stopPropagation(), nav.go("pipelines", { id: r.id }))}>
+                {r.name}
+              </button>{" "}
+              <ProjectTag pipeline={r.id} />
+              <div className="small dim" data-testid={`ov-state-${r.id}`} data-state={r.running ? "running" : "stopped"}>
+                {r.running ? "Running" : "Stopped"}
+                {r.errors > 0 && <span className="bad"> · {r.errors} problem{r.errors === 1 ? "" : "s"} to fix</span>}
+              </div>
+            </td>
+            <td>
+              <Strip starts={r.starts} ends={r.ends} now={now} />
+            </td>
+            <td className="num mono">{r.inFlight}</td>
+            <td className="num mono">
+              {r.needsYou > 0 ? (
+                <button className="link warn-text" onClick={(e) => (e.stopPropagation(), nav.go("needs", { pipeline: r.id }))}>
+                  {r.needsYou}
+                </button>
+              ) : (
+                <span className="dim">0</span>
+              )}
+            </td>
+            <td className="num mono">{r.today}</td>
+            <td className="num mono">{r.finished ? money(r.avgUsd) : <span className="dim">–</span>}</td>
+            <td className="ov-act" onClick={(e) => e.stopPropagation()}>
+              <button
+                className={r.running ? "" : "primary"}
+                disabled={toggle.busy || (!r.running && r.errors > 0)}
+                title={!r.running && r.errors > 0 ? "Fix its problems first (open it to see them)." : r.running ? "Stop: nothing new comes in; items wait where they are." : "Start: watch its triggers and run its items."}
+                data-testid={`ov-toggle-${r.id}`}
+                onClick={() => setRunning(r.id, !r.running)}
+              >
+                {r.running ? "Stop" : "Start"}
+              </button>
+              {toggling === r.id && <Err error={toggle.error} />}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** The last hour as a strip: ticks where runs started, dots where they ended (red when failed). */
+function Strip({ starts, ends, now }: { starts: number[]; ends: { at: number; stage: string }[]; now: number }) {
+  const x = (t: number) => Math.max(0, Math.min(100, 100 - ((now - t) / 3_600_000) * 100));
+  return (
+    <svg className="ov-strip" viewBox="0 0 100 12" preserveAspectRatio="none" aria-label={`${starts.length} started and ${ends.length} ended in the last hour`}>
+      <line x1="0" y1="6" x2="100" y2="6" className="ov-strip-base" />
+      {starts.map((t, i) => (
+        <line key={`s${i}`} x1={x(t)} x2={x(t)} y1="1" y2="11" className="ov-strip-start" />
+      ))}
+      {ends.map((e, i) => (
+        <circle key={`e${i}`} cx={x(e.at)} cy="6" r="1.6" className={cls("ov-strip-end", e.stage === "failed" && "bad")} />
+      ))}
+    </svg>
+  );
+}
+
+/** Which rows just had a run start or end, for a short pulse. */
+function usePulse(rows: OverviewRow[] | null) {
+  const last = useRef<Record<string, { s: number; e: number }>>({});
+  const [pulse, setPulse] = useState<Record<string, "in" | "out">>({});
+  useEffect(() => {
+    if (!rows) return;
+    const next: Record<string, "in" | "out"> = {};
+    for (const r of rows) {
+      const was = last.current[r.id];
+      const s = Math.max(0, ...r.starts);
+      const e = Math.max(0, ...r.ends.map((x) => x.at));
+      if (was && e > was.e) next[r.id] = "out";
+      else if (was && s > was.s) next[r.id] = "in";
+      last.current[r.id] = { s, e };
+    }
+    if (!Object.keys(next).length) return;
+    setPulse(next);
+    const t = setTimeout(() => setPulse({}), 1200);
+    return () => clearTimeout(t);
+  }, [rows]);
+  return pulse;
+}

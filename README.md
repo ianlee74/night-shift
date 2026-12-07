@@ -2,20 +2,23 @@
 
 A Windows desktop work coordinator (Electron).
 
-- **Connectors** bring work in from places like a folder, Freshdesk, Slack, GitHub, any MCP server
-  or the web.
-- **Workers** do the work: triage, builders, outlets and monitors.
-- **Pipelines** tie them together.
-- Night Shift owns the queue, routing, the AI providers and model choice, cost records, and the
-  people-in-the-loop.
+- **Connectors** reach the places work lives: a folder, Freshdesk, Slack, GitHub, email, any MCP
+  server or the web.
+- **Pipelines** are graphs you draw on a canvas: **triggers** bring items in, **steps** each do one
+  thing (sort, build, write, watch, ask you, wait, join), and **lines** carry an item from a
+  step's output to the next step.
+- Night Shift owns the queue, the AI providers and model choice, cost records, and you in the
+  loop: Ask me steps, failed steps and approvals come to you.
 
-Workers never talk to an AI themselves, and they reach only the connectors they're granted.
+AI steps only read; every write (a reply, a comment, a push, a pull request) is an action step you
+can see on the canvas.
 
 - [docs/USER-GUIDE.md](docs/USER-GUIDE.md): the user guide. The app shows it under Help, `ns guide`
   prints it, and the Assistant's AI reads it. Keep it up to date with every change (see
   [CLAUDE.md](CLAUDE.md)).
 - [docs/SPEC.md](docs/SPEC.md): how it works.
-- [docs/WRITING-MODULES.md](docs/WRITING-MODULES.md): add a connector, worker or provider.
+- [docs/PIPELINE-GRAPHS.md](docs/PIPELINE-GRAPHS.md): the pipeline graph design.
+- [docs/WRITING-MODULES.md](docs/WRITING-MODULES.md): add a connector, function or provider.
 - [docs/PLAN.md](docs/PLAN.md): the design and what's still planned.
 
 Night Shift 1, the GitHub-only web daemon, is kept under `legacy/` for reference.
@@ -26,8 +29,9 @@ Night Shift 1, the GitHub-only web daemon, is kept under `legacy/` for reference
    rights. It adds `ns` to your PATH.
 2. On first start, add a provider: Claude Code signed in locally, or an API key for Claude Code,
    the Anthropic API, OpenAI or TypeSafe.ai.
-3. Add a pipeline from a template, or import Night Shift 1 projects. **New pipelines start with
-   automation off.** Review them, then turn automation on.
+3. Add a pipeline in Pipelines: start from an example, design it in a chat, import a file, or draw
+   it from empty. **New pipelines arrive stopped.** Run a test item from a trigger (it stops before
+   every action), then Start it.
 
 Everything in the app is also available from the CLI. Run `ns help` for the list, or
 `ns call <command> [json]` for any app command. For example:
@@ -37,9 +41,10 @@ ns status
 ns work list
 ns needs list
 ns approve <id>
+ns overview
+ns pipeline test <id> "a title" --body "..."
+ns pipeline start <id>
 ns pause
-ns start
-ns stop
 ```
 
 The CLI exit codes are:
@@ -56,7 +61,7 @@ npm run dev        # Electron with hot reload
 npm run app        # build, then run the built app
 npm run typecheck
 npm test
-npm run e2e        # build, then drive the app with Playwright: a file crosses the Flow page
+npm run e2e        # build, then drive the app with Playwright: a file runs through a pipeline, the canvas is edited
 npm run ns -- status   # the CLI against the running dev app
 npm run dist       # the Windows installer, into dist/ (never published from here)
 ```

@@ -5,7 +5,7 @@
  */
 
 /** Config kinds whose ids complete after `<kind> <subcommand>`. */
-const ID_KINDS = ["pipeline", "worker", "connector", "provider"] as const;
+const ID_KINDS = ["pipeline", "preset", "connector", "provider", "project"] as const;
 /** Subcommands that take something other than an id. */
 const NO_ID = new Set(["list", "put", "add", "import", "presets"]);
 

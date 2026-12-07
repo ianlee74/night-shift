@@ -15,7 +15,7 @@ export async function call<T = unknown>(cmd: string, args?: unknown): Promise<T>
 }
 
 /** Topics that mean "the work or its config changed". */
-export const LIVE = ["work.changed", "needs.changed", "config.changed", "app.ready"];
+export const LIVE = ["work.changed", "branch.changed", "needs.changed", "config.changed", "app.ready"];
 
 /**
  * Loads a command's result and reloads it (debounced) when any of `topics` is pushed. `deps`

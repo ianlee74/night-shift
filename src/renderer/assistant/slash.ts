@@ -20,7 +20,7 @@ export const COMMANDS: SlashCommand[] = [
     name: "work",
     usage: "/work [filter]",
     summary: "Opens Work; with a filter, lists the matching items here.",
-    detail: "No filter opens the Work page. A number opens that item. Otherwise the filter is a stage (failed, building, done…), \"active\", a pipeline's name, or several of those: /work failed invoices.",
+    detail: "No filter opens the Work page. A number opens that item. Otherwise the filter is a stage (running, failed, done…), \"active\", a pipeline's name, or several of those: /work failed invoices.",
     group: "Go to",
   },
   { name: "pipelines", usage: "/pipelines [name]", summary: "Opens Pipelines, or one pipeline by name.", group: "Go to" },
@@ -29,15 +29,15 @@ export const COMMANDS: SlashCommand[] = [
     name: "guide",
     usage: "/guide [topic]",
     summary: "Opens Help, the user guide; with a topic, at the section about it.",
-    detail: "The topic is matched against the guide's headings: /guide routes, /guide budgets, /guide slack. To ask a question about Night Shift instead, just type it: the AI reads the same guide.",
+    detail: "The topic is matched against the guide's headings: /guide triggers, /guide budgets, /guide slack. To ask a question about Night Shift instead, just type it: the AI reads the same guide.",
     group: "Go to",
   },
-  { name: "settings", usage: "/settings [tab]", summary: "Opens Settings, or one of its tabs (connectors, workers, providers, models, budgets, projects, modules, app).", group: "Go to" },
+  { name: "settings", usage: "/settings [tab]", summary: "Opens Settings, or one of its tabs (connectors, providers, models, budgets, projects, modules, app).", group: "Go to" },
   {
     name: "open",
     usage: "/open <name or work id>",
-    summary: "Jumps to a pipeline, worker, connector, work item or screen by name.",
-    detail: "Searches pipelines, workers, connectors, work items (by number or title) and screens. One match opens; several are listed to pick from.",
+    summary: "Jumps to a pipeline, connector, work item or screen by name.",
+    detail: "Searches pipelines, connectors, work items (by number or title) and screens. One match opens; several are listed to pick from.",
     group: "Go to",
   },
   { name: "status", usage: "/status", summary: "What's active, what needs you, and any problems.", group: "Look" },
@@ -45,8 +45,8 @@ export const COMMANDS: SlashCommand[] = [
   { name: "commands", usage: "/commands [filter]", summary: "Lists the engine commands /run can run.", group: "Look" },
   { name: "pause", usage: "/pause", summary: "Pauses everything: no new work starts anywhere.", group: "Do" },
   { name: "resume", usage: "/resume", summary: "Lifts the pause.", group: "Do" },
-  { name: "start", usage: "/start <pipeline>", summary: "Starts a pipeline (turns its automation on).", group: "Do" },
-  { name: "stop", usage: "/stop <pipeline>", summary: "Stops a pipeline (turns its automation off).", group: "Do" },
+  { name: "start", usage: "/start <pipeline>", summary: "Starts a pipeline: it watches its triggers and runs its items.", group: "Do" },
+  { name: "stop", usage: "/stop <pipeline>", summary: "Stops a pipeline: no new items, and items in it wait.", group: "Do" },
   { name: "check", usage: "/check <pipeline>", summary: "Checks a pipeline's intake for new work now.", group: "Do" },
   { name: "retry", usage: "/retry <work id>", summary: "Runs a failed item's step again.", group: "Do" },
   {
@@ -120,8 +120,8 @@ export function workId(text: string): number | null {
   return n > 0 ? n : null;
 }
 
-export const WORK_STAGES = ["intake", "triaging", "ready", "waiting", "building", "verifying", "delivering", "monitoring", "needs_you", "failed", "done", "cancelled"];
-const STAGE_WORDS: Record<string, string> = { "needs-you": "needs_you", needs: "needs_you", understanding: "triaging", triage: "triaging", canceled: "cancelled", finished: "done", checking: "verifying" };
+export const WORK_STAGES = ["running", "needs_you", "done", "failed", "cancelled"];
+const STAGE_WORDS: Record<string, string> = { "needs-you": "needs_you", needs: "needs_you", canceled: "cancelled", finished: "done" };
 
 /** What `/work <filter>` asks for: a stage, "active", and the words left over (a pipeline's name). */
 export function parseWorkFilter(rest: string): { stage?: string; active?: boolean; pipeline?: string } {

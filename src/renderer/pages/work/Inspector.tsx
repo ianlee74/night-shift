@@ -4,31 +4,30 @@ import { Err, Loading, Modal, Toggle } from "../../components";
 import { age, call, cls, copy, LIVE, money, ms, tokens, useAction, useCall, useNow, when } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
 import { NeedBlock } from "./needs";
-import { callTokens, FINAL, holdReason, stageWorker, type AiCall, type Detail, type PipelineLite, type Step, type WorkerLite } from "./types";
-import { VerifyCard } from "./VerifyCard";
+import { AskCard } from "./AskCard";
+import { callTokens, FINAL, holdReason, type AiCall, type Detail, type PipelineLite, type Step, type StepRun } from "./types";
 import "./work.css";
 
 /**
- * The inspector: one work item beside the ledger. A header (what it is, where it stands, why it's
- * held, the actions that apply), then tabs: what waits on you (when something does), its events,
- * its AI calls and their transcripts, its links, and the raw record.
+ * The inspector: one work item beside the ledger. A header (what it is, the path it took through
+ * its pipeline, where its branches are, why it's held, the actions that apply), then tabs: what
+ * waits on you (when something does), its steps (each run in full), its events, its AI calls and
+ * their transcripts, its links, and the raw record.
  */
 
 const RECORD_ROLES = new Set(["change", "comment", "note", "reaction", "closed"]);
 
-const BAR = ["intake", "triaging", "ready", "building", "verifying", "delivering", "monitoring", "done"];
-
 export function StageBadge({ stage, running }: { stage: string; running?: boolean }) {
-  const c = stage === "needs_you" || stage === "verifying" ? "amber" : stage === "failed" ? "red" : stage === "done" ? "ok" : "";
+  const c = stage === "needs_you" ? "amber" : stage === "failed" ? "red" : stage === "done" ? "ok" : "";
   return (
     <span className={cls("badge", c)}>
       {STAGE_LABELS[stage] ?? stage}
-      {running ? " · running" : ""}
+      {running && stage !== "running" ? " · running" : ""}
     </span>
   );
 }
 
-type TabId = "check" | "need" | "timeline" | "ai" | "links" | "raw";
+type TabId = "ask" | "need" | "steps" | "timeline" | "ai" | "links" | "raw";
 
 interface Session {
   session: string;
@@ -72,7 +71,6 @@ export function Inspector({
   paused,
   pausedProjects,
   pipelines,
-  workers,
   onClose,
   onChanged,
 }: {
@@ -81,7 +79,6 @@ export function Inspector({
   /** Projects paused on their own: id and name. */
   pausedProjects?: { id: string; name: string }[];
   pipelines: PipelineLite[];
-  workers: WorkerLite[];
   onClose(): void;
   onChanged(): void;
 }) {
@@ -123,30 +120,20 @@ export function Inspector({
   const reload = () => (void d.reload(), onChanged());
   const final = FINAL.includes(w.stage);
   const pipeline = pipelines.find((p) => p.id === w.pipeline);
-  const workerName = (wid: string | null) => (wid ? (workers.find((x) => x.id === wid)?.name ?? wid) : null);
   const enteredNow = [...w.stages].reverse().find((s) => s.left_at === null)?.entered_at ?? w.stages.at(-1)?.entered_at;
-  const reached = new Set(w.stages.map((s) => (s.stage === "waiting" ? "ready" : s.stage)));
-  const barStage = w.stage === "waiting" ? "ready" : w.stage;
-  // Needs you, failed and cancelled mark the stage the item was in when it stopped.
-  const cur = BAR.includes(barStage)
-    ? barStage
-    : ([...w.stages]
-        .reverse()
-        .map((s) => (s.stage === "waiting" ? "ready" : s.stage))
-        .find((s) => BAR.includes(s)) ?? "intake");
-  const bar = BAR.filter((s) => s !== "verifying" || w.verifyCheck);
-
-  const open = w.needs.filter((n) => n.status === "open");
+  const liveBranches = w.branches.filter((b) => !["done", "failed", "cancelled", "joined"].includes(b.status));
+  // The Ask me need shows as its own card; the rest (errors, decisions, approvals) as need blocks.
+  const open = w.needs.filter((n) => n.status === "open" && n.id !== w.ask?.needs);
   const closed = w.needs.filter((n) => n.status !== "open");
-  const check = w.stage === "verifying" && w.verifyCheck ? w.verifyCheck : null;
-  const hold = open.length ? null : holdReason(w, paused, pipeline, workers, pausedProjects?.find((x) => x.id === pipeline?.project)?.name);
-  const canStart = !final && !w.running && w.stage !== "needs_you" && w.stage !== "verifying" && (hold?.startable ?? true);
+  const ask = w.ask;
+  const hold = open.length || ask ? null : holdReason(w, paused, pipeline, pausedProjects?.find((x) => x.id === pipeline?.project)?.name);
+  const canStart = !final && !w.running && w.stage !== "needs_you" && (hold?.startable ?? true);
   const undoLeft = w.stage === "cancelled" && w.links.some((l) => l.created && l.undo && !l.undone);
-  const actor = workerName(stageWorker(w));
 
   const tabs: { id: TabId; label: string }[] = [
-    ...(check ? [{ id: "check" as const, label: "Your check" }] : []),
-    ...(open.length ? [{ id: "need" as const, label: open.some((n) => n.actions.length) ? "Approval" : "Question" }] : []),
+    ...(ask ? [{ id: "ask" as const, label: "Asks you" }] : []),
+    ...(open.length ? [{ id: "need" as const, label: open.some((n) => n.actions.length) ? "Approval" : n0(open) }] : []),
+    { id: "steps", label: `Steps${w.steps.length ? ` ${w.steps.length}` : ""}` },
     { id: "timeline", label: "Timeline" },
     { id: "ai", label: `AI calls${w.ai.length ? ` ${w.ai.length}` : ""}` },
     { id: "links", label: `Links${w.links.length ? ` ${w.links.length}` : ""}` },
@@ -166,26 +153,35 @@ export function Inspector({
         <h2 className="wk-h">{w.title}</h2>
       </div>
 
-      <div className="wk-bar" role="img" aria-label={`Stage ${bar.indexOf(cur) + 1} of ${bar.length}: ${STAGE_LABELS[w.stage] ?? w.stage}`}>
-        {bar.map((s) => (
-          <span
-            key={s}
-            title={STAGE_LABELS[s]}
-            className={cls(reached.has(s) && "past", s === cur && "now", s === cur && (w.stage === "needs_you" || w.stage === "verifying") && "needs", s === cur && w.stage === "failed" && "failed")}
-          />
-        ))}
-      </div>
+      <Path steps={w.steps} />
 
       <div className="row small">
         <StageBadge stage={w.stage} running={w.running} />
         <span className="wk-soft">{pipeline?.name ?? w.pipeline}</span>
         <ProjectTag pipeline={w.pipeline} />
-        {enteredNow && !final && <span className="dim">{age(now - enteredNow)} in this stage</span>}
-        {actor && !final && (
-          <span className="dim">
-            worker <span className="mono">{actor}</span>
-          </span>
-        )}
+        {enteredNow && !final && <span className="dim">{age(now - enteredNow)} {w.stage === "needs_you" ? "waiting on you" : "so far"}</span>}
+        {!final &&
+          liveBranches.map((b) => (
+            <span key={b.id} className="dim" title={b.reason ?? undefined} data-testid={`branch-${b.id}`}>
+              at <span className="mono">{b.step}</span> ({b.status.replace("_", " ")})
+            </span>
+          ))}
+      </div>
+      {!final &&
+        liveBranches
+          .filter((b) => b.status === "paused")
+          .map((b) => (
+            <p key={b.id} className="warn-box row" data-testid={`paused-${b.id}`}>
+              <span className="grow">
+                Paused before <span className="mono">{b.step}</span>
+                {b.reason ? `: ${b.reason}` : "."}
+              </span>
+              <button className="primary" disabled={act.busy} onClick={() => void act.run(() => call("work.release", { branch: b.id }), "Released.").then(reload)} data-testid={`release-${b.id}`}>
+                Let it go on
+              </button>
+            </p>
+          ))}
+      <div className="row small">
         {w.attempts > 0 && <span className="dim">attempt {w.attempts + 1}</span>}
         {w.notBefore && w.notBefore > now && <span className="dim">next try in {age(w.notBefore - now)}</span>}
       </div>
@@ -196,12 +192,12 @@ export function Inspector({
           {hold.startable ? " Start now runs its next step anyway." : ""}
         </p>
       )}
-      {w.reason && !hold && <p className={w.stage === "failed" ? "bad-box" : "warn-box"}>{w.reason}</p>}
+      {w.reason && !hold && !liveBranches.some((b) => b.status === "paused" && b.reason === w.reason) && <p className={w.stage === "failed" ? "bad-box" : "warn-box"}>{w.reason}</p>}
       {w.reason && hold && !/^Automation is off/.test(w.reason) && <p className="dim small">{w.reason}</p>}
       {w.outcome && <p className="dim">Outcome: {w.outcome}</p>}
 
       <div className="row" aria-label="Actions">
-        {w.stage === "failed" || (!final && w.stage !== "needs_you" && w.stage !== "verifying") ? (
+        {w.stage === "failed" || (!final && w.stage !== "needs_you") ? (
           <button
             disabled={act.busy || w.running}
             onClick={() => void act.run(() => call("work.retry", { id }), "Retry requested.").then(reload)}
@@ -214,7 +210,7 @@ export function Inspector({
           <button
             disabled={act.busy}
             onClick={() => void act.run(() => call("work.start-now", { id }), "Started.").then(reload)}
-            title="Starts the next step now, past a stopped pipeline, a Manual worker, the pause and caps"
+            title="Runs its next step now, past a stopped pipeline, the pause and caps"
           >
             Start now
           </button>
@@ -253,9 +249,9 @@ export function Inspector({
       </div>
 
       {/* Panels with something typed or streamed in them stay mounted while another tab shows. */}
-      {check && (
-        <div role="tabpanel" hidden={tab !== "check"} className="wk-panel">
-          <VerifyCard id={id} v={check} onDone={reload} plain />
+      {ask && (
+        <div role="tabpanel" hidden={tab !== "ask"} className="wk-panel">
+          <AskCard id={id} v={ask} onDone={reload} plain />
         </div>
       )}
       {open.length > 0 && (
@@ -263,6 +259,12 @@ export function Inspector({
           {open.map((n) => (
             <NeedBlock key={n.id} n={n} now={now} onDone={reload} />
           ))}
+        </div>
+      )}
+
+      {tab === "steps" && (
+        <div role="tabpanel" className="wk-panel">
+          <StepRuns runs={w.steps} />
         </div>
       )}
 
@@ -318,7 +320,7 @@ export function Inspector({
             <ItemCost ai={w.ai} />
             <ul className="wk-calls">
               {w.ai.map((c) => (
-                <CallRow key={c.id} c={c} worker={workerName(c.worker ?? null)} />
+                <CallRow key={c.id} c={c} worker={c.worker ?? null} />
               ))}
             </ul>
           </>
@@ -441,7 +443,7 @@ function LinksPanel({ w, sessions }: { w: Detail; sessions: string[] }) {
   const chain = w.links.filter((l) => !RECORD_ROLES.has(l.role ?? ""));
   const ordered = [...chain.filter((l) => l.role === "origin"), ...chain.filter((l) => l.role !== "origin")];
   const records = w.links.filter((l) => RECORD_ROLES.has(l.role ?? ""));
-  const allSessions = [...new Set([...sessions, ...w.ai.map((c) => c.session_id).filter((s): s is string => !!s), ...(w.verifyCheck?.session ? [w.verifyCheck.session] : [])])];
+  const allSessions = [...new Set([...sessions, ...w.ai.map((c) => c.session_id).filter((s): s is string => !!s), ...(w.ask?.session ? [w.ask.session] : [])])];
   const originShown = ordered.some((l) => l.role === "origin");
   const row = (l: Detail["links"][number], i: number) => (
     <li key={i}>
@@ -489,12 +491,12 @@ function LinksPanel({ w, sessions }: { w: Detail; sessions: string[] }) {
         </>
       )}
       {!ordered.length && !records.length && !w.origin?.connector && <p className="dim small">Nothing is linked to this item.</p>}
-      {w.verifyCheck?.dir && (
+      {w.ask?.dir && (
         <>
           <div className="wk-cap">Folder</div>
           <div className="row">
-            <span className="mono wk-wrap">{w.verifyCheck.dir}</span>
-            <button disabled={act.busy} onClick={() => void act.run(() => call("verify.open-folder", { id: w.id }), "Opened the folder.")}>
+            <span className="mono wk-wrap">{w.ask.dir}</span>
+            <button disabled={act.busy} onClick={() => void act.run(() => call("ask.open-folder", { id: w.id }), "Opened the folder.")}>
               Open folder
             </button>
           </div>
@@ -607,7 +609,7 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
               </ul>
             </>
           )}
-          <p className="dim small">Workers also reverse their own changes (labels, moved or edited files). Each step is recorded with the item's events.</p>
+          <p className="dim small">Steps also reverse their own changes (labels, moved or edited files). Each step is recorded with the item's events.</p>
         </>
       )}
       <Err error={act.error ?? plan.error} />
@@ -619,5 +621,99 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
         </button>
       </div>
     </Modal>
+  );
+}
+
+const n0 = (open: { worker: string }[]) => (open.some((n) => n.worker.startsWith("error:")) ? "A step failed" : "Question");
+
+/** The path the item took: each step run in order, coloured by how it ended, with the output it took. */
+function Path({ steps }: { steps: StepRun[] }) {
+  if (!steps.length) return null;
+  return (
+    <ol className="wk-path" aria-label="Path through the pipeline" data-testid="work-path">
+      {steps.map((r) => (
+        <li key={r.id} className={cls(r.status === "error" && "bad", r.status === "running" && "run", (r.status === "needs_you" || r.status === "waiting") && "warn")} title={r.error ?? undefined}>
+          <span className="mono">{r.step}</span>
+          {r.output ? <span className="dim"> → {r.output}</span> : r.status !== "ok" ? <span className="dim"> ({r.status.replace("_", " ")})</span> : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+interface StepDetail extends StepRun {
+  input: unknown;
+  result: unknown;
+  ai: { id: number; model: string | null; cost_usd: number | null; duration_ms: number | null; request: unknown; response: unknown; ok: number; error: string | null }[];
+  tools: { id: number; connector: string; tool: string; input: unknown; result: unknown; ok?: number; error?: string | null }[];
+}
+
+/** Every step run, newest last; one opens to what went in, what came out, and each AI and tool call. */
+function StepRuns({ runs }: { runs: StepRun[] }) {
+  const [open, setOpen] = useState<number | null>(null);
+  if (!runs.length) return <p className="dim small">No steps have run yet.</p>;
+  return (
+    <ul className="wk-calls" data-testid="step-runs">
+      {runs.map((r) => (
+        <li key={r.id}>
+          <button className="link" onClick={() => setOpen(open === r.id ? null : r.id)} data-testid={`step-run-${r.id}`}>
+            <span className="mono">{r.step}</span> <span className="dim">{r.kind}</span>
+            {r.attempt > 1 ? <span className="dim"> · attempt {r.attempt}</span> : null}
+          </button>{" "}
+          <span className={cls("badge", r.status === "error" ? "red" : r.status === "ok" ? "ok" : r.status === "needs_you" ? "amber" : "")}>{r.output ?? r.status.replace("_", " ")}</span>{" "}
+          <span className="dim small">
+            {when(r.started_at)}
+            {r.ended_at ? ` · ${ms(r.ended_at - r.started_at)}` : ""}
+            {r.cost_usd ? ` · ${money(r.cost_usd)}` : ""}
+          </span>
+          {r.error && <div className="bad small">{r.error}</div>}
+          {open === r.id && <StepRunDetail id={r.id} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function StepRunDetail({ id }: { id: number }) {
+  const d = useCall<StepDetail>("work.step", { id }, []);
+  if (d.error) return <Err error={d.error} />;
+  if (!d.data) return <Loading />;
+  const r = d.data;
+  const block = (label: string, v: unknown) =>
+    v == null ? null : (
+      <details>
+        <summary className="dim small">{label}</summary>
+        <pre className="wk-code">{typeof v === "string" ? v : JSON.stringify(v, null, 2)}</pre>
+      </details>
+    );
+  return (
+    <div className="wk-block" data-testid={`step-detail-${id}`}>
+      {block("What went in", r.input)}
+      {block("What came out", r.result)}
+      {r.ai.map((c, i) => (
+        <div key={c.id}>
+          <div className="wk-cap">
+            AI call {i + 1}
+            {c.model ? ` · ${c.model}` : ""}
+            {c.cost_usd ? ` · ${money(c.cost_usd)}` : ""}
+            {c.duration_ms ? ` · ${ms(c.duration_ms)}` : ""}
+            {!c.ok && c.error ? ` · ${c.error}` : ""}
+          </div>
+          {block("Request (item text in it is marked untrusted)", c.request)}
+          {block("Response", c.response)}
+        </div>
+      ))}
+      {r.tools.map((t) => (
+        <div key={t.id}>
+          <div className="wk-cap">
+            Tool call · {t.connector}.{t.tool}
+            {t.error ? ` · ${t.error}` : ""}
+          </div>
+          {block("Input", t.input)}
+          {block("Result", t.result)}
+        </div>
+      ))}
+      {!r.ai.length && !r.tools.length && r.input == null && r.result == null && <p className="dim small">Nothing was logged for this run (its full log may have been removed by retention).</p>}
+    </div>
   );
 }

@@ -247,7 +247,7 @@ function ConnectorEditor({
             <button
               disabled={test.busy}
               title="Posts a short test message through this connector, so you can see it arrive."
-              onClick={() => void test.run(() => call("notifications.test", { connector: c.id }), "Works. Sent a test message: check that it arrived.")}
+              onClick={() => void test.run(() => call("connector.test-message", { connector: c.id }), "Works. Sent a test message: check that it arrived.")}
             >
               Send a test message
             </button>

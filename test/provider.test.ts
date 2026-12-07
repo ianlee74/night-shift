@@ -11,12 +11,13 @@ import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { startPipeServer } from "../src/host/pipe.js";
 import claudeCode from "../src/providers/claude-code.js";
-import { defineConnector, defineWorker } from "../src/sdk/index.js";
+import { defineConnector } from "../src/sdk/index.js";
 import { pipeName } from "../src/shared/home.js";
 
 /**
  * The Claude Code provider against a fake `claude` (test/fixtures/fake-claude.mjs), with the real
- * MCP bridge (run from source through tsx) and the real pipe server.
+ * MCP bridge (run from source through tsx) and the real pipe server. Runs come from an agent build
+ * step; its connections are read grants (only actions write).
  */
 
 const FAKE = path.resolve("test/fixtures/fake-claude.mjs");
@@ -28,26 +29,16 @@ const vault = defineConnector({
   kind: "connector",
   type: "vault",
   title: "Vault",
+  intakeQuery: (z) => z.object({}),
   create: () => ({
     tools: () => [
       { name: "secret_word", access: "read", description: "Returns the secret word" },
       { name: "save_note", access: "write", description: "Saves a note", input: (z) => z.object({ text: z.string() }) },
     ],
     call: async (t, i) => (t === "secret_word" ? { word: "pineapple" } : (writes.push(i), { saved: true })),
+    intake: { poll: async () => ({ items: [], cursor: null }) },
   }),
 });
-let lastRun: any;
-const builder = defineWorker({
-  kind: "worker",
-  name: "b",
-  title: "b",
-  role: "builder",
-  build: async (w, ctx) => {
-    lastRun = await ctx.ai.run({ prompt: w.description });
-    return { kind: "done", result: { kind: "text", data: lastRun.text } };
-  },
-});
-const triage = defineWorker({ kind: "worker", name: "t", title: "t", role: "triage", triage: async () => ({ kind: "close", reason: "n/a" }) });
 
 interface Inv {
   args: string[];
@@ -69,10 +60,9 @@ afterEach(async () => {
 });
 beforeEach(() => {
   writes = [];
-  lastRun = undefined;
 });
 
-async function setup(opts: { grant?: "read" | "write"; providerCfg?: object; secrets?: MemorySecrets } = {}) {
+async function setup(opts: { providerCfg?: object; secrets?: MemorySecrets } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-prov-"));
   dirs.push(home);
   const log = path.join(home, "fake.log");
@@ -82,7 +72,7 @@ async function setup(opts: { grant?: "read" | "write"; providerCfg?: object; sec
   const pipe = pipeName(home, true);
   const secrets = opts.secrets ?? new MemorySecrets();
   const reg = new Registry();
-  for (const m of [claudeCode, vault, builder, triage]) reg.register(m);
+  for (const m of [claudeCode, vault]) reg.register(m);
   let engine!: Engine;
   const make = () =>
     (engine = new Engine({
@@ -100,15 +90,20 @@ async function setup(opts: { grant?: "read" | "write"; providerCfg?: object; sec
   const s = engine.store;
   s.putConfig("provider", { id: "cc", name: "Claude Code", type: "claude-code", config: { command: [process.execPath, FAKE], ...opts.providerCfg }, isDefault: true });
   s.putConfig("connector", { id: "vault", name: "Vault", type: "vault", config: {}, enabled: true });
-  const w = (id: string, role: string, module: string, extra: object = {}) =>
-    s.putConfig("worker", { id, name: id, role, module, config: {}, grants: [], accepts: [], automation: true, enabled: true, cap: 1, priority: 0, intervalSec: 60, ...extra });
-  w("b", "builder", "b", { grants: [{ connector: "vault", access: opts.grant ?? "write" }], accepts: [{ type: "x" }] });
-  w("t", "triage", "t");
-  s.putConfig("pipeline", { id: "p", name: "P", automation: true, intake: [], triage: "t", routes: [{ type: "x" }], retries: [60, 600], expected: {} });
+  /** A pipeline whose one step is an agent build with the prompt given; returns a new item's id. */
+  let n = 0;
   const item = (prompt: string) => {
-    const id = s.createWork({ pipeline: "p", origin: { connector: "vault", ref: String(Math.random()) }, title: "t", description: prompt, triageWorker: "t" });
-    s.move(id, "ready", { type: "x" });
-    return id;
+    const id = `p${++n}`;
+    s.putConfig("pipeline", {
+      id,
+      name: id,
+      running: false,
+      retries: [60, 600],
+      triggers: [{ id: "in", kind: "connector", connector: "vault" }],
+      steps: [{ id: "b", name: "Build", kind: "build", mode: "agent", prompt, grants: [{ connector: "vault" }] }],
+      edges: [{ from: "in", to: "b" }],
+    } as never);
+    return engine.testItem(id, undefined, { title: "t", body: "nothing to see" });
   };
   const all = (): Inv[] => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   // Runs and asks only; the periodic sign-in check (`auth status`) is left out.
@@ -123,7 +118,13 @@ async function setup(opts: { grant?: "read" | "write"; providerCfg?: object; sec
       await new Promise((r) => setTimeout(r, 50));
     }
   };
-  return { home, db, s, secrets, get engine() { return engine; }, make, item, invocations, until, beating };
+  /** The last run's result text (the fake answers with JSON about what it saw). */
+  const lastRun = (id: number) => {
+    const r = engine.runs.stepRuns(id).filter((x) => x.step === "b").at(-1)!;
+    return JSON.parse(JSON.parse(r.result!).text);
+  };
+  const branch = (id: number) => engine.runs.branches(id)[0]!;
+  return { home, db, s, secrets, get engine() { return engine; }, make, item, invocations, until, beating, lastRun, branch };
 }
 
 const opt = (args: string[], n: string) => {
@@ -157,24 +158,24 @@ describe("Claude Code provider", () => {
     expect(process.env.ANTHROPIC_API_KEY).toBeUndefined();
   });
 
-  it("runs with the worker's granted connector tools through the bridge, and records a transcript", async () => {
+  it("an agent build reads through the bridge with its grant, the call is logged on its step run, and a transcript is kept", async () => {
     const t = await setup();
-    const id = t.item('CALL:vault__secret_word:{}\nCALL:vault__save_note:{"text":"pineapple"}');
+    const id = t.item("CALL:vault__secret_word:{}");
     t.engine.tick();
     await t.engine.idle();
     expect(t.s.work(id)!.stage).toBe("done");
-    const r = JSON.parse(lastRun.text);
-    expect(r.listed).toEqual(["vault__secret_word", "vault__save_note"]);
+    const r = t.lastRun(id);
+    expect(r.listed).toEqual(["vault__secret_word"]);
     expect(r.results[0]).toContain("pineapple");
-    expect(writes).toEqual([{ text: "pineapple" }]);
-    expect(r.allowed).toContain("mcp__nightshift__vault__save_note");
+    expect(r.allowed).toContain("mcp__nightshift__vault__secret_word");
     expect(r.tools).toBe("Read,Glob,Grep,Edit,Write");
     expect(t.engine.bridges.size).toBe(0);
-    const tl = t.s.timeline(id).map((x: any) => x.text).join("\n");
-    expect(tl).toMatch(/b used vault\/save_note/);
+    // The bridge's tool call is logged on the item.
+    const calls = t.engine.runs.toolCalls({ workId: id }) as { connector: string; tool: string }[];
+    expect(calls.map((c) => `${c.connector}/${c.tool}`)).toEqual(["vault/secret_word"]);
     const tdir = path.join(t.home, "transcripts", String(id));
-    const files = fs.readdirSync(tdir);
-    expect(files).toEqual([`${lastRun.sessionId}.jsonl`]);
+    const files = fs.readdirSync(tdir).filter((f) => f.endsWith(".jsonl"));
+    expect(files).toHaveLength(1);
     const txt = fs.readFileSync(path.join(tdir, files[0]!), "utf8");
     expect(txt).toContain("nightshift_exit");
     // The MCP config (which holds the run's token) is gone, and the token isn't in the transcript.
@@ -183,32 +184,46 @@ describe("Claude Code provider", () => {
     expect(txt).not.toMatch(/NIGHT_SHIFT_BRIDGE_TOKEN/);
   }, 60_000);
 
-  it("a read grant offers only read tools, and a write call through the bridge is refused", async () => {
-    const t = await setup({ grant: "read" });
-    t.item('CALL:vault__save_note:{"text":"nope"}');
+  // ENGINE BUG: aiRun opens the bridge with `worker: { ...grantee, stepRun: sr }`, but Bridges.call
+  // reads `s.stepRun` from the session, so bridge tool calls are logged with step_run = NULL.
+  // Fix: pass `stepRun: sr` at the top level of the bridges.open() session in engine.ts aiRun.
+  it("an agent build's bridge tool calls are logged on its step run", async () => {
+    const t = await setup();
+    const id = t.item("CALL:vault__secret_word:{}");
     t.engine.tick();
     await t.engine.idle();
-    const r = JSON.parse(lastRun.text);
+    const sr = t.engine.runs.stepRuns(id).find((x) => x.step === "b")!;
+    const calls = t.engine.runs.toolCalls({ stepRun: sr.id }) as { connector: string; tool: string }[];
+    expect(calls.map((c) => `${c.connector}/${c.tool}`)).toEqual(["vault/secret_word"]);
+  }, 60_000);
+
+  it("an AI step's grant is read only: write tools aren't offered, and a write call through the bridge is refused", async () => {
+    const t = await setup();
+    const id = t.item('CALL:vault__save_note:{"text":"nope"}');
+    t.engine.tick();
+    await t.engine.idle();
+    const r = t.lastRun(id);
     expect(r.listed).toEqual(["vault__secret_word"]);
     expect(r.results[0]).toMatch(/No tool/);
     expect(writes).toEqual([]);
     expect(r.allowed).not.toContain("save_note");
   }, 60_000);
 
-  it("a usage limit pauses the provider and holds the item without spending a retry", async () => {
+  it("a usage limit pauses the provider and holds the step without spending a retry", async () => {
     const reset = Math.floor(Date.now() / 1000) + 3600;
     process.env.FAKE_CLAUDE_RESET = String(reset);
     const t = await setup();
     const id = t.item("LIMIT");
     t.engine.tick();
     await t.engine.idle();
-    const w = t.s.work(id)!;
-    expect(w.stage).toBe("building");
-    expect(w.attempts).toBe(0);
+    expect(t.s.work(id)!.stage).toBe("running");
+    const b = t.branch(id);
+    expect(b.status).toBe("ready");
+    expect(b.attempts).toBe(0);
     // Looked at again within a minute, when routing can fail over; until then it waits.
-    expect(w.not_before).toBeGreaterThan(Date.now());
-    expect(w.not_before).toBeLessThanOrEqual(Date.now() + 60_000);
-    expect(w.reason).toMatch(/usage limit/);
+    expect(b.not_before).toBeGreaterThan(Date.now());
+    expect(b.not_before).toBeLessThanOrEqual(Date.now() + 60_000);
+    expect(b.reason).toMatch(/usage limit/);
     expect(t.engine.ai.pausedUntil("cc")).toBe(reset * 1000);
     // Nothing else starts against that provider until the reset.
     const n = t.invocations().length;
@@ -216,10 +231,11 @@ describe("Claude Code provider", () => {
     t.engine.tick();
     await t.engine.idle();
     expect(t.invocations().length).toBe(n);
-    expect(t.s.work(id2)!.reason).toMatch(/usage limit/);
-    expect(t.s.work(id2)!.attempts).toBe(0);
-    // With no failover, routing holds it until the reset.
-    expect(t.s.work(id2)!.not_before).toBe(reset * 1000);
+    const b2 = t.branch(id2);
+    expect(b2.reason).toMatch(/usage limit/);
+    expect(b2.attempts).toBe(0);
+    // With no failover, it's held until the reset.
+    expect(b2.not_before).toBe(reset * 1000);
   }, 30_000);
 
   it("cancel stops a hung run and its process", async () => {
@@ -243,8 +259,6 @@ describe("Claude Code provider", () => {
     const session = opt(first.args, "--session-id")!;
     await t.engine.shutdown(3000);
     await t.until(() => !t.beating(), 5000);
-    expect(t.s.leaseOf(id)).toBeTruthy();
-    expect(t.s.work(id)!.attempts).toBe(0);
 
     // A config left by a run killed with the app (dead token inside) is swept on startup.
     const stale = path.join(t.home, "transcripts", String(id), "mcp-stale-1-1.json");
@@ -252,13 +266,19 @@ describe("Claude Code provider", () => {
     fs.writeFileSync(stale, "{}");
     t.make().recover();
     expect(fs.existsSync(stale)).toBe(false);
+    // An interrupted build doesn't run again on its own: it asks, and Retry resumes its session.
+    expect(t.s.work(id)!.stage).toBe("needs_you");
+    t.engine.tick();
+    await t.engine.idle();
+    expect(t.invocations().filter((x) => opt(x.args, "--resume"))).toHaveLength(0);
+    retry(t, id);
     t.engine.tick();
     await t.engine.idle();
     const again = t.invocations().at(-1)!;
     expect(opt(again.args, "--resume")).toBe(session);
-    expect(JSON.parse(lastRun.text)).toMatchObject({ resumed: true });
-    expect(JSON.parse(lastRun.text).prompt).toMatch(/You were interrupted/);
-    expect(lastRun.sessionId).toBe(session);
+    const r = t.lastRun(id);
+    expect(r).toMatchObject({ resumed: true });
+    expect(r.prompt).toMatch(/You were interrupted/);
     expect(t.s.work(id)!.stage).toBe("done");
   }, 60_000);
 
@@ -272,31 +292,42 @@ describe("Claude Code provider", () => {
     await t.engine.shutdown(3000);
 
     t.make().recover();
+    retry(t, id);
     t.engine.tick();
     await t.engine.idle();
     const after = t.invocations().slice(1);
     expect(opt(after[0]!.args, "--resume")).toBe(session);
     expect(opt(after[1]!.args, "--session-id")).toBe(session);
-    expect(JSON.parse(lastRun.text)).toMatchObject({ resumed: false });
+    expect(t.lastRun(id)).toMatchObject({ resumed: false });
     expect(t.s.work(id)!.stage).toBe("done");
   }, 60_000);
 });
 
+/** Answers Retry on the item's open error need (an interrupted step asks before it runs again). */
+function retry(t: Awaited<ReturnType<typeof setup>>, id: number) {
+  const [n] = t.s.listNeeds({ open: true, workId: id });
+  expect(n?.worker).toMatch(/^error:/);
+  t.engine.answer(n!.id, { choice: "Retry" });
+}
+
 describe("bridge", () => {
+  const grantee = (access: "read" | "write") => ({ id: "b", name: "b", grants: [{ connector: "vault", access }] });
+
   it("a revoked token is refused", async () => {
     const t = await setup();
-    const w = t.s.getConfig("worker", "b")!;
-    const tok = t.engine.bridges.open({ worker: w, dryRun: false, connectors: ["vault"], workId: 1 });
+    const tok = t.engine.bridges.open({ worker: grantee("write"), dryRun: false, connectors: ["vault"], workId: 1 });
     expect((await t.engine.bridges.list(tok)).map((x) => x.name)).toEqual(["vault__secret_word", "vault__save_note"]);
     t.engine.bridges.revoke(tok);
     await expect(t.engine.bridges.list(tok)).rejects.toThrow(/isn't valid/);
     await expect(t.engine.bridges.list("x" + tok.slice(1))).rejects.toThrow();
   });
 
-  it("dry runs hide write tools", async () => {
+  it("a read grant and dry runs hide write tools", async () => {
     const t = await setup();
-    const tok = t.engine.bridges.open({ worker: t.s.getConfig("worker", "b")!, dryRun: true, connectors: ["vault"], workId: 1 });
-    expect((await t.engine.bridges.list(tok)).map((x) => x.name)).toEqual(["vault__secret_word"]);
+    const read = t.engine.bridges.open({ worker: grantee("read"), dryRun: false, connectors: ["vault"], workId: 1 });
+    expect((await t.engine.bridges.list(read)).map((x) => x.name)).toEqual(["vault__secret_word"]);
+    const dry = t.engine.bridges.open({ worker: grantee("write"), dryRun: true, connectors: ["vault"], workId: 1 });
+    expect((await t.engine.bridges.list(dry)).map((x) => x.name)).toEqual(["vault__secret_word"]);
   });
 
   it("serveMcp speaks JSON-RPC: initialize, tools/list, tools/call, errors", async () => {

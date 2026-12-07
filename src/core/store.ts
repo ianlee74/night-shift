@@ -9,6 +9,7 @@ import { CONFIG_KINDS, type ConfigKind } from "./config.js";
  */
 
 export type Stage =
+  | "running"
   | "intake"
   | "triaging"
   | "ready"
@@ -120,6 +121,41 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE ai_calls ADD COLUMN project TEXT;
   `,
+  // 7: pipelines as graphs. The old pipelines and workers are kept, renamed, but no longer run.
+  // An item (work row) runs as branches through its pipeline's graph version; every step run, AI
+  // call and tool call is logged in full.
+  `
+  UPDATE config SET kind = 'legacy-' || kind WHERE kind IN ('pipeline', 'worker');
+  ALTER TABLE work ADD COLUMN graph_version INTEGER;
+  ALTER TABLE work ADD COLUMN fields TEXT;
+  ALTER TABLE work ADD COLUMN trigger TEXT;
+  ALTER TABLE work ADD COLUMN visits TEXT;
+  CREATE TABLE graph_versions (pipeline TEXT NOT NULL, version INTEGER NOT NULL, hash TEXT NOT NULL, data TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (pipeline, version));
+  CREATE TABLE branches (
+    id INTEGER PRIMARY KEY, work_id INTEGER NOT NULL, step TEXT NOT NULL, via TEXT, status TEXT NOT NULL,
+    not_before INTEGER, attempts INTEGER NOT NULL DEFAULT 0, reason TEXT, token TEXT, released INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX branches_work ON branches (work_id);
+  CREATE INDEX branches_status ON branches (status);
+  CREATE TABLE step_runs (
+    id INTEGER PRIMARY KEY, work_id INTEGER NOT NULL, branch_id INTEGER, pipeline TEXT NOT NULL, step TEXT NOT NULL, kind TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 1, graph_version INTEGER, started_at INTEGER NOT NULL, ended_at INTEGER, status TEXT NOT NULL,
+    output TEXT, input TEXT, result TEXT, error TEXT, cost_usd REAL
+  );
+  CREATE INDEX step_runs_work ON step_runs (work_id);
+  CREATE INDEX step_runs_step ON step_runs (pipeline, step, started_at);
+  ALTER TABLE ai_calls ADD COLUMN step_run INTEGER;
+  CREATE TABLE ai_logs (call_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, request TEXT, response TEXT);
+  CREATE TABLE tool_calls (
+    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, work_id INTEGER, step_run INTEGER, connector TEXT NOT NULL, tool TEXT NOT NULL,
+    access TEXT, input TEXT, result TEXT, ok INTEGER NOT NULL, error TEXT, duration_ms INTEGER
+  );
+  CREATE INDEX tool_calls_work ON tool_calls (work_id);
+  CREATE TABLE trigger_state (pipeline TEXT NOT NULL, trigger TEXT NOT NULL, cursor TEXT, last_poll INTEGER, PRIMARY KEY (pipeline, trigger));
+  CREATE TABLE trigger_keys (pipeline TEXT NOT NULL, trigger TEXT NOT NULL, key TEXT NOT NULL, work_id INTEGER, fired_at INTEGER NOT NULL, PRIMARY KEY (pipeline, trigger, key));
+  CREATE TABLE created_refs (pipeline TEXT NOT NULL, connector TEXT NOT NULL, ref TEXT NOT NULL, work_id INTEGER, PRIMARY KEY (pipeline, connector, ref));
+  `,
 ];
 
 /** One saved version of a worker's prompt. `source` is "app" or "file:<path>". */
@@ -174,10 +210,31 @@ export function tx<T>(db: DatabaseSync, fn: () => T): T {
 }
 
 const j = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
+
+/** Replaces any known secret value in a logged value with [secret]. */
+export function scrub(v: unknown): unknown {
+  if (!Store.secretValues.size) return v;
+  if (typeof v === "string") {
+    let s = v;
+    for (const x of Store.secretValues) if (x.length >= 6 && s.includes(x)) s = s.split(x).join("[secret]");
+    return s;
+  }
+  if (Array.isArray(v)) return v.map(scrub);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)]));
+  return v;
+}
 const p = <T>(s: unknown, fallback: T): T => (typeof s === "string" ? (JSON.parse(s) as T) : fallback);
 
 export interface WorkRow {
   id: number;
+  /** Graph items: the pipeline version the run is pinned to (null for items from before graphs). */
+  graph_version: number | null;
+  /** Graph items: the item's fields, as JSON. */
+  fields: string | null;
+  /** Graph items: the trigger that made it. */
+  trigger: string | null;
+  /** Graph items: how many times each step ran, as JSON. */
+  visits: string | null;
   pipeline: string;
   origin_connector: string;
   origin_ref: string;
@@ -279,18 +336,9 @@ export class Store {
     this.db
       .prepare("INSERT INTO config (kind, id, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at")
       .run(kind, value.id, JSON.stringify(value), new Date(this.now()).toISOString());
-    if (kind === "worker") this.notePrompts(value);
     this.onConfig(kind, value.id);
   }
 
-  /** Saves a new version of each in-app prompt of this worker whose text changed. */
-  notePrompts(w: { id: string } & Record<string, unknown>) {
-    const cfg = (w.config ?? {}) as Record<string, unknown>;
-    const files = (w.promptFiles ?? {}) as Record<string, string>;
-    for (const key of this.promptKeys(String(w.module ?? ""))) if (!files[key] && typeof cfg[key] === "string" && cfg[key]) this.notePrompt(w.id, key, cfg[key] as string, "app");
-    const when = (w.verify as { mode?: string; when?: string } | undefined)?.when;
-    if (when) this.notePrompt(w.id, VERIFY_PROMPT, when, "app");
-  }
   /** The version number for this text, saving it as a new version if it differs from the latest. */
   notePrompt(worker: string, key: string, text: string, source: string): number {
     const hash = createHash("sha256").update(text).digest("hex").slice(0, 12);
@@ -409,6 +457,7 @@ export class Store {
       result: p<WorkResult | null>(w.result, null),
       rework: w.rework,
       verify: verifyOf(w)?.required ? { reason: verifyOf(w)!.reason } : null,
+      ...(w.graph_version != null ? { fields: p<Record<string, unknown>>(w.fields, {}), trigger: w.trigger, graphVersion: w.graph_version } : {}),
     };
   }
 
@@ -523,6 +572,10 @@ export class Store {
     const r = this.db.prepare("SELECT value FROM item_state WHERE work_id = ? AND worker = ? AND key = ?").get(workId, worker, key) as { value: string } | undefined;
     return r ? JSON.parse(r.value) : undefined;
   }
+  allState(workId: number, worker: string): Record<string, unknown> {
+    const rows = this.db.prepare("SELECT key, value FROM item_state WHERE work_id = ? AND worker = ?").all(workId, worker) as { key: string; value: string }[];
+    return Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value)]));
+  }
   setState(workId: number, worker: string, key: string, value: unknown) {
     this.db
       .prepare("INSERT INTO item_state (work_id, worker, key, value) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value")
@@ -550,12 +603,17 @@ export class Store {
     failoverFrom?: string;
     /** Prompt versions the call's worker used, e.g. {"instructions": "v3"}. */
     prompts?: Record<string, string>;
-  }) {
+    /** The step run the call was made for. */
+    stepRun?: number;
+    /** The full request and response, kept for `retention.logDays`. */
+    request?: unknown;
+    response?: unknown;
+  }): number {
     const u = r.usage ?? {};
-    this.db
+    const res = this.db
       .prepare(
-        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from, prompts, project)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from, prompts, project, step_run)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         this.now(),
@@ -582,8 +640,16 @@ export class Store {
         r.failoverFrom ?? null,
         r.prompts && Object.keys(r.prompts).length ? JSON.stringify(r.prompts) : null,
         r.pipeline ? null : (r.project ?? null),
+        r.stepRun ?? null,
       );
+    const id = Number(res.lastInsertRowid);
+    if (r.request !== undefined || r.response !== undefined)
+      this.db.prepare("INSERT INTO ai_logs (call_id, at, request, response) VALUES (?, ?, ?, ?)").run(id, this.now(), j(scrub(r.request)), j(scrub(r.response)));
+    return id;
   }
+
+  /** Secret values to keep out of logs (set by the app as secrets are read). */
+  static secretValues = new Set<string>();
 
   /** The provider that last ran a session, and the one it stood in for if it was a failover. */
   sessionOwner(sessionId: string): { provider: string; failoverFrom: string | null } | null {

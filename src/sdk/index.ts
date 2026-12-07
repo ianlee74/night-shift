@@ -16,7 +16,6 @@ export type Zod = typeof zod;
  */
 export type SchemaFactory = (z: Zod) => ZodType;
 export type Access = "read" | "write";
-export type Role = "triage" | "builder" | "outlet" | "monitor";
 
 // ───────────────────────────── Connectors ─────────────────────────────
 
@@ -32,6 +31,18 @@ export interface ToolDef {
    * for AI runs instead of converting `input`. Input is still checked with `input` when there is one.
    */
   inputSchema?: Record<string, unknown>;
+  /**
+   * This write makes something new (an issue, a comment, a message). `ref` names it, as a template
+   * over the call's input and result (default `{ref}`). Night Shift links it on the item, and a
+   * pipeline's own triggers skip what its actions made.
+   */
+  creates?: { ref?: string };
+  /**
+   * How to reverse what this write made: a tool of the same connector. `input` is a template over
+   * the call's input and result (default `{ref: "{ref}"}`). Cancelling an item runs it, e.g.
+   * create_issue → close_issue.
+   */
+  undo?: { tool: string; input?: Record<string, unknown>; summary?: string };
 }
 
 /** Who is calling a tool, so a connector can keep per-item limits (e.g. searches per work item). */
@@ -90,6 +101,11 @@ export interface ConnectorImpl {
   intake?: {
     poll(query: unknown, cursor: string | null): Promise<{ items: IntakeItem[]; cursor: string | null }>;
   };
+  /**
+   * Replies to an item this connector's intake made (Reply to source): in the Slack thread, as a
+   * comment on the issue, to the ticket's requester. Only connectors with `replyable` have it.
+   */
+  reply?(origin: { ref: string; url?: string; data?: unknown }, text: string): Promise<unknown>;
   /** Claim methods this connector offers. The pipeline (or worker module) picks one. */
   claimMethods?: string[];
   claim?(ref: string, method: string, holder: string): Promise<boolean>;
@@ -130,6 +146,8 @@ export interface ConnectorType {
   secrets?: string[];
   /** One line per secret, shown next to it in Settings: what it is and where to get it. */
   secretHelp?: Record<string, string>;
+  /** Items its intake makes can be answered with Reply to source (the instance has `reply`). */
+  replyable?: boolean;
   /** What happens by default when an item already taken in changes. Pipelines can override. */
   changedItems?: ChangedItems;
   /**
@@ -177,6 +195,7 @@ export interface UndoCall {
   summary: string;
 }
 
+/** A work item as the app shows it. */
 export interface WorkView {
   id: number;
   pipeline: string;
@@ -189,10 +208,13 @@ export interface WorkView {
   origin: { connector: string; ref: string; url?: string; data?: unknown };
   links: Link[];
   result: WorkResult | null;
-  /** Set when a monitor, or the owner's check, sent the work back to its builder. */
   rework: string | null;
-  /** Set when the owner checks this work by hand before it's delivered (the builder's verify setting). */
   verify?: { reason: string } | null;
+  /** Graph items: the item's fields. */
+  fields?: Record<string, unknown>;
+  /** Graph items: the trigger that made it and the graph version it runs on. */
+  trigger?: string | null;
+  graphVersion?: number | null;
 }
 
 export interface WorkResult {
@@ -230,25 +252,6 @@ export interface Answer {
   /** One per approved action, in order. */
   results?: unknown[];
 }
-
-export type TriageOutcome =
-  | { kind: "ready"; type: string; target?: string; title?: string; description: string; payload?: unknown }
-  | { kind: "close"; reason: string }
-  | NeedsYou;
-
-/**
- * A build's result. `verify` asks the owner to check the work by hand before it's delivered, even
- * when the builder's verify setting wouldn't: give the reason and, optionally, what to check.
- */
-export type BuildOutcome = { kind: "done"; result: WorkResult; verify?: { reason: string; checklist?: string[] } } | NeedsYou;
-
-export type DeliverOutcome = { kind: "done"; outcome?: string } | { kind: "wait"; nextSec?: number } | NeedsYou;
-
-export type MonitorOutcome =
-  | { kind: "done"; outcome?: string }
-  | { kind: "wait"; nextSec?: number }
-  | { kind: "rework"; reason: string }
-  | NeedsYou;
 
 // ───────────────────────────── AI ─────────────────────────────
 
@@ -486,117 +489,57 @@ export interface ConnectorHandle {
   call<T = unknown>(tool: string, input?: unknown): Promise<T>;
 }
 
-export interface Ctx {
-  work: WorkView;
-  worker: { id: string; name: string; config: any };
-  /** Answers to this stage's earlier questions and approvals, oldest first. */
+/**
+ * What a module function gets when its step runs. A function does one thing: decide (triage),
+ * write somewhere (action), check something (monitor) or make something (build).
+ */
+export interface FunctionCtx {
+  item: { id: number; pipeline: string; title: string; fields: Record<string, unknown> };
+  /** The step's `config`, checked against the function's `configSchema`. */
+  config: any;
+  /** Answers to this step's earlier questions, oldest first. */
   answers: Answer[];
   ai: {
-    ask<T = unknown>(o: { prompt: string; schema: SchemaFactory | ZodType; system?: string; task?: string; model?: ModelPref }): Promise<T>;
-    /** An agent run in the workspace (or `cwd`), with the worker's granted connectors as tools. */
-    run(o: Omit<RunRequest, "cwd" | "model"> & { cwd?: string; task?: string; model?: ModelPref | string }): Promise<RunResult>;
-    /** Generates images with the first available image model (task kind `image`). */
-    image(o: Omit<ImageRequest, "model"> & { model?: ModelPref }): Promise<ImageResult>;
-    /**
-     * Asks Night Shift's decision maker to pick one of `choices` (task kind `decide`). It sees only
-     * what you pass in `context`, never tools or connectors.
-     */
+    ask<T = unknown>(o: { prompt: string; schema: SchemaFactory | ZodType; system?: string }): Promise<T>;
     decide(o: { question: string; choices: string[] | Record<string, string>; context?: string }): Promise<{ choice: string; confidence?: number }>;
-    /** Models configured and available on this machine, for modules that choose in code. */
-    models(): Promise<{ provider: string; model: string; capabilities: Capability[]; available: boolean }[]>;
   };
-  connectors: {
-    /** Only connectors granted to this worker; a read grant can't call write tools. */
-    get(id: string): ConnectorHandle;
-    list(): { id: string; name: string; type: string; access: Access }[];
-  };
-  /** Per work item, per worker; survives restarts. */
+  /** The step's connections: its `connector` (write for actions) and its read grants. */
+  connectors: { get(id: string): ConnectorHandle; list(): { id: string; name: string; type: string; access: Access }[] };
+  /** Per item and step; survives restarts. */
   state: { get<T = unknown>(key: string): T | undefined; set(key: string, value: unknown): void };
-  /**
-   * Runs `fn` once per work item and key, and returns the saved result on later runs of the step
-   * (after an answer, a retry or a restart). Use it around writes and expensive AI calls.
-   */
   once<T>(key: string, fn: () => Promise<T>): Promise<T>;
-  /** This worker's own secrets. Connector secrets are never visible here. */
-  secrets: { get(name: string): Promise<string | undefined> };
   log(msg: string): void;
-  /**
-   * Records something this worker made outside Night Shift (an issue, a PR, a branch, a note, a
-   * file) on the work's links. With `undo`, cancelling the work reverses it.
-   */
+  /** Records something made outside Night Shift; with `undo`, cancelling the item reverses it. */
   created(link: { connector: string; ref: string; url?: string; title?: string; role: string; undo?: UndoCall }): void;
   workspace: { dir(): string };
   z: Zod;
-  /** A test run: write tools are refused and nothing is saved. */
-  dryRun: boolean;
-  /**
-   * The kinds of work this item's pipeline can route: its routes plus what enabled builders accept.
-   * Triage chooses from these, so it never invents a type no builder takes.
-   */
-  routes: { type: string; target?: string; description?: string }[];
+  signal: AbortSignal;
 }
 
-/** A ready-made starting config for a worker module ("Folder intake" for the generic triage). */
-export interface WorkerPreset {
+/** A function's answer: the output to take (and fields to write), wait and check again, or ask you. */
+export type FunctionResult = { output: string; fields?: Record<string, unknown> } | { wait: number } | NeedsYou;
+
+export interface FunctionModule {
+  kind: "function";
+  /** The name steps use, e.g. "match-app". Saved pipelines refer to it; don't change it. */
   name: string;
   title: string;
   description?: string;
-  config: unknown;
-  accepts?: { type: string; target?: string; description?: string }[];
-}
-
-export interface AskedQuestion {
-  id: number;
-  question: string;
-  /** When it was asked (ms since epoch). Replies before this aren't answers. */
-  askedAt: number;
-}
-
-export interface WorkerModule {
-  kind: "worker";
-  /** Module name, e.g. "generic-triage", "code-builder". */
-  name: string;
-  title: string;
-  role: Role;
-  description?: string;
+  /** The step kind that can use it. */
+  step: "triage" | "action" | "monitor" | "build";
+  /** Its outputs (besides error and needs you). */
+  outputs: string[];
   configSchema?: SchemaFactory;
-  /**
-   * Config keys (top-level strings) that hold prompts the owner writes. Night Shift keeps their
-   * version history, lets each come from a file instead, and records which version a run used.
-   */
-  prompts?: string[];
-  /**
-   * Secrets each worker of this module needs (an API key for a service it calls directly, say).
-   * They're set per worker in Settings → Workers and read with `ctx.secrets.get(name)`.
-   */
-  secrets?: string[];
-  /** One line per secret, shown next to it in Settings: what it is and where to get it. */
-  secretHelp?: Record<string, string>;
-  presets?: WorkerPreset[];
-  triage?(work: WorkView, ctx: Ctx): Promise<TriageOutcome>;
-  build?(work: WorkView, ctx: Ctx): Promise<BuildOutcome>;
-  deliver?(work: WorkView, ctx: Ctx): Promise<DeliverOutcome>;
-  check?(work: WorkView, ctx: Ctx): Promise<MonitorOutcome>;
-  /**
-   * Called when the work is cancelled, before `cleanup`: reverse what this worker did outside
-   * Night Shift that `ctx.created` didn't record (move files back, restore an edited file).
-   * Returns one line per thing undone or that couldn't be undone.
-   */
-  undo?(work: WorkView, ctx: Ctx): Promise<string[]>;
-  /**
-   * While the work waits on a question this worker asked (not an approval), Night Shift calls this
-   * every couple of minutes. Return an answer that arrived somewhere else, such as a reply on the
-   * issue, ticket or thread the question was posted to, and the question is answered with it; the
-   * owner can still answer in the app first. Return null while there's no relevant reply.
-   */
-  answerFrom?(work: WorkView, question: AskedQuestion, ctx: Ctx): Promise<{ text: string; by?: string } | null>;
-  /** Called once when the work ends (done, cancelled, failed), e.g. to remove a worktree. */
-  cleanup?(work: WorkView, ctx: Ctx): Promise<void>;
+  /** Fields it writes, as {name: type}, e.g. {app: "text"}. */
+  writes?: Record<string, string | { enum: string[] }>;
+  run(ctx: FunctionCtx): Promise<FunctionResult>;
+  /** Reverses what it did outside Night Shift that `created` didn't record. */
+  undo?(ctx: FunctionCtx): Promise<string[]>;
 }
 
-export type ModuleDef = ConnectorType | WorkerModule | ProviderModule;
+export type ModuleDef = ConnectorType | FunctionModule | ProviderModule;
 
 /** Identity helpers, for type checking in module files. */
 export const defineConnector = (d: ConnectorType) => d;
-export const defineWorker = (d: WorkerModule) => d;
+export const defineFunction = (d: FunctionModule) => d;
 export const defineProvider = (d: ProviderModule) => d;

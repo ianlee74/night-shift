@@ -100,7 +100,6 @@ const SCREENS: { name: string; page: PageId; params?: Params }[] = [
   { name: "Home", page: "overview" },
   { name: "Work", page: "work" },
   { name: "Needs you", page: "needs" },
-  { name: "Your check", page: "verify" },
   { name: "Pipelines", page: "pipelines" },
   { name: "Spend", page: "usage" },
   { name: "AI calls", page: "runs" },
@@ -330,12 +329,11 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       return note(`Opened work item #${id}.`);
     }
     const ok = <T,>(r: PromiseSettledResult<T[]>) => (r.status === "fulfilled" ? r.value : []);
-    const [p, w, c, wk] = await Promise.allSettled([pipelines(), exec<Named[]>("worker.list"), exec<Named[]>("connector.list"), exec<WorkItem[]>("work.list", { limit: 300 })]);
+    const [p, c, wk] = await Promise.allSettled([pipelines(), exec<Named[]>("connector.list"), exec<WorkItem[]>("work.list", { limit: 300 })]);
     const things: (Named & { what: string; open(): void })[] = [
       ...SCREENS.map((s) => ({ id: s.name, name: s.name, what: "screen", open: () => go(s.page, s.params) })),
       ...SETTINGS_TABS.map((t) => ({ id: t, name: `Settings: ${t}`, what: "settings", open: () => go("settings", { tab: t }) })),
       ...ok(p).map((x) => ({ id: x.id, name: x.name, what: "pipeline", open: () => go("pipelines", { id: x.id }) })),
-      ...ok(w).map((x) => ({ id: x.id, name: x.name, what: "worker", open: () => go("settings", { tab: "workers", id: x.id }) })),
       ...ok(c).map((x) => ({ id: x.id, name: x.name, what: "connector", open: () => go("settings", { tab: "connectors", id: x.id }) })),
       ...ok(wk).map((x) => ({ id: `#${x.id}`, name: x.title, what: `work · ${x.stage}`, open: () => go("work", { id: String(x.id) }) })),
     ];
@@ -447,7 +445,7 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       } else if (t.kind === "pipeline") {
         const p = await onePipeline(t.name, '/analyze [pipeline | work id | "spend"]');
         if (!p) return;
-        attach = [{ cmd: "pipeline.show", args: { id: p.id } }, { cmd: "pipeline.times", args: { id: p.id } }, { cmd: "work.list", args: { pipeline: p.id, limit: 60 } }, { cmd: "runs.list", args: { pipeline: p.id, limit: 40 } }, { cmd: "engine.attention" }];
+        attach = [{ cmd: "pipeline.show", args: { id: p.id } }, { cmd: "pipeline.live", args: { id: p.id } }, { cmd: "work.list", args: { pipeline: p.id, limit: 60 } }, { cmd: "runs.list", args: { pipeline: p.id, limit: 40 } }, { cmd: "engine.attention" }];
         question = `This is the pipeline "${p.name}": its settings, time and cost per stage, its newest work items and its latest AI calls.`;
       } else {
         attach = [{ cmd: "work.grid" }, { cmd: "engine.attention" }, { cmd: "usage.summary", args: { from: now - 7 * DAY, to: now, by: "pipeline", tzOffsetMin: tz, project: project.id ?? undefined } }];
@@ -541,7 +539,7 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       case "stop": {
         const p = await onePipeline(rest, `/${name} <pipeline>`);
         if (!p) return;
-        await exec("pipeline.automation", { id: p.id, on: name === "start" });
+        await exec(name === "start" ? "pipeline.start" : "pipeline.stop", { id: p.id });
         return note(name === "start" ? `Started ${p.name}: it now takes in and works by itself.${paused ? " Everything is paused, though, so nothing starts until you /resume." : ""}` : `Stopped ${p.name}: nothing new starts in it. Steps already running finish.`, "ok", [{ label: `Open ${p.name}`, run: () => go("pipelines", { id: p.id }) }]);
       }
       case "check": {

@@ -2,8 +2,9 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BUILTINS } from "../src/builtin/index.js";
 import { TASK_KINDS } from "../src/core/ai.js";
-import { TEMPLATES } from "../src/core/templates.js";
+import { EXAMPLES } from "../src/core/examples.js";
 import { BUILT_IN_SKILLS, referenceFor } from "../src/host/assistant.js";
+import { catalogParts } from "../src/host/designer.js";
 import { COMMANDS, WORK_STAGES } from "../src/renderer/assistant/slash.js";
 import { SECTIONS, SETTINGS_TABS } from "../src/shared/nav.js";
 import { headings, parse } from "../src/shared/markdown.js";
@@ -12,7 +13,7 @@ import { STAGE_LABELS } from "../src/shared/ui.js";
 /**
  * The user guide (docs/USER-GUIDE.md) is what Help shows and what the Assistant's AI is given as
  * its reference, so it must keep up with the app. These checks fail when something the app offers
- * isn't in the guide: a module, a template, a slash command, a section, a stage, a task kind.
+ * isn't in the guide: a module, an example, a slash command, a section, a stage, a task kind.
  * When one fails, document the new thing in the guide (see CLAUDE.md), don't loosen the test.
  */
 
@@ -20,13 +21,13 @@ const GUIDE = fs.readFileSync(new URL("../docs/USER-GUIDE.md", import.meta.url),
 const has = (s: string) => GUIDE.includes(s);
 
 describe("the user guide covers the app", () => {
-  it("names every built-in connector type, worker module and provider", () => {
-    const missing = BUILTINS.map((m) => (m.kind === "worker" ? m.name : m.type)).filter((n) => !has(`\`${n}\``));
+  it("names every built-in connector type and provider", () => {
+    const missing = BUILTINS.map((m) => (m.kind === "function" ? m.name : m.type)).filter((n) => !has(`\`${n}\``));
     expect(missing).toEqual([]);
   });
 
-  it("names every template", () => {
-    expect(TEMPLATES.map((t) => t.id).filter((id) => !has(`\`${id}\``))).toEqual([]);
+  it("names every example pipeline", () => {
+    expect(EXAMPLES.map((t) => t.id).filter((id) => !has(`\`${id}\``))).toEqual([]);
   });
 
   it("lists every slash command and built-in skill", () => {
@@ -83,12 +84,12 @@ describe("the Assistant's reference", () => {
   });
 
   it("adds the catalog, and the sections of named modules, for pipeline questions", () => {
-    const r = referenceFor("How do I set up a pipeline from Slack with a reply-builder?");
+    const r = referenceFor("How do I set up a pipeline from Slack with a script?");
     expect(r.text).toContain("<catalog>");
-    expect(r.text).toContain("### `reply-builder`");
+    expect(r.text).toContain("### `script`");
     expect(r.text).toContain("### `slack`");
-    expect(r.text).not.toContain("### `code-builder`");
-    expect(r.parts).toEqual(["the user guide", "catalog: slack", "catalog: reply-builder"]);
+    expect(r.text).not.toContain("### `github`");
+    expect(r.parts).toEqual(["the user guide", "catalog: slack", "catalog: script"]);
   });
 
   it("goes by the owner's words only, not the AI's answers", () => {
@@ -100,8 +101,12 @@ describe("the Assistant's reference", () => {
   });
 
   it("caps the catalog sections it carries", () => {
-    const r = referenceFor("a pipeline using " + TEMPLATES.map((t) => t.id).join(", ") + ", github, slack, folder, code-builder, reply-builder, generic-triage");
+    // Name every section, twice over (so the total passes the cap however small the catalog gets).
+    const names = [...catalogParts().parts.keys()];
+    const r = referenceFor("a pipeline using " + [...names, ...names].join(", "));
     expect(r.text.length - referenceFor("hi").text.length).toBeLessThan(45_000);
-    expect(r.text).toContain("left out for length");
+    // Each named section is either carried or listed as left out for length.
+    const left = /left out for length: ([^.]+)\./.exec(r.text)?.[1]?.split(", ") ?? [];
+    for (const n of names) expect(r.parts.includes(`catalog: ${n}`) || left.includes(n)).toBe(true);
   });
 });

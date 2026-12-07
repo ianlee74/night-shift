@@ -8,16 +8,15 @@ import { BudgetsTab } from "./settings/Budgets";
 import { ConnectorsTab } from "./settings/Connectors";
 import { ModelsTab } from "./settings/Models";
 import { ModulesTab } from "./settings/Modules";
-import { ReachMe } from "./settings/Notifications";
+import { OwnerCard } from "./settings/Owner";
 import { ProjectsTab } from "./settings/Projects";
 import { ProvidersTab } from "./settings/Providers";
-import { WorkersTab } from "./settings/Workers";
 import "./settings/settings.css";
 
 /**
- * Settings: connectors, workers, providers, models, budgets, modules and the app itself. Notices
- * that belong to a pipeline step are set in the pipeline's Flow editor; the app-wide ones live in
- * the App tab under "Where to reach me".
+ * Settings: the generic things pipelines use (connectors, providers, models, budgets, projects,
+ * modules) and the app itself (you, theme, starting, pause, steps at once, retention). Everything about one
+ * pipeline is on its canvas.
  */
 
 const TABS = SETTINGS_TABS;
@@ -26,33 +25,31 @@ type Tab = (typeof TABS)[number]["id"];
 export function Settings({ status }: { status: AppStatus | null }) {
   const nav = useNav();
   // Old links to the Notifications tab land where its settings moved to.
-  const asked = nav.params.tab === "notifications" ? "app" : nav.params.tab;
+  const asked = nav.params.tab === "notifications" || nav.params.tab === "owner" ? "app" : nav.params.tab;
   const first = TABS.some((t) => t.id === asked) ? (asked as Tab) : "connectors";
   const [tab, setTab] = useState<Tab>(first);
   // An id from a link applies to the tab it was opened with only.
   const id = tab === first ? nav.params.id : undefined;
-  const [addType, setAddType] = useState<string | undefined>(undefined);
   return (
     <div className="stack">
       <Tabs tabs={TABS} value={tab} onChange={(v) => setTab(v as Tab)} />
-      {tab === "connectors" && <ConnectorsTab initial={id} add={nav.params.add ?? addType} />}
-      {tab === "workers" && <WorkersTab initial={id} />}
+      {tab === "connectors" && <ConnectorsTab initial={id} add={nav.params.add} />}
       {tab === "providers" && <ProvidersTab initial={id} />}
       {tab === "models" && <ModelsTab />}
       {tab === "budgets" && <BudgetsTab />}
       {tab === "projects" && <ProjectsTab />}
       {tab === "modules" && <ModulesTab />}
-      {tab === "app" && <AppTab status={status} onAdd={(t) => (setAddType(t), setTab("connectors"))} />}
+      {tab === "app" && <AppTab status={status} />}
     </div>
   );
 }
 
-function AppTab({ status, onAdd }: { status: AppStatus | null; onAdd(type: string): void }) {
+function AppTab({ status }: { status: AppStatus | null }) {
   const [theme, setT] = useState<Theme>(getTheme());
   const paused = status?.paused ?? false;
   return (
     <div className="stack">
-      <ReachMe onAdd={onAdd} />
+      <OwnerCard />
       <section className="card">
         <h2>Theme</h2>
         <div className="row" role="radiogroup" aria-label="Theme">
@@ -86,6 +83,7 @@ function AppTab({ status, onAdd }: { status: AppStatus | null; onAdd(type: strin
           {paused ? "Resume all" : "Pause all work"}
         </button>
       </section>
+      <Limits />
       <Retention />
       {status && (
         <section className="card">
@@ -144,29 +142,68 @@ function Running() {
 
 const mb = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
-/** How long transcripts of finished work are kept, and the disk they use. */
-function Retention() {
-  const r = useCall<{ transcriptDays: number; disk: { bytes: number; items: number } }>("retention.get", {}, []);
+/** How many steps run at once on this PC, across all pipelines. */
+function Limits() {
+  const r = useCall<{ machineCap: number }>("limits.get", {}, ["config.changed"]);
   const act = useAction();
-  const [days, setDays] = useState<string | null>(null);
-  const shown = days ?? String(r.data?.transcriptDays ?? "");
+  const [cap, setCap] = useState<string | null>(null);
   return (
-    <section className="card">
-      <h2>Data retention</h2>
-      <p className="dim">
-        Usage, cost and timing records are kept forever. Transcripts of finished work (done, cancelled or failed) are removed after the days below; 0 keeps them.
-      </p>
+    <section className="card" data-testid="limits">
+      <h2>Steps at once</h2>
+      <p className="dim">The most steps that run at the same time, across all pipelines. More finishes sooner but uses more of this PC (and more AI at once). Running steps finish; the rest wait for a free slot.</p>
       <div className="row">
-        <Field label="Keep transcripts (days)">
-          <input type="number" className="mono" min={0} value={shown} onChange={(e) => setDays(e.target.value)} />
+        <Field label="Steps at once">
+          <input type="number" className="mono" min={1} max={32} value={cap ?? String(r.data?.machineCap ?? "")} onChange={(e) => setCap(e.target.value)} data-testid="machine-cap" />
         </Field>
         <button
           className="primary"
-          disabled={days === null || act.busy}
+          disabled={cap === null || act.busy}
+          onClick={() => void act.run(() => call("limits.set", { machineCap: Number(cap) }), "Saved.").then((x) => x && (setCap(null), r.reload()))}
+          data-testid="machine-cap-save"
+        >
+          Save
+        </button>
+      </div>
+      <Err error={act.error ?? r.error} />
+      {act.done && <p className="ok-text small">{act.done}</p>}
+    </section>
+  );
+}
+
+/** How long transcripts and full logs of finished work are kept, and the disk transcripts use. */
+function Retention() {
+  const r = useCall<{ transcriptDays: number; logDays: number; disk: { bytes: number; items: number } }>("retention.get", {}, []);
+  const act = useAction();
+  const [days, setDays] = useState<string | null>(null);
+  const [logs, setLogs] = useState<string | null>(null);
+  return (
+    <section className="card" data-testid="retention">
+      <h2>Data retention</h2>
+      <p className="dim">
+        Each item's path through its pipeline, and its cost and timing, are kept forever. Transcripts of finished work, and the full step and AI logs, are removed after the days below; 0 keeps
+        them.
+      </p>
+      <div className="row">
+        <Field label="Keep transcripts (days)">
+          <input type="number" className="mono" min={0} value={days ?? String(r.data?.transcriptDays ?? "")} onChange={(e) => setDays(e.target.value)} />
+        </Field>
+        <Field label="Keep full logs (days)">
+          <input type="number" className="mono" min={0} value={logs ?? String(r.data?.logDays ?? "")} onChange={(e) => setLogs(e.target.value)} data-testid="log-days" />
+        </Field>
+        <button
+          className="primary"
+          disabled={(days === null && logs === null) || act.busy}
           onClick={() =>
             void act
-              .run(() => call<{ pruned: { removed: number } }>("retention.set", { transcriptDays: Number(days) }), "Saved.")
-              .then((x) => (x && (setDays(null), r.reload())))
+              .run(
+                () =>
+                  call("retention.set", {
+                    ...(days !== null ? { transcriptDays: Number(days) } : {}),
+                    ...(logs !== null ? { logDays: Number(logs) } : {}),
+                  }),
+                "Saved.",
+              )
+              .then((x) => x && (setDays(null), setLogs(null), r.reload()))
           }
         >
           Save

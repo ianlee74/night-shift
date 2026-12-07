@@ -1,4 +1,4 @@
-import type { Comment, GitHub, Issue, IssueEvent, Permission, PullRequest, Review } from "../../src/github/client.js";
+import type { Comment, GitHub, Issue, Permission, PullRequest, Review } from "../../src/github/client.js";
 
 /**
  * In-memory GitHub for tests, adapted from Night Shift 1's (legacy/test/fakes.ts). Only what the
@@ -7,7 +7,6 @@ import type { Comment, GitHub, Issue, IssueEvent, Permission, PullRequest, Revie
 export class FakeGitHub {
   issues = new Map<string, Issue>();
   comments = new Map<string, Comment[]>();
-  events = new Map<string, IssueEvent[]>();
   prs: PullRequest[] = [];
   reviews = new Map<string, Review[]>();
   files = new Map<string, string>();
@@ -19,8 +18,8 @@ export class FakeGitHub {
   clock: () => Date = () => new Date();
   /** What blockedUntil() reports: set it to act as if GitHub rate-limited us. */
   blocked: Date | null = null;
-  /** Whether listOpenPRsIn({comments}) carries comments (false: as if a PR had too many). */
-  listingCarriesComments = true;
+  /** The app's slug when it plays a GitHub App sign-in (its bot co-authors commits). */
+  app: string | null = null;
   /** Fields every PR opened through createPR starts with (e.g. a review decision). */
   prDefaults: Partial<PullRequest> = {};
   /** Every call made through asGitHub(), by method name. */
@@ -104,6 +103,9 @@ export class FakeGitHub {
       async viewerLogin() {
         return self.login;
       },
+      async coAuthor() {
+        return self.app ? { name: `${self.app}[bot]`, email: `41+${self.app}[bot]@users.noreply.github.com` } : null;
+      },
       async repo(repo) {
         return { full_name: repo, default_branch: "main", private: false, permissions: { admin: true, push: true, pull: true } };
       },
@@ -146,18 +148,6 @@ export class FakeGitHub {
         self.writes.push(`comment ${repo}#${n}`);
         return self.comment(repo, n, body);
       },
-      async updateComment(_repo, id, body) {
-        self.writes.push(`edit ${id}`);
-        for (const list of self.comments.values()) {
-          const c = list.find((x) => x.id === id);
-          if (c) {
-            c.body = body;
-            c.updated_at = self.clock().toISOString();
-            return;
-          }
-        }
-        throw new Error(`no comment ${id}`);
-      },
       async addLabels(repo, n, labels) {
         self.writes.push(`label+ ${repo}#${n} ${labels.join(",")}`);
         const i = self.issues.get(`${repo}#${n}`);
@@ -182,9 +172,6 @@ export class FakeGitHub {
         const i = self.issue(repo, n);
         i.assignees = i.assignees.filter((a) => !logins.includes(a));
       },
-      async issueEvents(repo, n) {
-        return self.events.get(`${repo}#${n}`) ?? [];
-      },
       async closeIssue(repo, n) {
         self.writes.push(`close ${repo}#${n}`);
         self.issue(repo, n).state = "closed";
@@ -194,13 +181,6 @@ export class FakeGitHub {
       },
       async listOpenPRs(repo) {
         return self.prs.filter((p) => p.repo === repo && p.state === "OPEN").map((p) => structuredClone(p));
-      },
-      async listOpenPRsIn(repos, o) {
-        return repos.flatMap((repo) =>
-          self.prs
-            .filter((p) => p.repo === repo && p.state === "OPEN")
-            .map((p) => (o?.comments && self.listingCarriesComments ? { ...structuredClone(p), comments: structuredClone(self.comments.get(`${repo}#${p.number}`) ?? []) } : structuredClone(p))),
-        );
       },
       async getPR(repo, n) {
         const pr = self.pr(repo, n);
@@ -255,9 +235,6 @@ export class FakeGitHub {
       async deleteComment(repo, id) {
         self.writes.push(`delete-comment ${id}`);
         for (const [k, list] of self.comments) if (k.startsWith(`${repo}#`)) self.comments.set(k, list.filter((c) => c.id !== id));
-      },
-      async updatePRBody(repo, n, body) {
-        self.pr(repo, n)!.body = body;
       },
     };
     return new Proxy(impl as GitHub, {

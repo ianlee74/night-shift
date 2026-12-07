@@ -6,8 +6,7 @@ import "./settings.css";
 
 /**
  * Budgets: optional spending limits. A budget covers the app, one project (all its pipelines), one
- * pipeline or one provider for a day, week or month; at its limit new AI work there waits. The
- * per-item ceiling stops one work item and asks you. With a project chosen in the switcher, its
+ * pipeline or one provider for a day, week or month; at its limit new AI work there waits. With a project chosen in the switcher, its
  * budgets and its pipelines' come first.
  */
 
@@ -30,7 +29,6 @@ interface BudgetRow extends Budget {
 }
 interface List {
   budgets: BudgetRow[];
-  item: { usd: number | null; includeEquivalent: boolean };
 }
 type Named = { id: string; name: string; project?: string };
 
@@ -41,27 +39,21 @@ export function BudgetsTab() {
   const pipelines = useCall<Named[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
   const providers = useCall<Named[]>("provider.list", {}, ["config.changed", "app.ready"]);
   const [draft, setDraft] = useState<Budget[] | null>(null);
-  const [item, setItem] = useState<string | null>(null);
-  const [itemEq, setItemEq] = useState(false);
   const save = useAction();
   const project = useProject();
   useEffect(() => {
     if (list.data && draft === null) {
       setDraft(list.data.budgets.map(strip));
-      setItem(list.data.item.usd == null ? "" : String(list.data.item.usd));
-      setItemEq(list.data.item.includeEquivalent);
     }
   }, [list.data, draft]);
 
   if (list.error) return <Err error={list.error} />;
-  if (!list.data || !draft || item === null) return <Loading />;
+  if (!list.data || !draft) return <Loading />;
   const ps = pipelines.data ?? [];
   const pv = providers.data ?? [];
   const live = new Map(list.data.budgets.map((b) => [b.id, b]));
-  const saved = { b: list.data.budgets.map(strip), i: list.data.item.usd == null ? "" : String(list.data.item.usd), e: list.data.item.includeEquivalent };
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved.b) || item !== saved.i || itemEq !== saved.e;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(list.data.budgets.map(strip));
   const upd = (i: number, patch: Partial<Budget>) => setDraft(draft.map((b, j) => (j === i ? { ...b, ...patch } : b)));
-  const itemOk = item === "" || Number(item.replace(/^\$/, "")) > 0;
   const pj = project.projects;
   const targets = (scope: Budget["scope"]): Named[] => (scope === "project" ? pj : scope === "pipeline" ? ps : scope === "provider" ? pv : []);
   // With a project chosen: its own budgets and its pipelines' first, the rest after.
@@ -165,20 +157,13 @@ export function BudgetsTab() {
           {project.name && <span className="dim small">It starts as a budget for {project.name}; change its scope for another.</span>}
         </div>
       </section>
-      <section className="card">
-        <h2>Per work item</h2>
-        <Field label="Cost ceiling for one item (dollars)" help="When one item's cost reaches it, the item stops and asks you whether to continue, raise it or stop. A pipeline can set its own. Empty for none.">
-          <input className="mono" value={item} onChange={(e) => setItem(e.target.value)} placeholder="none" style={{ width: 120 }} />
-        </Field>
-        <Toggle on={itemEq} onChange={setItemEq} label="Count API-equivalent cost toward it" />
-      </section>
       <div className="row">
         <button
           className="primary"
-          disabled={!dirty || save.busy || !itemOk || draft.some((b) => !(b.limitUsd > 0) || (b.scope !== "app" && !b.target))}
+          disabled={!dirty || save.busy || draft.some((b) => !(b.limitUsd > 0) || (b.scope !== "app" && !b.target))}
           onClick={() =>
             void save
-              .run(() => call("budgets.set", { budgets: draft.map(strip), itemUsd: item === "" ? null : Number(item.replace(/^\$/, "")), itemIncludesEquivalent: itemEq }), "Saved.")
+              .run(() => call("budgets.set", { budgets: draft.map(strip) }), "Saved.")
               .then((r) => r && list.reload().then(() => setDraft(null)))
           }
         >
