@@ -505,7 +505,8 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   shows its fields, branches, step runs and timeline, and the Ask me card.
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, items per line,
   time and cost per step) and **Edit** (add steps, draw lines, Auto-arrange, an inspector per step; Save
-  checks the graph). Also the pipeline file, Test item on a trigger, examples, and the design chat.
+  checks the graph). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
+  opens the Assistant in design mode (below).
 - **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) and AI calls (`runs.list`).
 - **Settings:** connectors, providers, models, budgets, projects, modules, app (You, theme,
   global pause, steps at once, starting and updates, retention).
@@ -534,6 +535,24 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   (schema 8) through `assistant.session-save`, with the panel's entries (their buttons are data:
   a page to open, text to run, a command, or a change for a pipeline's editor) and the AI history; `assistant.sessions`,
   `assistant.session`, `assistant.session-archive` and `assistant.session-delete` back History.
+- **Designing a pipeline** is a mode of an Assistant conversation, started by `/design-pipeline`
+  (a skill of kind `design`) or Pipelines → Design a pipeline… (`designInAssistant` in `lib.ts`,
+  which the shell and the panel listen for). A `design` entry (`on: true|false`) marks where it
+  starts and stops; while on, plain text goes to the host's design chat (`src/host/designer.ts`)
+  instead of `assistant.ask`. That chat is the night-shift-pipeline skill run as an agent with only
+  Night Shift's own tools over the MCP bridge (read modules, examples and the catalog; write one
+  draft file into `<home>/pipelines`, checked at once with a dry-run `pipeline.import`). The panel
+  calls `design.start` lazily with `{project, history, draft}` (the conversation so far, and the
+  id of a draft written earlier in it, which the new chat may rewrite); the history and the
+  draft's YAML go with its first message, later ones resume the AI session. `design.say` returns
+  at once; the panel follows `design.changed` / `design.show` until the reply ends, then adds the
+  reply and any notes as entries and the turns to the conversation's AI history. The draft shows
+  as a `draft` entry (moved under the reply that checked it); its Import calls `design.import`
+  only when the check on the card is the chat's latest, and the import itself refuses a file
+  changed since that check. Chats live in memory, at most 20 (the oldest idle ones go, with their
+  folders under `<home>/designer`; folders left from a previous run go at start). The chat's id
+  is kept on the `design` entry, so a conversation reopened from History goes back to its chat
+  when it's still running and starts a new, seeded one when it isn't.
 
 ## Not built yet
 

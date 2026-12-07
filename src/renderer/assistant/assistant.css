@@ -88,8 +88,8 @@ body.as-resizing {
   margin-right: auto;
   box-sizing: border-box;
 }
-.as-design {
-  display: block;
+.as-draft .as-draft-summary p {
+  margin: 4px 0;
 }
 .as-hint {
   margin: 0;

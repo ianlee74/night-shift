@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Err, Field, Loading, Modal, type JsonSchema, type ModelsByProvider } from "../components";
-import { call, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
-import { DesignChat } from "./DesignChat";
+import { call, designInAssistant, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
 import { PipelineRows } from "./home/PipelineRows";
 import { ExportView, ImportBox } from "./pipeline/FileTab";
 import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
@@ -22,10 +21,8 @@ export type { Pipeline } from "./pipeline/types";
 export function Pipelines() {
   const nav = useNav();
   const [open, setOpen] = useState<string | null>(nav.params.id ?? null);
-  const [designing, setDesigning] = useState(nav.params.design === "1");
   if (open) return <Canvas key={open} id={open} onBack={() => setOpen(null)} />;
-  if (designing) return <DesignChat onBack={() => setDesigning(false)} onOpen={(id) => (setDesigning(false), setOpen(id))} />;
-  return <List onOpen={setOpen} onDesign={() => setDesigning(true)} />;
+  return <List onOpen={setOpen} />;
 }
 
 // ───────────────────────── list and new ─────────────────────────
@@ -37,7 +34,7 @@ interface Example {
   yaml: string;
 }
 
-function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void }) {
+function List({ onOpen }: { onOpen(id: string): void }) {
   const project = useProject();
   const examples = useCall<Example[]>("example.list", {}, []);
   const [making, setMaking] = useState<"empty" | "import" | null>(null);
@@ -72,7 +69,9 @@ function List({ onOpen, onDesign }: { onOpen(id: string): void; onDesign(): void
           {project.name && <span> It goes in {project.name}.</span>}
         </p>
         <div className="row" style={{ gap: 8 }}>
-          <button onClick={onDesign}>Design a pipeline…</button>
+          <button onClick={designInAssistant} data-testid="design-pipeline" title="Opens the Assistant, where you say what you want and it designs the pipeline with you">
+            Design a pipeline…
+          </button>
           <button onClick={() => setMaking("empty")} data-testid="new-empty">
             Start empty…
           </button>
