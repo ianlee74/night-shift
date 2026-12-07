@@ -141,6 +141,19 @@ export const pipelineEditor = () => openEditor;
 export function offerChange(pipeline: string, config: unknown) {
   waiting = { pipeline, config };
 }
+/**
+ * Pipelines → Design a pipeline… : opens the Assistant and turns its conversation into a pipeline
+ * design, ready to type. The shell opens the panel; the panel starts designing.
+ */
+const DESIGN_EVENT = "ns:design-pipeline";
+export function designInAssistant() {
+  window.dispatchEvent(new Event(DESIGN_EVENT));
+}
+export function onDesignInAssistant(f: () => void): () => void {
+  window.addEventListener(DESIGN_EVENT, f);
+  return () => window.removeEventListener(DESIGN_EVENT, f);
+}
+
 /** The canvas registers itself while it's open, and takes a change left for it. */
 export function useEditorHandle(h: PipelineEditor) {
   const ref = useRef(h);

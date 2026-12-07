@@ -103,7 +103,7 @@ With no providers and no pipelines, Home shows **Three things before the first s
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
 3. **Make your first pipeline** → **Start from an example or design one** (Pipelines): start from
-   an example, design one in a chat, import a file or start empty.
+   an example, design one with the Assistant, import a file or start empty.
 
 ### A safe way to bring a pipeline up
 
@@ -244,12 +244,9 @@ card. Click a pipeline to open its canvas.
 
   Examples name their connections by id (`slack`, `github`). Make those in Settings → Connectors,
   or change the steps after it's made.
-- **Design a pipeline…:** a chat with your AI provider (the same as the Assistant's
-  `/design-pipeline`). It asks about one topic at a time, writes a draft pipeline file and checks
-  it. The **Draft** card shows what it would make, the secrets to set and whether it passes its
-  check (**Check again** re-checks it); **Import** makes it, Stopped, and **Set secrets…** takes
-  you to them. The designer can't import or change settings on its own, and never needs a password:
-  don't paste secrets into the chat.
+- **Design a pipeline…:** opens the Assistant, ready for you to say what you want (the same as
+  typing `/design-pipeline` there). See [Designing a pipeline with the
+  Assistant](#designing-a-pipeline-with-the-assistant).
 - **Start empty…:** a **Name**, then **Make it**. Lay it out on the canvas.
 - **Import a file…:** paste a pipeline file, **Check it**, then **Import, stopped**. The result
   lists what it made and the secrets to set.
@@ -1010,6 +1007,34 @@ isn't a valid pipeline isn't offered; a line under the answer says why. The AI c
 connections that already exist; when a change needs a new one or a secret, it tells you what to
 set up first.
 
+### Designing a pipeline with the Assistant
+
+**Design a pipeline…** (Pipelines) or `/design-pipeline` turns the conversation that's open into a
+pipeline design; a line under the Assistant's header says "Designing a pipeline". Type what you want
+Night Shift to do, e.g. "Watch issues labelled needs-docs in my repo and write the docs" (or put it
+right after the command: `/design-pipeline watch my support channel…`). The designer is told what
+was said earlier in the conversation, so you can talk an idea through with the Assistant first and
+then start designing.
+
+The designer asks about one topic at a time, then writes a draft pipeline file to the `pipelines`
+folder in the data folder and checks it with a dry run. While it works, a line says what it's doing;
+**Stop** (next to **Send**) stops its reply. Each message you send is one AI call, routed like the
+Assistant's (task kind `default`).
+
+The **Draft** card in the conversation shows what the draft would make (its pipelines and steps,
+new connectors and presets, the secrets to set) and whether it passes its check. **Check again**
+checks the file again (e.g. after you edited it by hand). **Import** makes it, Stopped, in the
+project you are looking at; a line then offers **Open** for each pipeline and **Set secrets…**. If
+the file changed since the card was shown, Import shows the new check instead and you click it
+again. A draft can be imported once; to change that pipeline afterwards, edit it on its
+canvas (or ask the designer for a new draft with another id). The designer can't import or change settings on its own, and never needs a password or key:
+don't paste secrets into the conversation (one that looks like a key or token is refused).
+
+Slash commands still work while designing. **Stop designing** goes back to asking the Assistant
+questions in the same conversation; `/clear` or **New** starts a fresh one. A design conversation
+is saved in **History** like any other. Reopen it and carry on: if Night Shift has restarted since,
+the designer is given the conversation and its draft again, and may rewrite that draft.
+
 ### Conversations and History
 
 Every conversation is saved as you go. **New** (or `/clear`) starts a fresh one; the AI forgets the
@@ -1053,7 +1078,8 @@ model, tokens and cost; **Spend → AI calls** lists them all.
   nothing after it, it looks at the pipeline or work item you have open (or everything, if none).
 - `/explain [work id]`: explains why a work item ended up where it is. Without an id, it explains
   the item you have open in Work.
-- `/design-pipeline`: opens the pipeline designer chat.
+- `/design-pipeline [what you want]`: designs a pipeline with you in this conversation (see
+  [Designing a pipeline with the Assistant](#designing-a-pipeline-with-the-assistant)).
 - `/script-connector`: opens the script connector setup, where the AI helps write the script.
 
 **Your own skills** are folders in the skills folder (`/skills` shows where, with **Open the skills
