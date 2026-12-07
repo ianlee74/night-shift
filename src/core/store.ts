@@ -156,6 +156,13 @@ const MIGRATIONS: string[] = [
   CREATE TABLE trigger_keys (pipeline TEXT NOT NULL, trigger TEXT NOT NULL, key TEXT NOT NULL, work_id INTEGER, fired_at INTEGER NOT NULL, PRIMARY KEY (pipeline, trigger, key));
   CREATE TABLE created_refs (pipeline TEXT NOT NULL, connector TEXT NOT NULL, ref TEXT NOT NULL, work_id INTEGER, PRIMARY KEY (pipeline, connector, ref));
   `,
+  // 8: the Assistant's saved conversations (its History), as the panel shows them.
+  `
+  CREATE TABLE assistant_sessions (
+    id INTEGER PRIMARY KEY, title TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    archived_at INTEGER, entries TEXT NOT NULL, history TEXT NOT NULL
+  );
+  `,
 ];
 
 /** One saved version of a worker's prompt. `source` is "app" or "file:<path>". */

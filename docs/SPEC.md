@@ -508,6 +508,11 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   the work item in the inspector through `useViewing`, and the Assistant attaches that pipeline's
   `pipeline.show`, `pipeline.live`, `work.list` and `runs.list`, or the item's `work.show`, with a
   note naming it. Each ask's provider, model, tokens and cost are written to the host log.
+  A question goes to the AI as soon as it's sent (Ctrl+Enter); there is no confirm step for AI, only for
+  `/run` of a write command. Conversations are saved as they go in the `assistant_sessions` table
+  (schema 8) through `assistant.session-save`, with the panel's entries (their buttons are data:
+  a page to open, text to run, or a command) and the AI history; `assistant.sessions`,
+  `assistant.session`, `assistant.session-archive` and `assistant.session-delete` back History.
 
 ## Not built yet
 
