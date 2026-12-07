@@ -181,10 +181,10 @@ export class Engine {
 
   /** What the validator needs to know about this install: connections and functions. */
   checkContext(): CheckContext {
-    const connectors = new Map<string, { type: string; replyable: boolean; trigger: boolean }>();
+    const connectors = new Map<string, { type: string; replyable: boolean; reactable: boolean; trigger: boolean }>();
     for (const c of this.store.listConfig("connector")) {
       const t = this.d.registry.connectors.get(c.type);
-      connectors.set(c.id, { type: c.type, replyable: !!t?.replyable, trigger: !!t?.intakeQuery || c.type === "folder" || c.type === "mcp" || c.type === "script" });
+      connectors.set(c.id, { type: c.type, replyable: !!t?.replyable, reactable: !!t?.reactable, trigger: !!t?.intakeQuery || c.type === "folder" || c.type === "mcp" || c.type === "script" });
     }
     const functions = new Map<string, { kind: string; outputs: string[] }>();
     for (const [name, f] of this.d.registry.functions) functions.set(name, { kind: f.step, outputs: f.outputs });
@@ -197,7 +197,7 @@ export class Engine {
     for (const c of extra) {
       if (ctx.connectors.has(c.id)) continue;
       const t = this.d.registry.connectors.get(c.type);
-      ctx.connectors.set(c.id, { type: c.type, replyable: !!t?.replyable, trigger: !!t?.intakeQuery || c.type === "folder" || c.type === "mcp" || c.type === "script" });
+      ctx.connectors.set(c.id, { type: c.type, replyable: !!t?.replyable, reactable: !!t?.reactable, trigger: !!t?.intakeQuery || c.type === "folder" || c.type === "mcp" || c.type === "script" });
     }
     return checkPipeline(p, ctx);
   }
@@ -694,6 +694,7 @@ ${shape}`,
   private async action(w: WorkRow, b: BranchRow, step: Step, g: PipelineConfig, sr: number, signal: AbortSignal): Promise<StepOut> {
     const env = this.env(w);
     if (step.function === "reply-to-source") return this.replyToSource(w, step, sr);
+    if (step.function === "react-to-source") return this.reactToSource(w, step, sr);
     if (step.function === "git-push") return this.gitPush(w, step, g, sr);
     if (step.function) return this.runFunction(w, b, step, sr, signal, step.function);
     if (!step.connector || !step.tool) throw new Error("An action needs a connection and a tool, or a function");
@@ -763,6 +764,34 @@ ${shape}`,
         this.recordCreated(w.id, { connector: w.origin_connector, ref, url: r.url, title: "reply", role: "reply", created: true, ...(r.undo ? { undo: r.undo } : {}) });
       });
     }
+    return { kind: "output", output: "done", result };
+  }
+
+  /** Adds (or removes) an emoji reaction on the message the item came from. */
+  private async reactToSource(w: WorkRow, step: Step, sr: number): Promise<StepOut> {
+    const inp = (step.input ?? {}) as { emoji?: string; remove?: boolean };
+    const emoji = fillTemplate(String(inp.emoji ?? ""), this.env(w).path)
+      .trim()
+      .replace(/^:+|:+$/g, "");
+    if (!emoji) throw new Error("React to source has no emoji: its emoji came out empty");
+    const remove = !!inp.remove;
+    const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
+    if (!impl.react) throw new Error(`Items from "${w.origin_connector}" can't take an emoji reaction`);
+    const origin = { ref: w.origin_ref, url: w.origin_url ?? undefined, data: w.origin_data ? JSON.parse(w.origin_data) : undefined };
+    const tool = remove ? "unreact" : "react";
+    this.runs.noteInput(sr, { [tool]: { connector: w.origin_connector, ref: w.origin_ref, emoji } });
+    const started = Date.now();
+    let result: unknown;
+    try {
+      result = await impl.react(origin, emoji, { remove });
+      this.runs.logTool({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool, access: "write", input: { ref: w.origin_ref, emoji }, result: scrub(result), ok: true, ms: Date.now() - started });
+    } catch (e) {
+      this.runs.logTool({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool, access: "write", input: { ref: w.origin_ref, emoji }, ok: false, error: (e as Error).message, ms: Date.now() - started });
+      throw e;
+    }
+    // A reaction is no item of its own (no echo guard), but it's recorded so Cancel can take it away.
+    const r = result as { ref?: unknown; undo?: UndoCall } | null;
+    if (r && typeof r.ref === "string" && r.undo) this.recordCreated(w.id, { connector: w.origin_connector, ref: r.ref, title: `:${emoji}:`, role: "reaction", created: true, undo: r.undo });
     return { kind: "output", output: "done", result };
   }
 
