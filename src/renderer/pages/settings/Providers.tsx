@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../components";
-import { call, cls, useAction, useCall } from "../../lib";
+import { call, cls, LIVE, useAction, useCall } from "../../lib";
 import { ProviderIcon } from "./ProviderIcon";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
 import "./settings.css";
@@ -40,7 +40,7 @@ interface Problem {
 
 export function ProvidersTab({ initial }: { initial?: string }) {
   const list = useCall<Provider[]>("provider.list", {}, ["config.changed", "app.ready"]);
-  const problems = useCall<Problem[]>("engine.attention", {});
+  const problems = useCall<Problem[]>("engine.attention", {}, [...LIVE, "provider.signed-out"]);
   const mods = useModules();
   const [sel, setSel] = useState<string | null>(initial ?? null);
   const [draft, setDraft] = useState<Provider | null>(null);
