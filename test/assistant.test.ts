@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
-import { assistantCommands, attachProblem, buildPrompt, parseDataEntry, parseSkillFile } from "../src/host/assistant.js";
+import { assistantCommands, attachProblem, buildPrompt, parseDataEntry, parseSkillFile, sessionTitle } from "../src/host/assistant.js";
 import { coreCommands, dispatch, type CommandTable } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
 import { analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId } from "../src/renderer/assistant/slash.js";
@@ -293,5 +293,66 @@ describe("assistant.skills", () => {
     expect((await run("assistant.ask", { skill: "design-pipeline" })).error.code).toBe("bad_args");
     expect((await run("assistant.ask", { skill: "nope" })).error.code).toBe("bad_args");
     expect(calls()).toHaveLength(1);
+  });
+});
+
+describe("saved conversations", () => {
+  it("reads a multi-line message as one question or one command", () => {
+    expect(parseInput("why did #12 fail?\nand #13?")).toEqual({ kind: "question", text: "why did #12 fail?\nand #13?" });
+    expect(parseInput("/explain 12\nkeep it short")).toEqual({ kind: "slash", name: "explain", rest: "12\nkeep it short" });
+  });
+
+  it("titles a conversation by the first thing typed in it", () => {
+    expect(sessionTitle([])).toBe("New conversation");
+    expect(sessionTitle([{ kind: "note", text: "x" }, { kind: "you", text: "  why did\n #12  fail? " }, { kind: "you", text: "later" }])).toBe("why did #12 fail?");
+    expect(sessionTitle([{ kind: "you", text: "a".repeat(200) }])).toHaveLength(80);
+  });
+
+  it("saves, lists, reopens, archives and deletes conversations", async () => {
+    const { run } = setup();
+    const entries = [
+      { id: 1, kind: "you", text: "what failed?" },
+      { id: 2, kind: "note", text: "Opened Work.", actions: [{ label: "Open #3", go: { page: "work", params: { id: "3" } } }] },
+    ];
+    const history = [{ who: "you", text: "what failed?" }, { who: "ai", text: "Two items." }, { who: "bot", text: "dropped" }];
+    const a = await run("assistant.session-save", { entries, history });
+    expect(a.ok, JSON.stringify(a.error)).toBe(true);
+    expect(a.result.title).toBe("what failed?");
+    const id = a.result.id;
+    const b = await run("assistant.session-save", { entries: [{ id: 1, kind: "you", text: "/status" }] });
+    // Saving again with its id updates the same conversation.
+    const again = await run("assistant.session-save", { id, entries: [...entries, { id: 3, kind: "you", text: "and why?" }], history });
+    expect(again.result.id).toBe(id);
+
+    const list = (await run("assistant.sessions")).result;
+    expect(list.map((s: any) => s.id).sort()).toEqual([id, b.result.id].sort());
+    expect(list.find((s: any) => s.id === id)).toMatchObject({ title: "what failed?", messages: 2, archivedAt: null });
+
+    const one = (await run("assistant.session", { id })).result;
+    expect(one.entries).toHaveLength(3);
+    expect(one.entries[1].actions[0].go).toEqual({ page: "work", params: { id: "3" } });
+    expect(one.history).toEqual([{ who: "you", text: "what failed?" }, { who: "ai", text: "Two items." }]);
+
+    expect((await run("assistant.session-archive", { id })).ok).toBe(true);
+    expect((await run("assistant.sessions")).result.map((s: any) => s.id)).toEqual([b.result.id]);
+    expect((await run("assistant.sessions", { archived: true })).result.map((s: any) => s.id)).toEqual([id]);
+    expect((await run("assistant.session-archive", { id, archived: false })).ok).toBe(true);
+    expect((await run("assistant.sessions", { archived: true })).result).toEqual([]);
+
+    expect((await run("assistant.session-delete", { id })).ok).toBe(true);
+    expect((await run("assistant.session", { id })).error.code).toBe("not_found");
+    expect((await run("assistant.session-delete", { id })).error.code).toBe("not_found");
+    expect((await run("assistant.session-save", { id, entries })).error.code).toBe("not_found");
+    expect((await run("assistant.session-save", { entries: "nope" })).error.code).toBe("bad_args");
+    expect((await run("assistant.session", { id: "x" })).error.code).toBe("bad_args");
+  });
+
+  it("doesn't keep a key or token typed into a conversation", async () => {
+    const { run } = setup();
+    const key = "sk-ant-" + "a".repeat(30);
+    const r = await run("assistant.session-save", { entries: [{ id: 1, kind: "you", text: `my key is ${key}` }], history: [{ who: "you", text: key }] });
+    expect(r.result.title).toBe("my key is [secret]");
+    const one = (await run("assistant.session", { id: r.result.id })).result;
+    expect(JSON.stringify(one)).not.toContain(key);
   });
 });
