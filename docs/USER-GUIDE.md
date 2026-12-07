@@ -102,7 +102,7 @@ With no providers and no pipelines, Home shows **Three things before the first s
    on this computer, or an API key for Claude Code, the Anthropic API, OpenAI or TypeSafe.ai.
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
-3. **Make your first pipeline** → **Start from a template or design one** (Pipelines): start from
+3. **Make your first pipeline** → **Start from an example or design one** (Pipelines): start from
    an example, design one in a chat, import a file or start empty.
 
 ### A safe way to bring a pipeline up

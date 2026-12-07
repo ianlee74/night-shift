@@ -1,7 +1,7 @@
 /** Data shapes of the UI's report commands (host → renderer): the overview grid, runs and usage. */
 
 /** The grid's columns, in pipeline order. `failed` counts items that failed in the last day. */
-export const GRID_STAGES = ["intake", "triaging", "ready", "waiting", "building", "verifying", "delivering", "monitoring", "needs_you", "failed"] as const;
+export const GRID_STAGES = ["running", "needs_you", "failed"] as const;
 export type GridStage = (typeof GRID_STAGES)[number];
 
 /** The stages a work item can be in, as the app shows them. */
@@ -13,16 +13,6 @@ export const STAGE_LABELS: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
-/** Expected seconds per stage when the pipeline sets none (0: no limit). */
-export const DEFAULT_EXPECTED: Record<string, number> = {
-  intake: 15 * 60,
-  triaging: 30 * 60,
-  ready: 15 * 60,
-  waiting: 60 * 60,
-  building: 2 * 3600,
-  delivering: 30 * 60,
-  monitoring: 0,
-};
 /** Samples a stage needs before "auto" follows them. */
 export const AUTO_MIN_SAMPLES = 10;
 
@@ -37,7 +27,7 @@ export interface StageStat {
   p90Usd?: number;
 }
 
-/** gray: normal; amber: waiting on you or over its expected time; red: failed or stuck (3× over). */
+/** gray: normal; amber: waiting on you; red: failed, or waiting on you for over a day. */
 export type CellState = "normal" | "amber" | "red";
 
 export interface GridCell {
@@ -67,7 +57,7 @@ export interface AttentionItem {
 /** A Needs attention row: one cause, its items, and one action. */
 export interface AttentionGroup {
   key: string;
-  kind: "failed" | "overdue" | "costly" | "unrouted" | "approvals" | "questions" | "verify";
+  kind: "failed" | "costly" | "approvals" | "questions";
   severity: "amber" | "red";
   title: string;
   items: AttentionItem[];

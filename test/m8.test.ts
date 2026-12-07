@@ -72,11 +72,11 @@ function setup() {
 }
 
 describe("work.grid", () => {
-  it("counts by pipeline and stage, colours cells by age and lists what needs attention", async () => {
+  it("counts by pipeline and stage, colours cells and lists what needs attention", async () => {
     const { s, call, work } = setup();
-    work("fresh build", "building", 10 * MIN);
-    work("slow build", "building", 3 * HOUR); // over the default 2h, under 6h: amber
-    work("stuck build", "building", 4 * HOUR, "side"); // 4h is amber too
+    work("fresh run", "running", 10 * MIN);
+    work("long run", "running", 30 * HOUR); // running long isn't a problem on its own
+    work("side run", "running", 4 * HOUR, "side");
     work("broke", "failed", 2 * HOUR);
     work("old broke", "failed", 3 * DAY); // in attention (this week), not in the 24h grid
     work("done one", "done", HOUR);
@@ -84,34 +84,32 @@ describe("work.grid", () => {
     s.addNeeds(q, "triaging", "tri", "Which one?", ["a", "b"], []);
     const ap = work("approve me", "needs_you", 2 * DAY, "side");
     s.db.prepare("UPDATE needs SET created_at = ? WHERE id = ?").run(T0 - 2 * DAY, s.addNeeds(ap, "triaging", "tri", "Create it?", undefined, [{ connector: "tix", tool: "create", input: {}, summary: "Create" }]));
-    work("waits", "waiting", 5 * MIN);
-    work("waits too", "waiting", 5 * MIN);
 
     const g = await call<WorkGrid>("work.grid");
-    expect(g.totals).toEqual({ active: 7, needsYou: 2, failed24h: 1, done24h: 1 });
+    expect(g.stages).toEqual(["running", "needs_you", "failed"]);
+    expect(g.totals).toEqual({ active: 5, needsYou: 2, failed24h: 1, done24h: 1 });
     const main = g.rows.find((r) => r.pipeline === "main")!;
-    expect(main.cells.building).toMatchObject({ count: 2, oldestSince: T0 - 3 * HOUR, state: "amber" });
+    expect(main.cells.running).toMatchObject({ count: 2, oldestSince: T0 - 30 * HOUR, state: "normal" });
     expect(main.cells.failed).toMatchObject({ count: 1, state: "red" });
     expect(main.cells.needs_you).toMatchObject({ count: 1, state: "amber" });
-    expect(main.cells.waiting.count).toBe(2);
     const side = g.rows.find((r) => r.pipeline === "side")!;
     expect(side.automation).toBe(true);
-    expect(side.cells.building.state).toBe("amber");
+    expect(side.cells.running).toMatchObject({ count: 1, state: "normal" });
     expect(side.cells.needs_you.state).toBe("red"); // over a day
 
     const kinds = g.attention.map((a) => a.kind);
     expect(kinds.slice(0, 2).sort()).toEqual(["approvals", "failed"]); // the red ones first
+    expect(kinds.sort()).toEqual(["approvals", "failed", "questions"]);
     expect(g.attention.find((a) => a.kind === "failed")!.items.map((i) => i.title).sort()).toEqual(["broke", "old broke"]);
     expect(g.attention.find((a) => a.kind === "questions")!.items[0]).toMatchObject({ title: "asks", detail: "Which one?" });
-    expect(g.attention.find((a) => a.kind === "overdue")!.items.map((i) => i.title)).toEqual(["stuck build", "slow build"]);
   });
 
   it("says nothing needs attention when all is well", async () => {
     const { call, work } = setup();
-    work("fresh", "building", MIN);
+    work("fresh", "running", MIN);
     const g = await call<WorkGrid>("work.grid");
     expect(g.attention).toEqual([]);
-    expect(g.rows.find((r) => r.pipeline === "main")!.cells.building.state).toBe("normal");
+    expect(g.rows.find((r) => r.pipeline === "main")!.cells.running.state).toBe("normal");
   });
 });
 

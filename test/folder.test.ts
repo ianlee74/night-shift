@@ -183,21 +183,14 @@ describe("Folder connector", () => {
     expect(woke).toBeGreaterThan(0);
   });
 
-  it("claims with a file: once per holder, released only by its holder, stale claims taken over", async () => {
+  it("opens from an old config that still has the claim setting, and claims nothing", async () => {
+    // Claims went with the old engine: pipelines don't claim items in the source.
     const dir = tmp("ns-folder-");
+    put(dir, "inbox/a.txt", "hello");
     const f = await open({ dir, watch: false, claimStaleHours: 1 });
-    expect(f.claimMethods).toEqual(["claim-file"]);
-    expect(await f.claim!("inbox/a.txt", "claim-file", "m1")).toBe(true);
-    expect(await f.claim!("inbox/a.txt", "claim-file", "m1")).toBe(true);
-    expect(await f.claim!("inbox/a.txt", "claim-file", "m2")).toBe(false);
-    await f.release!("inbox/a.txt", "claim-file", "m2");
-    expect(await f.claim!("inbox/a.txt", "claim-file", "m2")).toBe(false);
-    await f.release!("inbox/a.txt", "claim-file", "m1");
-    expect(await f.claim!("inbox/a.txt", "claim-file", "m2")).toBe(true);
-    // m2's claim goes stale (its machine went away): m3 takes it over.
-    const file = path.join(dir, ".night-shift", "claims", fs.readdirSync(path.join(dir, ".night-shift", "claims"))[0]!);
-    fs.writeFileSync(file, JSON.stringify({ ref: "inbox/a.txt", holder: "m2", at: new Date(Date.now() - 2 * 3600_000).toISOString() }));
-    expect(await f.claim!("inbox/a.txt", "claim-file", "m3")).toBe(true);
+    expect("claim" in f || "claimMethods" in f).toBe(false);
+    expect(await f.status!()).toMatchObject({ ok: true });
+    expect(fs.existsSync(path.join(dir, ".night-shift", "claims"))).toBe(false);
   });
 });
 
