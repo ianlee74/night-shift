@@ -63,6 +63,10 @@ but doesn't start.
   `changedItems`, or the connector type's default, decides: `ignore` (the folder connector's
   default), `new` (a new item), or `append` (Freshdesk and Slack: the change is added to the open
   item's timeline).
+- **Answered at the source:** a connector may mark an item `answered` (Slack: the bot has posted in
+  the thread since its latest request). Such an item never starts new work, in any pipeline, and
+  under `new` it isn't a new item; under `append` or `ignore` the change is handled as usual. It
+  isn't marked seen while it has no item, so a later request still starts work.
 
 ### Steps
 
@@ -384,7 +388,7 @@ is always the implicit last step. A provider can't fail over to itself.
 | `discord` | connector | `send` to a Discord channel webhook, mentions off. |
 | `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. |
 | `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags. Replyable. |
-| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread; channels, @mentions, reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`). Replyable. |
+| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`). Replyable. |
 | `github` | connector | One or more repos; open issues by label or search as intake; issue and PR tools. Replyable. See [GITHUB.md](GITHUB.md). |
 | `claude-code`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |

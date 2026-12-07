@@ -99,7 +99,11 @@ connector like this (its README still describes the old notification settings).
 - **`ref`** is the item's stable id in the source system. Night Shift remembers the refs each
   pipeline has taken in, so the same ref isn't offered twice.
 - **`version`** changes when the item changes (a hash, or `updated_at`). The trigger's
-  `changedItems` setting (or the type's default) decides what then happens.
+  `changedItems` setting (or the type's default) decides what then happens. Leave your own
+  bot's posts out of it, or each reply you make looks like a change.
+- **`answered: true`** says the source shows it was already dealt with (Slack: the bot has replied
+  in the thread since the latest request). Night Shift never starts new work from it, in any
+  pipeline; a change still reaches the item that took it under `append`.
 - **`cursor`** is yours: a timestamp or a page token. Night Shift saves it between polls.
 - **`intakeQuery`** is what a connector trigger's `query` looks like, drawn as a form.
 - **Push:** if the system can tell you when something changes (a file watcher, a socket), call
