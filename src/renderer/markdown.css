@@ -63,6 +63,44 @@
   background: none;
   padding: 0;
 }
+.md .md-code-wrap {
+  position: relative;
+  margin: 0 0 10px;
+}
+.md .md-code-wrap > pre.md-code {
+  margin: 0;
+}
+.md .md-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--dim);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s;
+}
+.md .md-copy:hover {
+  color: var(--text);
+}
+.md .md-copy.done {
+  color: var(--ok);
+}
+.md .md-copy.failed {
+  color: var(--bad);
+}
+.md .md-code-wrap:hover .md-copy,
+.md .md-copy:focus-visible {
+  opacity: 1;
+}
 .md blockquote {
   border-left: 3px solid var(--accent);
   padding: 4px 12px;
