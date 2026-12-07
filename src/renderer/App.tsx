@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
 import { cls, NavContext, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, type Nav, type PageId, type Params, type ProjectScope } from "./lib";
-import { Flow } from "./pages/Flow";
-import { Lanes } from "./pages/Lanes";
 import { Overview } from "./pages/Overview";
 import { Assistant } from "./assistant/Assistant";
 import { Pipelines } from "./pages/Pipelines";
@@ -171,11 +169,7 @@ export function App() {
             )}
             {p === "overview" ? (
               <Overview key={key} />
-            ) : p === "flow" ? (
-              <Flow key={key} />
-            ) : p === "lanes" ? (
-              <Lanes key={key} />
-            ) : p === "work" || p === "needs" || p === "verify" ? (
+            ) : p === "work" || p === "needs" ? (
               <Work key={key} />
             ) : p === "runs" || p === "usage" ? (
               <Spend key={key} />
@@ -194,21 +188,19 @@ export function App() {
 }
 
 /**
- * What settings fields suggest while typing: the configured providers' models, and the kinds of
- * work and results already in use by workers and pipelines.
+ * What settings fields suggest while typing: the configured providers' models, and the outputs
+ * pipelines' steps already use.
  */
 function useSuggestions(): Record<string, string[]> {
   const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
-  const workers = useCall<{ accepts?: { type: string }[]; config?: Record<string, unknown> }[]>("worker.list", {}, ["config.changed", "app.ready"]);
-  const pipelines = useCall<{ routes?: { type: string }[] }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
+  const pipelines = useCall<{ steps?: { outputs?: string[] }[] }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
   return useMemo(() => {
     const model = new Set<string>();
     for (const p of Object.values(models.data ?? {})) for (const m of p.models) model.add(m.id);
     const kind = new Set<string>();
-    for (const w of workers.data ?? []) for (const a of w.accepts ?? []) if (a.type) kind.add(a.type);
-    for (const p of pipelines.data ?? []) for (const r of p.routes ?? []) if (r.type) kind.add(r.type);
+    for (const p of pipelines.data ?? []) for (const st of p.steps ?? []) for (const o of st.outputs ?? []) kind.add(o);
     return { model: [...model].sort(), kind: [...kind].sort() };
-  }, [models.data, workers.data, pipelines.data]);
+  }, [models.data, pipelines.data]);
 }
 
 /** The project switcher's state: the choice is kept on this machine; a removed project falls back to all. */

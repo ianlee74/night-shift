@@ -14,19 +14,12 @@ export interface WorkItem {
   stageSince: number;
 }
 
-/** A pipeline or worker as its list command returns it (only what this section reads). */
+/** A pipeline as its list command returns it (only what this section reads). */
 export interface PipelineLite {
   id: string;
   name: string;
-  automation?: boolean;
+  running?: boolean;
   project?: string;
-}
-export interface WorkerLite {
-  id: string;
-  name: string;
-  role?: string;
-  automation?: boolean;
-  enabled?: boolean;
 }
 
 export interface Action {
@@ -68,8 +61,11 @@ export interface Link {
   undone?: boolean;
 }
 
-export interface VerifyCheck {
-  reason: string;
+/** What an open Ask me shows (`work.show` ask, `ask.list`). */
+export interface AskCardData {
+  needs: number;
+  question: string;
+  choices: string[];
   checklist: string[];
   preview: string | null;
   previewRunning: boolean;
@@ -78,6 +74,35 @@ export interface VerifyCheck {
   held: boolean;
   /** A reply to your chat message is coming. */
   chatting?: boolean;
+}
+
+/** One branch of an item: where it is in the graph. */
+export interface Branch {
+  id: number;
+  step: string;
+  via: string | null;
+  status: string;
+  not_before: number | null;
+  attempts: number;
+  reason: string | null;
+  released: number;
+  created_at: number;
+  updated_at: number;
+}
+
+/** One run of a step for an item (`work.show` steps; `work.step` adds input, result, AI and tool calls). */
+export interface StepRun {
+  id: number;
+  branch_id: number | null;
+  step: string;
+  kind: string;
+  attempt: number;
+  started_at: number;
+  ended_at: number | null;
+  status: string;
+  output: string | null;
+  error: string | null;
+  cost_usd: number | null;
 }
 
 export interface AiCall {
@@ -117,8 +142,10 @@ export interface Detail {
   attempts: number;
   notBefore: number | null;
   running: boolean;
-  verifyCheck: VerifyCheck | null;
-  workers: Record<string, string | null>;
+  ask: AskCardData | null;
+  branches: Branch[];
+  steps: StepRun[];
+  fields?: Record<string, unknown>;
   timeline: { at: number; kind: string; text: string; data?: unknown }[];
   needs: Need[];
   stages: {
@@ -143,19 +170,6 @@ export const waitColor = (since: number, now: number) => (now - since > RED_MS ?
 
 export const callTokens = (c: AiCall) => (c.input_tokens ?? 0) + (c.output_tokens ?? 0) + (c.cache_read ?? 0) + (c.cache_write ?? 0);
 
-/** Which of the item's workers acts in a stage. */
-const STAGE_ROLE: Record<string, string> = {
-  intake: "triage",
-  triaging: "triage",
-  ready: "builder",
-  waiting: "builder",
-  building: "builder",
-  verifying: "builder",
-  delivering: "outlet",
-  monitoring: "monitor",
-};
-export const stageWorker = (w: Pick<Detail, "stage" | "workers">) => w.workers[STAGE_ROLE[w.stage] ?? ""] ?? null;
-
 export interface Hold {
   text: string;
   /** Start now gets it past this. */
@@ -163,25 +177,13 @@ export interface Hold {
 }
 
 /**
- * Why an item that could run isn't running: the global pause, a stopped pipeline, or a worker set
- * to Manual or turned off. Null when nothing is holding it (or it's running, waiting on you, or over).
+ * Why an item that could run isn't running: the global pause, its project paused, or its pipeline
+ * stopped. Null when nothing is holding it (or it's running, waiting on you, or over).
  */
-export function holdReason(w: Detail, paused: boolean, pipeline: PipelineLite | undefined, workers: WorkerLite[], projectPaused?: string | null): Hold | null {
-  if (w.running || FINAL.includes(w.stage) || w.stage === "needs_you" || w.stage === "verifying") return null;
-  const id = stageWorker(w);
-  const worker = id ? workers.find((x) => x.id === id) : undefined;
-  // A worker that is turned off stops the item whatever else is set, Start now included.
-  if (worker?.enabled === false) return { text: `Held: ${worker.name} is turned off. Turn it on in Settings to let it run.`, startable: false };
+export function holdReason(w: Detail, paused: boolean, pipeline: PipelineLite | undefined, projectPaused?: string | null): Hold | null {
+  if (w.running || FINAL.includes(w.stage) || w.stage === "needs_you") return null;
   if (paused) return { text: "Held: everything is paused (Pause all is on).", startable: true };
   if (projectPaused) return { text: `Held: the project ${projectPaused} is paused.`, startable: true };
-  if (pipeline && pipeline.automation === false) return { text: `Held: the pipeline ${pipeline.name} is stopped.`, startable: true };
-  if (worker?.automation === false) return { text: `Held: ${worker.name} is set to Manual.`, startable: true };
-  // Before a builder is picked the engine only says so in words.
-  const m = /^Automation is off for (.+?)(?:;|\.$)/.exec(w.reason ?? "");
-  if (m) {
-    const names = m[1]!;
-    if (pipeline && names === pipeline.name) return { text: `Held: the pipeline ${pipeline.name} is stopped.`, startable: true };
-    return { text: `Held: ${names} ${names.includes(", ") ? "are" : "is"} set to Manual.`, startable: true };
-  }
+  if (pipeline && pipeline.running === false) return { text: `Held: the pipeline ${pipeline.name} is stopped.`, startable: true };
   return null;
 }

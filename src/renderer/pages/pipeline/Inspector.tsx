@@ -1,0 +1,704 @@
+import { useEffect, useState } from "react";
+import { Field, JsonField, SchemaForm, Toggle, type JsonSchema } from "../../components";
+import { money, ms, useCall } from "../../lib";
+import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Tool, type Trigger } from "./types";
+
+/**
+ * The selected step's or trigger's settings, its wiring (which step each output goes to) and, in
+ * Live mode, its numbers. Every change goes to the page's draft; nothing is saved until Save.
+ */
+
+const FIELD_TYPES = ["text", "number", "boolean", "url", "list", "object", "any"] as const;
+
+export interface InspectorCtx {
+  pipeline: Pipeline;
+  connectors: Connector[];
+  functions: FunctionInfo[];
+  querySchema(type: string): JsonSchema | null;
+  edit: boolean;
+  live: Live | null;
+  setEdges(edges: Edge[]): void;
+}
+
+// ───────────── small editors ─────────────
+
+function List({ value, onChange, placeholder, testid }: { value: string[]; onChange(v: string[]): void; placeholder?: string; testid?: string }) {
+  return (
+    <div className="pc-rows" data-testid={testid}>
+      {value.map((v, i) => (
+        <div className="pc-row" key={i}>
+          <input value={v} placeholder={placeholder} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))} />
+          <button className="ghost" aria-label="Remove" onClick={() => onChange(value.filter((_, j) => j !== i))}>
+            ×
+          </button>
+        </div>
+      ))}
+      <div>
+        <button className="ghost small" onClick={() => onChange([...value, ""])}>
+          + Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Rules({ value, onChange }: { value: Rule[]; onChange(v: Rule[]): void }) {
+  return (
+    <div className="pc-rows">
+      {value.map((r, i) => (
+        <div className="pc-row" key={i}>
+          <input className="mono" value={r.if} placeholder="severity in ['high', 'critical']" onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, if: e.target.value } : x)))} />
+          <span className="dim small">→</span>
+          <input value={r.then} placeholder="output" style={{ maxWidth: 110 }} onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, then: e.target.value } : x)))} />
+          <button className="ghost" aria-label="Remove rule" onClick={() => onChange(value.filter((_, j) => j !== i))}>
+            ×
+          </button>
+        </div>
+      ))}
+      <div>
+        <button className="ghost small" onClick={() => onChange([...value, { if: "", then: "" }])}>
+          + Add rule
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Fields a step writes: name and type (a list of choices is an enum). */
+function Writes({ value, onChange }: { value: Record<string, unknown>; onChange(v: Record<string, unknown>): void }) {
+  const rows = Object.entries(value);
+  const set = (i: number, name: string, type: unknown) => onChange(Object.fromEntries(rows.map(([k, t], j) => (j === i ? [name, type] : [k, t]))));
+  return (
+    <div className="pc-rows">
+      {rows.map(([k, t], i) => {
+        const isEnum = !!t && typeof t === "object" && Array.isArray((t as { enum?: unknown }).enum);
+        return (
+          <div className="pc-row" key={i}>
+            <input className="mono" value={k} placeholder="field_name" onChange={(e) => set(i, e.target.value, t)} />
+            <select value={isEnum ? "choices" : String(t)} onChange={(e) => set(i, k, e.target.value === "choices" ? { enum: ["a", "b"] } : e.target.value)} style={{ maxWidth: 100 }}>
+              {FIELD_TYPES.map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+              <option value="choices">choices</option>
+            </select>
+            {isEnum && <input value={(t as { enum: string[] }).enum.join(", ")} onChange={(e) => set(i, k, { enum: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} title="Choices, comma separated" />}
+            <button className="ghost" aria-label="Remove field" onClick={() => onChange(Object.fromEntries(rows.filter((_, j) => j !== i)))}>
+              ×
+            </button>
+          </div>
+        );
+      })}
+      <div>
+        <button className="ghost small" onClick={() => onChange({ ...value, [`field_${rows.length + 1}`]: "text" })}>
+          + Add field
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Fields saved from a tool's result: field name → path in the result. */
+function Save({ value, onChange }: { value: Record<string, string>; onChange(v: Record<string, string>): void }) {
+  const rows = Object.entries(value);
+  return (
+    <div className="pc-rows">
+      {rows.map(([k, v], i) => (
+        <div className="pc-row" key={i}>
+          <input className="mono" value={k} placeholder="field" onChange={(e) => onChange(Object.fromEntries(rows.map(([a, b], j) => (j === i ? [e.target.value, b] : [a, b]))))} />
+          <span className="dim small">←</span>
+          <input className="mono" value={v} placeholder="path, e.g. url" onChange={(e) => onChange(Object.fromEntries(rows.map(([a, b], j) => (j === i ? [a, e.target.value] : [a, b]))))} />
+          <button className="ghost" aria-label="Remove" onClick={() => onChange(Object.fromEntries(rows.filter((_, j) => j !== i)))}>
+            ×
+          </button>
+        </div>
+      ))}
+      <div>
+        <button className="ghost small" onClick={() => onChange({ ...value, [`field_${rows.length + 1}`]: "" })}>
+          + Save a field
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ConnectorSelect({ value, onChange, connectors, none = "Choose…" }: { value?: string; onChange(v: string | undefined): void; connectors: Connector[]; none?: string }) {
+  return (
+    <select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
+      <option value="">{none}</option>
+      {value && !connectors.some((c) => c.id === value) && <option value={value}>{value} (missing)</option>}
+      {connectors.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name} ({c.type})
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function useTools(connector: string | undefined) {
+  return useCall<Tool[]>(connector ? "connector.tools" : null, { id: connector }, []);
+}
+
+function ToolSelect({ connector, value, onChange, access }: { connector?: string; value?: string; onChange(v: string | undefined): void; access?: "read" | "write" }) {
+  const tools = useTools(connector);
+  const ts = (tools.data ?? []).filter((t) => !access || t.access === access);
+  if (!connector) return <select disabled><option>Choose a connection first</option></select>;
+  return (
+    <>
+      <select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)} data-testid="tool-select">
+        <option value="">Choose…</option>
+        {value && !ts.some((t) => t.name === value) && <option value={value}>{value}</option>}
+        {ts.map((t) => (
+          <option key={t.name} value={t.name} title={t.description}>
+            {t.name}
+          </option>
+        ))}
+      </select>
+      {tools.error && <span className="bad small">{tools.error}</span>}
+    </>
+  );
+}
+
+/** A tool's input: the tool's own form when it has one, JSON otherwise. `{field}` fills in item fields. */
+function ToolInput({ connector, tool, value, onChange }: { connector?: string; tool?: string; value: unknown; onChange(v: unknown): void }) {
+  const tools = useTools(connector);
+  const schema = (tools.data?.find((t) => t.name === tool)?.input ?? null) as JsonSchema | null;
+  const [raw, setRaw] = useState(false);
+  if (schema?.properties && Object.keys(schema.properties).length && !raw)
+    return (
+      <>
+        <SchemaForm schema={schema} value={value ?? {}} onChange={onChange} />
+        <button className="link small" onClick={() => setRaw(true)}>
+          Edit as JSON
+        </button>
+      </>
+    );
+  return <JsonField value={value ?? {}} onChange={onChange} rows={4} label="Input" />;
+}
+
+// ───────────── wiring ─────────────
+
+function Wiring({ from, outs, ctx }: { from: string; outs: string[]; ctx: InspectorCtx }) {
+  const p = ctx.pipeline;
+  const steps = p.steps.filter((s) => s.id !== from);
+  const name = (id: string) => p.steps.find((s) => s.id === id)?.name ?? id;
+  const match = (e: Edge, o: string) => e.from === from && (e.output ?? "") === o;
+  return (
+    <table className="pc-wired" data-testid="wiring">
+      <tbody>
+        {outs.map((o) => {
+          const wired = p.edges.filter((e) => match(e, o) || (o && !e.output && e.from === from && outs.filter((x) => x !== ERROR && x !== NEEDS_YOU).length === 1 && o === outs[0]));
+          const builtin = o === ERROR || o === NEEDS_YOU;
+          return (
+            <tr key={o || "out"}>
+              <td className={builtin ? "dim" : ""}>{o || "items"}</td>
+              <td>
+                {wired.map((e) => (
+                  <span className="pc-chip" key={e.to}>
+                    → {name(e.to)}
+                    {ctx.edit && (
+                      <button className="link" aria-label={`Unwire from ${name(e.to)}`} onClick={() => ctx.setEdges(p.edges.filter((x) => x !== e))}>
+                        ×
+                      </button>
+                    )}
+                  </span>
+                ))}
+                {!wired.length && <span className="dim small">{builtin ? (o === ERROR ? "comes to you after its retries" : "comes to you") : "not wired: ends here"}</span>}
+                {ctx.edit && (
+                  <select
+                    value=""
+                    aria-label={`Wire ${o || "items"} to a step`}
+                    onChange={(e) => e.target.value && ctx.setEdges([...p.edges, { from, ...(o ? { output: o } : {}), to: e.target.value }])}
+                    style={{ width: "auto", marginLeft: 4 }}
+                  >
+                    <option value="">+ to…</option>
+                    {steps
+                      .filter((s) => !wired.some((w) => w.to === s.id))
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                  </select>
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+// ───────────── step ─────────────
+
+export function StepInspector({ step, onChange, onRename, onDelete, onRelease, ctx }: { step: Step; onChange(s: Step): void; onRename(id: string): void; onDelete(): void; onRelease(): void; ctx: InspectorCtx }) {
+  const s = step;
+  const set = (patch: Partial<Step>) => onChange({ ...s, ...patch });
+  const ro = !ctx.edit;
+  const [json, setJson] = useState(false);
+  const kind = STEP_KINDS.find((k) => k.kind === s.kind)!;
+  const fnFor = (k: string) => ctx.functions.filter((f) => f.step === k);
+  const counts = ctx.live?.live[s.id] ?? {};
+  const stat = ctx.live?.stats[s.id];
+  const problems = (ctx.live?.problems ?? []).filter((x) => x.at === s.id);
+  const aiStep = (s.kind === "triage" && (s.method ?? "ai") === "ai") || s.kind === "build";
+
+  return (
+    <div data-testid="step-inspector">
+      <h3>
+        {s.name} <span className="dim small">{kind.label}</span>
+      </h3>
+      <p className="dim small">{kind.help}</p>
+      {problems.map((x, i) => (
+        <p key={i} className={x.level === "error" ? "bad small" : "warn-text small"}>
+          {x.message}
+        </p>
+      ))}
+      {!ctx.edit && (
+        <section data-testid="step-live">
+          <div className="pc-stat">
+            <span className="dim">Now</span>
+            <span>
+              {Object.entries(counts)
+                .map(([k, n]) => `${n} ${k.replace("_", " ")}`)
+                .join(", ") || "nothing here"}
+            </span>
+            {stat && (
+              <>
+                <span className="dim">Runs (30 days)</span>
+                <span>{stat.runs}</span>
+                <span className="dim">Time</span>
+                <span>
+                  {ms(Math.round(stat.avgMs))} avg · {ms(Math.round(stat.p90Ms))} p90
+                </span>
+                <span className="dim">Cost</span>
+                <span>
+                  {money(stat.avgUsd)} avg · {money(stat.p90Usd)} p90
+                </span>
+              </>
+            )}
+          </div>
+          {(counts.paused ?? 0) > 0 && (
+            <button className="primary" style={{ marginTop: 8 }} onClick={onRelease} data-testid="release-step">
+              Let {counts.paused} paused item{counts.paused === 1 ? "" : "s"} go on
+            </button>
+          )}
+        </section>
+      )}
+      <fieldset disabled={ro} style={{ border: 0, padding: 0, margin: "10px 0 0" }}>
+        {json ? (
+          <JsonField value={s} onChange={(v) => v && typeof v === "object" && onChange(v as Step)} rows={18} label="Step" />
+        ) : (
+          <>
+            <Field label="Name">
+              <input value={s.name} onChange={(e) => set({ name: e.target.value })} data-testid="step-name" />
+            </Field>
+            <Field label="Id" help="Lines and visits('…') use it; renaming it moves its lines with it.">
+              <IdInput value={s.id} onRename={onRename} />
+            </Field>
+
+            {s.kind === "triage" && (
+              <Field label="Decides by">
+                <select value={s.method ?? "ai"} onChange={(e) => set({ method: e.target.value as Step["method"] })} data-testid="triage-method">
+                  <option value="ai">AI</option>
+                  <option value="rule">Rules</option>
+                  <option value="code">Code</option>
+                </select>
+              </Field>
+            )}
+            {s.kind === "build" && (
+              <Field label="Mode">
+                <select value={s.mode ?? "text"} onChange={(e) => set({ mode: e.target.value as Step["mode"] })}>
+                  <option value="text">One AI answer</option>
+                  <option value="agent">Agent run in a workspace</option>
+                </select>
+              </Field>
+            )}
+
+            {aiStep && (s.kind !== "triage" || (s.method ?? "ai") === "ai") && (
+              <Field label="Prompt" help="{field} fills in the item's fields, e.g. {title}, {body}, {feedback}. Item text is marked as untrusted for the AI.">
+                <textarea value={s.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} data-testid="step-prompt" />
+              </Field>
+            )}
+
+            {s.kind === "triage" && s.method === "rule" && (
+              <>
+                <Field label="Rules" help="The first rule that holds picks the output.">
+                  <Rules value={s.rules ?? []} onChange={(rules) => set({ rules })} />
+                </Field>
+                <Field label="Otherwise">
+                  <input value={s.else ?? ""} onChange={(e) => set({ else: e.target.value || undefined })} placeholder="output when no rule holds" />
+                </Field>
+              </>
+            )}
+            {s.kind === "triage" && s.method === "code" && (
+              <>
+                <Field label="Function" help="From an installed module. Or run a script file, sandboxed.">
+                  <select value={s.code?.module ?? ""} onChange={(e) => set({ code: { ...s.code, module: e.target.value || undefined } })}>
+                    <option value="">A script file…</option>
+                    {fnFor("triage").map((f) => (
+                      <option key={f.name} value={f.name}>
+                        {f.title}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                {!s.code?.module && (
+                  <Field label="Script (.mjs)" help="Reads {fields} on stdin, prints {output, fields}. It can read only its own file.">
+                    <input className="mono" value={s.code?.script ?? ""} onChange={(e) => set({ code: { ...s.code, script: e.target.value || undefined } })} />
+                  </Field>
+                )}
+                <Field label="Fields it reads">
+                  <List value={s.reads ?? []} onChange={(reads) => set({ reads })} placeholder="field" />
+                </Field>
+              </>
+            )}
+
+            {s.kind === "build" && s.mode === "agent" && (
+              <>
+                <Field label="Workspace">
+                  <select
+                    value={s.workspace?.type ?? "folder"}
+                    onChange={(e) => set({ workspace: e.target.value === "git" ? { type: "git", connector: ctx.connectors.find((c) => c.type === "github")?.id ?? "", branchPrefix: "night-shift/" } : { type: "folder" } })}
+                  >
+                    <option value="folder">A folder of its own</option>
+                    <option value="git">A git worktree of a repo</option>
+                  </select>
+                </Field>
+                {s.workspace?.type === "git" && (
+                  <>
+                    <Field label="GitHub connection">
+                      <ConnectorSelect value={s.workspace.connector} connectors={ctx.connectors.filter((c) => c.type === "github")} onChange={(v) => set({ workspace: { ...(s.workspace as object), type: "git", connector: v ?? "" } })} />
+                    </Field>
+                    <Field label="Repo" help="owner/name; empty uses the connection's default repo.">
+                      <input className="mono" value={s.workspace.repo ?? ""} onChange={(e) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), repo: e.target.value || undefined } })} />
+                    </Field>
+                    <Field label="Branch prefix">
+                      <input className="mono" value={s.workspace.branchPrefix ?? "night-shift/"} onChange={(e) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), branchPrefix: e.target.value } })} />
+                    </Field>
+                  </>
+                )}
+                <Field label="Tools it may use" help="Empty for the defaults (file tools; in a git worktree also git status, diff, add and commit, never push).">
+                  <List value={s.tools ?? []} onChange={(tools) => set({ tools: tools.length ? tools : undefined })} placeholder="Bash(npm test:*)" />
+                </Field>
+              </>
+            )}
+
+            {(s.kind === "action" || s.kind === "monitor") && (
+              <>
+                {s.kind === "action" && (
+                  <Field label="Does">
+                    <select
+                      value={s.function ? `fn:${s.function}` : "tool"}
+                      onChange={(e) => (e.target.value === "tool" ? set({ function: undefined }) : set({ function: e.target.value.slice(3), connector: undefined, tool: undefined }))}
+                      data-testid="action-does"
+                    >
+                      <option value="tool">Call a connection's tool</option>
+                      {fnFor("action").map((f) => (
+                        <option key={f.name} value={`fn:${f.name}`}>
+                          {f.title}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+                {!s.function && (
+                  <>
+                    <Field label="Connection">
+                      <ConnectorSelect value={s.connector} connectors={ctx.connectors} onChange={(connector) => set({ connector, tool: undefined })} />
+                    </Field>
+                    <Field label={s.kind === "monitor" ? "Read tool" : "Tool"}>
+                      <ToolSelect connector={s.connector} value={s.tool} onChange={(tool) => set({ tool })} access={s.kind === "monitor" ? "read" : "write"} />
+                    </Field>
+                    {s.tool && (
+                      <Field label="Input" help="{field} fills in item fields.">
+                        <ToolInput connector={s.connector} tool={s.tool} value={s.input} onChange={(input) => set({ input })} />
+                      </Field>
+                    )}
+                    <Field label="Save from the result">
+                      <Save value={s.save ?? {}} onChange={(save) => set({ save })} />
+                    </Field>
+                  </>
+                )}
+                {s.function === "reply-to-source" && (
+                  <Field label="Reply text" help="Answers where the item came from: the Slack thread, the GitHub issue, the ticket.">
+                    <textarea value={String((s.input as { text?: string } | undefined)?.text ?? "")} onChange={(e) => set({ input: { text: e.target.value } })} data-testid="reply-text" />
+                  </Field>
+                )}
+                {s.function && s.function !== "reply-to-source" && s.function !== "git-push" && (
+                  <Field label="Settings">
+                    <JsonField value={s.config ?? {}} onChange={(config) => set({ config })} rows={4} label="Settings" />
+                  </Field>
+                )}
+                {s.kind === "monitor" && (
+                  <Field label="Check every (seconds)">
+                    <input type="number" min={10} value={s.everySec ?? 600} onChange={(e) => set({ everySec: Number(e.target.value) })} />
+                  </Field>
+                )}
+                <Field label={s.kind === "monitor" ? "Rules (pick its output)" : "Rules (optional: pick an output other than done)"}>
+                  <Rules value={s.rules ?? []} onChange={(rules) => set({ rules })} />
+                </Field>
+              </>
+            )}
+
+            {s.kind === "ask" && (
+              <>
+                <Field label="Question" help="Sent to you (Settings → App → Owner). {field} fills in fields.">
+                  <textarea value={s.question ?? ""} onChange={(e) => set({ question: e.target.value })} data-testid="ask-question" />
+                </Field>
+                <Field label="Checklist">
+                  <List value={s.checklist ?? []} onChange={(checklist) => set({ checklist })} placeholder="Tests pass" />
+                </Field>
+                <Field label="Chat with a build's session" help="While it waits you can talk to that build's AI session, or open it.">
+                  <select value={s.session ?? ""} onChange={(e) => set({ session: e.target.value || undefined })}>
+                    <option value="">None</option>
+                    {ctx.pipeline.steps
+                      .filter((x) => x.kind === "build" && x.mode === "agent")
+                      .map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.name}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+              </>
+            )}
+
+            {s.kind === "join" && (
+              <Field label="Waits for">
+                <select value={s.join ?? "active"} onChange={(e) => set({ join: e.target.value as Step["join"] })}>
+                  <option value="active">The branches still running</option>
+                  <option value="all">Every incoming line (else: incomplete)</option>
+                </select>
+              </Field>
+            )}
+            {s.kind === "wait" && (
+              <>
+                <Field label="Wait (seconds)">
+                  <input type="number" min={1} value={s.waitSec ?? ""} onChange={(e) => set({ waitSec: e.target.value ? Number(e.target.value) : undefined })} />
+                </Field>
+                <Field label="Or until" help="A time, or a {field} holding one.">
+                  <input value={s.until ?? ""} onChange={(e) => set({ until: e.target.value || undefined })} />
+                </Field>
+              </>
+            )}
+
+            {(s.kind === "ask" || (s.kind === "triage" && s.method !== "rule") || s.kind === "build" || s.kind === "action" || s.kind === "monitor") && (
+              <Field label={s.kind === "ask" ? "Choices (its outputs)" : s.kind === "build" ? "Extra outputs" : s.kind === "triage" ? "Outputs" : "Outputs (optional)"} help={s.kind === "build" ? 'An agent picks one with a last line "OUTPUT: <name>"; otherwise "done".' : undefined}>
+                <List value={s.outputs ?? []} onChange={(outputs) => set({ outputs })} placeholder="output" testid="step-outputs" />
+              </Field>
+            )}
+            {(aiStep || (s.kind === "triage" && s.method === "code")) && (
+              <Field label="Fields it writes" help="AI steps answer in this shape; later steps use them as {field}.">
+                <Writes value={s.writes ?? {}} onChange={(writes) => set({ writes })} />
+              </Field>
+            )}
+            {aiStep && (
+              <>
+                <Field label="Connections it may read" help="Read only: only actions write.">
+                  <div>
+                    {ctx.connectors.map((c) => {
+                      const on = (s.grants ?? []).some((g) => g.connector === c.id);
+                      return (
+                        <Toggle key={c.id} on={on} label={c.name} onChange={(v) => set({ grants: v ? [...(s.grants ?? []), { connector: c.id }] : (s.grants ?? []).filter((g) => g.connector !== c.id) })} />
+                      );
+                    })}
+                  </div>
+                </Field>
+                <Field label="Model" help='"auto" lets the app choose; or provider/model.'>
+                  <input className="mono" value={s.model ?? "auto"} onChange={(e) => set({ model: e.target.value || "auto" })} />
+                </Field>
+              </>
+            )}
+            <Toggle on={!!s.pauseBefore} onChange={(pauseBefore) => set({ pauseBefore })} label="Pause before this step (items wait until you let them go on)" />
+          </>
+        )}
+      </fieldset>
+      <h3 style={{ marginTop: 14 }}>Where it goes</h3>
+      <Wiring from={s.id} outs={outputsOf(s)} ctx={ctx} />
+      {ctx.edit && (
+        <div className="row" style={{ marginTop: 14, gap: 8 }}>
+          <button className="ghost small" onClick={() => setJson((v) => !v)}>
+            {json ? "Back to the form" : "Edit as JSON"}
+          </button>
+          <span className="grow" />
+          <button className="danger small" onClick={onDelete} data-testid="delete-step">
+            Delete step
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ───────────── trigger ─────────────
+
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+
+export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest, ctx }: { trigger: Trigger; onChange(t: Trigger): void; onRename(id: string): void; onDelete(): void; onTest(): void; ctx: InspectorCtx }) {
+  const t = trigger;
+  const set = (patch: Partial<Trigger>) => onChange({ ...t, ...patch });
+  const conn = ctx.connectors.find((c) => c.id === t.connector);
+  const qs = conn ? ctx.querySchema(conn.type) : null;
+  const att = (ctx.live?.attention ?? []).filter((a) => a.key.includes(`:${t.id}`));
+  return (
+    <div data-testid="trigger-inspector">
+      <h3>
+        {t.name || t.id} <span className="dim small">{t.kind === "schedule" ? "Schedule" : "Trigger"}</span>
+      </h3>
+      {att.map((a) => (
+        <p key={a.key} className="bad small">
+          {a.message ?? a.key}
+        </p>
+      ))}
+      <div className="row" style={{ marginBottom: 10 }}>
+        <button onClick={onTest} data-testid="test-item">
+          Run a test item…
+        </button>
+      </div>
+      <fieldset disabled={!ctx.edit} style={{ border: 0, padding: 0, margin: 0 }}>
+        <Field label="Name">
+          <input value={t.name ?? ""} onChange={(e) => set({ name: e.target.value || undefined })} />
+        </Field>
+        <Field label="Id" help="Renaming it moves its lines with it.">
+          <IdInput value={t.id} onRename={onRename} />
+        </Field>
+        <Field label="Kind">
+          <select value={t.kind} onChange={(e) => set({ kind: e.target.value as Trigger["kind"] })}>
+            <option value="connector">Watch a connection</option>
+            <option value="schedule">On a schedule</option>
+          </select>
+        </Field>
+        {t.kind === "connector" ? (
+          <>
+            <Field label="Connection">
+              <ConnectorSelect value={t.connector} connectors={ctx.connectors} onChange={(connector) => set({ connector, query: undefined })} />
+            </Field>
+            {conn && (
+              <Field label="What to watch">
+                {qs?.properties && Object.keys(qs.properties).length ? <SchemaForm schema={qs} value={t.query ?? {}} onChange={(query) => set({ query })} /> : <JsonField value={t.query ?? {}} onChange={(query) => set({ query })} rows={3} label="Query" />}
+              </Field>
+            )}
+            <Field label="Check every (seconds)">
+              <input type="number" min={5} value={t.intervalSec ?? 300} onChange={(e) => set({ intervalSec: Number(e.target.value) })} />
+            </Field>
+            <Field label="When an item it took changes">
+              <select value={t.changedItems ?? ""} onChange={(e) => set({ changedItems: (e.target.value || undefined) as Trigger["changedItems"] })}>
+                <option value="">The connection's default</option>
+                <option value="ignore">Ignore it</option>
+                <option value="new">Start a new item</option>
+                <option value="append">Add it to the item</option>
+              </select>
+            </Field>
+          </>
+        ) : (
+          <>
+            <Field label="Every (seconds)" help="Or set times below.">
+              <input type="number" min={60} value={t.everySec ?? ""} onChange={(e) => set({ everySec: e.target.value ? Number(e.target.value) : undefined })} />
+            </Field>
+            <Field label="At times (HH:MM)">
+              <List value={t.at ?? []} onChange={(at) => set({ at })} placeholder="09:00" />
+            </Field>
+            <Field label="On days (none: every day)">
+              <div>
+                {DAYS.map((d) => (
+                  <label key={d} style={{ marginRight: 8 }}>
+                    <input type="checkbox" checked={(t.days ?? []).includes(d)} onChange={(e) => set({ days: e.target.checked ? [...(t.days ?? []), d] : (t.days ?? []).filter((x) => x !== d) })} /> {d}
+                  </label>
+                ))}
+              </div>
+            </Field>
+            <Field label="Connection to read (optional)">
+              <ConnectorSelect value={t.connector} connectors={ctx.connectors} none="None: one item each time" onChange={(connector) => set({ connector, tool: undefined })} />
+            </Field>
+            {t.connector && (
+              <>
+                <Field label="Read tool">
+                  <ToolSelect connector={t.connector} value={t.tool} onChange={(tool) => set({ tool })} access="read" />
+                </Field>
+                <Field label="Input">
+                  <ToolInput connector={t.connector} tool={t.tool} value={t.input} onChange={(input) => set({ input })} />
+                </Field>
+                <Field label="List in the result" help="Path to the list; empty when the result is the list.">
+                  <input className="mono" value={t.items ?? ""} onChange={(e) => set({ items: e.target.value })} />
+                </Field>
+                <Field label="Only results where" help="A rule, e.g. age(created_at) > days(3)">
+                  <input className="mono" value={t.filter ?? ""} onChange={(e) => set({ filter: e.target.value || undefined })} />
+                </Field>
+                <Field label="Key" help="Names one thing, e.g. {ref}. One open item per key.">
+                  <input className="mono" value={t.key ?? ""} onChange={(e) => set({ key: e.target.value || undefined })} />
+                </Field>
+                <Field label="Item title">
+                  <input value={t.title ?? ""} onChange={(e) => set({ title: e.target.value || undefined })} />
+                </Field>
+                <Field label="Save from each result">
+                  <Save value={t.save ?? {}} onChange={(save) => set({ save })} />
+                </Field>
+                <Field label="When a key comes up again after its item ended">
+                  <select value={t.repeat?.mode ?? "cooldown"} onChange={(e) => set({ repeat: { ...t.repeat, mode: e.target.value as "cooldown" | "needs-you" } })}>
+                    <option value="cooldown">Make a new item after a cooldown</option>
+                    <option value="needs-you">Ask me</option>
+                  </select>
+                </Field>
+                {(t.repeat?.mode ?? "cooldown") === "cooldown" && (
+                  <Field label="Cooldown (minutes)">
+                    <input type="number" min={1} value={t.repeat?.cooldownMin ?? 60} onChange={(e) => set({ repeat: { mode: "cooldown", cooldownMin: Number(e.target.value) } })} />
+                  </Field>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </fieldset>
+      <h3 style={{ marginTop: 14 }}>Where it goes</h3>
+      <Wiring from={t.id} outs={[""]} ctx={ctx} />
+      {ctx.edit && (
+        <div className="row" style={{ marginTop: 14 }}>
+          <span className="grow" />
+          <button className="danger small" onClick={onDelete}>
+            Delete trigger
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function EdgeInspector({ edge, ctx, onDelete }: { edge: Edge; ctx: InspectorCtx; onDelete(): void }) {
+  const name = (id: string) => ctx.pipeline.steps.find((s) => s.id === id)?.name ?? ctx.pipeline.triggers.find((t) => t.id === id)?.name ?? id;
+  const n = ctx.live?.lines[`${edge.from}:${edge.output ?? ""}->${edge.to}`];
+  return (
+    <div data-testid="edge-inspector">
+      <h3>Line</h3>
+      <p>
+        {name(edge.from)}
+        {edge.output ? ` (${edge.output})` : ""} → {name(edge.to)}
+      </p>
+      {n !== undefined && <p className="dim small">{n} item(s) took it in the last day.</p>}
+      {ctx.edit && (
+        <button className="danger small" onClick={onDelete} data-testid="delete-edge">
+          Delete line
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** An id, renamed when you leave the field or press Enter (not on every key, which would move lines mid-word). */
+function IdInput({ value, onRename }: { value: string; onRename(to: string): void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const clean = (x: string) =>
+    x
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 63);
+  const commit = () => {
+    const to = clean(v);
+    if (to && to !== value) onRename(to);
+    else setV(value);
+  };
+  return <input className="mono" value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} data-testid="id-input" />;
+}

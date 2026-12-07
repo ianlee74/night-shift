@@ -1,85 +1,191 @@
-import type { Choice } from "../../components";
-import type { Role } from "./model";
+/**
+ * The pipeline graph as the pages read and write it: the engine's own shapes (src/core/graph.ts),
+ * as far as the pages use them. Unknown keys are kept as they are when a step is edited.
+ */
 
-/** The configs the Pipelines pages read and write (the engine's own shapes, as far as the pages use them). */
+export type StepKind = "triage" | "build" | "action" | "monitor" | "ask" | "join" | "wait";
+export const STEP_KINDS: { kind: StepKind; label: string; help: string }[] = [
+  { kind: "triage", label: "Triage", help: "Decides which way an item goes: by AI, a rule, or code." },
+  { kind: "build", label: "Build", help: "AI makes something: one answer, or an agent run in a folder or git worktree." },
+  { kind: "action", label: "Action", help: "One write to a connection (post, comment, create), or reply to where it came from." },
+  { kind: "monitor", label: "Monitor", help: "Checks something until a rule picks an output (a PR merged, a ticket closed)." },
+  { kind: "ask", label: "Ask me", help: "Stops and asks you; your choice is the way it goes on." },
+  { kind: "join", label: "Join", help: "Waits for side-by-side branches and goes on as one." },
+  { kind: "wait", label: "Wait", help: "Waits a while, or until a time." },
+];
 
-export interface Intake {
-  connector: string;
-  query?: unknown;
-  intervalSec: number;
+export interface Rule {
+  if: string;
+  then: string;
 }
-export interface Route {
-  type: string;
-  target?: string;
+export interface Grant {
+  connector: string;
+  access?: "read";
+}
+export interface Step {
+  id: string;
+  name: string;
+  kind: StepKind;
   description?: string;
-  builder?: string;
-  outlet?: string;
-  monitor?: string;
+  method?: "ai" | "rule" | "code";
+  prompt?: string;
+  rules?: Rule[];
+  else?: string;
+  code?: { module?: string; script?: string; timeoutSec?: number };
+  outputs?: string[];
+  writes?: Record<string, unknown>;
+  reads?: string[];
+  model?: string;
+  grants?: Grant[];
+  mode?: "text" | "agent";
+  workspace?: { type: "folder" } | { type: "git"; connector: string; repo?: string; branchPrefix?: string };
+  tools?: string[];
+  function?: string;
+  connector?: string;
+  tool?: string;
+  input?: unknown;
+  save?: Record<string, string>;
+  config?: unknown;
+  everySec?: number;
+  question?: string;
+  checklist?: string[];
+  preview?: { command: string; args?: string[] };
+  session?: string;
+  join?: "active" | "all";
+  waitSec?: number;
+  until?: string;
+  pauseBefore?: boolean;
+  retries?: number[];
+  preset?: { id: string; hash: string };
+  x?: number;
+  y?: number;
 }
-/** A notice. With `worker` it belongs to one step; `from` narrows it to the stage the work came from. */
-export interface Notify {
-  on: string[];
-  connector: string;
-  tool: string;
-  input?: Record<string, unknown>;
-  worker?: string;
-  from?: string[];
+export interface Trigger {
+  id: string;
+  name?: string;
+  kind: "connector" | "schedule";
+  connector?: string;
+  query?: unknown;
+  intervalSec?: number;
+  changedItems?: "ignore" | "new" | "append";
+  everySec?: number;
+  at?: string[];
+  days?: string[];
+  tool?: string;
+  input?: unknown;
+  items?: string;
+  filter?: string;
+  key?: string;
+  title?: string;
+  save?: Record<string, string>;
+  repeat?: { mode: "cooldown" | "needs-you"; cooldownMin?: number };
+  writes?: Record<string, unknown>;
+  x?: number;
+  y?: number;
+}
+export interface Edge {
+  from: string;
+  output?: string;
+  to: string;
 }
 export interface Pipeline {
   id: string;
   name: string;
-  automation: boolean;
-  intake: Intake[];
-  triage: string;
-  routes: Route[];
+  description?: string;
+  project?: string;
+  running: boolean;
+  triggers: Trigger[];
+  steps: Step[];
+  edges: Edge[];
   retries: number[];
-  changedItems?: "ignore" | "new" | "append";
-  notify: Notify[];
-  models?: Record<string, Choice[]>;
-  claim?: { method: string };
-  expected: Record<string, number | "auto">;
-  itemBudgetUsd?: number;
-  /** The project it belongs to (a project id); none when left out. */
-  project?: string;
-  /** What it uses of a connector, by connector id (for GitHub: its repos). */
-  uses?: Record<string, unknown>;
 }
-export type { Role } from "./model";
-export interface Worker {
-  id: string;
-  name: string;
-  role: Role;
-  module: string;
-  enabled: boolean;
-  automation: boolean;
-  accepts: { type: string; target?: string }[];
-  grants: { connector: string; access: "read" | "write" }[];
-  cap: number;
-  intervalSec: number;
-  /** The project it belongs to; left out for a worker every project shares. */
-  project?: string;
+
+export interface Problem {
+  level: "error" | "warning";
+  message: string;
+  at?: string;
 }
+
+export interface Live {
+  live: Record<string, Record<string, number>>;
+  lines: Record<string, number>;
+  stats: Record<string, { runs: number; avgMs: number; p90Ms: number; avgUsd: number; p90Usd: number }>;
+  problems: Problem[];
+  attention: { key: string; message?: string }[];
+}
+
 export interface Connector {
   id: string;
   name: string;
   type: string;
+  enabled: boolean;
 }
-/** A connector that can carry notices (`notifications.channels`). */
-export interface Channel {
-  id: string;
+export interface Tool {
   name: string;
-  type: string;
+  access: "read" | "write";
+  description: string;
+  /** The tool input as a JSON Schema (the pages read it as components JsonSchema). */
+  input: { [key: string]: unknown } | null;
+}
+export interface FunctionInfo {
+  name: string;
+  title: string;
+  description?: string;
+  step: string;
+  outputs: string[];
+  builtIn?: boolean;
 }
 
-export const ROLE_LABEL: Record<Role, string> = { triage: "Triage", builder: "Builder", outlet: "Outlet", monitor: "Monitor" };
-export const ROLE_DOES: Record<Role, string> = {
-  triage: "reads each new item and decides what kind of work it is",
-  builder: "does the work",
-  outlet: "delivers the result",
-  monitor: "follows up on delivered work",
-};
+export const ERROR = "error";
+export const NEEDS_YOU = "needs you";
 
-/** The workers a pipeline names: its triage and each route's builder, outlet and monitor. */
-export function namedWorkers(p: Pipeline): string[] {
-  return [...new Set([p.triage, ...p.routes.flatMap((r) => [r.builder, r.outlet, r.monitor])].filter((x): x is string => !!x))];
+/** A step's outputs as the engine sees them (graph.ts `outputsOf`): its own, then error and needs you. */
+export function outputsOf(s: Step): string[] {
+  const own = new Set<string>();
+  const add = (o?: string) => o && own.add(o);
+  const rules = () => (s.rules ?? []).forEach((r) => add(r.then));
+  const outs = () => (s.outputs ?? []).forEach(add);
+  switch (s.kind) {
+    case "triage":
+      if (s.method === "rule") {
+        rules();
+        add(s.else);
+      } else outs();
+      break;
+    case "build":
+      add("done");
+      outs();
+      break;
+    case "action":
+      rules();
+      outs();
+      add("done");
+      break;
+    case "monitor":
+      rules();
+      outs();
+      break;
+    case "ask":
+      outs();
+      break;
+    case "join":
+      add("done");
+      add("incomplete");
+      break;
+    case "wait":
+      add("done");
+      break;
+  }
+  own.delete(ERROR);
+  own.delete(NEEDS_YOU);
+  return [...own, ERROR, NEEDS_YOU];
+}
+
+/** A fresh id for a new step: the kind, numbered. */
+export function freshId(p: Pipeline, base: string): string {
+  const taken = new Set([...p.steps.map((s) => s.id), ...p.triggers.map((t) => t.id)]);
+  for (let i = 1; ; i++) {
+    const id = i === 1 ? base : `${base}-${i}`;
+    if (!taken.has(id)) return id;
+  }
 }

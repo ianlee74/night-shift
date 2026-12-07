@@ -8,23 +8,19 @@ import { z } from "zod";
 import { BUILTINS } from "../src/builtin/index.js";
 import folder from "../src/connectors/folder.js";
 import { Engine } from "../src/core/engine.js";
-import { TEMPLATES } from "../src/core/templates.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { dispatch } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
-import type { FlowGraph } from "../src/host/flow.js";
 import { startPipeServer } from "../src/host/pipe.js";
 import type { ConnectorImpl } from "../src/sdk/index.js";
 import { pipeName } from "../src/shared/home.js";
 
 /**
  * The folder path end to end: the Folder connector on its own (paths, tools, intake, claims), then
- * the "Folder to documents" template with the generic triage, document builder and file outlet,
- * through the real Claude Code provider (a fake `claude`) and the real MCP bridge.
+ * a pipeline that takes dropped files in and writes and moves files with folder actions.
  */
 
-const FAKE = path.resolve("test/fixtures/fake-claude.mjs");
 const BRIDGE = path.resolve("src/bridge/main.ts");
 const TSX = import.meta.resolve("tsx");
 
@@ -248,153 +244,73 @@ async function app() {
   return { home, dir, engine, s: engine.store, call, until };
 }
 
-describe("Folder to documents", () => {
-  it("takes a dropped file through triage, the document builder and the file outlet", async () => {
+/** A pipeline over the folder: a dropped file comes in; actions write a document and move the file. */
+async function docsPipeline(t: Awaited<ReturnType<typeof app>>, opts: { hold?: boolean } = {}) {
+  await t.call("connector.put", { config: { id: "docs-folder", name: "Docs folder", type: "folder", config: { dir: t.dir, settleMs: 0 }, enabled: true } });
+  const steps: unknown[] = [
+    { id: "write", name: "Write the document", kind: "action", connector: "docs-folder", tool: "write", input: { path: "out/{title}.md", content: "# Notes\n{body}" } },
+    opts.hold
+      ? { id: "check", name: "Check it", kind: "ask", question: "Keep it?", outputs: ["yes", "no"] }
+      : { id: "move", name: "Move it to done", kind: "action", connector: "docs-folder", tool: "move", input: { from: "{ref}", to: "done/{ref}" } },
+  ];
+  const r = await t.call("pipeline.put", {
+    config: {
+      id: "docs",
+      name: "Docs",
+      triggers: [{ id: "drop", kind: "connector", connector: "docs-folder", query: { exclude: ["out/**", "done/**"] }, intervalSec: 60 }],
+      steps,
+      edges: [
+        { from: "drop", to: "write" },
+        { from: "write", to: opts.hold ? "check" : "move" },
+      ],
+    },
+  });
+  expect(r.problems.filter((x: any) => x.level === "error")).toEqual([]);
+}
+
+describe("Folder pipeline", () => {
+  it("takes a dropped file in, writes a document and moves the original", async () => {
     const t = await app();
-    {
-      await t.call("provider.put", { config: { id: "cc", name: "Claude Code", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: true } });
-      const made = await t.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: t.dir } });
-      // Everything a template makes starts with automation off.
-      expect(made.workers.every((w: any) => w.automation === false)).toBe(true);
-      expect(made.pipelines[0].automation).toBe(false);
-      expect(made.pipelines[0].intake[0].query).toEqual({ exclude: ["out/**", "done/**"] });
-
-      // Script the fake: triage answers "document", the builder writes out/notes.md through the bridge.
-      const ask = { decision: "ready", kind: "document", title: "Meeting notes", description: "Write a document from the notes.", reason: "notes", question: null };
-      const tri = await t.call("worker.show", { id: "docs-triage" });
-      await t.call("worker.put", { config: { ...tri, automation: true, config: { ...tri.config, instructions: `${tri.config.instructions}\nASK:${JSON.stringify(ask)}` } } });
-      const b = await t.call("worker.show", { id: "docs-builder" });
-      const write = { path: "out/notes.md", content: "# Notes\n- point" };
-      await t.call("worker.put", { config: { ...b, automation: true, config: { ...b.config, instructions: `${b.config.instructions}\nCALL:docs_folder__write:${JSON.stringify(write)}` } } });
-      const o = await t.call("worker.show", { id: "docs-outlet" });
-      await t.call("worker.put", { config: { ...o, automation: true } });
-      const c = await t.call("connector.show", { id: "docs-folder" });
-      await t.call("connector.put", { config: { ...c, config: { ...c.config, settleMs: 0 } } });
-      await t.call("pipeline.automation", { id: "docs", on: true });
-    }
-
-    const stages: string[] = [];
-    t.s.onMove = (_id, stage) => stages.push(stage);
+    await docsPipeline(t);
+    await t.call("pipeline.start", { id: "docs" });
     put(t.dir, "notes.txt", "Standup notes: the release moves to Friday.");
     await t.until(() => t.s.listWork({}).some((w) => w.stage === "done" || w.stage === "failed"));
     const [w] = t.s.listWork({});
     expect(w!.stage, w!.reason ?? "").toBe("done");
-    expect(stages).toEqual(expect.arrayContaining(["triaging", "ready", "building", "delivering", "done"]));
-    expect(stages.indexOf("delivering")).toBeGreaterThan(stages.indexOf("building"));
-
-    // The document was written through the folder grant, and the original moved by the outlet's steps.
-    expect(fs.readFileSync(path.join(t.dir, "out", "notes.md"), "utf8")).toContain("# Notes");
+    expect(fs.readFileSync(path.join(t.dir, "out", "notes.txt.md"), "utf8")).toContain("Friday");
     expect(fs.existsSync(path.join(t.dir, "notes.txt"))).toBe(false);
     expect(fs.readFileSync(path.join(t.dir, "done", "notes.txt"), "utf8")).toContain("Friday");
-    const result = JSON.parse(w!.result!);
-    expect(result).toMatchObject({ kind: "document", data: { touched: [{ connector: "docs-folder", tool: "write", path: "out/notes.md" }] } });
-    expect(w!.outcome).toBe("moved notes.txt to done/notes.txt");
-    expect(w!.title).toBe("Meeting notes");
 
     // The pipeline's own output and moved files don't come back in as work.
     await t.engine.checkNow("docs");
     expect(t.s.listWork({}).length).toBe(1);
-
-    // A new file at a path already taken in is ignored (the path is the file's identity).
-    put(t.dir, "notes.txt", "A different file with the same name.");
-    await t.engine.checkNow("docs");
-    expect(t.s.listWork({}).length).toBe(1);
-
-    const g = await t.call<FlowGraph>("flow.graph");
-    expect(g.edges).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ from: "connector:docs-folder", to: "triage:docs-triage", kind: "intake" }),
-        expect.objectContaining({ from: "triage:docs-triage", to: "builder:docs-builder", kind: "route", label: "document", implied: false }),
-        expect.objectContaining({ from: "builder:docs-builder", to: "outlet:docs-outlet", kind: "deliver", implied: false }),
-      ]),
-    );
-    expect(g.nodes.find((n) => n.key === "outlet:docs-outlet")!.counts.done24h).toBe(1);
-    expect(g.totals).toMatchObject({ active: 0, done24h: 1 });
   });
 
-  it("cancel undoes what the work did: the builder's new file goes to the trash", async () => {
+  it("cancel undoes what the work did: the new file goes to the trash", async () => {
     const t = await app();
-    await t.call("provider.put", { config: { id: "cc", name: "Claude Code", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: true } });
-    await t.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: t.dir } });
-    const ask = { decision: "ready", kind: "document", title: "Notes", description: "Write it up.", reason: "notes", question: null };
-    const tri = await t.call("worker.show", { id: "docs-triage" });
-    await t.call("worker.put", { config: { ...tri, automation: true, config: { ...tri.config, instructions: `${tri.config.instructions}
-ASK:${JSON.stringify(ask)}` } } });
-    const b = await t.call("worker.show", { id: "docs-builder" });
-    const write = { path: "out/notes.md", content: "# Notes" };
-    await t.call("worker.put", { config: { ...b, automation: true, config: { ...b.config, instructions: `${b.config.instructions}
-CALL:docs_folder__write:${JSON.stringify(write)}` } } });
-    // The outlet stays off, so the work waits after the build.
-    const c = await t.call("connector.show", { id: "docs-folder" });
-    await t.call("connector.put", { config: { ...c, config: { ...c.config, settleMs: 0 } } });
-    await t.call("pipeline.automation", { id: "docs", on: true });
-
+    await docsPipeline(t, { hold: true });
+    await t.call("pipeline.start", { id: "docs" });
     put(t.dir, "notes.txt", "Standup notes.");
-    await t.until(() => fs.existsSync(path.join(t.dir, "out", "notes.md")) && !!t.s.listWork({})[0]?.result);
+    await t.until(() => t.s.listWork({})[0]?.stage === "needs_you");
+    expect(fs.existsSync(path.join(t.dir, "out", "notes.txt.md"))).toBe(true);
     const id = t.s.listWork({})[0]!.id;
     const plan = await t.call("work.undo-plan", { id });
-    expect(plan.undo).toEqual([expect.objectContaining({ summary: "Remove out/notes.md" })]);
+    expect(plan.undo).toEqual([expect.objectContaining({ summary: "Remove out/notes.txt.md" })]);
 
     await t.call("work.cancel", { id });
-    await t.until(() => !fs.existsSync(path.join(t.dir, "out", "notes.md")));
-    await t.until(() => t.s.timeline(id).some((e: any) => String(e.text).includes("Undone: Remove out/notes.md")));
+    await t.until(() => !fs.existsSync(path.join(t.dir, "out", "notes.txt.md")));
     // The original stays where it was; only the work's own change is reversed.
     expect(fs.existsSync(path.join(t.dir, "notes.txt"))).toBe(true);
   });
 
-  it("lets triage choose only kinds of work the pipeline can route", async () => {
-    const t = await app();
-    await t.call("provider.put", { config: { id: "cc", name: "Claude Code", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: true } });
-    await t.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: t.dir } });
-    // Another pipeline's builder (not granted this folder) is never offered to this pipeline's triage.
-    await t.call("worker.put", { config: { id: "other", name: "Other builder", role: "builder", module: "document-builder", automation: true, accepts: [{ type: "summary" }], config: { instructions: "x" } } });
-    expect(t.engine.routesFor("docs")).toEqual([{ type: "document", description: "Write a document from a file in the folder" }]);
-    const g = await t.call<FlowGraph>("flow.graph");
-    expect(g.edges.filter((e) => e.to === "builder:other")).toEqual([]);
-    put(t.dir, "a.txt", "hello there");
-    await t.engine.checkNow("docs");
-    const [w] = t.s.listWork({});
-    // Automation is off: nothing runs until the owner starts it.
-    t.engine.tick();
-    expect(t.s.work(w!.id)!.stage).toBe("intake");
-    // The answer's schema lists only routable kinds: an invented one is refused (and retried), never routed.
-    const tri = await t.call("worker.show", { id: "docs-triage" });
-    const ask = { decision: "ready", kind: "document", title: "x", description: "y", reason: "z", question: null };
-    await t.call("worker.put", { config: { ...tri, config: { ...tri.config, instructions: `ASK:${JSON.stringify({ ...ask, kind: "invented" })}` } } });
-    t.engine.startNow(w!.id);
-    await t.until(() => t.s.work(w!.id)!.attempts > 0 || !["intake", "triaging"].includes(t.s.work(w!.id)!.stage));
-    expect(t.s.work(w!.id)!).toMatchObject({ stage: "triaging", type: null });
-  });
-
-  it("refuses to apply a template over existing configs, and saves nothing when a value is missing", async () => {
-    const t = await app();
-    await expect(t.call("template.apply", { template: "folder-to-documents", id: "docs", values: {} })).rejects.toThrow(/Folder is needed/);
-    expect(t.s.listConfig("connector")).toEqual([]);
-    await t.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: t.dir } });
-    await expect(t.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: t.dir } })).rejects.toThrow(/Already exists/);
-    const presets = await t.call<any[]>("worker.presets");
-    expect(presets.map((p) => `${p.module}/${p.name}`)).toEqual(expect.arrayContaining(["generic-triage/folder-intake", "document-builder/summarise-to-out", "file-outlet/move-to-done"]));
-  });
-
-  it("every template makes its pipelines and workers with automation off", async () => {
-    const t = await app();
-    for (const [i, tpl] of TEMPLATES.entries()) {
-      const values = Object.fromEntries(tpl.fields.filter((f) => f.required).map((f) => [f.name, f.name === "dir" ? t.dir : f.name.includes("repo") ? "owner/repo" : "x"]));
-      const made = await t.call<any>("template.apply", { template: tpl.id, id: `t${i}`, values });
-      expect(made.pipelines.length, tpl.id).toBeGreaterThan(0);
-      expect(made.workers.every((w: any) => w.automation === false), tpl.id).toBe(true);
-      expect(made.pipelines.every((p: any) => p.automation === false), tpl.id).toBe(true);
-    }
-  });
-
-  it("exports a pipeline without secret values and imports it elsewhere with automation off", async () => {
+  it("exports a pipeline without secret values and imports it elsewhere, stopped", async () => {
     const a = await app();
-    await a.call("template.apply", { template: "folder-to-documents", id: "docs", values: { dir: a.dir } });
-    await a.call("pipeline.automation", { id: "docs", on: true });
+    await docsPipeline(a);
+    await a.call("pipeline.start", { id: "docs" });
     await a.call("secret.set", { scope: "connector", id: "docs-folder", name: "apiKey", value: "SECRET-VALUE-123" });
     const ex = await a.call<any>("pipeline.export", { id: "docs" });
     expect(ex.yaml).not.toContain("SECRET-VALUE-123");
-    expect(ex.yaml).toContain("nightShift: 1");
+    expect(ex.yaml).toContain("nightShift: 2");
     expect(ex.secrets).toEqual([{ scope: "connector", id: "docs-folder", name: "apiKey" }]);
 
     const b = await app();
@@ -402,12 +318,11 @@ CALL:docs_folder__write:${JSON.stringify(write)}` } } });
     expect(dry.pipelines.map((p: any) => p.id)).toEqual(["docs"]);
     expect(b.s.listConfig("pipeline")).toEqual([]);
     const made = await b.call<any>("pipeline.import", { yaml: ex.yaml });
-    expect(made.workers.length).toBe(3);
-    expect(made.connectors.map((c: any) => c.id)).toEqual(["docs-folder"]);
-    expect(b.s.listConfig("pipeline").map((p) => p.automation)).toEqual([false]);
-    expect(b.s.listConfig("worker").every((w) => w.automation === false)).toBe(true);
+    expect(made.connectors).toEqual(["docs-folder"]);
+    expect(b.s.listConfig("pipeline").map((p) => p.running)).toEqual([false]);
+    expect(made.pipelines[0].problems.filter((x: any) => x.level === "error")).toEqual([]);
     expect(made.secrets).toEqual(ex.secrets);
     await expect(b.call("pipeline.import", { yaml: ex.yaml })).rejects.toThrow(/Already exists/);
-    await expect(b.call("pipeline.import", { yaml: "foo: 1" })).rejects.toThrow(/nightShift: 1/);
+    await expect(b.call("pipeline.import", { yaml: "foo: 1" })).rejects.toThrow(/nightShift: 2/);
   });
 });

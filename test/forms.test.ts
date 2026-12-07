@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { BUILTINS } from "../src/builtin/index.js";
-import { TEMPLATES } from "../src/core/templates.js";
 import { walkFields, type JsonSchema } from "../src/shared/form.js";
 
 /** Every built-in setting is drawn as a real field with plain help: nobody types JSON or special formats. */
@@ -28,16 +27,6 @@ describe("settings forms", () => {
       if (m.kind === "connector") expect(problems(schemaOf(m.intakeQuery as never))).toEqual([]);
     });
   }
-
-  it("templates ask with labels and help, never comma lists", () => {
-    for (const t of TEMPLATES)
-      for (const f of t.fields) {
-        expect(f.label, `${t.id}.${f.name}`).toBeTruthy();
-        expect(f.help ?? "", `${t.id}.${f.name}`).not.toMatch(/comma/i);
-        if (f.kind === "choice") expect(Object.keys(f.options ?? {}).length, `${t.id}.${f.name}`).toBeGreaterThan(0);
-        if (f.kind === "rows") expect(f.columns?.length, `${t.id}.${f.name}`).toBeGreaterThan(0);
-      }
-  });
 });
 
 describe("pipeline-designer catalog", () => {

@@ -4,18 +4,17 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { eventsOf } from "../providers/claude-code.js";
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
-import type { Engine } from "../core/engine.js";
+import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
+import { PipelineConfig, stepHash, type PresetConfig, type Step } from "../core/graph.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
-import { VERIFY_PROMPT, verifyOf, type WorkRow } from "../core/store.js";
+import type { WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
-import { TEMPLATES, type TemplateConfigs } from "../core/templates.js";
 import { TASK_KINDS } from "../core/ai.js";
+import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
+import { EXAMPLES } from "../core/examples.js";
 import type { Capability, Price } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
-import { planNightShift1Import } from "./import-nightshift1.js";
-import { flowGraph } from "./flow.js";
-import { DEFAULT_EXPECTED } from "../shared/ui.js";
-import { expectedSec, runsList, stageStats, STATS_DAYS, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
+import { runsList, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 
 /**
@@ -43,11 +42,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const e = d.engine;
   const s = e.store;
 
-  /** What the verify card shows: why it's checked, the checklist, and what can be opened. */
-  const verifyCard = (w: WorkRow) => {
-    const v = verifyOf(w);
-    if (!v?.required && w.stage !== "verifying") return null;
-    const builder = w.builder ? s.getConfig("worker", w.builder) : undefined;
+  /** What an open Ask me shows: question, checklist, preview, the build's session and folder. */
+  const askCard = (w: WorkRow) => {
+    const n = s.listNeeds({ open: true, workId: w.id }).find((x) => x.worker.startsWith("ask:"));
+    if (!n) return null;
+    const det = e.askDetails(n.id);
     let dir: string | null = null;
     try {
       dir = e.workDir(w.id);
@@ -55,9 +54,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       /* gone */
     }
     return {
-      reason: v?.reason ?? "",
-      checklist: v?.checklist ?? [],
-      preview: builder?.verify?.preview ? [builder.verify.preview.command, ...builder.verify.preview.args].join(" ") : null,
+      needs: n.id,
+      question: n.question,
+      choices: n.choices ? (JSON.parse(n.choices) as string[]) : [],
+      checklist: det?.checklist ?? [],
+      preview: det?.preview ? [det.preview.command, ...det.preview.args].join(" ") : null,
       previewRunning: e.previewRunning(w.id),
       dir,
       session: e.buildSession(w.id)?.session ?? null,
@@ -76,11 +77,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     throw bad(hits.length ? `"${name}" matches ${hits.join(", ")}; be more specific.` : `No ${kind} "${name}".`);
   };
 
-  /**
-   * Checks a config against its zod schema and its module's own config schema. `planned` names
-   * connectors and workers about to be made with it, which grants and pipelines may refer to.
-   */
-  const validate = (kind: ConfigKind, raw: unknown, planned?: { connectors: Set<string>; workers: Map<string, string>; types?: Map<string, string> }) => {
+  /** Checks a config against its zod schema and its module's own config schema. */
+  const validate = (kind: ConfigKind, raw: unknown, planned?: { connectors: Set<string> }) => {
     const parsed = CONFIG_KINDS[kind].safeParse(raw);
     if (!parsed.success) throw bad(parsed.error.issues.map((i) => `${i.path.join(".") || kind}: ${i.message}`).join("; "));
     const v = parsed.data as any;
@@ -94,15 +92,6 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       const t = r.connectors.get(v.type);
       if (!t) throw bad(`Connector type "${v.type}" isn't installed.`);
       check(t.configSchema, v.config, t.title);
-    } else if (kind === "worker") {
-      const m = r.workers.get(v.module);
-      if (!m) throw bad(`Worker module "${v.module}" isn't installed.`);
-      if (v.project && !s.getConfig("project", v.project)) throw bad(`Project "${v.project}" doesn't exist.`);
-      if (m.role !== v.role) throw bad(`"${v.module}" is a ${m.role} module, not ${v.role}.`);
-      check(m.configSchema, v.config, m.title);
-      for (const key of Object.keys(v.promptFiles ?? {}))
-        if (!(m.prompts ?? []).includes(key)) throw bad(`${m.title} has no prompt "${key}"${m.prompts?.length ? ` (it has ${m.prompts.join(", ")})` : ""}.`);
-      for (const g of v.grants) if (!s.getConfig("connector", g.connector) && !planned?.connectors.has(g.connector)) throw bad(`Grant names connector "${g.connector}", which doesn't exist.`);
     } else if (kind === "provider") {
       const m = r.providers.get(v.type);
       if (!m) throw bad(`Provider type "${v.type}" isn't installed.`);
@@ -110,50 +99,33 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       for (const f of v.failover) if (!s.getConfig("provider", f.to)) throw bad(`Failover names provider "${f.to}", which doesn't exist.`);
     } else if (kind === "pipeline") {
       if (v.project && !s.getConfig("project", v.project)) throw bad(`Project "${v.project}" doesn't exist.`);
-      const role = s.getConfig("worker", v.triage)?.role ?? planned?.workers.get(v.triage);
-      if (role !== "triage") throw bad(`Triage worker "${v.triage}" doesn't exist or isn't a triage worker.`);
-      for (const ik of v.intake) if (!s.getConfig("connector", ik.connector) && !planned?.connectors.has(ik.connector)) throw bad(`Intake connector "${ik.connector}" doesn't exist.`);
-      // What it uses of a connector is checked against that connector type's own shape.
-      for (const [cid, use] of Object.entries(v.uses as Record<string, unknown>)) {
-        const type = s.getConfig("connector", cid)?.type ?? planned?.types?.get(cid);
-        if (!type) throw bad(`"uses" names connector "${cid}", which doesn't exist.`);
-        const t = r.connectors.get(type);
-        if (!t?.pipelineSchema) throw bad(`A ${t?.title ?? type} connector has nothing for a pipeline to choose.`);
-        const parsed = t.pipelineSchema(z).safeParse(use);
-        if (!parsed.success) throw bad(`${cid}: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
-      }
+      void planned;
     }
     return v;
   };
 
-  /**
-   * Makes a set of configs (a template's, an import's) with automation off: all of them or, when
-   * one is taken or fails its check, none. `dryRun` checks them and writes nothing.
-   */
-  const applyConfigs = (made: TemplateConfigs, taken: string, dryRun = false) => {
-    const exist = [
-      ...made.connectors.filter((c) => s.getConfig("connector", c.id!)).map((c) => `connector ${c.id}`),
-      ...made.workers.filter((c) => s.getConfig("worker", c.id!)).map((c) => `worker ${c.id}`),
-      ...made.pipelines.filter((c) => s.getConfig("pipeline", c.id!)).map((c) => `pipeline ${c.id}`),
-    ];
-    if (exist.length) throw bad(`Already exists: ${exist.join(", ")}. ${taken}`);
-    const known = (project: unknown) => (typeof project === "string" && s.getConfig("project", project) ? project : undefined);
-    const planned = { connectors: new Set(made.connectors.map((c) => c.id!)), workers: new Map(made.workers.map((w) => [w.id!, w.role!])), types: new Map(made.connectors.map((c) => [c.id!, c.type!])) };
-    const out = {
-      connectors: made.connectors.map((c) => validate("connector", c, planned)),
-      // A project named in a file from another machine may not exist here: such configs arrive with none.
-      workers: made.workers.map((w) => validate("worker", { ...w, project: known(w.project), automation: false }, planned)),
-      pipelines: made.pipelines.map((p) => validate("pipeline", { ...p, project: known(p.project), automation: false }, planned)),
-    };
-    if (dryRun) return out;
-    // One transaction: nothing is half-made.
-    s.tx(() => {
-      for (const v of out.connectors) s.putConfig("connector", v);
-      for (const v of out.workers) s.putConfig("worker", v);
-      for (const v of out.pipelines) s.putConfig("pipeline", v);
-    });
-    return out;
+  /** A pipeline's problems (errors and warnings), from the graph checker. */
+  const problemsOf = (p: PipelineConfig) => e.check(p);
+
+  /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
+  const putPipeline = async (raw: unknown) => {
+    const v = validate("pipeline", raw) as PipelineConfig;
+    const problems = problemsOf(v);
+    const errors = problems.filter((x) => x.level === "error");
+    const saved = errors.length && v.running ? { ...v, running: false } : v;
+    s.putConfig("pipeline", saved);
+    await e.gateway.resetPipeline(v.id);
+    return { pipeline: saved, problems, stopped: saved.running !== v.running };
   };
+
+  /** The connections a pipeline uses: its triggers', its steps', their grants' and workspaces'. */
+  const connectorsOf = (p: PipelineConfig) =>
+    new Set(
+      [
+        ...p.triggers.map((t) => t.connector),
+        ...p.steps.flatMap((st) => [st.connector, ...st.grants.map((g) => g.connector), st.workspace?.type === "git" ? st.workspace.connector : undefined]),
+      ].filter((x): x is string => !!x),
+    );
 
   const configCommands = (kind: ConfigKind): CommandTable => ({
     [`${kind}.list`]: { access: "read", summary: `Lists ${kind}s.`, run: () => s.listConfig(kind) },
@@ -162,11 +134,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "write",
       summary: `Adds or replaces a ${kind} (the whole config).`,
       run: async (a: { config: unknown }) => {
+        if (kind === "pipeline") return putPipeline(a.config);
         const v = validate(kind, a.config);
         s.putConfig(kind, v);
         if (kind === "connector") await e.gateway.reset(v.id);
         if (kind === "provider") e.ai.reset(v.id);
-        if (kind === "pipeline") await e.gateway.resetPipeline(v.id);
         return v;
       },
     },
@@ -179,13 +151,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         if (kind === "pipeline") await e.gateway.resetPipeline(id);
         if (kind === "provider") e.ai.reset(id);
         if (kind === "project") {
-          // Its pipelines and workers stay, with no project; its budgets and notice filters go.
+          // Its pipelines stay, with no project; its budgets go.
           s.tx(() => {
             for (const p of s.listConfig("pipeline")) if (p.project === id) s.putConfig("pipeline", { ...p, project: undefined });
-            for (const w of s.listConfig("worker")) if (w.project === id) s.putConfig("worker", { ...w, project: undefined });
           });
           e.ai.budgets.set(e.ai.budgets.list().filter((b) => !(b.scope === "project" && b.target === id)));
-          s.setSetting("notifications", e.notificationRules().map((r) => ({ ...r, projects: r.projects.filter((x) => x !== id) })));
           e.setProjectPaused(id, false);
         }
         return { removed: s.deleteConfig(kind, id) };
@@ -206,19 +176,19 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     const r = e.registry;
     return [
       ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), pipelineSchema: schemaOf(m.pipelineSchema) })),
-      ...[...r.workers.values()].map((m) => ({ kind: "worker" as const, name: m.name, title: m.title, description: m.description, role: m.role, prompts: m.prompts ?? [], secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
+      ...[...r.functions.values()].map((m) => ({ kind: "function" as const, name: m.name, title: m.title, description: m.description, step: m.step, outputs: m.outputs, writes: m.writes ?? {}, secrets: [] as string[], secretHelp: {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
   };
 
   const secretScope = (scope: unknown) => {
-    if (scope !== "connector" && scope !== "worker" && scope !== "provider") throw bad("Scope is connector, worker or provider.");
+    if (scope !== "connector" && scope !== "provider") throw bad("Scope is connector or provider.");
     return scope;
   };
 
   return {
     ...configCommands("pipeline"),
-    ...configCommands("worker"),
+    ...configCommands("preset"),
     ...configCommands("connector"),
     ...configCommands("provider"),
     ...configCommands("project"),
@@ -296,34 +266,67 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
 
     "budgets.list": {
       access: "read",
-      summary: "Budgets with this period's spend, and the per-item cost ceiling.",
+      summary: "Budgets with this period's spend.",
       run: () => ({
         budgets: e.ai.budgets.list().map((b) => {
           const st = e.ai.budgets.state(b);
           return { ...b, spent: st.spent, unknownCalls: st.unknownCalls, resetsAt: st.resetsAt, state: b.enabled ? st.state : "off", text: e.ai.budgets.describe(st) };
         }),
-        item: { usd: s.setting<number | null>("budget.itemUsd", null), includeEquivalent: s.setting("budget.itemIncludesEquivalent", false) },
       }),
     },
     "retention.get": {
       access: "read",
-      summary: "How long transcripts of finished work are kept, and the disk they use.",
-      run: () => ({ transcriptDays: retentionDays(s), disk: transcriptDisk(e.home) }),
+      summary: "How long transcripts and full logs are kept, and the disk transcripts use.",
+      run: () => ({ transcriptDays: retentionDays(s), logDays: s.setting(LOG_DAYS_KEY, LOG_DAYS_DEFAULT), disk: transcriptDisk(e.home) }),
     },
     "retention.set": {
       access: "write",
-      summary: "Days to keep transcripts of finished work (0 keeps them forever). Usage and timing records are always kept.",
-      run: (a: { transcriptDays: number }) => {
-        const d = Number(a.transcriptDays);
-        if (!Number.isInteger(d) || d < 0 || d > 36500) throw bad("Days must be a whole number, 0 or more (0 keeps them forever).");
-        s.setSetting(RETENTION_KEY, d);
-        return { transcriptDays: d, pruned: e.pruneTranscripts() };
+      summary: "Days to keep transcripts of finished work, and full step and AI logs (0 keeps them forever). Cost, timing and each run's path are always kept.",
+      run: (a: { transcriptDays?: number; logDays?: number }) => {
+        const days = (v: unknown) => {
+          const n = Number(v);
+          if (!Number.isInteger(n) || n < 0 || n > 36500) throw bad("Days must be a whole number, 0 or more (0 keeps them forever).");
+          return n;
+        };
+        if (a.transcriptDays !== undefined) s.setSetting(RETENTION_KEY, days(a.transcriptDays));
+        if (a.logDays !== undefined) s.setSetting(LOG_DAYS_KEY, days(a.logDays));
+        return { transcriptDays: retentionDays(s), logDays: s.setting(LOG_DAYS_KEY, LOG_DAYS_DEFAULT), pruned: e.prune() };
+      },
+    },
+    "limits.get": {
+      access: "read",
+      summary: "How many steps may run at once across all pipelines (machineCap).",
+      run: () => ({ machineCap: s.setting("machineCap", 4) }),
+    },
+    "limits.set": {
+      access: "write",
+      summary: "Sets how many steps may run at once across all pipelines (machineCap, 1 to 32). Running steps finish; the next ones wait for a free slot.",
+      run: (a: { machineCap?: number }) => {
+        const n = Number(a.machineCap);
+        if (!Number.isInteger(n) || n < 1 || n > 32) throw bad("Steps at once must be a whole number from 1 to 32.");
+        s.setSetting("machineCap", n);
+        return { machineCap: n };
+      },
+    },
+    "owner.get": { access: "read", summary: "Who Ask me steps go to, and how they're told a question is waiting.", run: () => e.owner },
+    "owner.set": {
+      access: "write",
+      summary: "Sets the owner: name, and optionally notify {connector, tool, input} (input may use {question}, {title}, {id}, {pipeline}, {url}).",
+      run: (a: OwnerSettings) => {
+        const o: OwnerSettings = { ...(a.name ? { name: String(a.name) } : {}) };
+        if (a.notify) {
+          if (!s.getConfig("connector", a.notify.connector)) throw bad(`No connector "${a.notify.connector}".`);
+          if (!a.notify.tool) throw bad("Say which tool tells you.");
+          o.notify = { connector: a.notify.connector, tool: a.notify.tool, input: a.notify.input ?? {} };
+        }
+        s.setSetting(OWNER_KEY, o);
+        return o;
       },
     },
     "budgets.set": {
       access: "write",
-      summary: "Replaces the budgets ({id, scope: app|project|pipeline|provider, target?, period: day|week|month, limitUsd, warnAt?, includeEquivalent?, enabled?}) and/or sets the per-item ceiling (itemUsd, null for none).",
-      run: (a: { budgets?: unknown; itemUsd?: unknown; itemIncludesEquivalent?: unknown }) => {
+      summary: "Replaces the budgets ({id, scope: app|project|pipeline|provider, target?, period: day|week|month, limitUsd, warnAt?, includeEquivalent?, enabled?}). There are no per-item ceilings: every step's cost is shown instead.",
+      run: (a: { budgets?: unknown }) => {
         if (a.budgets !== undefined) {
           try {
             e.ai.budgets.set(a.budgets);
@@ -331,12 +334,6 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             throw bad((err as Error).message);
           }
         }
-        if (a.itemUsd !== undefined) {
-          const v = a.itemUsd === null || a.itemUsd === "" ? null : Number(a.itemUsd);
-          if (v !== null && !(Number.isFinite(v) && v > 0)) throw bad("itemUsd must be a positive number of dollars, or null");
-          s.setSetting("budget.itemUsd", v);
-        }
-        if (a.itemIncludesEquivalent !== undefined) s.setSetting("budget.itemIncludesEquivalent", !!a.itemIncludesEquivalent);
         e.tick();
         return { ok: true };
       },
@@ -412,9 +409,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           pipeline: w.pipeline,
           stage: w.stage,
           title: w.title,
-          type: w.type,
-          target: w.target,
+          trigger: w.trigger,
           reason: w.reason,
+          steps: e.runs.liveBranches(w.id).map((b) => ({ step: b.step, status: b.status })),
           running: e.isRunning(w.id),
           updatedAt: w.updated_at,
           createdAt: w.created_at,
@@ -429,13 +426,14 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         if (!w) throw bad(`No work item #${a.id}`);
         return {
           ...s.view(w),
+          fields: w.graph_version != null ? e.itemFields(w) : undefined,
           reason: w.reason,
           outcome: w.outcome,
-          attempts: w.attempts,
-          notBefore: w.not_before,
-          workers: { triage: w.triage_worker, builder: w.builder, outlet: w.outlet, monitor: w.monitor },
+          visits: e.runs.visits(w),
           running: e.isRunning(w.id),
-          verifyCheck: verifyCard(w),
+          ask: askCard(w),
+          branches: e.runs.branches(w.id),
+          steps: e.runs.stepRuns(w.id).map((r) => ({ ...r, input: undefined, result: undefined })),
           timeline: s.timeline(w.id),
           needs: s.listNeeds({ workId: w.id }).map((n) => ({
             ...n,
@@ -452,9 +450,34 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "work.cancel": { access: "write", summary: "Cancels a work item and undoes what was done for it.", run: (a: { id: unknown }) => { const plan = e.undoPlan(num(a.id)); e.cancel(num(a.id)); return { ok: true, ...plan }; } },
     "work.undo-again": { access: "write", summary: "Tries again the undo steps that failed when a work item was cancelled.", run: (a: { id: unknown }) => e.undoAgain(num(a.id)) },
     "work.undo-plan": { access: "read", summary: "What cancelling a work item would undo, and what it can't.", run: (a: { id: unknown }) => e.undoPlan(num(a.id)) },
+    "work.step": {
+      access: "read",
+      summary: "One step run in full: what went in, what came out, every AI request and response, and every tool call.",
+      run: (a: { id: unknown }) => {
+        const r = e.runs.stepRun(num(a.id));
+        if (!r) throw bad(`No step run #${a.id}`);
+        const j = (v: string | null) => (v ? JSON.parse(v) : null);
+        return {
+          ...r,
+          input: j(r.input),
+          result: j(r.result),
+          ai: (e.runs.aiCallsFor({ stepRun: r.id }) as { request: string | null; response: string | null }[]).map((c) => ({ ...c, request: j(c.request), response: j(c.response) })),
+          tools: (e.runs.toolCalls({ stepRun: r.id }) as { input: string | null; result: string | null }[]).map((c) => ({ ...c, input: j(c.input), result: j(c.result) })),
+        };
+      },
+    },
+    "work.release": {
+      access: "write",
+      summary: "Lets a branch paused before a step go on (branch id), or every branch paused at one step (pipeline and step).",
+      run: (a: { branch?: unknown; pipeline?: string; step?: string }) => {
+        const r = e.release({ branch: a.branch !== undefined ? num(a.branch, "branch") : undefined, pipeline: a.pipeline ? resolve("pipeline", a.pipeline) : undefined, step: a.step });
+        e.tick();
+        return r;
+      },
+    },
     "work.start-now": {
       access: "write",
-      summary: "Starts the item's next step now, past automation, the pause and caps.",
+      summary: "Runs the item now even though its pipeline is stopped.",
       run: (a: { id: unknown }) => {
         e.startNow(num(a.id));
         e.tick();
@@ -462,39 +485,32 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       },
     },
 
-    // ── verify: the owner's check ──
-    "verify.list": {
+    // ── Ask me: the build's session, preview and folder while you decide ──
+    "ask.list": {
       access: "read",
-      summary: "Work waiting for you to check it by hand.",
-      run: () => s.listWork({ stage: "verifying" }).map((w) => ({ id: w.id, title: w.title, pipeline: w.pipeline, since: w.stage_since, ...verifyCard(w) })),
+      summary: "Ask me questions waiting for you, with what each shows.",
+      run: () => s.listWork({ stage: "needs_you" }).flatMap((w) => {
+        const c = askCard(w);
+        return c ? [{ id: w.id, title: w.title, pipeline: w.pipeline, since: w.stage_since, ...c }] : [];
+      }),
     },
-    "verify.approve": {
+    "ask.preview": {
       access: "write",
-      summary: "You checked the work and it's good: it goes on to delivery.",
-      run: (a: { id: unknown; note?: string }) => (e.verifyApprove(num(a.id), a.note), e.tick(), { ok: true }),
-    },
-    "verify.changes": {
-      access: "write",
-      summary: "You checked the work and want changes: your notes go to the builder, which resumes its session.",
-      run: (a: { id: unknown; notes?: string }) => (e.verifyChanges(num(a.id), String(a.notes ?? "")), e.tick(), { ok: true }),
-    },
-    "verify.preview": {
-      access: "write",
-      summary: "Starts (or with stop: true, stops) the builder's preview command in the work's folder.",
+      summary: "Starts (or with stop: true, stops) the Ask me step's preview command in the work's folder.",
       run: (a: { id: unknown; stop?: boolean }) => (a.stop ? { stopped: e.stopPreview(num(a.id)) } : e.startPreview(num(a.id))),
     },
-    "verify.open-folder": { access: "write", summary: "Opens the work's folder (its worktree) in the file manager.", run: (a: { id: unknown }) => e.openFolder(num(a.id)) },
-    "verify.open-session": {
+    "ask.open-folder": { access: "write", summary: "Opens the work's folder (its worktree) in the file manager.", run: (a: { id: unknown }) => e.openFolder(num(a.id)) },
+    "ask.open-session": {
       access: "write",
-      summary: "Opens the build's own AI session for you to continue by hand; the work is held by you until you close it.",
+      summary: "Opens the build's own AI session for you to continue by hand; the item is held by you until you close it.",
       run: (a: { id: unknown }) => e.openSession(num(a.id)),
     },
-    "verify.chat": {
+    "ask.chat": {
       access: "write",
-      summary: "Sends a message into the build's own session while it waits for your check; the reply streams live and lands on the timeline.",
-      run: (a: { id: unknown; text?: string }) => e.verifyChat(num(a.id), String(a.text ?? "")),
+      summary: "Sends a message into the build's own session while an Ask me waits; the reply streams live and lands on the timeline.",
+      run: (a: { id: unknown; text?: string }) => e.askChat(num(a.id), String(a.text ?? "")),
     },
-    "verify.chat-stop": { access: "write", summary: "Stops the reply to your verify chat message.", run: (a: { id: unknown }) => ({ stopped: e.verifyChatStop(num(a.id)) }) },
+    "ask.chat-stop": { access: "write", summary: "Stops the reply to your chat message.", run: (a: { id: unknown }) => ({ stopped: e.askChatStop(num(a.id)) }) },
 
     // ── needs you ──
     "needs.list": {
@@ -503,7 +519,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: (a: { all?: boolean }) =>
         s.listNeeds({ open: !a.all }).map((n) => {
           const w = s.work(n.work_id);
-          return { ...n, choices: n.choices ? JSON.parse(n.choices) : null, workTitle: w?.title, pipeline: w?.pipeline, actions: s.actions(n.id).map((x) => ({ ...x, input: JSON.parse(x.input) })) };
+          return { ...n, kind: n.worker.split(":")[0], step: n.worker.split(":").slice(1).join(":"), choices: n.choices ? JSON.parse(n.choices) : null, workTitle: w?.title, pipeline: w?.pipeline, ask: n.status === "open" ? e.askDetails(n.id) : null, actions: s.actions(n.id).map((x) => ({ ...x, input: JSON.parse(x.input) })) };
         }),
     },
     "needs.answer": {
@@ -512,6 +528,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: (a: { id: unknown; text?: string; choice?: string }) => {
         if (a.text === undefined && a.choice === undefined) throw bad("An answer (text or choice) is needed.");
         e.answer(num(a.id), { text: a.text, choice: a.choice });
+        e.tick();
         return { ok: true };
       },
     },
@@ -536,53 +553,76 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "needs.reject": {
       access: "write",
-      summary: "Rejects an approval or question; the worker sees your note.",
+      summary: "Rejects an approval; the function runs again and sees your note.",
       run: (a: { id: unknown; note?: string }) => (e.reject(num(a.id), a.note), { ok: true }),
     },
 
-    // ── pipelines, workers, connectors ──
-    "pipeline.automation": {
-      access: "write",
-      summary: "Turns a pipeline's automation on or off.",
-      run: (a: { id: string; on: boolean }) => {
-        const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
-        s.putConfig("pipeline", { ...p, automation: !!a.on });
-        return { id: p.id, automation: !!a.on };
+    // ── pipelines ──
+    "pipeline.check": {
+      access: "read",
+      summary: "Checks a pipeline (saved, by id, or a config not yet saved): its errors and warnings.",
+      run: (a: { id?: string; config?: unknown }) => {
+        const p = a.config !== undefined ? (validate("pipeline", a.config) as PipelineConfig) : s.getConfig("pipeline", resolve("pipeline", a.id))!;
+        return problemsOf(p);
       },
     },
-    "pipeline.times": {
-      access: "read",
-      summary: `Time and cost per stage from items that finished in the last ${STATS_DAYS} days (median and 90th percentile), with the expected time in use.`,
+    "pipeline.start": {
+      access: "write",
+      summary: "Starts a pipeline: its triggers are watched and its items run. A pipeline with errors doesn't start.",
       run: (a: { id: string }) => {
-        const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
-        const stats = stageStats(e, p.id);
-        const stages = [...new Set([...Object.keys(DEFAULT_EXPECTED), ...Object.keys(p.expected), ...Object.keys(stats)])];
-        return stages.map((stage) => ({ stage, setting: p.expected[stage] ?? null, expectedSec: expectedSec(p.expected[stage], stage, stats[stage]), ...(stats[stage] ?? { n: 0, costN: 0 }) }));
+        const id = resolve("pipeline", a.id);
+        try {
+          e.setRunning(id, true);
+        } catch (err) {
+          throw bad((err as Error).message);
+        }
+        return { id, running: true };
       },
+    },
+    "pipeline.stop": {
+      access: "write",
+      summary: "Stops a pipeline: nothing new comes in, and its items wait where they are.",
+      run: (a: { id: string }) => (e.setRunning(resolve("pipeline", a.id), false), { id: resolve("pipeline", a.id), running: false }),
+    },
+    "pipeline.live": {
+      access: "read",
+      summary: "For the canvas: live counts per step, items per line in the last day, per-step time and cost, and the pipeline's problems.",
+      run: (a: { id: string; days?: number }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
+        return {
+          live: e.runs.liveCounts(p.id),
+          lines: e.runs.edgeCounts(p.id, e.now() - 86_400_000),
+          stats: e.runs.stepStats(p.id, a.days ?? 30),
+          problems: problemsOf(p),
+          attention: [...e.attention.entries()].filter(([k]) => k.startsWith(`trigger:${p.id}:`)).map(([key, v]) => ({ key, ...v })),
+        };
+      },
+    },
+    "pipeline.overview": {
+      access: "read",
+      summary: "One row per pipeline: running or not, items in flight, needs you, today's runs, average cost, and starts and ends in the last hour.",
+      run: () =>
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, project: p.project ?? null, running: p.running, steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, ...e.runs.overview(p.id) })),
     },
     "pipeline.export": {
       access: "read",
-      summary: "Exports a pipeline with its workers and connectors as YAML. Secret names are listed; values never are.",
+      summary: "Exports a pipeline with the connections it uses as YAML. Secret names are listed; values never are.",
       run: async (a: { id: string }) => {
         const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
-        const wids = new Set([p.triage, ...p.routes.flatMap((r) => [r.builder, r.outlet, r.monitor])].filter((x): x is string => !!x));
-        const workers = [...wids].map((id) => s.getConfig("worker", id)).filter((w) => !!w);
-        const cids = new Set([...p.intake.map((i) => i.connector), ...p.notify.map((n) => n.connector), ...workers.flatMap((w) => w.grants.map((g) => g.connector))]);
-        const connectors = [...cids].map((id) => s.getConfig("connector", id)).filter((c) => !!c);
+        const connectors = [...connectorsOf(p)].map((id) => s.getConfig("connector", id)).filter((c) => !!c);
         const saved = await e.secrets.list();
         const secrets: { scope: string; id: string; name: string }[] = [];
-        const add = (scope: string, id: string, names: string[]) => {
-          for (const name of names) if (!secrets.some((x) => x.scope === scope && x.id === id && x.name === name)) secrets.push({ scope, id, name });
-        };
-        for (const c of connectors) add("connector", c.id, [...(e.registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]);
-        for (const w of workers) add("worker", w.id, [...(e.registry.workers.get(w.module)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`worker:${w.id}:`)).map((n) => n.slice(`worker:${w.id}:`.length))]);
-        const doc = { nightShift: 1, connectors, workers: workers.map((w) => ({ ...w, automation: false })), pipelines: [{ ...p, automation: false }], secrets };
+        for (const c of connectors)
+          for (const name of new Set([...(e.registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]))
+            secrets.push({ scope: "connector", id: c.id, name });
+        const presets = [...new Set(p.steps.map((st) => st.preset?.id).filter((x): x is string => !!x))].map((id) => s.getConfig("preset", id)).filter((x) => !!x);
+        const doc = { nightShift: 2, connectors, presets, pipelines: [{ ...p, running: false }], secrets };
         return { yaml: stringifyYaml(doc), secrets };
       },
     },
     "pipeline.import": {
       access: "write",
-      summary: "Imports a pipeline file from pipeline.export (automation off). Lists the secrets to set.",
+      summary: "Imports a pipeline file (nightShift: 2). Pipelines arrive stopped; connections already here are kept as they are. dryRun checks it and saves nothing.",
       run: (a: { yaml: string; dryRun?: boolean }) => {
         if (typeof a.yaml !== "string" || !a.yaml.trim()) throw bad("The file's YAML is needed.");
         let doc: any;
@@ -591,98 +631,120 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         } catch (err) {
           throw bad(`Not valid YAML: ${(err as Error).message}`);
         }
-        if (!doc || doc.nightShift !== 1) throw bad("Not a Night Shift pipeline file (no `nightShift: 1`).");
+        if (!doc || doc.nightShift !== 2) throw bad(doc?.nightShift === 1 ? "This is a Night Shift pipeline file from before pipelines were graphs; it can't be imported. Make the pipeline again on the canvas." : "Not a Night Shift pipeline file (no `nightShift: 2`).");
         const arr = (v: unknown) => (Array.isArray(v) ? v : []);
-        // A prompt file is a path on the machine that wrote the file; reading it could send any local
-        // file to an AI provider, so imported workers keep their in-app prompts and the paths are listed.
-        const droppedPromptFiles: { worker: string; key: string; path: string }[] = [];
-        const workers = arr(doc.workers).map((w: any) => {
-          if (!w || typeof w !== "object" || !w.promptFiles || typeof w.promptFiles !== "object") return w;
-          for (const [key, p] of Object.entries(w.promptFiles)) droppedPromptFiles.push({ worker: String(w.id), key, path: String(p) });
-          const { promptFiles: _drop, ...rest } = w;
-          return rest;
-        });
-        const out = applyConfigs({ connectors: arr(doc.connectors), workers, pipelines: arr(doc.pipelines) }, "Change the ids in the file, or remove the existing ones.", !!a.dryRun);
+        const pipelines = arr(doc.pipelines).map((p: any) => validate("pipeline", { ...p, running: false }) as PipelineConfig);
+        const taken = pipelines.filter((p) => s.getConfig("pipeline", p.id)).map((p) => p.id);
+        if (taken.length) throw bad(`Already exists: pipeline ${taken.join(", ")}. Change the ids in the file, or remove the existing ones.`);
+        const newConnectors = arr(doc.connectors).filter((c: any) => c?.id && !s.getConfig("connector", c.id)).map((c: any) => validate("connector", c));
+        const presets = arr(doc.presets).filter((x: any) => x?.id && !s.getConfig("preset", x.id)).map((x: any) => validate("preset", x));
         const secrets = arr(doc.secrets).filter((x: any) => x && typeof x.scope === "string" && typeof x.id === "string" && typeof x.name === "string");
-        return { ...out, secrets, droppedPromptFiles, dryRun: !!a.dryRun };
+        if (!a.dryRun)
+          s.tx(() => {
+            for (const c of newConnectors) s.putConfig("connector", c);
+            for (const x of presets) s.putConfig("preset", x);
+            for (const p of pipelines) s.putConfig("pipeline", p);
+          });
+        return {
+          dryRun: !!a.dryRun,
+          pipelines: pipelines.map((p) => ({ id: p.id, name: p.name, problems: e.check(p, newConnectors) })),
+          connectors: newConnectors.map((c: any) => c.id),
+          presets: presets.map((x: any) => x.id),
+          secrets,
+        };
       },
     },
     "pipeline.check-now": {
       access: "write",
-      summary: "Checks a pipeline's intake now, whatever its automation.",
+      summary: "Checks a pipeline's triggers now, whatever their intervals.",
       run: async (a: { id: string }) => {
         const id = resolve("pipeline", a.id);
         const before = s.listWork({ pipeline: id, limit: 1 })[0]?.id ?? 0;
         await e.checkNow(id);
-        const problem = [...e.attention.entries()].find(([k]) => k.startsWith(`intake:${id}:`))?.[1]?.text;
+        const problem = [...e.attention.entries()].find(([k]) => k.startsWith(`trigger:${id}:`))?.[1]?.text;
         if (problem) throw new CommandFailure("failed", problem);
         return { new: s.listWork({ pipeline: id }).filter((w) => w.id > before).length };
       },
     },
-    "pipeline.try": {
-      access: "read",
-      summary: "Dry run: triage on a sample item, write tools refused, nothing saved.",
-      run: async (a: { id: string; connector?: string; item: { ref: string; title: string; body?: string; data?: unknown } }) => {
-        const id = resolve("pipeline", a.id);
-        if (!a.item?.ref || !a.item.title) throw bad("A sample item with a ref and a title is needed.");
-        const p = s.getConfig("pipeline", id)!;
-        return e.tryTriage(id, a.item, a.connector ?? p.intake[0]?.connector ?? "sample");
-      },
-    },
-    "worker.enable": {
+    "pipeline.test-item": {
       access: "write",
-      summary: "Turns a worker on (automation: also let it start work by itself).",
-      run: (a: { id: string; automation?: boolean }) => {
-        const w = s.getConfig("worker", resolve("worker", a.id))!;
-        const next = { ...w, enabled: true, automation: a.automation ?? w.automation };
-        s.putConfig("worker", next);
-        return { id: w.id, enabled: true, automation: next.automation };
-      },
-    },
-    "worker.prompts": {
-      access: "read",
-      summary: "A worker's prompts: where each comes from now, and its saved versions (newest first).",
-      run: (a: { id: string }) => {
-        const w = s.getConfig("worker", resolve("worker", a.id))!;
-        const m = e.registry.workers.get(w.module);
-        const cfg = (w.config ?? {}) as Record<string, unknown>;
-        const keys = [...(m?.prompts ?? []), ...(w.verify?.when ? [VERIFY_PROMPT] : [])];
-        return keys.map((key) => {
-          const file = key === VERIFY_PROMPT ? undefined : w.promptFiles?.[key];
-          const text = key === VERIFY_PROMPT ? w.verify?.when : typeof cfg[key] === "string" ? (cfg[key] as string) : undefined;
-          const versions = s.promptHistory(w.id, key);
-          const current = file ? versions.find((v) => v.source === `file:${path.resolve(file)}`) : versions.find((v) => v.source === "app" && v.text === text);
-          return { key, file: file ?? null, text: text ?? null, current: current?.version ?? null, versions };
-        });
-      },
-    },
-    "worker.prompt-revert": {
-      access: "write",
-      summary: "Puts an earlier prompt version back as the worker's in-app prompt (saved as a new version).",
-      run: (a: { id: string; key: string; version: number }) => {
-        const w = s.getConfig("worker", resolve("worker", a.id))!;
-        const old = s.promptHistory(w.id, a.key).find((v) => v.version === Number(a.version));
-        if (!old) throw bad(`${w.name} has no version ${a.version} of "${a.key}".`);
-        let next: any;
-        if (a.key === VERIFY_PROMPT) {
-          if (!w.verify) throw bad(`${w.name} has no verify rule.`);
-          next = { ...w, verify: { ...w.verify, mode: "when", when: old.text } };
-        } else {
-          const { [a.key]: _f, ...files } = w.promptFiles ?? {};
-          next = { ...w, config: { ...((w.config ?? {}) as object), [a.key]: old.text }, promptFiles: files };
+      summary: "Runs a test item through a pipeline from one of its triggers, even while it's stopped. It stops before every action until you release it.",
+      run: (a: { id: string; trigger?: string; title: string; body?: string; url?: string; data?: unknown; fields?: Record<string, unknown> }) => {
+        try {
+          const id = e.testItem(resolve("pipeline", a.id), a.trigger, { title: a.title, body: a.body, url: a.url, data: a.data, fields: a.fields });
+          e.tick();
+          return { id };
+        } catch (err) {
+          throw bad((err as Error).message);
         }
-        s.putConfig("worker", validate("worker", next));
-        return { id: w.id, key: a.key, version: s.promptHistory(w.id, a.key)[0]?.version ?? null };
       },
     },
-    "worker.disable": {
+
+    // ── presets and functions ──
+    "preset.from-step": {
       access: "write",
-      summary: "Turns a worker off.",
-      run: (a: { id: string }) => {
-        const w = s.getConfig("worker", resolve("worker", a.id))!;
-        s.putConfig("worker", { ...w, enabled: false });
-        return { id: w.id, enabled: false };
+      summary: "Saves a step of a pipeline to the library as a preset (id, name).",
+      run: (a: { pipeline: string; step: string; id: string; name?: string; description?: string }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.pipeline))!;
+        const st = p.steps.find((x) => x.id === a.step);
+        if (!st) throw bad(`${p.name} has no step "${a.step}".`);
+        const { id: _i, x: _x, y: _y, preset: _p, ...step } = st;
+        const v = validate("preset", { id: a.id, name: a.name ?? st.name, description: a.description ?? st.description, step }) as PresetConfig;
+        s.putConfig("preset", v);
+        // The step now follows the preset it was saved as.
+        void putPipeline({ ...p, steps: p.steps.map((x) => (x.id === st.id ? { ...x, preset: { id: v.id, hash: stepHash(v.step as Step) } } : x)) });
+        return v;
       },
+    },
+    "preset.place": {
+      access: "write",
+      summary: "Copies a preset into a pipeline as a new step (id, x, y).",
+      run: async (a: { pipeline: string; preset: string; id: string; x?: number; y?: number }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.pipeline))!;
+        const pr = s.getConfig("preset", resolve("preset", a.preset))!;
+        if (p.steps.some((x) => x.id === a.id)) throw bad(`${p.name} already has a step "${a.id}".`);
+        const step = { ...pr.step, id: a.id, x: a.x, y: a.y, preset: { id: pr.id, hash: stepHash(pr.step as Step) } };
+        return putPipeline({ ...p, steps: [...p.steps, step] });
+      },
+    },
+    "preset.status": {
+      access: "read",
+      summary: "For each step placed from a preset: whether the preset changed since, and whether the step was changed.",
+      run: (a: { pipeline: string }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.pipeline))!;
+        return p.steps
+          .filter((st) => st.preset)
+          .map((st) => {
+            const pr = s.getConfig("preset", st.preset!.id);
+            const { id: _i, x: _x, y: _y, preset: _p, ...own } = st;
+            return { step: st.id, preset: st.preset!.id, gone: !pr, presetChanged: !!pr && stepHash(pr.step as Step) !== st.preset!.hash, stepChanged: stepHash(own as Step) !== st.preset!.hash };
+          });
+      },
+    },
+    "preset.update-step": {
+      access: "write",
+      summary: "Updates a step from its preset (the step's own changes are replaced; its id and place stay).",
+      run: async (a: { pipeline: string; step: string }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.pipeline))!;
+        const st = p.steps.find((x) => x.id === a.step);
+        if (!st?.preset) throw bad(`"${a.step}" wasn't placed from a preset.`);
+        const pr = s.getConfig("preset", st.preset.id);
+        if (!pr) throw bad(`The preset "${st.preset.id}" is gone.`);
+        return putPipeline({ ...p, steps: p.steps.map((x) => (x.id === st.id ? { ...pr.step, id: st.id, x: st.x, y: st.y, preset: { id: pr.id, hash: stepHash(pr.step as Step) } } : x)) });
+      },
+    },
+    "function.list": {
+      access: "read",
+      summary: "Functions steps can use: the built-in actions and installed module functions, with their outputs and settings.",
+      run: () => [
+        ...Object.entries(BUILT_IN_FUNCTIONS).map(([name, f]) => ({ name, title: f.title, step: f.kind, outputs: [...f.outputs], builtIn: true, schema: null, writes: {} })),
+        ...[...e.registry.functions.values()].map((f) => ({ name: f.name, title: f.title, description: f.description, step: f.step, outputs: f.outputs, builtIn: false, schema: schemaOf(f.configSchema), writes: f.writes ?? {} })),
+      ],
+    },
+    "example.list": {
+      access: "read",
+      summary: "Example pipelines to start from, as pipeline files.",
+      run: () => EXAMPLES.map(({ id, title, description, yaml }) => ({ id, title, description, yaml })),
     },
     "connector.test": {
       access: "read",
@@ -692,6 +754,15 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return impl.status ? await impl.status() : { ok: true, detail: "This connector has no status check; it started." };
       },
     },
+    "connector.test-message": {
+      access: "write",
+      summary: "Sends a short test message through a connector's send tool (optionally to a channel, for connectors like Slack), so you can see it arrive.",
+      run: async (a: { connector: string; tool?: string; channel?: string }) => {
+        const input = { text: "This is a test message from Night Shift. If you can read it, messages will arrive here.", title: "Test message" };
+        await e.gateway.callAsOwner(resolve("connector", a.connector), a.tool ?? "send", a.channel ? { ...input, channel: a.channel } : input);
+        return { sent: true };
+      },
+    },
     "connector.tools": {
       access: "read",
       summary: "Lists a connector's tools and whether each reads or writes.",
@@ -699,30 +770,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         (await (await e.gateway.instance(resolve("connector", a.id))).tools()).map((t) => ({ name: t.name, access: t.access, description: t.description, input: t.inputSchema ?? schemaOf(t.input) })),
     },
 
-    // ── notifications: app-wide notices through any connector with a send tool ──
-    "notifications.list": { access: "read", summary: "Lists the app-wide notices.", run: () => e.notificationRules() },
-    "notifications.set": {
-      access: "write",
-      summary: "Replaces the app-wide notices (a list of {id, on, connector, tool?, input?, pipelines?, enabled?}).",
-      run: (a: { rules: unknown }) => {
-        try {
-          return e.setNotificationRules(a.rules);
-        } catch (err) {
-          throw bad((err as Error).message);
-        }
-      },
-    },
-    "notifications.channels": { access: "read", summary: "Connectors that can carry notices (they have a send tool).", run: () => e.noticeChannels() },
-    "notifications.test": {
-      access: "write",
-      summary: "Sends a test notice through a connector (optionally to a channel, for connectors like Slack).",
-      run: (a: { connector: string; tool?: string; channel?: string }) => e.testNotice(resolve("connector", a.connector), a.tool ?? "send", a.channel || undefined),
-    },
-
     // ── secrets: names only ever leave the engine ──
     "secret.set": {
       access: "write",
-      summary: "Saves a secret for a connector, worker or provider. The value is never shown again.",
+      summary: "Saves a secret for a connector or provider. The value is never shown again.",
       run: async (a: { scope: string; id: string; name: string; value: string }) => {
         const scope = secretScope(a.scope);
         const id = resolve(scope, a.id);
@@ -792,54 +843,6 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return (await e.gateway.instance(id)).call("list_channels", {});
       },
     },
-    "template.list": {
-      access: "read",
-      summary: "Lists pipeline templates and the values each needs.",
-      run: () => TEMPLATES.map(({ id, title, description, fields }) => ({ id, title, description, fields })),
-    },
-    "template.apply": {
-      access: "write",
-      summary: "Makes a template's connector, workers and pipeline (all with automation off).",
-      run: async (a: { template: string; id: string; values?: Record<string, unknown> }) => {
-        const t = TEMPLATES.find((x) => x.id === a.template);
-        if (!t) throw bad(`No template "${a.template}".`);
-        if (typeof a.id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(a.id)) throw bad("The id is lower-case letters, digits and dashes.");
-        const values: Record<string, unknown> = { ...Object.fromEntries(t.fields.filter((f) => f.default).map((f) => [f.name, f.default!])), ...(a.values ?? {}) };
-        const empty = (v: unknown) => (Array.isArray(v) ? !v.some((x) => (x && typeof x === "object" ? Object.values(x).some((y) => String(y ?? "").trim()) : String(x ?? "").trim())) : !String(v ?? "").trim());
-        for (const f of t.fields) if (f.required && empty(values[f.name])) throw bad(`${f.label} is needed.`);
-        return applyConfigs(t.build(a.id, values), "Choose another id.");
-      },
-    },
-    "import.nightshift1": {
-      access: "write",
-      summary: "One-time import of Night Shift 1's projects as GitHub pipelines (automation off). dryRun: only show what it would make. Writes nothing to GitHub.",
-      run: async (a: { dryRun?: boolean; home?: string }) => {
-        const plan = planNightShift1Import(a.home || undefined);
-        if (!plan.found) throw bad(`No Night Shift 1 settings at ${plan.settings}.`);
-        const projects = plan.projects.map((p) => {
-          const base = { id: p.id, repo: p.repo, name: p.name, source: p.source, notes: p.notes };
-          if (!p.configs) return { ...base, status: "error", errors: p.errors };
-          try {
-            const made = applyConfigs(p.configs, "Already imported?", !!a.dryRun);
-            return { ...base, status: a.dryRun ? "would import" : "imported", configs: made };
-          } catch (err) {
-            return { ...base, status: "error", errors: [(err as Error).message] };
-          }
-        });
-        return { dryRun: !!a.dryRun, settings: plan.settings, projects };
-      },
-    },
-    "worker.presets": {
-      access: "read",
-      summary: "Lists the ready-made starting configs of the installed worker modules.",
-      run: () => [...e.registry.workers.values()].flatMap((m) => (m.presets ?? []).map((p) => ({ module: m.name, role: m.role, moduleTitle: m.title, ...p }))),
-    },
-    "flow.graph": {
-      access: "read",
-      summary: "The wiring (connectors, triage, builders, outlets, monitors), how they connect, and live counts.",
-      run: () => flowGraph(e),
-    },
-
     // ── reports for the UI (read-only, from SQLite) ──
     "work.grid": {
       access: "read",

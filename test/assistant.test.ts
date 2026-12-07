@@ -158,7 +158,6 @@ describe("assistant.ask", () => {
     expect(attachProblem(table, "engine.summary")).toBeNull();
     expect(attachProblem(table, "app.pause")).toMatch(/changes things/);
     expect(attachProblem(table, "assistant.ask")).toMatch(/changes things/);
-    expect(attachProblem(table, "pipeline.try")).toMatch(/calls an AI/);
     expect(attachProblem(table, "nope.nothing")).toMatch(/no command/);
     expect(attachProblem(table, "toString")).toMatch(/no command/);
 

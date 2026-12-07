@@ -11,6 +11,8 @@ import { defineConnector, type ConnectorImpl, type IntakeItem, type UndoHint } f
  *   to the folder (with `/`) and its version is a hash of the content, so the core's "already
  *   taken in" record does the once-only part. Changed files are ignored by default, so a builder
  *   that edits its own file doesn't bring it back in.
+ * - A file a pipeline's own action wrote, appended to, moved or copied (write/append/move/copy say
+ *   `creates`) is never taken in by that pipeline's triggers, even when it lands in a watched folder.
  * - A file is offered only once its size and modified time have settled, so a file still being
  *   copied isn't taken in half-written. Empty files aren't offered at all: a file made with
  *   "New > Text Document" is empty until it's first saved, and is offered once it has content.
@@ -171,24 +173,28 @@ export default defineConnector({
         {
           name: "write",
           access: "write",
+          creates: { ref: "{path}" },
           description: "Writes a text file, creating folders as needed. Replaces an existing file unless overwrite is false.",
           input: (z) => z.object({ path: z.string().min(1), content: z.string(), overwrite: z.boolean().default(true) }),
         },
         {
           name: "append",
           access: "write",
+          creates: { ref: "{path}" },
           description: "Adds text to the end of a file (creating it if needed).",
           input: (z) => z.object({ path: z.string().min(1), content: z.string() }),
         },
         {
           name: "move",
           access: "write",
+          creates: { ref: "{to}" },
           description: "Moves a file to another path in the folder, creating folders as needed.",
           input: (z) => z.object({ from: z.string().min(1), to: z.string().min(1), overwrite: z.boolean().default(false) }),
         },
         {
           name: "copy",
           access: "write",
+          creates: { ref: "{to}" },
           description: "Copies a file to another path in the folder, creating folders as needed.",
           input: (z) => z.object({ from: z.string().min(1), to: z.string().min(1), overwrite: z.boolean().default(false) }),
         },

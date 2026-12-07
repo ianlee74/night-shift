@@ -59,10 +59,10 @@ export function secretProblems(yaml: string): string[] {
       else walk(x, `${at}.${k}`);
     }
   };
-  const d = doc as { connectors?: unknown; workers?: unknown; pipelines?: unknown; secrets?: unknown } | null;
+  const d = doc as { connectors?: unknown; presets?: unknown; pipelines?: unknown; secrets?: unknown } | null;
   if (d && typeof d === "object") {
     walk(d.connectors, "connectors");
-    walk(d.workers, "workers");
+    walk(d.presets, "presets");
     walk(d.pipelines, "pipelines");
     if (Array.isArray(d.secrets))
       d.secrets.forEach((x, i) => {
@@ -80,10 +80,10 @@ const IN_APP = `
 You are in the app's "Design a pipeline" chat, not a terminal. The steps above still hold, with these differences:
 
 - You have no shell, files, \`ns\`, \`git\` or \`gh\`. Use your tools instead:
-  - \`list_modules\` for \`ns call module.list\`: with no names it lists every connector type and worker module (name, role, what it's for); with \`names\` it gives those modules' exact settings (JSON Schema) and "what to watch" settings. Ask only for the modules you're using, a few at a time;
-  - \`list_templates\` for \`ns call template.list\`;
-  - \`read_catalog\` for reference/catalog.md, in parts: with no parts it gives the pipeline file's shape and the list of parts; with \`parts\` (module or template names) it gives those sections (settings in plain words, presets, each template's exact file);
-  - \`list_existing\` for the connectors, workers and pipelines already set up;
+  - \`list_modules\` for \`ns call module.list\`: with no names it lists every connector type and function (name, step kind, what it's for); with \`names\` it gives those modules' exact settings (JSON Schema), tools and "what to watch" settings. Ask only for the modules you're using, a few at a time;
+  - \`list_templates\` for \`ns call example.list\`: example pipeline files to start from;
+  - \`read_catalog\` for reference/catalog.md, in parts: with no parts it gives the pipeline file's shape and the list of parts; with \`parts\` (module or example names) it gives those sections;
+  - \`list_existing\` for the connectors, presets and pipelines already set up;
   - \`list_slack_channels\` for the channels an existing Slack connector can see, by name, and whether Night Shift is in each.
 - Never guess a module, setting or key name: look it up with \`list_modules\` (names) or \`read_catalog\` (parts) first.
 - Write Slack channels by name (\`#support\`), never by ID: Night Shift looks the name up in Slack. Don't ask the owner for channel IDs. When a Slack connector already exists, check the names with \`list_slack_channels\`; a channel Night Shift isn't in yet must be added to it (in Slack: \`/invite @the app's name\` in the channel), so list that under what must exist.
@@ -138,17 +138,17 @@ const TOOLS: BridgeTool[] = [
   {
     name: "list_modules",
     description:
-      "Without names: every connector type and worker module installed (kind, name, title, role, what it's for, secrets). With names: those modules' exact settings (schema, JSON Schema), connectors' 'what to watch' settings (querySchema) and secret help. Ask for the few you need.",
-    inputSchema: { type: "object", properties: { names: { type: "array", items: { type: "string" }, description: "Module names (connector types or worker modules), e.g. [\"slack\", \"reply-builder\"]." } } },
+      "Without names: every connector type and function installed (kind, name, title, step kind, what it's for, secrets). With names: those modules' exact settings (JSON Schema), tools, connectors' 'what to watch' settings (querySchema) and secret help. Ask for the few you need.",
+    inputSchema: { type: "object", properties: { names: { type: "array", items: { type: "string" }, description: "Module names (connector types or functions), e.g. [\"slack\", \"github\"]." } } },
   },
-  { name: "list_templates", description: "The pipeline templates and the values each asks for.", inputSchema: { type: "object", properties: {} } },
+  { name: "list_templates", description: "Example pipeline files to start from.", inputSchema: { type: "object", properties: {} } },
   {
     name: "read_catalog",
     description:
-      "The reference catalog, in parts. Without parts: the pipeline file's shape and the names of the other parts. With parts: those sections, by module or template name (each module's settings in plain words and worker presets; each template's exact file).",
-    inputSchema: { type: "object", properties: { parts: { type: "array", items: { type: "string" }, description: "Module or template names, e.g. [\"slack\", \"slack-questions-to-replies\"]." } } },
+      "The reference catalog, in parts. Without parts: the pipeline file's shape and the names of the other parts. With parts: those sections, by module or example name (each module's settings and tools in plain words; each example's exact file).",
+    inputSchema: { type: "object", properties: { parts: { type: "array", items: { type: "string" }, description: "Module or example names, e.g. [\"slack\", \"ask-the-bot\"]." } } },
   },
-  { name: "list_existing", description: "The connectors, workers and pipelines already set up (ids, names, types). A file may refer to these by id; new ids must not clash with them.", inputSchema: { type: "object", properties: {} } },
+  { name: "list_existing", description: "The connectors, presets and pipelines already set up (ids, names, types). A file may refer to these by id; new ids must not clash with them.", inputSchema: { type: "object", properties: {} } },
   {
     name: "list_slack_channels",
     description: "The channels each Slack connector already set up can see, by name: whether each is private and whether Night Shift is in it (it can only read channels it's in). Give a connector id, or none for every Slack connector.",
@@ -175,11 +175,10 @@ export interface DesignMessage {
 }
 
 export interface DraftSummary {
-  pipelines: { id: string; name: string; watches: string[]; kinds: string[] }[];
+  pipelines: { id: string; name: string; steps: number; errors: string[]; warnings: string[] }[];
   connectors: { id: string; name: string; type: string }[];
-  workers: { id: string; name: string; role: string; module: string; writes: string[] }[];
+  presets: string[];
   secrets: { scope: string; id: string; name: string }[];
-  droppedPromptFiles: { worker: string; key: string; path: string }[];
 }
 
 export interface DesignDraft {
@@ -201,7 +200,7 @@ interface Chat {
   draft: DesignDraft | null;
   /** Files this chat wrote (it may rewrite only these). */
   wrote: Set<string>;
-  imported: { pipelines: string[]; secrets: DraftSummary["secrets"]; droppedPromptFiles: DraftSummary["droppedPromptFiles"] } | null;
+  imported: { pipelines: string[]; secrets: DraftSummary["secrets"] } | null;
   replying: AbortController | null;
   createdAt: number;
   /** The project the chat was started in: its AI calls are recorded for it. */
@@ -211,7 +210,7 @@ interface Chat {
 export interface DesignerDeps {
   engine: Engine;
   home: string;
-  /** The command table, for module.list, template.list and pipeline.import. */
+  /** The command table, for module.list, example.list and pipeline.import. */
   table(): CommandTable;
   publish(topic: string, data: unknown): void;
   /** How to start the MCP bridge, or null when it isn't built. */
@@ -397,14 +396,14 @@ export class Designer {
         return { types: found, ...(missing.length ? { unknown: missing, known: types.map((x) => x.name) } : {}) };
       }
       case "list_templates":
-        return run("template.list");
+        return run("example.list");
       case "read_catalog":
         return catalogPart((args as { parts?: unknown } | null)?.parts);
       case "list_existing": {
         const s = this.d.engine.store;
         return {
           connectors: s.listConfig("connector").map((x) => ({ id: x.id, name: x.name, type: x.type })),
-          workers: s.listConfig("worker").map((x) => ({ id: x.id, name: x.name, role: x.role, module: x.module })),
+          presets: s.listConfig("preset").map((x) => ({ id: x.id, name: x.name })),
           pipelines: s.listConfig("pipeline").map((x) => ({ id: x.id, name: x.name })),
         };
       }
@@ -465,7 +464,9 @@ export class Designer {
       if (problems.length) throw new Error(`No secret values in the file: ${problems.join("; ")}`);
       const r = await dispatch(this.d.table(), "pipeline.import", { yaml, dryRun: true }, { origin: "ui" });
       if (!r.ok) throw new Error(r.error.message);
-      draft = { id, path: file, ok: true, summary: this.summarize(r.result as any), hash, checkedAt: this.now() };
+      const summary = this.summarize(yaml, r.result as any);
+      const errs = summary.pipelines.flatMap((p) => p.errors.map((m) => `${p.id}: ${m}`));
+      draft = errs.length ? { id, path: file, ok: false, error: `The pipeline has problems to fix:\n- ${errs.join("\n- ")}`, summary, hash, checkedAt: this.now() } : { id, path: file, ok: true, summary, hash, checkedAt: this.now() };
     } catch (e) {
       draft = { id, path: file, ok: false, error: (e as Error).message, checkedAt: this.now() };
     }
@@ -474,20 +475,26 @@ export class Designer {
     return draft;
   }
 
-  private summarize(out: { connectors: any[]; workers: any[]; pipelines: any[]; secrets: DraftSummary["secrets"]; droppedPromptFiles: DraftSummary["droppedPromptFiles"] }): DraftSummary {
+  private summarize(yaml: string, out: { pipelines: { id: string; name: string; problems: { level: string; message: string }[] }[]; connectors: string[]; presets: string[]; secrets: DraftSummary["secrets"] }): DraftSummary {
     const r = this.d.engine.registry;
+    const doc = (parseYaml(yaml) ?? {}) as { connectors?: { id: string; name?: string; type: string }[]; pipelines?: { id: string; steps?: unknown[] }[] };
     const secrets = [...out.secrets];
     const add = (scope: string, id: string, names: string[] | undefined) => {
       for (const name of names ?? []) if (!secrets.some((x) => x.scope === scope && x.id === id && x.name === name)) secrets.push({ scope, id, name });
     };
-    for (const x of out.connectors) add("connector", x.id, r.connectors.get(x.type)?.secrets);
-    for (const x of out.workers) add("worker", x.id, r.workers.get(x.module)?.secrets);
+    const connectors = (doc.connectors ?? []).filter((x) => out.connectors.includes(x.id));
+    for (const x of connectors) add("connector", x.id, r.connectors.get(x.type)?.secrets);
     return {
-      pipelines: out.pipelines.map((p) => ({ id: p.id, name: p.name, watches: p.intake.map((i: { connector: string }) => i.connector), kinds: p.routes.map((x: { type: string }) => x.type) })),
-      connectors: out.connectors.map((x) => ({ id: x.id, name: x.name, type: x.type })),
-      workers: out.workers.map((w) => ({ id: w.id, name: w.name, role: w.role, module: w.module, writes: w.grants.filter((g: { access: string }) => g.access === "write").map((g: { connector: string }) => g.connector) })),
+      pipelines: out.pipelines.map((p) => ({
+        id: p.id,
+        name: p.name,
+        steps: (doc.pipelines ?? []).find((x) => x.id === p.id)?.steps?.length ?? 0,
+        errors: p.problems.filter((x) => x.level === "error").map((x) => x.message),
+        warnings: p.problems.filter((x) => x.level !== "error").map((x) => x.message),
+      })),
+      connectors: connectors.map((x) => ({ id: x.id, name: x.name ?? x.id, type: x.type })),
+      presets: out.presets,
       secrets,
-      droppedPromptFiles: out.droppedPromptFiles,
     };
   }
 
@@ -514,7 +521,7 @@ export class Designer {
     const r = await dispatch(this.d.table(), "pipeline.import", { yaml, dryRun: false }, { origin: "ui" });
     if (!r.ok) throw new CommandFailure(r.error.code, r.error.message);
     const out = r.result as { pipelines: { id: string; name: string }[] };
-    c.imported = { pipelines: out.pipelines.map((p) => p.id), secrets: d.summary!.secrets, droppedPromptFiles: d.summary!.droppedPromptFiles };
+    c.imported = { pipelines: out.pipelines.map((p) => p.id), secrets: d.summary!.secrets };
     this.note(c, "note", `You imported ${out.pipelines.map((p) => p.name).join(", ") || "the file"}. Automation is off until you turn it on.`);
     this.changed(c);
     return c.imported;

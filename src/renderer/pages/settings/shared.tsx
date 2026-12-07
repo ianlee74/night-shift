@@ -22,6 +22,10 @@ export interface FolderModule {
   trusted: boolean;
   loaded: boolean;
   provides: string[];
+  /** What its package.json asks for (nightShift.permissions). */
+  permissions?: { network: string[]; read: string[]; write: string[] };
+  /** "sandboxed": functions only, run apart from the app. "full": a connector or provider, run inside it. */
+  access?: "sandboxed" | "full";
   error?: string;
 }
 export interface ModuleList {

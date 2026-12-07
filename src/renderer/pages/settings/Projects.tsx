@@ -3,8 +3,7 @@ import { Err, Field } from "../../components";
 import { call, useAction, useCall, useNav, useProject } from "../../lib";
 
 /**
- * Settings → Projects. A project groups pipelines and workers, and can have its own budgets and
- * notice destination. The switcher at the top of the side menu shows one project everywhere.
+ * Settings → Projects. A project groups pipelines, and can have its own budgets. The switcher at the top of the side menu shows one project everywhere.
  */
 
 interface Project {
@@ -33,7 +32,6 @@ export function ProjectsTab() {
   const scope = useProject();
   const projects = useCall<Project[]>("project.list", {}, CONFIG);
   const pipelines = useCall<{ id: string; name: string; project?: string }[]>("pipeline.list", {}, CONFIG);
-  const workers = useCall<{ id: string; name: string; project?: string }[]>("worker.list", {}, CONFIG);
   const budgets = useCall<{ budgets?: { scope: string; target?: string }[] } | { scope: string; target?: string }[]>("budgets.list", {}, CONFIG);
   const act = useAction();
   const [name, setName] = useState("");
@@ -53,20 +51,19 @@ export function ProjectsTab() {
       <section className="card">
         <h2>Projects</h2>
         <p className="dim">
-          A project groups pipelines and workers, and can have its own budgets and its own place for notices. Pick a project at the top of the side menu and Home, Work, Pipelines and Spend show only that
-          project. Connectors and providers are shared by every project: a pipeline says what it uses of one (which GitHub repos, which Slack channel), and that is what its project uses.
+          A project groups pipelines, and can have its own budgets. Pick a project at the top of the side menu and Home, Work, Pipelines and Spend show only that
+          project. Connectors and providers are shared by every project.
         </p>
         <Err error={projects.error ?? act.error} />
         {list.length === 0 && <p className="quiet dim">No projects yet. Everything is shown together until you add one.</p>}
         {list.map((p) => {
           const pls = (pipelines.data ?? []).filter((x) => x.project === p.id);
-          const ws = (workers.data ?? []).filter((x) => x.project === p.id);
           const bs = budgetList.filter((b) => b.scope === "project" && b.target === p.id);
           return (
             <ProjectRow
               key={p.id}
               p={p}
-              counts={`${pls.length} pipeline${pls.length === 1 ? "" : "s"} · ${ws.length} worker${ws.length === 1 ? "" : "s"} · ${bs.length} budget${bs.length === 1 ? "" : "s"}`}
+              counts={`${pls.length} pipeline${pls.length === 1 ? "" : "s"} · ${bs.length} budget${bs.length === 1 ? "" : "s"}`}
               showing={scope.id === p.id}
               removing={removing === p.id}
               busy={act.busy}
@@ -107,14 +104,7 @@ export function ProjectsTab() {
             <button className="link" onClick={() => nav.go("pipelines")}>
               Pipelines
             </button>{" "}
-            and choose its project. New pipelines join the project you are showing.
-          </li>
-          <li>
-            A worker: choose its project in{" "}
-            <button className="link" onClick={() => nav.go("settings", { tab: "workers" })}>
-              Workers
-            </button>
-            . A worker with no project is shared by every project.
+            and choose its project (with nothing selected on the canvas, in Edit). New pipelines join the project you are showing.
           </li>
           <li>
             A budget for a project:{" "}
@@ -122,13 +112,6 @@ export function ProjectsTab() {
               Budgets
             </button>
             . It counts every pipeline in the project.
-          </li>
-          <li>
-            Where a project's notices go:{" "}
-            <button className="link" onClick={() => nav.go("settings", { tab: "app" })}>
-              App → Where to reach me
-            </button>
-            , on a notice limited to that project.
           </li>
         </ul>
       </section>
@@ -171,7 +154,7 @@ function ProjectRow(props: {
       </div>
       {props.removing && (
         <div className="proj-confirm" role="alert">
-          <span>Remove {p.name}? Its pipelines and workers stay, with no project. Its budgets are removed.</span>
+          <span>Remove {p.name}? Its pipelines stay, with no project. Its budgets are removed.</span>
           <button className="danger" disabled={props.busy} onClick={props.onRemove} data-testid={`project-remove-${p.id}`}>
             Remove project
           </button>

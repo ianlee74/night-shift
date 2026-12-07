@@ -2,19 +2,25 @@
 
 # Night Shift catalog
 
-What a pipeline file can contain, from the app's built-in modules. When the app is running, prefer its live answers (`ns call module.list --json`, `ns connector list --json`, `ns worker list --json`): they also include modules from the modules folder and what's already set up.
+What a pipeline file can contain, from the app's built-in modules. When the app is running, prefer its live answers (`ns call module.list --json`, `ns connector list --json`, `ns call function.list --json`): they also include modules from the modules folder and what's already set up.
 
 ## The pipeline file
 
-A YAML document with `nightShift: 1` and four lists. Ids are lower-case letters, digits and dashes (up to 63), and must be unique within their kind on the machine the file is imported into. Everything imported starts with automation off.
+A YAML document with `nightShift: 2`. Ids are lower-case letters, digits and dashes (up to 63), and must be unique within their kind on the machine the file is imported into. Pipelines arrive stopped; connections already on the machine are kept as they are.
 
 ```yaml
-nightShift: 1
-connectors: [...]   # where work comes from and what workers may use
-workers: [...]      # triage, builders, outlets, monitors
+nightShift: 2
+connectors: [...]   # optional: connections the pipelines use (made only when missing)
+presets: [...]      # optional: saved steps for the library
 pipelines: [...]    # usually one
-secrets: [...]      # names only, never values: {scope: connector|worker, id, name}
+secrets: [...]      # names only, never values: {scope: connector, id, name}
 ```
+
+A pipeline is triggers, steps and lines (`edges`). A trigger makes items; each line goes from a trigger, or from one of a step's outputs, to a step. An output wired to several steps runs them side by side (branches); a `join` step waits for them. Every step also has the outputs `error` and `needs you`: leave them unwired and the item comes to you.
+
+Text in prompts, questions and inputs fills in `{field}` from the item: `title`, `body`, `url`, `ref`, `author`, `source` (the trigger id), `result` (the last build's text), `feedback` (your note from Ask me), and every field a step `writes` or `save`s. A value that is only `{field}` keeps the field's type.
+
+Rules (`if:` in rule triage, monitors, trigger filters) compare fields: `severity in ['high', 'critical']`, `title contains 'urgent' and not draft`, `visits('implement') < 3`, `age(created) > days(3)`, `len(labels) >= 2`, `lower(app) == 'x'`, `exists(field)`.
 
 ### Connector
 - `id` (Id; text; required): Short id other settings use to refer to this connector.
@@ -25,72 +31,98 @@ secrets: [...]      # names only, never values: {scope: connector|worker, id, na
 
 `config` holds the connector type's own settings (below).
 
-### Worker
-- `id` (Id; text; required): Short id pipelines use to refer to this worker.
-- `name` (Name; text; required): The name shown in the app.
-- `project` (Project; text): The project this worker belongs to. Leave out for a worker every project shares.
-- `role` (Role; one of `"triage"` (triage), `"builder"` (builder), `"outlet"` (outlet), `"monitor"` (monitor); required): triage understands new items; a builder does the work; an outlet delivers it; a monitor follows up.
-- `module` (Module; text; required): Which worker module does the job (its role must match).
-- `config` (Config; any value; default `{}`): The module's own settings.
-- `provider` (Provider; text): Provider instance id. Leave out to use the owner's default.
-- `grants` (Grants; list of objects; default `[]`): The connectors this worker may use, and how.
-  - `connector` (Connector; text; required): Which connector the worker may use.
-  - `access` (Access; one of `"read"` (read), `"write"` (write); required): read: look only. write: may also change things there.
-- `accepts` (Accepts; list of objects; default `[]`): Builders: the kinds of work they take. Outlets and monitors: the kinds of result they handle.
-  - `type` (Type; text; required): The kind of work (builders) or kind of result (outlets and monitors), e.g. code or github-pr.
-  - `target` (Target; text): Narrows it to one place, e.g. one repo's connector, so two builders of the same kind don't collide.
-  - `description` (Description; text (can be long)): What this kind of work is, in plain words. Triage reads it when choosing.
-- `automation` (Automation; true or false; default `false`): Off: nothing starts without you. Imported files always arrive off.
-- `enabled` (Enabled; true or false; default `true`): Off: the worker isn't used.
-- `cap` (Cap; whole number, at least 1, at most 50; default `1`): How many items it works on at once.
-- `priority` (Priority; whole number; default `0`): Higher wins when several builders take the same work.
-- `intervalSec` (Interval sec; whole number, at least 5; default `300`): Monitors: seconds between checks of one item.
-- `models` (Models; any value): The owner's model choices by task kind, in order. Leave out to use the app's settings.
-- `verify` (Verify; object): Builders: whether you check the work by hand before it's delivered.
-  - `mode` (Mode; one of `"off"` (off), `"always"` (always), `"when"` (when); default `"off"`): off: never. always: every build. when: only when the rule below holds.
-  - `when` (When; text; default `""`): The rule, in plain words, e.g. "the issue has the needs-manual-verification label".
-  - `checklist` (Checklist; text; default `""`): What to check, one item per line.
-  - `preview` (Preview; object): Starts a preview (e.g. a dev server) in the work's folder when you ask.
-    - `command` (Command; text; required): The program, e.g. npm.
-    - `args` (Args; list of string; default `[]`): Its arguments, e.g. run, dev.
-- `promptFiles` (Prompt files; names with values): Prompts read from a file on this machine, by prompt name.
-
-`config` holds the worker module's own settings (below). Leave `provider` and `models` out unless the owner names them: Night Shift then uses the owner's own provider and model settings.
-
 ### Pipeline
-- `id` (Id; text; required): Short id for the pipeline.
-- `name` (Name; text; required): The name shown in the app.
-- `project` (Project; text): The project this pipeline belongs to. Leave out for none.
-- `uses` (Uses; names with values; default `{}`): What this pipeline uses of a connector, by connector id, in the connector type's own shape (for GitHub: {repos: [{repo: owner/name, path?}]}). The connector is only the connection; the pipeline says which part of it to work in.
-- `automation` (Automation; true or false; default `false`): Off: nothing is watched or started without you. Imported files always arrive off.
-- `intake` (Intake; list of objects; default `[]`): Where new work comes from.
-  - `connector` (Connector; text; required): Which connector to watch.
-  - `query` (Query; any value; default `{}`): What to watch there: the connector type's own settings.
-  - `intervalSec` (Interval sec; whole number, at least 5; default `300`): Seconds between checks. Checking uses no AI.
-- `triage` (Triage; text; required): The triage worker that understands each new item.
-- `routes` (Routes; list of objects; default `[]`): Where each kind of work goes, first match wins. Work no route takes waits for you.
-  - `type` (Type; text; required): The kind of work triage decided on, e.g. code.
-  - `target` (Target; text): Only work for this place (e.g. one repo's connector).
-  - `description` (Description; text (can be long)): What this kind of work is, in plain words. Triage reads it when choosing.
-  - `builder` (Builder; text): The builder worker. Leave out for any enabled builder that takes this kind.
-  - `outlet` (Outlet; text): The outlet worker that delivers the result. Leave out for any that handles it.
-  - `monitor` (Monitor; text): The monitor worker that follows up. Leave out for any that handles it, or none.
-- `retries` (Retries; list of integer; default `[60,600]`): Seconds to wait before each retry; after the last, the work fails.
-- `changedItems` (Changed items; one of `"ignore"` (ignore), `"new"` (new), `"append"` (append)): When an item changes after it's taken: ignore it, start new work, or add it to the open work. Leave out for the connector's default.
-- `notify` (Notify; list of objects; default `[]`): Notices sent when work reaches a stage.
-  - `on` (On; any of `"done"` (done), `"failed"` (failed), `"needs_you"` (needs_you), `"verifying"` (verifying), `"cancelled"` (cancelled), `"monitoring"` (monitoring), `"waiting"` (waiting), `"building"` (building); required): The stages that send it.
-  - `connector` (Connector; text; required): Which connector sends it.
-  - `tool` (Tool; text; default `"send"`): The connector's tool that sends it.
-  - `input` (Input; names with values): What to give the tool; text may use {{id}}, {{title}}, {{stage}}, {{outcome}}, {{reason}}, {{url}} and {{pipeline}}.
-  - `worker` (Worker; text): Only when it happens at this worker's step. Leave out for the whole pipeline.
-  - `from` (From; any of `"intake"` (intake), `"triaging"` (triaging), `"ready"` (ready), `"waiting"` (waiting), `"building"` (building), `"verifying"` (verifying), `"delivering"` (delivering), `"monitoring"` (monitoring), `"needs_you"` (needs_you), `"done"` (done), `"failed"` (failed), `"cancelled"` (cancelled)): Only when the work was in one of these stages just before.
-- `models` (Models; any value): The owner's model choices by task kind, in order. Leave out to use the app's settings.
-- `claim` (Claim; object): Let several machines share the work by claiming items in the source system.
-  - `method` (Method; text; required): One of the intake connector's claim methods.
-- `itemBudgetUsd` (Item budget usd; number): Cost ceiling per item, in dollars. Leave out for the app's.
-- `expected` (Expected; names with values; default `{}`): Expected seconds per stage (or "auto"), for the overview's colours.
+- `id` (Id; text; required): (no description)
+- `name` (Name; text; required): (no description)
+- `description` (Description; text (can be long)): (no description)
+- `project` (Project; text): (no description)
+- `running` (Running; true or false; default `false`): (no description)
+- `retries` (Retries; list of integer; default `[60,600]`): (no description)
 
-Each `intake[].query` holds the intake connector type's "What to watch" settings (below). Routes are matched in order; the first whose `type` (and `target`, when set) fits the triaged work wins. A route with no builder, outlet or monitor uses any enabled worker that accepts that type.
+### Trigger
+- `id` (Id; text; required): (no description)
+- `name` (Name; text): (no description)
+- `kind` (Kind; one of `"connector"` (connector), `"schedule"` (schedule); required): (no description)
+- `connector` (Connector; text): (no description)
+- `query` (Query; any value): (no description)
+- `intervalSec` (Interval sec; whole number, at least 5; default `300`): (no description)
+- `changedItems` (Changed items; one of `"ignore"` (ignore), `"new"` (new), `"append"` (append)): (no description)
+- `everySec` (Every sec; whole number, at least 60): (no description)
+- `at` (At; list of string; default `[]`): (no description)
+- `days` (Days; any of `"mon"` (mon), `"tue"` (tue), `"wed"` (wed), `"thu"` (thu), `"fri"` (fri), `"sat"` (sat), `"sun"` (sun); default `[]`): (no description)
+- `tool` (Tool; text): (no description)
+- `input` (Input; any value): (no description)
+- `items` (Items; text; default `""`): Path to the list in the result; empty when the result is the list.
+- `filter` (Filter; text): Rule each result must pass, e.g. age(created_at) > days(3).
+- `key` (Key; text): Template that names one thing, e.g. {number}. One open item per key.
+- `title` (Title; text): Template for the item's title.
+- `save` (Save; names with values; default `{}`): (no description)
+- `repeat` (Repeat; object; default `{"mode":"cooldown","cooldownMin":60}`): (no description)
+  - `mode` (Mode; one of `"cooldown"` (cooldown), `"needs-you"` (needs-you); default `"cooldown"`): (no description)
+  - `cooldownMin` (Cooldown min; whole number, at least 1; default `60`): (no description)
+- `writes` (Writes; names with values; default `{}`): (no description)
+- `x` (X; number): (no description)
+- `y` (Y; number): (no description)
+
+`kind: connector` watches a connection (`query` is its "What to watch" settings, below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.
+
+### Step
+- `id` (Id; text; required): Short id edges and visits() use.
+- `name` (Name; text; required): The name on the canvas.
+- `kind` (Kind; one of `"triage"` (triage), `"build"` (build), `"action"` (action), `"monitor"` (monitor), `"ask"` (ask), `"join"` (join), `"wait"` (wait); required): (no description)
+- `description` (Description; text (can be long)): (no description)
+- `method` (Method; one of `"ai"` (ai), `"rule"` (rule), `"code"` (code)): Triage: how it decides.
+- `prompt` (Prompt; text (can be long)): (no description)
+- `rules` (Rules; list of objects; default `[]`): (no description)
+  - `if` (If; text; required): The rule, e.g. severity in ['high', 'critical'].
+  - `then` (Then; text; required): The output taken when it holds.
+- `else` (Else; text): (no description)
+- `code` (Code; object): (no description)
+  - `module` (Module; text): module/function
+  - `script` (Script; text): A .mjs file; it reads {fields} on stdin and prints {output, fields}.
+  - `timeoutSec` (Timeout sec; whole number, at least 1, at most 600; default `30`): (no description)
+- `outputs` (Outputs; list of string; default `[]`): (no description)
+- `writes` (Writes; names with values; default `{}`): (no description)
+- `reads` (Reads; list of string; default `[]`): (no description)
+- `model` (Model; text; default `"auto"`): (no description)
+- `grants` (Grants; list of objects; default `[]`): (no description)
+  - `connector` (Connector; text; required): A connection the AI may read.
+  - `access` (Access; text; default `"read"`): (no description)
+- `mode` (Mode; one of `"text"` (text), `"agent"` (agent)): Build: one AI answer, or an agent run in a workspace.
+- `workspace` (Workspace; any value): (no description)
+- `tools` (Tools; list of string): Agent builds: the tools it may use.
+- `function` (Function; text): (no description)
+- `connector` (Connector; text): (no description)
+- `tool` (Tool; text): (no description)
+- `input` (Input; any value): (no description)
+- `save` (Save; names with values; default `{}`): (no description)
+- `config` (Config; any value): (no description)
+- `everySec` (Every sec; whole number, at least 10; default `600`): (no description)
+- `question` (Question; text): (no description)
+- `checklist` (Checklist; list of string; default `[]`): (no description)
+- `preview` (Preview; object): (no description)
+  - `command` (Command; text; required): (no description)
+  - `args` (Args; list of string; default `[]`): (no description)
+- `session` (Session; text): (no description)
+- `join` (Join; one of `"active"` (active), `"all"` (all); default `"active"`): active: wait for the branches still running. all: every incoming line must arrive.
+- `waitSec` (Wait sec; whole number, at least 1): (no description)
+- `until` (Until; text): Wait: a time, or a {field} holding one.
+- `pauseBefore` (Pause before; true or false; default `false`): Items stop before this step until you release them.
+- `retries` (Retries; list of integer): Seconds before each retry; the pipeline's when left out.
+- `preset` (Preset; object): (no description)
+  - `id` (Id; text; required): (no description)
+  - `hash` (Hash; text; required): (no description)
+- `x` (X; number): (no description)
+- `y` (Y; number): (no description)
+
+Step kinds: `triage` (method `ai`, `rule` or `code`; picks one of its `outputs`), `build` (mode `text`: one AI answer into `{result}`; mode `agent`: an AI agent run in a folder or git `workspace`), `action` (calls a connection's `tool` with `input`, or a `function`), `monitor` (checks a read tool every `everySec` until a rule picks an output), `ask` (asks you `question`; its `outputs` are your choices), `join` and `wait`.
+
+AI steps may read connections listed in `grants` (read only). Only actions write.
+
+### Edge
+- `from` (From; text; required): A trigger or step id.
+- `output` (Output; text): The step's output; leave out for triggers and single-output steps.
+- `to` (To; text; required): (no description)
 
 ## Connector types
 
@@ -108,7 +140,7 @@ Settings (`config`):
 - `watch` (Watch for changes; true or false; default `true`): Notice new files as soon as they appear. Off: the folder is only checked at the regular interval.
 - `claimStaleHours` (Take over abandoned claims after (hours); number; default `24`): When several computers share the folder, a file one of them claimed but hasn't touched for this many hours is taken over by another.
 
-What to watch (`intake[].query`). Checking it uses no AI:
+What to watch (a connector trigger's `query`). Checking it uses no AI:
 - `include` (Take in files matching; list of string): Only files matching one of these patterns. When set, these replace the connector's own list; leave it empty to use the connector's list.
 - `exclude` (Also skip files matching; list of string): Also skip files matching these patterns, on top of the ones the connector already skips.
 
@@ -116,47 +148,29 @@ When a taken item changes, by default: `ignore`.
 
 ### `github`: GitHub
 
-Issues and pull requests in one or more GitHub repos: label queues and PR maintenance as intake, issue and PR tools, claims shared with other machines.
+Issues and pull requests in one or more GitHub repos: open issues by label or search as intake, and issue and PR tools.
 
-Secrets (set in the app after import, never in the file): `token` (Only when "token" is set to "secret": a GitHub personal access token. Otherwise your gh sign-in is used.).
+Secrets (set in the app after import, never in the file): `token` (Only when Sign-in is "A token saved in Night Shift": a GitHub personal access token (a fine-grained one is best).), `appKey` (Only when Sign-in is "A GitHub App": the app's private key, the .pem file GitHub gave you (Generate a private key on the app's settings page). Paste the whole file.).
 
 Settings (`config`):
-- `repos` (Repositories (older setups); list of objects; default `[]`): Older setups only: repos for pipelines that don't name their own. Set a pipeline's repos on the pipeline instead; the connector is just the sign-in.
+- `repos` (Repositories; list of objects; default `[]`): The repos this connection works in. Triggers, steps and git workspaces that use it reach these repos and no others.
   - `repo` (Repository; text; required): The repo on GitHub, written as owner/name, e.g. octocat/hello-world.
   - `short` (Short name; text): Optional. A nickname for the repo, used in place of owner/name when talking about it. Left empty, it is the repo's name in lowercase.
   - `default` (Default repo; true or false; default `false`): The repo used when nothing says which repo to use. If no repo is marked, the first one in the list is the default.
   - `path` (Local folder; text): Optional. Where this repo is checked out on this computer, so builders and research runs can work in it. Leave it empty if there is no local copy.
   - `defaultBranch` (Main branch; text): Optional. The repo's main branch, e.g. main. Left empty, Night Shift asks GitHub for it.
-  - `labels` (This repo's labels; object): Optional. Label names for this repo only, where they differ from the shared labels in the connector.
-    - `needs_triage` (Needs-triage label; text): This repo's label for issues waiting to be triaged, if it differs from the shared one. Leave it empty to use the shared label.
-    - `ready` (Ready label; text): This repo's label for issues ready to be built, if it differs from the shared one. Leave it empty to use the shared label.
-    - `question` (Question label; text): This repo's label for issues waiting on a person's answer, if it differs from the shared one. Leave it empty to use the shared label.
-    - `manual_review` (Manual-review label; text): This repo's label for issues a person must test before their pull requests merge, if it differs from the shared one. Leave it empty to use the shared label.
-  - `queues` (This repo's searches; object): Optional. Searches that pick this repo's issues instead of labels. A search set here wins over this repo's label and over the shared searches.
-    - `triage` (Triage search; text): Optional. A GitHub issue search that picks the waiting-for-triage issues instead of a label, for example: no:label, or label:bug -label:wontfix. Only open issues in the repo are searched. Leave it empty to use the label.
-    - `ready` (Ready search; text): Optional. A GitHub issue search that picks the ready-to-build issues instead of a label, for example: no:label, or label:bug -label:wontfix. Only open issues in the repo are searched. Leave it empty to use the label.
-- `labels` (Labels; object; default `{}`): The label names your repos use. A repo can use different names in its own settings above.
-  - `needs_triage` (Needs-triage label; text; default `"needs-triage"`): Issues with this label wait to be triaged. Leave it empty if you don't use a triage label; then set a triage search instead.
-  - `ready` (Ready label; text; default `"ai-ready"`): Issues with this label are ready to be built. Leave it empty if you don't use a ready label; then set a ready search instead.
-  - `question` (Question label; text; default `"question"`): Marks an issue waiting on a person's answer; such issues are skipped until the label comes off. Leave it empty if you don't use one.
-  - `manual_review` (Manual-review label; text; default `null`): An issue with this label waits for a person to test it before any of its pull requests merge. Empty by default, which means no issue waits for testing.
-- `queues` (Searches; object; default `{}`): Optional. Searches that pick issues for every repo instead of the labels above. A repo's own label or search still wins.
-  - `triage` (Triage search; text): Optional. A GitHub issue search that picks the waiting-for-triage issues instead of a label, for example: no:label, or label:bug -label:wontfix. Only open issues in the repo are searched. Leave it empty to use the label.
-  - `ready` (Ready search; text): Optional. A GitHub issue search that picks the ready-to-build issues instead of a label, for example: no:label, or label:bug -label:wontfix. Only open issues in the repo are searched. Leave it empty to use the label.
-- `token` (Sign-in; one of `"gh"` (Use the GitHub CLI's sign-in (gh)), `"secret"` (A token saved in Night Shift); default `"gh"`): How Night Shift signs in to GitHub. Normally it uses the GitHub CLI's sign-in on this computer.
+- `token` (Sign-in; one of `"gh"` (Use the GitHub CLI's sign-in (gh)), `"secret"` (A token saved in Night Shift), `"app"` (A GitHub App (its own bot account)); default `"gh"`): How Night Shift signs in to GitHub. The GitHub CLI's sign-in acts as you. A GitHub App acts as its own bot account, with only the repos and permissions you install it with, and short-lived tokens.
+- `appId` (App ID; text): Only for a GitHub App: its App ID, from the top of the app's settings page (github.com → Settings → Developer settings → GitHub Apps).
+- `installationId` (Installation id; text): Optional, only for a GitHub App installed on more than one account: which installation to use (the number at the end of its settings address). Left empty, it's found from the repos.
 - `apiBase` (GitHub API address; text): Optional. Only for GitHub Enterprise: your server's API address, e.g. https://github.example.com/api/v3. Leave it empty for github.com.
-- `claimJob` (Which step claims an issue; one of `"triage"` (Triage (sorting new issues)), `"implement"` (Implementation (building the change)); default `"implement"`): Which job this connector's comment claims on issues belong to, so machines doing the same job don't pick the same issue. Pull requests are always claimed for fixing.
-- `claimLabel` (Claim label; text; default `"night-shift"`): The label added to an issue to claim it when claims are made by label. Issues that already carry it are skipped, unless this machine added it.
 - `mergeMethod` (Merge method; one of `"merge"` (Merge commit), `"squash"` (Squash into one commit), `"rebase"` (Rebase onto the branch); default `"merge"`): How pull requests are merged when Night Shift merges them.
-- `instance` (This machine's name; text): Optional. This computer's name in the claims it leaves on GitHub. Left empty, it is your GitHub login and this computer's name.
-- `order` (Work these first; list of string; default `[]`): Optional. Issues to work on first, in this order. All other issues are worked on oldest first.
 
-What to watch (`intake[].query`). Checking it uses no AI:
-- `queue` (Queue; one of `"triage"` (Issues waiting for triage), `"ready"` (Issues ready to build)): Watch one of the work queues set in the connector's labels and searches.
-- `label` (Label; text): Watch open issues with this label. Used only when no queue is chosen.
-- `search` (Search; text): Watch open issues matching this GitHub search, e.g. label:bug -label:wontfix. Used only when no queue or label is set.
-- `prs` (Pull requests; one of `"maintenance"` (Our open pull requests that conflict or fail checks)): Watch pull requests instead of issues. When set, the queue, label and search are ignored.
+What to watch (a connector trigger's `query`). Checking it uses no AI:
+- `label` (Label; text): Watch open issues with this label.
+- `search` (Search; text): Watch open issues matching this GitHub search, e.g. label:bug -label:wontfix. Used only when no label is set.
 - `repos` (Repos; list of string): Only these repos. Leave it empty to watch all of the connector's repos.
+
+Items from it can be answered with the `reply-to-source` action.
 
 When a taken item changes, by default: `ignore`.
 
@@ -182,7 +196,7 @@ Settings (`config`):
 - `trustReadOnlyHints` (Trust the server's read-only marks; true or false; default `false`): Turn on to treat tools the server itself marks as read-only as read-only. Off: only the tools in your read-only list count.
 - `timeoutSec` (Time limit (seconds); whole number, at least 1, at most 3600; default `120`): How many seconds a tool may take before Night Shift gives up on it.
 
-It isn't watched for new work (no intake); workers use it through grants.
+It can't be a trigger; steps use it through actions and grants.
 
 ### `web-search`: Web search
 
@@ -199,7 +213,7 @@ Settings (`config`):
 - `maxPageKb` (Page size limit (KB); whole number, at least 4, at most 5000; default `200`): How much text of each page is kept, in kilobytes; the rest is cut off. Applies to Brave and Tavily only.
 - `baseUrl` (Search service address; text): Optional. A different address for the Brave or Tavily service, for testing or a proxy. Leave it empty to use the service's own address.
 
-It isn't watched for new work (no intake); workers use it through grants.
+It can't be a trigger; steps use it through actions and grants.
 
 ### `webhook`: Webhook
 
@@ -211,7 +225,7 @@ Settings (`config`):
 - `format` (Service; one of `"discord"` (Discord), `"slack"` (Slack), `"teams"` (Microsoft Teams), `"json"` (Other (plain text and title)); default `"json"`): The kind of service the webhook belongs to, so messages are laid out the way it expects. Choose Other for any service not listed.
 - `allowPrivate` (Allow a local address; true or false; default `false`): Turn on to post to a service on this computer or your local network (also allows plain http addresses). Leave it off for internet services.
 
-It isn't watched for new work (no intake); workers use it through grants.
+It can't be a trigger; steps use it through actions and grants.
 
 ### `discord`: Discord
 
@@ -222,7 +236,7 @@ Secrets (set in the app after import, never in the file): `url` (The channel's w
 Settings (`config`):
 - `username` (Post as; text): Optional. The name shown on Night Shift's posts in the channel. Left empty, the webhook's own name is used.
 
-It isn't watched for new work (no intake); workers use it through grants.
+It can't be a trigger; steps use it through actions and grants.
 
 ### `email`: Email (SMTP)
 
@@ -240,7 +254,7 @@ Settings (`config`):
 - `subjectPrefix` (Subject starts with; text; default `"Night Shift: "`): Text put in front of every subject line, so the notices are easy to spot or filter. Clear it for no prefix.
 - `allowPrivate` (Allow a local mail server; true or false; default `false`): Turn on to use a mail server on this computer or your local network. Needed for an unencrypted connection; leave it off for internet mail services.
 
-It isn't watched for new work (no intake); workers use it through grants.
+It can't be a trigger; steps use it through actions and grants.
 
 ### `freshdesk`: Freshdesk
 
@@ -254,9 +268,11 @@ Settings (`config`):
 - `agentId` (Agent number; whole number): Optional. The number of the Freshdesk agent that tickets are assigned to when Night Shift claims them by assigning. Needed only for that kind of claim.
 - `maxPages` (Pages to read; whole number, at least 1, at most 30; default `5`): The most pages of results read each time tickets or a ticket's conversation are fetched. Higher reads more but uses more of Freshdesk's request allowance.
 
-What to watch (`intake[].query`). Checking it uses no AI:
+What to watch (a connector trigger's `query`). Checking it uses no AI:
 - `filter` (Built-in view; text): One of Freshdesk's built-in ticket views, e.g. new_and_my_open or watching. Leave it empty for Freshdesk's standard ticket list. Ignored when a search is set.
 - `search` (Search; text): Only tickets matching this Freshdesk search, e.g. status:2 AND tag:'billing' (status 2 is open, 3 pending). Used instead of the built-in view.
+
+Items from it can be answered with the `reply-to-source` action.
 
 When a taken item changes, by default: `append`.
 
@@ -273,12 +289,14 @@ Settings (`config`):
 - `claimReaction` (Claim emoji; text; default `"eyes"`): The emoji, by its Slack name without colons, that Night Shift adds to a thread to claim it, e.g. eyes for 👀. Threads another computer already reacted to are left to it.
 - `notifyChannel` (Default notices channel; text): Optional. Each notice (a pipeline's Deliver step, or Settings → Notifications) chooses its own channel; this one is only used by notices that don't.
 
-What to watch (`intake[].query`). Checking it uses no AI:
+What to watch (a connector trigger's `query`). Checking it uses no AI:
 - `channels` (Channels; list of string): Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.
 - `mentions` (When the bot is mentioned; true or false): Start work only from messages that @mention the bot (plus any other triggers set here), instead of from every message in the channels.
 - `reaction` (When this emoji is added; text): Start work when someone adds this emoji to a message, by its Slack name without colons, e.g. robot_face. When set, messages are no longer taken in just for being in the channels.
 - `dms` (Direct messages; true or false): Also start work from direct messages to the bot.
 - `allowedUsers` (Only these people; list of string): Only these people can start work, by member ID. Leave it empty to let anyone.
+
+Items from it can be answered with the `reply-to-source` action.
 
 When a taken item changes, by default: `append`.
 
@@ -296,655 +314,290 @@ Settings (`config`):
 - `env` (Environment settings; names with values; default `{}`): Extra environment settings the program gets, as name and value. Don't put passwords or keys here; use Secret environment settings.
 - `secretEnv` (Secret environment settings; names with values; default `{}`): Environment settings filled from this connector's secrets. Give the setting's name (e.g. API_KEY) and which secret holds its value. Secret values are never written to the log.
 
-What to watch (`intake[].query`). Checking it uses no AI:
+What to watch (a connector trigger's `query`). Checking it uses no AI:
 - `args` (Extra arguments; list of string): Words added after the connector's own Arguments for this pipeline, e.g. a queue name, so one script can feed several pipelines. Leave it empty to add none.
 
 When a taken item changes, by default: `ignore`.
 
-## Worker modules
+## Functions
 
-### `generic-triage` (triage): Triage
+Built in:
 
-Reads each new item and decides what kind of work it is, closes it, or asks you. Steered by its own instructions.
-
-Prompts (settings the owner may want to write in their own words): `instructions`.
-
-Settings (`config`):
-- `instructions` (Instructions; text (can be long); required): What this triage is for and how to decide, in your words: what counts as each kind of work, what to close, and when to ask you. Given to the AI for every item.
-- `types` (Kinds of work; list of objects; default `[]`): The kinds of work triage may choose from. Empty: whatever this pipeline's routes and enabled builders take.
-  - `type` (Kind of work; text; required): The name of the kind of work, the same name a builder or route takes, such as document.
-  - `target` (Target; text): Narrows the kind of work to one target, so only builders or routes set up for that same target take it. Empty: any builder for this kind of work.
-  - `description` (Description; text (can be long)): What this kind of work is, in a sentence, to help the AI choose it. Empty: the AI goes by the name alone.
-- `allowClose` (May close items; true or false; default `true`): Let triage close items that need nothing. Off: every item becomes work or a question for you.
-- `allowQuestions` (May ask me questions; true or false; default `true`): Let triage ask you when it can't tell what an item needs. Off: it must decide on its own.
-- `maxChars` (Most text to read (characters); whole number, at least 500, at most 200000; default `20000`): How much of each item's text the AI reads, in characters; anything longer is cut off. Larger costs more per item.
-
-Preset `folder-intake`: Folder intake. Files dropped in a folder: decide what each one needs.
-
-```yaml
-config:
-  instructions: >-
-    Each item is a file that arrived in a folder. Its title is the file's path
-    in the folder.
-
-    Decide which kind of work it needs from the kinds listed, and describe the
-    work in a few sentences: what the file is and what the result should be.
-
-    Close files that need nothing: empty or nearly empty files, temporary or
-    lock files, and exact duplicates.
-
-    Ask only when you can't tell what the file is for.
-```
-
-### `github-triage` (triage): GitHub issue triage
-
-Researches each GitHub issue in the repo, posts a spec and marks it ready, closes it, or asks a question on it.
-
-Prompts (settings the owner may want to write in their own words): `instructions`.
-
-Settings (`config`):
-- `connector` (GitHub connector; text): Which connector to read the issue through and to post the spec, labels and questions with. Empty: the GitHub connector the issue came from.
-- `instructions` (Instructions; text (can be long); default `""`): Your project's own rules for triage, in your words: what makes an issue ready, what to close, what a good spec looks like. Given to the AI for every issue. Empty: it finds out what the issue asks for and decides whether it's ready, needs a question answered, or should be closed.
-- `docsToRead` (Files to read first; list of string; default `[]`): Files in the repo the AI reads first when it researches an issue, such as architecture notes. Only used when research is on and the GitHub connector has a local copy of the repo. Empty: it reads whatever it finds useful.
-- `research` (Research in the code first; true or false; default `true`): Before deciding, let the AI read the code in the local copy of the repo (it changes nothing) to see whether the issue is already fixed and where the change belongs. Needs the repo's local folder set on the GitHub connector; without it, triage decides from the issue alone. Off: decide from the issue alone.
-- `codeType` (Kind of work for a ready issue; text; default `"code-change"`): The kind of work an issue becomes once it's ready to build. A builder that takes this kind of work picks it up, so it must match the name your code builder takes.
-- `maintenanceType` (Kind of work for a pull request to fix; text; default `"pr-maintenance"`): The kind of work a pull request that needs fixing (a conflict or failing checks) becomes. A builder that takes this kind of work picks it up, so it must match the name that builder takes.
-- `allowClose` (May close issues; true or false; default `true`): Let triage close issues that need nothing, such as ones already fixed, duplicates or ones that can't be acted on, with a comment saying why. Off: every issue is either made ready or gets a question.
-- `writeBack` (Post results on GitHub; true or false; default `true`): Post the outcome on GitHub: the spec or question as a comment, the triage labels set on the GitHub connector swapped, and closed issues closed. Off: triage only decides, and the decision stays in Night Shift. Nothing is posted in a dry run either way.
-- `answersFromIssue` (Take answers from the issue; true or false; default `true`): When triage has asked a question on the issue, let a reply there answer it, so you don't have to. Only replies from the person who opened the issue or someone with write access count, and the AI judges whether they answer the question. Needs posting results on GitHub to be on.
-- `model` (Preferred AI model for research; text): The AI model for researching the issue in the code, by the name your AI provider uses. The decision itself uses the model set for triage in Settings. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.
-
-### `document-builder` (builder): Document builder
-
-An AI run that reads the item's files and writes or changes documents, through its folder grants.
-
-Prompts (settings the owner may want to write in their own words): `instructions`.
-
-Settings (`config`):
-- `instructions` (Instructions; text (can be long); required): What to make from each item, in your words: what to read, what to write and where, and what to leave alone. Given to the AI for every item.
-- `connectors` (Connectors to use; list of string; default `[]`): Which of this worker's connectors the AI may use to read and write files. Empty: all the connectors this worker has been given.
-- `model` (Preferred AI model; text): The AI model to write with, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.
-- `resultKind` (Result name; text; default `"document"`): The name of what this builder hands on. Outlets and monitors pick up results by this name, so if you change it, change the matching outlet or monitor to the same name.
-
-Preset `summarise-to-out`: Write a document for each file. Reads the file and writes a Markdown document next to it under out/.
-
-```yaml
-config:
-  instructions: >-
-    Read the file this work item is about.
-
-    Write a clear Markdown document from it to out/<the file's path without its
-    extension>.md: a one-line summary, then the key points, then any actions or
-    open questions.
-
-    Don't change or move the original file.
-accepts:
-  - type: document
-    description: Write a document from a file
-```
-
-### `code-builder` (builder): Code builder
-
-Builds a code change in its own git worktree with an AI run, commits and pushes the branch, and hands it on as a pull request.
-
-Prompts (settings the owner may want to write in their own words): `instructions`.
-
-Settings (`config`):
-- `connector` (GitHub connector; text): Which connector to use for GitHub: reading the issue, keeping it claimed and recording the pushed branch. Empty: the GitHub connector the work came from.
-- `instructions` (Instructions; text (can be long); default `""`): Your project's own rules for building changes, in your words: coding style, what to test, what to avoid. Given to the AI at the start of every build. Empty: it just builds what the spec asks for, with tests where the project has them.
-- `docsToRead` (Files to read first; list of string; default `[]`): Files in the repo the AI should read before it starts, such as a contributing guide or architecture notes. Empty: it reads whatever it finds useful.
-- `neverEdit` (Never change these files; list of string; default `[]`): Files or folders the AI is told never to change. This is an instruction to the AI, not a lock, so check the pull request too. Empty: no such rule.
-- `branchPrefix` (Branch name prefix; text; default `"nightshift/"`): The start of the name of each new branch; the issue number and title are added after it, as in nightshift/123-fix-login. Empty: branch names have no prefix.
-- `tools` (Allowed tools; list of string; default `["Read","Glob","Grep","Edit","Write","Bash(git status:*)","Bash(git diff:*)","Bash(git log:*)","Bash(git add:*)","Bash(git commit:*)"]`): What the AI may do while building. The starting list lets it read, search, edit and write files and use git to see and commit its work. Add Bash(npm test:*) to let it run the tests. An empty list gives it no tools at all, so it can't change anything.
-- `push` (Push the branch; true or false; default `true`): Push the finished branch to GitHub so a pull request can be opened. Off: the branch stays on this computer, which is handy for trying the builder out. Nothing is pushed in a dry run either way.
-- `model` (Preferred AI model; text): The AI model to build with, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.
-- `resultKind` (Result name; text; default `"github-pr"`): The name of what this builder hands on. Outlets and monitors pick up results by this name, so if you change it, change the matching pull request outlet and monitor to the same name.
-
-### `reply-builder` (builder): Reply builder
-
-Drafts a reply to a ticket or a message from the work and its context. Doesn't post it.
-
-Prompts (settings the owner may want to write in their own words): `instructions`.
-
-Settings (`config`):
-- `instructions` (Instructions; text (can be long); required): How to write each reply, in your words: tone, what to include, and what never to promise. Given to the AI for every reply.
-- `connectors` (Connectors to read from; list of string; default `[]`): Which of this worker's connectors the AI may read from while drafting, such as the ticket system or a knowledge base. It can't post through them. Empty: all the connectors this worker has been given.
-- `model` (Preferred AI model; text): The AI model to draft with, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.
-- `resultKind` (Result name; text; default `"text-reply"`): The name of what this builder hands on. Outlets and monitors pick up results by this name, so if you change it, change the matching reply outlet and ticket monitor to the same name.
-- `maxChars` (Longest reply (characters); whole number, at least 100, at most 40000; default `4000`): The longest a reply may be, in characters. A longer draft is cut off at this length without warning, so leave room.
-
-Preset `support-reply`: Support reply. A friendly, accurate answer to a customer.
-
-```yaml
-config:
-  instructions: >-
-    Read the whole ticket or thread first.
-
-    Answer the question asked, plainly and kindly, in a few short paragraphs at
-    most.
-
-    If you can't be sure of the answer, say what you'd need to know instead of
-    guessing.
-
-    Don't promise refunds, dates or fixes.
-accepts:
-  - type: support-reply
-    description: Answer a question or a support request
-```
-
-### `file-outlet` (outlet): File outlet
-
-Does what should happen to files once the work is built: move the original, write a note, or what its instructions say.
-
-Prompts (settings the owner may want to write in their own words): `instructions`.
-
-Settings (`config`):
-- `connector` (Folder connector; text): Which folder connector to act on. Empty: the folder connector the item came from.
-- `steps` (Steps; list of objects; default `[]`): Plain steps to do with the files once the work is built, such as moving the original to done/. Each runs once per item, in order. Empty: no steps; only the instructions below, if any, run.
-  - `do` (Action; one of `"move"` (Move it), `"copy"` (Copy it), `"rename"` (Rename it), `"delete"` (Delete it), `"write"` (Write a file (replacing what's there)), `"append"` (Add text to the end of a file); required): What to do with the file.
-  - `path` (File; text; default `"{path}"`): The file this step works on, inside the folder. {path} is the item's own file; you can also build a name from {dir}, {name}, {stem} (the name without its ending), {ext}, {id}, {date} and {time}, as in notes/{stem}.md. Empty: the item's own file.
-  - `to` (Move or copy to; text): For move and copy: where the file goes, inside the folder, as in done/{path}. The same {name}-style blanks work here. Needed for move and copy; ignored otherwise.
-  - `name` (New name; text): For rename: the file's new name, as in {stem}-done.{ext}. Needed for rename; ignored otherwise.
-  - `content` (Text; text): For write and append: the text to put in the file. Besides the file blanks you can use {title}, {summary} (what the builder said it did) and {touched} (the files it changed). Empty: an empty file, or nothing added.
-  - `ifExists` (Skip if the file is missing; true or false; default `false`): Skip this step quietly when its file isn't there. Off: a missing file stops the delivery with an error.
-- `instructions` (Instructions; text (can be long)): Anything the steps can't say, in your words, for an AI to do with the files after the steps have run. Empty: no AI run; only the steps happen.
-- `model` (Preferred AI model; text): The AI model for the instructions, by the name your AI provider uses. Empty: the model set for this kind of task in Settings. A model chosen for this worker or its pipeline in Settings comes first.
-
-Preset `move-to-done`: Move the original to done/
-
-```yaml
-config:
-  steps:
-    - do: move
-      path: "{path}"
-      to: done/{path}
-accepts:
-  - type: document
-```
-
-### `pr-outlet` (outlet): Pull request outlet
-
-Opens the pull request for a branch a code builder pushed.
-
-Settings (`config`):
-- `connector` (GitHub connector; text): Which connector to open the pull request through. Empty: the GitHub connector the builder pushed the branch with.
-- `approval` (Ask me first; true or false; default `false`): Ask you before opening each pull request. Off: it opens as soon as the branch is pushed.
-- `draft` (Open as a draft; true or false; default `false`): Open pull requests as drafts, which GitHub won't merge until someone marks them ready. Off: they open ready for review.
-
-Preset `open-pr`: Open the pull request
-
-```yaml
-config: {}
-accepts:
-  - type: github-pr
-```
-
-### `reply-outlet` (outlet): Reply outlet
-
-Posts a drafted reply to Freshdesk, Slack or an MCP connector: a private note or an approved reply.
-
-Settings (`config`):
-- `connector` (Post through; text): Which connector to post the reply through. Empty: the connector the work came from.
-- `autoPost` (Post without asking me; true or false; default `false`): Post replies without asking you. Off: public Freshdesk replies, Slack replies and replies through other connectors wait in Needs you for your approval. A Freshdesk private note is added without asking either way.
-- `freshdesk` (Freshdesk; object; default `{"as":"note"}`): Settings used when the reply goes to a Freshdesk ticket.
-  - `as` (Post as; one of `"note"` (A private note for your team), `"reply"` (A public reply to the customer); default `"note"`): How the reply goes on a Freshdesk ticket. A public reply is emailed to the customer and can't be taken back.
-  - `status` (Then set the ticket to; one of `"open"` (Open), `"pending"` (Pending), `"resolved"` (Resolved), `"closed"` (Closed)): Set the ticket to this status after posting. Empty: the status is left as it is.
-- `slack` (Slack; object; default `{"doneReaction":"white_check_mark"}`): Settings used when the reply goes to a Slack thread.
-  - `doneReaction` (Reaction when done; text): The emoji to react with on the thread's first message once the reply is posted, by its Slack name without colons, such as white_check_mark for a green check. Empty: no reaction.
-- `other` (Other connectors; object): For connectors other than Freshdesk and Slack: which tool posts the reply and what to give it. Needed to post through such a connector; ignored for Freshdesk and Slack.
-  - `tool` (Tool; text; required): The name of the connector's tool that posts a reply, as the connector lists it.
-  - `input` (Tool details; names with values; required): The details that tool needs, by name. In any text you can put {{text}} for the reply, {{ref}} for the item's id, {{title}} for the work's title and {{url}} for the item's link.
-
-Preset `private-note`: Freshdesk private note. Adds the draft to the ticket as a private note for an agent to send.
-
-```yaml
-config:
-  freshdesk:
-    as: note
-accepts:
-  - type: text-reply
-```
-
-Preset `slack-approved`: Slack reply after approval. Replies in the thread once you approve the draft, then reacts with ✅.
-
-```yaml
-config:
-  slack:
-    doneReaction: white_check_mark
-accepts:
-  - type: text-reply
-```
-
-### `pr-monitor` (monitor): Pull request monitor
-
-Watches a pull request's checks, reviews and conflicts; sends it back to the builder when it needs work, and merges it when allowed.
-
-Settings (`config`):
-- `connector` (GitHub connector; text): Which connector to read the pull request from and merge it through. Empty: the GitHub connector the pull request was made with.
-- `merge` (Merging; one of `"auto"` (Merge when GitHub allows it), `"approve"` (Ask me before each merge), `"never"` (Never; a person merges); default `"never"`): What happens when the pull request is ready to merge. The repo's own GitHub rules (required checks and reviews) still decide when that is.
-- `maxReworks` (Rounds of fixes before asking me; whole number, at least 0, at most 20; default `3`): How many times a pull request is sent back to the builder for a conflict, failing checks or requested changes before you're asked to step in. 0: you're asked every time.
-- `intervalSec` (Seconds between checks; whole number, at least 30, at most 86400; default `300`): How long to wait between looks at the pull request while it waits for checks, reviews or a merge, in seconds. 300 is five minutes.
-
-Preset `watch-and-merge`: Watch, and merge when allowed
-
-```yaml
-config:
-  merge: auto
-accepts:
-  - type: github-pr
-```
-
-### `ticket-monitor` (monitor): Ticket monitor
-
-Watches a Freshdesk ticket or Slack thread after a reply, and sends the work back when the reporter answers.
-
-Settings (`config`):
-- `waitDays` (Days to wait for an answer; number, at least 0.01, at most 90; default `7`): How long to keep watching for an answer after the reply, in days; part of a day is fine, such as 0.5. When no answer comes in that time, the work is done.
-- `anyone` (Count replies from anyone (Slack); true or false; default `false`): For Slack: a reply from anyone in the thread sends the work back for a new answer. Off: only replies from the person who started the thread count. Freshdesk tickets always count the customer's replies.
-
-Preset `watch-replies`: Watch for the reporter's answer
-
-```yaml
-config: {}
-accepts:
-  - type: text-reply
-```
+- `reply-to-source` (action): Reply to source.
+- `git-push` (action): Push the build's branch.
 
 ## Provider types
 
-The owner sets these up in the app. A pipeline file never adds a provider or picks a model for the owner.
+The owner sets these up in the app. A pipeline file never adds a provider or picks a model for the owner: leave `model` as `auto`.
 
 - `claude-code`: Claude Code
 - `anthropic`: Anthropic API
 - `openai`: OpenAI
 - `typesafe`: TypeSafe.ai
 
-## Templates
+## Examples
 
-Starting points. Each shows the file it produces with example values, so its shape can be copied and adjusted.
+Whole pipeline files to copy and adjust.
 
-### `folder-to-documents`: Folder to documents
+### `ask-the-bot`: Ask the bot (Slack and GitHub)
 
-Watches a folder. Triage decides what each new file needs, a document builder writes a document from it, and the file outlet moves the original. Suggested layout: documents go to out/, originals to done/ (both can be changed).
-
-Asks for:
-- `dir` (Folder; required): The folder to watch.
-- `name` (Name; default `"Folder to documents"`)
-- `outDir` (Documents go to; default `"out"`)
-- `doneDir` (Originals move to; default `"done"`)
-
-Produces (with id `example`):
+Jokes, bugs and features from Slack and GitHub: punchlines, duplicate checks, fixes and backlog tickets.
 
 ```yaml
-nightShift: 1
-connectors:
-  - id: example-folder
-    name: "Folder to documents: folder"
-    type: folder
-    config:
-      dir: example-dir
-    enabled: true
-workers:
-  - id: example-triage
-    name: "Folder to documents: triage"
-    role: triage
-    module: generic-triage
-    grants:
-      - connector: example-folder
-        access: read
-    config:
-      instructions: >-
-        Each item is a file that arrived in a folder. Its title is the file's
-        path in the folder.
-
-        Decide which kind of work it needs from the kinds listed, and describe
-        the work in a few sentences: what the file is and what the result should
-        be.
-
-        Close files that need nothing: empty or nearly empty files, temporary or
-        lock files, and exact duplicates.
-
-        Ask only when you can't tell what the file is for.
-  - id: example-builder
-    name: "Folder to documents: document builder"
-    role: builder
-    module: document-builder
-    grants: &a1
-      - connector: example-folder
-        access: write
-    accepts:
-      - type: document
-        description: Write a document from a file in the folder
-    config:
-      instructions: >-
-        Read the file this work item is about.
-
-        Write a clear Markdown document from it to out/<the file's path without
-        its extension>.md: a one-line summary, then the key points, then any
-        actions or open questions.
-
-        Don't change or move the original file.
-  - id: example-outlet
-    name: "Folder to documents: file outlet"
-    role: outlet
-    module: file-outlet
-    grants: *a1
-    accepts:
-      - type: document
-    config:
-      steps:
-        - do: move
-          path: "{path}"
-          to: done/{path}
+nightShift: 2
 pipelines:
-  - id: example
-    name: Folder to documents
-    intake:
-      - connector: example-folder
-        query:
-          exclude:
-            - out/**
-            - done/**
-        intervalSec: 60
-    triage: example-triage
-    routes:
-      - type: document
-        builder: example-builder
-        outlet: example-outlet
+  - id: ask-the-bot
+    name: Ask the bot
+    description: >-
+      People ask the bot in Slack, and new issues come in from GitHub. Jokes get a punchline;
+      bugs and features about App A are checked against what's already reported, then fixed now
+      (severe ones) or put on the backlog. Anything else gets a polite "sorry".
+    triggers:
+      - { id: slack, name: "Slack #ask-bot", kind: connector, connector: slack, query: { channels: ["#ask-bot"] }, x: 0, y: 220 }
+      - { id: issues, name: New App A issues, kind: connector, connector: github, query: { label: needs-triage }, x: 0, y: 660 }
+    steps:
+      - id: what
+        name: What is it?
+        kind: triage
+        method: ai
+        prompt: "Someone asked the bot in Slack: {body}\n\nIs it a request for a joke, a bug report, a feature idea, or something else?"
+        outputs: [joke, bug, feature, other]
+        x: 240
+        y: 220
+      - id: punchline
+        name: Write the joke
+        kind: build
+        mode: text
+        prompt: "Write a short, friendly joke for this request: {body}"
+        writes: { joke: text }
+        x: 480
+        y: 0
+      - id: tell-joke
+        name: Reply with the joke
+        kind: action
+        function: reply-to-source
+        input: { text: "{joke}" }
+        x: 720
+        y: 0
+      - id: cant-help
+        name: Sorry
+        kind: action
+        function: reply-to-source
+        input: { text: "Sorry, I don't know what to do with this." }
+        x: 720
+        y: 110
+      - id: which-app
+        name: Which app?
+        kind: triage
+        method: ai
+        prompt: "This was reported to the bot: {body}\n\nApp A is the game client. App B is the website. Which app is it about?"
+        outputs: [app-a, app-b, unknown]
+        x: 480
+        y: 330
+      - id: app-a-kind
+        name: App A triage
+        kind: triage
+        method: ai
+        grants: [{ connector: github }]
+        prompt: "This is about App A: {title}\n{body}\n\nSearch App A's open issues to see whether it's already reported. Decide whether it's a bug, a feature, or already reported, and rate how severe it is. If it's already reported, give the issue's ref (owner/name#number) as duplicate_of."
+        outputs: [bug, feature, already reported]
+        writes:
+          severity: { enum: [low, medium, high, critical] }
+          duplicate_of: text
+        x: 720
+        y: 440
+      - id: severe
+        name: Severe?
+        kind: triage
+        method: rule
+        rules: [{ if: "severity in ['high', 'critical']", then: "fix now" }]
+        else: backlog
+        x: 960
+        y: 330
+      - id: implement
+        name: Implement
+        kind: build
+        mode: agent
+        workspace: { type: git, connector: github, repo: org/app-a, branchPrefix: night-shift/ }
+        prompt: "Fix or build this in App A, with tests where the project has them:\n{title}\n{body}"
+        x: 1200
+        y: 220
+      - id: check
+        name: Check it
+        kind: ask
+        question: "{title}: the change is ready on {branch}. Ship it?"
+        checklist: [The change does what was asked, Tests pass]
+        session: implement
+        outputs: [approved, changes, drop]
+        x: 1440
+        y: 220
+      - id: push
+        name: Push the branch
+        kind: action
+        function: git-push
+        x: 1680
+        y: 220
+      - id: open-pr
+        name: Open the PR
+        kind: action
+        connector: github
+        tool: create_pr
+        input: { repo: org/app-a, head: "{branch}", title: "{title}", body: "{result}" }
+        save: { pr: ref, pr_url: url }
+        x: 1920
+        y: 220
+      - id: tell-pr
+        name: Tell them
+        kind: action
+        function: reply-to-source
+        input: { text: "I'm on it: {pr_url}" }
+        x: 2160
+        y: 220
+      - id: backlog
+        name: Backlog ticket
+        kind: action
+        connector: github
+        tool: create_issue
+        input: { repo: org/app-a, title: "{title}", body: "{body}\n\nSeverity: {severity}. Reported at {url}", labels: [backlog] }
+        save: { issue_url: url }
+        x: 1200
+        y: 440
+      - id: tell-backlog
+        name: Tell them
+        kind: action
+        function: reply-to-source
+        input: { text: "Thanks! It's on the backlog: {issue_url}" }
+        x: 1440
+        y: 440
+      - id: app-b-ticket
+        name: App B ticket
+        kind: action
+        connector: github
+        tool: create_issue
+        input: { repo: org/app-b, title: "{title}", body: "{body}\n\nReported at {url}" }
+        save: { issue_url: url }
+        x: 720
+        y: 330
+      - id: from-github
+        name: From GitHub?
+        kind: triage
+        method: rule
+        rules: [{ if: "source == 'issues'", then: "yes" }]
+        else: "no"
+        x: 960
+        y: 660
+      - id: merge-dup
+        name: Note it on the original
+        kind: action
+        connector: github
+        tool: comment
+        input: { ref: "{duplicate_of}", body: "Reported again in {url}:\n\n{body}" }
+        x: 1200
+        y: 600
+      - id: point-dup
+        name: Point to the original
+        kind: action
+        function: reply-to-source
+        input: { text: "Duplicate of {duplicate_of}." }
+        x: 1440
+        y: 600
+      - id: close-dup
+        name: Close the duplicate
+        kind: action
+        connector: github
+        tool: close_issue
+        input: { ref: "{ref}", reason: not_planned }
+        x: 1680
+        y: 600
+      - id: tell-dup
+        name: Already reported
+        kind: action
+        function: reply-to-source
+        input: { text: "Thanks! That's already reported: {duplicate_of}" }
+        x: 1200
+        y: 720
+    edges:
+      - { from: slack, to: what }
+      - { from: issues, to: app-a-kind }
+      - { from: what, output: joke, to: punchline }
+      - { from: punchline, to: tell-joke }
+      - { from: what, output: other, to: cant-help }
+      - { from: what, output: bug, to: which-app }
+      - { from: what, output: feature, to: which-app }
+      - { from: which-app, output: unknown, to: cant-help }
+      - { from: which-app, output: app-a, to: app-a-kind }
+      - { from: which-app, output: app-b, to: app-b-ticket }
+      - { from: app-b-ticket, to: tell-backlog }
+      - { from: app-a-kind, output: bug, to: severe }
+      - { from: app-a-kind, output: feature, to: severe }
+      - { from: app-a-kind, output: already reported, to: from-github }
+      - { from: severe, output: fix now, to: implement }
+      - { from: severe, output: backlog, to: backlog }
+      - { from: backlog, to: tell-backlog }
+      - { from: implement, to: check }
+      - { from: check, output: changes, to: implement }
+      - { from: check, output: approved, to: push }
+      - { from: push, to: open-pr }
+      - { from: open-pr, to: tell-pr }
+      - { from: from-github, output: "yes", to: merge-dup }
+      - { from: merge-dup, to: point-dup }
+      - { from: point-dup, to: close-dup }
+      - { from: from-github, output: "no", to: tell-dup }
 ```
 
-### `slack-questions-to-replies`: Slack questions to replies
+### `stuck-prs`: Stuck pull requests
 
-Watches Slack for questions (in chosen channels, @mentions of the bot, or a trigger reaction). Triage decides what each thread needs, a reply builder drafts an answer, you approve it in Needs you, and it's posted in the thread with a ✅. A ticket monitor sends the work back when the person answers.
-
-Asks for:
-- `name` (Name; default `"Slack questions to replies"`)
-- `channels` (Channels; a list): Each channel's name, e.g. #support. Night Shift must be in it (in Slack: /invite @the app's name). Leave empty for @mentions and DMs only.
-- `trigger` (What starts work; default `"mentions"`; one of `"mentions"` (A message that @mentions the bot), `"reaction"` (A trigger reaction on a message), `"all"` (Every message in the channels))
-- `reaction` (Trigger reaction; default `"night-shift"`): The emoji's name without colons. Used when a reaction starts work.
-
-Produces (with id `example`):
+Every weekday morning, open PRs with merge conflicts come to you one at a time: nudge the author, close it, or leave it.
 
 ```yaml
-nightShift: 1
-connectors:
-  - id: example-slack
-    name: "Slack questions to replies: Slack"
-    type: slack
-    config: {}
-    enabled: true
-workers:
-  - id: example-triage
-    name: "Slack questions to replies: triage"
-    role: triage
-    module: generic-triage
-    grants:
-      - connector: example-slack
-        access: read
-    config:
-      instructions: >-
-        Each item is a Slack thread: its first message is the question.
-
-        If it's a question or request someone could answer in a reply, it's
-        ready: restate what is being asked so the answer can be written without
-        reading Slack again.
-
-        Close chatter, thanks, and messages that need no answer.
-
-        Ask only when you can't tell what is being asked.
-  - id: example-builder
-    name: "Slack questions to replies: reply builder"
-    role: builder
-    module: reply-builder
-    grants:
-      - connector: example-slack
-        access: read
-    accepts:
-      - type: support-reply
-        description: Answer a question in Slack
-    config:
-      instructions: >-
-        Read the whole thread first.
-
-        Answer in Slack style: short, friendly and direct. Use bullet points for
-        steps.
-
-        If you can't be sure of the answer, say what you'd need to know instead
-        of guessing.
-  - id: example-outlet
-    name: "Slack questions to replies: reply outlet"
-    role: outlet
-    module: reply-outlet
-    grants:
-      - connector: example-slack
-        access: write
-    accepts:
-      - type: text-reply
-    config:
-      autoPost: false
-      slack:
-        doneReaction: white_check_mark
-  - id: example-monitor
-    name: "Slack questions to replies: ticket monitor"
-    role: monitor
-    module: ticket-monitor
-    grants:
-      - connector: example-slack
-        access: read
-    accepts:
-      - type: text-reply
-    intervalSec: 300
-    config:
-      waitDays: 3
+nightShift: 2
 pipelines:
-  - id: example
-    name: Slack questions to replies
-    intake:
-      - connector: example-slack
-        query:
-          channels:
-            - example-channels
-          dms: true
-          mentions: true
-        intervalSec: 120
-    triage: example-triage
-    routes:
-      - type: support-reply
-        builder: example-builder
-        outlet: example-outlet
-        monitor: example-monitor
-```
-
-### `helpdesk-to-replies`: Helpdesk to replies
-
-Watches a Freshdesk view. Triage decides what each ticket needs, a reply builder drafts an answer, and the reply outlet adds it to the ticket as a private note for an agent to send. A ticket monitor sends the work back when the customer answers.
-
-Asks for:
-- `domain` (Freshdesk address; required): Your helpdesk's address, e.g. acme.freshdesk.com
-- `name` (Name; default `"Helpdesk to replies"`)
-- `filter` (Which tickets; default `"new_and_my_open"`; one of `"new_and_my_open"` (New tickets and my open ones), `"watching"` (Tickets I'm watching), `"spam"` (Spam), `"deleted"` (Deleted)): One of Freshdesk's built-in views. A search below replaces it.
-- `search` (Or a ticket search): Optional, in Freshdesk's own search words, e.g. status:2 AND tag:'billing'.
-
-Produces (with id `example`):
-
-```yaml
-nightShift: 1
-connectors:
-  - id: example-freshdesk
-    name: "Helpdesk to replies: Freshdesk"
-    type: freshdesk
-    config:
-      domain: example-domain
-    enabled: true
-workers:
-  - id: example-triage
-    name: "Helpdesk to replies: triage"
-    role: triage
-    module: generic-triage
-    grants:
-      - connector: example-freshdesk
-        access: read
-    config:
-      instructions: >-
-        Each item is a support ticket.
-
-        If it needs an answer, it's ready: restate the customer's problem and
-        what they need, so the answer can be written from your description.
-
-        Close spam, auto-replies and tickets that need no answer.
-
-        Ask only when you can't tell what the customer needs.
-  - id: example-builder
-    name: "Helpdesk to replies: reply builder"
-    role: builder
-    module: reply-builder
-    grants:
-      - connector: example-freshdesk
-        access: read
-    accepts:
-      - type: support-reply
-        description: Answer a support ticket
-    config:
-      instructions: >-
-        Read the whole ticket and its conversation first.
-
-        Answer the question asked, plainly and kindly, in a few short paragraphs
-        at most.
-
-        If you can't be sure of the answer, say what you'd need to know instead
-        of guessing.
-
-        Don't promise refunds, dates or fixes.
-  - id: example-outlet
-    name: "Helpdesk to replies: reply outlet"
-    role: outlet
-    module: reply-outlet
-    grants:
-      - connector: example-freshdesk
-        access: write
-    accepts:
-      - type: text-reply
-    config:
-      freshdesk:
-        as: note
-  - id: example-monitor
-    name: "Helpdesk to replies: ticket monitor"
-    role: monitor
-    module: ticket-monitor
-    grants:
-      - connector: example-freshdesk
-        access: read
-    accepts:
-      - type: text-reply
-    intervalSec: 600
-    config:
-      waitDays: 7
-pipelines:
-  - id: example
-    name: Helpdesk to replies
-    intake:
-      - connector: example-freshdesk
-        query:
-          search: example-search
-        intervalSec: 300
-    triage: example-triage
-    routes:
-      - type: support-reply
-        builder: example-builder
-        outlet: example-outlet
-        monitor: example-monitor
-```
-
-### `github-issues-to-prs`: GitHub issues to PRs
-
-Watches GitHub repos. Triage researches each issue waiting for triage, posts a spec and marks it ready (or closes it, or asks). A code builder makes the change in its own git worktree and pushes a branch, the outlet opens the pull request, and the monitor watches its checks and reviews, sends it back on a conflict or failure, and merges it only if you allow that. Open PRs of yours that conflict or fail checks are fixed too. Claims are comment markers, so several machines can share the repos.
-
-Asks for:
-- `repos` (Repos; required; rows of `repo`, `checkout`): The first repo is the default one. Builders make a worktree from each repo's checkout on this machine.
-- `name` (Name; default `"GitHub issues to PRs"`)
-- `merge` (Merging; default `"never"`; one of `"never"` (Never; a person merges), `"approve"` (Ask me before each merge), `"auto"` (Merge when GitHub allows it))
-
-Produces (with id `example`):
-
-```yaml
-nightShift: 1
-connectors:
-  - id: example-github
-    name: "GitHub issues to PRs: GitHub"
-    type: github
-    config: {}
-    enabled: true
-workers:
-  - id: example-triage
-    name: "GitHub issues to PRs: triage"
-    role: triage
-    module: github-triage
-    grants: &a1
-      - connector: example-github
-        access: write
-    config: {}
-  - id: example-builder
-    name: "GitHub issues to PRs: code builder"
-    role: builder
-    module: code-builder
-    grants: *a1
-    accepts:
-      - type: code-change
-        description: A change to the code for a GitHub issue
-      - type: pr-maintenance
-        description: Fix an open pull request that conflicts or fails checks
-    config: {}
-  - id: example-outlet
-    name: "GitHub issues to PRs: PR outlet"
-    role: outlet
-    module: pr-outlet
-    grants: *a1
-    accepts:
-      - type: github-pr
-    config: {}
-  - id: example-monitor
-    name: "GitHub issues to PRs: PR monitor"
-    role: monitor
-    module: pr-monitor
-    grants: *a1
-    accepts:
-      - type: github-pr
-    config:
-      merge: never
-pipelines:
-  - id: example
-    name: GitHub issues to PRs
-    uses:
-      example-github:
-        repos:
-          - repo: octocat/hello-world
-            default: true
-            path: C:\Code\hello-world
-    intake:
-      - connector: example-github
-        query:
-          queue: triage
-        intervalSec: 300
-      - connector: example-github
-        query:
-          queue: ready
-        intervalSec: 300
-      - connector: example-github
-        query:
-          prs: maintenance
-        intervalSec: 300
-    triage: example-triage
-    routes:
-      - type: code-change
-        builder: example-builder
-        outlet: example-outlet
-        monitor: example-monitor
-      - type: pr-maintenance
-        builder: example-builder
-        outlet: example-outlet
-        monitor: example-monitor
-    changedItems: new
-    claim:
-      method: comment
+  - id: stuck-prs
+    name: Stuck pull requests
+    description: Every weekday morning, open PRs with merge conflicts come to you, one item per PR.
+    triggers:
+      - id: morning
+        name: Weekday mornings
+        kind: schedule
+        at: ["09:00"]
+        days: [mon, tue, wed, thu, fri]
+        connector: github
+        tool: list_prs
+        input: { repo: org/app-a }
+        filter: "mergeable == 'CONFLICTING'"
+        key: "{ref}"
+        title: "Conflicts: {title}"
+        save: { pr: ref }
+        repeat: { mode: cooldown, cooldownMin: 1440 }
+        x: 0
+        y: 0
+    steps:
+      - id: decide
+        name: What now?
+        kind: ask
+        question: "{title} has merge conflicts. Nudge its author, close it, or leave it?"
+        outputs: [nudge, close, leave]
+        x: 240
+        y: 0
+      - id: nudge
+        name: Nudge
+        kind: action
+        connector: github
+        tool: comment
+        input: { ref: "{pr}", body: "This has merge conflicts with the base branch. Could you take a look?" }
+        x: 480
+        y: -60
+      - id: close
+        name: Close it
+        kind: action
+        connector: github
+        tool: close_pr
+        input: { ref: "{pr}", comment: "Closing for now. Reopen any time." }
+        x: 480
+        y: 60
+    edges:
+      - { from: morning, to: decide }
+      - { from: decide, output: nudge, to: nudge }
+      - { from: decide, output: close, to: close }
 ```
 

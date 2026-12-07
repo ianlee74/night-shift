@@ -239,7 +239,7 @@ function TestStep({ id, note }: { id: string; note: string }) {
     setBusy(true);
     setSent(null);
     try {
-      await call("notifications.test", { connector: id });
+      await call("connector.test-message", { connector: id });
       setSent({ ok: true, text: "Sent a test message. Check that it arrived." });
     } catch (e) {
       setSent({ ok: false, text: (e as Error).message });

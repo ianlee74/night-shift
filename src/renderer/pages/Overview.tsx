@@ -3,6 +3,7 @@ import { STAGE_LABELS, type AttentionGroup, type GridStage, type RunsList, type 
 import { Err, Loading } from "../components";
 import { age, call, cls, LIVE, money, tokens, useAction, useCall, useNav, useNow, useProject, type ProjectScope } from "../lib";
 import { FirstRun } from "./home/FirstRun";
+import { PipelineRows } from "./home/PipelineRows";
 import { ProjectNote, ProjectTag, useProjectTotals } from "./home/ProjectNote";
 import "./home/home.css";
 
@@ -43,9 +44,6 @@ export function Overview() {
   const mine = useProjectTotals(grid.data?.rows);
   const nav = useNav();
   const now = useNow();
-  const flash = useFlashes(grid.data);
-  const toggle = useAction();
-  const [toggling, setToggling] = useState<string | null>(null);
 
   if (grid.error) return <section className="card bad">Engine error: {grid.error}</section>;
   if (!grid.data || (!grid.data.rows.length && !providers.data && !providers.error)) return <Loading />;
@@ -57,10 +55,6 @@ export function Overview() {
   const sys = scoped ? (problems.data ?? []).filter((p) => inProject(p, project, budgets.data?.budgets)) : (problems.data ?? []);
   const healthy = !sys.length && !g.attention.length;
   const running = (runs.data?.running ?? []).filter((x) => project.has(x.pipeline));
-  const setAutomation = (id: string, on: boolean) => {
-    setToggling(id);
-    void toggle.run(() => call("pipeline.automation", { id, on })).then(() => grid.reload());
-  };
 
   if (scoped && !g.rows.length)
     return (
@@ -127,81 +121,7 @@ export function Overview() {
 
       <section className="home-section">
         <h2 className="cap">Pipelines</h2>
-        {!g.rows.length ? (
-          <p className="dim">
-            No pipelines yet.{" "}
-            <button className="link" onClick={() => nav.go("pipelines")}>
-              Add one from a template
-            </button>
-            .
-          </p>
-        ) : (
-          <div className="grid-wrap">
-            <table className="stage-grid home-grid" data-testid="stage-grid">
-              <thead>
-                <tr>
-                  {g.stages.map((s) => (
-                    <th key={s} scope="col">
-                      {STAGE_LABELS[s]}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              {g.rows.map((r) => {
-                const needs = r.cells.needs_you?.count ?? 0;
-                const failed = r.cells.failed?.count ?? 0;
-                return (
-                  <tbody key={r.pipeline} data-testid={`pl-${r.pipeline}`}>
-                    <tr>
-                      <th className="pl" scope="rowgroup" colSpan={g.stages.length}>
-                        <div className="home-pl">
-                          <button className="link home-pl-name" onClick={() => nav.go("pipelines", { id: r.pipeline })}>
-                            {r.name}
-                          </button>
-                          <span className="mono small dim">{r.pipeline}</span>
-                          <ProjectTag pipeline={r.pipeline} />
-                          <span className="grow" />
-                          <span className={cls("home-state small", r.automation ? "on" : "off")} data-testid={`pl-state-${r.pipeline}`} data-state={r.automation ? "running" : "stopped"}>
-                            <span className="home-dot" aria-hidden="true" />
-                            {r.automation ? "Running" : "Stopped"}
-                            {needs > 0 && ` · ${needs} waiting for you`}
-                            {failed > 0 && ` · ${failed} failed`}
-                          </span>
-                          <button
-                            className="home-toggle"
-                            disabled={toggle.busy}
-                            aria-label={`${r.automation ? "Stop" : "Start"} ${r.name}`}
-                            title={r.automation ? "Stop: nothing new is picked up or started. Steps already running finish." : "Start: watch for new work and run its steps."}
-                            data-testid={`pl-toggle-${r.pipeline}`}
-                            onClick={() => setAutomation(r.pipeline, !r.automation)}
-                          >
-                            {r.automation ? "Stop" : "Start"}
-                          </button>
-                        </div>
-                        {toggling === r.pipeline && <Err error={toggle.error} />}
-                      </th>
-                    </tr>
-                    <tr>
-                      {g.stages.map((s) => (
-                        <td key={s}>
-                          <Cell
-                            stage={s}
-                            name={r.name}
-                            c={r.cells[s]}
-                            now={now}
-                            flash={flash[`${r.pipeline}:${s}`]}
-                            testid={`cell-${r.pipeline}-${s}`}
-                            open={() => (s === "needs_you" ? nav.go("needs", { pipeline: r.pipeline }) : nav.go("work", { pipeline: r.pipeline, stage: s }))}
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  </tbody>
-                );
-              })}
-            </table>
-          </div>
-        )}
+        <PipelineRows />
       </section>
 
       {running.length > 0 && (
@@ -215,7 +135,7 @@ export function Overview() {
                   {x.title}
                 </button>
                 <ProjectTag pipeline={x.pipeline} />
-                <span>{STAGE_LABELS[x.stage] ?? x.stage}</span>
+                <span>{x.stage}</span>
                 <span className="dim">{x.worker}</span>
                 <span className="dim">{age(now - x.startedAt)}</span>
                 <span>{money(x.costSoFar)}</span>
@@ -308,45 +228,6 @@ function SpendLine() {
   );
 }
 
-function Cell({ stage, name, c, now, flash, open, testid }: { stage: GridStage; name: string; c: WorkGrid["rows"][number]["cells"][GridStage]; now: number; flash?: Flash; open(): void; testid: string }) {
-  const label = `${name}, ${STAGE_LABELS[stage]}: ${c.count}${c.oldestSince ? `, oldest ${age(now - c.oldestSince)}` : ""}`;
-  if (!c.count)
-    return (
-      <div className={cls("cell zero", flash && `flash-${flash}`)} data-testid={testid} data-count={0} aria-label={label}>
-        <span className="n">0</span>
-      </div>
-    );
-  return (
-    <button className={cls("cell", c.state !== "normal" && c.state, flash && `flash-${flash}`)} data-testid={testid} data-count={c.count} onClick={open} title={label} aria-label={label}>
-      <span className="n">{c.count}</span>
-      {c.oldestSince && <span className="old">{age(now - c.oldestSince)}</span>}
-    </button>
-  );
-}
-
-/** Which cells changed since the last grid: count down → green, up → blue, failed up → red. */
-function useFlashes(g: WorkGrid | null) {
-  const prev = useRef(new Map<string, number>());
-  const [flash, setFlash] = useState<Record<string, Flash>>({});
-  useEffect(() => {
-    if (!g) return;
-    const next: Record<string, Flash> = {};
-    for (const r of g.rows)
-      for (const s of g.stages) {
-        const k = `${r.pipeline}:${s}`;
-        const was = prev.current.get(k);
-        const n = r.cells[s].count;
-        if (was !== undefined && was !== n) next[k] = n > was ? (s === "failed" ? "bad" : "in") : "out";
-        prev.current.set(k, n);
-      }
-    if (!Object.keys(next).length) return;
-    setFlash(next);
-    const t = setTimeout(() => setFlash({}), 1300);
-    return () => clearTimeout(t);
-  }, [g]);
-  return flash;
-}
-
 function SystemRow({ p }: { p: Problem }) {
   const nav = useNav();
   const [busy, setBusy] = useState(false);
@@ -394,10 +275,10 @@ function SystemRow({ p }: { p: Problem }) {
 }
 
 /** Where a row of each kind of trouble leads, and what its one button says. */
-const ROW: Record<AttentionGroup["kind"], { page: "needs" | "verify" | "work"; label: string }> = {
+const ROW: Record<AttentionGroup["kind"], { page: "needs" | "work"; label: string }> = {
   approvals: { page: "needs", label: "Review" },
   questions: { page: "needs", label: "Answer" },
-  verify: { page: "verify", label: "Check" },
+  verify: { page: "needs", label: "Check" },
   failed: { page: "work", label: "Retry" },
   overdue: { page: "work", label: "Open" },
   costly: { page: "work", label: "Open" },
