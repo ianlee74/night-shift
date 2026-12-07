@@ -18,7 +18,7 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
 
 A pipeline is triggers, steps and lines (`edges`). A trigger makes items; each line goes from a trigger, or from one of a step's outputs, to a step. An output wired to several steps runs them side by side (branches); a `join` step waits for them. Every step also has the outputs `error` and `needs you`: leave them unwired and the item comes to you.
 
-Text in prompts, questions and inputs fills in `{field}` from the item: `title`, `body`, `url`, `ref`, `author`, `source` (the trigger id), `result` (the last build's text), `feedback` (your note from Ask me), and every field a step `writes` or `save`s. A value that is only `{field}` keeps the field's type.
+Text in prompts, questions and inputs fills in `{field}` from the item: `title`, `body`, `url`, `ref`, `author`, `source` (the trigger id), `result` (the last AI Work step's text), `feedback` (your note from Ask me), and every field a step `writes` or `save`s. A value that is only `{field}` keeps the field's type.
 
 Rules (`if:` in rule triage, monitors, trigger filters) compare fields: `severity in ['high', 'critical']`, `title contains 'urgent' and not draft`, `visits('implement') < 3`, `age(created) > days(3)`, `len(labels) >= 2`, `lower(app) == 'x'`, `exists(field)`.
 
@@ -88,9 +88,9 @@ Rules (`if:` in rule triage, monitors, trigger filters) compare fields: `severit
 - `grants` (Grants; list of objects; default `[]`): (no description)
   - `connector` (Connector; text; required): A connection the AI may read.
   - `access` (Access; text; default `"read"`): (no description)
-- `mode` (Mode; one of `"text"` (text), `"agent"` (agent)): Build: one AI answer, or an agent run in a workspace.
+- `mode` (Mode; one of `"text"` (text), `"agent"` (agent)): AI Work: one AI answer, or an agent run in a workspace.
 - `workspace` (Workspace; any value): (no description)
-- `tools` (Tools; list of string): Agent builds: the tools it may use.
+- `tools` (Tools; list of string): AI Work agents: the tools it may use.
 - `function` (Function; text): (no description)
 - `connector` (Connector; text): (no description)
 - `tool` (Tool; text): (no description)
@@ -115,7 +115,7 @@ Rules (`if:` in rule triage, monitors, trigger filters) compare fields: `severit
 - `x` (X; number): (no description)
 - `y` (Y; number): (no description)
 
-Step kinds: `triage` (method `ai`, `rule` or `code`; picks one of its `outputs`), `build` (mode `text`: one AI answer into `{result}`; mode `agent`: an AI agent run in a folder or git `workspace`), `action` (calls a connection's `tool` with `input`, or a `function`), `monitor` (checks a read tool every `everySec` until a rule picks an output), `ask` (asks you `question`; its `outputs` are your choices), `join` and `wait`.
+Step kinds: `triage` (method `ai`, `rule` or `code`; picks one of its `outputs`), `build` (shown as AI Work; mode `text`: one AI answer into `{result}`; mode `agent`: an AI agent run in a folder or git `workspace`), `action` (calls a connection's `tool` with `input`, or a `function`), `monitor` (checks a read tool every `everySec` until a rule picks an output), `ask` (asks you `question`; its `outputs` are your choices), `join` and `wait`.
 
 AI steps may read connections listed in `grants` (read only). Only actions write.
 
@@ -324,7 +324,7 @@ Built in:
 
 - `reply-to-source` (action): Reply to source.
 - `react-to-source` (action): React to source.
-- `git-push` (action): Push the build's branch.
+- `git-push` (action): Push the AI work branch.
 
 ## Provider types
 

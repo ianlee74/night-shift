@@ -33,7 +33,7 @@ function boxes(p: Pipeline): Box[] {
     s.kind === "triage"
       ? `Triage · ${s.method === "rule" ? "rule" : s.method === "code" ? "code" : "AI"}`
       : s.kind === "build"
-        ? `Build · ${s.mode === "agent" ? "agent" : "text"}`
+        ? `AI Work · ${s.mode === "agent" ? "agent" : "text"}`
         : s.kind === "action"
           ? `Action · ${s.function ?? (s.connector ? `${s.connector}/${s.tool ?? "?"}` : "?")}`
           : kindLabel(s.kind);
