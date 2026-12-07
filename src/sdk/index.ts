@@ -106,12 +106,6 @@ export interface ConnectorImpl {
    * comment on the issue, to the ticket's requester. Only connectors with `replyable` have it.
    */
   reply?(origin: { ref: string; url?: string; data?: unknown }, text: string): Promise<unknown>;
-  /** Claim methods this connector offers. The pipeline (or worker module) picks one. */
-  claimMethods?: string[];
-  claim?(ref: string, method: string, holder: string): Promise<boolean>;
-  release?(ref: string, method: string, holder: string): Promise<void>;
-  /** Keeps a claim alive. Night Shift calls it every few minutes while the work is open. */
-  renew?(ref: string, method: string, holder: string): Promise<void>;
   status?(): Promise<ConnectorStatus>;
   close?(): void | Promise<void>;
 }

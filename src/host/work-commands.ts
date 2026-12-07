@@ -27,7 +27,7 @@ export function workCommands(d: WorkCommandDeps): CommandTable {
   return {
     "work.ledger": {
       access: "read",
-      summary: "Per work item: the worker for its stage, its latest model and its AI cost so far (filters: pipeline, limit).",
+      summary: "Per work item: the step it's at, its latest model and its AI cost so far (filters: pipeline, limit).",
       run: (a: { pipeline?: string; limit?: number }): LedgerRow[] => {
         // The step each item is at now: its latest open (or else latest) step run.
         const step = s.db.prepare("SELECT step FROM step_runs WHERE work_id = ? ORDER BY (status = 'running') DESC, id DESC LIMIT 1");
