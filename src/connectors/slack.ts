@@ -140,6 +140,7 @@ export default defineConnector({
   kind: "connector",
   type: "slack",
   replyable: true,
+  reactable: true,
   title: "Slack",
   description: "A Slack workspace: threads in, thread replies and reactions out.",
   secrets: ["botToken", "appToken", "userToken"],
@@ -266,7 +267,8 @@ export default defineConnector({
     /** Whether a thread's first message starts work under the query. */
     function qualifies(q: SlackQuery, channel: string, root: Msg, reactor?: string): boolean {
       if (isNoise(root) || ownMessage(root)) return false;
-      const allowed = (u?: string) => !q.allowedUsers?.length || (!!u && q.allowedUsers.includes(u));
+      // The bot's own reactions (React to source) never start work.
+      const allowed = (u?: string) => (!me || u !== me.userId) && (!q.allowedUsers?.length || (!!u && q.allowedUsers.includes(u)));
       if (q.reaction && reactor !== undefined) return allowed(reactor);
       if (q.reaction && root.reactions?.some((r) => r.name === q.reaction && (r.users ?? []).some((u) => allowed(u)))) return true;
       if (!allowed(root.user)) return false;
@@ -509,6 +511,18 @@ export default defineConnector({
         const { channel, ts: threadTs } = d.channel && d.threadTs ? { channel: d.channel, ts: d.threadTs } : parseRef(origin.ref);
         const r = (await this.call("reply_in_thread", { channel, threadTs, text })) as { ref: string; ts: string; channel: string };
         return { ref: `${r.ref}/${r.ts}`, undo: { tool: "delete_message", input: { channel: r.channel, ts: r.ts }, summary: "Delete the reply in Slack" } };
+      },
+      /** React to source: an emoji on the message that asked (the request the item was taken in for). */
+      async react(this: { call(tool: string, input: unknown): Promise<unknown> }, origin: { ref: string; data?: unknown }, emoji: string, opts?: { remove?: boolean }) {
+        const d = (origin.data ?? {}) as { channel?: string; threadTs?: string; requestTs?: string };
+        const fromRef = parseRef(origin.ref);
+        const channel = d.channel ?? fromRef.channel;
+        const ts = d.requestTs ?? d.threadTs ?? fromRef.ts;
+        const name = emoji.trim().replace(/^:+|:+$/g, "");
+        if (!name) throw new Error("React to source needs an emoji name, e.g. eyes");
+        const r = (await this.call(opts?.remove ? "remove_reaction" : "add_reaction", { channel, ts, name })) as { already?: boolean };
+        if (opts?.remove || r?.already) return r;
+        return { ref: `${threadRef(channel, ts)}#${name}`, undo: { tool: "remove_reaction", input: { channel, ts, name }, summary: `Remove the :${name}: reaction in Slack` } };
       },
       tools: () => tools,
       async call(tool, input) {

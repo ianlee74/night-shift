@@ -562,6 +562,72 @@ describe("A Slack punchline pipeline", () => {
         expect((t.sl.st.channels.get("C1") ?? []).filter((m) => m.user === "UBOT").at(-1)!.text).toBe("Punchline for: <@UBOT> and the duck?");
       }
     });
+
+  it("reacts to the message that asked: :eyes: on pickup, swapped for a check mark when done, each undoable", async () => {
+    const t = await setup("append");
+    const e = t.engine();
+    e.store.putConfig("pipeline", {
+      id: "jokes",
+      name: "Joke punchlines",
+      running: true,
+      retries: [],
+      triggers: [{ id: "slack", kind: "connector", connector: "slack", intervalSec: 60, query: { channels: ["C1"], mentions: true } }],
+      steps: [
+        { id: "seen", name: "Seen", kind: "action", function: "react-to-source", input: { emoji: ":eyes:" } },
+        { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "Punchline for: {body}" } },
+        { id: "unseen", name: "Unseen", kind: "action", function: "react-to-source", input: { emoji: "eyes", remove: true } },
+        { id: "done", name: "Done", kind: "action", function: "react-to-source", input: { emoji: "white_check_mark" } },
+      ],
+      edges: [
+        { from: "slack", to: "seen" },
+        { from: "seen", to: "reply" },
+        { from: "reply", to: "unseen" },
+        { from: "unseen", to: "done" },
+      ],
+    } as never);
+    const q = t.sl.say("C1", { ts: recent(), user: "U1", text: "<@UBOT> why did the chicken cross the road?" });
+    await t.settle(6);
+    expect(t.replies(q.ts)).toBe(1);
+    expect([...(t.sl.st.reactions.get(`C1:${q.ts}`) ?? [])]).toEqual(["white_check_mark"]);
+    const w = e.store.listWork({ pipeline: "jokes" })[0]!;
+    expect(w.stage).toBe("done");
+    expect(e.undoPlan(w.id).undo.map((u) => u.summary)).toEqual(expect.arrayContaining(["Remove the :eyes: reaction in Slack", "Remove the :white_check_mark: reaction in Slack"]));
+  });
+
+  it("reacts to a later @mention that started its own item, not the thread's first message", async () => {
+    const t = await setup("new");
+    const e = t.engine();
+    e.store.putConfig("pipeline", {
+      id: "jokes",
+      name: "Joke punchlines",
+      running: true,
+      retries: [],
+      triggers: [{ id: "slack", kind: "connector", connector: "slack", intervalSec: 60, changedItems: "new", query: { channels: ["C1"], mentions: true } }],
+      steps: [
+        { id: "seen", name: "Seen", kind: "action", function: "react-to-source", input: { emoji: "eyes" } },
+        { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "ok" } },
+      ],
+      edges: [
+        { from: "slack", to: "seen" },
+        { from: "seen", to: "reply" },
+      ],
+    } as never);
+    const q = t.sl.say("C1", { ts: recent(), user: "U1", text: "<@UBOT> first" });
+    await t.settle(6);
+    const again = t.sl.say("C1", { user: "U2", thread_ts: q.ts, text: "<@UBOT> and again?" });
+    await t.settle(6);
+    expect(t.replies(q.ts)).toBe(2);
+    expect([...(t.sl.st.reactions.get(`C1:${again.ts}`) ?? [])]).toEqual(["eyes"]);
+  });
+
+  it("never starts work from the bot's own reaction", async () => {
+    const sl = fakeSlack();
+    const m = sl.say("C2", { ts: recent(), user: "U1", text: "fyi", reactions: [{ name: "eyes", users: ["UBOT"] }] });
+    const c = await open(slack, { baseUrl: await sl.url, socketMode: false }, { botToken: "xoxb-1" });
+    expect((await c.intake!.poll({ channels: ["C2"], reaction: "eyes" }, null)).items).toEqual([]);
+    sl.st.channels.get("C2")![0]!.reactions = [{ name: "eyes", users: ["UBOT", "U3"] }];
+    expect((await c.intake!.poll({ channels: ["C2"], reaction: "eyes" }, null)).items.map((i) => i.ref)).toEqual([`C2:${m.ts}`]);
+  });
 });
 
 // ───────────────────────────── The whole Slack pipeline ─────────────────────────────
