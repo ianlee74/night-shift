@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { cls, PAGES, useNav, useProject, when, type PageId, type Params, type Viewing } from "../lib";
+import { cls, fingerprint, offerChange, PAGES, pipelineEditor, useNav, useProject, when, type PageId, type Params, type Viewing } from "../lib";
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
@@ -24,6 +24,12 @@ import "./assistant.css";
  * Every question carries what the owner is looking at: the page, and the pipeline or work item it
  * has open (with that pipeline's settings, live state, recent work and AI calls attached), so
  * "this pipeline" needs no name. /analyze and /explain with nothing after them use it too.
+ *
+ * With a pipeline open in its editor, a question also carries the pipeline as it is there (unsaved
+ * changes included), and the answer may offer changes to it as buttons. A button puts its change in
+ * the editor as unsaved changes; nothing is saved until the owner clicks Save there.
+ *
+ * What the owner types is shown as markdown, like the answers.
  *
  * With a project chosen in the side menu, /status, /work, /needs and the figures sent with a
  * question or /analyze follow it, and a line under the header says so.
@@ -74,6 +80,22 @@ interface Answer {
   attached: { cmd: string; args?: unknown; chars: number; truncated: boolean }[];
   /** The reference sent with it: the user guide, and the catalog parts for a pipeline question. */
   reference?: string[];
+  /** Changes offered to the pipeline that was in the editor. */
+  changes?: { label: string; config: unknown; problems: { level: string; message: string }[] }[];
+  /** Changes the AI offered that weren't valid, with why. */
+  dropped?: string[];
+  /** The pipeline the changes are for, and its fingerprint when asked (set here, not by the host). */
+  editing?: { pipeline: string; base: string };
+}
+/** A change to put in a pipeline's editor. */
+interface ChangeOffer {
+  pipeline: string;
+  label: string;
+  config: unknown;
+  /** The fingerprint of the pipeline it was made from. */
+  base: string;
+  /** Put it in even though the pipeline has changed since. */
+  force?: boolean;
 }
 interface WorkItem {
   id: number;
@@ -93,6 +115,8 @@ interface Action {
   type?: string;
   /** Runs this engine command (one that needs no confirming, such as opening the skills folder). */
   exec?: string;
+  /** Puts a change in the pipeline's editor, unsaved. */
+  change?: ChangeOffer;
 }
 interface SessionInfo {
   id: number;
@@ -255,6 +279,8 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   /** What was typed, for the up arrow. */
   const typed = useRef<string[]>([]);
   const recall = useRef(-1);
+  /** The change last put in an editor: which pipeline, the fingerprint it was made from, and its own. */
+  const lastApplied = useRef<{ pipeline: string; base: string; fp: string } | null>(null);
 
   const add = useCallback((e: NewEntry) => {
     const id = ++seq.current;
@@ -350,6 +376,34 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     if (a.go) go(a.go.page, a.go.params);
     else if (a.type) void submit(a.type);
     else if (a.exec) void exec(a.exec).catch((err) => note((err as Error).message, "bad"));
+    else if (a.change) void applyChange(a.change).catch((err) => note((err as Error).message, "bad"));
+  };
+
+  /**
+   * Puts a change the AI offered in its pipeline's editor as unsaved changes, opening the canvas
+   * if it isn't open. Saves nothing. If the pipeline has changed since the change was offered, it
+   * asks first, since the change would undo what changed.
+   */
+  const applyChange = async (c: ChangeOffer) => {
+    // Trying another option from the same answer replaces the one put in before; that isn't a change by the owner.
+    const after = lastApplied.current;
+    const ed = pipelineEditor();
+    const here = ed?.pipeline === c.pipeline;
+    if (!here && ed?.dirty()) return note("Another pipeline is open with unsaved changes. Save or discard them first, then click the change again.", "bad");
+    const now = here ? ed!.current() : await exec("pipeline.show", { id: c.pipeline });
+    if (!now) return note("That pipeline doesn't exist any more.", "bad");
+    const fp = fingerprint(now);
+    const fresh = fp === c.base || (after?.pipeline === c.pipeline && after.base === c.base && after.fp === fp);
+    if (!c.force && !fresh)
+      return note(`The pipeline has changed since this was suggested, so "${c.label}" would undo those changes. Ask again, or put it in anyway.`, "bad", [{ label: "Put it in anyway", change: { ...c, force: true } }]);
+    lastApplied.current = { pipeline: c.pipeline, base: c.base, fp: fingerprint(c.config) };
+    setFull(false);
+    if (here) ed!.apply(c.config);
+    else {
+      offerChange(c.pipeline, c.config);
+      go("pipelines", { id: c.pipeline, mode: "edit" });
+    }
+    note(`Put "${c.label}" in the editor. It isn't saved: check it, then Save to keep it or Discard to drop it.`, "ok");
   };
 
   const pipelines = () => exec<Named[]>("pipeline.list");
@@ -402,7 +456,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   };
 
   /** Sends one question to the AI and shows the answer with what was recorded for the call. */
-  const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string }) => {
+  const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string; editor?: { pipeline: string; config: unknown } }) => {
     if (asking) return note("The AI is still answering the last question.", "bad");
     // The answer goes to the conversation it was asked in, even if another one is open by then.
     const mine = session.current;
@@ -416,8 +470,10 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     };
     setAsking(true);
     try {
-      const answer = await exec<Answer>("assistant.ask", { text: q.context ? `${q.text}\n\n${q.context}`.trim() : q.text, skill: q.skill, attach: q.attach, history: mine.history.slice(-8), project: project.id ?? undefined });
-      mine.history = [...mine.history, { who: "you", text: q.skill ? `/${q.skill} ${q.text}`.trim() : q.text }, { who: "ai", text: answer.text }];
+      const answer = await exec<Answer>("assistant.ask", { text: q.context ? `${q.text}\n\n${q.context}`.trim() : q.text, skill: q.skill, attach: q.attach, history: mine.history.slice(-8), project: project.id ?? undefined, editor: q.editor });
+      if (q.editor && answer.changes?.length) answer.editing = { pipeline: q.editor.pipeline, base: fingerprint(q.editor.config) };
+      const offered = answer.changes?.length ? `\n\n(Offered as buttons: ${answer.changes.map((c) => c.label).join("; ")}.)` : "";
+      mine.history = [...mine.history, { who: "you", text: q.skill ? `/${q.skill} ${q.text}`.trim() : q.text }, { who: "ai", text: answer.text + offered }];
       land({ kind: "ai", answer });
     } catch (e) {
       if ((e as Failed).code === "no_provider") land({ kind: "no-provider" });
@@ -616,10 +672,13 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     if (list && list.providers === 0) return void add({ kind: "no-provider" });
     const ids = [...new Set([...q.matchAll(/#(\d{1,9})\b/g)].map((m) => Number(m[1])))].filter((n) => n > 0).slice(0, 2);
     const here = await pageContext();
+    // The pipeline open in its editor goes as it is there, unsaved changes included, instead of as saved.
+    const ed = pipelineEditor();
+    const editor = ed && ed.pipeline === viewing?.pipeline && ed.current() ? { pipeline: ed.pipeline, config: ed.current() } : undefined;
     const shown = new Set(here.attach.filter((a) => a.cmd === "work.show").map((a) => (a.args as { id: number }).id));
-    const attach: Attach[] = [...here.attach, { cmd: "engine.summary" }, { cmd: "engine.attention" }, ...ids.filter((id) => !shown.has(id)).map((id) => ({ cmd: "work.show", args: { id } }))];
-    const context = [here.context, await projectContext()].filter(Boolean).join(" ") || undefined;
-    return askAi({ text: q, attach, context });
+    const attach: Attach[] = [...here.attach.filter((a) => !(editor && a.cmd === "pipeline.show")), { cmd: "engine.summary" }, { cmd: "engine.attention" }, ...ids.filter((id) => !shown.has(id)).map((id) => ({ cmd: "work.show", args: { id } }))];
+    const context = [here.context, editor ? "It is open in the editor; its config there, with any unsaved changes, is attached as editor.pipeline." : "", await projectContext()].filter(Boolean).join(" ") || undefined;
+    return askAi({ text: q, attach, context, editor });
   };
 
   const slash = async (name: string, rest: string) => {
@@ -1053,8 +1112,8 @@ function EntryView({ e, onAction, onType, onProviders, onCalls, onWork, onFolder
   switch (e.kind) {
     case "you":
       return (
-        <div className="as-you" data-testid="assistant-you">
-          <span className={e.text.startsWith("/") ? "mono" : undefined}>{e.text}</span>
+        <div className={cls("as-you", !e.text.startsWith("/") && "as-you-md")} data-testid="assistant-you">
+          {e.text.startsWith("/") ? <span className="mono">{e.text}</span> : <Markdown className="as-md" text={e.text} breaks />}
         </div>
       );
     case "note":
@@ -1205,6 +1264,29 @@ function EntryView({ e, onAction, onType, onProviders, onCalls, onWork, onFolder
       return (
         <div className="as-entry" data-testid="assistant-answer">
           <Markdown className="as-answer as-md" text={a.text} breaks />
+          {a.editing && a.changes?.length ? (
+            <div className="as-changes" data-testid="assistant-changes" role="group" aria-label="Changes the Assistant can make">
+              <div className="row as-actions">
+                {a.changes.map((c, i) => {
+                  const errors = c.problems.filter((x) => x.level === "error").length;
+                  return (
+                    <button
+                      key={i}
+                      className={cls("small", i === 0 && "primary")}
+                      data-testid="assistant-change"
+                      title={errors ? `It has ${errors} problem${errors === 1 ? "" : "s"} to fix after: ${c.problems.filter((x) => x.level === "error").map((x) => x.message).join(" ")}` : "Puts this change in the pipeline's editor. Nothing is saved until you click Save there."}
+                      onClick={() => onAction({ label: c.label, change: { pipeline: a.editing!.pipeline, label: c.label, config: c.config, base: a.editing!.base } })}
+                    >
+                      {c.label}
+                      {errors ? ` (${errors} problem${errors === 1 ? "" : "s"})` : ""}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="small dim">Puts the change in the editor, unsaved: Save keeps it, Discard drops it.</div>
+            </div>
+          ) : null}
+          {a.dropped?.length ? <div className="small dim as-wrap">The AI also suggested a change that isn't a valid pipeline, so it isn't offered ({a.dropped.join("; ")}).</div> : null}
           <div className="small dim as-wrap">
             Sent with: <span className="mono">{[...a.attached.map((x) => `${x.cmd}${x.truncated ? " (cut short)" : ""}`), ...(a.reference ?? [])].join(", ") || "nothing"}</span> ·{" "}
             <button className="link small" onClick={onCalls}>

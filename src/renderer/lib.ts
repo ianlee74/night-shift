@@ -119,6 +119,53 @@ export function useViewing(v: Viewing | null) {
   }, [key, set]);
 }
 
+/**
+ * The pipeline editor (a pipeline's canvas) as the Assistant sees it: which pipeline is open, what
+ * it holds now (unsaved changes included), and a way to put a change in it as unsaved changes.
+ * Kept outside React state so that dragging a box doesn't re-render the app.
+ */
+export interface PipelineEditor {
+  pipeline: string;
+  /** The pipeline as it is in the editor. */
+  current(): unknown;
+  /** Whether it has unsaved changes. */
+  dirty(): boolean;
+  /** Puts this config in the editor as unsaved changes, in Edit mode. Saves nothing. */
+  apply(config: unknown): void;
+}
+let openEditor: PipelineEditor | null = null;
+/** A change waiting for its pipeline's canvas to open. */
+let waiting: { pipeline: string; config: unknown } | null = null;
+export const pipelineEditor = () => openEditor;
+/** Leaves a change for the pipeline's canvas to take when it opens. */
+export function offerChange(pipeline: string, config: unknown) {
+  waiting = { pipeline, config };
+}
+/** The canvas registers itself while it's open, and takes a change left for it. */
+export function useEditorHandle(h: PipelineEditor) {
+  const ref = useRef(h);
+  ref.current = h;
+  useEffect(() => {
+    const me: PipelineEditor = { pipeline: h.pipeline, current: () => ref.current.current(), dirty: () => ref.current.dirty(), apply: (c) => ref.current.apply(c) };
+    openEditor = me;
+    if (waiting?.pipeline === h.pipeline) {
+      const c = waiting.config;
+      waiting = null;
+      me.apply(c);
+    }
+    return () => {
+      if (openEditor === me) openEditor = null;
+    };
+  }, [h.pipeline]);
+}
+/** A short fingerprint of a pipeline config, to tell whether it changed since a change was offered. */
+export function fingerprint(v: unknown): string {
+  const s = JSON.stringify(v ?? null);
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return `${s.length.toString(36)}-${(h >>> 0).toString(36)}`;
+}
+
 // ── formatting ──
 
 export function age(ms: number) {

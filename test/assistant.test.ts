@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
-import { assistantCommands, attachProblem, buildPrompt, parseDataEntry, parseSkillFile, sessionTitle } from "../src/host/assistant.js";
+import { assistantCommands, attachProblem, buildPrompt, parseDataEntry, parseSkillFile, placeNew, sessionTitle } from "../src/host/assistant.js";
 import { coreCommands, dispatch, type CommandTable } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
 import { analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId } from "../src/renderer/assistant/slash.js";
@@ -17,7 +17,7 @@ import { defineProvider, type AskRequest } from "../src/sdk/index.js";
  * commands only, makes one AI call through the engine's AI layer, and reports what was recorded.
  */
 
-const st = { asks: [] as AskRequest[], answer: "Two items failed." };
+const st = { asks: [] as AskRequest[], answer: "Two items failed.", changes: undefined as unknown };
 const provider = defineProvider({
   kind: "provider",
   type: "as-ai",
@@ -25,7 +25,7 @@ const provider = defineProvider({
   create: () => ({
     ask: async (req) => {
       st.asks.push(req);
-      return { value: { answer: st.answer }, model: "as-model-1", usage: { inputTokens: 1200, outputTokens: 80, costUsd: 0.0042, costSource: "vendor" as const } };
+      return { value: { answer: st.answer, ...(st.changes !== undefined ? { changes: st.changes } : {}) }, model: "as-model-1", usage: { inputTokens: 1200, outputTokens: 80, costUsd: 0.0042, costSource: "vendor" as const } };
     },
   }),
 });
@@ -41,6 +41,7 @@ afterEach(() => {
 
 function setup({ withProvider = true } = {}) {
   st.asks = [];
+  st.changes = undefined;
   const logged: string[] = [];
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-assistant-"));
   dirs.push(home);
@@ -354,5 +355,72 @@ describe("saved conversations", () => {
     expect(r.result.title).toBe("my key is [secret]");
     const one = (await run("assistant.session", { id: r.result.id })).result;
     expect(JSON.stringify(one)).not.toContain(key);
+  });
+});
+
+describe("changes to the pipeline in the editor", () => {
+  const saved = { id: "inbox", name: "Inbox", running: true, triggers: [], steps: [{ id: "hold", name: "Hold", kind: "wait", waitSec: 60, x: 300, y: 40 }], edges: [], retries: [60, 600] };
+
+  it("offers a valid change, with the editor's id and running state and boxes kept in place", async () => {
+    const { e, run } = setup();
+    e.store.putConfig("pipeline", saved as any);
+    // The editor holds an unsaved rename; the AI sees that, not the saved pipeline.
+    const draft = { ...saved, name: "Inbox (draft)" };
+    st.answer = "Added a second wait after **Hold**.";
+    st.changes = [
+      {
+        label: "Add a second wait",
+        pipeline: ["id: something-else", "name: Inbox (draft)", "running: false", "steps:", "  - { id: hold, name: Hold, kind: wait, waitSec: 60 }", "  - { id: hold-2, name: Hold again, kind: wait, waitSec: 120 }", "edges:", "  - { from: hold, to: hold-2 }"].join("\n"),
+      },
+      { label: "Broken", pipeline: "steps: [{ id: x, kind: nope }]" },
+    ];
+    const r = await run("assistant.ask", { text: "add another wait after hold", editor: { pipeline: "inbox", config: draft } });
+    expect(r.ok).toBe(true);
+    const ask = st.asks.at(-1)!;
+    expect(ask.prompt).toContain('<data command="editor.pipeline">');
+    expect(ask.prompt).toContain("Inbox (draft)");
+    expect(ask.prompt).toContain('<data command="connector.list">');
+    expect(ask.prompt).toContain('<data command="function.list">');
+    expect(ask.prompt).toContain("<catalog>");
+    expect(ask.system).toContain("open in its editor");
+    expect(JSON.stringify(ask.jsonSchema)).toContain("changes");
+
+    const [c] = r.result.changes;
+    expect(r.result.changes).toHaveLength(1);
+    expect(c.label).toBe("Add a second wait");
+    expect(c.config).toMatchObject({ id: "inbox", running: true, name: "Inbox (draft)" });
+    expect(c.config.steps[0]).toMatchObject({ id: "hold", x: 300, y: 40 });
+    expect(typeof c.config.steps[1].x).toBe("number");
+    expect(Array.isArray(c.problems)).toBe(true);
+    expect(r.result.dropped).toHaveLength(1);
+    expect(r.result.dropped[0]).toMatch(/^Broken: /);
+    // Nothing was saved.
+    expect(e.store.getConfig("pipeline", "inbox")).toMatchObject({ name: "Inbox", steps: [{ id: "hold" }] });
+  });
+
+  it("offers nothing without an editor, and refuses an editor for a pipeline that doesn't exist", async () => {
+    const { e, run } = setup();
+    e.store.putConfig("pipeline", saved as any);
+    st.changes = [{ label: "x", pipeline: "name: X" }];
+    const r = await run("assistant.ask", { text: "what is this?" });
+    expect(r.result.changes).toBeUndefined();
+    expect(JSON.stringify(st.asks.at(-1)!.jsonSchema)).not.toContain("changes");
+    expect(st.asks.at(-1)!.system).not.toContain("open in its editor");
+    const bad = await run("assistant.ask", { text: "x", editor: { pipeline: "nope", config: {} } });
+    expect(bad.error.code).toBe("bad_args");
+    // Too big to send whole: the question still goes, with the saved pipeline and no changes.
+    const big = await run("assistant.ask", { text: "what is this?", editor: { pipeline: "inbox", config: { ...saved, description: "x".repeat(70_000) } } });
+    expect(big.ok).toBe(true);
+    expect(big.result.changes).toBeUndefined();
+    expect(big.result.attached[0]).toMatchObject({ cmd: "pipeline.show", args: { id: "inbox" } });
+  });
+
+  it("places new boxes and keeps old ones", () => {
+    const next = { triggers: [{ id: "t" }], steps: [{ id: "a" }, { id: "b", x: 10, y: 20 }, { id: "c" }] } as any;
+    placeNew(next, { triggers: [{ id: "t", x: 0, y: 40 }], steps: [{ id: "a", x: 300, y: 40 }] });
+    expect(next.triggers[0]).toMatchObject({ x: 0, y: 40 });
+    expect(next.steps[0]).toMatchObject({ x: 300, y: 40 });
+    expect(next.steps[1]).toMatchObject({ x: 10, y: 20 });
+    expect(next.steps[2].x).toBeGreaterThan(300);
   });
 });
