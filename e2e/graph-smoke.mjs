@@ -63,7 +63,7 @@ try {
     name: "Notes to documents",
     triggers: [{ id: "inbox", name: "New notes", kind: "connector", connector: "docs", query: {}, intervalSec: 5, x: 0, y: 80 }],
     steps: [
-      { id: "kind", name: "Notes?", kind: "triage", method: "ai", prompt: "A file arrived:\n{body}\n\nIs it meeting notes?", outputs: ["notes", "other"], writes: { doc: "text" }, x: 240, y: 80 },
+      { id: "kind", name: "Notes?", kind: "decision", method: "ai", prompt: "A file arrived:\n{body}\n\nIs it meeting notes?", outputs: ["notes", "other"], writes: { doc: "text" }, x: 240, y: 80 },
       { id: "write", name: "Write the document", kind: "action", connector: "docs", tool: "write", input: { path: "out/notes.md", content: "{doc}" }, x: 480, y: 0 },
       { id: "ask", name: "What is this?", kind: "ask", question: "{title} isn't notes. Keep it?", outputs: ["keep", "drop"], x: 480, y: 160 },
     ],

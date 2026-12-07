@@ -123,7 +123,7 @@ connector like this (its README still describes the old notification settings).
 
 ## A function
 
-A function is what a step does when the built-in kinds aren't enough: a code triage that decides
+A function is what a step does when the built-in kinds aren't enough: a code Decide step that decides
 an output, an action that writes somewhere, or a monitor that checks something.
 
 ```js
@@ -131,7 +131,7 @@ export const fileBug = {
   kind: "function",
   name: "file-bug",                    // steps refer to this; don't change it later
   title: "File a bug (demo)",
-  step: "action",                       // the step kind that uses it: triage | action | monitor
+  step: "action",                       // the step kind that uses it: decision | action | monitor
   outputs: ["filed", "not a bug"],      // besides error and needs you
   writes: { issue: "text", severity: { enum: ["low", "high"] } },
   configSchema: (z) => z.object({ repo: z.string().min(1).describe("The repo, as owner/name.") }),
@@ -161,7 +161,7 @@ export const fileBug = {
 ```
 
 A step uses it by name: `function: file-bug` on an action or monitor step, or `code: { module:
-file-bug }` on a code triage. (The SDK also accepts `step: "build"`, but build steps don't run
+file-bug }` on a code Decide step. (The SDK also accepts `step: "build"`, but build steps don't run
 module functions yet.) The step's `config` is checked against `configSchema`, and the
 step must list every one of the function's outputs (the editor copies them when you place it;
 `ns pipeline check` says when one is missing).

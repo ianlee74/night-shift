@@ -224,6 +224,16 @@ export function Inspector({
             Undo again
           </button>
         )}
+        {(w.stage === "cancelled" || w.stage === "failed") && (
+          <button
+            disabled={act.busy || w.running}
+            onClick={() => void act.run(() => call<{ id: number }>("work.run-again", { id }), (r) => `Running again as #${r.id}.`).then(reload)}
+            title="Start it over as a new item from its source, with the pipeline as it is now"
+            data-testid="work-run-again"
+          >
+            Run again
+          </button>
+        )}
         {w.stage !== "done" && w.stage !== "cancelled" && (
           <button className="danger" disabled={act.busy} onClick={() => setCancelling(true)}>
             Cancel…
@@ -567,6 +577,10 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
       <p>
         Cancelling stops any running step, ends <b>{w.title}</b>, and undoes everything done for it. Its workspace is cleaned up.
       </p>
+      <p className="dim small">
+        A cancelled item isn't picked up from its source again. <b>Cancel and run again</b> starts it over as a new item once the undo is through, using the pipeline as it is now (so a fixed step setting
+        applies).
+      </p>
       {!p ? (
         <Loading />
       ) : (
@@ -616,7 +630,15 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
       <div className="row">
         <span className="grow" />
         <button onClick={onClose}>Keep it</button>
-        <button className="primary" disabled={act.busy || !p} onClick={() => void act.run(() => call("work.cancel", { id: w.id })).then((r) => r && onDone())}>
+        <button
+          disabled={act.busy || !p}
+          onClick={() => void act.run(() => call("work.cancel", { id: w.id, again: true })).then((r) => r && onDone())}
+          title="Undo it, then start it over from its source with the pipeline as it is now"
+          data-testid="cancel-run-again"
+        >
+          Cancel and run again
+        </button>
+        <button className="primary" disabled={act.busy || !p} onClick={() => void act.run(() => call("work.cancel", { id: w.id })).then((r) => r && onDone())} title="Undo it and leave it: it won't be picked up again">
           Cancel and undo
         </button>
       </div>
