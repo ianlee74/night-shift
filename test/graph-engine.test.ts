@@ -410,6 +410,41 @@ describe("graph engine", () => {
     expect(t.s.listNeeds({ open: true })).toHaveLength(0);
   });
 
+  it("a cancelled item isn't picked up again; cancel with again runs it anew on the current pipeline", async () => {
+    const steps = [
+      { id: "mk", name: "Make", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{title}" } },
+      { id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] },
+    ];
+    const t = setup({ steps: steps as never, edges: [{ from: "in", to: "mk" }, { from: "mk", output: "done", to: "hold" }] });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    const first = t.item().id;
+    // Plain cancel: ignored from then on, even though the source still lists it.
+    t.e.cancel(first);
+    await t.settle();
+    expect(t.s.listWork({ limit: 50 })).toHaveLength(1);
+    // Fix the pipeline, then run it again: a new item on the new version, from the same source.
+    const p = t.s.getConfig("pipeline", "p")!;
+    t.s.putConfig("pipeline", { ...p, steps: [p.steps[0]!, { ...p.steps[1]!, question: "fixed?" }] });
+    const again = t.e.runAgain(first);
+    expect(again).not.toBe(first);
+    await t.settle();
+    const w = t.s.work(again)!;
+    expect(w.origin_ref).toBe("1");
+    expect(w.stage).toBe("needs_you");
+    expect(t.s.listNeeds({ open: true }).find((n) => n.work_id === again)?.question).toBe("fixed?");
+    expect(t.s.work(first)!.stage).toBe("cancelled");
+    expect(t.s.seen("p", "slack", "1")?.work_id).toBe(again);
+    // Cancel with again: undo, then a third item.
+    t.e.cancel(again, { again: true });
+    await t.settle();
+    const items = t.s.listWork({ limit: 50 });
+    expect(items).toHaveLength(3);
+    expect(t.s.work(again)!.stage).toBe("cancelled");
+    expect(st.closed).toEqual(["#1", "#2"]);
+    expect(() => t.e.runAgain(items.find((x) => x.stage === "needs_you")!.id)).toThrow(/only a cancelled or failed/);
+  });
+
   it("pins a run to its graph version: edits go live for new items only", async () => {
     const t = setup({ steps: [{ id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] }, { id: "old", name: "Old", kind: "triage", method: "rule", rules: [], else: "fin" }] as never, edges: [{ from: "in", to: "hold" }, { from: "hold", output: "yes", to: "old" }] });
     st.msgs = [msg("1", "x")];
