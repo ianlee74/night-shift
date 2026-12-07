@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { cls, PAGES, useNav, useProject, when, type PageId, type Params, type Viewing } from "../lib";
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
@@ -10,10 +10,16 @@ import "./assistant.css";
 /**
  * The Assistant: a panel docked on the right (or full screen) that drives the app by typing.
  *
- * Slash commands run engine commands and navigation without any AI. The AI is used only when the
- * owner asks for it: a skill typed by name, or a plain question, which is shown with what will be
- * attached and sent only after "Ask AI". The panel shows no costs: the host writes each call's
- * provider, model, tokens and cost to its log, and AI calls lists them.
+ * Slash commands run engine commands and navigation without any AI. Anything else typed is a
+ * question for the AI, sent straight away (one AI call); a skill typed by name is one too. The panel
+ * shows no costs: the host writes each call's provider, model, tokens and cost to its log, and AI
+ * calls lists them.
+ *
+ * Every conversation is saved as it goes (assistant.session-save), so History can reopen, archive
+ * or delete it. /clear and New start a new one; the old one stays in History.
+ *
+ * Ctrl+Enter sends, Shift+Enter starts a new line, and Enter alone does nothing. Tab completes a
+ * /command.
  *
  * Every question carries what the owner is looking at: the page, and the pipeline or work item it
  * has open (with that pipeline's settings, live state, recent work and AI calls attached), so
@@ -78,10 +84,34 @@ interface WorkItem {
   running?: boolean;
   updatedAt?: number;
 }
+/** A button under an entry. Plain data, so a saved conversation keeps its buttons. */
 interface Action {
   label: string;
-  run(): void;
+  /** Opens a page. */
+  go?: { page: PageId; params?: Params };
+  /** Runs this as if typed. */
+  type?: string;
+  /** Runs this engine command (one that needs no confirming, such as opening the skills folder). */
+  exec?: string;
 }
+interface SessionInfo {
+  id: number;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  archivedAt: number | null;
+  messages: number;
+}
+type Turn = { who: "you" | "ai"; text: string };
+/** The conversation open in the panel (or one an answer is still on its way to). */
+interface Session {
+  id: number | null;
+  entries: Entry[];
+  history: Turn[];
+  /** Saves run one after another, so the first one's id is known to the next. */
+  saving: Promise<void>;
+}
+const newSession = (): Session => ({ id: null, entries: [], history: [], saving: Promise.resolve() });
 
 type Entry = { id: number } & (
   | { kind: "you"; text: string }
@@ -97,7 +127,7 @@ type Entry = { id: number } & (
 type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type NewEntry = DistOmit<Entry, "id">;
 
-type Pending = { type: "run"; cmd: string; args: Record<string, unknown>; summary: string } | { type: "ask"; text: string; skill?: string; attach: Attach[]; context?: string };
+type Pending = { type: "run"; cmd: string; args: Record<string, unknown>; summary: string };
 
 const SETTINGS_TABS = SETTINGS_TAB_LIST.map((t) => t.id as string);
 const SCREENS: { name: string; page: PageId; params?: Params }[] = [
@@ -111,7 +141,11 @@ const SCREENS: { name: string; page: PageId; params?: Params }[] = [
   { name: "Help", page: "help" },
 ];
 const DAY = 24 * 3600_000;
-const HINT = "Type / for commands, or ask a question. /help lists everything.";
+const HINT = "Ask a question, or type / for commands. /help lists everything.";
+/** Shown under the box. */
+const KEYS = "Ctrl+Enter sends · Shift+Enter new line";
+/** How tall the box grows before it scrolls. */
+const MAX_INPUT_PX = 260;
 
 class Failed extends Error {
   constructor(
@@ -201,23 +235,26 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   const { width, handle } = usePanelWidth();
   const [designing, setDesigning] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
-  const [skipConfirm, setSkipConfirm] = useState(false);
-  const [dontAsk, setDontAsk] = useState(false);
   const [asking, setAsking] = useState(false);
   const [skills, setSkills] = useState<SkillList | null>(null);
   const [commands, setCommands] = useState<EngineCommand[]>([]);
   const [at, setAt] = useState(0);
   const [hidden, setHidden] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
+  /** The History view: which list it shows, or null when the conversation is shown. */
+  const [browsing, setBrowsing] = useState<"recent" | "archived" | null>(null);
+  const [sessionId, setSessionId] = useState<number | null>(null);
+  /** Why the open conversation couldn't be saved (shown under the box, not as an entry, which would save again). */
+  const [saveError, setSaveError] = useState<string | null>(null);
+  /** The conversation an AI answer is on its way to, so reopening it from History picks up that answer. */
+  const asked = useRef<Session | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
-  /** What the AI is sent as the conversation so far. */
-  const history = useRef<{ who: "you" | "ai"; text: string }[]>([]);
+  /** The conversation on screen: its saved id, its entries and what the AI is sent as the conversation so far. */
+  const session = useRef<Session>(newSession());
   /** What was typed, for the up arrow. */
   const typed = useRef<string[]>([]);
   const recall = useRef(-1);
-  /** Bumped by /clear, so an answer on its way doesn't land in the new conversation. */
-  const era = useRef(0);
 
   const add = useCallback((e: NewEntry) => {
     const id = ++seq.current;
@@ -226,6 +263,50 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   }, []);
   const drop = useCallback((id: number) => setEntries((xs) => xs.filter((x) => x.id !== id)), []);
   const note = useCallback((t: string, tone?: "bad" | "ok", actions?: Action[]) => void add({ kind: "note", text: t, tone, actions }), [add]);
+
+  /** Saves a conversation once it has something typed in it (after any save still running for it). */
+  const save = useCallback((s: Session) => {
+    const entries = s.entries.filter((x) => x.kind !== "thinking");
+    if (!entries.some((x) => x.kind === "you")) return;
+    s.saving = s.saving
+      .then(async () => {
+        const r = await exec<{ id: number }>("assistant.session-save", { id: s.id ?? undefined, entries, history: s.history });
+        s.id = r.id;
+        if (session.current === s) (setSessionId(r.id), setSaveError(null));
+      })
+      .catch((err) => {
+        if (session.current === s) setSaveError((err as Error).message);
+      });
+  }, []);
+  // What's on screen is the open conversation's; each change is saved.
+  useEffect(() => {
+    const s = session.current;
+    if (s.entries === entries) return;
+    s.entries = entries;
+    save(s);
+  }, [entries, save]);
+
+  /** Shows a conversation: a new, empty one, or one from History. */
+  const show = useCallback((s: Session) => {
+    session.current = s;
+    seq.current = s.entries.reduce((n, x) => Math.max(n, x.id), 0);
+    setSessionId(s.id);
+    setEntries(s.entries);
+    setPending(null);
+    setDesigning(false);
+    setBrowsing(null);
+    setSaveError(null);
+  }, []);
+  const startNew = useCallback(() => show(newSession()), [show]);
+  const openSaved = useCallback(
+    async (id: number) => {
+      if (session.current.id === id) return setBrowsing(null);
+      if (asked.current?.id === id) return show(asked.current);
+      const r = await exec<{ id: number; entries: Entry[]; history: Turn[] }>("assistant.session", { id });
+      show({ id: r.id, entries: r.entries.filter((x) => x && x.kind !== "thinking"), history: r.history, saving: Promise.resolve() });
+    },
+    [show],
+  );
 
   const loadSkills = useCallback(async () => {
     const s = await exec<SkillList>("assistant.skills");
@@ -264,7 +345,12 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   useEffect(() => setAt(0), [text]);
 
   const go = (page: PageId, params?: Params) => nav.go(page, params);
-  const openWork = (id: number): Action => ({ label: `Open #${id}`, run: () => go("work", { id: String(id) }) });
+  const openWork = (id: number): Action => ({ label: `Open #${id}`, go: { page: "work", params: { id: String(id) } } });
+  const runAction = (a: Action) => {
+    if (a.go) go(a.go.page, a.go.params);
+    else if (a.type) void submit(a.type);
+    else if (a.exec) void exec(a.exec).catch((err) => note((err as Error).message, "bad"));
+  };
 
   const pipelines = () => exec<Named[]>("pipeline.list");
   /** One pipeline from what was typed; says so when none or several match. */
@@ -318,22 +404,27 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   /** Sends one question to the AI and shows the answer with what was recorded for the call. */
   const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string }) => {
     if (asking) return note("The AI is still answering the last question.", "bad");
-    const mine = era.current;
+    // The answer goes to the conversation it was asked in, even if another one is open by then.
+    const mine = session.current;
+    asked.current = mine;
     const label = q.skill ? `/${q.skill}` : "your question";
     const waitId = add({ kind: "thinking", label: `Asking the AI about ${label}` });
+    const land = (e: NewEntry) => {
+      if (session.current === mine) return void add(e);
+      mine.entries = [...mine.entries.filter((x) => x.kind !== "thinking"), { ...e, id: mine.entries.reduce((n, x) => Math.max(n, x.id), 0) + 1 } as Entry];
+      save(mine);
+    };
     setAsking(true);
     try {
-      const answer = await exec<Answer>("assistant.ask", { text: q.context ? `${q.text}\n\n${q.context}`.trim() : q.text, skill: q.skill, attach: q.attach, history: history.current.slice(-8), project: project.id ?? undefined });
-      // The conversation was cleared while this was on its way.
-      if (mine !== era.current) return;
-      history.current.push({ who: "you", text: q.skill ? `/${q.skill} ${q.text}`.trim() : q.text }, { who: "ai", text: answer.text });
-      add({ kind: "ai", answer });
+      const answer = await exec<Answer>("assistant.ask", { text: q.context ? `${q.text}\n\n${q.context}`.trim() : q.text, skill: q.skill, attach: q.attach, history: mine.history.slice(-8), project: project.id ?? undefined });
+      mine.history = [...mine.history, { who: "you", text: q.skill ? `/${q.skill} ${q.text}`.trim() : q.text }, { who: "ai", text: answer.text }];
+      land({ kind: "ai", answer });
     } catch (e) {
-      if (mine !== era.current) return;
-      if ((e as Failed).code === "no_provider") add({ kind: "no-provider" });
-      else add({ kind: "note", ai: true, tone: "bad", text: (e as Error).message, actions: [{ label: "Open AI calls", run: () => go("runs") }] });
+      if ((e as Failed).code === "no_provider") land({ kind: "no-provider" });
+      else land({ kind: "note", ai: true, tone: "bad", text: (e as Error).message, actions: [{ label: "Open AI calls", go: { page: "runs" } }] });
     } finally {
-      drop(waitId);
+      if (session.current === mine) drop(waitId);
+      asked.current = null;
       setAsking(false);
     }
   };
@@ -347,15 +438,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     const p = pending;
     if (!p) return;
     setPending(null);
-    if (p.type === "run") void runEngine(p.cmd, p.args).catch((e) => note((e as Error).message, "bad"));
-    else {
-      if (dontAsk) setSkipConfirm(true);
-      void askAi(p);
-    }
+    void runEngine(p.cmd, p.args).catch((e) => note((e as Error).message, "bad"));
   };
   const cancel = () => {
     if (!pending) return;
-    note(pending.type === "run" ? "Not run." : "Not sent. Nothing was asked.");
+    note("Not run.");
     setPending(null);
   };
 
@@ -392,23 +479,23 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     }
     const ok = <T,>(r: PromiseSettledResult<T[]>) => (r.status === "fulfilled" ? r.value : []);
     const [p, c, wk] = await Promise.allSettled([pipelines(), exec<Named[]>("connector.list"), exec<WorkItem[]>("work.list", { limit: 300 })]);
-    const things: (Named & { what: string; open(): void })[] = [
-      ...SCREENS.map((s) => ({ id: s.name, name: s.name, what: "screen", open: () => go(s.page, s.params) })),
-      ...SETTINGS_TABS.map((t) => ({ id: t, name: `Settings: ${t}`, what: "settings", open: () => go("settings", { tab: t }) })),
-      ...ok(p).map((x) => ({ id: x.id, name: x.name, what: "pipeline", open: () => go("pipelines", { id: x.id }) })),
-      ...ok(c).map((x) => ({ id: x.id, name: x.name, what: "connector", open: () => go("settings", { tab: "connectors", id: x.id }) })),
-      ...ok(wk).map((x) => ({ id: `#${x.id}`, name: x.title, what: `work · ${x.stage}`, open: () => go("work", { id: String(x.id) }) })),
+    const things: (Named & { what: string; to: { page: PageId; params?: Params } })[] = [
+      ...SCREENS.map((s) => ({ id: s.name, name: s.name, what: "screen", to: { page: s.page, params: s.params } })),
+      ...SETTINGS_TABS.map((t) => ({ id: t, name: `Settings: ${t}`, what: "settings", to: { page: "settings" as const, params: { tab: t } } })),
+      ...ok(p).map((x) => ({ id: x.id, name: x.name, what: "pipeline", to: { page: "pipelines" as const, params: { id: x.id } } })),
+      ...ok(c).map((x) => ({ id: x.id, name: x.name, what: "connector", to: { page: "settings" as const, params: { tab: "connectors", id: x.id } } })),
+      ...ok(wk).map((x) => ({ id: `#${x.id}`, name: x.title, what: `work · ${x.stage}`, to: { page: "work" as const, params: { id: String(x.id) } } })),
     ];
     const hits = matchNamed(things, q);
     if (hits.length === 1) {
-      hits[0]!.open();
+      go(hits[0]!.to.page, hits[0]!.to.params);
       return note(`Opened ${hits[0]!.name} (${hits[0]!.what}).`);
     }
     if (!hits.length) return note(`Nothing matches "${q}".`, "bad");
     note(
       `${hits.length} things match "${q}"${hits.length > 12 ? "; here are the first 12" : ""}:`,
       undefined,
-      hits.slice(0, 12).map((h) => ({ label: `${h.name} (${h.what})`, run: h.open })),
+      hits.slice(0, 12).map((h) => ({ label: `${h.name} (${h.what})`, go: h.to })),
     );
   };
 
@@ -437,7 +524,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       kind: "work",
       title: `${items.length === 50 ? "The newest 50" : items.length} work item${items.length === 1 ? "" : "s"}${what ? `: ${what}` : ""}`,
       items,
-      actions: [{ label: "Open in Work", run: () => go("work", { stage: f.stage, pipeline: pipeline?.id, active: f.active ? "1" : undefined }) }],
+      actions: [{ label: "Open in Work", go: { page: "work", params: { stage: f.stage, pipeline: pipeline?.id, active: f.active ? "1" : undefined } } }],
     });
   };
 
@@ -464,7 +551,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         problems: attention.length ? attention.map((a) => a.text) : "none",
         version: app.version,
       },
-      actions: [...(summary.needsYou ? [{ label: "Open Needs you", run: () => go("needs") }] : []), ...(active ? [{ label: "List active work", run: () => void submit("/work active") }] : [])],
+      actions: [...(summary.needsYou ? [{ label: "Open Needs you", go: { page: "needs" as PageId } }] : []), ...(active ? [{ label: "List active work", type: "/work active" }] : [])],
     });
     if (summary.active.length) add({ kind: "result", title: `Active work by pipeline and stage${project.id ? ` in ${project.name}` : ""}`, value: summary.active, columns: ["pipeline", "stage", "n"] });
   };
@@ -480,7 +567,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       go("settings", { tab: "connectors", add: "script" });
       return note("Opened the script connector setup in Settings.");
     }
-    if (s.problem) return note(`/${s.name} can't run: ${s.problem}`, "bad", s.file ? [{ label: "Open the skills folder", run: () => void exec("assistant.open-skills").catch(() => {}) }] : undefined);
+    if (s.problem) return note(`/${s.name} can't run: ${s.problem}`, "bad", s.file ? [{ label: "Open the skills folder", exec: "assistant.open-skills" }] : undefined);
     if ((await loadSkills().catch(() => skills))?.providers === 0) return void add({ kind: "no-provider" });
     const now = Date.now();
     const tz = -new Date().getTimezoneOffset();
@@ -523,7 +610,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     await askAi({ text: question, skill: s.name, attach, context: context || undefined });
   };
 
-  /** A plain question: shown with what will be attached, and sent only when confirmed. */
+  /** A plain question: sent straight to the AI with what the owner is looking at. */
   const question = async (q: string) => {
     const list = await loadSkills().catch(() => skills);
     if (list && list.providers === 0) return void add({ kind: "no-provider" });
@@ -532,9 +619,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     const shown = new Set(here.attach.filter((a) => a.cmd === "work.show").map((a) => (a.args as { id: number }).id));
     const attach: Attach[] = [...here.attach, { cmd: "engine.summary" }, { cmd: "engine.attention" }, ...ids.filter((id) => !shown.has(id)).map((id) => ({ cmd: "work.show", args: { id } }))];
     const context = [here.context, await projectContext()].filter(Boolean).join(" ") || undefined;
-    if (skipConfirm) return askAi({ text: q, attach, context });
-    setDontAsk(false);
-    setPending({ type: "ask", text: q, attach, context });
+    return askAi({ text: q, attach, context });
   };
 
   const slash = async (name: string, rest: string) => {
@@ -588,7 +673,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       case "needs": {
         const value = (await exec<{ pipeline?: string }[]>("needs.list")).filter((n) => project.has(n.pipeline));
         const where = project.id ? ` in ${project.name}` : "";
-        return void add({ kind: "result", title: value.length ? `${value.length} waiting for you${where}` : `Nothing is waiting for you${where}`, value, columns: ["id", "work_id", "workTitle", "pipeline", "kind", "question"], actions: value.length ? [{ label: "Open Needs you", run: () => go("needs") }] : undefined });
+        return void add({ kind: "result", title: value.length ? `${value.length} waiting for you${where}` : `Nothing is waiting for you${where}`, value, columns: ["id", "work_id", "workTitle", "pipeline", "kind", "question"], actions: value.length ? [{ label: "Open Needs you", go: { page: "needs" } }] : undefined });
       }
       case "commands": {
         const q = rest.toLowerCase();
@@ -608,13 +693,13 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         const p = await onePipeline(rest, `/${name} <pipeline>`);
         if (!p) return;
         await exec(name === "start" ? "pipeline.start" : "pipeline.stop", { id: p.id });
-        return note(name === "start" ? `Started ${p.name}: it now takes in and works by itself.${paused ? " Everything is paused, though, so nothing starts until you /resume." : ""}` : `Stopped ${p.name}: nothing new starts in it. Steps already running finish.`, "ok", [{ label: `Open ${p.name}`, run: () => go("pipelines", { id: p.id }) }]);
+        return note(name === "start" ? `Started ${p.name}: it now takes in and works by itself.${paused ? " Everything is paused, though, so nothing starts until you /resume." : ""}` : `Stopped ${p.name}: nothing new starts in it. Steps already running finish.`, "ok", [{ label: `Open ${p.name}`, go: { page: "pipelines", params: { id: p.id } } }]);
       }
       case "check": {
         const p = await onePipeline(rest, "/check <pipeline>");
         if (!p) return;
         const r = await exec<{ new: number }>("pipeline.check-now", { id: p.id });
-        return note(`Checked ${p.name}: ${r.new ? `${r.new} new item${r.new === 1 ? "" : "s"}` : "nothing new"}.`, "ok", r.new ? [{ label: "List its work", run: () => void submit(`/work ${p.id}`) }] : undefined);
+        return note(`Checked ${p.name}: ${r.new ? `${r.new} new item${r.new === 1 ? "" : "s"}` : "nothing new"}.`, "ok", r.new ? [{ label: "List its work", type: `/work ${p.id}` }] : undefined);
       }
       case "retry": {
         const id = workId(rest);
@@ -634,11 +719,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       case "skills":
         return void add({ kind: "skills", list: await loadSkills() });
       case "clear":
-        era.current++;
-        history.current = [];
-        setEntries([]);
-        setPending(null);
-        return;
+        return startNew();
       default: {
         // Read again, so a skill file saved a moment ago is found.
         const s = (await loadSkills().catch(() => skills))?.skills.find((x) => x.name === name);
@@ -655,7 +736,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     if (designing) setDesigning(false);
     if (typed.current.at(-1) !== raw.trim()) typed.current.push(raw.trim());
     recall.current = -1;
-    // /clear leaves nothing behind, not even itself.
+    // /clear starts a new conversation; it isn't part of the old one.
     if (!(p.kind === "slash" && p.name === "clear")) add({ kind: "you", text: raw.trim() });
     try {
       if (p.kind === "question") await question(p.text);
@@ -671,19 +752,29 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     void submit(value);
   };
 
-  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+  // The box grows with what's typed, up to MAX_INPUT_PX, then scrolls.
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 2, MAX_INPUT_PX)}px`;
+    el.style.overflowY = el.scrollHeight + 2 > MAX_INPUT_PX ? "auto" : "hidden";
+  }, [text, width, full, open, browsing, designing]);
+
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Ctrl+Enter (Cmd+Enter on a Mac) sends what's typed, or confirms a waiting command when the box is empty.
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      if (text.trim()) send(text);
+      else if (pending) confirm();
+      return;
+    }
     if (options.length) {
       const pick = options[Math.min(at, options.length - 1)]!;
       if (e.key === "ArrowDown") return (e.preventDefault(), setAt((a) => (a + 1) % options.length));
       if (e.key === "ArrowUp") return (e.preventDefault(), setAt((a) => (a - 1 + options.length) % options.length));
-      if (e.key === "Tab" && !e.shiftKey) return (e.preventDefault(), setText(pick.text));
-      if (e.key === "Enter" && pick.text.trim() !== text.trim()) {
-        // Enter on a half-typed name only completes it; the next Enter runs it.
-        e.preventDefault();
-        setText(pick.text);
-        return;
-      }
-    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (e.key === "Tab" && !e.shiftKey) return (e.preventDefault(), setText(pick.text), setHidden(pick.text.trim() === text.trim()));
+    } else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !text.includes("\n")) {
       const all = typed.current;
       if (!all.length || (text && recall.current < 0)) return;
       e.preventDefault();
@@ -693,22 +784,17 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       setHidden(true);
       return;
     }
-    if (e.key === "Enter") {
-      e.preventDefault();
-      if (!text.trim()) {
-        if (pending) confirm();
-        return;
-      }
-      send(text);
-    }
+    // Enter alone does nothing; Shift+Enter starts a new line.
+    if (e.key === "Enter" && !e.shiftKey) e.preventDefault();
   };
 
-  // Escape backs out one step at a time: the completion list, a waiting confirm, then the panel.
+  // Escape backs out one step at a time: the completion list, a waiting confirm, History, then the panel.
   const onEscape = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
     e.stopPropagation();
     if (options.length) setHidden(true);
     else if (pending) cancel();
+    else if (browsing) setBrowsing(null);
     else onClose();
   };
 
@@ -732,6 +818,12 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       <header className="as-head">
         <h2>Assistant</h2>
         <span className="grow" />
+        <button className="ghost small" data-testid="assistant-new" onClick={() => (startNew(), input.current?.focus())} title="Start a new conversation (/clear). This one stays in History.">
+          New
+        </button>
+        <button className={cls("ghost small", browsing && "on")} data-testid="assistant-history-toggle" aria-pressed={!!browsing} onClick={() => setBrowsing((b) => (b ? null : "recent"))} title="Your earlier conversations">
+          History
+        </button>
         <button className="ghost small" data-testid="assistant-expand" aria-pressed={full} onClick={() => setFull((f) => !f)} title={full ? "Back to the side panel" : "Use the whole window"}>
           {full ? "Side panel" : "Full screen"}
         </button>
@@ -745,7 +837,24 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         </p>
       )}
 
-      {designing ? (
+      {browsing ? (
+        <History
+          list={browsing}
+          current={sessionId}
+          onList={setBrowsing}
+          onOpen={(id) => void openSaved(id).catch((err) => (setBrowsing(null), note((err as Error).message, "bad")))}
+          onGone={(id) => {
+            // Archiving or deleting the conversation on screen starts a new one.
+            if (session.current.id === id) {
+              session.current = newSession();
+              setSessionId(null);
+              seq.current = 0;
+              setEntries([]);
+              setPending(null);
+            }
+          }}
+        />
+      ) : designing ? (
         <div className="as-log as-design" data-testid="assistant-log">
           <DesignChat
             onBack={() => setDesigning(false)}
@@ -764,43 +873,24 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
             </p>
           )}
           {entries.map((e) => (
-            <EntryView key={e.id} e={e} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "providers" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
+            <EntryView key={e.id} e={e} onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "providers" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
           ))}
           {pending && (
-            <div className="as-confirm" data-testid="assistant-confirm" role="group" aria-label={pending.type === "run" ? "Confirm the command" : "Confirm asking the AI"}>
-              {pending.type === "run" ? (
-                <>
-                  <div className="as-meta">this changes something · no AI · waiting for you</div>
-                  <div className="mono as-wrap">
-                    {pending.cmd}
-                    {showArgs(pending.args)}
-                  </div>
-                  <div className="small dim">{pending.summary}</div>
-                </>
-              ) : (
-                <>
-                  <div className="as-meta">a question for the AI · costs one AI call · not sent yet</div>
-                  <div className="as-wrap">{pending.text}</div>
-                  <div className="small dim">
-                    Sent with: <span className="mono">{pending.attach.map((a) => `${a.cmd}${showArgs(a.args)}`).join(", ") || "nothing"}</span>
-                    {history.current.length > 0 && " and this conversation so far"}
-                    {pending.context && ", and a note of what you're looking at"}, plus the user guide (Help) as its reference. The AI can read these and change nothing.
-                  </div>
-                </>
-              )}
+            <div className="as-confirm" data-testid="assistant-confirm" role="group" aria-label="Confirm the command">
+              <div className="as-meta">this changes something · no AI · waiting for you</div>
+              <div className="mono as-wrap">
+                {pending.cmd}
+                {showArgs(pending.args)}
+              </div>
+              <div className="small dim">{pending.summary}</div>
               <div className="row">
                 <button className="primary" data-testid="assistant-confirm-yes" onClick={() => (confirm(), input.current?.focus())}>
-                  {pending.type === "run" ? "Run it" : "Ask AI"}
+                  Run it
                 </button>
                 <button data-testid="assistant-confirm-no" onClick={() => (cancel(), input.current?.focus())}>
                   Cancel
                 </button>
-                <span className="small dim">Enter confirms · Esc cancels</span>
-                {pending.type === "ask" && (
-                  <label className="small as-check">
-                    <input type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} data-testid="assistant-dont-ask" /> Don't ask again this session
-                  </label>
-                )}
+                <span className="small dim">Ctrl+Enter runs it · Esc cancels</span>
               </div>
             </div>
           )}
@@ -834,15 +924,15 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         <label htmlFor="assistant-input" className="as-sr">
           Message or /command
         </label>
-        <input
+        <textarea
           id="assistant-input"
           ref={input}
-          className="mono"
+          className="as-input"
           data-testid="assistant-input"
-          type="text"
+          rows={2}
           autoComplete="off"
           spellCheck={false}
-          placeholder={designing ? "Type a /command to leave the designer" : pending ? "Enter confirms, Esc cancels" : "Ask a question, or type /"}
+          placeholder={designing ? "Type a /command to leave the designer" : pending ? "Ctrl+Enter runs it, Esc cancels" : "Ask a question, or type /"}
           role="combobox"
           aria-expanded={options.length > 0}
           aria-controls="assistant-options"
@@ -856,17 +946,100 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
           }}
           onKeyDown={onKey}
         />
+        {saveError && (
+          <div className="small bad as-wrap" role="alert" data-testid="assistant-save-error">
+            Not saved to History: {saveError}
+          </div>
+        )}
+        <div className="as-keys small dim" data-testid="assistant-keys">
+          <span>{KEYS}</span>
+          <button className="primary small" data-testid="assistant-send" disabled={!text.trim() || (asking && parseInput(text).kind === "question")} onClick={() => (send(text), input.current?.focus())} title="Send (Ctrl+Enter)">
+            Send
+          </button>
+        </div>
       </div>
     </aside>
   );
 }
 
-function Actions({ actions }: { actions?: Action[] }) {
+/** The saved conversations: open one, archive or bring it back, or delete it for good. */
+function History({ list, current, onList, onOpen, onGone }: { list: "recent" | "archived"; current: number | null; onList(l: "recent" | "archived"): void; onOpen(id: number): void; onGone(id: number): void }) {
+  const [rows, setRows] = useState<SessionInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const load = useCallback(() => {
+    exec<SessionInfo[]>("assistant.sessions", list === "archived" ? { archived: true } : {})
+      .then((r) => (setRows(r), setError(null)))
+      .catch((e) => setError((e as Error).message));
+  }, [list]);
+  useEffect(() => {
+    setRows(null);
+    setDeleting(null);
+    load();
+  }, [load]);
+  const act = (cmd: string, args: object, id: number) =>
+    void exec(cmd, args)
+      // The row's buttons are gone, so keep focus in History (Esc then closes it, not the panel).
+      .then(() => (onGone(id), setDeleting(null), load(), box.current?.focus()))
+      .catch((e) => setError((e as Error).message));
+  return (
+    <div className="as-log as-history" data-testid="assistant-history" ref={box} tabIndex={-1}>
+      <div className="row as-tabs" role="tablist" aria-label="Which conversations">
+        {(["recent", "archived"] as const).map((l) => (
+          <button key={l} role="tab" aria-selected={list === l} className={cls("ghost small", list === l && "on")} data-testid={`assistant-history-${l}`} onClick={() => onList(l)}>
+            {l === "recent" ? "Recent" : "Archived"}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <div className="small bad" role="alert">
+          {error}
+        </div>
+      )}
+      {rows === null && !error && <div className="small dim">Loading…</div>}
+      {rows?.length === 0 && <div className="small dim">{list === "recent" ? "No saved conversations yet. Each conversation is saved here as you go." : "Nothing is archived."}</div>}
+      {rows?.map((r) => (
+        <div key={r.id} className={cls("as-session", r.id === current && "on")} data-testid="assistant-session">
+          <button className="ghost as-session-open" onClick={() => onOpen(r.id)} title="Open this conversation">
+            <span className="as-session-title">{r.title}</span>
+            <span className="small dim">
+              {when(r.updatedAt)} · {r.messages} message{r.messages === 1 ? "" : "s"}
+              {r.id === current ? " · open now" : ""}
+            </span>
+          </button>
+          {deleting === r.id ? (
+            <div className="row as-actions">
+              <span className="small">Delete it for good?</span>
+              <button className="small danger" data-testid="assistant-session-delete-yes" onClick={() => act("assistant.session-delete", { id: r.id }, r.id)}>
+                Delete
+              </button>
+              <button className="small" onClick={() => setDeleting(null)}>
+                Keep
+              </button>
+            </div>
+          ) : (
+            <div className="row as-actions">
+              <button className="small" data-testid="assistant-session-archive" onClick={() => act("assistant.session-archive", { id: r.id, archived: list !== "archived" }, list === "archived" ? -1 : r.id)}>
+                {list === "archived" ? "Unarchive" : "Archive"}
+              </button>
+              <button className="small" data-testid="assistant-session-delete" onClick={() => setDeleting(r.id)}>
+                Delete
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Actions({ actions, onAction }: { actions?: Action[]; onAction(a: Action): void }) {
   if (!actions?.length) return null;
   return (
     <div className="row as-actions">
       {actions.map((a, i) => (
-        <button key={i} className="small" onClick={a.run}>
+        <button key={i} className="small" onClick={() => onAction(a)}>
           {a.label}
         </button>
       ))}
@@ -876,7 +1049,7 @@ function Actions({ actions }: { actions?: Action[] }) {
 
 const FREE = <div className="as-meta as-free">command · no AI · free</div>;
 
-function EntryView({ e, onType, onProviders, onCalls, onWork, onFolder }: { e: Entry; onType(text: string): void; onProviders(): void; onCalls(): void; onWork(id: number): void; onFolder(): void }) {
+function EntryView({ e, onAction, onType, onProviders, onCalls, onWork, onFolder }: { e: Entry; onAction(a: Action): void; onType(text: string): void; onProviders(): void; onCalls(): void; onWork(id: number): void; onFolder(): void }) {
   switch (e.kind) {
     case "you":
       return (
@@ -891,7 +1064,7 @@ function EntryView({ e, onType, onProviders, onCalls, onWork, onFolder }: { e: E
           <div className={cls("as-wrap", e.tone === "bad" && "bad", e.tone === "ok" && "ok-text")} role={e.tone === "bad" ? "alert" : undefined}>
             {e.text}
           </div>
-          <Actions actions={e.actions} />
+          <Actions actions={e.actions} onAction={onAction} />
         </div>
       );
     case "result":
@@ -900,7 +1073,7 @@ function EntryView({ e, onType, onProviders, onCalls, onWork, onFolder }: { e: E
           {FREE}
           <div className="small dim as-wrap">{e.title}</div>
           <Result value={e.value} columns={e.columns} />
-          <Actions actions={e.actions} />
+          <Actions actions={e.actions} onAction={onAction} />
         </div>
       );
     case "work":
@@ -942,7 +1115,7 @@ function EntryView({ e, onType, onProviders, onCalls, onWork, onFolder }: { e: E
             </div>
           )}
           <Raw value={e.items} />
-          <Actions actions={e.actions} />
+          <Actions actions={e.actions} onAction={onAction} />
         </div>
       );
     case "help":
@@ -964,7 +1137,7 @@ function EntryView({ e, onType, onProviders, onCalls, onWork, onFolder }: { e: E
               <HelpGroup title="Skills · use AI when you run them" rows={e.skills.filter((s) => s.source === "built-in")} onType={onType} />
               {e.skills.some((s) => s.source === "yours") && <HelpGroup title="Your skills · use AI" rows={e.skills.filter((s) => s.source === "yours")} onType={onType} />}
               <div className="small dim">
-                Anything else you type is a question for the AI, sent only after you confirm. <span className="mono">/help &lt;name&gt;</span> explains one command.
+                Anything else you type is a question for the AI (one AI call); Ctrl+Enter sends it. <span className="mono">/help &lt;name&gt;</span> explains one command.
               </div>
             </div>
           )}
