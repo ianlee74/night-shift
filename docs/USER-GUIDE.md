@@ -131,8 +131,10 @@ Home (the **Overview** view) is the at-a-glance page.
     for you (**Answer**).
 - **Pipelines:** one row per pipeline with its **Start**/**Stop** button, a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
-  **In flight**, **Needs you**, **Today** (today's runs) and **Avg cost** (average AI cost of a
-  finished item). Click a row to open its canvas.
+  **In flight**, **Needs you**, **Today** (today's runs), **Avg cost** (average AI cost of a
+  finished item) and **Avg run time** (how long a finished item's steps ran, added up, on average;
+  time waiting on you or on a timer doesn't count). Both averages cover its latest 200 finished
+  items. Click a row to open its canvas.
 - **Running now:** the steps running at this moment, with their time and cost so far.
 - **Spend line:** today's cost (against a day budget, if any), AI calls and tokens. Opens Spend.
 
@@ -150,6 +152,10 @@ screen opened on its filter.
   **Waiting** (active, but queued, held, paused or waiting a while), **Failed**, **Done**.
 - The search box matches title, id, kind and step. **Pipeline** and **Stage** dropdowns narrow
   further.
+- Columns: **#**, **Title**, **Pipeline**, **Stage**, **Step** (the step it is at, or the last one
+  it ran), **Age** (time in its current state), **Run time** (how long its steps have run, added
+  up; it keeps counting while a step runs, and time waiting on you or on a timer doesn't count) and
+  **Cost** (what its AI calls have cost so far).
 - Keys: Up and Down move, Home and End jump, Enter or Space opens.
 
 ### An item's page
