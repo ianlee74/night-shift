@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
-import { cls, NavContext, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, type Nav, type PageId, type Params, type ProjectScope } from "./lib";
+import { cls, NavContext, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
 import { Help } from "./pages/Help";
 import { Overview } from "./pages/Overview";
 import { Assistant } from "./assistant/Assistant";
@@ -36,6 +36,8 @@ function useStatus() {
 export function App() {
   const [where, setWhere] = useState<{ page: PageId; params: Params; n: number }>({ page: "overview", params: {}, n: 0 });
   const [palette, setPalette] = useState(false);
+  /** What the page has open (a pipeline, a work item), for the Assistant. */
+  const [viewing, setViewing] = useState<Viewing | null>(null);
   const { status, error } = useStatus();
   const needs = useCall<unknown[]>("needs.list", {}, ["needs.changed", "work.changed", "app.ready"]);
   const suggestions = useSuggestions();
@@ -86,6 +88,7 @@ export function App() {
     <NavContext.Provider value={nav}>
       <Suggestions.Provider value={suggestions}>
        <ProjectContext.Provider value={project}>
+        <ViewingContext.Provider value={setViewing}>
         <div className="shell">
           <nav className="side" aria-label="Sections">
             <label className="project-pick">
@@ -182,8 +185,9 @@ export function App() {
               <Settings key={key} status={status} />
             )}
           </main>
-          <Assistant open={palette} onClose={() => setPalette(false)} paused={paused} />
+          <Assistant open={palette} onClose={() => setPalette(false)} paused={paused} viewing={viewing} />
         </div>
+        </ViewingContext.Provider>
        </ProjectContext.Provider>
       </Suggestions.Provider>
     </NavContext.Provider>

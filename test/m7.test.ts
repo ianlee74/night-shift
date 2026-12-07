@@ -133,14 +133,13 @@ describe("Freshdesk connector", () => {
     expect(await c.status!()).toEqual({ ok: true, detail: "signed in as Bot Agent" });
   });
 
-  it("claims with a tag that only one holder can have, and releases it", async () => {
+  it("opens from an old config with an agent number, and claims nothing", async () => {
+    // Claims (tag, assignee) went with the old engine.
     const fd = fakeFreshdesk();
     fd.st.tickets.set(4, ticket(4, "2026-01-01T00:00:00Z", { tags: ["vip"] }));
-    const c = await open(freshdesk, { domain: "acme", baseUrl: await fd.url }, { apiKey: "k" });
-    expect(await c.claim!("4", "tag", "machine-aaaa1111")).toBe(true);
-    expect(fd.st.tickets.get(4)!.tags).toEqual(["vip", "night-shift-machine-"]);
-    expect(await c.claim!("4", "tag", "other-bbbb2222")).toBe(false);
-    await c.release!("4", "tag", "machine-aaaa1111");
+    const c = await open(freshdesk, { domain: "acme", baseUrl: await fd.url, agentId: 7 }, { apiKey: "k" });
+    expect("claim" in c || "claimMethods" in c).toBe(false);
+    expect(await c.call("get_ticket", { ticketId: 4 })).toMatchObject({ id: 4 });
     expect(fd.st.tickets.get(4)!.tags).toEqual(["vip"]);
   });
 
@@ -369,17 +368,11 @@ describe("Slack connector", () => {
     expect(await c.status!()).toMatchObject({ ok: true, detail: expect.stringContaining("Socket Mode connected") });
   });
 
-  it("claims with a reaction that a second machine can't take, and reads, posts and uploads", async () => {
+  it("reads, posts and uploads, and claims nothing (even from an old config with a claim emoji)", async () => {
     const sl = fakeSlack();
     const root = sl.say("C1", { user: "U1", text: "q" });
-    const a = await open(slack, { baseUrl: await sl.url, socketMode: false }, { botToken: "xoxb-1" });
-    const b = await open(slack, { baseUrl: await sl.url, socketMode: false }, { botToken: "xoxb-1" });
-    const ref = `C1:${root.ts}`;
-    expect(await a.claim!(ref, "reaction", "m1")).toBe(true);
-    expect(await b.claim!(ref, "reaction", "m2")).toBe(false);
-    expect(await a.claim!(ref, "reaction", "m1")).toBe(true);
-    await a.release!(ref, "reaction", "m1");
-    expect(sl.st.reactions.get(ref)!.size).toBe(0);
+    const a = await open(slack, { baseUrl: await sl.url, socketMode: false, claimReaction: "eyes" }, { botToken: "xoxb-1" });
+    expect("claim" in a || "claimMethods" in a).toBe(false);
 
     await a.call("reply_in_thread", { channel: "C1", threadTs: root.ts, text: "answer" });
     const thread = (await a.call("read_thread", { channel: "C1", threadTs: root.ts })) as any[];

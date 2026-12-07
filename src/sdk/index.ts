@@ -112,12 +112,6 @@ export interface ConnectorImpl {
    * comment on the issue, to the ticket's requester. Only connectors with `replyable` have it.
    */
   reply?(origin: { ref: string; url?: string; data?: unknown }, text: string): Promise<unknown>;
-  /** Claim methods this connector offers. The pipeline (or worker module) picks one. */
-  claimMethods?: string[];
-  claim?(ref: string, method: string, holder: string): Promise<boolean>;
-  release?(ref: string, method: string, holder: string): Promise<void>;
-  /** Keeps a claim alive. Night Shift calls it every few minutes while the work is open. */
-  renew?(ref: string, method: string, holder: string): Promise<void>;
   status?(): Promise<ConnectorStatus>;
   close?(): void | Promise<void>;
 }
@@ -152,6 +146,11 @@ export interface ConnectorType {
   secrets?: string[];
   /** One line per secret, shown next to it in Settings: what it is and where to get it. */
   secretHelp?: Record<string, string>;
+  /**
+   * Secrets used only with some settings, e.g. `{ appKey: { token: "app" } }`: Settings and the
+   * setup guide show them only then (one already saved is still shown, marked as not in use).
+   */
+  secretWhen?: Record<string, Record<string, unknown>>;
   /** Items its intake makes can be answered with Reply to source (the instance has `reply`). */
   replyable?: boolean;
   /** What happens by default when an item already taken in changes. Pipelines can override. */

@@ -190,11 +190,3 @@ export function suggest(input: string, names: { name: string; usage: string; sum
   const hits = [...names.filter((c) => c.name.startsWith(q)), ...names.filter((c) => !c.name.startsWith(q) && c.name.includes(q))];
   return hits.slice(0, 8).map((c) => ({ text: `/${c.name}${/[<[]/.test(c.usage) ? " " : ""}`, label: c.usage, summary: c.summary, ...(c.ai ? { ai: true } : {}) }));
 }
-
-/** One line for an AI answer: who answered and what it cost, from what was recorded for the call. */
-export function costLine(a: { costUsd: number | null; costSource: string }): string {
-  if (a.costUsd === null || a.costSource === "unknown") return "cost not known";
-  const d = Math.abs(a.costUsd) >= 1 ? 2 : Math.abs(a.costUsd) >= 0.01 ? 3 : 4;
-  const usd = `$${a.costUsd.toFixed(d)}`;
-  return a.costSource === "api-equivalent" ? `${usd} (API price; not billed on your subscription)` : usd;
-}

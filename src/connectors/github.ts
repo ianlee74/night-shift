@@ -119,9 +119,11 @@ export default defineConnector({
   description: "Issues and pull requests in one or more GitHub repos: open issues by label or search as intake, and issue and PR tools.",
   secrets: ["token", "appKey"],
   secretHelp: {
-    token: "Only when Sign-in is \"A token saved in Night Shift\": a GitHub personal access token (a fine-grained one is best).",
-    appKey: "Only when Sign-in is \"A GitHub App\": the app's private key, the .pem file GitHub gave you (Generate a private key on the app's settings page). Paste the whole file.",
+    token: "A GitHub personal access token (a fine-grained one is best).",
+    appKey: "The GitHub App's private key, the .pem file GitHub gave you (Generate a private key on the app's settings page). Paste the whole file.",
   },
+  // Each sign-in uses only its own secret and settings; the others are hidden while it's chosen.
+  secretWhen: { token: { token: "secret" }, appKey: { token: "app" } },
   changedItems: "ignore",
   configSchema: (z) =>
     z.object({
@@ -138,13 +140,13 @@ export default defineConnector({
         .regex(/^\d+$/, "The App ID is a number, shown at the top of the app's settings page")
         .optional()
         .describe("Only for a GitHub App: its App ID, from the top of the app's settings page (github.com → Settings → Developer settings → GitHub Apps).")
-        .meta({ title: "App ID" }),
+        .meta({ title: "App ID", showWhen: { token: "app" } }),
       installationId: z
         .string()
         .regex(/^\d+$/, "The installation id is a number, the end of the installation's settings address")
         .optional()
         .describe("Optional, only for a GitHub App installed on more than one account: which installation to use (the number at the end of its settings address). Left empty, it's found from the repos.")
-        .meta({ title: "Installation id" }),
+        .meta({ title: "Installation id", showWhen: { token: "app" } }),
       apiBase: z
         .string()
         .url("Type a full web address, starting with https://")

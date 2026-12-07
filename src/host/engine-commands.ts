@@ -175,7 +175,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const moduleTypes = () => {
     const r = e.registry;
     return [
-      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), pipelineSchema: schemaOf(m.pipelineSchema) })),
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), pipelineSchema: schemaOf(m.pipelineSchema) })),
       ...[...r.functions.values()].map((m) => ({ kind: "function" as const, name: m.name, title: m.title, description: m.description, step: m.step, outputs: m.outputs, writes: m.writes ?? {}, secrets: [] as string[], secretHelp: {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
@@ -781,6 +781,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         await e.secrets.set(secretName(scope, id, a.name), a.value);
         if (scope === "connector") await e.gateway.reset(id);
         if (scope === "provider") e.ai.reset(id);
+        // Pages showing its problems (e.g. "needs its apiKey secret") read them again.
+        s.onConfig(scope, id);
         return { saved: `${scope}:${id}:${a.name}` };
       },
     },
@@ -801,6 +803,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         await e.secrets.delete(secretName(scope, id, a.name));
         if (scope === "connector") await e.gateway.reset(id);
         if (scope === "provider") e.ai.reset(id);
+        s.onConfig(scope, id);
         return { deleted: `${scope}:${id}:${a.name}` };
       },
     },
