@@ -13,6 +13,9 @@ A Windows desktop work coordinator (Electron).
 AI steps only read; every write (a reply, a comment, a push, a pull request) is an action step you
 can see on the canvas.
 
+- [docs/USER-GUIDE.md](docs/USER-GUIDE.md): the user guide. The app shows it under Help, `ns guide`
+  prints it, and the Assistant's AI reads it. Keep it up to date with every change (see
+  [CLAUDE.md](CLAUDE.md)).
 - [docs/SPEC.md](docs/SPEC.md): how it works.
 - [docs/PIPELINE-GRAPHS.md](docs/PIPELINE-GRAPHS.md): the pipeline graph design.
 - [docs/WRITING-MODULES.md](docs/WRITING-MODULES.md): add a connector, function or provider.

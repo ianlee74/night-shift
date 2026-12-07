@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cls, tokens, useNav, useProject, when, type PageId, type Params } from "../lib";
+import GUIDE from "../../../docs/USER-GUIDE.md?raw";
+import { headings, Markdown } from "../Markdown";
+import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
 import { DesignChat } from "../pages/DesignChat";
 import { analyzeTarget, COMMANDS, costLine, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type Named, type SlashCommand } from "./slash";
 import "./assistant.css";
@@ -59,6 +62,8 @@ interface Answer {
   callId: number | null;
   skill: string | null;
   attached: { cmd: string; args?: unknown; chars: number; truncated: boolean }[];
+  /** The reference sent with it: the user guide, and the catalog parts for a pipeline question. */
+  reference?: string[];
 }
 interface WorkItem {
   id: number;
@@ -90,7 +95,7 @@ type NewEntry = DistOmit<Entry, "id">;
 
 type Pending = { type: "run"; cmd: string; args: Record<string, unknown>; summary: string } | { type: "ask"; text: string; skill?: string; attach: Attach[]; context?: string };
 
-const SETTINGS_TABS = ["connectors", "providers", "models", "budgets", "projects", "modules", "app"];
+const SETTINGS_TABS = SETTINGS_TAB_LIST.map((t) => t.id as string);
 const SCREENS: { name: string; page: PageId; params?: Params }[] = [
   { name: "Home", page: "overview" },
   { name: "Work", page: "work" },
@@ -99,6 +104,7 @@ const SCREENS: { name: string; page: PageId; params?: Params }[] = [
   { name: "Spend", page: "usage" },
   { name: "AI calls", page: "runs" },
   { name: "Settings", page: "settings" },
+  { name: "Help", page: "help" },
 ];
 const DAY = 24 * 3600_000;
 const HINT = "Type / for commands, or ask a question. /help lists everything.";
@@ -486,6 +492,21 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       case "spend":
         go("usage");
         return note("Opened Spend.");
+      case "guide": {
+        if (!rest) {
+          go("help");
+          return note("Opened Help.");
+        }
+        const t = rest.toLowerCase();
+        const all = headings(GUIDE).filter((h) => h.level > 1);
+        const h = all.find((x) => x.text.toLowerCase() === t) ?? all.find((x) => x.text.toLowerCase().startsWith(t)) ?? all.find((x) => x.text.toLowerCase().includes(t));
+        if (!h) {
+          go("help");
+          return note(`The guide has no heading about "${rest}"; opened Help, where you can search it.`);
+        }
+        go("help", { section: h.id });
+        return note(`Opened Help at "${h.text}".`);
+      }
       case "settings": {
         const tab = rest ? SETTINGS_TABS.find((t) => t.startsWith(rest.toLowerCase())) : undefined;
         if (rest && !tab) return note(`Settings has no "${rest}" tab. Its tabs: ${SETTINGS_TABS.join(", ")}.`, "bad");
@@ -687,7 +708,7 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
                   <div className="small dim">
                     Sent with: <span className="mono">{pending.attach.map((a) => `${a.cmd}${showArgs(a.args)}`).join(", ") || "nothing"}</span>
                     {history.current.length > 0 && " and this conversation so far"}
-                    {pending.context && `, and a note that you are looking at ${project.name}`}. The AI can read these and change nothing.
+                    {pending.context && `, and a note that you are looking at ${project.name}`}, plus the user guide (Help) as its reference. The AI can read these and change nothing.
                   </div>
                 </>
               )}
@@ -939,9 +960,9 @@ function EntryView({ e, onType, onProviders, onCalls, onWork, onFolder }: { e: E
             {a.model ? ` / ${a.model}` : ""} · {a.inputTokens === null && a.outputTokens === null ? "tokens not reported" : `${tokens(a.inputTokens)} in / ${tokens(a.outputTokens)} out`}
             {(a.cacheReadTokens ?? 0) > 0 && ` (+${tokens(a.cacheReadTokens)} cached)`} · {costLine(a)} · {duration(a.durationMs)}
           </div>
-          <div className="as-answer">{a.text}</div>
+          <Markdown className="as-answer as-md" text={a.text} breaks />
           <div className="small dim as-wrap">
-            Sent with: <span className="mono">{a.attached.map((x) => `${x.cmd}${x.truncated ? " (cut short)" : ""}`).join(", ") || "nothing"}</span>
+            Sent with: <span className="mono">{[...a.attached.map((x) => `${x.cmd}${x.truncated ? " (cut short)" : ""}`), ...(a.reference ?? [])].join(", ") || "nothing"}</span>
             {a.reason ? ` · chosen: ${a.reason}` : ""} ·{" "}
             <button className="link small" onClick={onCalls}>
               AI calls
