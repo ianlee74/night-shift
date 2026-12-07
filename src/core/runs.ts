@@ -289,14 +289,16 @@ export class Runs {
     const needsYou = q<{ n: number }>("SELECT COUNT(*) AS n FROM work WHERE pipeline = ? AND graph_version IS NOT NULL AND stage = 'needs_you'", pipeline).n;
     const today = q<{ n: number }>("SELECT COUNT(*) AS n FROM work WHERE pipeline = ? AND graph_version IS NOT NULL AND created_at >= ?", pipeline, since).n;
     const finished = this.db
-      .prepare("SELECT w.id, (SELECT COALESCE(SUM(cost_usd), 0) FROM ai_calls c WHERE c.work_id = w.id) AS cost FROM work w WHERE w.pipeline = ? AND w.graph_version IS NOT NULL AND w.stage IN ('done','failed') ORDER BY w.id DESC LIMIT 200")
-      .all(pipeline) as { id: number; cost: number }[];
+      .prepare("SELECT w.id, (SELECT COALESCE(SUM(cost_usd), 0) FROM ai_calls c WHERE c.work_id = w.id) AS cost, (SELECT COALESCE(SUM(r.ended_at - r.started_at), 0) FROM step_runs r WHERE r.work_id = w.id AND r.ended_at IS NOT NULL) AS ms FROM work w WHERE w.pipeline = ? AND w.graph_version IS NOT NULL AND w.stage IN ('done','failed') ORDER BY w.id DESC LIMIT 200")
+      .all(pipeline) as { id: number; cost: number; ms: number }[];
     const avgUsd = finished.length ? finished.reduce((a, b) => a + b.cost, 0) / finished.length : 0;
+    // Run time of a finished item: its step runs added up (waits on you or on a timer aren't step runs).
+    const avgMs = finished.length ? finished.reduce((a, b) => a + Math.max(0, Number(b.ms)), 0) / finished.length : 0;
     // Starts and ends in the last hour, for the activity strip.
     const hour = this.now() - 3_600_000;
     const starts = (this.db.prepare("SELECT created_at AS at FROM work WHERE pipeline = ? AND graph_version IS NOT NULL AND created_at >= ?").all(pipeline, hour) as { at: number }[]).map((r) => r.at);
     const ends = (this.db.prepare("SELECT updated_at AS at, stage FROM work WHERE pipeline = ? AND graph_version IS NOT NULL AND stage IN ('done','failed','cancelled') AND updated_at >= ?").all(pipeline, hour) as { at: number; stage: string }[]).map((r) => ({ at: r.at, stage: r.stage }));
-    return { inFlight, needsYou, today, avgUsd, finished: finished.length, starts, ends };
+    return { inFlight, needsYou, today, avgUsd, avgMs, finished: finished.length, starts, ends };
   }
 
   // ── retention of the full logs ──

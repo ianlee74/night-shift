@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Err } from "../../components";
-import { call, cls, money, useAction, useCall, useNav, useNow, useProject } from "../../lib";
+import { age, call, cls, money, useAction, useCall, useNav, useNow, useProject } from "../../lib";
 import { ProjectTag } from "./ProjectNote";
 
 /**
  * The overview's pipelines: one row each with Start/Stop, a strip of the last hour's runs (a tick
  * when one starts, a dot when one ends) that pulses as they happen, items in flight, needs you,
- * today's runs and the average cost of a run. A row opens the pipeline's canvas.
+ * today's runs and the average cost and run time of a finished item. A row opens the pipeline's canvas.
  */
 
 export interface OverviewRow {
@@ -20,6 +20,8 @@ export interface OverviewRow {
   needsYou: number;
   today: number;
   avgUsd: number;
+  /** Average run time of a finished item (its step runs added up); absent from older engines. */
+  avgMs?: number;
   finished: number;
   starts: number[];
   ends: { at: number; stage: string }[];
@@ -70,6 +72,9 @@ export function PipelineRows() {
           <th scope="col" className="num" title="Average AI cost of a finished item">
             Avg cost
           </th>
+          <th scope="col" className="num" title="Average run time of a finished item: how long its steps ran, added up (waits on you or on a timer don't count)">
+            Avg run time
+          </th>
           <th scope="col" />
         </tr>
       </thead>
@@ -102,6 +107,9 @@ export function PipelineRows() {
             </td>
             <td className="num mono">{r.today}</td>
             <td className="num mono">{r.finished ? money(r.avgUsd) : <span className="dim">–</span>}</td>
+            <td className="num mono" data-testid={`ov-runtime-${r.id}`}>
+              {r.finished && r.avgMs !== undefined ? age(r.avgMs) : <span className="dim">–</span>}
+            </td>
             <td className="ov-act" onClick={(e) => e.stopPropagation()}>
               <button
                 className={r.running ? "" : "primary"}
