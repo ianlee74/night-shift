@@ -34,8 +34,8 @@ Usage: ns <command> [--json]
   reject <id> [--note "text"]
   answer <id> "text" | answer <id> --choice C
   ask list                       Ask me questions waiting for you (answer them with \`ns answer\`)
-  ask preview|open|session <id> [--stop]   Preview, open the folder, continue the build's session
-  ask chat <id> "message" [--stop]         Ask the build's session something (or stop its reply)
+  ask preview|open|session <id> [--stop]   Preview, open the folder, continue the AI work session
+  ask chat <id> "message" [--stop]         Ask the AI work session something (or stop its reply)
   guide [topic]                  The user guide (as Help shows it), or its sections about a topic
   limits                         What holds AI work: usage limits, sign-ins, budgets
   budgets                        Budgets and this period's spend
