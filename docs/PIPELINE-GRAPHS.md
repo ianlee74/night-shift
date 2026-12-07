@@ -330,9 +330,14 @@ an item silently), worker prompt history and prompt files, a pipeline's per-conn
   pulses, in flight, needs you, today, average cost); a row opens the canvas.
 - Pipelines: the list plus New (example, design chat, import, empty). The canvas
   (`pipeline/GraphCanvas.tsx`) draws triggers and steps at their x/y with a port per output and
-  lines between them. **Live** shows counts per step and per line (`pipeline.live`), Start/Stop,
+  lines between them (`pipeline/geometry.ts`: one curve when it misses every other box, otherwise
+  along a free lane between the boxes, the nearest above or below that crosses fewest lines already
+  drawn; loops go round). **Live** shows counts per step and per line (`pipeline.live`), Start/Stop,
   problems, and Release for paused items. **Edit** keeps a draft: add steps and triggers from a
-  palette, drag boxes, drag from a port onto a step to draw a line, edit the selected step, trigger
+  palette, drag boxes, **Auto-arrange** (`pipeline/layout.ts`: a layered layout; loops set
+  aside, columns by longest path then pulled right, a slot held for each line that skips a column,
+  columns ordered by barycentre sweeps and swaps to cut crossings, heights settled toward each box's
+  neighbours keeping order and gaps), drag from a port onto a step to draw a line, edit the selected step, trigger
   or line in the inspector (`pipeline/Inspector.tsx`, every step kind), problems checked as you
   type (`pipeline.check`); Save stores it (`pipeline.put`). Test item, File (export) and Delete.
 - Work: the item page shows the path it took, where its branches are (a paused one has "Let it go
