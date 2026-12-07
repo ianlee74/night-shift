@@ -496,7 +496,11 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   [topic]` and `ns guide [topic]` open or print it, and command `help.guide` returns it.
 - **Ctrl+K** opens the Assistant; **Pause all** is the global pause. Every Assistant question
   carries the user guide as trusted reference, plus the catalog's file shape and the named
-  modules' sections when the question is about pipelines.
+  modules' sections when the question is about pipelines. It also carries what the owner is
+  looking at: pages report the pipeline open on its canvas (and the selected step or trigger) or
+  the work item in the inspector through `useViewing`, and the Assistant attaches that pipeline's
+  `pipeline.show`, `pipeline.live`, `work.list` and `runs.list`, or the item's `work.show`, with a
+  note naming it. Each ask's provider, model, tokens and cost are written to the host log.
 
 ## Not built yet
 
