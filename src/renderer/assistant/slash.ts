@@ -53,12 +53,12 @@ export const COMMANDS: SlashCommand[] = [
     name: "run",
     usage: "/run <command> [json]",
     summary: "Runs any engine command. One that changes something asks you to confirm first.",
-    detail: "The commands are the same ones as `ns call` on the command line; /commands lists them. Arguments are a JSON object, or name=value pairs: /run work.show id=12. Read commands run straight away; a command that changes something shows what will run and waits for Enter.",
+    detail: "The commands are the same ones as `ns call` on the command line; /commands lists them. Arguments are a JSON object, or name=value pairs: /run work.show id=12. Read commands run straight away; a command that changes something shows what will run and waits for Run it (or Ctrl+Enter).",
     group: "Do",
   },
   { name: "help", usage: "/help [name]", summary: "Lists the commands and skills, or explains one.", group: "Assistant" },
   { name: "skills", usage: "/skills", summary: "Shows the AI skills, yours included, and where your skills folder is.", group: "Assistant" },
-  { name: "clear", usage: "/clear", summary: "Clears this conversation (the AI forgets it too).", group: "Assistant" },
+  { name: "clear", usage: "/clear", summary: "Starts a new conversation (the AI forgets this one, which stays in History).", group: "Assistant" },
 ];
 
 export type Parsed = { kind: "empty" } | { kind: "question"; text: string } | { kind: "slash"; name: string; rest: string };

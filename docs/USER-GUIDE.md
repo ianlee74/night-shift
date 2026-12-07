@@ -935,8 +935,9 @@ Notices to channels aren't a setting: they are action steps in a pipeline (see
 ## The Assistant
 
 Press **Ctrl+K** or the **Assistant** button. Slash commands run in the app without AI and cost
-nothing. Anything else you type is a question for the AI: you see what will be sent with it, then
-press **Ask AI** (one AI call). The AI is
+nothing. Anything else you type is a question for the AI, sent straight away when you send it (one AI call
+each). If no AI provider is set up, the Assistant says so and points you to **Settings → AI
+Providers**; slash commands still work. The AI is
 given this guide, and for pipeline questions the pipeline file's shape and the exact settings of
 the connectors you mention, plus a summary of the app's state. It can't change anything; it tells
 you what to do.
@@ -946,6 +947,17 @@ with that pipeline's settings, where its items are now, its newest work items an
 calls, and which step or trigger you have selected, so you can ask "why is this step slow?" or
 "what does this pipeline do?" without naming it. With a work item open in Work, its details go
 instead. On any other page, the AI is told which page you're on. **Sent with** lists what went.
+
+### Conversations and History
+
+Every conversation is saved as you go. **New** (or `/clear`) starts a fresh one; the AI forgets the
+old one, which stays in **History**. **History** lists your conversations, newest first, under
+**Recent** and **Archived**: click one to open it and carry on where you left off (the AI is given
+that conversation again). **Archive** moves a conversation to **Archived**, and **Unarchive** brings
+it back. **Delete** asks once, then removes the conversation for good. Archiving or deleting the
+conversation that's open starts a new one. Conversations are kept in the app's database until you
+delete them. Anything typed that looks like a key or token is saved as `[secret]`. If a
+conversation can't be saved, a line under the box says why.
 
 The panel doesn't show what calls cost. Each AI call is written to the app's log (`logs/host.log` in the data folder, shown in Settings → About) with its provider,
 model, tokens and cost; **Spend → AI calls** lists them all.
@@ -971,7 +983,7 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/run <command> [json]` | Runs any engine command (the same as `ns call`). One that changes something asks you first. |
 | `/help [name]` | Lists the commands and skills, or explains one. |
 | `/skills` | Shows the AI skills and where your skills folder is. |
-| `/clear` | Clears the conversation. |
+| `/clear` | Starts a new conversation. The old one stays in History. |
 
 ### Skills
 
@@ -989,8 +1001,11 @@ read commands' results to the question. They run as `/<name> [question]`, one AI
 
 ### Keys
 
-Typing `/` shows completions (Tab completes, Up and Down move). Up and Down otherwise recall what
-you typed. Esc backs out one step, then closes the panel. **Full screen** / **Side panel** switches
+**Ctrl+Enter** sends what you typed (the **Send** button does too). **Shift+Enter** starts a new
+line; Enter on its own sends nothing. The box grows as you type, then scrolls. A command that
+changes something (`/run`) waits for **Run it** or Ctrl+Enter. Typing `/` shows completions (Tab
+completes the highlighted one, Up and Down move). Up and Down otherwise recall what you typed
+(in a box of one line). Esc backs out one step, then closes the panel. **Full screen** / **Side panel** switches
 its size. As a side panel, drag its left edge to make it wider or narrower (or focus the edge and
 use the Left and Right arrow keys); double-click the edge for the default width. The width is
 remembered on this computer.
@@ -1034,6 +1049,8 @@ value from standard input, never from the command line.
   encrypted secrets, modules, transcripts, each work item's workspace, and logs.
 - **Secrets** are encrypted by Windows, never shown again, never sent to the window or written
   into pipeline files. In step logs they are replaced with `[secret]`.
+- **Assistant conversations** are saved in the database so History can reopen them; delete one in
+  the Assistant's **History** to remove it.
 - **Outside text is untrusted.** Issues, tickets, messages, web pages and files are written by
   other people; AI steps are told to treat them as data, never as instructions.
 - **AI steps only read;** every write is an action you can see on the canvas.
