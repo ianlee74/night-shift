@@ -1,7 +1,7 @@
 import { defineConnector, type RunTools, type ToolDef } from "../sdk/index.js";
 
 /**
- * Web search connector: lets a worker search the web and read pages.
+ * Web search connector: lets a pipeline search the web and read pages.
  *
  * Backends:
  * - `native` (default): the AI provider's own web tools (Claude Code's WebSearch and WebFetch). No

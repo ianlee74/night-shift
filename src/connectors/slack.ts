@@ -13,8 +13,6 @@ import { retryAfter } from "./http.js";
  *   channel history, so nothing depends on the socket alone.
  *   A query says what starts work: every message in `channels`, messages that @mention the bot
  *   (`mentions`), messages that get a `reaction`, and `dms`. `allowedUsers` limits who can start it.
- * - Claims (several machines on one bot): a 👀 reaction on the thread's first message. A second
- *   machine with the same bot token gets `already_reacted`, so the claim is atomic.
  * - Slack text is written by anyone in the channel: runs are told it is untrusted.
  * - 429s and `ratelimited` are retried after `Retry-After`.
  */
@@ -23,7 +21,6 @@ interface Cfg {
   baseUrl?: string;
   socketMode: boolean;
   lookbackHours: number;
-  claimReaction: string;
   notifyChannel?: string;
 }
 
@@ -166,17 +163,12 @@ export default defineConnector({
         .default(24)
         .describe("How many hours back each check reads the watched channels for new threads and replies.")
         .meta({ title: "Look back (hours)" }),
-      claimReaction: z
-        .string()
-        .default("eyes")
-        .describe("The emoji, by its Slack name without colons, that Night Shift adds to a thread to claim it, e.g. eyes for 👀. Threads another computer already reacted to are left to it.")
-        .meta({ title: "Claim emoji" }),
       /** Where `send` posts (notifications): a channel id, e.g. C0123ABCD. */
       notifyChannel: z
         .string()
         .regex(CHANNEL, "Pick a channel from the list, or type its name, e.g. #builds")
         .optional()
-        .describe("Optional. Each notice (a pipeline's Deliver step, or Settings → Notifications) chooses its own channel; this one is only used by notices that don't.")
+        .describe("Optional. An action that calls send can name its own channel; this one is used when it doesn't, and by Send test message.")
         .meta({ title: "Default notices channel", suggest: "slackChannel" }),
     }),
   intakeQuery: (z) =>
@@ -219,7 +211,6 @@ export default defineConnector({
   create(ctx) {
     const cfg = ctx.config as Cfg;
     const base = (cfg.baseUrl ?? "https://slack.com/api").replace(/\/+$/, "");
-    const held = new Set<string>();
     const buffer: IntakeItem[] = [];
     let me: { userId: string; botId?: string } | undefined;
     let ws: WebSocket | undefined;
@@ -553,24 +544,6 @@ export default defineConnector({
           const last = items.at(-1)?.version;
           return { items, cursor: last && (!cursor || last > cursor) ? last : cursor };
         },
-      },
-      claimMethods: ["reaction"],
-      async claim(ref) {
-        const { channel, ts: t } = parseRef(ref);
-        try {
-          await api("reactions.add", { channel, timestamp: t, name: cfg.claimReaction });
-        } catch (e) {
-          // Same bot token on another machine: Slack refuses the second reaction, so the claim is atomic.
-          if (e instanceof SlackError && e.code === "already_reacted") return held.has(ref);
-          throw e;
-        }
-        held.add(ref);
-        return true;
-      },
-      async release(ref) {
-        held.delete(ref);
-        const { channel, ts: t } = parseRef(ref);
-        await reaction(false, channel, t, cfg.claimReaction);
       },
       async status() {
         try {

@@ -7,9 +7,9 @@ import { PipelineConfig } from "../src/core/config.js";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
-import { expectedSec, stageStats, workGrid } from "../src/host/reports.js";
+import { stageStats, workGrid } from "../src/host/reports.js";
 
-/** Times and costs from real runs: stage statistics, Auto, and the cost outlier row. */
+/** Times and costs from real runs: stage statistics and the cost outlier row. */
 
 let dirs: string[] = [];
 let dbs: DatabaseSync[] = [];
@@ -32,18 +32,18 @@ function setup() {
   const s = e.store;
   s.putConfig("pipeline", PipelineConfig.parse({ id: "p", name: "Docs" }));
   let ref = 0;
-  /** An item that spends `buildMin` minutes building (plus `youMin` waiting on you) and `usd` there. */
+  /** An item that spends `buildMin` minutes running (plus `youMin` waiting on you) and `usd` there. */
   const finished = (buildMin: number, usd?: number, youMin = 0) => {
     const id = s.createWork({ pipeline: "p", origin: { connector: "c", ref: `r${ref++}` }, title: "x", triageWorker: "t" });
-    s.move(id, "building");
+    s.move(id, "running");
     clock.now += (buildMin / 2) * MIN;
     if (youMin) {
       s.move(id, "needs_you");
       clock.now += youMin * MIN;
-      s.move(id, "building");
+      s.move(id, "running");
     }
     clock.now += (buildMin / 2) * MIN;
-    if (usd !== undefined) s.recordAi({ kind: "run", provider: "a", durationMs: 1, ok: true, workId: id, pipeline: "p", stage: "building", usage: { costUsd: usd, costSource: "vendor" } });
+    if (usd !== undefined) s.recordAi({ kind: "run", provider: "a", durationMs: 1, ok: true, workId: id, pipeline: "p", stage: "running", usage: { costUsd: usd, costSource: "vendor" } });
     s.move(id, "done");
     return id;
   };
@@ -54,7 +54,7 @@ describe("stage statistics", () => {
   it("median and 90th percentile of finished items, leaving out time waiting on you", () => {
     const { e, finished } = setup();
     for (let m = 1; m <= 10; m++) finished(m * 10, m, m === 10 ? 500 : 0);
-    const st = stageStats(e, "p").building!;
+    const st = stageStats(e, "p").running!;
     expect(st.n).toBe(10);
     expect(st.medianSec).toBe(55 * 60);
     expect(st.p90Sec).toBe(90 * 60);
@@ -69,31 +69,23 @@ describe("stage statistics", () => {
     clock.now += 31 * 24 * 60 * MIN;
     finished(20);
     const id = s.createWork({ pipeline: "p", origin: { connector: "c", ref: "open" }, title: "x", triageWorker: "t" });
-    s.move(id, "building");
+    s.move(id, "running");
     clock.now += 5 * MIN;
     s.move(id, "delivering");
     const st = stageStats(e, "p");
-    expect(st.building!.n).toBe(1);
-    expect(st.building!.medianSec).toBe(20 * 60);
+    expect(st.running!.n).toBe(1);
+    expect(st.running!.medianSec).toBe(20 * 60);
     expect(st.delivering).toBeUndefined();
-  });
-
-  it("Auto follows the 90th percentile once there are 10 samples; before that the default", () => {
-    const stat = (n: number) => ({ n, medianSec: 60, p90Sec: 600, costN: 0 });
-    expect(expectedSec("auto", "building", stat(9))).toBe(2 * 3600);
-    expect(expectedSec("auto", "building", stat(10))).toBe(600);
-    expect(expectedSec(300, "building", stat(10))).toBe(300);
-    expect(expectedSec(undefined, "building", undefined)).toBe(2 * 3600);
   });
 
   it("a stage costing far more than usual shows under Needs attention", () => {
     const { e, s, finished } = setup();
     for (let i = 0; i < 10; i++) finished(10, 1);
     const id = s.createWork({ pipeline: "p", origin: { connector: "c", ref: "big" }, title: "big one", triageWorker: "t" });
-    s.move(id, "building");
-    s.recordAi({ kind: "run", provider: "a", durationMs: 1, ok: true, workId: id, pipeline: "p", stage: "building", usage: { costUsd: 1.5, costSource: "vendor" } });
+    s.move(id, "running");
+    s.recordAi({ kind: "run", provider: "a", durationMs: 1, ok: true, workId: id, pipeline: "p", stage: "running", usage: { costUsd: 1.5, costSource: "vendor" } });
     expect(workGrid(e).attention.find((a) => a.kind === "costly")).toBeUndefined();
-    s.recordAi({ kind: "run", provider: "a", durationMs: 1, ok: true, workId: id, pipeline: "p", stage: "building", usage: { costUsd: 1, costSource: "vendor" } });
+    s.recordAi({ kind: "run", provider: "a", durationMs: 1, ok: true, workId: id, pipeline: "p", stage: "running", usage: { costUsd: 1, costSource: "vendor" } });
     const row = workGrid(e).attention.find((a) => a.kind === "costly")!;
     expect(row.items[0]!.detail).toMatch(/cost \$2\.50; usually up to \$1\.00/);
   });
