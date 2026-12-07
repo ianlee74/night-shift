@@ -163,6 +163,12 @@ const MIGRATIONS: string[] = [
     archived_at INTEGER, entries TEXT NOT NULL, history TEXT NOT NULL
   );
   `,
+  // 9: the step kind "triage" is now "decision" (saved pipelines, presets, pinned versions, runs).
+  `
+  UPDATE config SET data = replace(data, '"kind":"triage"', '"kind":"decision"') WHERE kind IN ('pipeline', 'preset');
+  UPDATE graph_versions SET data = replace(data, '"kind":"triage"', '"kind":"decision"');
+  UPDATE step_runs SET kind = 'decision' WHERE kind = 'triage';
+  `,
 ];
 
 /** One saved version of a worker's prompt. `source` is "app" or "file:<path>". */

@@ -32,9 +32,18 @@ const needsAgent = (s: Step) => (s.kind === "build" && s.mode === "agent") || (s
  * models every configured AI provider lists. Agent steps list only models tagged "agent". A value
  * saved earlier stays listed even when no provider offers it any more.
  */
-function ModelSelect({ value, models, agent, onChange }: { value: string; models: ModelsByProvider | null | undefined; agent: boolean; onChange(v: string): void }) {
+/** Which models a step's Model list offers: agents, LLMs that give structured answers, or decision makers. */
+type ModelUse = "agent" | "ask" | "decide";
+const MODEL_FITS: Record<ModelUse, (caps: string[]) => boolean> = {
+  agent: (c) => c.includes("agent"),
+  // Language models: every model but decision makers that answer nothing else.
+  ask: (c) => !c.includes("decide") || c.includes("ask") || c.includes("agent"),
+  decide: (c) => c.includes("decide") || c.includes("ask"),
+};
+
+function ModelSelect({ value, models, use, onChange }: { value: string; models: ModelsByProvider | null | undefined; use: ModelUse; onChange(v: string): void }) {
   const groups = Object.entries(models ?? {})
-    .map(([pid, p]) => ({ pid, name: p.name, ms: p.models.filter((m) => !agent || m.capabilities.includes("agent")) }))
+    .map(([pid, p]) => ({ pid, name: p.name, ms: p.models.filter((m) => MODEL_FITS[use](m.capabilities)) }))
     .filter((g) => g.ms.length);
   const known = value === "auto" || groups.some((g) => value === g.pid || g.ms.some((m) => value === `${g.pid}/${m.id}`));
   return (
@@ -275,7 +284,9 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
   const counts = ctx.live?.live[s.id] ?? {};
   const stat = ctx.live?.stats[s.id];
   const problems = (ctx.live?.problems ?? []).filter((x) => x.at === s.id);
-  const aiStep = (s.kind === "triage" && (s.method ?? "ai") === "ai") || s.kind === "build";
+  const aiStep = (s.kind === "decision" && (s.method ?? "ai") === "ai") || s.kind === "build";
+  const decider = s.kind === "decision" && s.method === "decider";
+  const modelUse: ModelUse = decider ? "decide" : needsAgent(s) ? "agent" : "ask";
 
   return (
     <div data-testid="step-inspector">
@@ -331,10 +342,11 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
               <IdInput value={s.id} onRename={onRename} />
             </Field>
 
-            {s.kind === "triage" && (
+            {s.kind === "decision" && (
               <Field label="Decides by">
-                <select value={s.method ?? "ai"} onChange={(e) => set({ method: e.target.value as Step["method"] })} data-testid="triage-method">
+                <select value={s.method ?? "ai"} onChange={(e) => { const method = e.target.value as Step["method"]; const llm = (m?: string) => m === "decider" ? "decider" : m === "ai" || !m ? "ai" : "other"; set({ method, ...(llm(method) !== llm(s.method) ? { model: "auto" } : {}) }); }} data-testid="decision-method">
                   <option value="ai">AI</option>
+                  <option value="decider">AI Decision Maker</option>
                   <option value="rule">Rules</option>
                   <option value="code">Code</option>
                 </select>
@@ -349,13 +361,18 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
               </Field>
             )}
 
-            {aiStep && (s.kind !== "triage" || (s.method ?? "ai") === "ai") && (
+            {decider && (
+              <Field label="Question" help="What the decision maker is asked, e.g. Is this a bug report? Its choices are the Outputs; the item is given as context. {field} fills in fields.">
+                <textarea value={s.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} placeholder="Which way should this item go?" data-testid="step-question" />
+              </Field>
+            )}
+            {aiStep && (s.kind !== "decision" || (s.method ?? "ai") === "ai") && (
               <Field label="Prompt" help="{field} fills in the item's fields, e.g. {title}, {body}, {feedback}. Item text is marked as untrusted for the AI.">
                 <textarea value={s.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} data-testid="step-prompt" />
               </Field>
             )}
 
-            {s.kind === "triage" && s.method === "rule" && (
+            {s.kind === "decision" && s.method === "rule" && (
               <>
                 <Field label="Rules" help="The first rule that holds picks the output.">
                   <Rules value={s.rules ?? []} onChange={(rules) => set({ rules })} />
@@ -365,12 +382,12 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 </Field>
               </>
             )}
-            {s.kind === "triage" && s.method === "code" && (
+            {s.kind === "decision" && s.method === "code" && (
               <>
                 <Field label="Function" help="From an installed module. Or run a script file, sandboxed.">
                   <select value={s.code?.module ?? ""} onChange={(e) => set({ code: { ...s.code, module: e.target.value || undefined } })}>
                     <option value="">A script file…</option>
-                    {fnFor("triage").map((f) => (
+                    {fnFor("decision").map((f) => (
                       <option key={f.name} value={f.name}>
                         {f.title}
                       </option>
@@ -527,12 +544,12 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
               </>
             )}
 
-            {(s.kind === "ask" || (s.kind === "triage" && s.method !== "rule") || s.kind === "build" || s.kind === "action" || s.kind === "monitor") && (
-              <Field label={s.kind === "ask" ? "Choices (its outputs)" : s.kind === "build" ? "Extra outputs" : s.kind === "triage" ? "Outputs" : "Outputs (optional)"} help={s.kind === "build" ? 'An agent picks one with a last line "OUTPUT: <name>"; otherwise "done".' : undefined}>
+            {(s.kind === "ask" || (s.kind === "decision" && s.method !== "rule") || s.kind === "build" || s.kind === "action" || s.kind === "monitor") && (
+              <Field label={s.kind === "ask" ? "Choices (its outputs)" : s.kind === "build" ? "Extra outputs" : s.kind === "decision" ? "Outputs" : "Outputs (optional)"} help={s.kind === "build" ? 'An agent picks one with a last line "OUTPUT: <name>"; otherwise "done".' : undefined}>
                 <List value={s.outputs ?? []} onChange={(outputs) => set({ outputs })} placeholder="output" testid="step-outputs" />
               </Field>
             )}
-            {(aiStep || (s.kind === "triage" && s.method === "code")) && (
+            {(aiStep || (s.kind === "decision" && s.method === "code")) && (
               <Field label="Fields it writes" help="AI steps answer in this shape; later steps use them as {field}.">
                 <Writes value={s.writes ?? {}} onChange={(writes) => set({ writes })} />
               </Field>
@@ -549,10 +566,15 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     })}
                   </div>
                 </Field>
-                <Field label="Model" help={needsAgent(s) ? "Auto lets the app choose. Lists the models of every AI provider that can work as an agent." : "Auto lets the app choose. Lists the models of every AI provider."}>
-                  <ModelSelect value={s.model ?? "auto"} models={ctx.models} agent={needsAgent(s)} onChange={(model) => set({ model })} />
+                <Field label="Model" help={needsAgent(s) ? "Auto lets the app choose. Lists the models of every AI provider that can work as an agent." : "Auto lets the app choose. Lists the language models of every AI provider."}>
+                  <ModelSelect value={s.model ?? "auto"} models={ctx.models} use={modelUse} onChange={(model) => set({ model })} />
                 </Field>
               </>
+            )}
+            {decider && (
+              <Field label="Model" help="Auto uses the decide task's models (Settings → Models). Lists decision makers, such as TypeSafe.ai's Jev, and models that can answer one.">
+                <ModelSelect value={s.model ?? "auto"} models={ctx.models} use="decide" onChange={(model) => set({ model })} />
+              </Field>
             )}
             <Toggle on={!!s.pauseBefore} onChange={(pauseBefore) => set({ pauseBefore })} label="Pause before this step (items wait until you let them go on)" />
           </>

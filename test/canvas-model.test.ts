@@ -8,9 +8,9 @@ import { freshId, outputsOf as canvasOutputs, type Pipeline } from "../src/rende
  * layout test, whose four-column drawing is gone.)
  */
 const steps: unknown[] = [
-  { id: "t1", name: "AI triage", kind: "triage", method: "ai", prompt: "x", outputs: ["bug", "question"] },
-  { id: "t2", name: "Rule triage", kind: "triage", method: "rule", rules: [{ if: "item.title contains 'x'", then: "x" }, { if: "true", then: "y" }], else: "other" },
-  { id: "t3", name: "Code triage", kind: "triage", method: "code", code: { script: "return 'a'" }, outputs: ["a", "b"] },
+  { id: "t1", name: "AI triage", kind: "decision", method: "ai", prompt: "x", outputs: ["bug", "question"] },
+  { id: "t2", name: "Rule triage", kind: "decision", method: "rule", rules: [{ if: "item.title contains 'x'", then: "x" }, { if: "true", then: "y" }], else: "other" },
+  { id: "t3", name: "Code triage", kind: "decision", method: "code", code: { script: "return 'a'" }, outputs: ["a", "b"] },
   { id: "b1", name: "Build", kind: "build", mode: "text", prompt: "x" },
   { id: "b2", name: "Build with extra", kind: "build", mode: "text", prompt: "x", outputs: ["unsure"] },
   { id: "a1", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "hi" } },

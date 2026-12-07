@@ -22,7 +22,7 @@ export const ERROR = "error";
 export const NEEDS_YOU = "needs you";
 export const BUILT_IN_OUTPUTS = [ERROR, NEEDS_YOU] as const;
 
-export const STEP_KINDS = ["triage", "build", "action", "monitor", "ask", "join", "wait"] as const;
+export const STEP_KINDS = ["decision", "build", "action", "monitor", "ask", "join", "wait"] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 
 /** A declared field's type. `{enum}` lists the values it can hold. */
@@ -73,15 +73,15 @@ export const Step = z
     kind: z.enum(STEP_KINDS),
     description: z.string().max(500).optional(),
 
-    // ── triage ──
-    method: z.enum(["ai", "rule", "code"]).optional().describe("Triage: how it decides."),
-    /** AI triage and builds: the prompt. `{field}` fills in fields. */
+    // ── decision (shown as Decide) ──
+    method: z.enum(["ai", "decider", "rule", "code"]).optional().describe("Decide: how it decides. ai: an LLM answers a prompt; decider: an AI decision maker (a classifier such as Jev) picks an output; rule; code."),
+    /** AI Decide steps and builds: the prompt (decision makers: the question). `{field}` fills in fields. */
     prompt: z.string().max(40_000).optional(),
-    /** Rule triage, monitors and actions: the first rule that holds picks the output. */
+    /** Rule Decide steps, monitors and actions: the first rule that holds picks the output. */
     rules: z.array(Rule).default([]),
-    /** Rule triage: the output when no rule holds. */
+    /** Rule Decide steps: the output when no rule holds. */
     else: outputName.optional(),
-    /** Code triage: a function from an installed module, or a script file run sandboxed. */
+    /** Code Decide steps: a function from an installed module, or a script file run sandboxed. */
     code: z
       .object({
         module: z.string().min(1).optional().describe("module/function"),
@@ -89,7 +89,7 @@ export const Step = z
         timeoutSec: z.number().int().min(1).max(600).default(30),
       })
       .optional(),
-    /** Named outputs: AI and code triage choose from them; Ask me offers them as choices; builds may add more. */
+    /** Named outputs: AI and code Decide steps choose from them; Ask me offers them as choices; builds may add more. */
     outputs: z.array(outputName).default([]),
     /** Fields this step writes, with their types. AI steps get them as their answer's shape. */
     writes: Fields.default({}),
@@ -219,7 +219,7 @@ export function outputsOf(s: Step): string[] {
   const own = new Set<string>();
   const add = (o?: string) => o && own.add(o);
   switch (s.kind) {
-    case "triage":
+    case "decision":
       if (s.method === "rule") {
         s.rules.forEach((r) => add(r.then));
         add(s.else);
