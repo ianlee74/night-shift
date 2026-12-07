@@ -772,7 +772,7 @@ ${shape}`,
     const builds = g.steps.filter((s) => s.kind === "build" && s.workspace?.type === "git" && (!from || s.id === from));
     const ws = builds.map((s) => ({ s, ws: this.state(w.id, s.id).get<GitWorkspace>("ws") })).find((x) => x.ws)?.ws;
     const conn = builds.find((s) => this.state(w.id, s.id).get("ws"))?.workspace as { connector: string } | undefined;
-    if (!ws || !conn) throw new Error("There's no git build to push: a build with a git workspace has to run first");
+    if (!ws || !conn) throw new Error("There's no git branch to push: an AI Work step with a git workspace has to run first");
     this.runs.noteInput(sr, { push: { repo: ws.repo, branch: ws.branch, dir: ws.dir } });
     // Signed in as a GitHub App: commits stay yours, crediting the app's bot as co-author.
     const co = (await this.gateway.callAsOwner(conn.connector, "co_author", {}, w.id, w.pipeline, sr).catch(() => null)) as CoAuthor | null;

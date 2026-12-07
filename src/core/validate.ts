@@ -23,7 +23,7 @@ export interface CheckContext {
 /** Built-in action functions. */
 export const BUILT_IN_FUNCTIONS = {
   "reply-to-source": { kind: "action", title: "Reply to source", outputs: ["done"] },
-  "git-push": { kind: "action", title: "Push the build's branch", outputs: ["done"] },
+  "git-push": { kind: "action", title: "Push the AI work branch", outputs: ["done"] },
 } as const;
 
 /** Edges from a step with one output of its own may leave the output out; this fills it in. */
@@ -166,7 +166,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         if (s.method === "rule" && !s.else) warn(`"${s.name}" has no "else" output, so an item no rule fits takes its error output.`, s.id);
         break;
       case "build":
-        if (s.tools && s.mode !== "agent") warn(`"${s.name}" lists tools, but only agent builds use them.`, s.id);
+        if (s.tools && s.mode !== "agent") warn(`"${s.name}" lists tools, but only AI Work agents use them.`, s.id);
         need(s.mode, "a mode (text or agent)");
         need(s.prompt?.trim(), "a prompt");
         if (s.mode === "agent" && !s.workspace) warn(`"${s.name}" has no workspace; it works in an empty folder of its own.`, s.id);
@@ -189,7 +189,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       case "ask":
         need(s.question?.trim(), "a question");
         need(s.outputs.length, "choices");
-        if (s.session && steps.get(s.session)?.kind !== "build") err(`"${s.name}" chats with "${s.session}", which isn't a build step.`, s.id);
+        if (s.session && steps.get(s.session)?.kind !== "build") err(`"${s.name}" chats with "${s.session}", which isn't an AI Work step.`, s.id);
         break;
       case "wait":
         need(s.waitSec || s.until, "how long to wait (seconds) or until when");

@@ -6,7 +6,7 @@
 export type StepKind = "triage" | "build" | "action" | "monitor" | "ask" | "join" | "wait";
 export const STEP_KINDS: { kind: StepKind; label: string; help: string }[] = [
   { kind: "triage", label: "Triage", help: "Decides which way an item goes: by AI, a rule, or code." },
-  { kind: "build", label: "Build", help: "AI makes something: one answer, or an agent run in a folder or git worktree." },
+  { kind: "build", label: "AI Work", help: "AI makes something: one answer, or an agent run in a folder or git worktree." },
   { kind: "action", label: "Action", help: "One write to a connection (post, comment, create), or reply to where it came from." },
   { kind: "monitor", label: "Monitor", help: "Checks something until a rule picks an output (a PR merged, a ticket closed)." },
   { kind: "ask", label: "Ask me", help: "Stops and asks you; your choice is the way it goes on." },
