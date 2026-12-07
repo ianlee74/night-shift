@@ -502,8 +502,8 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Work:** every item across pipelines, with search and filters, and Needs you. An item's page
   shows its fields, branches, step runs and timeline, and the Ask me card.
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, items per line,
-  time and cost per step) and **Edit** (add steps, draw lines, an inspector per step; Save checks
-  the graph). Also the pipeline file, Test item on a trigger, examples, and the design chat.
+  time and cost per step) and **Edit** (add steps, draw lines, Auto-arrange, an inspector per step; Save
+  checks the graph). Also the pipeline file, Test item on a trigger, examples, and the design chat.
 - **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) and AI calls (`runs.list`).
 - **Settings:** connectors, providers, models, budgets, projects, modules, app (You, theme,
   global pause, steps at once, starting and updates, retention).

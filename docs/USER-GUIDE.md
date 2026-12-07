@@ -257,7 +257,9 @@ The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** an
 **Delete…** (the pipeline goes; its items and their history stay in Work).
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
-next step. Problems are listed under the canvas and flag their boxes; click one to select its box. Errors
+next step, coming in level with the step's first output. A line that would run through another
+box, or that loops back to an earlier step, goes round the boxes along a gap between them instead,
+taking the gap that crosses the fewest other lines. Problems are listed under the canvas and flag their boxes; click one to select its box. Errors
 (a connection that doesn't exist, a line from an output the step doesn't have, two branches
 writing the same field) keep the pipeline from starting; warnings (a step nothing leads to, a
 `{field}` that nothing before it writes, a schedule with no key) don't.
@@ -278,6 +280,12 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
 - **Add:** a **Trigger**, or a step: **Decide**, **AI Work**, **Action**, **Monitor**, **Ask me**,
   **Join**, **Wait**. Hover a button for what it does.
 - **Move** a box by dragging its header.
+- **Auto-arrange** (right of the Add buttons) lays every box out for you: in columns left to right
+  the way the lines run, each column ordered so as few lines cross as it can, and each box lined up
+  with the outputs that lead to it, so a chain of steps sits in a straight row, a step's branches
+  spread evenly either side of it, and lines run straight where they can. A line that skips a column gets a gap of its own, and lines that
+  loop back go round the boxes. It changes only where the boxes are, in the draft: **Discard**
+  undoes it, **Save** keeps it.
 - **Draw a line** by dragging from an output's dot onto a step. Select a line to see it or
   delete it.
 - **Edit a step** in the inspector on the right: its settings by kind (below), **Fields it

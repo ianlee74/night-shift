@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { cls } from "../../lib";
+import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
 import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Pipeline, type Step, type Trigger } from "./types";
 import "./graph.css";
 
 /**
  * Draws a pipeline graph: triggers and steps at their x/y, each step's outputs as ports down its
- * right side, and a line from each port to the step it's wired to. In Edit mode boxes are dragged
+ * right side, and a line from each port to the step it's wired to (routed round boxes in its way:
+ * geometry.ts). In Edit mode boxes are dragged
  * by their header and lines drawn by dragging from a port onto a step; in Live mode each box shows
  * how many items are at it and each line how many took it in the last day.
  */
 
-export const W = 200;
-const HEAD = 30;
-const ROW = 20;
+export { W };
 const PAD = 40;
 
 export type Sel = { kind: "step" | "trigger"; id: string } | { kind: "edge"; edge: Edge } | null;
@@ -44,9 +44,6 @@ function boxes(p: Pipeline): Box[] {
   ];
 }
 
-const heightOf = (b: Box) => HEAD + Math.max(1, b.outs.length) * ROW + 6;
-const portY = (b: Box, i: number) => b.y + HEAD + i * ROW + ROW / 2;
-
 export interface CanvasProps {
   pipeline: Pipeline;
   mode: "edit" | "live";
@@ -69,12 +66,15 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   const ref = useRef<HTMLDivElement>(null);
   const at = (b: Box) => (drag?.id === b.id ? { ...b, x: drag.x, y: drag.y } : b);
   const shown = all.map(at);
-  const minX = Math.min(0, ...shown.map((b) => b.x));
-  const minY = Math.min(0, ...shown.map((b) => b.y));
+  const routes = routeEdges(shown, pipeline.edges);
+  // Lines routed round the boxes can run past them, so they count toward the canvas's size too.
+  const pts = routes.flatMap((r) => r.curves.flat());
+  const minX = Math.min(0, ...shown.map((b) => b.x), ...pts.map((p) => p[0]));
+  const minY = Math.min(0, ...shown.map((b) => b.y), ...pts.map((p) => p[1]));
   const ox = PAD - minX;
   const oy = PAD - minY;
-  const width = Math.max(800, ...shown.map((b) => b.x + W)) + ox + PAD;
-  const height = Math.max(400, ...shown.map((b) => b.y + heightOf(b))) + oy + PAD;
+  const width = Math.max(800, ...shown.map((b) => b.x + W), ...pts.map((p) => p[0])) + ox + PAD;
+  const height = Math.max(400, ...shown.map((b) => b.y + heightOf(b)), ...pts.map((p) => p[1])) + oy + PAD;
   const byId = new Map(shown.map((b) => [b.id, b]));
 
   const point = (e: { clientX: number; clientY: number }) => {
@@ -136,32 +136,26 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
               <path d="M 0 0 L 10 5 L 0 10 z" className="gc-arrowhead" />
             </marker>
           </defs>
-          {pipeline.edges.map((e) => {
-            const a = byId.get(e.from);
-            const b = byId.get(e.to);
-            if (!a || !b) return null;
-            const i = a.trigger ? 0 : Math.max(0, a.outs.indexOf(e.output ?? a.outs.find((o) => o !== ERROR && o !== NEEDS_YOU) ?? ""));
-            const x1 = a.x + W + ox;
-            const y1 = portY(a, i) + oy;
-            const x2 = b.x + ox;
-            const y2 = b.y + HEAD / 2 + oy;
-            const c = Math.max(40, Math.abs(x2 - x1) / 2);
-            const d = `M ${x1} ${y1} C ${x1 + c} ${y1}, ${x2 - c} ${y2}, ${x2} ${y2}`;
-            const k = edgeKey(e);
-            const n = lines?.[`${e.from}:${e.output ?? (a.trigger ? "" : (a.outs[i] ?? ""))}->${e.to}`] ?? 0;
-            const bad = e.output === ERROR || e.output === NEEDS_YOU;
-            return (
-              <g key={k}>
-                <path d={d} className="gc-hit" onPointerDown={(ev) => (ev.stopPropagation(), onSelect({ kind: "edge", edge: e }))} data-testid={`edge-${k}`} />
-                <path d={d} className={cls("gc-wire", selEdge === k && "sel", bad && "bad", mode === "live" && n > 0 && "busy")} markerEnd="url(#gc-arrow)" />
-                {mode === "live" && n > 0 && (
-                  <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 4} className="gc-count" textAnchor="middle">
-                    {n}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          <g transform={`translate(${ox} ${oy})`}>
+            {routes.map(({ edge: e, d, label }) => {
+              const a = byId.get(e.from)!;
+              const i = portIndex(a, e);
+              const k = edgeKey(e);
+              const n = lines?.[`${e.from}:${e.output ?? (a.trigger ? "" : (a.outs[i] ?? ""))}->${e.to}`] ?? 0;
+              const bad = e.output === ERROR || e.output === NEEDS_YOU;
+              return (
+                <g key={k}>
+                  <path d={d} className="gc-hit" onPointerDown={(ev) => (ev.stopPropagation(), onSelect({ kind: "edge", edge: e }))} data-testid={`edge-${k}`} />
+                  <path d={d} className={cls("gc-wire", selEdge === k && "sel", bad && "bad", mode === "live" && n > 0 && "busy")} markerEnd="url(#gc-arrow)" />
+                  {mode === "live" && n > 0 && (
+                    <text x={label[0]} y={label[1] - 4} className="gc-count" textAnchor="middle">
+                      {n}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </g>
           {wire && <path d={`M ${wire.x1 + ox} ${wire.y1 + oy} L ${wire.x2 + ox} ${wire.y2 + oy}`} className="gc-wire drawing" />}
         </svg>
         {shown.map((b) => {
