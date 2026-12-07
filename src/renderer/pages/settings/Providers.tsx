@@ -57,7 +57,7 @@ export function ProvidersTab({ initial }: { initial?: string }) {
         <div className="conn-gallery-head">
           <nav className="wiz-crumbs small dim" aria-label="Where you are">
             <button className="link" onClick={() => setAdding(false)}>
-              Providers
+              AI Providers
             </button>
             <span aria-hidden="true"> › </span>
             <span>Add</span>
