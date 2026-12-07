@@ -37,7 +37,7 @@ const tickets = defineConnector({
   configSchema: (z) => z.object({ url: z.string().describe("Where the tickets are"), max: z.number().int().default(5) }),
   create: () => ({ tools: () => [], call: async () => ({}) }),
 });
-const sorter = defineFunction({ kind: "function", name: "fake-sorter", title: "Fake sorter", step: "triage", outputs: ["a", "b"], run: async () => ({ output: "a" }) });
+const sorter = defineFunction({ kind: "function", name: "fake-sorter", title: "Fake sorter", step: "decision", outputs: ["a", "b"], run: async () => ({ output: "a" }) });
 const ai = defineProvider({ kind: "provider", type: "fake-ai", title: "Fake AI", create: () => ({ ask: async () => ({ value: {} }) }) });
 
 function setup() {
@@ -196,7 +196,7 @@ describe("module.list types", () => {
     expect(t).toMatchObject({ kind: "connector", secrets: ["apiKey"] });
     expect(t.schema.properties.url).toMatchObject({ type: "string", description: "Where the tickets are" });
     expect(t.schema.required).toEqual(["url"]); // input side: defaults are optional
-    expect(r.types.find((x) => x.name === "fake-sorter")).toMatchObject({ kind: "function", step: "triage", outputs: ["a", "b"], schema: null });
+    expect(r.types.find((x) => x.name === "fake-sorter")).toMatchObject({ kind: "function", step: "decision", outputs: ["a", "b"], schema: null });
   });
 });
 

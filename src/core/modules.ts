@@ -42,7 +42,7 @@ export interface SandboxedFn {
 
 export class Registry {
   readonly connectors = new Map<string, ConnectorType>();
-  /** Step functions (code triage, actions, monitors, builds), by name. */
+  /** Step functions (code Decide steps, actions, monitors, builds), by name. */
   readonly functions = new Map<string, FunctionModule>();
   readonly providers = new Map<string, ProviderModule>();
   private readonly origin = new Map<string, string>();
@@ -161,7 +161,9 @@ function checkDef(d: unknown): asserts d is ModuleDef {
     if (typeof (d as ConnectorType).type !== "string" || typeof (d as ConnectorType).create !== "function") throw new Error(`${k} needs a type and create()`);
   } else if (k === "function") {
     const f = d as FunctionModule;
-    if (typeof f.name !== "string" || !["triage", "action", "monitor", "build"].includes(f.step)) throw new Error("a function needs a name and a step kind (triage, action, monitor or build)");
+    // Modules written before the step kind was renamed say "triage".
+    if ((f.step as string) === "triage") (f as { step: string }).step = "decision";
+    if (typeof f.name !== "string" || !["decision", "action", "monitor", "build"].includes(f.step)) throw new Error("a function needs a name and a step kind (decision, action, monitor or build)");
     if (typeof f.run !== "function" || !Array.isArray(f.outputs)) throw new Error("a function needs outputs and run()");
   } else throw new Error(`unknown module kind: ${String(k)}`);
 }

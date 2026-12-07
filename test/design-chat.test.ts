@@ -60,7 +60,7 @@ const provider = defineProvider({
     },
   }),
 });
-const sorter = defineFunction({ kind: "function", name: "dz-sorter", title: "Sorter", step: "triage", outputs: ["doc", "other"], run: async () => ({ output: "doc" }) });
+const sorter = defineFunction({ kind: "function", name: "dz-sorter", title: "Sorter", step: "decision", outputs: ["doc", "other"], run: async () => ({ output: "doc" }) });
 
 /** The source connection is already on the machine (see the skipped test below for one the file brings). */
 const SOURCE = { id: "dz-src", name: "Source", type: "dz-tickets", config: { project: "P" }, enabled: true };
@@ -75,7 +75,7 @@ const goodDoc = () => ({
       running: true,
       triggers: [{ id: "in", kind: "connector", connector: "dz-src", query: {}, intervalSec: 300 }],
       steps: [
-        { id: "kind", name: "Kind", kind: "triage", method: "ai", prompt: "What is it? {body}", outputs: ["doc", "other"], grants: [{ connector: "dz-src" }] },
+        { id: "kind", name: "Kind", kind: "decision", method: "ai", prompt: "What is it? {body}", outputs: ["doc", "other"], grants: [{ connector: "dz-src" }] },
         { id: "write", name: "Write", kind: "build", mode: "text", prompt: "Write the doc: {body}" },
       ],
       edges: [

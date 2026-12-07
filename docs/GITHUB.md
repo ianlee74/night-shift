@@ -56,7 +56,7 @@ Repos, labels and prompts are all config.
     and reviews as the repo requires), the PR isn't a draft and targets the default branch, then
     deletes its branch; GitHub closes the issues it fixes. `delete_branch` never deletes the
     default branch.
-- **Who can use which tools:** AI steps (triage, builds) get read grants only, so they can
+- **Who can use which tools:** AI steps (Decide, AI Work) get read grants only, so they can
   research issues, PRs and files but never write. Every write is an action step:
   `connector: github`, `tool`, `input`.
 - **What actions make, and undo:** `create_issue`, `create_pr` and `comment` say what they make.

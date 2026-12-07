@@ -34,7 +34,7 @@ but doesn't start.
 
 ### Grants
 
-- **AI steps only read.** An AI triage or build lists the connectors it may read in `grants`; a
+- **AI steps only read.** An AI Decide step or AI Work step lists the connectors it may read in `grants`; a
   grant is always `read`, whatever the file says. A read grant offers only the connector's read
   tools, whether a module function calls `ctx.connectors.get(id).call(...)` or an AI run calls the
   tool through the MCP bridge (the bridge doesn't even list a write tool).
@@ -72,7 +72,7 @@ but doesn't start.
 
 | Kind | Does | Outputs |
 |---|---|---|
-| `triage` | Picks an output. `method: ai` (a prompt chooses from `outputs`, and fills `writes`), `rule` (`rules` of `{if, then}` and an `else`), or `code` (a module function, or a script). | Its `outputs` (rule: each `then` and `else`) |
+| `decision` (shown as Decide) | Picks an output. `method: ai` (an LLM prompt chooses from `outputs`, and fills `writes`; task `understand`), `decider` (an AI Decision Maker such as Jev picks one of `outputs` through `ai.decide`, task `decide`; the `prompt` is its question, the item its context; no `writes` or `grants`), `rule` (`rules` of `{if, then}` and an `else`), or `code` (a module function, or a script). | Its `outputs` (rule: each `then` and `else`) |
 | `build` | Shown as **AI Work** in the app. `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`). Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
 | `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source` or `git-push`, or a module `function`. `save` keeps fields from the result. | `done`, plus `rules` and `outputs` |
 | `monitor` | Calls a read `tool` (or a module function) every `everySec` (default 600) until a rule picks an output. | Its `rules` and `outputs` |
@@ -81,7 +81,7 @@ but doesn't start.
 | `wait` | Waits `waitSec`, or `until` a time or a field holding one. | `done` |
 
 **Every step also has the outputs `error` and `needs you`.** An `error` (after the retries) follows
-its line if it's wired. A question (an Ask me, an AI triage that couldn't decide, a function's
+its line if it's wired. A question (an Ask me, an AI Decide step that couldn't decide, a function's
 question) always comes to Needs you; only a function or script that returns the output
 `needs you` itself follows a wired line. Unwired, both bring the item to Needs you with the reason.
 
@@ -117,7 +117,7 @@ question) always comes to Needs you; only a function or script that returns the 
   once for new items.
 - **Leases:** a step takes a token on its branch. Its result is applied only if the branch still
   holds that token, so a late result after a cancel, retry or restart changes nothing.
-- **Restarts:** a triage or a function step that was running runs again. An action, monitor or
+- **Restarts:** a Decide step or a function step that was running runs again. An action, monitor or
   build that was running is never rerun on its own (it may already have written, or left half a
   change in its worktree): it asks you to Retry or Stop branch, and Retry of a build resumes its
   session.
@@ -128,7 +128,7 @@ question) always comes to Needs you; only a function or script that returns the 
     failure. The step is held and tried again later.
 - **Needs you** holds one branch:
   - an Ask me (your choice is the output; your note becomes `{feedback}`);
-  - an AI triage that couldn't decide (pick an output, or Stop branch);
+  - an AI Decide step that couldn't decide (pick an output, or Stop branch);
   - an unwired `error` (Retry or Stop branch);
   - a module function's question or approval (it runs again with `ctx.answers`; approved actions
     run once each, as the owner, before that);
@@ -172,7 +172,7 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
 
 - **Kinds of module:** connector types (`defineConnector`), functions (`defineFunction`) and
   provider modules (`defineProvider`).
-- **Functions** are what a code triage, action or monitor step runs when the built-in kinds aren't
+- **Functions** are what a code Decide, action or monitor step runs when the built-in kinds aren't
   enough. A function declares its step kind, `outputs`, `configSchema` and `writes`, and its
   `run(ctx)` returns `{output, fields?}`, `{wait: seconds}` or a question. It may have `undo(ctx)`.
 - **Built-ins** are listed in `src/builtin/index.ts`. Saved configs refer to them by name, so
@@ -195,7 +195,7 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
   - `ctx.connectors` (the step's connector and read grants);
   - `ctx.state`, `ctx.once`, `ctx.created`, `ctx.workspace`, `ctx.log`;
   - `ctx.z`: the app's zod, so folder modules need no dependencies.
-- **Code triage scripts** (`code.script`, a `.mjs` file) run in a separate Node process with its
+- **Code Decide step scripts** (`code.script`, a `.mjs` file) run in a separate Node process with its
   permission model: they may read only the script itself, get only `PATH` in their environment,
   get the fields the step `reads` on stdin, and print `{output, fields}`. They time out after
   `timeoutSec` (default 30).
@@ -225,7 +225,7 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
 No model ids are built into the app. Providers list their models at run time; the list is cached
 for a day per provider (`models.list --refresh`).
 
-- **Task kinds:** `default`, `understand` (AI triage, `ctx.ai.ask`), `build`, `quick`, `deliver`,
+- **Task kinds:** `default`, `understand` (AI Decide steps, `ctx.ai.ask`), `build`, `quick`, `deliver`,
   `monitor`, `summarize`, `decide`, `image`.
 - **Candidates are tried in order**, and the first available one is used:
   1. The step's `model`, when it isn't `auto`: `provider` or `provider/model`.
