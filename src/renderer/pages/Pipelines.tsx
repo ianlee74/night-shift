@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Err, Field, Loading, Modal, type JsonSchema } from "../components";
-import { call, useAction, useCall, useNav, useProject } from "../lib";
+import { call, useAction, useCall, useNav, useProject, useViewing } from "../lib";
 import { DesignChat } from "./DesignChat";
 import { PipelineRows } from "./home/PipelineRows";
 import { ExportView, ImportBox } from "./pipeline/FileTab";
@@ -132,6 +132,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const [mode, setMode] = useState<"live" | "edit">(nav.params.mode === "edit" ? "edit" : "live");
   const [draft, setDraft] = useState<Pipeline | null>(null);
   const [sel, setSel] = useState<Sel>(null);
+  useViewing({ pipeline: id, ...(sel?.kind === "step" ? { step: sel.id } : sel?.kind === "trigger" ? { trigger: sel.id } : {}) });
   const [checked, setChecked] = useState<Problem[] | null>(null);
   const [modal, setModal] = useState<"test" | "file" | "delete" | null>(null);
   const act = useAction();

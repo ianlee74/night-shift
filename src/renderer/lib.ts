@@ -96,6 +96,29 @@ export interface Nav {
 export const NavContext = createContext<Nav>({ page: "overview", params: {}, go: () => {} });
 export const useNav = () => useContext(NavContext);
 
+/**
+ * What the owner has open on the current page, beyond the page itself: the pipeline on its canvas
+ * (and the step or trigger selected on it), or the work item in the inspector. The Assistant sends
+ * it with every question, so "this pipeline" means the one on screen.
+ */
+export interface Viewing {
+  pipeline?: string;
+  step?: string;
+  trigger?: string;
+  work?: number;
+}
+export const ViewingContext = createContext<(v: Viewing | null) => void>(() => {});
+/** A page reports what it has open; cleared when the page closes. */
+export function useViewing(v: Viewing | null) {
+  const set = useContext(ViewingContext);
+  const key = JSON.stringify(v);
+  useEffect(() => {
+    set(v);
+    return () => set(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, set]);
+}
+
 // ── formatting ──
 
 export function age(ms: number) {

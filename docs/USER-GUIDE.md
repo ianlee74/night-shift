@@ -742,7 +742,8 @@ relevant parts of it when you ask about a pipeline.
   Spend broken down by step. Set a budget for the pipeline.
 
 Ask the Assistant `/explain <work id>` for an AI explanation of one item's path, or `/analyze
-<pipeline>` for what stands out in a pipeline's figures.
+<pipeline>` for what stands out in a pipeline's figures. With the item or the pipeline open, just
+`/explain` or `/analyze` is enough.
 
 ## Connectors
 
@@ -906,10 +907,19 @@ Notices to channels aren't a setting: they are action steps in a pipeline (see
 
 Press **Ctrl+K** or the **Assistant** button. Slash commands run in the app without AI and cost
 nothing. Anything else you type is a question for the AI: you see what will be sent with it, then
-press **Ask AI** (one AI call; the answer shows its provider, model, tokens and cost). The AI is
+press **Ask AI** (one AI call). The AI is
 given this guide, and for pipeline questions the pipeline file's shape and the exact settings of
 the connectors you mention, plus a summary of the app's state. It can't change anything; it tells
 you what to do.
+
+The AI also knows what you're looking at. With a pipeline open on its canvas, every question goes
+with that pipeline's settings, where its items are now, its newest work items and its latest AI
+calls, and which step or trigger you have selected, so you can ask "why is this step slow?" or
+"what does this pipeline do?" without naming it. With a work item open in Work, its details go
+instead. On any other page, the AI is told which page you're on. **Sent with** lists what went.
+
+The panel doesn't show what calls cost. Each AI call is written to the app's log (`logs/host.log` in the data folder, shown in Settings → About) with its provider,
+model, tokens and cost; **Spend → AI calls** lists them all.
 
 ### Slash commands
 
@@ -936,8 +946,10 @@ you what to do.
 
 ### Skills
 
-- `/analyze [pipeline | work id | spend]`: looks at the figures and says what stands out.
-- `/explain <work id>`: explains why a work item ended up where it is.
+- `/analyze [pipeline | work id | spend]`: looks at the figures and says what stands out. With
+  nothing after it, it looks at the pipeline or work item you have open (or everything, if none).
+- `/explain [work id]`: explains why a work item ended up where it is. Without an id, it explains
+  the item you have open in Work.
 - `/design-pipeline`: opens the pipeline designer chat.
 - `/script-connector`: opens the script connector setup, where the AI helps write the script.
 
