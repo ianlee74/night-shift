@@ -40,7 +40,12 @@ interface LedgerExtra {
   model: string | null;
   costUsd: number | null;
   calls: number;
+  runMs?: number;
+  runningSince?: number[];
 }
+
+/** How long an item's steps have run so far: finished step runs plus the ones still going. */
+const ranFor = (x: LedgerExtra, now: number) => (x.runMs ?? 0) + (x.runningSince ?? []).reduce((t, s) => t + Math.max(0, now - s), 0);
 
 /** The filter a link into this screen asks for: the page it names, or a stage from the overview. */
 function chipFor(nav: Pick<Nav, "page" | "params">): Chip {
@@ -237,6 +242,11 @@ export function Work() {
                     Age
                   </th>
                   {hasExtra && (
+                    <th className="num" title="How long its steps have run, added up (time waiting on you or on a timer doesn't count)">
+                      Run time
+                    </th>
+                  )}
+                  {hasExtra && (
                     <th className="num" title="Recorded cost of its AI calls so far">
                       Cost
                     </th>
@@ -281,6 +291,11 @@ export function Work() {
                       <td className="num mono wk-soft" title={`In this stage since ${when(w.stageSince ?? w.updatedAt)}; created ${when(w.createdAt)}`}>
                         {age(now - (w.stageSince ?? w.updatedAt))}
                       </td>
+                      {hasExtra && (
+                        <td className="num mono wk-soft" data-testid={`work-runtime-${w.id}`} title={x?.runningSince?.length ? "Running now" : undefined}>
+                          {x && (x.runMs || x.runningSince?.length) ? age(ranFor(x, now)) : ""}
+                        </td>
+                      )}
                       {hasExtra && (
                         <td className="num mono" title={x?.calls ? `${x.calls} AI call${x.calls === 1 ? "" : "s"}` : "No AI calls"}>
                           {x?.calls ? money(x.costUsd) : ""}
