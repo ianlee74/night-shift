@@ -948,14 +948,35 @@ nothing. Anything else you type is a question for the AI, sent straight away whe
 each). If no AI provider is set up, the Assistant says so and points you to **Settings → AI
 Providers**; slash commands still work. The AI is
 given this guide, and for pipeline questions the pipeline file's shape and the exact settings of
-the connectors you mention, plus a summary of the app's state. It can't change anything; it tells
-you what to do.
+the connectors you mention, plus a summary of the app's state. It doesn't change anything by
+itself: it tells you what to do, and for a pipeline you're editing it can offer to make the change
+for you (see below). What you type and what it answers are shown formatted: you can write
+Markdown (`**bold**`, `*italics*`, `` `code` ``, lists, tables, fenced code blocks) in your
+message.
 
 The AI also knows what you're looking at. With a pipeline open on its canvas, every question goes
 with that pipeline's settings, where its items are now, its newest work items and its latest AI
 calls, and which step or trigger you have selected, so you can ask "why is this step slow?" or
 "what does this pipeline do?" without naming it. With a work item open in Work, its details go
 instead. On any other page, the AI is told which page you're on. **Sent with** lists what went.
+
+### Making changes to a pipeline
+
+With a pipeline open on its canvas, ask the Assistant to change it ("add a step that replies to the
+source when Triage says yes", "retry three times instead of two"). The AI is given the pipeline as
+it is in the editor, including changes you haven't saved, plus your connections and functions.
+Under its answer it shows a button for each change it offers (usually one, at most three), named
+for what it does. Clicking one puts that change on the canvas in **Edit** mode, opening the
+pipeline if you've moved away. It is **not saved**: a line above the canvas says so. Check it, then
+click **Save** to keep it or **Discard** to drop it. A button that would leave errors says how many
+problems; they show on the canvas as usual.
+
+If the pipeline has changed since the AI suggested the change, the Assistant says so instead,
+because the change would undo what changed; ask again, or click **Put it in anyway**. If another
+pipeline is open with unsaved changes, save or discard them first. A change the AI suggested that
+isn't a valid pipeline isn't offered; a line under the answer says why. The AI can only use
+connections that already exist; when a change needs a new one or a secret, it tells you what to
+set up first.
 
 ### Conversations and History
 

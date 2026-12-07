@@ -104,6 +104,20 @@ body.as-resizing {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.as-you.as-you-md {
+  white-space: normal;
+}
+.as-you .md > :first-child {
+  margin-top: 0;
+}
+.as-you .md > :last-child {
+  margin-bottom: 0;
+}
+.as-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .as-entry {
   display: flex;
   flex-direction: column;

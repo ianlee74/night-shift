@@ -510,10 +510,21 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   the work item in the inspector through `useViewing`, and the Assistant attaches that pipeline's
   `pipeline.show`, `pipeline.live`, `work.list` and `runs.list`, or the item's `work.show`, with a
   note naming it. Each ask's provider, model, tokens and cost are written to the host log.
+  With a pipeline's canvas open, the canvas registers itself (`useEditorHandle` in `lib.ts`) and a
+  plain question sends `editor: {pipeline, config}`, the config as it is in the editor (unsaved
+  changes included), in place of `pipeline.show`. The host then attaches it as `editor.pipeline`
+  with `connector.list` and `function.list`, always sends the catalog, adds the editing rules to
+  the system prompt and asks for `changes: [{label, pipeline}]` (the whole pipeline as YAML) next
+  to the answer. Each change is read with the editor's id and running state, positions filled in
+  (`placeNew`), checked against `PipelineConfig` and the graph checker, and returned with its
+  problems; invalid ones are dropped with the reason (`dropped`). Nothing is saved: a change's
+  button puts its config in the canvas's draft in Edit mode (opening the canvas if needed), after
+  checking the pipeline hasn't changed since the ask (a fingerprint of the config); Save or
+  Discard there decides. Both the owner's messages and the answers render as markdown.
   A question goes to the AI as soon as it's sent (Ctrl+Enter); there is no confirm step for AI, only for
   `/run` of a write command. Conversations are saved as they go in the `assistant_sessions` table
   (schema 8) through `assistant.session-save`, with the panel's entries (their buttons are data:
-  a page to open, text to run, or a command) and the AI history; `assistant.sessions`,
+  a page to open, text to run, a command, or a change for a pipeline's editor) and the AI history; `assistant.sessions`,
   `assistant.session`, `assistant.session-archive` and `assistant.session-delete` back History.
 
 ## Not built yet
