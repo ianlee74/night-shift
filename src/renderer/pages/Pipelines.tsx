@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Err, Field, Loading, Modal, type JsonSchema } from "../components";
+import { Err, Field, Loading, Modal, type JsonSchema, type ModelsByProvider } from "../components";
 import { call, useAction, useCall, useNav, useProject, useViewing } from "../lib";
 import { DesignChat } from "./DesignChat";
 import { PipelineRows } from "./home/PipelineRows";
@@ -127,6 +127,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const live = useCall<Live>("pipeline.live", { id }, ["work.changed", "branch.changed", "needs.changed", "config.changed", "app.ready"], 15_000);
   const connectors = useCall<Connector[]>("connector.list", {}, ["config.changed"]);
   const functions = useCall<FunctionInfo[]>("function.list", {}, ["config.changed"]);
+  const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
   const querySchema = useModules();
   const nav = useNav();
   const [mode, setMode] = useState<"live" | "edit">(nav.params.mode === "edit" ? "edit" : "live");
@@ -185,7 +186,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
     act
       .run(() => call<{ problems: Problem[]; stopped: boolean }>("pipeline.put", { config: p }), (r) => (r.stopped ? "Saved. It has problems to fix, so it was stopped." : "Saved."))
       .then((r) => r && (setDraft(null), void saved.reload(), void live.reload()));
-  const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], querySchema, edit: mode === "edit", live: live.data, setEdges };
+  const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, edit: mode === "edit", live: live.data, setEdges };
   const step = sel?.kind === "step" ? p.steps.find((s) => s.id === sel.id) : undefined;
   const trigger = sel?.kind === "trigger" ? p.triggers.find((t) => t.id === sel.id) : undefined;
   const errors = problems.filter((x) => x.level === "error");

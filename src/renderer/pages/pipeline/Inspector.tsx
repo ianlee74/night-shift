@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Field, JsonField, SchemaForm, Toggle, type JsonSchema } from "../../components";
+import { Field, JsonField, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../../components";
 import { money, ms, useCall } from "../../lib";
 import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Tool, type Trigger } from "./types";
 
@@ -18,9 +18,42 @@ export interface InspectorCtx {
   edit: boolean;
   live: Live | null;
   setEdges(edges: Edge[]): void;
+  /** Every AI provider's models (from models.list); null while loading. */
+  models?: ModelsByProvider | null;
 }
 
 // ───────────── small editors ─────────────
+
+/** An agent build, or an AI step with connections to read, runs as an agent: it needs an agent model. */
+const needsAgent = (s: Step) => (s.kind === "build" && s.mode === "agent") || (s.grants ?? []).length > 0;
+
+/**
+ * A step's model: "auto", a provider ("its default model") or "provider/model", picked from the
+ * models every configured AI provider lists. Agent steps list only models tagged "agent". A value
+ * saved earlier stays listed even when no provider offers it any more.
+ */
+function ModelSelect({ value, models, agent, onChange }: { value: string; models: ModelsByProvider | null | undefined; agent: boolean; onChange(v: string): void }) {
+  const groups = Object.entries(models ?? {})
+    .map(([pid, p]) => ({ pid, name: p.name, ms: p.models.filter((m) => !agent || m.capabilities.includes("agent")) }))
+    .filter((g) => g.ms.length);
+  const known = value === "auto" || groups.some((g) => value === g.pid || g.ms.some((m) => value === `${g.pid}/${m.id}`));
+  return (
+    <select className="mono" aria-label="Model" data-testid="step-model" value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="auto">Auto (the app chooses)</option>
+      {!known && <option value={value}>{`${value} (saved)`}</option>}
+      {groups.map((g) => (
+        <optgroup key={g.pid} label={g.name}>
+          <option value={g.pid}>{`${g.name}: its default model`}</option>
+          {g.ms.map((m) => (
+            <option key={m.id} value={`${g.pid}/${m.id}`}>
+              {m.title && m.title !== m.id ? `${m.title} (${m.id})` : m.id}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
 
 function List({ value, onChange, placeholder, testid }: { value: string[]; onChange(v: string[]): void; placeholder?: string; testid?: string }) {
   return (
@@ -506,8 +539,8 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     })}
                   </div>
                 </Field>
-                <Field label="Model" help='"auto" lets the app choose; or provider/model.'>
-                  <input className="mono" value={s.model ?? "auto"} onChange={(e) => set({ model: e.target.value || "auto" })} />
+                <Field label="Model" help={needsAgent(s) ? "Auto lets the app choose. Lists the models of every AI provider that can work as an agent." : "Auto lets the app choose. Lists the models of every AI provider."}>
+                  <ModelSelect value={s.model ?? "auto"} models={ctx.models} agent={needsAgent(s)} onChange={(model) => set({ model })} />
                 </Field>
               </>
             )}
