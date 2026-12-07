@@ -30,7 +30,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | **Step** | One thing done to an item: a triage, a build, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
 | **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
-| **Provider** | An AI service: Claude Code, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → Providers |
+| **Provider** | An AI service: Claude Code, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI Providers |
 | **Project** | An optional group of pipelines and budgets, so you can look at (and pause) one at a time. | Settings → Projects |
 
 Steps never talk to an AI themselves. Every AI call goes through Night Shift, which picks the
@@ -98,7 +98,7 @@ rights, and adds the `ns` command to your PATH (with tab completion in PowerShel
 
 With no providers and no pipelines, Home shows **Three things before the first shift**:
 
-1. **Choose an AI provider** → **Set up a provider** (Settings → Providers). Claude Code signed in
+1. **Choose an AI provider** → **Set up a provider** (Settings → AI Providers). Claude Code signed in
    on this computer, or an API key for Claude Code, the Anthropic API, OpenAI or TypeSafe.ai.
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
@@ -798,7 +798,7 @@ Folder modules (Settings → **Modules**) can add more connector types.
 
 ### Providers
 
-Settings → **Providers**. **Add** opens a gallery; pick a provider, then its settings and key.
+Settings → **AI Providers**. **Add** opens a gallery; pick a provider, then its settings and key.
 
 - `claude-code` (Claude Code): uses your Claude Code subscription sign-in on this computer, or an
   API key. Agent runs and structured answers. When it needs signing in, its work is held (never
@@ -883,7 +883,7 @@ providers are always shared.
 
 ## Settings
 
-Settings has the tabs **Connectors**, **Providers**, **Models**, **Budgets**, **Projects**,
+Settings has the tabs **Connectors**, **AI Providers**, **Models**, **Budgets**, **Projects**,
 **Modules** and **App**. The first five are described in their own chapters above.
 
 ### Modules
