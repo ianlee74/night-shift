@@ -112,6 +112,13 @@ export interface ConnectorImpl {
    * comment on the issue, to the ticket's requester. Only connectors with `replyable` have it.
    */
   reply?(origin: { ref: string; url?: string; data?: unknown }, text: string): Promise<unknown>;
+  /**
+   * Adds (or with `remove`, takes away) an emoji reaction on the message that started an item this
+   * connector's intake made (React to source). `emoji` is a name without colons, e.g. "eyes". May
+   * return `{ ref, undo }`: what to record on the item, and how to take the reaction away on cancel.
+   * Only connectors with `reactable` have it.
+   */
+  react?(origin: { ref: string; url?: string; data?: unknown }, emoji: string, opts?: { remove?: boolean }): Promise<unknown>;
   status?(): Promise<ConnectorStatus>;
   close?(): void | Promise<void>;
 }
@@ -153,6 +160,8 @@ export interface ConnectorType {
   secretWhen?: Record<string, Record<string, unknown>>;
   /** Items its intake makes can be answered with Reply to source (the instance has `reply`). */
   replyable?: boolean;
+  /** Items its intake makes can get an emoji reaction with React to source (the instance has `react`). */
+  reactable?: boolean;
   /** What happens by default when an item already taken in changes. Pipelines can override. */
   changedItems?: ChangedItems;
   /**

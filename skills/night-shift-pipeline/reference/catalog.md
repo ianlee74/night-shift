@@ -295,6 +295,8 @@ What to watch (a connector trigger's `query`). Checking it uses no AI:
 
 Items from it can be answered with the `reply-to-source` action.
 
+Items from it can get an emoji reaction with the `react-to-source` action.
+
 When a taken item changes, by default: `append`.
 
 ### `script`: Script
@@ -321,6 +323,7 @@ When a taken item changes, by default: `ignore`.
 Built in:
 
 - `reply-to-source` (action): Reply to source.
+- `react-to-source` (action): React to source.
 - `git-push` (action): Push the AI work branch.
 
 ## Provider types

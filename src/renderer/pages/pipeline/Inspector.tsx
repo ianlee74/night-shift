@@ -424,7 +424,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                   <Field label="Does">
                     <select
                       value={s.function ? `fn:${s.function}` : "tool"}
-                      onChange={(e) => (e.target.value === "tool" ? set({ function: undefined }) : set({ function: e.target.value.slice(3), connector: undefined, tool: undefined }))}
+                      onChange={(e) => (e.target.value === "tool" ? set({ function: undefined }) : set({ function: e.target.value.slice(3), connector: undefined, tool: undefined, ...(e.target.value === "fn:react-to-source" ? { input: { emoji: "eyes" } } : e.target.value === "fn:reply-to-source" ? { input: { text: "" } } : {}) }))}
                       data-testid="action-does"
                     >
                       <option value="tool">Call a connection's tool</option>
@@ -459,7 +459,17 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     <textarea value={String((s.input as { text?: string } | undefined)?.text ?? "")} onChange={(e) => set({ input: { text: e.target.value } })} data-testid="reply-text" />
                   </Field>
                 )}
-                {s.function && s.function !== "reply-to-source" && s.function !== "git-push" && (
+                {s.function === "react-to-source" && (
+                  <>
+                    <Field label="Emoji" help="Its Slack name without colons, e.g. eyes or white_check_mark. Goes on the message that asked.">
+                      <input className="mono" value={String((s.input as { emoji?: string } | undefined)?.emoji ?? "")} onChange={(e) => set({ input: { ...((s.input as object) ?? {}), emoji: e.target.value } })} placeholder="eyes" data-testid="react-emoji" />
+                    </Field>
+                    <Field label="Take it away instead" help="Removes the bot's reaction with this emoji, e.g. :eyes: once the work is done.">
+                      <input type="checkbox" checked={!!(s.input as { remove?: boolean } | undefined)?.remove} onChange={(e) => set({ input: { ...((s.input as object) ?? {}), remove: e.target.checked || undefined } })} data-testid="react-remove" />
+                    </Field>
+                  </>
+                )}
+                {s.function && s.function !== "reply-to-source" && s.function !== "react-to-source" && s.function !== "git-push" && (
                   <Field label="Settings">
                     <JsonField value={s.config ?? {}} onChange={(config) => set({ config })} rows={4} label="Settings" />
                   </Field>

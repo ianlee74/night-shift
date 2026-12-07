@@ -15,7 +15,7 @@ export interface Problem {
 
 export interface CheckContext {
   /** Connections that exist, with whether their items can be replied to. */
-  connectors: Map<string, { type: string; replyable: boolean; trigger: boolean }>;
+  connectors: Map<string, { type: string; replyable: boolean; reactable?: boolean; trigger: boolean }>;
   /** Module functions installed, by "module/function", with their step kind and outputs. */
   functions: Map<string, { kind: string; outputs: string[] }>;
 }
@@ -23,6 +23,7 @@ export interface CheckContext {
 /** Built-in action functions. */
 export const BUILT_IN_FUNCTIONS = {
   "reply-to-source": { kind: "action", title: "Reply to source", outputs: ["done"] },
+  "react-to-source": { kind: "action", title: "React to source", outputs: ["done"] },
   "git-push": { kind: "action", title: "Push the AI work branch", outputs: ["done"] },
 } as const;
 
@@ -176,6 +177,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         if (s.function) {
           if (!(s.function in BUILT_IN_FUNCTIONS) && !ctx.functions.has(s.function)) err(`"${s.name}" uses "${s.function}", which isn't installed.`, s.id);
           if (s.function === "reply-to-source") need(typeof s.input === "string" || (s.input && typeof (s.input as { text?: unknown }).text === "string"), "the text to reply with");
+          if (s.function === "react-to-source") need(typeof (s.input as { emoji?: unknown } | undefined)?.emoji === "string" && (s.input as { emoji: string }).emoji.trim(), "the emoji to react with");
         } else {
           need(s.connector, "a connection");
           need(s.tool, "the tool to call");
@@ -248,6 +250,17 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       if (!t) continue;
       const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
       if (t.kind === "schedule" || (c && !c.replyable)) err(`"${s.name}" replies to the source, but items from "${t.id}" can't be replied to.`, s.id);
+    }
+  }
+
+  // ── react to source only where every trigger that reaches it can take a reaction ──
+  for (const s of p.steps) {
+    if (s.function !== "react-to-source") continue;
+    for (const a of ancestors(p, s.id)) {
+      const t = triggers.get(a);
+      if (!t) continue;
+      const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
+      if (t.kind === "schedule" || (c && !c.reactable)) err(`"${s.name}" reacts to the source, but items from "${t.id}" can't take an emoji reaction.`, s.id);
     }
   }
 

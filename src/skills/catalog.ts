@@ -131,6 +131,7 @@ export function catalog(): string {
     if (m.intakeQuery) push("What to watch (a connector trigger's `query`). Checking it uses no AI:", ...(q.length ? q : ["- nothing to set"]), "");
     else push("It can't be a trigger; steps use it through actions and grants.", "");
     if (m.replyable) push("Items from it can be answered with the `reply-to-source` action.", "");
+    if (m.reactable) push("Items from it can get an emoji reaction with the `react-to-source` action.", "");
     if (m.changedItems) push(`When a taken item changes, by default: \`${m.changedItems}\`.`, "");
   }
 
