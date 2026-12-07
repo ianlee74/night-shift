@@ -194,16 +194,17 @@ function SuggestMeaning({ value, list }: { value: unknown; list: Suggestion[] })
 
 /**
  * The models a form's `suggest: "model"` fields pick from: the models of the provider being edited.
- * Null (a provider not saved yet, or one whose models can't be listed): those fields stay text boxes.
+ * `empty` says why there are none (e.g. not saved yet); the field is then a locked dropdown. With
+ * no context at all (a form that isn't a provider's), those fields are plain text boxes.
  */
-export const ModelChoices = createContext<ModelInfoLite[] | null>(null);
+export const ModelChoices = createContext<{ models: ModelInfoLite[]; empty: string } | null>(null);
 
 /** A model picked from a provider's listed models; a value saved earlier stays listed as "(saved)". */
-export function ModelPick({ value, models, blank, label, onChange }: { value: string | undefined; models: ModelInfoLite[]; blank: string; label?: string; onChange(v: string | undefined): void }) {
+export function ModelPick({ value, models, blank, empty, label, onChange }: { value: string | undefined; models: ModelInfoLite[]; blank: string; empty: string; label?: string; onChange(v: string | undefined): void }) {
   const v = value ?? "";
   return (
-    <select className="mono" aria-label={label} value={v} onChange={(e) => onChange(e.target.value || undefined)}>
-      <option value="">{blank}</option>
+    <select className="mono" aria-label={label} value={v} disabled={!models.length} title={models.length ? undefined : empty} onChange={(e) => onChange(e.target.value || undefined)}>
+      <option value="">{models.length ? blank : `${blank} (${empty})`}</option>
       {v && !models.some((m) => m.id === v) && <option value={v}>{`${v} (saved)`}</option>}
       {models.map((m) => (
         <option key={m.id} value={m.id}>
@@ -269,10 +270,10 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
     }
     case "text":
     case "longtext":
-      if (widget === "text" && suggest === "model" && modelChoices?.length)
+      if (widget === "text" && suggest === "model" && modelChoices)
         return (
           <Field label={label} help={help}>
-            <ModelPick value={value as string | undefined} models={modelChoices} blank={placeholder ?? "Not set"} label={label} onChange={onChange} />
+            <ModelPick value={value as string | undefined} models={modelChoices.models} empty={modelChoices.empty} blank={placeholder ?? "Not set"} label={label} onChange={onChange} />
           </Field>
         );
       return (

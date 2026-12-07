@@ -818,14 +818,14 @@ one question)**, clearing a usage-limit pause) and **When it hits a limit**.
 
 A provider's own model settings (**Default model**; Claude Code's **Model for questions**; OpenAI's
 **Default image model**) are used when Settings → **Models** doesn't pick a model for the job.
-Once the provider is saved they are dropdowns of the models it lists (the same lists as Settings →
-**Models**); a model saved earlier that it no longer lists stays in the list marked **(saved)**.
-While adding a new provider, before its models can be listed, they are text boxes.
+They are dropdowns of the models it lists (the same lists as Settings → **Models**); you can't type
+a model in. A model saved earlier that it no longer lists stays in the list marked **(saved)**.
+While you add a new provider the dropdowns are locked: save it first, then pick its models.
 
 **When it hits a limit** (failover): an ordered list of providers to try when this one is over its
 usage limit or a provider budget, before pausing until it resets. Each entry can name a model
-(**Model**: a dropdown of that provider's listed models; **Its own routing** uses its usual
-choice), a daily spend cap for the failover, the kinds of work it covers, and whether to switch back when the
+(**Model**: a dropdown of that provider's listed models, locked when it lists none; **Its own
+routing** uses its usual choice), a daily spend cap for the failover, the kinds of work it covers, and whether to switch back when the
 original resets. An agent run that moves to another provider continues: the same session where the
 two share a sign-in folder, otherwise a new session given a summary of the old one. A sign-in
 problem never fails over. Use only accounts you are entitled to use.
