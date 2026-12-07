@@ -312,7 +312,7 @@ export class Designer {
     if (c.replying) throw new CommandFailure("busy", "It's still answering; wait for the reply or stop it");
     if (looksSecret(msg)) throw new CommandFailure("bad_args", "That looks like a password, key or token. Don't paste secrets here: the file lists secret names, and you set them in Settings after importing.");
     const e = this.d.engine;
-    if (!e.store.listConfig("provider").length) throw new CommandFailure("no_provider", "No AI provider is set up. Add one in Settings → Providers, then come back.");
+    if (!e.store.listConfig("provider").length) throw new CommandFailure("no_provider", "No AI provider is set up. Add one in Settings → AI Providers, then come back.");
     const launcher = this.d.bridge();
     if (!launcher) throw new CommandFailure("failed", "The designer's tools can't start: the MCP bridge isn't available in this build.");
     const cwd = path.join(this.d.home, "designer", c.id);

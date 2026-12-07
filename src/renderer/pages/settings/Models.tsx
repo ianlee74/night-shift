@@ -66,7 +66,7 @@ export function ModelsTab() {
         {!models.data ? (
           <Loading />
         ) : !Object.keys(models.data).length ? (
-          <p className="dim">No providers yet (Providers tab).</p>
+          <p className="dim">No providers yet (AI Providers tab).</p>
         ) : (
           Object.entries(models.data).map(([pid, p]) => (
             <div key={pid} data-testid={`models-${pid}`}>

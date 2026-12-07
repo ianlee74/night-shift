@@ -1016,7 +1016,7 @@ function EntryView({ e, onType, onProviders, onCalls, onWork, onFolder }: { e: E
           <div>No AI provider is set up, so there is nothing to ask. Slash commands work without one.</div>
           <div className="row as-actions">
             <button className="link" onClick={onProviders}>
-              Settings → Providers
+              Settings → AI Providers
             </button>
           </div>
         </div>
