@@ -285,7 +285,7 @@ function ConnectorEditor({
           <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
         </SlackChannels>
 
-        {type && <Secrets scope="connector" id={c.id} names={type.secrets} help={type.secretHelp} onSaved={() => setSecretsSaved((n) => n + 1)} />}
+        {type && <Secrets scope="connector" id={c.id} names={type.secrets} help={type.secretHelp} when={type.secretWhen} config={v.config} schema={type.schema} onSaved={() => setSecretsSaved((n) => n + 1)} />}
         <div className="row" style={{ marginTop: 12 }}>
           <button onClick={() => void test.run(() => call<typeof tools>("connector.tools", { id: c.id })).then((r) => r && setTools(r))}>Show tools</button>
         </div>
