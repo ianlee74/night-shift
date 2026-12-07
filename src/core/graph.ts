@@ -101,14 +101,14 @@ export const Step = z
     grants: z.array(Grant).default([]),
 
     // ── build ──
-    mode: z.enum(["text", "agent"]).optional().describe("Build: one AI answer, or an agent run in a workspace."),
+    mode: z.enum(["text", "agent"]).optional().describe("AI Work: one AI answer, or an agent run in a workspace."),
     workspace: z
       .union([
         z.object({ type: z.literal("folder") }),
         z.object({ type: z.literal("git"), connector: id.describe("The GitHub connection whose repo is checked out."), repo: z.string().optional(), branchPrefix: z.string().default("night-shift/") }),
       ])
       .optional(),
-    tools: z.array(z.string()).optional().describe("Agent builds: the tools it may use."),
+    tools: z.array(z.string()).optional().describe("AI Work agents: the tools it may use."),
     /** Agent builds: the step whose session a rework continues (defaults to this step). */
 
     // ── action / monitor ──

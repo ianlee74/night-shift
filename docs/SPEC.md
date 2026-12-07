@@ -73,7 +73,7 @@ but doesn't start.
 | Kind | Does | Outputs |
 |---|---|---|
 | `triage` | Picks an output. `method: ai` (a prompt chooses from `outputs`, and fills `writes`), `rule` (`rules` of `{if, then}` and an `else`), or `code` (a module function, or a script). | Its `outputs` (rule: each `then` and `else`) |
-| `build` | `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`). Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
+| `build` | Shown as **AI Work** in the app. `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`). Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
 | `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source` or `git-push`, or a module `function`. `save` keeps fields from the result. | `done`, plus `rules` and `outputs` |
 | `monitor` | Calls a read `tool` (or a module function) every `everySec` (default 600) until a rule picks an output. | Its `rules` and `outputs` |
 | `ask` | Ask me: a `question` to the owner, with an optional `checklist`, `preview` command and the build `session` to chat with or open. | Its `outputs` are your choices |

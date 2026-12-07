@@ -493,7 +493,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 <Field label="Checklist">
                   <List value={s.checklist ?? []} onChange={(checklist) => set({ checklist })} placeholder="Tests pass" />
                 </Field>
-                <Field label="Chat with a build's session" help="While it waits you can talk to that build's AI session, or open it.">
+                <Field label="Chat with an AI work session" help="While it waits you can talk to that AI work step's session, or open it.">
                   <select value={s.session ?? ""} onChange={(e) => set({ session: e.target.value || undefined })}>
                     <option value="">None</option>
                     {ctx.pipeline.steps

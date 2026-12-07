@@ -33,7 +33,7 @@ draw.** Each step has named outputs, and any output can point at any step.
 |---|---|---|
 | **Trigger** | Makes items: a connector event (Slack mention, new GitHub issue, email, folder file) or a **schedule**. | (the item) |
 | **Triage** | Decides where the item goes. The method is **AI** (a prompt picks an output), **code** (a function), or **rule** (an inline condition). There's no separate if/gate step. | Named by you: `joke`, `bug`, `yes`, `visit limit exceeded`... |
-| **Build** | Makes something with AI: text from a prompt, or an agent run in a workspace. **It writes nothing outside its workspace.** | `done` by default; may declare more *(proposed)*. |
+| **Build** (shown as **AI Work**; `kind: build`) | Makes something with AI: text from a prompt, or an agent run in a workspace. **It writes nothing outside its workspace.** | `done` by default; may declare more *(proposed)*. |
 | **Action** | One connector write: Slack reply, create issue, comment, close issue, open PR, send email, **Reply to source**. | `done` by default; may declare more (e.g. `created`, `similar exists`). |
 | **Monitor** | Waits on something outside, checking on an interval, until a condition picks an output. Holds the item while it waits. | Named by you: `merged`, `changes asked`, `closed`. |
 | **Ask me** | Puts a question or an approval to you; waits for the answer. Replaces the builder's verify setting: a "Check it" Ask me after a build shows the diff, checklist and preview, a chat into the build's session, and Open in Claude Code. | Your choices: `approved`, `changes`, `later`... |
