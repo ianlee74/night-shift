@@ -4,15 +4,9 @@
 export const GRID_STAGES = ["intake", "triaging", "ready", "waiting", "building", "verifying", "delivering", "monitoring", "needs_you", "failed"] as const;
 export type GridStage = (typeof GRID_STAGES)[number];
 
+/** The stages a work item can be in, as the app shows them. */
 export const STAGE_LABELS: Record<string, string> = {
-  intake: "Intake",
-  triaging: "Understanding",
-  ready: "Ready",
-  waiting: "Waiting",
-  building: "Building",
-  verifying: "Your check",
-  delivering: "Delivering",
-  monitoring: "Following up",
+  running: "Running",
   needs_you: "Needs you",
   done: "Done",
   failed: "Failed",

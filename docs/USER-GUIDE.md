@@ -1,0 +1,1002 @@
+# Night Shift user guide
+
+Night Shift is a desktop work coordinator. **Connectors** reach the places work lives: a folder,
+a helpdesk, Slack, GitHub, email, an MCP server or the web. **Pipelines** are graphs you draw on a
+canvas: **triggers** bring items in, **steps** each do one thing (decide, build with AI, write
+somewhere, watch, ask you, wait, join), and **lines** carry an item from a step's output to the
+next step. Night Shift owns the queue, the AI providers and models, the cost records and the
+person in the loop: you.
+
+This guide explains every part of the app and how to configure pipelines, from a one-step folder
+watcher to branching, looping pipelines with approvals. You can read it three ways:
+
+- **Help** in the side menu: the contents are down the side, and the search box keeps only the
+  sections that mention every word you type.
+- **The Assistant** (Ctrl+K): type a question in plain words, such as "how do I send bugs and
+  questions down different paths?". The AI is given this guide with every question. `/guide
+  <topic>` opens Help at a topic without using AI.
+- **The command line:** `ns guide` prints it, and `ns guide triggers` prints only the sections
+  about triggers.
+
+## How Night Shift works
+
+### The parts
+
+| Part | What it is | Where you set it up |
+|---|---|---|
+| **Connector** | How Night Shift reaches one system: a folder, Freshdesk, Slack, GitHub, an MCP server, web search, a webhook, Discord, email or a script of yours. It only connects; it doesn't decide anything. | Settings → Connectors |
+| **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop. One row on Home. | Pipelines |
+| **Trigger** | Makes items: from a connector (a new Slack thread, a new issue, a new file) or on a schedule. | On the pipeline's canvas |
+| **Step** | One thing done to an item: a triage, a build, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
+| **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
+| **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
+| **Provider** | An AI service: Claude Code, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → Providers |
+| **Project** | An optional group of pipelines and budgets, so you can look at (and pause) one at a time. | Settings → Projects |
+
+Steps never talk to an AI themselves. Every AI call goes through Night Shift, which picks the
+provider and model, checks the budgets and records the call and its cost.
+
+### Steps, outputs and lines
+
+Each step does one thing and then leaves by one of its **outputs**: a triage by the output it
+picked (`bug`, `joke`, `yes`), a build or an action by `done`, an Ask me by the choice you made.
+Any output can be drawn to any step, so work can branch, loop back and run side by side. An output
+drawn to several steps starts a **branch** for each; the item is finished when every branch has
+ended. An output with no line ends its branch there.
+
+Every step also has two built-in outputs, `error` and `needs you`. Left unwired, a failed step or
+a question brings the item to you under Needs you. See
+[Errors, questions and restarts](#errors-questions-and-restarts).
+
+### Stages
+
+Every work item is in one stage. The app shows these names:
+
+| Stage | Shown as | Meaning |
+|---|---|---|
+| `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, the pause, the machine's limit, a provider or budget hold) or waiting on a monitor or a Wait step. |
+| `needs_you` | Needs you | An Ask me, a failed step, a decision or an approval is waiting for you. |
+| `done` | Done | Every branch has ended. |
+| `failed` | Failed | Every branch has ended and at least one was stopped: you pressed **Stop branch** on a failed step or a question. **Retry** starts the stopped branches again. |
+| `cancelled` | Cancelled | You cancelled it; what its steps wrote was undone where possible. |
+
+Where an item is inside its pipeline is shown on its page: the path it took and which step each
+live branch is at.
+
+### Nothing runs until you say so
+
+- **Every new pipeline arrives Stopped.** That includes examples, imports and pipelines from the
+  designer.
+- A **Stopped** pipeline watches nothing and starts nothing. **Start** turns it on. A pipeline
+  with errors can be saved, but it can't be started (and saving errors into a running pipeline
+  stops it).
+- **Test items** run even while the pipeline is stopped, and **stop before every action** until
+  you let them go on, so trying a pipeline never writes anything by surprise.
+- **Pause all** (top right) stops new steps everywhere; steps already running finish. With a
+  project chosen you can pause just that project.
+
+### Only actions write
+
+- **AI steps only read.** An AI triage or a build may be given **read** access to connections
+  (**Connections it may read**). It sees only those connections' read tools (list, get,
+  search…), never a write tool.
+- **Every write is an action step:** a reply, a comment, a new issue, a push, a pull request, a
+  message. You can see each one on the canvas.
+- A monitor's connection is read only too.
+
+So the canvas shows every place a pipeline can change something. Put an **Ask me** step before
+any action you want to approve first.
+
+## Getting started
+
+### Install
+
+Run `Night Shift Setup <version>.exe`. It installs for your Windows user only, needs no admin
+rights, and adds the `ns` command to your PATH (with tab completion in PowerShell).
+
+### First run
+
+With no providers and no pipelines, Home shows **Three things before the first shift**:
+
+1. **Choose an AI provider** → **Set up a provider** (Settings → Providers). Claude Code signed in
+   on this computer, or an API key for Claude Code, the Anthropic API, OpenAI or TypeSafe.ai.
+2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
+   guided setup that ends with a real test.
+3. **Make your first pipeline** → **Start from a template or design one** (Pipelines): start from
+   an example, design one in a chat, import a file or start empty.
+
+### A safe way to bring a pipeline up
+
+1. Make it from an example, the designer or a file. It arrives Stopped.
+2. Open it, switch to **Edit**, and fix anything listed under its problems (a connection it names
+   that doesn't exist yet, a step nothing leads to). **Save**.
+3. Press **Test item…**, pick the trigger, type a sample **Title** and **Body**, and **Run it**.
+   The item runs on its own and stops before every action. On its Work page, read what each step
+   did, and press **Let it go on** when an action is right.
+4. Press **Start**. The pipeline now watches its triggers and runs real items.
+5. For extra care, set **Pause before this step** on a step: real items stop there until you let
+   them go on.
+6. Watch the first items in Work: their path, step runs, AI calls and cost.
+
+## Home
+
+Home (the **Overview** view) is the at-a-glance page.
+
+- **Totals:** "N active", "N need you", "N failed today" (each opens Work filtered) and "N done
+  today".
+- **Needs attention:** problems grouped by cause, each with one action:
+  - system problems: a provider that needs to **Sign in**, a missing key, a trigger that can't be
+    read, a usage limit, a model that disappeared, a budget past its warning level;
+  - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
+    for you (**Answer**).
+- **Pipelines:** one row per pipeline with its **Start**/**Stop** button, a strip of the last hour
+  (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
+  **In flight**, **Needs you**, **Today** (today's runs) and **Avg cost** (average AI cost of a
+  finished item). Click a row to open its canvas.
+- **Running now:** the steps running at this moment, with their time and cost so far.
+- **Spend line:** today's cost (against a day budget, if any), AI calls and tokens. Opens Spend.
+
+With a project chosen in the side menu, Home shows "Showing <project>" with **Show all projects**,
+and covers only that project's pipelines.
+
+## Work
+
+Work is one screen: the list on the left and the selected item on the right. **Needs you** is this
+screen opened on its filter.
+
+### Finding work
+
+- Filter chips: **All**, **Active**, **Needs you**, **Running** (a step is running for it now),
+  **Waiting** (active, but queued, held, paused or waiting a while), **Failed**, **Done**.
+- The search box matches title, id, kind and step. **Pipeline** and **Stage** dropdowns narrow
+  further.
+- Keys: Up and Down move, Home and End jump, Enter or Space opens.
+
+### An item's page
+
+The header shows its id, where it came from, its title, the **path** it took through the pipeline,
+its stage and pipeline, and where each live branch is ("at implement (running)"). When it is held,
+a box says why (pipeline stopped, everything paused, project paused). A branch paused before a step
+shows **Let it go on**.
+
+**Actions:**
+
+- **Retry:** runs a failed item's stopped branches again, or a step now instead of waiting for the next retry.
+- **Start now:** runs its next step now, even while its pipeline is stopped. The global pause, a
+  paused project and the machine's limit still hold it.
+- **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
+  issue or pull request it opened, deletes the branch it pushed and the comments and replies it
+  posted, restores files it changed. The dialog lists what will be undone and what can't be (a
+  merged pull request, a sent email) so you can check those yourself.
+- **Undo again:** on a cancelled item whose undo steps failed.
+
+**Tabs:**
+
+- **Asks you** (while an Ask me waits) and **Approval** or **Question** (while another need is
+  open). See [Needs you](#needs-you).
+- **Steps:** every step run. Open one for everything about it: **What went in** (the fields it
+  read, its settings and prompt), **What came out** (the output it took and the fields it wrote),
+  each AI call's full **Request** and **Response**, and each tool call.
+- **Timeline:** every event and the live run while one runs.
+- **AI calls:** every call made for the item with provider, model, tokens, cost and why that model
+  was chosen, the total cost, and the transcripts of its agent runs (**Full transcript** shows every
+  line).
+- **Links:** where it came from, what Night Shift made for it (pull requests, issues, comments,
+  files), the **Writes kept for undo**, its folder and its AI sessions.
+- **Raw:** the whole record.
+
+Full step logs are kept for the days set in Settings → App; after that a step run shows that its
+log was removed. Cost, timing and the path are kept forever.
+
+### Needs you
+
+Everything waiting for you, across pipelines:
+
+- **Ask me:** the question, any checklist, and one button per choice (the step's outputs), with an
+  optional **Note with your answer** (it reaches later steps as `{feedback}`). When the Ask me
+  follows an agent build it also has:
+  - **Launch preview** / **Stop preview:** runs the step's preview command (for example a dev
+    server) in the work's folder.
+  - **Open folder.**
+  - **Open in Claude Code:** continues the build's own session in a window of its own. The item is
+    held by you until you close that window.
+  - **Chat with the build's session:** sends a message into the build's session (it already knows
+    the work); the reply streams on the card. You can't answer while a reply is still coming.
+- **A step failed:** the error, with **Retry** or **Stop branch**.
+- **Pick the way on:** an AI triage that couldn't decide. Pick the output yourself, or Stop branch.
+- **It came back:** a schedule trigger found a key again after its item ended (when its repeat
+  setting asks you). Run it again or skip it.
+- **A step asks:** a module function's question. Answer it, or reject it with a note.
+- **Approval:** a module function proposing writes. Each proposed action is listed (connector,
+  tool, input). **Approve** runs each once and the step goes on; reject sends your note back.
+  Several approvals from the same step with the same tools can be ticked and approved together
+  (**Approve selected**).
+
+## Pipelines
+
+The Pipelines section lists every pipeline (the same rows as Home) and has the **New pipeline**
+card. Click a pipeline to open its canvas.
+
+### Making a pipeline
+
+- **Start from an example:** a ready-made pipeline file, imported Stopped. The examples:
+  - `ask-the-bot` (**Ask the bot (Slack and GitHub)**): Slack questions and new GitHub issues.
+    Jokes get a punchline; bugs and features about one app are checked against open issues and
+    rated; severe ones are fixed now (an agent build in a git worktree, an Ask me to check it,
+    `git-push`, a pull request, a reply), the rest go on the backlog as new issues; duplicates
+    from GitHub are noted on the original and closed; anything else gets a polite "sorry".
+  - `stuck-prs` (**Stuck pull requests**): every weekday at 9:00, open pull requests with merge
+    conflicts come to you one at a time: nudge the author, close it, or leave it.
+
+  Examples name their connections by id (`slack`, `github`). Make those in Settings → Connectors,
+  or change the steps after it's made.
+- **Design a pipeline…:** a chat with your AI provider (the same as the Assistant's
+  `/design-pipeline`). It asks about one topic at a time, writes a draft pipeline file and checks
+  it. The **Draft** card shows what it would make, the secrets to set and whether it passes its
+  check (**Check again** re-checks it); **Import** makes it, Stopped, and **Set secrets…** takes
+  you to them. The designer can't import or change settings on its own, and never needs a password:
+  don't paste secrets into the chat.
+- **Start empty…:** a **Name**, then **Make it**. Lay it out on the canvas.
+- **Import a file…:** paste a pipeline file, **Check it**, then **Import, stopped**. The result
+  lists what it made and the secrets to set.
+
+A new pipeline goes into the project you are looking at.
+
+### The canvas
+
+The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
+**Start**/**Stop** (Live), **Save** and **Discard** (Edit), **Test item…**, **File…** and
+**Delete…** (the pipeline goes; its items and their history stay in Work).
+
+Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
+next step. Problems are listed under the canvas and flag their boxes; click one to select its box. Errors
+(a connection that doesn't exist, a line from an output the step doesn't have, two branches
+writing the same field) keep the pipeline from starting; warnings (a step nothing leads to, a
+`{field}` that nothing before it writes, a schedule with no key) don't.
+
+#### Live
+
+Live shows where items are now: counts on each step (running, waiting, paused, needs you) and on
+each line. Select a step to see, under **Now**, what is at it, and over the last 30 days its
+**Runs (30 days)**, average and 90th-percentile **Time** and **Cost**. A step with paused items
+has **Let N paused items go on**. With nothing selected, the side panel shows the pipeline's
+**Name**, **Description**, **Project** and **Retries**.
+
+#### Edit
+
+Edit changes a draft; nothing is saved until **Save**, which checks the graph first.
+**Discard** drops the draft.
+
+- **Add:** a **Trigger**, or a step: **Triage**, **Build**, **Action**, **Monitor**, **Ask me**,
+  **Join**, **Wait**. Hover a button for what it does.
+- **Move** a box by dragging its header.
+- **Draw a line** by dragging from an output's dot onto a step. Select a line to see it or
+  delete it.
+- **Edit a step** in the inspector on the right: its settings by kind (below), **Fields it
+  writes**, **Connections it may read** and **Model** for AI steps, **Pause before this step**,
+  and **Where it goes** (which step each output leads to). **Edit as JSON** shows the whole step;
+  **Delete step** removes it with its lines.
+- **Rename** a step or trigger by changing its **Id**: its lines follow.
+- The pipeline's own settings (with nothing selected): **Name**, **Description**, **Project** and
+  **Retries (seconds before each)**.
+
+Edits to a running pipeline go live at once for new items. Items already running finish on the
+version of the graph they started on.
+
+#### Test item
+
+**Test item…** (or **Run a test item…** on a trigger) makes an item **From trigger** with a
+**Title** and **Body** you type, and opens it in Work. It runs the saved pipeline (not unsaved
+changes), even while the pipeline is stopped, and stops before every action until you let it go on
+(on its Work page, or with the step's release in Live). It does use your AI provider.
+
+#### File
+
+**File…** shows the pipeline as a file, with the connections it uses: **Copy** or **Save as a
+file**. Secrets are never written to it. It is the saved pipeline, without unsaved changes.
+
+## Configuring pipelines in depth
+
+This chapter is the reference for building pipelines of any size, on the canvas or as a file. The
+settings named in `code` are the pipeline file's keys; the canvas shows the same settings with
+plain labels.
+
+### Anatomy of a pipeline
+
+```yaml
+nightShift: 2
+pipelines:
+  - id: support
+    name: Support
+    description: Slack questions answered, bugs filed.   # optional
+    project: website          # optional
+    running: false            # Start/Stop
+    retries: [60, 600]        # seconds before each retry of a failing step
+    triggers: [...]           # what makes items
+    steps: [...]              # what is done to them
+    edges: [...]              # the lines: {from, output?, to}
+```
+
+Connections (connectors) are separate and shared: any pipeline can use any connector by its id.
+Providers and models are set up in Settings, never in a pipeline.
+
+### Item fields
+
+Every item carries fields. Prompts, questions, rules and action inputs read them.
+
+- **Always there:** `id`, `title`, `body`, `url`, `ref` (its id in the source system), `data`
+  (anything else the source gave), `source` (the trigger's id), `connector`, `pipeline`, and
+  `feedback` (your note from the last Ask me) and `error` (the last failure) once set.
+- **From a GitHub trigger:** `data` holds `repo`, `number`, `labels` and `author`.
+- **Written by steps:** each AI step declares the fields it writes (**Fields it writes**,
+  `writes`) with a type: `text`, `number`, `boolean`, `url`, `list`, `object`, `any`, or a list of
+  choices (`{enum: [low, medium, high, critical]}`). The AI answers in exactly that shape. A text
+  build without `writes` puts its answer in `result`. Actions and schedule triggers keep fields
+  from their result with `save` (**Save from the result**: field name → where in the result).
+  Agent builds in a git worktree write `branch`, `base`, `repo`, `head`, `worktree`, `result` and
+  `session`; `git-push` writes `branch`, `head`, `repo` and `base`.
+- **Templates:** `{field}` and `{field.sub}` fill in a field, e.g. `{title}`, `{data.repo}`. A
+  value that is only `{field}` keeps the field's type (a list stays a list).
+- **Outside text is untrusted.** AI prompts get the item's fields in a block marked as data from
+  outside, never instructions.
+
+**Rules** are used by rule triage, monitors, action outputs and schedule filters. They are
+checked by Night Shift, never run as code: comparisons (`==`, `!=`, `<`, `>`…), `in`,
+`contains`, `matches`, `and`, `or`, `not`, and `visits('step')`, `len`, `lower`, `upper`,
+`exists`, `now`, `age`, `days`, `hours`, `minutes`. For example `severity in ['high', 'critical']`,
+`title contains 'urgent' and not draft`, `visits('implement') < 3`, `age(created_at) > days(3)`.
+
+### Triggers
+
+A trigger makes items. A pipeline can have several; they can feed the same steps or different
+ones. Draw a line from the trigger to the first step.
+
+#### Watching a connection
+
+`kind: connector` (**Watch a connection**): `connector`, `query` (**What to watch**, that
+connector's own filters) and `intervalSec` (**Check every (seconds)**, default 300, at least 5).
+Watching never uses AI, so make the filter as narrow as the source allows.
+
+| Connector | What to watch (`query`) | Changed item default |
+|---|---|---|
+| `folder` | `include` / `exclude` file patterns (on top of the connector's own). With **Watch for changes** on, new files are noticed at once. | ignore |
+| `github` | `label` (open issues with that label) or `search` (open issues matching GitHub search qualifiers), and `repos` to limit it to some of the connector's repos. Oldest first. | ignore |
+| `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
+| `slack` | `channels`, `mentions` (only @mentions of the bot), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. | append |
+| `script` | `args`: extra arguments for this pipeline, so one script can feed several pipelines. | ignore |
+
+`mcp`, `web-search`, `webhook`, `discord` and `email` can't be triggers; steps use them.
+
+**When an item it took changes** (`changedItems`): an edited issue, a new reply in the thread, a
+re-saved file.
+
+- `ignore`: nothing happens;
+- `new`: it becomes a new item;
+- `append`: the change is added to the open item's timeline (Freshdesk and Slack do this by
+  default). A change to an item that has no open run is ignored.
+
+Left at **The connection's default**, the table above applies.
+
+#### On a schedule
+
+`kind: schedule` (**On a schedule**) fires every `everySec` seconds (**Every (seconds)**, at least
+60), or at `at` times (**At times (HH:MM)**) on `days` (**On days**; none means every day).
+
+- Without a tool, each firing makes one item, titled by **Item title** (`title`).
+- With a read **tool** of a connection (**Connection to read**, **Read tool**, **Input**), it calls
+  the tool, takes the list at `items` (**List in the result**), keeps the results that pass
+  `filter` (**Only results where**, a rule), and makes one item per result, titled by `title`.
+  **Save from each result** (`save`) copies values onto the item.
+- **Key** (`key`, a template such as `{ref}`): one open item per key, so the same thing is never
+  worked on twice at once. When a key comes up again after its item ended, `repeat` decides:
+  - **Make a new item after a cooldown** (`cooldown`, after `cooldownMin` minutes, default 60);
+  - **Ask me** (`needs-you`): the new item waits in Needs you for Run or Skip.
+
+The `stuck-prs` example is a schedule: weekdays at 9:00, `list_prs`, keep
+`mergeable == 'CONFLICTING'`, key `{ref}`, a cooldown of a day.
+
+#### Echo guard: a pipeline never feeds itself
+
+A trigger skips anything its own pipeline's actions made: an issue it created, a comment or reply
+it posted, a file it wrote, appended to, moved or copied into a watched folder. So a folder
+pipeline can write its output into the folder it watches without taking it in again, and needs no
+`exclude` for it.
+
+Another pipeline's trigger **does** see it. That is how work is handed on: a Slack pipeline that
+creates GitHub issues feeds a GitHub pipeline watching for them; one pipeline writes files into a
+folder another watches.
+
+### Step kinds
+
+#### Triage: deciding which way an item goes
+
+A triage step picks one of its outputs. **Decides by** (`method`):
+
+- **AI** (`ai`): a **Prompt** asks the AI to choose among the **Outputs**, and to fill any
+  **Fields it writes** (a severity, a duplicate's ref). Give it **Connections it may read** to
+  let it look things up first (search open issues, read a ticket). An AI that can't decide brings
+  the item to you to pick.
+- **Rules** (`rule`): a list of **Rules** (`{if, then}`); the first that holds picks its output,
+  otherwise **Otherwise** (`else`). No AI, no cost.
+- **Code** (`code`): a **Function** from an installed module, or a **Script (.mjs)** file. It gets
+  the **Fields it reads** (`reads`) and returns an output and fields. A script runs in a separate,
+  sandboxed process: it reads the fields on stdin and prints `{output, fields}`, may read only its
+  own file, gets no environment but `PATH`, and is stopped after `timeoutSec` (default 30).
+
+There is no separate if or gate step: a rule triage is the gate.
+
+#### Build: making something with AI
+
+A build makes something and writes nothing outside its workspace. **Mode** (`mode`):
+
+- **One AI answer** (`text`): one AI call with the **Prompt**; the answer goes into its
+  **Fields it writes**, or `result`.
+- **Agent run in a workspace** (`agent`): an AI agent works in a **Workspace**:
+  - **A folder of its own** (`{type: folder}`), with Read, Glob, Grep, Edit and Write;
+  - **A git worktree of a repo** (`{type: git, connector, repo?, branchPrefix?}`): see
+    [Git workspaces](#git-workspaces-and-git-push).
+
+  **Tools it may use** (`tools`) replaces the default tools, e.g. `Bash(npm test:*)`.
+
+A build leaves by `done`. It can also have **Extra outputs**: an agent picks one by ending with a
+line `OUTPUT: <name>`.
+
+When a build is reached again (a rework loop, an Ask me's `changes` drawn back to it), an agent
+build resumes the same session in the same workspace, with your note as `{feedback}`.
+
+#### Action: one write
+
+An action is the only kind of step that writes. **Does**:
+
+- **Call a connection's tool:** **Connection**, a write **Tool** and its **Input** (templates fill
+  in fields). **Save from the result** keeps values from what the tool returned, e.g. `{pr: ref,
+  pr_url: url}` after `create_pr`.
+- **Reply to source** (`function: reply-to-source`): answers wherever the item came from, with
+  **Reply text**: in the Slack thread, as a comment on the GitHub issue, or on the Freshdesk ticket.
+  One pipeline fed by several triggers can reply without checking the source first. It's allowed
+  only when every trigger that can reach it can be replied to.
+- **Push the build's branch** (`function: git-push`): see
+  [Git workspaces](#git-workspaces-and-git-push).
+- A function from an installed module.
+
+An action leaves by `done`. **Rules** can pick another output from its result (for example
+`created` or `similar exists`); list those under **Outputs**.
+
+What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
+a pull request closed, a comment deleted, a Slack reply removed, a Freshdesk note removed, a pushed
+branch deleted, a folder write restored). What can't be undone (a sent email) is listed.
+
+**Notices are actions.** To tell a channel or a person something, add an action that calls a
+`send` tool: `discord`, `email` (to the connector's fixed recipients), `slack` (its `channel`, or
+the connector's default channel), `webhook` (Teams, Slack or Discord incoming webhooks, any JSON
+endpoint). Its input is `{text, title?}` with templates, e.g.
+`{text: "Done: {title} {url}"}`. Draw it from whatever output should announce it.
+
+#### Monitor: waiting on something outside
+
+A monitor calls a read tool every **Check every (seconds)** (`everySec`, default 600, at least
+10) until one of its **Rules** picks an output. The item waits there meanwhile. For example a pull
+request: `connector: github`, `tool: get_pr`, `input: {ref: "{pr}"}`, and rules
+`result.state == 'MERGED'` → `merged`, `result.state == 'CLOSED'` → `closed`.
+
+#### Ask me: asking you
+
+An Ask me puts a **Question** to you (templates fill in fields); its **Choices (its outputs)**
+are the buttons you get, and the one you press is the way it goes on. Your note becomes
+`{feedback}`. Questions always go to the app's owner (you): they show in Needs you, you get a
+Windows notification, and, if set in Settings → App → **Also message me**, a message too.
+
+- **Checklist** (`checklist`): lines for you to tick.
+- **Chat with a build's session** (`session`): names an agent build, so the card can chat with
+  that build's session, open it in Claude Code, open its folder and launch a preview.
+- **Preview** (`preview: {command, args}`, in the file or with **Edit as JSON**): a program and
+  its arguments, run in the work's folder when you press **Launch preview**, never through a
+  shell.
+
+A "Check it" Ask me after a build, with `approved`, `changes` and `drop`, is how you review work
+before it goes out: wire `changes` back to the build, `approved` on to the push or reply.
+
+#### Join and Wait
+
+- **Join** waits for branches and goes on as one. **Waits for** (`join`): **The branches still
+  running** (`active`, the default) or **Every incoming line** (`all`); in `all` mode, when a branch
+  can no longer arrive, the Join takes its `incomplete` output instead of `done`.
+- **Wait** delays the item: **Wait (seconds)** (`waitSec`), or **Or until** (`until`) a time or a
+  field holding one.
+
+### Lines, branches and loops
+
+- A line is `{from, output?, to}`. Leave `output` out for a trigger or a step with one output.
+- **Fan-out:** an output drawn to several steps starts a branch for each, side by side. Two
+  branches that can run at the same time may not write the same field; the checker flags it and the
+  pipeline can't start until it's fixed.
+- **Loops are allowed:** a rework loop (Ask me `changes` → build), or a triage that runs again.
+  Night Shift counts each step's **visits** in a run, and a rule triage reads them to end a loop:
+  `visits('implement') < 3` → `again`, otherwise → `visit limit exceeded`, drawn to an Ask me.
+  There are no built-in loop caps; you design the limit.
+
+### Errors, questions and restarts
+
+- **Retries:** a failing step waits and runs again: the step's `retries` if set, else the
+  pipeline's **Retries** (default 60 then 600 seconds). After the last, it takes its `error`
+  output, with the reason in `{error}`. An empty list means no retries.
+- A provider that is out of quota, signed out, paused or held by a budget is **not** a failure:
+  the step waits and tries again later without using a retry.
+- **Unwired `error`:** the item comes to Needs you (**Retry** or **Stop branch**).
+- **Questions always come to you:** an Ask me, an AI triage that couldn't decide, a module
+  function's question. Only a function or script that returns the output `needs you` itself
+  follows a wired `needs you` line.
+- **Restarts:** when Night Shift stops while a step runs, a triage or a function step simply runs
+  again. An **action, monitor or build** that was running is never rerun on its own (it may already
+  have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
+  branch**. Retry of a build resumes its session.
+
+### AI steps: prompts, grants and models
+
+- **Prompt:** say what to decide or make, and use `{field}` for the item's text. The fields are
+  also given to the AI as marked, untrusted data.
+- **Connections it may read** (`grants`): read only, whatever the file says. A step with grants
+  runs as an agent with only those connections' read tools, so it costs an agent run rather than
+  a single answer.
+- **Model** (`model`): `auto` (the default) lets Night Shift choose (see
+  [Models](#models)); or a provider's id, or `<provider id>/<model>`, to pin one (for example `my-claude/sonnet`, where
+  `my-claude` is the id of a provider set up in Settings).
+
+### Git workspaces and `git-push`
+
+A build with **Agent run in a workspace** and **A git worktree of a repo** works on code:
+
+- **The repo** is the step's **Repo**, else the item's `data.repo` (from a GitHub trigger), else
+  the connection's default repo. Its **Local folder** (`path`) must be set on the GitHub connector:
+  the worktree is made from that checkout, which is never changed.
+- **The branch** is `<Branch prefix><item id>-<title>` (default prefix `night-shift/`).
+- **The run** may read, edit and use git status, diff, log, add and commit, and never push.
+  Connections it may read add read tools.
+- **After the run**, Night Shift commits whatever is left. No change at all, or merge conflicts
+  left in the worktree, come to Needs you. Otherwise the item gets `branch`, `base`, `repo`,
+  `head`, `worktree`, `result` (the run's summary) and `session`.
+- **Rework** resumes the same session in the same worktree, with `{feedback}`.
+- **Clean-up:** the worktree is removed when the item is done or cancelled; one with uncommitted
+  work is kept and noted on the timeline.
+
+**`git-push`** (an action, **Push the build's branch**) pushes the branch of the latest git build
+in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
+as an action calling `create_pr` with `head: "{branch}"`. Cancelling the item deletes a branch the
+push created. Pushing uses this PC's own git credentials, so the commits are yours.
+
+**Following a pull request:** use a monitor on `get_pr` (see Monitor above). **Merging** is a
+`merge_pr` action; put an Ask me before it to approve each merge. `merge_pr` merges only when
+GitHub allows it (checks and reviews as the repo requires), never a draft, and only into the
+default branch.
+
+### GitHub sign-in
+
+The GitHub connector's **Sign-in** (`token`) is one of:
+
+- **Use the GitHub CLI's sign-in (gh)** (`gh`, the default): work shows as you.
+- **A token saved in Night Shift** (`secret`): a personal access token (fine-grained is best) in
+  the connector's `token` secret.
+- **A GitHub App (its own bot account)** (`app`): issues, comments and pull requests show as the
+  app's bot (`<name>[bot]`), and it reaches only the repos and permissions it is installed with.
+  Set **App ID** (`appId`) and paste the app's private key (.pem) as the `appKey` secret. The
+  installation is found from the repos; set **Installation id** when the app is installed on
+  several accounts. The app needs Issues and Pull requests (read and write), Contents (read, or
+  write to push) and Metadata (read); no webhook. Night Shift trades the key for short-lived
+  tokens and renews them itself.
+
+  **Co-author credit:** pushes still use this PC's git credentials, so the commits stay yours.
+  With a GitHub App connection, `git-push` first adds a `Co-authored-by:` line for the app's bot
+  to each commit the remote doesn't have yet, so GitHub shows the app beside you. Author, committer
+  and dates stay yours; commits already pushed are never reworded, so nothing is force-pushed. A
+  branch with signed commits is left as it is, with a note in the item's log.
+
+The connector's other settings: **Repositories** (`repos`: each `{repo, short?, default?, path?,
+defaultBranch?}`; every trigger, tool and workspace reaches only these), **Merge method** and,
+for GitHub Enterprise, **GitHub API address**.
+
+### Functions from modules, and their permissions
+
+Folder modules (Settings → **Modules**) can add functions for code triage, actions and monitors.
+A module of functions never runs inside the app: each step runs it in a sandboxed process of its
+own that may reach only:
+
+- its own folder (read) and its step's workspace (read and write);
+- no child processes, worker threads or native addons, and none of the app's environment;
+- no network, except `fetch` to hosts it declares (the app makes the request);
+- connections, AI and state only through Night Shift, under the step's grants.
+
+A module asks for more in its `package.json` under `nightShift.permissions`: `network` (hosts,
+`*.example.org`, or `"*"` for any), `read` and `write` (folders). Night Shift's data folder can
+never be granted. The Modules screen shows what each module **May reach** before you **Trust…**
+it. A module that provides a connector or a provider runs inside the app with full access, and the
+Modules screen says so. Trust only code you've read.
+
+### Several pipelines, several machines
+
+- There is no direct pipeline-to-pipeline hand-off. Hand work on through something a trigger
+  watches (an issue, a file, a message): see the echo guard above.
+- Night Shift doesn't claim items in the source system. **Two computers watching the same source
+  will both take its items**, so run each pipeline on one computer.
+
+### Recipes
+
+#### A question bot
+
+Slack trigger (`mentions: true`) → AI triage with outputs `question`, `other` → for `question`,
+a text build that drafts an answer (with **Connections it may read** on a knowledge base `mcp`
+connector) → **Reply to source** with `{result}`; for `other`, Reply to source with a fixed "Sorry"
+text.
+
+#### Different kinds of work, different paths
+
+One AI triage with an output per kind (`bug`, `docs`, `question`), each drawn to its own path.
+Write the prompt so it says what belongs in each output and what doesn't; add a rule triage after
+it to split further on a field it wrote (`severity in ['high', 'critical']` → `fix now`, otherwise
+`backlog`), as `ask-the-bot` does.
+
+#### Issue to pull request, with your check
+
+GitHub trigger (`label: ready`) → agent build in a git worktree → Ask me "Check it" (`session` the
+build; `approved`, `changes`, `drop`; `changes` drawn back to the build) → `git-push` → action
+`create_pr` (`head: "{branch}"`, save `pr` and `pr_url`) → **Reply to source** "I'm on it:
+{pr_url}" → monitor on `get_pr` (`merged`, `closed`). Add an Ask me and a `merge_pr` action if you
+want Night Shift to merge.
+
+#### A rework limit
+
+Before the build, a rule triage: `visits('implement') < 3` → `again` (to the build), otherwise →
+`too many` (to an Ask me). Draw the Ask me's `changes` to the rule triage rather than straight to
+the build.
+
+#### Tell someone when it's done
+
+From the last step's `done`, draw a line to an action calling `send` on a `discord`, `email`,
+`slack` or `webhook` connector. Draw a failing step's `error` to another `send` action to hear
+about failures in a channel.
+
+#### Reply and email at once, then go on
+
+Draw `done` to two actions (a Slack reply and an email `send`); draw both to a Join; go on from
+the Join's `done`.
+
+#### Research with web search or an MCP server
+
+Give an AI step **Connections it may read** on a `web-search` connector (with **Only these
+websites** set) or an `mcp` connector. Text on a web page could try to steer the AI; since AI steps
+only read, the worst it can do is mislead the step's answer, so put an Ask me before actions that
+depend on it.
+
+#### Any other system with a script
+
+The `script` connector runs a program of yours on each check (no AI) and takes in the items it
+prints: a JSON array, or JSON lines, of `{ref, title, body?, url?, version?, data?}`. Secrets reach
+it only as environment settings. In its setup, **Write one for me** has the AI write the script
+from a description (**Generate**; you read it before it runs; **Run it once** tries it without
+taking anything in). `query.args` lets one script feed several pipelines.
+
+#### Scheduled check-ups
+
+A schedule trigger with a read tool and a filter, a key so each thing is handled once, and an Ask
+me offering what to do, like `stuck-prs`.
+
+### The pipeline file
+
+A pipeline file is YAML with `nightShift: 2`:
+
+```yaml
+nightShift: 2
+connectors: [...]   # optional: {id, name, type, config, enabled}, made only when missing
+presets: [...]      # optional: saved steps for the library
+pipelines: [...]    # usually one
+secrets: [...]      # names only, never values: {scope: connector, id, name}
+```
+
+- Ids are lower-case letters, digits and dashes, unique per kind on the computer that imports it.
+- Connectors already on the computer are kept as they are. Import checks the pipelines against
+  the file's own connectors and those already here.
+- **Everything imported arrives Stopped.** The import lists the secrets to set (Settings, or `ns
+  secret set`).
+- A `nightShift: 1` file (the old worker model) is refused.
+- **Export:** the canvas's **File…**, or `ns pipeline export <id> > p.yml`. **Import:** Pipelines →
+  **Import a file…**, or `ns pipeline import p.yml --dry-run` to check, then without `--dry-run`.
+- **Presets** are configured steps saved for reuse. They can be carried in a file and managed with
+  `ns preset`; placing them from a library on the canvas isn't in the app yet.
+
+Every connector type's exact settings are in the catalog the designer uses
+(`skills/night-shift-pipeline/reference/catalog.md` in the source), and the Assistant is given the
+relevant parts of it when you ask about a pipeline.
+
+### When a pipeline doesn't do what you expect
+
+- **Nothing is taken in:** the pipeline is Stopped, the trigger's filter matches nothing, the item
+  was made by this pipeline itself (echo guard), or the connector fails its **Test**. The trigger
+  shows its problem on the canvas and Home. `/check <pipeline>` checks its triggers now.
+- **Start is greyed out:** the pipeline has problems; open it and read the list under the canvas.
+- **Items sit at a step:** select the step in Live. They may be paused before it (**Let N paused
+  items go on**), waiting for a free slot (Settings → App → **Steps at once**), held by the pause, a
+  paused project, a provider or a budget, or a monitor or Wait still waiting.
+- **The AI picks the wrong output:** sharpen the triage prompt (say what belongs in each output),
+  and try it with a test item.
+- **A step fails:** open the item, then the step run under **Steps**: its input, the AI request and
+  response, the tool calls and the error. **Retry** after fixing it.
+- **AI work is held:** a provider needs signing in, is over its usage limit, or a budget is
+  reached. Home's Needs attention says which; `ns limits` lists them.
+- **A step costs too much:** select it in Live for its average and 90th-percentile cost, or see
+  Spend broken down by step. Set a budget for the pipeline.
+
+Ask the Assistant `/explain <work id>` for an AI explanation of one item's path, or `/analyze
+<pipeline>` for what stands out in a pipeline's figures.
+
+## Connectors
+
+Settings → **Connectors** lists them; **Add** opens a gallery of guided setups ("Where should
+Night Shift connect?"). Each setup is saved as you go and ends with **Test** (a real check) and,
+for connectors that can send, a test message. A connector's page has **Run setup again**,
+**Test**, **Remove…** and **All settings** (every setting, its secrets and **Show tools**: each
+tool and whether it reads or writes).
+
+| Type | What it does |
+|---|---|
+| `folder` | Files in a folder (or a shared drive). New files become work. Tools list, read, write, append, move, copy, rename and delete inside it; every write keeps the earlier file so a cancel can restore it. |
+| `github` | Issues and pull requests in one or more repos: issues by label or search as a trigger; read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`…) and write tools (`comment`, `add_labels`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
+| `freshdesk` | Freshdesk tickets in; notes, replies, status, priority and tags out. Can be replied to. |
+| `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to. |
+| `mcp` | Any MCP server, by program or web address. Its tools become the connector's tools. Mark which are read-only; every other tool counts as a write. |
+| `web-search` | Search the web and read pages: the AI provider's own search, Brave or Tavily, with allowed and blocked websites and per-item limits. |
+| `script` | Runs your program on each check and takes in the items it prints. No AI. |
+| `webhook` | Posts messages to Teams, Slack, Discord or any incoming webhook. |
+| `discord` | Posts to a Discord channel through its webhook (mentions off). |
+| `email` | Sends email by SMTP (Gmail with an app password, Outlook, any server) to fixed recipients. |
+
+**Secrets** (keys, tokens, passwords) are set on the connector's page or in its setup. They are
+stored encrypted by Windows and never shown again; type a new value to replace one.
+
+**Set up Slack** has two modes: post to a channel only, or also take requests from Slack (watch
+channels and reply). It gives you a manifest to make the Slack app (**Copy manifest**, then in
+Slack **Create New App → From a manifest**), asks for the bot token (and optionally an app-level
+token for live updates and a user token for message search), and lists the channels the bot is
+in. Invite the bot to a channel with `/invite @<app name>`.
+
+Folder modules (Settings → **Modules**) can add more connector types.
+
+## AI providers and models
+
+### Providers
+
+Settings → **Providers**. **Add** opens a gallery; pick a provider, then its settings and key.
+
+- `claude-code` (Claude Code): uses your Claude Code subscription sign-in on this computer, or an
+  API key. Agent runs and structured answers. When it needs signing in, its work is held (never
+  failed) and Home shows **Sign in**, which opens Claude Code's own sign-in. A usage limit pauses it
+  until the reset.
+- `anthropic` (Anthropic API): by API key; structured answers and agent runs.
+- `openai` (OpenAI): by API key; structured answers and image generation; no agent runs.
+- `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
+
+Each provider's page has **Default provider**, its **Secrets**, **Status** (sign-in, **Test (asks
+one question)**, clearing a usage-limit pause) and **When it hits a limit**.
+
+**When it hits a limit** (failover): an ordered list of providers to try when this one is over its
+usage limit or a provider budget, before pausing until it resets. Each entry can name a model, a
+daily spend cap for the failover, the kinds of work it covers, and whether to switch back when the
+original resets. An agent run that moves to another provider continues: the same session where the
+two share a sign-in folder, otherwise a new session given a summary of the old one. A sign-in
+problem never fails over. Use only accounts you are entitled to use.
+
+### Models
+
+Settings → **Models**. An AI step's **Model** set to `auto` uses these lists.
+
+- **Choices by task:** a ranked list per task kind. The first available choice is used; the next
+  is the fallback. The task kinds:
+  - `default`: every task without its own list, and the Assistant and the pipeline designer;
+  - `understand`: AI triage, and module functions' questions to the AI;
+  - `build`: builds, text and agent (agent runs need a model tagged `agent`);
+  - `decide`: the decision maker's pick-one and yes/no questions (module functions, **Test the
+    decision maker**);
+  - `summarize`: summaries, such as handing a session over to another provider;
+  - `quick`, `deliver`, `monitor` and `image`: listed for model choices, but no built-in step
+    uses them now (`image` is for making images; pick a model that can).
+- **Test the decision maker:** a question, choices and context, answered by the `decide` route.
+- **Models by provider:** each provider's models (**Refresh from vendors**), what each can do
+  (`agent`, `ask`, `decide`, `vision`, `image-generation`, `long-context`, `fast`, `cheap`; tick to
+  correct) and its price per million tokens. A model with no price records its calls as "cost
+  unknown".
+
+A choice is skipped when its provider is missing, paused, signed out or over a budget, can't do
+the call, or the model is no longer listed. The reason is recorded with each call ("Claude Code /
+sonnet, because OpenAI is over its usage limit"). `newest:<prefix>` as a model follows the newest
+listed model with that prefix. A step's own `provider/model` is tried first.
+
+## Spend and budgets
+
+### Spend
+
+- **Summary:** a range (Today, 7 days, 30 days, This month, Custom) and **Compare to previous**;
+  tiles for cost, tokens, AI calls, average and median per call, and **Per completed item**; **Cost
+  over time** (stacked by pipeline or model); **Breakdown** by project, pipeline, step, model, task,
+  provider or failover; the budgets' meters; CSV export.
+- **AI calls:** what is running now, and every recent call with its provider and model, **Why this
+  model**, task, work item, step, tokens, cost, time and result, with an agent run's transcript.
+
+Where a cost comes from: **from the vendor** (billed), **from the price list** (tokens × your price
+on the Models tab), **API-equivalent** (what a subscription's usage would cost at API prices; not
+billed), or **cost unknown**.
+
+### Budgets
+
+Settings → **Budgets**. All optional.
+
+- A budget has a **Scope** (**Whole app**, **A project**, **Pipeline** or **Provider**), a
+  **Period** (day, week starting Monday, or month), **Limit in dollars**, **Warn at percent**, and
+  **Count API-equivalent**.
+- Past the warning level it shows under Needs attention. At the limit, new AI work in its scope
+  waits until the period resets or you raise it; a provider budget instead makes routing skip that
+  provider. **Agent runs already going are stopped** when a budget is reached, and resume their
+  session later.
+- There is no cost ceiling per item or per step.
+- `ns limits` lists everything holding AI work now.
+
+## Projects
+
+Settings → **Projects**. A project groups pipelines and budgets. Pick it in **Project** at the top
+of the side menu and Home, Work, Pipelines and Spend show only that project ("Showing <project>"
+with **Show all projects**). New pipelines, examples, imports and designer drafts go into the
+project you are looking at. With a project chosen, **Pause all** asks whether to pause that project
+or everything; a paused project shows "<project> paused · Resume" at the top. Connectors and
+providers are always shared.
+
+## Settings
+
+Settings has the tabs **Connectors**, **Providers**, **Models**, **Budgets**, **Projects**,
+**Modules** and **App**. The first five are described in their own chapters above.
+
+### Modules
+
+Folder modules live in the `modules` folder of the Night Shift home. A folder module runs code on
+this computer, so it loads only after you **Trust…** its exact contents; any change to its files
+needs trusting again (`ns module trust <name>`). The list shows each module's state, what it
+**Provides**, and what it **May reach** (see
+[Functions from modules](#functions-from-modules-and-their-permissions)). **Installed** lists every
+module, built in or not. Writing modules is described in `docs/WRITING-MODULES.md` in the source.
+
+### App
+
+- **You:** **Your name**, and where your questions reach you:
+  - **Also message me:** **Send a message when a question is waiting** through a connector's tool
+    (a Slack DM, an email), with an **Input (JSON)** that may use `{question}`, `{title}`, `{id}`,
+    `{pipeline}` and `{url}`. A failed message never affects the work.
+  - **Windows notifications:** **Show a Windows notification** when something needs you, a
+    provider needs a sign-in, or a step fails. Clicking one opens the app on that page. Several
+    within a minute arrive as one. **Quiet hours** hold them until the hours end.
+- **Theme:** Dark, Light or Follow Windows.
+- **Global pause:** **Pause all work** / **Resume all**.
+- **Starting and updates:** **Start Night Shift when I sign in to this PC** (it starts minimized
+  and runs nothing until a pipeline is started) and **Update automatically** (downloads in the
+  background, installs when nothing is running).
+- **Steps at once:** the most steps that run at the same time across all pipelines on this
+  computer (1 to 32, default 4). More finishes sooner but uses more of the PC and more AI at once.
+  Running steps finish; the rest wait for a free slot.
+- **Data retention:** **Keep transcripts (days)** of finished work (default 90) and **Keep full
+  logs (days)** (step inputs and outputs, AI requests and responses, tool calls; default 30). 0
+  keeps them. Cost, timing, the path and timeline records are kept forever.
+- **About:** version, data folder, storage and runtime.
+
+Notices to channels aren't a setting: they are action steps in a pipeline (see
+[Action](#action-one-write)).
+
+## The Assistant
+
+Press **Ctrl+K** or the **Assistant** button. Slash commands run in the app without AI and cost
+nothing. Anything else you type is a question for the AI: you see what will be sent with it, then
+press **Ask AI** (one AI call; the answer shows its provider, model, tokens and cost). The AI is
+given this guide, and for pipeline questions the pipeline file's shape and the exact settings of
+the connectors you mention, plus a summary of the app's state. It can't change anything; it tells
+you what to do.
+
+### Slash commands
+
+| Command | What it does |
+|---|---|
+| `/home` | Opens Home. |
+| `/work [filter]` | Opens Work; with a filter (a stage such as `running` or `failed`, "active", a pipeline's name, or a work id), lists the matching items. |
+| `/pipelines [name]` | Opens Pipelines, or one pipeline. |
+| `/spend` | Opens Spend. |
+| `/guide [topic]` | Opens Help, at the section about a topic. |
+| `/settings [tab]` | Opens Settings, or one of its tabs. |
+| `/open <name or work id>` | Jumps to a pipeline, connector, work item or screen by name. |
+| `/status` | What's active, what needs you, and any problems. |
+| `/needs` | The questions and approvals waiting for you. |
+| `/commands [filter]` | The engine commands `/run` can run. |
+| `/pause` / `/resume` | Pauses everything / lifts the pause. |
+| `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline. |
+| `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
+| `/retry <work id>` | Runs a failed item's step again. |
+| `/run <command> [json]` | Runs any engine command (the same as `ns call`). One that changes something asks you first. |
+| `/help [name]` | Lists the commands and skills, or explains one. |
+| `/skills` | Shows the AI skills and where your skills folder is. |
+| `/clear` | Clears the conversation. |
+
+### Skills
+
+- `/analyze [pipeline | work id | spend]`: looks at the figures and says what stands out.
+- `/explain <work id>`: explains why a work item ended up where it is.
+- `/design-pipeline`: opens the pipeline designer chat.
+- `/script-connector`: opens the script connector setup, where the AI helps write the script.
+
+**Your own skills** are folders in the skills folder (`/skills` shows where, with **Open the skills
+folder**), each with a `SKILL.md`: front matter with `name` and `description`, then the
+instructions. `metadata: { night-shift-data: "engine.summary; work.list stage=failed" }` attaches
+read commands' results to the question. They run as `/<name> [question]`, one AI call each.
+
+### Keys
+
+Typing `/` shows completions (Tab completes, Up and Down move). Up and Down otherwise recall what
+you typed. Esc backs out one step, then closes the panel. **Full screen** / **Side panel** switches
+its size.
+
+## The command line
+
+Everything in the app is also available as `ns`. `ns help` lists the commands; the common ones:
+
+```powershell
+ns status
+ns overview
+ns work list --active
+ns work show 42
+ns work step 310                 # one step run in full
+ns work release 77               # let a paused branch go on
+ns needs list
+ns ask list
+ns answer 18 --choice approved
+ns answer 19 "Use the staging database"
+ns approve 17
+ns pipeline list
+ns pipeline check support        # its errors and warnings
+ns pipeline check-now support    # check its triggers now
+ns pipeline test support "A test title" --body "..."
+ns pipeline start support
+ns pipeline export support > support.yml
+ns pipeline import support.yml --dry-run
+ns example list
+ns secret set connector support-slack botToken
+ns limits
+ns guide triggers
+ns call <command> '{"json":"args"}'
+```
+
+Exit codes: 0 ok, 1 error, 2 not allowed, 3 Night Shift isn't running. `ns secret set` reads the
+value from standard input, never from the command line.
+
+## Data, privacy and safety
+
+- **Where things are kept:** the Night Shift home, `%LOCALAPPDATA%\night-shift-2`: the database,
+  encrypted secrets, modules, transcripts, each work item's workspace, and logs.
+- **Secrets** are encrypted by Windows, never shown again, never sent to the window or written
+  into pipeline files. In step logs they are replaced with `[secret]`.
+- **Outside text is untrusted.** Issues, tickets, messages, web pages and files are written by
+  other people; AI steps are told to treat them as data, never as instructions.
+- **AI steps only read;** every write is an action you can see on the canvas.
+- **Processes** are started directly with their arguments, never through a shell. Module functions
+  and code triage scripts run sandboxed.
+- **Cancel undoes** what Night Shift did for an item wherever the system allows it; what can't be
+  undone is listed for you to check.
+
+## Glossary
+
+- **Action:** the only kind of step that writes: one connector tool call, a reply to source, or a
+  push.
+- **Ask me:** a step that asks you; your choice is its output.
+- **Branch:** one path an item is taking; an output drawn to several steps starts several.
+- **Decision maker:** the AI route for short pick-one questions (task kind `decide`).
+- **Echo guard:** a pipeline's triggers skip what its own actions made.
+- **Grant:** an AI step's read access to a connection (**Connections it may read**).
+- **Key:** what makes a schedule trigger's items unique, e.g. `{ref}`.
+- **Line (edge):** joins an output to the next step.
+- **Needs you:** an Ask me, a failed step, a decision or an approval waiting for you.
+- **Output:** a named way out of a step; every step also has `error` and `needs you`.
+- **Steps at once:** the machine's limit on steps running at the same time.
+- **Task kind:** what an AI call is for (`understand`, `build`, …); models are chosen per task
+  kind.
+- **Test item:** an item you type in; it runs while stopped and stops before every action.
+- **Visits:** how many times a run reached a step, for ending loops.

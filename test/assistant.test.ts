@@ -176,7 +176,7 @@ describe("assistant.ask", () => {
 
   it("makes one AI call and returns the model, tokens and cost recorded for it", async () => {
     const { run, calls } = setup();
-    const r = await run("assistant.ask", { text: "What is going on?", attach: [{ cmd: "engine.summary" }], history: [{ who: "you", text: "earlier question" }, { who: "ai", text: "earlier answer" }, { who: "tool", text: "ignored" }] });
+    const r = await run("assistant.ask", { text: "What is going on?", attach: [{ cmd: "engine.summary" }], history: [{ who: "you", text: "earlier question" }, { who: "ai", text: "earlier answer" }, { who: "tool", text: "tool-turn-marker" }] });
     expect(r.ok, JSON.stringify(r.error)).toBe(true);
     const a = r.result;
     expect(st.asks).toHaveLength(1);
@@ -195,7 +195,7 @@ describe("assistant.ask", () => {
     expect(req.prompt).toContain('<data command="engine.summary">');
     expect(req.prompt).toContain('"needsYou":0');
     expect(req.prompt).toContain("Owner: earlier question");
-    expect(req.prompt).not.toContain("ignored");
+    expect(req.prompt).not.toContain("tool-turn-marker");
     expect(req.prompt).toContain("What is going on?");
     expect(req).not.toHaveProperty("tools");
   });
