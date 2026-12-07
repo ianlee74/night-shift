@@ -18,7 +18,7 @@ import { defineConnector, type ConnectorImpl, type IntakeItem, type UndoHint } f
  *   "New > Text Document" is empty until it's first saved, and is offered once it has content.
  * - `fs.watch` makes polls happen sooner; the poll's full rescan is what counts.
  * - Tools read and change files under the folder only. Paths that leave it (absolute, `..`,
- *   symlinks or junctions) are refused, and `.night-shift/` (claims, trash) is Night Shift's own.
+ *   symlinks or junctions) are refused, and `.night-shift/` (its trash) is Night Shift's own.
  * - There is no built-in layout: what happens to a file afterwards is up to the pipeline.
  */
 
@@ -92,13 +92,6 @@ export default defineConnector({
         .default(true)
         .describe("Notice new files as soon as they appear. Off: the folder is only checked at the regular interval.")
         .meta({ title: "Watch for changes" }),
-      /** A claim file older than this is taken over (a machine that went away). */
-      claimStaleHours: z
-        .number()
-        .positive("Type a number of hours above 0")
-        .default(24)
-        .describe("When several computers share the folder, a file one of them claimed but hasn't touched for this many hours is taken over by another.")
-        .meta({ title: "Take over abandoned claims after (hours)" }),
     }),
   intakeQuery: (z) =>
     z
@@ -125,7 +118,6 @@ export default defineConnector({
       maxFileMb: number;
       settleMs: number;
       watch: boolean;
-      claimStaleHours: number;
     };
     const root = path.resolve(cfg.dir);
     const f = new FolderFs(root);
@@ -292,39 +284,6 @@ export default defineConnector({
         },
       },
 
-      claimMethods: ["claim-file"],
-      async claim(ref, method, holder) {
-        if (method !== "claim-file") throw new Error(`The folder connector can't claim with "${method}"`);
-        const file = f.claimFile(ref);
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        const body = JSON.stringify({ ref, holder, at: new Date().toISOString() });
-        try {
-          fs.writeFileSync(file, body, { flag: "wx" });
-          return true;
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-        }
-        const cur = readClaim(file);
-        if (cur?.holder === holder) return true;
-        const age = Date.now() - (cur ? Date.parse(cur.at) : 0);
-        if (!cur || !(age < cfg.claimStaleHours * 3600_000)) {
-          ctx.log(`taking over a stale claim on ${ref}${cur ? ` (held by ${cur.holder} since ${cur.at})` : ""}`);
-          fs.writeFileSync(file, body);
-          return true;
-        }
-        return false;
-      },
-      async renew(ref, method, holder) {
-        if (method !== "claim-file") return;
-        const file = f.claimFile(ref);
-        if (readClaim(file)?.holder === holder) fs.writeFileSync(file, JSON.stringify({ ref, holder, at: new Date().toISOString() }));
-      },
-      async release(ref, method, holder) {
-        if (method !== "claim-file") return;
-        const file = f.claimFile(ref);
-        if (readClaim(file)?.holder === holder) fs.rmSync(file, { force: true });
-      },
-
       async status() {
         try {
           const st = fs.statSync(root);
@@ -346,14 +305,6 @@ export default defineConnector({
     return impl;
   },
 });
-
-function readClaim(file: string): { holder: string; at: string } | null {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return null;
-  }
-}
 
 /** Matches a `/`-separated relative path against a glob. Dotfiles match only when the glob names them. */
 export function glob(rel: string, pattern: string): boolean {
@@ -409,10 +360,6 @@ export class FolderFs {
     }
     const real = fs.realpathSync.native(probe);
     if (real !== this.realRoot && !real.startsWith(this.realRoot + path.sep)) throw new PathError("That path leads outside the folder (a link or junction)");
-  }
-
-  claimFile(ref: string) {
-    return path.join(this.root, RESERVED, "claims", `${createHash("sha256").update(ref).digest("hex").slice(0, 32)}.json`);
   }
 
   /** Every regular file under `dir`, skipping links and `.night-shift/`. */

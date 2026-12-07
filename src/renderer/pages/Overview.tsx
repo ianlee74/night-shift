@@ -180,9 +180,6 @@ const CAUSE: Record<AttentionGroup["kind"], (n: number) => string> = {
   failed: (n) => `${n} failed ${n === 1 ? "item" : "items"} this week`,
   approvals: (n) => `${n} ${n === 1 ? "approval" : "approvals"} waiting`,
   questions: (n) => `${n} ${n === 1 ? "question" : "questions"} for you`,
-  verify: (n) => `${n} ${n === 1 ? "item" : "items"} waiting for your check`,
-  unrouted: (n) => `${n} waiting with no builder that takes ${n === 1 ? "it" : "them"}`,
-  overdue: (n) => `${n} over the expected time`,
   costly: (n) => `${n} costing far more than usual`,
 };
 
@@ -278,11 +275,8 @@ function SystemRow({ p }: { p: Problem }) {
 const ROW: Record<AttentionGroup["kind"], { page: "needs" | "work"; label: string }> = {
   approvals: { page: "needs", label: "Review" },
   questions: { page: "needs", label: "Answer" },
-  verify: { page: "needs", label: "Check" },
   failed: { page: "work", label: "Retry" },
-  overdue: { page: "work", label: "Open" },
   costly: { page: "work", label: "Open" },
-  unrouted: { page: "work", label: "Open" },
 };
 
 /** One cause of trouble: a row per work item, each a link into Work with one action. */

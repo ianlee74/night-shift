@@ -303,7 +303,7 @@ function DoneStep({ id, name, next, onBack, onDone }: { id: string; name: string
         <div data-testid="wizard-tools">
           {reads.length > 0 && (
             <>
-              <p className="cap">Workers will be able to read</p>
+              <p className="cap">Pipeline steps will be able to read</p>
               {list(reads)}
             </>
           )}

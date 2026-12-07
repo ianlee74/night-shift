@@ -444,7 +444,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
 
             {s.kind === "ask" && (
               <>
-                <Field label="Question" help="Sent to you (Settings → App → Owner). {field} fills in fields.">
+                <Field label="Question" help="Sent to you (Settings → App → You). {field} fills in fields.">
                   <textarea value={s.question ?? ""} onChange={(e) => set({ question: e.target.value })} data-testid="ask-question" />
                 </Field>
                 <Field label="Checklist">
