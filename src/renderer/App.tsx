@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
-import { cls, NavContext, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
+import { cls, NavContext, onDesignInAssistant, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
 import { Help } from "./pages/Help";
 import { Overview } from "./pages/Overview";
 import { Assistant } from "./assistant/Assistant";
@@ -67,6 +67,9 @@ export function App() {
       }),
     [],
   );
+
+  // Pipelines → Design a pipeline… opens the Assistant (which starts designing).
+  useEffect(() => onDesignInAssistant(() => setPalette(true)), []);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {

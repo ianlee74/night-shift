@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { cls, fingerprint, offerChange, PAGES, pipelineEditor, useNav, useProject, when, type PageId, type Params, type Viewing } from "../lib";
+import { cls, fingerprint, offerChange, onDesignInAssistant, PAGES, pipelineEditor, useNav, useProject, when, type PageId, type Params, type Viewing } from "../lib";
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
-import { DesignChat } from "../pages/DesignChat";
+import { putInProject } from "../pages/pipeline/parts";
 import { analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type Named, type SlashCommand } from "./slash";
 import "./assistant.css";
 
@@ -33,6 +33,13 @@ import "./assistant.css";
  *
  * With a project chosen in the side menu, /status, /work, /needs and the figures sent with a
  * question or /analyze follow it, and a line under the header says so.
+ *
+ * /design-pipeline (or Pipelines → Design a pipeline…) turns the open conversation into a pipeline
+ * design: from then on what's typed goes to the designer's AI (the host's design chat, given the
+ * conversation so far), and its draft shows as a card with Import. Slash commands still work; Stop
+ * designing goes back to plain questions. It's all one conversation, saved in History like any
+ * other; reopened after the designer's chat is gone (a restart), the next message starts a new one
+ * with the conversation and the draft so far.
  */
 
 interface EngineCommand {
@@ -49,7 +56,7 @@ interface Skill {
   summary: string;
   usage: string;
   source: "built-in" | "yours";
-  kind: "ai" | "opens";
+  kind: "ai" | "opens" | "design";
   data: Attach[];
   file?: string;
   problem?: string;
@@ -127,6 +134,29 @@ interface SessionInfo {
   messages: number;
 }
 type Turn = { who: "you" | "ai"; text: string };
+/** What the designer would make from its draft (design.show). */
+interface DraftSummary {
+  pipelines: { id: string; name: string; steps: number; errors: string[]; warnings: string[] }[];
+  connectors: { id: string; name: string; type: string }[];
+  presets: string[];
+  secrets: { scope: string; id: string; name: string }[];
+}
+interface Draft {
+  id: string;
+  path: string;
+  ok: boolean;
+  error?: string;
+  summary?: DraftSummary;
+  checkedAt: number;
+}
+/** A design chat on the host (design.show). */
+interface DesignChat {
+  id: string;
+  messages: { who: "you" | "ai" | "note"; text: string; at: number }[];
+  replying: boolean;
+  draft: Draft | null;
+  imported: { pipelines: string[]; secrets: DraftSummary["secrets"] } | null;
+}
 /** The conversation open in the panel (or one an answer is still on its way to). */
 interface Session {
   id: number | null;
@@ -134,6 +164,8 @@ interface Session {
   history: Turn[];
   /** Saves run one after another, so the first one's id is known to the next. */
   saving: Promise<void>;
+  /** The designer's chat on the host for this conversation, once it has one (not saved: chats end with the app). */
+  chat?: string;
 }
 const newSession = (): Session => ({ id: null, entries: [], history: [], saving: Promise.resolve() });
 
@@ -145,8 +177,14 @@ type Entry = { id: number } & (
   | { kind: "help"; skills: Skill[]; one?: { usage: string; summary: string; detail?: string; ai: boolean } }
   | { kind: "skills"; list: SkillList }
   | { kind: "no-provider" }
-  | { kind: "thinking"; label: string }
+  | { kind: "thinking"; label: string; design?: boolean }
   | { kind: "ai"; answer: Answer }
+  /** From here on the conversation is designing a pipeline (on), or back to questions (off). */
+  | { kind: "design"; on: boolean; chat?: string }
+  /** The designer's reply. */
+  | { kind: "designer"; text: string }
+  /** The designer's draft as last checked, and what was imported from it. */
+  | { kind: "draft"; chat: string; draft: Draft; imported?: { pipelines: string[]; secrets: DraftSummary["secrets"]; project?: string } }
 );
 type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type NewEntry = DistOmit<Entry, "id">;
@@ -257,7 +295,6 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   const [text, setText] = useState("");
   const [full, setFull] = useState(false);
   const { width, handle } = usePanelWidth();
-  const [designing, setDesigning] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [asking, setAsking] = useState(false);
   const [skills, setSkills] = useState<SkillList | null>(null);
@@ -281,6 +318,19 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   const recall = useRef(-1);
   /** The change last put in an editor: which pipeline, the fingerprint it was made from, and its own. */
   const lastApplied = useRef<{ pipeline: string; base: string; fp: string } | null>(null);
+  /** The design chat replying now, and what it's doing (from the tools it calls). */
+  const [replying, setReplying] = useState<string | null>(null);
+  const [doing, setDoing] = useState<string | null>(null);
+  /** A draft card's Check again or Import is running: its buttons wait. */
+  const [drafting, setDrafting] = useState(false);
+  /** Whether the conversation on screen is designing a pipeline: its last design marker says so. */
+  const designing = useMemo(() => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i]!;
+      if (e.kind === "design") return e.on;
+    }
+    return false;
+  }, [entries]);
 
   const add = useCallback((e: NewEntry) => {
     const id = ++seq.current;
@@ -319,7 +369,6 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     setSessionId(s.id);
     setEntries(s.entries);
     setPending(null);
-    setDesigning(false);
     setBrowsing(null);
     setSaveError(null);
   }, []);
@@ -329,7 +378,10 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       if (session.current.id === id) return setBrowsing(null);
       if (asked.current?.id === id) return show(asked.current);
       const r = await exec<{ id: number; entries: Entry[]; history: Turn[] }>("assistant.session", { id });
-      show({ id: r.id, entries: r.entries.filter((x) => x && x.kind !== "thinking"), history: r.history, saving: Promise.resolve() });
+      const entries = r.entries.filter((x) => x && x.kind !== "thinking");
+      // The designer's chat it had, if it's still running (it's checked before use).
+      const chat = [...entries].reverse().find((x): x is Extract<Entry, { kind: "design" }> => x.kind === "design" && !!x.chat)?.chat;
+      show({ id: r.id, entries, history: r.history, saving: Promise.resolve(), ...(chat ? { chat } : {}) });
     },
     [show],
   );
@@ -353,8 +405,8 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     input.current?.focus();
   }, [open, loadSkills, loadCommands]);
   useEffect(() => {
-    if (open && !designing) input.current?.focus();
-  }, [open, designing, full]);
+    if (open) input.current?.focus();
+  }, [open, full]);
   useEffect(() => {
     const el = log.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -363,7 +415,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   const names = useMemo(
     () => [
       ...COMMANDS.map((c) => ({ name: c.name, usage: c.usage, summary: c.summary })),
-      ...(skills?.skills ?? []).filter((s) => !COMMANDS.some((c) => c.name === s.name)).map((s) => ({ name: s.name, usage: s.usage, summary: s.summary, ai: s.kind === "ai" })),
+      ...(skills?.skills ?? []).filter((s) => !COMMANDS.some((c) => c.name === s.name)).map((s) => ({ name: s.name, usage: s.usage, summary: s.summary, ai: s.kind !== "opens" })),
     ],
     [skills],
   );
@@ -485,6 +537,168 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     }
   };
 
+  // ── designing a pipeline ──
+
+  /** Changes a conversation's entries, whether it's on screen or not (an answer may land after the owner moved on). */
+  const change = (s: Session, f: (xs: Entry[]) => Entry[]) => {
+    if (session.current === s) return setEntries(f);
+    s.entries = f(s.entries);
+    save(s);
+  };
+  const nextId = (s: Session) => (session.current === s ? ++seq.current : s.entries.reduce((n, x) => Math.max(n, x.id), 0) + 1);
+  const addTo = (s: Session, e: NewEntry) => {
+    const id = nextId(s);
+    change(s, (xs) => [...xs, { ...e, id } as Entry]);
+  };
+  /** Shows the draft as last checked: the card moves to the end when it changes. */
+  const showDraft = (s: Session, chat: string, d: Draft) =>
+    change(s, (xs) => {
+      const old = xs.find((x): x is Extract<Entry, { kind: "draft" }> => x.kind === "draft" && x.draft.id === d.id);
+      if (old && old.draft.checkedAt === d.checkedAt && old.chat === chat) return xs;
+      const id = session.current === s ? ++seq.current : xs.reduce((n, x) => Math.max(n, x.id), 0) + 1;
+      return [...xs.filter((x) => x !== old), { id, kind: "draft", chat, draft: d } as Entry];
+    });
+
+  /** Turns the open conversation into a pipeline design (Pipelines' button, or /design-pipeline). */
+  const startDesign = useCallback(() => {
+    setBrowsing(null);
+    setPending(null);
+    if (!designing) add({ kind: "design", on: true });
+    input.current?.focus();
+  }, [add, designing]);
+  useEffect(() => onDesignInAssistant(startDesign), [startDesign]);
+
+  /** This conversation's design chat on the host: the one it has if that's still running, or a new one given the conversation and draft so far. */
+  const designChat = async (s: Session): Promise<string> => {
+    if (s.chat) {
+      try {
+        await exec("design.show", { id: s.chat });
+        return s.chat;
+      } catch (err) {
+        if ((err as Failed).code !== "not_found") throw err;
+      }
+    }
+    const drafts = s.entries.filter((x): x is Extract<Entry, { kind: "draft" }> => x.kind === "draft");
+    const last = drafts.at(-1);
+    const c = await exec<DesignChat>("design.start", { project: project.id ?? undefined, history: s.history, draft: last && !last.imported ? last.draft.id : undefined });
+    s.chat = c.id;
+    // Kept on the conversation's latest design marker, so reopening it from History goes back to this chat.
+    change(s, (xs) => {
+      const i = xs.map((x) => x.kind).lastIndexOf("design");
+      return i < 0 ? xs : xs.map((x, j) => (j === i ? ({ ...x, chat: c.id } as Entry) : x));
+    });
+    if (c.draft) showDraft(s, c.id, c.draft);
+    return c.id;
+  };
+
+  /** Waits for the design chat's reply to end, showing its draft as it's checked. */
+  const designReply = (s: Session, chat: string) =>
+    new Promise<DesignChat>((resolve, reject) => {
+      let done = false;
+      const look = () =>
+        exec<{ chat: DesignChat }>("design.show", { id: chat })
+          .then(({ chat: c }) => {
+            if (done) return;
+            if (c.draft) showDraft(s, chat, c.draft);
+            if (!c.replying) (done = true, off(), resolve(c));
+          })
+          .catch((err) => {
+            if (!done) (done = true, off(), reject(err));
+          });
+      const off = window.nightShift.on("design.changed", (d) => {
+        if ((d as { id?: string })?.id === chat) void look();
+      });
+      void look();
+    });
+
+  /** What's typed while designing: sent to the designer, whose reply lands in the conversation it was sent from. */
+  const designSay = async (msg: string) => {
+    if (asking) return note("The AI is still answering.", "bad");
+    const list = await loadSkills().catch(() => skills);
+    if (list && list.providers === 0) return void add({ kind: "no-provider" });
+    const mine = session.current;
+    asked.current = mine;
+    const waitId = add({ kind: "thinking", label: "The designer is thinking", design: true });
+    setAsking(true);
+    setDoing(null);
+    try {
+      const chat = await designChat(mine);
+      const was = (await exec<{ chat: DesignChat }>("design.show", { id: chat })).chat;
+      const before = was.messages.length;
+      await exec("design.say", { id: chat, text: msg });
+      setReplying(chat);
+      const c = await designReply(mine, chat);
+      const said = c.messages.slice(before).filter((m) => m.who !== "you");
+      const reply = said.filter((m) => m.who === "ai").map((m) => m.text).join("\n\n");
+      mine.history = [...mine.history, { who: "you", text: msg }, ...(reply ? [{ who: "ai" as const, text: reply }] : [])];
+      for (const m of said) addTo(mine, m.who === "ai" ? { kind: "designer", text: m.text } : { kind: "note", ai: true, text: m.text, tone: /failed/.test(m.text) ? "bad" : undefined });
+      // A draft checked during this reply goes under it, since the reply talks about it.
+      const d = c.draft;
+      if (d && (d.id !== was.draft?.id || d.checkedAt !== was.draft?.checkedAt))
+        change(mine, (xs) => {
+          const card = xs.find((x) => x.kind === "draft" && x.draft.id === d.id);
+          return card ? [...xs.filter((x) => x !== card), card] : xs;
+        });
+    } catch (e) {
+      if ((e as Failed).code === "no_provider") addTo(mine, { kind: "no-provider" });
+      else addTo(mine, { kind: "note", ai: true, tone: "bad", text: (e as Error).message, actions: [{ label: "Open AI calls", go: { page: "runs" } }] });
+    } finally {
+      if (session.current === mine) drop(waitId);
+      else change(mine, (xs) => xs.filter((x) => x.kind !== "thinking"));
+      asked.current = null;
+      setReplying(null);
+      setAsking(false);
+    }
+  };
+  // A plain word on what the designer is doing, from the tool it called.
+  useEffect(() => {
+    if (!replying) return;
+    return window.nightShift.on("design.event", (ev) => {
+      const e = ev as { chat?: string; type?: string; text?: string };
+      if (e.chat !== replying || e.type !== "tool" || !e.text) return;
+      const next = activity(e.text);
+      if (next) setDoing(next);
+    });
+  }, [replying]);
+
+  /** The draft card's Check again: checks the file again (in a new design chat if this one is gone). */
+  const checkDraft = async (d: Extract<Entry, { kind: "draft" }>) => {
+    const mine = session.current;
+    const chat = await designChat(mine);
+    if (chat === d.chat) showDraft(mine, chat, await exec<Draft>("design.check", { id: chat }));
+  };
+  /** The draft card's Import: imports exactly what the card shows, stopped, into the project being looked at. */
+  const importDraft = async (d: Extract<Entry, { kind: "draft" }>) => {
+    const mine = session.current;
+    const chat = await designChat(mine);
+    const now = (await exec<{ chat: DesignChat }>("design.show", { id: chat })).chat.draft;
+    if (chat !== d.chat || !now || now.id !== d.draft.id || now.checkedAt !== d.draft.checkedAt) {
+      if (now) showDraft(mine, chat, now);
+      return note("The draft was checked again. Look over the card, then click Import again.");
+    }
+    let r: { pipelines: string[]; secrets: DraftSummary["secrets"] };
+    try {
+      r = await exec("design.import", { id: chat });
+    } catch (err) {
+      // The file changed since the card was shown: show the new check.
+      const c = (await exec<{ chat: DesignChat }>("design.show", { id: chat }).catch(() => null))?.chat;
+      if (c?.draft) showDraft(mine, chat, c.draft);
+      throw err;
+    }
+    const where = project.id ? project.name : undefined;
+    let placed = true;
+    if (project.id) await putInProject(project.id, { pipelines: r.pipelines }).catch((err) => ((placed = false), note(`It was imported, but couldn't all be added to ${project.name}: ${(err as Error).message}. Add it in Settings → Projects.`, "bad")));
+    change(mine, (xs) => xs.map((x) => (x.kind === "draft" && x.draft.id === d.draft.id ? ({ ...x, imported: { ...r, ...(where && placed ? { project: where } : {}) } } as Entry) : x)));
+    note(
+      `Imported${where && placed ? ` into ${where}` : ""}, stopped. Open it to try a test item, then Start it.`,
+      "ok",
+      [
+        ...r.pipelines.map((p): Action => ({ label: `Open ${p}`, go: { page: "pipelines", params: { id: p } } })),
+        ...(r.secrets.length ? [{ label: "Set secrets…", go: { page: "settings" as PageId, params: { tab: r.secrets[0]!.scope === "provider" ? "providers" : "connectors", id: r.secrets[0]!.id } } }] : []),
+      ],
+    );
+  };
+
   const runEngine = async (cmd: string, args: Record<string, unknown>) => {
     const value = await exec(cmd, args);
     add({ kind: "result", title: `${cmd}${showArgs(args)}`, value });
@@ -512,14 +726,18 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     const s = all.find((x) => x.name === q);
     if (s) {
       const detail = [
-        s.kind === "ai" ? "Uses AI: one call, listed with its cost in AI calls." : "Opens a screen in the app; nothing is asked until you send a message there.",
+        s.kind === "ai"
+          ? "Uses AI: one call, listed with its cost in AI calls."
+          : s.kind === "design"
+            ? "Carries on this conversation as a pipeline design: each message you send then is one call to the designer's AI, listed with its cost in AI calls."
+            : "Opens a screen in the app; nothing is asked until you send a message there.",
         s.data.length ? `Attaches: ${s.data.map((d) => d.cmd).join(", ")}.` : "",
         s.file ? `Your skill, from ${s.file}.` : "",
         s.problem ? `It can't run as written: ${s.problem}` : "",
       ]
         .filter(Boolean)
         .join(" ");
-      return void add({ kind: "help", skills: all, one: { usage: s.usage, summary: s.summary, detail, ai: s.kind === "ai" } });
+      return void add({ kind: "help", skills: all, one: { usage: s.usage, summary: s.summary, detail, ai: s.kind !== "opens" } });
     }
     const engine = (commands.length ? commands : await loadCommands()).find((x) => x.name.toLowerCase() === q);
     if (engine) return void add({ kind: "help", skills: all, one: { usage: `/run ${engine.name} [json]`, summary: engine.summary, detail: engine.access === "write" ? "It changes something, so /run asks you to confirm first." : "It only reads, so /run runs it straight away.", ai: false } });
@@ -615,9 +833,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   /** A built-in or owner skill typed by name. */
   const runSkill = async (s: Skill, rest: string) => {
     if (s.name === "design-pipeline") {
-      setDesigning(true);
-      setFull(true);
-      return note("Opened the pipeline designer. It asks nothing until you send it a message; its AI calls are listed under Spend.");
+      if (designing) return note("This conversation is already designing a pipeline: say what you want.");
+      startDesign();
+      // What was typed after it is the first thing said to the designer.
+      if (rest.trim()) await designSay(rest.trim());
+      return;
     }
     if (s.name === "script-connector") {
       go("settings", { tab: "connectors", add: "script" });
@@ -792,13 +1012,12 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     const p = parseInput(raw);
     if (p.kind === "empty") return;
     if (pending) setPending(null);
-    if (designing) setDesigning(false);
     if (typed.current.at(-1) !== raw.trim()) typed.current.push(raw.trim());
     recall.current = -1;
     // /clear starts a new conversation; it isn't part of the old one.
     if (!(p.kind === "slash" && p.name === "clear")) add({ kind: "you", text: raw.trim() });
     try {
-      if (p.kind === "question") await question(p.text);
+      if (p.kind === "question") await (designing ? designSay(p.text) : question(p.text));
       else await slash(p.name, p.rest);
     } catch (e) {
       note((e as Error).message, "bad");
@@ -818,7 +1037,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight + 2, MAX_INPUT_PX)}px`;
     el.style.overflowY = el.scrollHeight + 2 > MAX_INPUT_PX ? "auto" : "hidden";
-  }, [text, width, full, open, browsing, designing]);
+  }, [text, width, full, open, browsing]);
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Ctrl+Enter (Cmd+Enter on a Mac) sends what's typed, or confirms a waiting command when the box is empty.
@@ -895,6 +1114,14 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
           Looking at {project.name}
         </p>
       )}
+      {designing && !browsing && (
+        <p className="as-project small row" data-testid="assistant-designing">
+          <span className="grow">Designing a pipeline: what you type goes to the designer.</span>
+          <button className="link small" data-testid="assistant-stop-designing" disabled={asking} onClick={() => (add({ kind: "design", on: false }), input.current?.focus())} title="Back to asking the Assistant questions, in this same conversation">
+            Stop designing
+          </button>
+        </p>
+      )}
 
       {browsing ? (
         <History
@@ -913,17 +1140,6 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
             }
           }}
         />
-      ) : designing ? (
-        <div className="as-log as-design" data-testid="assistant-log">
-          <DesignChat
-            onBack={() => setDesigning(false)}
-            onOpen={(id) => {
-              setDesigning(false);
-              setFull(false);
-              go("pipelines", { id });
-            }}
-          />
-        </div>
       ) : (
         <div className="as-log" ref={log} data-testid="assistant-log" role="log" aria-live="polite" aria-label="Conversation">
           {entries.length === 0 && !pending && (
@@ -932,7 +1148,18 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
             </p>
           )}
           {entries.map((e) => (
-            <EntryView key={e.id} e={e} onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "providers" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
+            <EntryView
+              key={e.id}
+              e={e}
+              doing={doing}
+              busy={asking || drafting}
+              projectName={project.id ? project.name : null}
+              onDraft={(what, d) => {
+                if (drafting) return;
+                setDrafting(true);
+                void (what === "import" ? importDraft(d) : checkDraft(d)).catch((err) => note((err as Error).message, "bad")).finally(() => setDrafting(false));
+              }}
+              onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "providers" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
           ))}
           {pending && (
             <div className="as-confirm" data-testid="assistant-confirm" role="group" aria-label="Confirm the command">
@@ -991,7 +1218,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
           rows={2}
           autoComplete="off"
           spellCheck={false}
-          placeholder={designing ? "Type a /command to leave the designer" : pending ? "Ctrl+Enter runs it, Esc cancels" : "Ask a question, or type /"}
+          placeholder={pending ? "Ctrl+Enter runs it, Esc cancels" : designing ? "Say what you want the pipeline to do, or type /" : "Ask a question, or type /"}
           role="combobox"
           aria-expanded={options.length > 0}
           aria-controls="assistant-options"
@@ -1012,6 +1239,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         )}
         <div className="as-keys small dim" data-testid="assistant-keys">
           <span>{KEYS}</span>
+          {replying && (
+            <button className="small" data-testid="assistant-stop" onClick={() => void exec("design.stop", { id: replying }).catch((err) => note((err as Error).message, "bad"))} title="Stops the designer's reply">
+              Stop
+            </button>
+          )}
           <button className="primary small" data-testid="assistant-send" disabled={!text.trim() || (asking && parseInput(text).kind === "question")} onClick={() => (send(text), input.current?.focus())} title="Send (Ctrl+Enter)">
             Send
           </button>
@@ -1108,7 +1340,34 @@ function Actions({ actions, onAction }: { actions?: Action[]; onAction(a: Action
 
 const FREE = <div className="as-meta as-free">command · no AI · free</div>;
 
-function EntryView({ e, onAction, onType, onProviders, onCalls, onWork, onFolder }: { e: Entry; onAction(a: Action): void; onType(text: string): void; onProviders(): void; onCalls(): void; onWork(id: number): void; onFolder(): void }) {
+function EntryView({
+  e,
+  doing,
+  busy,
+  projectName,
+  onDraft,
+  onAction,
+  onType,
+  onProviders,
+  onCalls,
+  onWork,
+  onFolder,
+}: {
+  e: Entry;
+  /** What the designer is doing now, for its thinking line. */
+  doing: string | null;
+  /** An answer is on its way, or a draft card's button is running: the draft card's buttons wait. */
+  busy: boolean;
+  /** The project being looked at, where an import goes (null for all projects). */
+  projectName: string | null;
+  onDraft(what: "check" | "import", d: Extract<Entry, { kind: "draft" }>): void;
+  onAction(a: Action): void;
+  onType(text: string): void;
+  onProviders(): void;
+  onCalls(): void;
+  onWork(id: number): void;
+  onFolder(): void;
+}) {
   switch (e.kind) {
     case "you":
       return (
@@ -1256,9 +1515,38 @@ function EntryView({ e, onAction, onType, onProviders, onCalls, onWork, onFolder
     case "thinking":
       return (
         <div className="as-entry dim small" role="status" data-testid="assistant-thinking">
-          <span className="spinner" aria-hidden="true" /> {e.label}…
+          <span className="spinner" aria-hidden="true" /> {(e.design && doing) || e.label}… {e.design && <Elapsed />}
         </div>
       );
+    case "design":
+      return e.on ? (
+        <div className="as-entry" data-testid="assistant-design">
+          <div className="as-meta">designing a pipeline · each message is one AI call</div>
+          <div className="as-card">
+            <div>
+              <b>Say what you want Night Shift to do</b>, e.g. "Watch issues labelled needs-docs in my repo and write the docs".
+            </div>
+            <div className="small dim">
+              The designer asks about one topic at a time, then writes a draft pipeline file and checks it; the draft shows here with an Import button. It knows what was said earlier in this conversation. It uses your AI provider (Settings → Models, "default"), can't import anything or change settings by itself, and never needs a
+              password or key: you set secrets after importing, so don't paste them here.
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="as-entry" data-testid="assistant-design-off">
+          {FREE}
+          <div className="small dim">Stopped designing. What you type now is a question for the Assistant.</div>
+        </div>
+      );
+    case "designer":
+      return (
+        <div className="as-entry" data-testid="assistant-designer">
+          <div className="as-meta">pipeline designer · AI</div>
+          <Markdown className="as-answer as-md" text={e.text} breaks />
+        </div>
+      );
+    case "draft":
+      return <DraftCard e={e} busy={busy} projectName={projectName} onDraft={onDraft} />;
     case "ai": {
       const a = e.answer;
       return (
@@ -1297,6 +1585,70 @@ function EntryView({ e, onAction, onType, onProviders, onCalls, onWork, onFolder
       );
     }
   }
+}
+
+/** The designer's draft: what it would make, whether it passes its check, and Import. */
+function DraftCard({ e, busy, projectName, onDraft }: { e: Extract<Entry, { kind: "draft" }>; busy: boolean; projectName: string | null; onDraft(what: "check" | "import", d: Extract<Entry, { kind: "draft" }>): void }) {
+  const d = e.draft;
+  const s = d.summary;
+  return (
+    <div className="as-entry as-draft" data-testid="assistant-draft">
+      <div className="as-meta">draft · checked with a dry run · nothing imported yet</div>
+      <div className="as-card">
+        <div className="small as-wrap">
+          <b>Draft</b> <span className="mono">{d.path}</span> {d.ok ? <span className="badge ok">passes its check</span> : <span className="badge bad">doesn't pass yet</span>}
+        </div>
+        {!d.ok && d.error && <div className="small bad as-wrap">{d.error}</div>}
+        {d.ok && s && (
+          <div className="small as-draft-summary" data-testid="assistant-draft-summary">
+            {s.pipelines.map((p) => (
+              <p key={p.id}>
+                <b>{p.name}</b> <span className="dim">({p.id})</span>: {p.steps} step{p.steps === 1 ? "" : "s"}.{p.warnings.length > 0 && <span className="dim"> Warnings: {p.warnings.join("; ")}.</span>}
+              </p>
+            ))}
+            {s.connectors.length > 0 && <p>New connectors: {s.connectors.map((c) => `${c.name} (${c.type})`).join(", ")}.</p>}
+            {s.presets.length > 0 && <p>New presets: {s.presets.join(", ")}.</p>}
+            {s.secrets.length > 0 && <p>Secrets to set after importing: {s.secrets.map((x) => `${x.name} (${x.scope} ${x.id})`).join(", ")}.</p>}
+            <p>It arrives stopped{projectName ? `, in ${projectName}` : ""}.</p>
+          </div>
+        )}
+        {e.imported ? (
+          <div className="small ok-text" data-testid="assistant-draft-imported">
+            Imported{e.imported.project ? ` into ${e.imported.project}` : ""}, stopped: {e.imported.pipelines.join(", ")}.
+          </div>
+        ) : (
+          <div className="row as-actions">
+            <button className="small" disabled={busy} onClick={() => onDraft("check", e)} title="Checks the file again, e.g. after you edited it">
+              Check again
+            </button>
+            <button className="small primary" data-testid="assistant-draft-import" disabled={busy || !d.ok} onClick={() => onDraft("import", e)}>
+              Import
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A plain word on what the designer is doing, from the tool it called; null keeps the last one. */
+function activity(tool: string): string | null {
+  if (/write_draft/.test(tool)) return "Writing and checking the draft";
+  if (/list_slack_channels/.test(tool)) return "Checking your Slack channels";
+  if (/list_modules|read_catalog|list_templates|list_existing/.test(tool)) return "Looking up what Night Shift can do";
+  return null;
+}
+
+/** Seconds since the reply started, so a long think doesn't look stuck. */
+function Elapsed() {
+  const [start] = useState(() => Date.now());
+  const [now, setNow] = useState(start);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.floor((now - start) / 1000);
+  return s < 5 ? null : <span className="dim">({s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`})</span>;
 }
 
 const SKILL_EXAMPLE = `weekly-report/SKILL.md
