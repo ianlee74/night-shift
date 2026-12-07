@@ -3,6 +3,7 @@ import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
 import { cls, NavContext, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
 import { Help } from "./pages/Help";
+import { TitleBar } from "./TitleBar";
 import { Overview } from "./pages/Overview";
 import { Assistant } from "./assistant/Assistant";
 import { Pipelines } from "./pages/Pipelines";
@@ -11,7 +12,7 @@ import { Spend } from "./pages/Spend";
 import { Work } from "./pages/Work";
 
 /**
- * The shell: navigation for every page, the global pause, and the command palette (Ctrl+K).
+ * The shell: the title bar, navigation for every page, the global pause, and the command palette (Ctrl+K).
  * Pages talk to the engine only through window.nightShift.call/on.
  */
 
@@ -89,6 +90,8 @@ export function App() {
       <Suggestions.Provider value={suggestions}>
        <ProjectContext.Provider value={project}>
         <ViewingContext.Provider value={setViewing}>
+        <div className="app">
+        <TitleBar assistantOpen={palette} onAssistant={() => setPalette((v) => !v)} />
         <div className="shell">
           <nav className="side" aria-label="Sections">
             <label className="project-pick">
@@ -124,9 +127,6 @@ export function App() {
               <h1>{section.label}</h1>
               <span className="grow" />
               {error && <span className="bad small">Engine: {error}</span>}
-              <button className={cls("ghost", palette && "on")} onClick={() => setPalette((v) => !v)} aria-pressed={palette} title="Assistant (Ctrl+K)" data-testid="assistant-toggle">
-                Assistant <span className="kbd">Ctrl K</span>
-              </button>
               {!paused &&
                 pausedProjects
                   .filter((x) => x.id !== project.id)
@@ -186,6 +186,7 @@ export function App() {
             )}
           </main>
           <Assistant open={palette} onClose={() => setPalette(false)} paused={paused} viewing={viewing} />
+        </div>
         </div>
         </ViewingContext.Provider>
        </ProjectContext.Provider>
