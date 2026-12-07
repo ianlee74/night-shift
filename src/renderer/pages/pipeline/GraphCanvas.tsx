@@ -1,0 +1,211 @@
+import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { cls } from "../../lib";
+import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Pipeline, type Step, type Trigger } from "./types";
+import "./graph.css";
+
+/**
+ * Draws a pipeline graph: triggers and steps at their x/y, each step's outputs as ports down its
+ * right side, and a line from each port to the step it's wired to. In Edit mode boxes are dragged
+ * by their header and lines drawn by dragging from a port onto a step; in Live mode each box shows
+ * how many items are at it and each line how many took it in the last day.
+ */
+
+export const W = 200;
+const HEAD = 30;
+const ROW = 20;
+const PAD = 40;
+
+export type Sel = { kind: "step" | "trigger"; id: string } | { kind: "edge"; edge: Edge } | null;
+
+interface Box {
+  id: string;
+  trigger: boolean;
+  x: number;
+  y: number;
+  title: string;
+  sub: string;
+  outs: string[];
+}
+
+function boxes(p: Pipeline): Box[] {
+  const kindLabel = (k: string) => STEP_KINDS.find((x) => x.kind === k)?.label ?? k;
+  const sub = (s: Step) =>
+    s.kind === "triage"
+      ? `Triage · ${s.method === "rule" ? "rule" : s.method === "code" ? "code" : "AI"}`
+      : s.kind === "build"
+        ? `Build · ${s.mode === "agent" ? "agent" : "text"}`
+        : s.kind === "action"
+          ? `Action · ${s.function ?? (s.connector ? `${s.connector}/${s.tool ?? "?"}` : "?")}`
+          : kindLabel(s.kind);
+  const tsub = (t: Trigger) => (t.kind === "schedule" ? `Schedule${t.connector ? ` · ${t.connector}/${t.tool ?? "?"}` : ""}` : `Trigger · ${t.connector ?? "?"}`);
+  return [
+    ...p.triggers.map((t, i) => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""] })),
+    ...p.steps.map((s, i) => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s) })),
+  ];
+}
+
+const heightOf = (b: Box) => HEAD + Math.max(1, b.outs.length) * ROW + 6;
+const portY = (b: Box, i: number) => b.y + HEAD + i * ROW + ROW / 2;
+
+export interface CanvasProps {
+  pipeline: Pipeline;
+  mode: "edit" | "live";
+  sel: Sel;
+  onSelect(s: Sel): void;
+  onMove?(id: string, x: number, y: number): void;
+  onConnect?(e: Edge): void;
+  /** Live: branches at each step by status. */
+  live?: Record<string, Record<string, number>>;
+  /** Live: items per line in the last day, by "<from>:<output>-><to>". */
+  lines?: Record<string, number>;
+  /** Steps and triggers with a problem. */
+  flagged?: Set<string>;
+}
+
+export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, live, lines, flagged }: CanvasProps) {
+  const all = boxes(pipeline);
+  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; x: number; y: number } | null>(null);
+  const [wire, setWire] = useState<{ from: string; output: string; x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const at = (b: Box) => (drag?.id === b.id ? { ...b, x: drag.x, y: drag.y } : b);
+  const shown = all.map(at);
+  const minX = Math.min(0, ...shown.map((b) => b.x));
+  const minY = Math.min(0, ...shown.map((b) => b.y));
+  const ox = PAD - minX;
+  const oy = PAD - minY;
+  const width = Math.max(800, ...shown.map((b) => b.x + W)) + ox + PAD;
+  const height = Math.max(400, ...shown.map((b) => b.y + heightOf(b))) + oy + PAD;
+  const byId = new Map(shown.map((b) => [b.id, b]));
+
+  const point = (e: { clientX: number; clientY: number }) => {
+    const r = ref.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left + ref.current!.scrollLeft - ox, y: e.clientY - r.top + ref.current!.scrollTop - oy };
+  };
+
+  const startDrag = (b: Box, e: RPointerEvent) => {
+    if (mode !== "edit" || e.button !== 0) return;
+    const p = point(e);
+    setDrag({ id: b.id, dx: p.x - b.x, dy: p.y - b.y, x: b.x, y: b.y });
+    (e.target as Element).setPointerCapture(e.pointerId);
+  };
+  const startWire = (b: Box, output: string, i: number, e: RPointerEvent) => {
+    if (mode !== "edit" || e.button !== 0) return;
+    e.stopPropagation();
+    const p = point(e);
+    setWire({ from: b.id, output, x1: b.x + W, y1: portY(b, i), x2: p.x, y2: p.y });
+    (e.target as Element).setPointerCapture(e.pointerId);
+  };
+  const move = (e: RPointerEvent) => {
+    if (drag) {
+      const p = point(e);
+      setDrag({ ...drag, x: Math.round((p.x - drag.dx) / 10) * 10, y: Math.round((p.y - drag.dy) / 10) * 10 });
+    } else if (wire) {
+      const p = point(e);
+      setWire({ ...wire, x2: p.x, y2: p.y });
+    }
+  };
+  const end = (e: RPointerEvent) => {
+    if (drag) {
+      const b = all.find((x) => x.id === drag.id)!;
+      if (drag.x !== b.x || drag.y !== b.y) onMove?.(drag.id, drag.x, drag.y);
+      setDrag(null);
+    } else if (wire) {
+      const el = document.elementsFromPoint(e.clientX, e.clientY).find((x) => (x as HTMLElement).dataset?.node);
+      const to = (el as HTMLElement | undefined)?.dataset.node;
+      const target = to && byId.get(to);
+      if (target && !target.trigger && to !== wire.from) onConnect?.({ from: wire.from, ...(wire.output ? { output: wire.output } : {}), to });
+      setWire(null);
+    }
+  };
+
+  // A box that's selected (a new one, or one picked from the problems list) is scrolled into view.
+  const selId = sel && sel.kind !== "edge" ? sel.id : null;
+  useEffect(() => {
+    if (selId) ref.current?.querySelector(`[data-testid="node-${CSS.escape(selId)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [selId, all.length]);
+
+  const edgeKey = (e: Edge) => `${e.from}:${e.output ?? ""}->${e.to}`;
+  const selEdge = sel?.kind === "edge" ? edgeKey(sel.edge) : null;
+
+  return (
+    <div className={cls("gc", mode)} ref={ref} onPointerMove={move} onPointerUp={end} onPointerDown={(e) => e.target === e.currentTarget && onSelect(null)} data-testid="graph-canvas">
+      <div className="gc-inner" style={{ width, height }} onPointerDown={(e) => e.target === e.currentTarget && onSelect(null)}>
+        <svg className="gc-wires" width={width} height={height} aria-hidden="true">
+          <defs>
+            <marker id="gc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" className="gc-arrowhead" />
+            </marker>
+          </defs>
+          {pipeline.edges.map((e) => {
+            const a = byId.get(e.from);
+            const b = byId.get(e.to);
+            if (!a || !b) return null;
+            const i = a.trigger ? 0 : Math.max(0, a.outs.indexOf(e.output ?? a.outs.find((o) => o !== ERROR && o !== NEEDS_YOU) ?? ""));
+            const x1 = a.x + W + ox;
+            const y1 = portY(a, i) + oy;
+            const x2 = b.x + ox;
+            const y2 = b.y + HEAD / 2 + oy;
+            const c = Math.max(40, Math.abs(x2 - x1) / 2);
+            const d = `M ${x1} ${y1} C ${x1 + c} ${y1}, ${x2 - c} ${y2}, ${x2} ${y2}`;
+            const k = edgeKey(e);
+            const n = lines?.[`${e.from}:${e.output ?? (a.trigger ? "" : (a.outs[i] ?? ""))}->${e.to}`] ?? 0;
+            const bad = e.output === ERROR || e.output === NEEDS_YOU;
+            return (
+              <g key={k}>
+                <path d={d} className="gc-hit" onPointerDown={(ev) => (ev.stopPropagation(), onSelect({ kind: "edge", edge: e }))} data-testid={`edge-${k}`} />
+                <path d={d} className={cls("gc-wire", selEdge === k && "sel", bad && "bad", mode === "live" && n > 0 && "busy")} markerEnd="url(#gc-arrow)" />
+                {mode === "live" && n > 0 && (
+                  <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 4} className="gc-count" textAnchor="middle">
+                    {n}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+          {wire && <path d={`M ${wire.x1 + ox} ${wire.y1 + oy} L ${wire.x2 + ox} ${wire.y2 + oy}`} className="gc-wire drawing" />}
+        </svg>
+        {shown.map((b) => {
+          const counts = live?.[b.id] ?? {};
+          const busy = (counts.running ?? 0) + (counts.ready ?? 0);
+          const isSel = sel && sel.kind !== "edge" && sel.id === b.id;
+          return (
+            <div
+              key={b.id}
+              className={cls("gc-box", b.trigger && "trigger", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy")}
+              style={{ left: b.x + ox, top: b.y + oy, width: W, height: heightOf(b) }}
+              data-node={b.id}
+              data-testid={`node-${b.id}`}
+              onPointerDown={(e) => (e.stopPropagation(), onSelect({ kind: b.trigger ? "trigger" : "step", id: b.id }))}
+            >
+              <div className="gc-head" data-node={b.id} onPointerDown={(e) => (onSelect({ kind: b.trigger ? "trigger" : "step", id: b.id }), startDrag(b, e))}>
+                <span className="gc-title" data-node={b.id}>
+                  {b.title}
+                </span>
+                <span className="gc-sub" data-node={b.id}>
+                  {b.sub}
+                </span>
+              </div>
+              {mode === "live" && !b.trigger && (
+                <div className="gc-live" data-testid={`live-${b.id}`}>
+                  {counts.running ? <span className="on">{counts.running} running</span> : null}
+                  {counts.ready ? <span className="on">{counts.ready} waiting</span> : null}
+                  {counts.paused ? <span className="warn">{counts.paused} paused</span> : null}
+                  {counts.needs_you ? <span className="warn">{counts.needs_you} need you</span> : null}
+                  {counts.joined ? <span>{counts.joined} joined</span> : null}
+                </div>
+              )}
+              {b.outs.map((o, i) => (
+                <div key={o || "out"} className={cls("gc-port", (o === ERROR || o === NEEDS_YOU) && "builtin")} style={{ top: HEAD + i * ROW }} data-node={b.id}>
+                  <span className="gc-port-label" data-node={b.id}>
+                    {o || "items"}
+                  </span>
+                  <span className="gc-dot" title={mode === "edit" ? `Drag onto a step to wire "${o || "items"}" to it` : undefined} onPointerDown={(e) => startWire(b, o, i, e)} data-testid={`port-${b.id}-${o || "out"}`} />
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

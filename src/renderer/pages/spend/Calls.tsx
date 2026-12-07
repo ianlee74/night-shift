@@ -41,7 +41,7 @@ export function Calls() {
                 <th>Work</th>
                 <th>Pipeline</th>
                 <th>Step</th>
-                <th>Worker</th>
+                <th>Step</th>
                 <th className="num">For</th>
                 <th className="num">Cost so far</th>
               </tr>
@@ -74,7 +74,7 @@ export function Calls() {
           <h2 style={{ margin: 0 }}>Recent calls</h2>
           <span className="grow" />
           <Select label="Pipeline" value={f.pipeline} onChange={set("pipeline")} options={d.options.pipelines} note={projectLabel} />
-          <Select label="Worker" value={f.worker} onChange={set("worker")} options={d.options.workers} />
+          <Select label="Step" value={f.worker} onChange={set("worker")} options={d.options.workers} />
           <Select label="Model" value={f.model} onChange={set("model")} options={d.options.models} />
           <Select label="Outcome" value={f.outcome} onChange={set("outcome")} options={["ok", "error"]} />
         </div>

@@ -1,28 +1,16 @@
 import { createHash } from "node:crypto";
-import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
-import os from "node:os";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import freshdesk from "../src/connectors/freshdesk.js";
 import { retryAfter } from "../src/connectors/http.js";
 import slack, { slackManifest } from "../src/connectors/slack.js";
-import { Engine } from "../src/core/engine.js";
-import { MemorySecrets, secretName } from "../src/core/gateway.js";
-import { Registry } from "../src/core/modules.js";
-import { TEMPLATES } from "../src/core/templates.js";
 import { explainSlackError, tokenProblem } from "../src/shared/slack-setup.js";
-import { defineProvider, type ConnectorImpl, type ConnectorType, type ProviderRunRequest } from "../src/sdk/index.js";
-import genericTriage from "../src/workers/generic-triage.js";
-import replyBuilder from "../src/workers/reply-builder.js";
-import replyOutlet from "../src/workers/reply-outlet.js";
-import ticketMonitor from "../src/workers/ticket-monitor.js";
+import type { ConnectorImpl, ConnectorType } from "../src/sdk/index.js";
 
-/** Milestone 7: Freshdesk and Slack connectors, reply builder, reply outlet, ticket monitor. */
+/** Milestone 7: the Freshdesk and Slack connectors. (Their pipelines are graph pipelines now; see graph-engine.test.ts.) */
 
 let cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -456,133 +444,6 @@ describe("Slack connector", () => {
 });
 
 // ───────────────────────────── The whole Slack pipeline ─────────────────────────────
-
-describe("Slack questions to replies", () => {
-  it("drafts a reply, posts it after approval with ✅, and reworks when the person answers", async () => {
-    const sl = fakeSlack();
-    const slackUrl = await sl.url;
-    const runs: ProviderRunRequest[] = [];
-    const replies = ["Go to Settings → Reset.", "Then check your spam folder."];
-    const provider = defineProvider({
-      kind: "provider",
-      type: "fake",
-      title: "Fake",
-      create: () => ({
-        ask: async () => ({ value: { decision: "ready", kind: "support-reply", title: "Password reset", description: "They ask how to reset a password.", reason: "a question", question: null } }),
-        run: async (req) => (runs.push(req), { text: replies[runs.length - 1]!, sessionId: req.sessionId }),
-      }),
-    });
-    const r = new Registry();
-    for (const m of [slack, provider, genericTriage, replyBuilder, replyOutlet, ticketMonitor]) r.register(m);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-m7-"));
-    const db = new DatabaseSync(path.join(dir, "t.db"));
-    const secrets = new MemorySecrets();
-    const clock = { now: Date.now() };
-    const e = new Engine({ db, home: dir, registry: r, secrets, clock: () => clock.now, bridge: () => ({ command: "node", args: [] }) });
-    cleanup.push(() => (e.shutdown(0), db.close(), fs.rmSync(dir, { recursive: true, force: true })));
-    const s = e.store;
-
-    const t = TEMPLATES.find((x) => x.id === "slack-questions-to-replies")!.build("sq", { channels: "C1" });
-    expect([...t.workers, ...t.pipelines].every((x) => !x.automation)).toBe(true);
-    for (const c of t.connectors) s.putConfig("connector", { ...c, config: { baseUrl: slackUrl, socketMode: false } } as any);
-    for (const w of t.workers) s.putConfig("worker", { accepts: [], cap: 1, priority: 0, intervalSec: 300, enabled: true, ...w, automation: true } as any);
-    for (const p of t.pipelines) s.putConfig("pipeline", { retries: [60], expected: {}, notify: [], changedItems: undefined, ...p, automation: true } as any);
-    s.putConfig("provider", { id: "p", name: "P", type: "fake", config: {}, isDefault: true });
-    await secrets.set(secretName("connector", "sq-slack", "botToken"), "xoxb-1");
-
-    const settle = async () => {
-      for (let i = 0; i < 8; i++) (e.tick(), await e.idle());
-    };
-    const q = sl.say("C1", { ts: `${Math.floor(Date.now() / 1000) - 60}.000100`, user: "U1", text: "<@UBOT> how do I reset my password?" });
-    await settle();
-    const [w] = s.listWork();
-    expect(w).toMatchObject({ stage: "needs_you", title: "Password reset" });
-    expect(runs[0]!.system).toMatch(/untrusted/);
-    const [n] = s.listNeeds({ open: true });
-    expect(s.actions(n!.id).map((a) => [a.tool, JSON.parse(a.input as unknown as string)])).toEqual([["reply_in_thread", { channel: "C1", threadTs: q.ts, text: replies[0] }]]);
-    expect(sl.st.calls.some((c) => c.method === "chat.postMessage")).toBe(false);
-
-    await e.approve(n!.id);
-    await settle();
-    expect(s.work(w!.id)!.stage).toBe("monitoring");
-    expect(sl.st.channels.get("C1")!.filter((m) => m.bot_id).map((m) => m.text)).toEqual([replies[0]]);
-    expect([...sl.st.reactions.get(`C1:${q.ts}`)!]).toEqual(["white_check_mark"]);
-
-    // Nothing new yet: the monitor waits.
-    clock.now += 301_000;
-    await settle();
-    expect(s.work(w!.id)!.stage).toBe("monitoring");
-
-    // The person answers in the thread: the builder resumes its session with their message.
-    sl.say("C1", { user: "U1", thread_ts: q.ts, text: "that didn't work" });
-    clock.now += 301_000;
-    await settle();
-    expect(runs).toHaveLength(2);
-    expect(runs[1]!.resume).toBe(true);
-    expect(runs[1]!.sessionId).toBe(runs[0]!.sessionId);
-    expect(runs[1]!.prompt).toContain("that didn't work");
-    const w2 = s.work(w!.id)!;
-    expect(w2.stage).toBe("needs_you");
-    const [n2] = s.listNeeds({ open: true });
-    expect(s.actions(n2!.id).map((a) => JSON.parse(a.input as unknown as string).text)).toEqual([replies[1]]);
-  });
-});
-
-describe("Helpdesk to replies", () => {
-  it("adds the draft as a private note without asking, reworks on a customer reply, and finishes when resolved", async () => {
-    const fd = fakeFreshdesk();
-    const fdUrl = await fd.url;
-    fd.st.tickets.set(10, { id: 10, subject: "Can't log in", description_text: "It says wrong password", status: 2, priority: 1, requester_id: 50, tags: [], updated_at: "2026-01-01T00:00:00Z" });
-    const runs: ProviderRunRequest[] = [];
-    const provider = defineProvider({
-      kind: "provider",
-      type: "fake",
-      title: "Fake",
-      create: () => ({
-        ask: async () => ({ value: { decision: "ready", kind: "support-reply", title: "Login help", description: "Customer can't log in.", reason: "support", question: null } }),
-        run: async (req) => (runs.push(req), { text: `answer ${runs.length}`, sessionId: req.sessionId }),
-      }),
-    });
-    const r = new Registry();
-    for (const m of [freshdesk, provider, genericTriage, replyBuilder, replyOutlet, ticketMonitor]) r.register(m);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-m7-"));
-    const db = new DatabaseSync(path.join(dir, "t.db"));
-    const secrets = new MemorySecrets();
-    const clock = { now: Date.now() };
-    const e = new Engine({ db, home: dir, registry: r, secrets, clock: () => clock.now, bridge: () => ({ command: "node", args: [] }) });
-    cleanup.push(() => (e.shutdown(0), db.close(), fs.rmSync(dir, { recursive: true, force: true })));
-    const s = e.store;
-    const t = TEMPLATES.find((x) => x.id === "helpdesk-to-replies")!.build("hd", { domain: "acme" });
-    for (const c of t.connectors) s.putConfig("connector", { ...c, config: { domain: "acme", baseUrl: fdUrl } } as any);
-    for (const w of t.workers) s.putConfig("worker", { accepts: [], cap: 1, priority: 0, intervalSec: 300, enabled: true, ...w, automation: true } as any);
-    for (const p of t.pipelines) s.putConfig("pipeline", { retries: [60], expected: {}, notify: [], ...p, automation: true } as any);
-    s.putConfig("provider", { id: "p", name: "P", type: "fake", config: {}, isDefault: true });
-    await secrets.set(secretName("connector", "hd-freshdesk", "apiKey"), "k");
-    const settle = async () => {
-      for (let i = 0; i < 8; i++) (e.tick(), await e.idle());
-    };
-
-    await settle();
-    const [w] = s.listWork();
-    expect(w!.stage).toBe("monitoring");
-    expect(fd.st.convs.get(10)!.map((c) => [c.private, c.body_text])).toEqual([[true, "answer 1"]]);
-    expect(runs[0]!.system).toMatch(/untrusted/);
-
-    await new Promise((res) => setTimeout(res, 5));
-    fd.st.convs.get(10)!.push({ id: 1, incoming: true, private: false, body_text: "still broken", created_at: new Date().toISOString() });
-    clock.now += 601_000;
-    await settle();
-    expect(runs).toHaveLength(2);
-    expect(runs[1]!.prompt).toContain("still broken");
-    expect(s.work(w!.id)!.stage).toBe("monitoring");
-    expect(fd.st.convs.get(10)!.filter((c) => !c.incoming).map((c) => c.body_text)).toEqual(["answer 1", "answer 2"]);
-
-    fd.st.tickets.get(10)!.status = 4;
-    clock.now += 601_000;
-    await settle();
-    expect(s.work(w!.id)).toMatchObject({ stage: "done", outcome: "Ticket #10 is resolved." });
-  });
-});
 
 it("gives every Freshdesk and Slack tool an input AI runs can read as JSON Schema", async () => {
   for (const [type, cfg] of [

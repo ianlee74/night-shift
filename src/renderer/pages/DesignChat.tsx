@@ -15,11 +15,10 @@ interface Message {
   at: number;
 }
 interface Summary {
-  pipelines: { id: string; name: string; watches: string[]; kinds: string[] }[];
+  pipelines: { id: string; name: string; steps: number; errors: string[]; warnings: string[] }[];
   connectors: { id: string; name: string; type: string }[];
-  workers: { id: string; name: string; role: string; module: string; writes: string[] }[];
+  presets: string[];
   secrets: { scope: string; id: string; name: string }[];
-  droppedPromptFiles: { worker: string; key: string; path: string }[];
 }
 interface Draft {
   id: string;
@@ -33,7 +32,7 @@ interface Chat {
   messages: Message[];
   replying: boolean;
   draft: Draft | null;
-  imported: { pipelines: string[]; secrets: Summary["secrets"]; droppedPromptFiles: Summary["droppedPromptFiles"] } | null;
+  imported: { pipelines: string[]; secrets: Summary["secrets"] } | null;
 }
 interface Shown {
   chat: Chat | null;
@@ -215,14 +214,13 @@ function DraftCard({ chat, onOpen }: { chat: Chat; onOpen(id: string): void }) {
   const [placed, setPlaced] = useState<string | null>(null);
   // The import command takes no project, so what it made is put in the chosen one right after.
   const run = async () => {
-    const workers = (s?.workers ?? []).map((w) => w.id);
     const r = await call<{ pipelines: string[] }>("design.import", { id: chat.id });
     if (!project.id) return;
     try {
-      await putInProject(project.id, { pipelines: r.pipelines, workers });
+      await putInProject(project.id, { pipelines: r.pipelines });
       setPlaced(project.name);
     } catch (err) {
-      throw new Error(`It was imported, but couldn't all be added to ${project.name}: ${(err as Error).message}. Set the project on the pipeline's page and on its workers in Settings.`);
+      throw new Error(`It was imported, but couldn't all be added to ${project.name}: ${(err as Error).message}. Add it in Settings → Projects.`);
     }
   };
   return (
@@ -237,31 +235,22 @@ function DraftCard({ chat, onOpen }: { chat: Chat; onOpen(id: string): void }) {
         <div className="small" data-testid="design-summary">
           {s.pipelines.map((p) => (
             <p key={p.id}>
-              <b>{p.name}</b> <span className="dim">({p.id})</span>: watches {p.watches.join(", ") || "nothing yet"}; kinds of work: {p.kinds.join(", ") || "whatever the builders take"}.
+              <b>{p.name}</b> <span className="dim">({p.id})</span>: {p.steps} step{p.steps === 1 ? "" : "s"}.
+              {p.warnings.length > 0 && <span className="dim"> Warnings: {p.warnings.join("; ")}.</span>}
             </p>
           ))}
           {s.connectors.length > 0 && <p>New connectors: {s.connectors.map((c) => `${c.name} (${c.type})`).join(", ")}.</p>}
-          {s.workers.length > 0 && (
-            <ul className="plain">
-              {s.workers.map((w) => (
-                <li key={w.id}>
-                  {w.name} <span className="dim">({w.role}, {w.module})</span>
-                  {w.writes.length > 0 && <span className="badge amber">may change {w.writes.join(", ")}</span>}
-                </li>
-              ))}
-            </ul>
-          )}
+          {s.presets.length > 0 && <p>New presets: {s.presets.join(", ")}.</p>}
           {s.secrets.length > 0 && <p>Secrets to set after importing: {s.secrets.map((x) => `${x.name} (${x.scope} ${x.id})`).join(", ")}.</p>}
-          {s.droppedPromptFiles.length > 0 && <p>Prompt files aren't imported (the workers keep their in-app prompts): {s.droppedPromptFiles.map((x) => x.path).join(", ")}.</p>}
           <p>
-            Everything arrives with automation off.{!imported && project.name ? <span data-testid="design-project"> It will be added to {project.name}.</span> : null}
+            It arrives stopped.{!imported && project.name ? <span data-testid="design-project"> It will be added to {project.name}.</span> : null}
           </p>
         </div>
       )}
       <Err error={act.error} />
       {imported ? (
         <div className="small" data-testid="design-imported">
-          <p className="ok-text">Imported{placed ? `, in ${placed}` : ""}. Automation is off until you turn it on.</p>
+          <p className="ok-text">Imported{placed ? `, in ${placed}` : ""}, stopped. Open it to try a test item, then Start it.</p>
           <div className="row">
             {imported.pipelines.map((p) => (
               <button key={p} disabled={act.busy} onClick={() => onOpen(p)}>
@@ -269,7 +258,7 @@ function DraftCard({ chat, onOpen }: { chat: Chat; onOpen(id: string): void }) {
               </button>
             ))}
             {imported.secrets.length > 0 && (
-              <button onClick={() => nav.go("settings", { tab: imported.secrets[0]!.scope === "worker" ? "workers" : "connectors", id: imported.secrets[0]!.id })}>Set secrets…</button>
+              <button onClick={() => nav.go("settings", { tab: imported.secrets[0]!.scope === "provider" ? "providers" : "connectors", id: imported.secrets[0]!.id })}>Set secrets…</button>
             )}
           </div>
         </div>

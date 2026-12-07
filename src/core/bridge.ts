@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { BridgeTool } from "../bridge/mcp.js";
 import type { Access } from "../sdk/index.js";
-import type { WorkerConfig } from "./config.js";
+import type { Grantee } from "./gateway.js";
 import type { Gateway } from "./gateway.js";
 
 /**
@@ -13,7 +13,8 @@ import type { Gateway } from "./gateway.js";
  */
 
 export interface BridgeSession {
-  worker: WorkerConfig;
+  worker: Grantee;
+  stepRun?: number;
   dryRun: boolean;
   connectors: string[];
   workId: number;
@@ -103,7 +104,7 @@ export class Bridges {
     const t = s.tools!.get(name);
     if (!t) throw new Error(`No tool "${name}" in this run`);
     try {
-      const r = await this.gateway.call({ worker: s.worker, dryRun: s.dryRun, workId: s.workId, pipeline: s.pipeline }, t.connector, t.tool, args);
+      const r = await this.gateway.call({ worker: s.worker, dryRun: s.dryRun, workId: s.workId, stepRun: s.stepRun, pipeline: s.pipeline }, t.connector, t.tool, args);
       s.onCall?.({ ...t, input: args, ok: true });
       return r;
     } catch (e) {

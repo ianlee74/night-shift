@@ -22,7 +22,8 @@ export function ModulesTab() {
         </div>
         <p className="dim small">
           Modules in <span className="mono">{d.dir}</span>. A folder module runs code on this machine, so it loads only after you trust its current contents. A change to its files needs trust
-          again.
+          again. A module of functions only runs sandboxed: it reaches only its own folder, its step's workspace and what its package.json asks for. A module with a connector or provider runs inside
+          the app with full access to this PC.
         </p>
         {!d.folder.length ? (
           <p className="dim">None.</p>
@@ -34,6 +35,7 @@ export function ModulesTab() {
                 <th>Contents hash</th>
                 <th>State</th>
                 <th>Provides</th>
+                <th>May reach</th>
                 <th />
               </tr>
             </thead>
@@ -45,7 +47,14 @@ export function ModulesTab() {
                   <td>
                     {f.error ? <span className="badge red">{f.error}</span> : f.loaded ? <span className="badge ok">loaded</span> : f.trusted ? <span className="badge">trusted</span> : <span className="badge amber">not trusted</span>}
                   </td>
-                  <td className="small mono">{f.provides.join(", ")}</td>
+                  <td className="small mono">
+                    {f.provides.join(", ")}
+                    {f.access === "full" && <span className="badge amber" title="It provides a connector or provider, which runs inside the app."> full access</span>}
+                    {f.access === "sandboxed" && <span className="badge"> sandboxed</span>}
+                  </td>
+                  <td className="small">
+                    <Reach p={f.permissions} />
+                  </td>
                   <td>{!f.trusted && <button onClick={() => setTrusting(f)}>Trust…</button>}</td>
                 </tr>
               ))}
@@ -92,8 +101,12 @@ function Trust({ f, onClose, onDone }: { f: FolderModule; onClose(): void; onDon
   return (
     <Modal title={`Trust ${f.name}?`} onClose={onClose}>
       <p>
-        Trusting lets Night Shift load and run this folder's code with your permissions. Only trust code you've read or that comes from someone you trust.
+        Trusting lets Night Shift load and run this folder's code. If it provides only functions, they run sandboxed with just the access below. If it provides a connector or a provider, that runs
+        inside the app with your full permissions. Only trust code you've read or that comes from someone you trust.
       </p>
+      <div className="small" data-testid="trust-reach">
+        <Reach p={f.permissions} />
+      </div>
       <p className="mono small">hash {f.hash}</p>
       <Err error={act.error} />
       <div className="row">
@@ -104,5 +117,17 @@ function Trust({ f, onClose, onDone }: { f: FolderModule; onClose(): void; onDon
         </button>
       </div>
     </Modal>
+  );
+}
+
+/** What a module's functions may reach besides their own folder and workspace. */
+function Reach({ p }: { p?: FolderModule["permissions"] }) {
+  if (!p || (!p.network.length && !p.read.length && !p.write.length)) return <span className="dim">Its own folder and workspace only</span>;
+  return (
+    <ul className="plain">
+      {p.network.length > 0 && <li>Network: {p.network.map((h) => (h === "*" ? "any host" : h)).join(", ")}</li>}
+      {p.read.length > 0 && <li>Reads: <span className="mono">{p.read.join(", ")}</span></li>}
+      {p.write.length > 0 && <li>Writes: <span className="mono">{p.write.join(", ")}</span></li>}
+    </ul>
   );
 }

@@ -1,0 +1,142 @@
+import fs from "node:fs";
+import path from "node:path";
+import { run } from "../github/exec.js";
+import { addWorktree, removeWorktree, repoDirName, safeBranch } from "../github/worktrees.js";
+
+/**
+ * Git workspaces for agent builds: each item gets its own worktree made from the repo's local
+ * checkout (which is never changed), on a branch of its own. The build commits there; the
+ * `git-push` action pushes the branch. Ported from the old code builder.
+ */
+
+/** The GitHub connector's `repos` tool. */
+export interface RepoInfo {
+  repo: string;
+  short: string;
+  default: boolean;
+  path: string | null;
+  defaultBranch: string;
+}
+
+export interface GitWorkspace {
+  repo: string;
+  branch: string;
+  base: string;
+  dir: string;
+  checkout: string;
+  pushed?: boolean;
+}
+
+export function pickRepo(all: RepoInfo[], repo?: string): RepoInfo {
+  const r = (repo ? all.find((x) => x.repo.toLowerCase() === repo.toLowerCase()) : undefined) ?? all.find((x) => x.default) ?? (all.length === 1 ? all[0] : undefined);
+  if (!r) throw new Error(repo ? `The GitHub connection has no repo ${repo}` : "Say which repo to check out: the GitHub connection has several and none is the default");
+  return r;
+}
+
+export function branchName(prefix: string, id: number, title: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/, "");
+  const b = `${prefix}${id}${slug ? `-${slug}` : ""}`;
+  if (!safeBranch(b)) throw new Error(`"${b}" isn't a branch name Night Shift will use`);
+  return b;
+}
+
+/** Makes (or reuses) the item's worktree. */
+export async function prepareGitWorkspace(o: { info: RepoInfo; root: string; branch: string; existing: boolean }): Promise<GitWorkspace> {
+  if (!o.info.path) throw new Error(`Set where ${o.info.repo} is checked out on this computer, in the GitHub connection's repos`);
+  const dir = path.join(o.root, repoDirName(o.info.repo));
+  if (!fs.existsSync(dir)) await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, ...(o.existing ? { branch: o.branch } : { newBranch: o.branch }) });
+  return { repo: o.info.repo, branch: o.branch, base: o.info.defaultBranch, dir, checkout: o.info.path };
+}
+
+async function git(dir: string, args: string[], timeoutMs = 180_000): Promise<string> {
+  const r = await run("git", ["-C", dir, ...args], { timeoutMs });
+  if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${r.stderr.trim().slice(0, 300)}`);
+  return r.stdout;
+}
+
+/** Commits what a run left uncommitted; returns the head and how many commits it is ahead of the base. */
+export async function commitLeftovers(ws: GitWorkspace, message: string): Promise<{ head: string; ahead: number; conflicts: string[] }> {
+  const conflicts = (await git(ws.dir, ["diff", "--name-only", "--diff-filter=U"])).split("\n").map((s) => s.trim()).filter(Boolean);
+  if (conflicts.length) return { head: "", ahead: 0, conflicts };
+  if ((await git(ws.dir, ["status", "--porcelain"])).trim()) {
+    await git(ws.dir, ["add", "-A"]);
+    await git(ws.dir, ["commit", "--quiet", "-m", message]);
+  }
+  const head = (await git(ws.dir, ["rev-parse", "HEAD"])).trim();
+  const ahead = Number((await git(ws.dir, ["rev-list", "--count", `origin/${ws.base}..HEAD`]).catch(() => "0")).trim()) || 0;
+  return { head, ahead, conflicts };
+}
+
+export interface CoAuthor {
+  name: string;
+  email: string;
+}
+
+/**
+ * Adds a `Co-authored-by:` line for `who` to each commit the remote doesn't have yet. Author,
+ * committer and dates stay as they are (the commits are still yours); only the message changes, so
+ * their ids change. Commits already on the remote are never touched, so a push never needs force.
+ * Signed commits are left alone (rewording would drop the signature), and so is the whole branch
+ * if any is signed. Returns how many commits were reworded, or why none were.
+ */
+export async function creditCoAuthor(ws: GitWorkspace, who: CoAuthor): Promise<{ reworded: number; skipped?: string }> {
+  if (/[<>\n]/.test(who.name) || !/^[^\s<>]+@[^\s<>]+$/.test(who.email)) return { reworded: 0, skipped: "the co-author isn't a plain name and email" };
+  const trailer = `Co-authored-by: ${who.name} <${who.email}>`;
+  const shas = (await git(ws.dir, ["rev-list", "--reverse", "--topo-order", "HEAD", "--not", "--remotes=origin"])).split("\n").map((x) => x.trim()).filter(Boolean);
+  if (!shas.length) return { reworded: 0 };
+  const raw = new Map<string, string>();
+  for (const sha of shas) {
+    const c = await git(ws.dir, ["cat-file", "commit", sha]);
+    if (/^gpgsig(-sha256)? /m.test(c.slice(0, c.indexOf("\n\n")))) return { reworded: 0, skipped: "the branch has signed commits" };
+    raw.set(sha, c);
+  }
+  const map = new Map<string, string>();
+  let reworded = 0;
+  for (const sha of shas) {
+    const c = raw.get(sha)!;
+    const cut = c.indexOf("\n\n");
+    const head = (cut < 0 ? c : c.slice(0, cut)).replace(/^parent ([0-9a-f]+)$/gm, (_l, p: string) => `parent ${map.get(p) ?? p}`);
+    const msg = cut < 0 ? "" : c.slice(cut + 2);
+    const has = msg.split("\n").some((l) => l.trim().toLowerCase() === trailer.toLowerCase());
+    let next = msg;
+    if (!has) {
+      const r = await run("git", ["-C", ws.dir, "interpret-trailers", "--if-exists", "addIfDifferent", "--trailer", trailer], { input: msg, timeoutMs: 30_000 });
+      if (r.code !== 0) throw new Error(`git interpret-trailers failed: ${r.stderr.trim().slice(0, 300)}`);
+      next = r.stdout;
+      reworded++;
+    }
+    const body = `${head}\n\n${next}`;
+    if (body === c) {
+      map.set(sha, sha);
+      continue;
+    }
+    const h = await run("git", ["-C", ws.dir, "hash-object", "-t", "commit", "-w", "--stdin"], { input: body, timeoutMs: 30_000 });
+    if (h.code !== 0) throw new Error(`git hash-object failed: ${h.stderr.trim().slice(0, 300)}`);
+    map.set(sha, h.stdout.trim());
+  }
+  const old = shas[shas.length - 1]!;
+  const tip = map.get(old)!;
+  // Only if HEAD is still the commit we read, so nothing that landed meanwhile is lost.
+  if (tip !== old) await git(ws.dir, ["update-ref", "-m", "night-shift: credit co-author", "HEAD", tip, old]);
+  return { reworded };
+}
+
+/** Pushes the branch (never forcing). `created` is true when this push made the remote branch. */
+export async function pushBranch(ws: GitWorkspace): Promise<{ head: string; created: boolean }> {
+  const ls = await run("git", ["-C", ws.dir, "ls-remote", "--heads", "origin", `refs/heads/${ws.branch}`], { timeoutMs: 60_000 });
+  const existed = ls.code !== 0 || ls.stdout.trim() !== "";
+  const p = await run("git", ["-C", ws.dir, "push", "--quiet", "origin", `HEAD:refs/heads/${ws.branch}`], { timeoutMs: 300_000 });
+  if (p.code !== 0) throw new Error(`git push failed: ${p.stderr.trim().slice(0, 300)}`);
+  const head = (await git(ws.dir, ["rev-parse", "HEAD"])).trim();
+  return { head, created: !existed };
+}
+
+export async function removeGitWorkspace(ws: GitWorkspace) {
+  if (!fs.existsSync(ws.dir)) return { removed: true };
+  return removeWorktree(ws.checkout, ws.dir);
+}

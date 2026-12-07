@@ -1,105 +1,127 @@
 # GitHub
 
-GitHub support is three things: the `github` connector, four workers, and the "GitHub issues to
-PRs" template. They replace Night Shift 1's triage, implementation and PR jobs. Nothing in them is
-specific to one project. Labels, queues, prompts and merge rules are all config.
+GitHub support is four things: the `github` connector, git workspaces for agent builds, the
+built-in `git-push` action, and two example pipelines. They replace the old GitHub workers
+(triage, code builder, PR outlet, PR monitor). Nothing in them is specific to one project.
+Repos, labels and prompts are all config.
 
 ## Connector (`github`)
 
-- **Scope:** one repo, or a project of several repos. Each entry is
-  `{repo, default?, path?, defaultBranch?, labels?, queues?}`. `path` is this machine's checkout,
-  which builders make worktrees from.
-- **Token:** `gh auth token` (the default), or the connector's `token` secret. It is never logged.
+- **Scope:** one repo, or a project of several repos, set in the connector's `repos`. Each entry
+  is `{repo, short?, default?, path?, defaultBranch?}`. `path` is this machine's checkout, which
+  agent builds make worktrees from. Settings from older versions (label queues, claims, `order`)
+  are dropped when the connector loads.
+- **Sign-in** (`token`), never logged:
+  - `gh` (default): the GitHub CLI's sign-in on this PC; work shows as you.
+  - `secret`: a personal access token in the connector's `token` secret (fine-grained is best).
+  - `app`: a GitHub App, so work shows as its own bot (`<slug>[bot]`) and reaches only the repos
+    and permissions it's installed with. Set `appId` and paste the app's private key (.pem) as the
+    `appKey` secret. The installation is found from the connector's repos (or the app's only
+    installation); set `installationId` when it's installed on several accounts. Night Shift signs
+    a short JWT with the key, trades it for an installation token (an hour long, renewed five
+    minutes before it runs out or when GitHub refuses it) and uses that for every call
+    (`src/github/app-auth.ts`). The app needs Issues and Pull requests (read and write), Contents
+    (read, or write to push), and Metadata (read); no webhook. Pushing from a git workspace still
+    uses this PC's git credentials, so the commits stay yours; `git-push` credits the app's bot
+    as co-author on them (see `git-push` below).
 - **Shared client:** every GitHub connector that uses the same token shares one client
   (`src/github/client.ts`):
   - rate-limit cooldowns;
   - conditional GETs with ETags;
-  - spaced-out writes;
-  - one GraphQL query per project for PR listings.
-- **Intake queries:**
-  - `{queue: "triage" | "ready"}`: the configured label queues;
-  - `{label}` or `{search}`: open issues with that label, or matching those search qualifiers;
-  - `{prs: "maintenance"}`: open PRs of ours that conflict with their base or fail checks;
-  - `repos` limits any of them to some repos.
+  - spaced-out writes.
+- **Triggers** (`kind: connector`, `query`):
+  - `{label}`: open issues with that label;
+  - `{search}`: open issues matching those search qualifiers (e.g. `label:bug -label:wontfix`);
+  - `repos` limits either to some repos.
 
-  The owner can set the order in which refs are worked (`order`); the rest go oldest first.
+  Issues come in oldest first. Items carry `data` with `repo`, `number`, `labels` and `author`.
+  A trigger still saved with the old `queue` or `prs: "maintenance"` stops with an error saying
+  what to use instead; to follow PRs, use a monitor on `get_pr` or a schedule on `list_prs`.
+- **Reply to source:** the connector is replyable. `reply-to-source` on an item from GitHub posts a
+  comment on its issue or PR; cancelling the item deletes the comment.
 - **Tools:**
-  - Read: `repos`, `viewer`, `get_issue`, `list_comments`, `list_issues`, `search_issues`,
+  - Read: `repos`, `viewer`, `co_author`, `get_issue`, `list_comments`, `list_issues`, `search_issues`,
     `get_pr`, `find_pr`, `list_prs`, `pr_reviews`, `read_file`.
   - Write: `comment`, `add_labels`, `remove_label`, `assign`, `unassign`, `close_issue`,
-    `create_issue`, `create_pr`, `approve_pr`, `merge_pr`, `keep_claim`.
-  - Tools reach only the configured repos.
-- **Claims** (`claim: {method}` on the pipeline):
-  - `comment`: hidden comment markers, shared with Night Shift 1 and other machines;
-  - `assignee`;
-  - `label`.
+    `reopen_issue`, `create_issue`, `create_pr`, `approve_pr`, `merge_pr`, `close_pr`,
+    `delete_comment`, `delete_branch`.
+  - Tools reach only the configured repos. `merge_pr` merges only when GitHub allows it (checks
+    and reviews as the repo requires), the PR isn't a draft and targets the default branch, then
+    deletes its branch; GitHub closes the issues it fixes. `delete_branch` never deletes the
+    default branch.
+- **Who can use which tools:** AI steps (triage, builds) get read grants only, so they can
+  research issues, PRs and files but never write. Every write is an action step:
+  `connector: github`, `tool`, `input`.
+- **What actions make, and undo:** `create_issue`, `create_pr` and `comment` say what they make.
+  An action step that calls one links the issue, PR or comment on the item, and the pipeline's own
+  GitHub trigger skips it. Cancelling the item undoes them: the issue is closed as not planned,
+  the PR closed, the comment deleted. `create_pr` returns a PR that's already open for the branch
+  instead of making a second one; that one isn't undone.
+- **Untrusted text:** issue and PR text is written by outsiders. Prompts get it as item fields
+  marked as data, not instructions.
 
-  Claims expire after 2 hours unless renewed with `keep_claim`. The default holder name is
-  `<login>@<host>-ns2`.
-- **Untrusted text:** issue and PR text is written by outsiders, and runs are told it is data, not
-  instructions.
+## Git workspaces (agent builds)
 
-## Workers
+A build step with `mode: agent` and `workspace: {type: git, connector, repo?, branchPrefix?}`
+works in a git worktree (`src/core/git-workspace.ts`):
 
-- **`github-triage`:**
-  - Researches an issue that's waiting for triage in the repo's checkout, using read-only tools.
-  - Then it does one of three things:
-    - posts a spec, swaps the triage label for the ready label, and hands the work on as **one**
-      code change (it never splits work);
-    - closes the issue;
-    - asks a question on the issue.
-  - The question can be answered in Night Shift or on the issue. Every couple of minutes, replies
-    posted since the question are checked (`answersFromIssue`, on by default):
-    - only replies from the issue's author or someone with write access count; others are never
-      shown to the AI;
-    - a quick AI check decides whether a reply answers the question, and each reply is judged once;
-    - if it does, the question is answered with it and triage runs again.
-  - Items from the ready queue, and PRs that need maintenance, skip the AI call.
-- **`code-builder`:**
-  - Gives each work item its own git worktree in the item's workspace, made from the local
-    checkout. The checkout itself is never changed.
-  - An agent run makes the change. The builder commits whatever is left and pushes the branch. It
-    never force-pushes, and never pushes in a dry run.
-  - On rework it resumes the same session in the same worktree.
-  - For a PR that needs maintenance, it checks out the PR's branch, merges the base, and the run
-    fixes what's left.
-- **`pr-outlet`:** opens the PR (with a run marker and "Closes #N"), or finds one already open.
-  With `approval`, it asks the owner first.
-- **`pr-monitor`:** watches checks, reviews and whether the PR can merge.
-  - Merged or closed: the work is done.
-  - A conflict, failing checks, or a review asking for changes: rework, at most `maxReworks` times
-    and never twice for the same commit.
-  - A manual-review label: waits for the owner.
-  - A required review: an approval goes to the owner, unless the PR is the connector's own, which
-    GitHub won't let it approve.
-  - Merging follows `merge`:
-    - `auto`: merge when GitHub allows it;
-    - `approve`: the owner approves each merge;
-    - `never`: a person merges.
+- **The repo** is the step's `repo`, else the item's `data.repo` (an item from a GitHub trigger),
+  else the connector's default repo, else its only one. Its `path` must be set on the connector.
+- **The worktree** is made from that local checkout on a branch of its own
+  (`<branchPrefix><item id>-<title>`, default prefix `night-shift/`). The checkout itself is never
+  changed.
+- **The run** gets read, edit and git status/diff/log/add/commit by default, and is told to
+  commit its work and never push. Read grants add connector tools, read only.
+- **After the run**, Night Shift commits whatever is left. Merge conflicts still in the worktree,
+  or no change at all, go to Needs you. Otherwise the item gets `branch`, `base`, `repo`, `head`,
+  `worktree`, `result` (the run's summary) and `session`.
+- **Rework:** when the build is reached again (an Ask me's `changes` wired back to it), it resumes
+  the same session in the same worktree, with your note as `{feedback}`.
+- **Clean-up:** the worktree is removed when the item is done or cancelled. One with uncommitted
+  work is kept and noted on the timeline.
 
-## Importing Night Shift 1
+## `git-push`
 
-```powershell
-ns import nightshift1 --dry-run
-ns import nightshift1
-```
+An action with `function: git-push` pushes the branch of the latest git build in the item
+(or the build step named in its `config.step`). It never forces. A push that made the remote
+branch records it, so cancelling the item deletes the branch. It writes `branch`, `head`, `repo`
+and `base` for the steps after it, e.g. an action that calls `create_pr` with
+`head: "{branch}"`.
 
-The command is `import.nightshift1 {dryRun?, home?}`. It reads Night Shift 1's `settings.json` and
-each project's `.nightshift/project.yaml` (or its override) **once**. For each project it makes a
-GitHub connector, the four workers and a pipeline. **Automation is off** on all of them.
+When the build's GitHub connection signs in as a GitHub App, `git-push` first adds
+`Co-authored-by: <app>[bot] <id+<app>[bot]@users.noreply.github.com>` to each commit the remote
+doesn't have yet, so GitHub shows the app beside you. Author, committer and dates stay yours;
+only the message changes (so the commit ids do). Commits already pushed are never reworded, so no
+push is forced. A branch with signed commits is left as it is, with a note in the item's log.
 
-- It makes no GitHub calls.
-- Re-importing a project reports "Already exists".
-- A project whose PR job was on is imported with merging set to `auto`. Nothing runs until you
-  turn automation on.
+## Following a PR
 
-## Not carried over from Night Shift 1
+There's no PR monitor function. A monitor step can poll a PR: `connector: github`,
+`tool: get_pr`, `input: {ref: "{pr}"}`, `everySec`, and rules on its result that pick an output,
+e.g. `result.state == 'MERGED'` → `merged`. While no rule holds, it checks again after
+`everySec`. Merging is a `merge_pr` action (behind an Ask me if you want to approve each merge).
 
-- Batching PRs together and ordering merges.
-- Release-note workflows.
-- Adopting PRs.
-- Creator grace: `creator_grace_min` is read from project.yaml but ignored.
-- Slices and handoffs.
-- The Tested button.
+A rework only carries your note from an Ask me (`{feedback}`), so a review asking for changes
+should go through an Ask me before it goes back to the build.
 
-The engine now owns the queue, caps, retries and usage limits.
+## Example pipelines
+
+`ns example list` lists them; the YAML is in `ns call example.list --json`, or start from one on
+the Pipelines page. Both name their connections
+`github` (and `slack`), so make those first or change the ids.
+
+- **`ask-the-bot`:** Slack questions and new GitHub issues (`{label: needs-triage}`). An AI triage with a
+  read grant on GitHub checks App A reports against open issues and rates their severity. Severe
+  ones are fixed now: an agent build in a git worktree, an Ask me "Check it" with the build's
+  session (`changes` goes back to the build), `git-push`, `create_pr`, then a reply to the source.
+  The rest go to the backlog with `create_issue`. A duplicate from GitHub gets a comment on the
+  original and is closed.
+- **`stuck-prs`:** a schedule trigger at 9:00 on weekdays calls `list_prs`, keeps PRs whose
+  `mergeable` is `CONFLICTING`, and makes one item per PR (key `{ref}`, at most once a day). An
+  Ask me offers nudge (a `comment`), close (`close_pr`) or leave.
+
+## Removed with the old workers
+
+These went with the stage engine, and the connector no longer has them: claims shared with other
+machines (comment markers, assignee and label claims, `keep_claim`), label queues and `order`,
+the `prs: "maintenance"` trigger, hold and run markers, and the Night Shift 1 project file.

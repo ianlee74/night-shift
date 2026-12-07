@@ -11,11 +11,10 @@ interface Exported {
   secrets: { scope: string; id: string; name: string }[];
 }
 interface Imported {
-  connectors: { id: string; name: string }[];
-  workers: { id: string; name: string; role: string }[];
-  pipelines: { id: string; name: string }[];
+  connectors: string[];
+  presets: string[];
+  pipelines: { id: string; name: string; problems: { level: "error" | "warning"; message: string; at?: string }[] }[];
   secrets: { scope: string; id: string; name: string }[];
-  droppedPromptFiles: { worker: string; key: string; path: string }[];
   dryRun: boolean;
 }
 
@@ -33,10 +32,10 @@ export function ExportView({ id, dirty }: { id: string; dirty: boolean }) {
         <button onClick={() => void copy(yaml).then((ok) => (setCopied(ok), setTimeout(() => setCopied(false), 1500)))}>{copied ? "Copied" : "Copy"}</button>
         <button onClick={() => download(`${id}.night-shift.yml`, yaml, "text/yaml")}>Save as a file</button>
       </div>
-      {dirty && <p className="pl-note" style={{ marginBottom: 8 }}>This is the applied pipeline. Your draft isn't in it until you press Apply.</p>}
+      {dirty && <p className="pl-note" style={{ marginBottom: 8 }}>This is the applied pipeline. Your changes aren't in it until you Save.</p>}
       <pre className="pl-yaml">{yaml}</pre>
       <p className="pl-note" style={{ marginTop: 8 }}>
-        The file holds the pipeline with its workers and connectors. Secrets are never written to it
+        The file holds the pipeline with the connectors and presets it uses. Secrets are never written to it
         {secrets.length ? `; whoever imports it sets these again: ${secrets.map((s) => `${s.id} ${s.name}`).join(", ")}.` : "."} An imported copy arrives stopped.
       </p>
     </div>
@@ -61,7 +60,7 @@ export function ImportBox({ onMade }: { onMade?(id: string): void }) {
     const r = await call<Imported>("pipeline.import", { yaml, dryRun: false });
     if (project.id && project.name) {
       try {
-        await putInProject(project.id, { pipelines: r.pipelines.map((x) => x.id), workers: r.workers.map((x) => x.id) });
+        await putInProject(project.id, { pipelines: r.pipelines.map((x) => x.id) });
         setPlaced({ name: project.name });
       } catch (err) {
         setPlaced({ name: project.name, error: (err as Error).message });
@@ -71,11 +70,11 @@ export function ImportBox({ onMade }: { onMade?(id: string): void }) {
     setMade(r);
     return r;
   };
-  const names = (r: Imported) => [...r.pipelines.map((x) => `pipeline ${x.name}`), ...r.workers.map((x) => `${x.role} ${x.name}`), ...r.connectors.map((x) => `connector ${x.name}`)].join(", ");
+  const names = (r: Imported) => [...r.pipelines.map((x) => `pipeline ${x.name}`), ...r.connectors.map((x) => `connector ${x}`), ...r.presets.map((x) => `preset ${x}`)].join(", ");
   return (
     <div className="pl-file" data-testid="pipeline-import">
       <p className="dim" style={{ marginTop: 0 }}>
-        Paste a pipeline file here or choose one. It is checked first; the pipeline and its workers arrive stopped, so review them, then Start.
+        Paste a pipeline file here or choose one. It is checked first; the pipeline arrives stopped, so look it over on its canvas, then Start.
         {project.name && <span data-testid="import-project"> It will be added to {project.name}.</span>}
       </p>
       <div className="row" style={{ marginBottom: 8 }}>
@@ -92,11 +91,16 @@ export function ImportBox({ onMade }: { onMade?(id: string): void }) {
           }}
         />
       </div>
-      <textarea rows={10} aria-label="Pipeline file (YAML)" placeholder="nightShift: 1&#10;pipelines: …" value={yaml} onChange={(e) => edit(e.target.value)} spellCheck={false} />
+      <textarea rows={10} aria-label="Pipeline file (YAML)" placeholder="nightShift: 2&#10;pipelines: …" value={yaml} onChange={(e) => edit(e.target.value)} spellCheck={false} />
       <Err error={act.error} />
+      {checked && !made && checked.pipelines.some((x) => x.problems.length) && (
+        <ul className="small" data-testid="import-problems">
+          {checked.pipelines.flatMap((x) => x.problems.map((m, i) => <li key={x.id + i} className={m.level === "error" ? "bad" : "dim"}>{x.id}{m.at ? ` · ${m.at}` : ""}: {m.message}{m.level === "error" ? " (it can't start until this is fixed)" : ""}</li>))}
+        </ul>
+      )}
       {checked && !made && (
         <p className="ok-text small" data-testid="import-checked">
-          It passes its check. It would make{project.name ? ` in ${project.name}` : ""}: {names(checked)}.
+          It would make{project.name ? ` in ${project.name}` : ""}: {names(checked)}.
         </p>
       )}
       {made && (
@@ -106,11 +110,10 @@ export function ImportBox({ onMade }: { onMade?(id: string): void }) {
           </p>
           {placed?.error && (
             <p className="bad small">
-              It couldn't all be added to {placed.name} ({placed.error}). Set the project on the pipeline's page and on its workers in Settings.
+              It couldn't all be added to {placed.name} ({placed.error}). Add it in Settings → Projects.
             </p>
           )}
           {made.secrets.length > 0 && <p className="small">Set these secrets in Settings before you start it: {made.secrets.map((s) => `${s.id} ${s.name}`).join(", ")}.</p>}
-          {made.droppedPromptFiles.length > 0 && <p className="small dim">Prompt files weren't carried over (they are paths on another machine): {made.droppedPromptFiles.map((d) => `${d.worker} ${d.key}`).join(", ")}.</p>}
           {onMade && made.pipelines[0] && (
             <button className="primary" onClick={() => onMade(made.pipelines[0]!.id)}>
               Open {made.pipelines[0].name}

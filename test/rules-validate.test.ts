@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { PipelineConfig, outputsOf, graphHash } from "../src/core/graph.js";
+import { envOf, fillTemplate, fillValue, parseRule, ruleRefs, RuleError, testRule } from "../src/core/rules.js";
+import { checkPipeline, normalize, type CheckContext } from "../src/core/validate.js";
+
+const env = (f: Record<string, unknown>, visits: Record<string, number> = {}) => envOf(f, visits, () => 1_000_000_000);
+
+describe("rules", () => {
+  it("compares, combines and reads paths", () => {
+    expect(testRule("severity in ['high', 'critical']", env({ severity: "high" }))).toBe(true);
+    expect(testRule("pr.state == 'merged' and not draft", env({ pr: { state: "merged" }, draft: false }))).toBe(true);
+    expect(testRule("count > 2 or title contains 'urgent'", env({ count: 1, title: "very urgent" }))).toBe(true);
+    expect(testRule("title startsWith 'Re:'", env({ title: "Fw: x" }))).toBe(false);
+    expect(testRule("len(labels) >= 2", env({ labels: ["a", "b"] }))).toBe(true);
+    expect(testRule("lower(app) == 'harbor'", env({ app: "harbor" }))).toBe(true);
+    expect(testRule("exists(missing)", env({}))).toBe(false);
+  });
+
+  it("counts visits and does time arithmetic", () => {
+    expect(testRule("visits('implement') < 3", env({}, { implement: 2 }))).toBe(true);
+    expect(testRule("visits('implement') < 3", env({}, { implement: 3 }))).toBe(false);
+    expect(testRule("age(created) > days(3)", env({ created: new Date(1_000_000_000 - 4 * 86_400_000).toISOString() }))).toBe(true);
+  });
+
+  it("rejects bad rules with a message, and never evaluates code", () => {
+    expect(() => parseRule("severity ==")).toThrow(RuleError);
+    expect(() => parseRule("process.exit(1)")).toThrow(RuleError);
+    expect(ruleRefs("a.b == 1 and visits('x') > 0")).toEqual({ fields: ["a"], visits: ["x"] });
+  });
+
+  it("fills templates; a lone {field} keeps its type", () => {
+    const get = (p: string[]) => p.reduce<unknown>((c, k) => (c as Record<string, unknown> | undefined)?.[k], { title: "Hi", n: 3, pr: { url: "u" } });
+    expect(fillTemplate("{title} ({pr.url}) {{x}}", get)).toBe("Hi (u) {x}");
+    expect(fillValue({ count: "{n}", text: "n={n}", list: ["{title}"] }, get)).toEqual({ count: 3, text: "n=3", list: ["Hi"] });
+  });
+});
+
+const ctx: CheckContext = {
+  connectors: new Map([
+    ["slack", { type: "slack", replyable: true, trigger: true }],
+    ["repo", { type: "github", replyable: true, trigger: true }],
+    ["mail", { type: "email", replyable: false, trigger: false }],
+  ]),
+  functions: new Map([["match-app", { kind: "triage", outputs: ["a", "b"] }]]),
+};
+
+const base = (over: Partial<PipelineConfig> = {}) =>
+  PipelineConfig.parse({
+    id: "p",
+    name: "P",
+    triggers: [{ id: "in", kind: "connector", connector: "slack" }],
+    steps: [
+      { id: "kind", name: "Kind", kind: "triage", method: "ai", prompt: "x", outputs: ["joke", "other"] },
+      { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "{result}" } },
+      { id: "punch", name: "Punch", kind: "build", mode: "text", prompt: "go" },
+    ],
+    edges: [
+      { from: "in", to: "kind" },
+      { from: "kind", output: "joke", to: "punch" },
+      { from: "punch", to: "reply" },
+      { from: "kind", output: "other", to: "reply" },
+    ],
+    ...over,
+  });
+
+const errors = (p: PipelineConfig) => checkPipeline(p, ctx).filter((x) => x.level === "error").map((x) => x.message);
+
+describe("validator", () => {
+  it("passes a good pipeline and fills single outputs on edges", () => {
+    expect(errors(base())).toEqual([]);
+    expect(normalize(base()).edges.find((e) => e.from === "punch")!.output).toBe("done");
+  });
+
+  it("finds edges to nowhere, unknown outputs and unknown functions", () => {
+    const p = base({ edges: [...base().edges, { from: "kind", output: "nope", to: "reply" }, { from: "kind", output: "joke", to: "ghost" }] });
+    const e = errors(p).join("\n");
+    expect(e).toMatch(/no output "nope"/);
+    expect(e).toMatch(/ghost/);
+    const f = base({ steps: [...base().steps, { id: "m", name: "M", kind: "triage", method: "code", code: { module: "nope" }, outputs: ["x"] } as never] });
+    expect(errors(f).join("\n")).toMatch(/isn't installed/);
+  });
+
+  it("insists a function's outputs are on the step and its kind matches", () => {
+    const f = base({ steps: [...base().steps, { id: "m", name: "M", kind: "triage", method: "code", code: { module: "match-app" }, outputs: ["a"] } as never] });
+    expect(errors(f).join("\n")).toMatch(/add it to the step's outputs/);
+  });
+
+  it("reply to source needs every trigger that reaches it to be replyable", () => {
+    const p = base({ triggers: [...base().triggers, { id: "tick", kind: "schedule", everySec: 600 } as never], edges: [...base().edges, { from: "tick", to: "kind" }] });
+    expect(errors(p).join("\n")).toMatch(/replies to the source/);
+  });
+
+  it("rejects two branches that can run at once writing the same field", () => {
+    const p = base({
+      steps: [...base().steps, { id: "p2", name: "Punch 2", kind: "build", mode: "text", prompt: "go" } as never],
+      edges: [...base().edges, { from: "kind", output: "joke", to: "p2" }],
+    });
+    expect(errors(p).join("\n")).toMatch(/write \{result\}/);
+  });
+
+  it("outputs: built-ins last; the graph hash ignores positions", () => {
+    expect(outputsOf(base().steps[0]!)).toEqual(["joke", "other", "error", "needs you"]);
+    const a = base();
+    const b = { ...a, steps: a.steps.map((s) => ({ ...s, x: 100, y: 50 })) };
+    expect(graphHash(a)).toBe(graphHash(b));
+  });
+});
