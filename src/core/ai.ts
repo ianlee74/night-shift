@@ -313,7 +313,7 @@ export class AiGateway {
     const cfg = this.store.getConfig("provider", id);
     if (!cfg) throw new Error(`No AI provider "${id}"`);
     const impl = await this.instance(cfg);
-    if (!impl.signIn) throw new Error(`${cfg.name} signs in with a key: enter it in Settings → Providers`);
+    if (!impl.signIn) throw new Error(`${cfg.name} signs in with a key: enter it in Settings → AI Providers`);
     await impl.signIn();
     return (await this.checkStatus(true, id))[id];
   }

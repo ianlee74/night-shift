@@ -264,7 +264,7 @@ for a day per provider (`models.list --refresh`).
     attention row with a **Sign in** button, and `ns provider sign-in <id>`. Sign in opens
     `claude auth login` in its own window with the instance's config folder; once the provider
     reports signed in, the held work goes on. In API-key mode there is no sign-in window: the row
-    says to enter the key in Settings → Providers.
+    says to enter the key in Settings → AI Providers.
   - Its model list is the family aliases (opus, sonnet, haiku), marked partial, so explicit ids
     still work.
 - **Anthropic API** (`anthropic`), by API key, through the official `@anthropic-ai/sdk`:
@@ -334,7 +334,7 @@ All optional and off by default (`src/core/budgets.ts`; Settings → Budgets; `n
 
 ### Provider failover
 
-Each provider has an ordered `failover` list (Settings → Providers, "When it hits a limit"). Each
+Each provider has an ordered `failover` list (Settings → AI Providers, "When it hits a limit"). Each
 entry is `{to, model?, tasks = [] (all), maxDailyUsd?, switchBack = true}`; pausing until the reset
 is always the implicit last step. A provider can't fail over to itself.
 - **When it applies:** only when the provider is held for its usage limit or a provider budget. A
