@@ -138,7 +138,6 @@ Settings (`config`):
 - `maxFileMb` (Largest file (MB); whole number, at least 1, at most 2048; default `50`): Files bigger than this, in megabytes, are never taken in.
 - `settleMs` (Wait for files to settle (ms); whole number, at least 0, at most 600000; default `2000`): How long a file must stay unchanged, in milliseconds (1000 is one second), before it is taken in, so a file still being copied isn't picked up half-written.
 - `watch` (Watch for changes; true or false; default `true`): Notice new files as soon as they appear. Off: the folder is only checked at the regular interval.
-- `claimStaleHours` (Take over abandoned claims after (hours); number; default `24`): When several computers share the folder, a file one of them claimed but hasn't touched for this many hours is taken over by another.
 
 What to watch (a connector trigger's `query`). Checking it uses no AI:
 - `include` (Take in files matching; list of string): Only files matching one of these patterns. When set, these replace the connector's own list; leave it empty to use the connector's list.
@@ -265,7 +264,6 @@ Secrets (set in the app after import, never in the file): `apiKey` (Your Freshde
 Settings (`config`):
 - `domain` (Helpdesk address; text; required): Your helpdesk's address, e.g. acme.freshdesk.com, or just acme.
 - `baseUrl` (Connect through; text): Optional. A different address to reach Freshdesk through, for testing or a proxy. Leave it empty to use the helpdesk address above.
-- `agentId` (Agent number; whole number): Optional. The number of the Freshdesk agent that tickets are assigned to when Night Shift claims them by assigning. Needed only for that kind of claim.
 - `maxPages` (Pages to read; whole number, at least 1, at most 30; default `5`): The most pages of results read each time tickets or a ticket's conversation are fetched. Higher reads more but uses more of Freshdesk's request allowance.
 
 What to watch (a connector trigger's `query`). Checking it uses no AI:
@@ -286,8 +284,7 @@ Settings (`config`):
 - `baseUrl` (Connect through; text): Optional. A different address to reach Slack through, for testing or a proxy. Leave it empty to use Slack itself.
 - `socketMode` (Live updates; true or false; default `true`): Hear about new messages the moment they're posted (needs the appToken secret). Off: Night Shift only checks channels at the regular interval, and mentions or reactions outside the watched channels are missed.
 - `lookbackHours` (Look back (hours); number, at least 1, at most 336; default `24`): How many hours back each check reads the watched channels for new threads and replies.
-- `claimReaction` (Claim emoji; text; default `"eyes"`): The emoji, by its Slack name without colons, that Night Shift adds to a thread to claim it, e.g. eyes for 👀. Threads another computer already reacted to are left to it.
-- `notifyChannel` (Default notices channel; text): Optional. Each notice (a pipeline's Deliver step, or Settings → Notifications) chooses its own channel; this one is only used by notices that don't.
+- `notifyChannel` (Default notices channel; text): Optional. An action that calls send can name its own channel; this one is used when it doesn't, and by Send test message.
 
 What to watch (a connector trigger's `query`). Checking it uses no AI:
 - `channels` (Channels; list of string): Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.

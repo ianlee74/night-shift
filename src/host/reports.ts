@@ -1,8 +1,7 @@
 import type { Engine } from "../core/engine.js";
-import { verifyOf, type WorkRow } from "../core/store.js";
+import type { WorkRow } from "../core/store.js";
 import {
   AUTO_MIN_SAMPLES,
-  DEFAULT_EXPECTED,
   GRID_STAGES,
   STAGE_LABELS,
   type AiCallRow,
@@ -21,14 +20,13 @@ import {
 } from "../shared/ui.js";
 
 /**
- * The UI's read-only reports, computed from SQLite: the overview's pipelines × stages grid and its
+ * The UI's read-only reports, computed from SQLite: Home's counts per pipeline and stage and its
  * Needs attention rows, the Runs list, and the Usage page's rollups.
  */
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 
-export { DEFAULT_EXPECTED };
 /** How far back stage statistics look. */
 export const STATS_DAYS = 30;
 /** An active item whose cost in a stage passes this many times the usual (90th percentile) shows. */
@@ -84,11 +82,6 @@ export function stageStats(e: Engine, pipeline: string, now = e.now(), days = ST
 const STATS_TTL_MS = 5 * 60_000;
 const statsCache = new WeakMap<Engine, Map<string, { at: number; stats: Record<string, StageStat> }>>();
 
-/** Expected seconds for a stage: the pipeline's number, "auto" (90th percentile), or the default. */
-export function expectedSec(setting: number | "auto" | undefined, stage: string, stat: StageStat | undefined): number {
-  if (setting === "auto") return stat && stat.n >= AUTO_MIN_SAMPLES ? stat.p90Sec : (DEFAULT_EXPECTED[stage] ?? 0);
-  return setting ?? DEFAULT_EXPECTED[stage] ?? 0;
-}
 /** Questions and approvals turn red after a day. */
 const NEEDS_RED_MS = DAY;
 const FAILED_SHOWN_MS = 7 * DAY;
@@ -109,19 +102,12 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
     cache.set(pipeline, { at: now, stats });
     return stats;
   };
-  const expectedMs = (pipeline: string, stage: string) => {
-    void pipeline;
-    const sec = expectedSec(undefined, stage, undefined);
-    return sec > 0 ? sec * 1000 : 0;
-  };
-  const cellState = (pipeline: string, stage: GridStage, cell: GridCell): CellState => {
+  const cellState = (stage: GridStage, cell: GridCell): CellState => {
     if (!cell.count) return "normal";
     if (stage === "failed") return "red";
     const age = cell.oldestSince === null ? 0 : now - cell.oldestSince;
-    if (stage === "needs_you" || stage === "verifying") return age > NEEDS_RED_MS ? "red" : "amber";
-    const exp = expectedMs(pipeline, stage);
-    if (!exp) return "normal";
-    return age > 3 * exp ? "red" : age > exp ? "amber" : "normal";
+    if (stage === "needs_you") return age > NEEDS_RED_MS ? "red" : "amber";
+    return "normal";
   };
 
   const grid = new Map<string, GridRow>();
@@ -139,11 +125,8 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
 
   const totals = { active: 0, needsYou: 0, failed24h: 0, done24h: 0 };
   const failed: AttentionItem[] = [];
-  const overdue: (AttentionItem & { red: boolean })[] = [];
-  const unrouted: AttentionItem[] = [];
   const costly: AttentionItem[] = [];
   const stageCost = e.store.db.prepare("SELECT SUM(cost_usd) AS usd FROM ai_calls WHERE work_id = ? AND stage = ? AND cost_usd IS NOT NULL");
-  const checks: AttentionItem[] = [];
   const item = (w: WorkRow, detail?: string): AttentionItem => ({ id: w.id, title: w.title, pipeline: w.pipeline, stage: w.stage, detail: detail ?? w.reason ?? undefined, ageMs: now - w.stage_since });
 
   for (const w of rows) {
@@ -158,7 +141,7 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
       totals.failed24h++;
     } else {
       totals.active++;
-      if (w.stage === "needs_you" || w.stage === "verifying") totals.needsYou++;
+      if (w.stage === "needs_you") totals.needsYou++;
     }
     if (!stage) continue;
     const cell = rowOf(w.pipeline).cells[stage];
@@ -166,12 +149,6 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
     const since = w.stage === "failed" ? w.updated_at : w.stage_since;
     if (cell.oldestSince === null || since < cell.oldestSince) cell.oldestSince = since;
 
-    if (w.stage === "verifying") checks.push(item(w, verifyOf(w)?.reason));
-    else if (w.stage !== "failed" && w.stage !== "needs_you") {
-      const exp = expectedMs(w.pipeline, w.stage);
-      const age = now - w.stage_since;
-      if (exp && age > exp) overdue.push({ ...item(w, `${STAGE_LABELS[w.stage] ?? w.stage} for ${fmtAge(age)}, expected ${fmtAge(exp)}`), red: age > 3 * exp });
-    }
     if (w.stage !== "failed") {
       const st = statsOf(w.pipeline)[w.stage];
       if (st && st.costN >= AUTO_MIN_SAMPLES && st.p90Usd) {
@@ -180,7 +157,7 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
       }
     }
   }
-  for (const r of grid.values()) for (const st of GRID_STAGES) r.cells[st].state = cellState(r.pipeline, st, r.cells[st]);
+  for (const r of grid.values()) for (const st of GRID_STAGES) r.cells[st].state = cellState(st, r.cells[st]);
 
   // ── needs attention, worst first ──
   const groups: AttentionGroup[] = [];
@@ -224,33 +201,6 @@ export function workGrid(e: Engine, now = e.now()): WorkGrid {
       action: { label: "Answer", page: "needs" },
     });
   }
-  if (checks.length)
-    groups.push({
-      key: "verify",
-      kind: "verify",
-      severity: checks.some((i) => i.ageMs > NEEDS_RED_MS) ? "red" : "amber",
-      title: `${checks.length} ${checks.length === 1 ? "item" : "items"} waiting for your check`,
-      items: checks,
-      action: { label: "Check", page: "needs" },
-    });
-  if (unrouted.length)
-    groups.push({
-      key: "unrouted",
-      kind: "unrouted",
-      severity: "amber",
-      title: `${unrouted.length} waiting with no builder that takes ${unrouted.length === 1 ? "it" : "them"}`,
-      items: unrouted,
-      action: { label: "Show waiting", page: "work", filter: { stage: "waiting" } },
-    });
-  if (overdue.length)
-    groups.push({
-      key: "overdue",
-      kind: "overdue",
-      severity: overdue.some((o) => o.red) ? "red" : "amber",
-      title: `${overdue.length} over the expected time`,
-      items: overdue.sort((a, b) => b.ageMs - a.ageMs).map(({ red: _red, ...rest }) => rest),
-      action: { label: "Show active", page: "work", filter: { active: "1" } },
-    });
   if (costly.length)
     groups.push({
       key: "costly",

@@ -41,7 +41,7 @@ export interface WizardDef {
 
 const WATCH_NEXT = "What to watch and how often are chosen where it's used: in a pipeline's Watch step, pick this connector, what to take in, and how often to check.";
 const NOTICE_NEXT = "It's ready to carry notices: choose it wherever a pipeline step sends a notice.";
-const GRANT_NEXT = "Workers can use it once you give them access: in Settings → Workers, add it to a worker's connectors.";
+const GRANT_NEXT = "Pipeline steps can use it once you give them access: on a pipeline's canvas, add it to an AI step's Connections it may read, or call its tools from an action.";
 
 export const WIZARDS: Record<string, WizardDef> = {
   folder: {
@@ -61,7 +61,7 @@ export const WIZARDS: Record<string, WizardDef> = {
         intro: "New files that match are picked up once they stop changing. Everything else in the folder is left alone.",
         help: ["Patterns use * for any name and ** for any number of folders: *.pdf takes PDFs at the top, **/*.pdf takes PDFs anywhere inside.", "A pipeline can narrow this further in its own Watch step."],
         fields: ["include", "exclude", "watch"],
-        more: ["maxFileMb", "maxBodyKb", "settleMs", "claimStaleHours"],
+        more: ["maxFileMb", "maxBodyKb", "settleMs"],
       },
     ],
     test: "Checks that the folder exists and can be read.",
@@ -112,7 +112,7 @@ export const WIZARDS: Record<string, WizardDef> = {
         help: [
           "The address is the one you open Freshdesk at, e.g. acme.freshdesk.com.",
           "The API key: in Freshdesk, click your profile picture → Profile settings → View API key.",
-          "Night Shift acts as the agent the key belongs to, so that agent must be allowed to view tickets, and to add notes and replies if workers will answer.",
+          "Night Shift acts as the agent the key belongs to, so that agent must be allowed to view tickets, and to add notes and replies if pipelines will answer.",
         ],
         fields: ["domain"],
         secrets: ["apiKey"],
@@ -121,9 +121,9 @@ export const WIZARDS: Record<string, WizardDef> = {
       {
         id: "options",
         label: "Options",
-        title: "Claiming tickets and reading limits",
-        intro: "Both are optional: the defaults work.",
-        fields: ["agentId", "maxPages"],
+        title: "Reading limits",
+        intro: "Optional: the default works.",
+        fields: ["maxPages"],
         more: ["baseUrl"],
       },
     ],
@@ -242,7 +242,7 @@ export const WIZARDS: Record<string, WizardDef> = {
         id: "tools",
         label: "Tools",
         title: "Which tools only read?",
-        intro: "Night Shift treats every tool as one that makes changes unless you list it as read-only, so a worker needs write access to use it.",
+        intro: "Night Shift treats every tool as one that makes changes unless you list it as read-only, so only an action can use it (AI steps read only).",
         help: ["You can leave these empty now and come back after the test: the Done step lists the tools the server offers."],
         fields: ["readTools", "writeTools", "hideTools", "trustReadOnlyHints"],
         more: ["timeoutSec"],
@@ -329,7 +329,7 @@ export function stepsFor(type: string, schemaKeys: string[], secrets: string[]):
     return {
       steps: [{ id: "settings", label: "Settings", title: "This connector's settings", fields: schemaKeys, secrets }],
       test: "Asks the connector whether it can reach its service.",
-      done: "It's ready to use in pipelines and by workers you give access to it.",
+      done: "It's ready to use in pipelines.",
     };
   }
   const named = new Set(namedFields(def));

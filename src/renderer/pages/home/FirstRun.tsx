@@ -18,7 +18,7 @@ export function FirstRun() {
           </span>
           <div className="home-step-text">
             <b>Choose an AI provider</b>
-            <span className="dim small">Who does the thinking. Workers never call an AI themselves: Night Shift does it through the provider you pick, and records every call and its cost.</span>
+            <span className="dim small">Who does the thinking. Pipeline steps never call an AI themselves: Night Shift does it through the provider you pick, and records every call and its cost.</span>
           </div>
           <button className="primary" onClick={() => nav.go("settings", { tab: "providers" })} data-testid="first-run-provider">
             Set up a provider
@@ -42,10 +42,10 @@ export function FirstRun() {
           </span>
           <div className="home-step-text">
             <b>Make your first pipeline</b>
-            <span className="dim small">Start from a template, or describe what you want and design one. New pipelines always arrive Stopped.</span>
+            <span className="dim small">Start from an example, or describe what you want and design one. New pipelines always arrive Stopped.</span>
           </div>
           <button onClick={() => nav.go("pipelines")} data-testid="first-run-pipeline">
-            Start from a template or design one
+            Start from an example or design one
           </button>
         </li>
       </ol>
