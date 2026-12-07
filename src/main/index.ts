@@ -166,6 +166,9 @@ function createWindow() {
     minHeight: 600,
     show: false,
     title: "Night Shift",
+    // No Windows frame: the page draws its own title bar (logo, name, Assistant toggle and the
+    // minimize, maximize and close buttons). "hidden" keeps the resize edges, snapping and shadow.
+    titleBarStyle: "hidden",
     // The installed app takes its icon from the exe; a dev run needs it given.
     ...(dev ? { icon: path.join(app.getAppPath(), "build", "icon.png") } : {}),
     backgroundColor: "#111318",
@@ -185,6 +188,8 @@ function createWindow() {
     } else win?.show();
   });
   const w = win;
+  const sendState = () => w.webContents.send("ns:topic", "window.state", windowState(w));
+  for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen"] as const) w.on(ev as "maximize", sendState);
   w.on("close", (e) => {
     saveWindowState(files.windowState(home), currentState(w));
     if (closeConfirmed || quitting) return;
@@ -202,6 +207,20 @@ function createWindow() {
   win.on("closed", () => {
     win = null;
   });
+}
+
+function windowState(w: BrowserWindow) {
+  return { maximized: w.isMaximized(), fullScreen: w.isFullScreen() };
+}
+
+/** The title bar's own buttons. Close goes through the close handler, so it still asks first. */
+function windowControl(w: BrowserWindow, op: unknown) {
+  if (op === "minimize") w.minimize();
+  else if (op === "maximize") {
+    if (w.isMaximized()) w.unmaximize();
+    else w.maximize();
+  } else if (op === "close") w.close();
+  return windowState(w);
 }
 
 function currentState(w: BrowserWindow): WindowState {
@@ -238,6 +257,10 @@ async function confirmClose(w: BrowserWindow) {
 app.on("second-instance", () => showWindow());
 
 app.whenReady().then(() => {
+  ipcMain.handle("ns:window", (e, op: unknown) => {
+    if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return null;
+    return windowControl(win, op);
+  });
   ipcMain.handle("ns:call", (e, cmd: unknown, args: unknown) => {
     // Only our own window's top frame may call in.
     if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) {

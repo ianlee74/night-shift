@@ -12,7 +12,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 
 - **Help** in the side menu: the contents are down the side, and the search box keeps only the
   sections that mention every word you type.
-- **The Assistant** (Ctrl+K): type a question in plain words, such as "how do I send bugs and
+- **The Assistant** (Ctrl+K, or the panel button at the top right): type a question in plain words, such as "how do I send bugs and
   questions down different paths?". The AI is given this guide with every question. `/guide
   <topic>` opens Help at a topic without using AI.
 - **The command line:** `ns guide` prints it, and `ns guide triggers` prints only the sections
@@ -72,7 +72,7 @@ live branch is at.
   stops it).
 - **Test items** run even while the pipeline is stopped, and **stop before every action** until
   you let them go on, so trying a pipeline never writes anything by surprise.
-- **Pause all** (top right) stops new steps everywhere; steps already running finish. With a
+- **Pause all** (top right of each page) stops new steps everywhere; steps already running finish. With a
   project chosen you can pause just that project.
 
 ### Only actions write
@@ -93,6 +93,15 @@ any action you want to approve first.
 
 Run `Night Shift Setup <version>.exe`. It installs for your Windows user only, needs no admin
 rights, and adds the `ns` command to your PATH (with tab completion in PowerShell).
+
+### The window
+
+The window has no Windows frame. Its title bar shows the Night Shift logo and name on the left;
+drag the empty part to move the window, and double-click it to maximize or restore. On the right
+are the **Show the Assistant** / **Hide the Assistant** button (a window with a panel on its
+right, filled in while the Assistant is open), then **Minimize**, **Maximize** (**Restore** when
+maximized) and **Close**. Close quits Night Shift, and asks first when steps are running. Below
+the title bar is the side menu: **Project**, then Home, Work, Pipelines, Spend, Settings and Help.
 
 ### First run
 
@@ -975,7 +984,8 @@ Notices to channels aren't a setting: they are action steps in a pipeline (see
 
 ## The Assistant
 
-Press **Ctrl+K** or the **Assistant** button. Slash commands run in the app without AI and cost
+Press **Ctrl+K** or the panel button at the right of the title bar (**Show the Assistant**; the
+same button hides it). Slash commands run in the app without AI and cost
 nothing. Anything else you type is a question for the AI, sent straight away when you send it (one AI call
 each). If no AI provider is set up, the Assistant says so and points you to **Settings → AI
 Providers**; slash commands still work. The AI is

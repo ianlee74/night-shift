@@ -432,7 +432,9 @@ The GitHub connector, git workspaces, `git-push` and the examples are described 
 
 ## 8. Processes, CLI and security
 
-- **Main** (`src/main`): the window (size and place restored), single-instance lock, close = quit
+- **Main** (`src/main`): the window (size and place restored; `titleBarStyle: "hidden"`, so the
+  renderer draws the title bar and drives minimize/maximize/close over `ns:window`, with close
+  going through the same confirm), single-instance lock, close = quit
   (with a confirm when steps are running), login item (`--hidden` starts minimized), notifications,
   secrets (Electron `safeStorage`), updater.
 - **Host** (`src/host`, a utilityProcess): store, modules, engine, command table, pipe server.
