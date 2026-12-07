@@ -172,7 +172,8 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
   const [confirm, setConfirm] = useState(false);
   // Every provider's listed models: this one's fill its own model fields, the others' its failover models.
   const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
-  const own = isNew ? null : (models.data?.[p.id]?.models ?? null);
+  const listed = models.data?.[p.id];
+  const own = { models: isNew ? [] : (listed?.models ?? []), empty: isNew ? "save the provider to list its models" : !models.data ? "loading its models…" : listed?.error ? "its models can't be listed" : "it lists no models" };
   useEffect(() => setV(p), [p]);
   const dirty = isNew || JSON.stringify(v) !== JSON.stringify(p);
   return (
@@ -318,11 +319,7 @@ function FailoverList({ value, others, models, name, onChange }: { value: Failov
               </div>
               <div className="row">
                 <Field label="Model">
-                  {models?.[f.to]?.models.length ? (
-                    <ModelPick value={f.model} models={models[f.to]!.models} blank="Its own routing" label="Model" onChange={(model) => set(i, { model })} />
-                  ) : (
-                    <input className="mono" placeholder="Blank: its own routing" value={f.model ?? ""} onChange={(e) => set(i, { model: e.target.value || undefined })} />
-                  )}
+                  <ModelPick value={f.model} models={models?.[f.to]?.models ?? []} blank="Its own routing" empty={!models ? "loading its models…" : "it lists no models"} label="Model" onChange={(model) => set(i, { model })} />
                 </Field>
                 <Field label="Only while today's failover spend is under ($, blank: no limit)">
                   <input
