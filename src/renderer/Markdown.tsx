@@ -1,4 +1,5 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
+import { copy } from "./lib";
 import { parse, type Block } from "../shared/markdown";
 import "./markdown.css";
 
@@ -8,7 +9,8 @@ export { headings, parse, plain, slug, type Heading } from "../shared/markdown";
  * A small markdown renderer for the user guide and the Assistant's answers. It builds React
  * elements only (never raw HTML), so text from anywhere is safe to show. It knows the subset the
  * guide uses: headings, paragraphs, lists (nested by indent), fenced code, tables, block quotes,
- * rules, and inline code, bold, italics and links. Links to `#anchors` jump within the page; any
+ * rules, and inline code, bold, italics and links. A fenced code block has a copy button (the
+ * usual copy icon) that shows on hover (or keyboard focus) and copies the whole block. Links to `#anchors` jump within the page; any
  * other link is shown as its text and address, not followed.
  */
 
@@ -62,11 +64,7 @@ function render(blocks: Block[], onAnchor?: (id: string) => void): ReactNode[] {
       case "p":
         return <p key={i}>{inline(b.text, onAnchor)}</p>;
       case "code":
-        return (
-          <pre key={i} className="md-code" data-lang={b.lang || undefined}>
-            <code>{b.text}</code>
-          </pre>
-        );
+        return <CodeBlock key={i} lang={b.lang} text={b.text} />;
       case "hr":
         return <hr key={i} />;
       case "quote":
@@ -109,6 +107,46 @@ function render(blocks: Block[], onAnchor?: (id: string) => void): ReactNode[] {
       }
     }
   });
+}
+
+/** The usual copy icon (two overlapping sheets), and a tick for once it's copied. */
+const COPY_ICON = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </svg>
+);
+const CHECK_ICON = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="20 6 9 17 4 12" />
+  </svg>
+);
+
+/** A fenced code block, with a copy button that shows when the pointer is over it. */
+function CodeBlock({ lang, text }: { lang: string; text: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null);
+  return (
+    <div className="md-code-wrap">
+      <pre className="md-code" data-lang={lang || undefined}>
+        <code>{text}</code>
+      </pre>
+      <button
+        type="button"
+        className={["md-copy", copied && "done", copied === false && "failed"].filter(Boolean).join(" ")}
+        data-testid="md-copy"
+        aria-label={copied === null ? "Copy code" : copied ? "Copied" : "Couldn't copy"}
+        title={copied === null ? "Copy code" : copied ? "Copied" : "Couldn't copy"}
+        onClick={() =>
+          void copy(text).then((ok) => {
+            setCopied(ok);
+            setTimeout(() => setCopied(null), 1500);
+          })
+        }
+      >
+        {copied ? CHECK_ICON : COPY_ICON}
+      </button>
+    </div>
+  );
 }
 
 /** `breaks` keeps single line breaks, for text that isn't hard-wrapped (the AI's answers). */

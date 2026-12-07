@@ -970,7 +970,7 @@ the connectors you mention, plus a summary of the app's state. It doesn't change
 itself: it tells you what to do, and for a pipeline you're editing it can offer to make the change
 for you (see below). What you type and what it answers are shown formatted: you can write
 Markdown (`**bold**`, `*italics*`, `` `code` ``, lists, tables, fenced code blocks) in your
-message.
+message. Hover over a code block, here or in Help, and click the copy icon in its corner to copy all of it.
 
 The AI also knows what you're looking at. With a pipeline open on its canvas, every question goes
 with that pipeline's settings, where its items are now, its newest work items and its latest AI
