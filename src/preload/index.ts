@@ -15,4 +15,7 @@ contextBridge.exposeInMainWorld("nightShift", {
       ipcRenderer.removeListener("ns:topic", listener);
     };
   },
+  /** The title bar's buttons: "minimize", "maximize" (toggles), "close", or "state" to ask. */
+  window: (op: "minimize" | "maximize" | "close" | "state") => ipcRenderer.invoke("ns:window", op),
+  platform: process.platform,
 });
