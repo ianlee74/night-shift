@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { STAGE_LABELS } from "../../shared/ui";
 import { Empty, Err } from "../components";
-import { age, cls, money, useCall, useNav, useNow, useProject, when, type Nav } from "../lib";
+import { age, cls, money, useCall, useNav, useNow, useProject, useViewing, when, type Nav } from "../lib";
 import { ProjectNote, ProjectTag, useProjectLabel } from "./home/ProjectNote";
 import { Inspector, StageBadge } from "./work/Inspector";
 import { ApprovalGroup, approvalGroups } from "./work/needs";
@@ -63,6 +63,7 @@ export function Work() {
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<number | null>(nav.params.id ? Number(nav.params.id) || null : null);
   const [cursor, setCursor] = useState<number | null>(selected);
+  useViewing(selected !== null ? { work: selected } : null);
 
   // The shell may keep this screen mounted while it moves between the work and needs views.
   const navKey = `${nav.page}|${JSON.stringify(nav.params)}`;

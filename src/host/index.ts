@@ -105,7 +105,7 @@ async function main() {
     ...designCommands(designer),
     ...workCommands({ engine }),
     ...scriptCommands({ engine, home, execPath: process.execPath, electron: !!process.versions.electron }),
-    ...assistantCommands({ engine, home, table: () => table }),
+    ...assistantCommands({ engine, home, table: () => table, log }),
   };
 
   port.on("message", async (e: { data: HostRequest }) => {
