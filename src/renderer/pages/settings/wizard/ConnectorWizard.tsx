@@ -4,6 +4,7 @@ import { unwrap } from "../../../../shared/form";
 import { call, cls, useNav } from "../../../lib";
 import { freeId, type ModuleType } from "../shared";
 import { StepBody, StepRail, WizardNav, WizardShell } from "./Frame";
+import { GitHubAppSetup } from "./GitHubApp";
 import { ScriptSource, ScriptTest } from "./ScriptSource";
 import { fieldKey, fieldLabel, missing, stepsFor, subSchema, visible, type FieldRef, type StepDef } from "./steps";
 
@@ -83,7 +84,13 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
       const sofar = def.steps.slice(0, at + 1);
       const miss = missing(schema, config, sofar.flatMap((s) => [...(s.fields ?? []), ...(s.more ?? [])].map(fieldKey)));
       if (miss.length) return setError(`Fill in ${miss.map((k) => fieldLabel(schema, k)).join(", ")} to go on.`);
-      const needs = sofar.flatMap((s) => s.needSecrets ?? []).filter((n) => !have.has(n) && !pending[n]);
+      const needFields = step.needFields?.filter((f) => visible(f, config, schema)).map(fieldKey).filter((k) => config[k] === undefined || config[k] === "") ?? [];
+      if (needFields.length) return setError(`Fill in ${needFields.map((k) => fieldLabel(schema, k)).join(", ")} to go on.`);
+      const needs = sofar
+        .flatMap((s) => s.needSecrets ?? [])
+        .filter((f) => visible(f, config, schema))
+        .map(fieldKey)
+        .filter((n) => !have.has(n) && !pending[n]);
       if (needs.length) return setError(`Paste the ${needs.join(", ")} to go on: the connector can't work without it.`);
       // Saved as you go, as soon as everything the connector must have is there.
       const waiting = Object.values(pending).some(Boolean);
@@ -102,9 +109,9 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
   }
   const back = () => (setError(null), setAt((i) => Math.max(i - 1, 0)));
 
-  const fields = (refs: FieldRef[] | undefined) =>
+  const fields = (refs: FieldRef[] | undefined, drawn: string[] = []) =>
     (refs ?? [])
-      .filter((f) => visible(f, config, schema))
+      .filter((f) => visible(f, config, schema) && !drawn.includes(fieldKey(f)))
       .map(fieldKey)
       .map((k) => {
         const sub = subSchema(schema, k);
@@ -115,14 +122,35 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
         ) : null;
       });
 
+  /** A secret's write-only field, with whether one is saved. */
+  const secretInput = (n: string) => (
+    <div key={n} className="wiz-secret" data-testid={`wizard-secret-${n}`}>
+      <Field label={`${n} (kept secret)`} help={type.secretHelp?.[n]}>
+        <span className="row">
+          <input
+            type="password"
+            autoComplete="off"
+            placeholder={have.has(n) ? "Saved. Type a new value to replace it" : "Paste it here"}
+            value={pending[n] ?? ""}
+            onChange={(e) => (setPending({ ...pending, [n]: e.target.value }), setError(null))}
+          />
+          <span className={cls("badge", have.has(n) ? "ok" : "amber")}>{pending[n] ? "saved when you click Next" : have.has(n) ? "set" : "not set"}</span>
+        </span>
+      </Field>
+    </div>
+  );
+
   const stepFields = (s: StepDef) => (
     <>
       {/* A type with no form of its own (a folder module that describes nothing) is edited as JSON. */}
-      {!schema?.properties && s.id === "settings" ? <SchemaForm schema={type.schema} value={config} onChange={change} /> : fields(s.fields)}
-      {!!s.more?.some((f) => visible(f, config, schema)) && (
+      {!schema?.properties && s.id === "settings" ? <SchemaForm schema={type.schema} value={config} onChange={change} /> : fields(s.fields, s.drawn)}
+      {s.custom === "github-app" && config.token === "app" && (
+        <GitHubAppSetup config={config} appIdField={fields(["appId"])} keyInput={secretInput("appKey")} onKeyFile={(text) => (setPending((p) => ({ ...p, appKey: text })), setError(null))} />
+      )}
+      {!!s.more?.some((f) => visible(f, config, schema) && !s.drawn?.includes(fieldKey(f))) && (
         <details className="advanced" data-testid="wizard-more">
           <summary>More options</summary>
-          {fields(s.more)}
+          {fields(s.more, s.drawn)}
         </details>
       )}
     </>
@@ -175,22 +203,9 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
           ) : (
             stepFields(step)
           )}
-          {(step.secrets ?? []).map((n) => (
-            <div key={n} className="wiz-secret" data-testid={`wizard-secret-${n}`}>
-              <Field label={`${n} (kept secret)`} help={type.secretHelp?.[n]}>
-                <span className="row">
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    placeholder={have.has(n) ? "Saved. Type a new value to replace it" : "Paste it here"}
-                    value={pending[n] ?? ""}
-                    onChange={(e) => (setPending({ ...pending, [n]: e.target.value }), setError(null))}
-                  />
-                  <span className={cls("badge", have.has(n) ? "ok" : "amber")}>{pending[n] ? "saved when you click Next" : have.has(n) ? "set" : "not set"}</span>
-                </span>
-              </Field>
-            </div>
-          ))}
+          {(step.secrets ?? [])
+            .filter((f) => visible(f, config, schema) && !step.drawn?.includes(fieldKey(f)))
+            .map((f) => secretInput(fieldKey(f)))}
           <Err error={error} />
           <WizardNav onBack={at > 0 ? back : undefined} onNext={() => void next()} busy={busy} nextLabel={at === def.steps.length - 1 ? "Next: test" : "Next"} />
         </StepBody>

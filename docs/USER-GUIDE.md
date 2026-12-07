@@ -584,6 +584,23 @@ The GitHub connector's **Sign-in** (`token`) is one of:
   write to push) and Metadata (read); no webhook. Night Shift trades the key for short-lived
   tokens and renews them itself.
 
+  **Making the app in the setup:** in the GitHub setup's **Sign in** step, choose **A GitHub App
+  (its own bot account)**, then either **I have a GitHub App** (enter its **App ID** and paste its
+  private key, or **Choose the .pem file…**) or **Walk me through making one**. The walkthrough
+  asks who owns the app (**My account** or **An organization**, by its name) and the **App name**,
+  then **Open GitHub with the app filled in** opens GitHub's "Register new GitHub App" page with
+  that name, the permissions above and no webhook already set: click **Create GitHub App** there.
+  It then shows where to copy the **App ID**, how to get the private key (**Generate a private
+  key**, then **Choose the .pem file…** or paste it) and how to install the app on your repos
+  (**Install App** → **Install** → **Only select repositories**). **Next** waits for the App ID
+  and the key. For GitHub Enterprise, set **GitHub API address** under **More options** first,
+  so the walkthrough opens your server.
+
+Settings show only what the chosen **Sign-in** uses: **App ID**, **Installation id** and the
+`appKey` secret only for a GitHub App, the `token` secret only for a saved token, neither for the
+GitHub CLI's sign-in. A secret saved earlier for another sign-in stays listed, marked as not used,
+so you can delete it.
+
   **Co-author credit:** pushes still use this PC's git credentials, so the commits stay yours.
   With a GitHub App connection, `git-push` first adds a `Co-authored-by:` line for the app's bot
   to each commit the remote doesn't have yet, so GitHub shows the app beside you. Author, committer

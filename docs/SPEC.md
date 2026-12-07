@@ -20,7 +20,10 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 
 Connector types and providers declare the **secrets** an instance needs (`secrets: ["apiKey"]`)
 and a line of help for each (`secretHelp`: what it is and where to get it). Settings shows each
-one with its help and whether it's set; values are never shown again. A pipeline export lists the
+one with its help and whether it's set; values are never shown again. A secret used only with
+some settings is declared in `secretWhen` (GitHub: `appKey` only when `token` is `app`), and a
+setting's `.meta({ showWhen })` hides its field the same way; Settings and the setup wizard show
+them only while they apply. A pipeline export lists the
 names to set on import.
 
 Schemas are in `src/core/graph.ts` (pipelines, presets) and `src/core/config.ts` (the rest).
