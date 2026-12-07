@@ -555,9 +555,14 @@ before it goes out: wire `changes` back to the build, `approved` on to the push 
 - **Connections it may read** (`grants`): read only, whatever the file says. A step with grants
   runs as an agent with only those connections' read tools, so it costs an agent run rather than
   a single answer.
-- **Model** (`model`): `auto` (the default) lets Night Shift choose (see
-  [Models](#models)); or a provider's id, or `<provider id>/<model>`, to pin one (for example `my-claude/sonnet`, where
-  `my-claude` is the id of a provider set up in Settings).
+- **Model** (`model`): a dropdown. **Auto (the app chooses)** (the default) lets Night Shift
+  choose (see [Models](#models)). Below it, grouped by AI provider, are every provider's models as
+  its vendor lists them (the same lists as Settings → **Models**), each provider headed by
+  **"<provider>: its default model"**. An agent build, or a step with **Connections it may read**,
+  lists only models tagged `agent`. A value saved earlier that no provider lists any more stays
+  in the list marked **(saved)**. In a pipeline file it's `auto`, a provider's id, or
+  `<provider id>/<model>` (for example `my-claude/sonnet`, where `my-claude` is the id of a
+  provider set up in Settings).
 
 ### Git workspaces and `git-push`
 
@@ -811,9 +816,16 @@ Settings → **AI Providers**. **Add** opens a gallery; pick a provider, then it
 Each provider's page has **Default provider**, its **Secrets**, **Status** (sign-in, **Test (asks
 one question)**, clearing a usage-limit pause) and **When it hits a limit**.
 
+A provider's own model settings (**Default model**; Claude Code's **Model for questions**; OpenAI's
+**Default image model**) are used when Settings → **Models** doesn't pick a model for the job.
+They are dropdowns of the models it lists (the same lists as Settings → **Models**); you can't type
+a model in. A model saved earlier that it no longer lists stays in the list marked **(saved)**.
+While you add a new provider the dropdowns are locked: save it first, then pick its models.
+
 **When it hits a limit** (failover): an ordered list of providers to try when this one is over its
-usage limit or a provider budget, before pausing until it resets. Each entry can name a model, a
-daily spend cap for the failover, the kinds of work it covers, and whether to switch back when the
+usage limit or a provider budget, before pausing until it resets. Each entry can name a model
+(**Model**: a dropdown of that provider's listed models, locked when it lists none; **Its own
+routing** uses its usual choice), a daily spend cap for the failover, the kinds of work it covers, and whether to switch back when the
 original resets. An agent run that moves to another provider continues: the same session where the
 two share a sign-in folder, otherwise a new session given a summary of the old one. A sign-in
 problem never fails over. Use only accounts you are entitled to use.

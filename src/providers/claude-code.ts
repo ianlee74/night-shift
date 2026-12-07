@@ -68,12 +68,12 @@ export default defineProvider({
         .string()
         .optional()
         .describe("A model to fall back on when Settings → Models doesn't pick one for the job. Leave empty to use Claude Code's own default in that case.")
-        .meta({ title: "Default model" }),
+        .meta({ title: "Default model", suggest: "model" }),
       askModel: z
         .string()
         .optional()
         .describe("A model to fall back on for quick questions (not agent runs) when Settings → Models doesn't pick one. Leave empty to use the default model above.")
-        .meta({ title: "Model for questions" }),
+        .meta({ title: "Model for questions", suggest: "model" }),
       timeoutMin: z
         .number({ error: "Enter a number" })
         .positive({ error: "Enter a number of minutes above 0" })

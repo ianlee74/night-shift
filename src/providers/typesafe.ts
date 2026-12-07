@@ -70,7 +70,7 @@ export default defineProvider({
         .string()
         .optional()
         .describe("A model to fall back on when Settings → Models doesn't pick one for the job. Leave empty to rely on Settings → Models alone.")
-        .meta({ title: "Default model" }),
+        .meta({ title: "Default model", suggest: "model" }),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;

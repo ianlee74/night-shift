@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../components";
+import { Empty, Err, Field, Loading, Modal, ModelChoices, ModelPick, SchemaForm, Toggle, type ModelsByProvider } from "../../components";
 import { call, cls, LIVE, useAction, useCall } from "../../lib";
 import { ProviderIcon } from "./ProviderIcon";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
@@ -170,6 +170,10 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
   const check = useAction();
   const [status, setStatus] = useState<Status | null>(null);
   const [confirm, setConfirm] = useState(false);
+  // Every provider's listed models: this one's fill its own model fields, the others' its failover models.
+  const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
+  const listed = models.data?.[p.id];
+  const own = { models: isNew ? [] : (listed?.models ?? []), empty: isNew ? "save the provider to list its models" : !models.data ? "loading its models…" : listed?.error ? "its models can't be listed" : "it lists no models" };
   useEffect(() => setV(p), [p]);
   const dirty = isNew || JSON.stringify(v) !== JSON.stringify(p);
   return (
@@ -207,9 +211,11 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
           </Field>
           <Toggle on={v.isDefault} onChange={(on) => setV({ ...v, isDefault: on })} label="Default provider" />
         </div>
-        <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
+        <ModelChoices.Provider value={own}>
+          <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
+        </ModelChoices.Provider>
       </section>
-      <FailoverList value={v.failover ?? []} others={others} name={v.name} onChange={(failover) => setV({ ...v, failover })} />
+      <FailoverList value={v.failover ?? []} others={others} models={models.data} name={v.name} onChange={(failover) => setV({ ...v, failover })} />
       {type && type.secrets.length > 0 && (
         <section className="card">
           {isNew ? (
@@ -278,7 +284,7 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
  * What happens when this provider hits a usage limit or a budget: try each entry in order, then
  * pause until it resets (always the last step).
  */
-function FailoverList({ value, others, name, onChange }: { value: Failover[]; others: Provider[]; name: string; onChange(v: Failover[]): void }) {
+function FailoverList({ value, others, models, name, onChange }: { value: Failover[]; others: Provider[]; models: ModelsByProvider | null; name: string; onChange(v: Failover[]): void }) {
   const set = (i: number, f: Partial<Failover>) => onChange(value.map((x, j) => (j === i ? { ...x, ...f } : x)));
   const move = (i: number, d: number) => {
     const v = [...value];
@@ -312,8 +318,8 @@ function FailoverList({ value, others, name, onChange }: { value: Failover[]; ot
                 <button onClick={() => onChange(value.filter((_, j) => j !== i))}>Remove</button>
               </div>
               <div className="row">
-                <Field label="Model (blank: its own routing)">
-                  <input className="mono" value={f.model ?? ""} onChange={(e) => set(i, { model: e.target.value || undefined })} />
+                <Field label="Model">
+                  <ModelPick value={f.model} models={models?.[f.to]?.models ?? []} blank="Its own routing" empty={!models ? "loading its models…" : "it lists no models"} label="Model" onChange={(model) => set(i, { model })} />
                 </Field>
                 <Field label="Only while today's failover spend is under ($, blank: no limit)">
                   <input

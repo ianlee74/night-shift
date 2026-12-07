@@ -192,9 +192,34 @@ function SuggestMeaning({ value, list }: { value: unknown; list: Suggestion[] })
   return hit ? <span className="field-help dim">{sugLabel(hit)}</span> : null;
 }
 
+/**
+ * The models a form's `suggest: "model"` fields pick from: the models of the provider being edited.
+ * `empty` says why there are none (e.g. not saved yet); the field is then a locked dropdown. With
+ * no context at all (a form that isn't a provider's), those fields are plain text boxes.
+ */
+export const ModelChoices = createContext<{ models: ModelInfoLite[]; empty: string } | null>(null);
+
+/** A model picked from a provider's listed models; a value saved earlier stays listed as "(saved)". */
+export function ModelPick({ value, models, blank, empty, label, onChange }: { value: string | undefined; models: ModelInfoLite[]; blank: string; empty: string; label?: string; onChange(v: string | undefined): void }) {
+  const v = value ?? "";
+  return (
+    <select className="mono" aria-label={label} value={v} disabled={!models.length} title={models.length ? undefined : empty} onChange={(e) => onChange(e.target.value || undefined)}>
+      <option value="">{models.length ? blank : `${blank} (${empty})`}</option>
+      {v && !models.some((m) => m.id === v) && <option value={v}>{`${v} (saved)`}</option>}
+      {models.map((m) => (
+        <option key={m.id} value={m.id}>
+          {m.title && m.title !== m.id ? `${m.title} (${m.id})` : m.id}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function SchemaField({ name, schema, required, value, onChange }: { name: string; schema: JsonSchema; required: boolean; value: unknown; onChange(v: unknown): void }) {
   const s = unwrap(schema);
-  const suggestions = useContext(Suggestions)[(schema.suggest ?? s.suggest) as string] ?? [];
+  const suggest = (schema.suggest ?? s.suggest) as string;
+  const suggestions = useContext(Suggestions)[suggest] ?? [];
+  const modelChoices = useContext(ModelChoices);
   const listId = useId();
   const label = `${labelOf(name, schema)}${required && s.default === undefined ? " *" : ""}`;
   const help = schema.description ?? s.description;
@@ -245,6 +270,12 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
     }
     case "text":
     case "longtext":
+      if (widget === "text" && suggest === "model" && modelChoices)
+        return (
+          <Field label={label} help={help}>
+            <ModelPick value={value as string | undefined} models={modelChoices.models} empty={modelChoices.empty} blank={placeholder ?? "Not set"} label={label} onChange={onChange} />
+          </Field>
+        );
       return (
         <Field label={label} help={help}>
           {widget === "longtext" ? (

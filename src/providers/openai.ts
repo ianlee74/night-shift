@@ -64,12 +64,12 @@ export default defineProvider({
         .string()
         .optional()
         .describe("A model to fall back on for questions when Settings → Models doesn't pick one for the job. Leave empty to rely on Settings → Models alone.")
-        .meta({ title: "Default model" }),
+        .meta({ title: "Default model", suggest: "model" }),
       imageModel: z
         .string()
         .optional()
         .describe("A model to fall back on for making images when Settings → Models doesn't pick one. Leave empty to rely on Settings → Models alone.")
-        .meta({ title: "Default image model" }),
+        .meta({ title: "Default image model", suggest: "model" }),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;
