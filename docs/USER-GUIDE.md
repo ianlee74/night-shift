@@ -555,9 +555,14 @@ before it goes out: wire `changes` back to the build, `approved` on to the push 
 - **Connections it may read** (`grants`): read only, whatever the file says. A step with grants
   runs as an agent with only those connections' read tools, so it costs an agent run rather than
   a single answer.
-- **Model** (`model`): `auto` (the default) lets Night Shift choose (see
-  [Models](#models)); or a provider's id, or `<provider id>/<model>`, to pin one (for example `my-claude/sonnet`, where
-  `my-claude` is the id of a provider set up in Settings).
+- **Model** (`model`): a dropdown. **Auto (the app chooses)** (the default) lets Night Shift
+  choose (see [Models](#models)). Below it, grouped by AI provider, are every provider's models as
+  its vendor lists them (the same lists as Settings → **Models**), each provider headed by
+  **"<provider>: its default model"**. An agent build, or a step with **Connections it may read**,
+  lists only models tagged `agent`. A value saved earlier that no provider lists any more stays
+  in the list marked **(saved)**. In a pipeline file it's `auto`, a provider's id, or
+  `<provider id>/<model>` (for example `my-claude/sonnet`, where `my-claude` is the id of a
+  provider set up in Settings).
 
 ### Git workspaces and `git-push`
 
