@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { cls, tokens, useNav, useProject, when, type PageId, type Params } from "../lib";
+import { cls, PAGES, useNav, useProject, when, type PageId, type Params, type Viewing } from "../lib";
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
 import { DesignChat } from "../pages/DesignChat";
-import { analyzeTarget, COMMANDS, costLine, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type Named, type SlashCommand } from "./slash";
+import { analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type Named, type SlashCommand } from "./slash";
 import "./assistant.css";
 
 /**
@@ -12,8 +12,12 @@ import "./assistant.css";
  *
  * Slash commands run engine commands and navigation without any AI. The AI is used only when the
  * owner asks for it: a skill typed by name, or a plain question, which is shown with what will be
- * attached and sent only after "Ask AI". Every AI answer shows the provider, model, tokens and cost
- * recorded for that call, and the header keeps the session's total.
+ * attached and sent only after "Ask AI". The panel shows no costs: the host writes each call's
+ * provider, model, tokens and cost to its log, and AI calls lists them.
+ *
+ * Every question carries what the owner is looking at: the page, and the pipeline or work item it
+ * has open (with that pipeline's settings, live state, recent work and AI calls attached), so
+ * "this pipeline" needs no name. /analyze and /explain with nothing after them use it too.
  *
  * With a project chosen in the side menu, /status, /work, /needs and the figures sent with a
  * question or /analyze follow it, and a line under the header says so.
@@ -186,10 +190,9 @@ function usePanelWidth() {
   return { width, handle };
 }
 
-const duration = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
 const showArgs = (args: unknown) => (args && typeof args === "object" && Object.keys(args).length ? ` ${JSON.stringify(args)}` : "");
 
-export function Assistant({ open, onClose, paused }: { open: boolean; onClose: () => void; paused: boolean }) {
+export function Assistant({ open, onClose, paused, viewing = null }: { open: boolean; onClose: () => void; paused: boolean; viewing?: Viewing | null }) {
   const nav = useNav();
   const project = useProject();
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -260,25 +263,6 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
   const options = useMemo(() => (hidden ? [] : suggest(text, names, commands)), [hidden, text, names, commands]);
   useEffect(() => setAt(0), [text]);
 
-  const session = useMemo(() => {
-    let calls = 0;
-    let billed = 0;
-    let notBilled = 0;
-    let unknown = 0;
-    for (const e of entries) {
-      if (e.kind !== "ai") continue;
-      calls++;
-      const a = e.answer;
-      if (a.costUsd === null || a.costSource === "unknown") unknown++;
-      else if (a.costSource === "api-equivalent") notBilled += a.costUsd;
-      else billed += a.costUsd;
-    }
-    return { calls, billed, notBilled, unknown };
-  }, [entries]);
-  /** AI calls of conversations cleared earlier still count toward the session. */
-  const [cleared, setCleared] = useState({ calls: 0, billed: 0, notBilled: 0, unknown: 0 });
-  const total = { calls: session.calls + cleared.calls, billed: session.billed + cleared.billed, notBilled: session.notBilled + cleared.notBilled, unknown: session.unknown + cleared.unknown };
-
   const go = (page: PageId, params?: Params) => nav.go(page, params);
   const openWork = (id: number): Action => ({ label: `Open #${id}`, run: () => go("work", { id: String(id) }) });
 
@@ -306,6 +290,31 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
     return `The owner is looking at the project "${project.name}" (its pipelines: ${ids.join(", ") || "none yet"}). Where the attached data covers every project, answer for these pipelines only.`;
   };
 
+  /**
+   * What the owner is looking at, for the AI: a line naming the page and what it has open, and the
+   * read commands that describe it (a pipeline's settings, live state, recent work and AI calls; a
+   * work item's details).
+   */
+  const pageContext = async (): Promise<{ attach: Attach[]; context: string }> => {
+    const page = PAGES.find((x) => x.id === nav.page)?.label ?? nav.page;
+    if (viewing?.pipeline) {
+      const id = viewing.pipeline;
+      const name = (await pipelines().catch(() => [] as Named[])).find((p) => p.id === id)?.name ?? id;
+      const picked = viewing.step ? ` with the step "${viewing.step}" selected` : viewing.trigger ? ` with the trigger "${viewing.trigger}" selected` : "";
+      return {
+        attach: [{ cmd: "pipeline.show", args: { id } }, { cmd: "pipeline.live", args: { id } }, { cmd: "work.list", args: { pipeline: id, limit: 30 } }, { cmd: "runs.list", args: { pipeline: id, limit: 20 } }],
+        context: `The owner is looking at the pipeline "${name}" (id ${id}) on its canvas${picked}. Its settings, live state, newest work items and latest AI calls are attached. "This pipeline", "it" and "here" mean this one unless they say otherwise.`,
+      };
+    }
+    if (viewing?.work) {
+      return {
+        attach: [{ cmd: "work.show", args: { id: viewing.work } }],
+        context: `The owner is looking at work item #${viewing.work} on the ${page} page; its details are attached. "This item" and "it" mean this one unless they say otherwise.`,
+      };
+    }
+    return { attach: [], context: `The owner is on the ${page} page.` };
+  };
+
   /** Sends one question to the AI and shows the answer with what was recorded for the call. */
   const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string }) => {
     if (asking) return note("The AI is still answering the last question.", "bad");
@@ -315,17 +324,8 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
     setAsking(true);
     try {
       const answer = await exec<Answer>("assistant.ask", { text: q.context ? `${q.text}\n\n${q.context}`.trim() : q.text, skill: q.skill, attach: q.attach, history: history.current.slice(-8), project: project.id ?? undefined });
-      if (mine !== era.current) {
-        // The conversation was cleared while this was on its way; its cost still counts.
-        const a = answer;
-        setCleared((c) => ({
-          calls: c.calls + 1,
-          billed: c.billed + (a.costUsd !== null && a.costSource !== "unknown" && a.costSource !== "api-equivalent" ? a.costUsd : 0),
-          notBilled: c.notBilled + (a.costUsd !== null && a.costSource === "api-equivalent" ? a.costUsd : 0),
-          unknown: c.unknown + (a.costUsd === null || a.costSource === "unknown" ? 1 : 0),
-        }));
-        return;
-      }
+      // The conversation was cleared while this was on its way.
+      if (mine !== era.current) return;
       history.current.push({ who: "you", text: q.skill ? `/${q.skill} ${q.text}`.trim() : q.text }, { who: "ai", text: answer.text });
       add({ kind: "ai", answer });
     } catch (e) {
@@ -369,7 +369,7 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
     const s = all.find((x) => x.name === q);
     if (s) {
       const detail = [
-        s.kind === "ai" ? "Uses AI: one call, and the answer shows what it cost." : "Opens a screen in the app; nothing is asked until you send a message there.",
+        s.kind === "ai" ? "Uses AI: one call, listed with its cost in AI calls." : "Opens a screen in the app; nothing is asked until you send a message there.",
         s.data.length ? `Attaches: ${s.data.map((d) => d.cmd).join(", ")}.` : "",
         s.file ? `Your skill, from ${s.file}.` : "",
         s.problem ? `It can't run as written: ${s.problem}` : "",
@@ -488,12 +488,16 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
     let question = rest;
     let context = "";
     if (s.name === "explain") {
-      const id = workId(rest.split(/\s+/)[0] ?? "");
+      // No id typed: the work item on screen, and all of what was typed is the question.
+      const typedId = workId(rest.split(/\s+/)[0] ?? "");
+      const id = typedId ?? viewing?.work ?? null;
       if (!id) return note("Which work item? /explain <work id>", "bad");
       attach = [{ cmd: "work.show", args: { id } }];
-      question = rest.split(/\s+/).slice(1).join(" ");
+      question = typedId ? rest.split(/\s+/).slice(1).join(" ") : rest;
     } else if (s.name === "analyze") {
-      const t = analyzeTarget(rest);
+      const typed = analyzeTarget(rest);
+      // Nothing named: the pipeline or work item on screen, if there is one.
+      const t = typed.kind === "overview" && viewing?.pipeline ? ({ kind: "pipeline", name: viewing.pipeline } as const) : typed.kind === "overview" && viewing?.work ? ({ kind: "work", id: viewing.work } as const) : typed;
       question = "";
       if (t.kind === "spend") {
         const range = { from: now - 30 * DAY, to: now, tzOffsetMin: tz, project: project.id ?? undefined };
@@ -524,8 +528,10 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
     const list = await loadSkills().catch(() => skills);
     if (list && list.providers === 0) return void add({ kind: "no-provider" });
     const ids = [...new Set([...q.matchAll(/#(\d{1,9})\b/g)].map((m) => Number(m[1])))].filter((n) => n > 0).slice(0, 2);
-    const attach: Attach[] = [{ cmd: "engine.summary" }, { cmd: "engine.attention" }, ...ids.map((id) => ({ cmd: "work.show", args: { id } }))];
-    const context = (await projectContext()) || undefined;
+    const here = await pageContext();
+    const shown = new Set(here.attach.filter((a) => a.cmd === "work.show").map((a) => (a.args as { id: number }).id));
+    const attach: Attach[] = [...here.attach, { cmd: "engine.summary" }, { cmd: "engine.attention" }, ...ids.filter((id) => !shown.has(id)).map((id) => ({ cmd: "work.show", args: { id } }))];
+    const context = [here.context, await projectContext()].filter(Boolean).join(" ") || undefined;
     if (skipConfirm) return askAi({ text: q, attach, context });
     setDontAsk(false);
     setPending({ type: "ask", text: q, attach, context });
@@ -630,7 +636,6 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       case "clear":
         era.current++;
         history.current = [];
-        setCleared(total);
         setEntries([]);
         setPending(null);
         return;
@@ -726,11 +731,6 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
       )}
       <header className="as-head">
         <h2>Assistant</h2>
-        <span className="mono small dim" data-testid="assistant-total" title="AI calls made from the Assistant since the app started, with the cost recorded for each.">
-          {total.calls === 0 ? "no AI used" : `${total.calls} AI call${total.calls === 1 ? "" : "s"} · ${costLine({ costUsd: total.billed, costSource: "vendor" })}`}
-          {total.notBilled > 0 && ` + ${costLine({ costUsd: total.notBilled, costSource: "vendor" })} not billed`}
-          {total.unknown > 0 && ` · ${total.unknown} cost not known`}
-        </span>
         <span className="grow" />
         <button className="ghost small" data-testid="assistant-expand" aria-pressed={full} onClick={() => setFull((f) => !f)} title={full ? "Back to the side panel" : "Use the whole window"}>
           {full ? "Side panel" : "Full screen"}
@@ -784,7 +784,7 @@ export function Assistant({ open, onClose, paused }: { open: boolean; onClose: (
                   <div className="small dim">
                     Sent with: <span className="mono">{pending.attach.map((a) => `${a.cmd}${showArgs(a.args)}`).join(", ") || "nothing"}</span>
                     {history.current.length > 0 && " and this conversation so far"}
-                    {pending.context && `, and a note that you are looking at ${project.name}`}, plus the user guide (Help) as its reference. The AI can read these and change nothing.
+                    {pending.context && ", and a note of what you're looking at"}, plus the user guide (Help) as its reference. The AI can read these and change nothing.
                   </div>
                 </>
               )}
@@ -1031,15 +1031,9 @@ function EntryView({ e, onType, onProviders, onCalls, onWork, onFolder }: { e: E
       const a = e.answer;
       return (
         <div className="as-entry" data-testid="assistant-answer">
-          <div className="as-meta" data-testid="assistant-answer-meta">
-            {a.skill ? `skill /${a.skill}` : "AI"} · {a.providerName || "provider not recorded"}
-            {a.model ? ` / ${a.model}` : ""} · {a.inputTokens === null && a.outputTokens === null ? "tokens not reported" : `${tokens(a.inputTokens)} in / ${tokens(a.outputTokens)} out`}
-            {(a.cacheReadTokens ?? 0) > 0 && ` (+${tokens(a.cacheReadTokens)} cached)`} · {costLine(a)} · {duration(a.durationMs)}
-          </div>
           <Markdown className="as-answer as-md" text={a.text} breaks />
           <div className="small dim as-wrap">
-            Sent with: <span className="mono">{[...a.attached.map((x) => `${x.cmd}${x.truncated ? " (cut short)" : ""}`), ...(a.reference ?? [])].join(", ") || "nothing"}</span>
-            {a.reason ? ` · chosen: ${a.reason}` : ""} ·{" "}
+            Sent with: <span className="mono">{[...a.attached.map((x) => `${x.cmd}${x.truncated ? " (cut short)" : ""}`), ...(a.reference ?? [])].join(", ") || "nothing"}</span> ·{" "}
             <button className="link small" onClick={onCalls}>
               AI calls
             </button>
