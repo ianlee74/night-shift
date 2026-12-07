@@ -9,7 +9,7 @@ import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { dispatch } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
-import { defineConnector, defineProvider, defineWorker, type IntakeItem, type ProviderRunRequest } from "../src/sdk/index.js";
+import { defineConnector, defineProvider, type IntakeItem, type ProviderRunRequest } from "../src/sdk/index.js";
 
 /** Provider failover: routing to a stand-in, guards, chains, and moving a session (resume or handoff). */
 
@@ -49,7 +49,7 @@ const runner = defineProvider({
       ...(st.scope[id] ? { sessionScope: () => st.scope[id]! } : {}),
       ask: async (req) => {
         st.asks.push(`${id}:${req.prompt.slice(0, 40)}`);
-        return { value: { ok: true }, model: "m", usage: { costUsd: st.cost, costSource: "vendor" as const } };
+        return { value: { output: "done", reason: "r" }, model: "m", usage: { costUsd: st.cost, costSource: "vendor" as const } };
       },
       run: async (req) => {
         st.runs.push({ provider: id, req });
@@ -71,20 +71,7 @@ const runner = defineProvider({
   },
 });
 // Asks only (no agent runs).
-const asker = defineProvider({ kind: "provider", type: "f-ask", title: "Ask", create: () => ({ ask: async () => ({ value: { ok: true }, model: "m" }) }) });
-
-const triage = defineWorker({ kind: "worker", name: "f-triage", title: "T", role: "triage", triage: async (w) => ({ kind: "ready", type: "doc", description: w.description }) });
-const builder = defineWorker({
-  kind: "worker",
-  name: "f-builder",
-  title: "B",
-  role: "builder",
-  build: async (_w, ctx) => {
-    if (st.useRun) await ctx.ai.run({ prompt: "Make the thing." });
-    else await ctx.ai.ask({ prompt: "step", schema: (z) => z.object({ ok: z.boolean() }) });
-    return { kind: "done", result: { kind: "doc", data: {} } };
-  },
-});
+const asker = defineProvider({ kind: "provider", type: "f-ask", title: "Ask", create: () => ({ ask: async () => ({ value: { output: "done", reason: "r" }, model: "m" }) }) });
 
 let dirs: string[] = [];
 let dbs: DatabaseSync[] = [];
@@ -102,7 +89,7 @@ function setup(o: { pin?: string; failover?: Record<string, object[]> } = {}) {
   dbs.push(db);
   const clock = { now: Date.parse("2026-12-02T15:00:00Z") };
   const r = new Registry();
-  for (const m of [tickets, runner, asker, triage, builder]) r.register(m);
+  for (const m of [tickets, runner, asker]) r.register(m);
   const e = new Engine({ db, home: dir, registry: r, secrets: new MemorySecrets(), clock: () => clock.now });
   const s = e.store;
   s.putConfig("connector", { id: "tickets", name: "Tickets", type: "f-tickets", config: {}, enabled: true });
@@ -110,11 +97,19 @@ function setup(o: { pin?: string; failover?: Record<string, object[]> } = {}) {
   prov("a", "Alpha");
   prov("b", "Beta");
   prov("c", "Gamma", "f-ask");
-  const w = (id: string, role: string, module: string, extra: object = {}) =>
-    s.putConfig("worker", { id, name: id, role, module, config: {}, grants: [], accepts: [], automation: true, enabled: true, cap: 1, priority: 0, intervalSec: 60, ...extra });
-  w("triage", "triage", "f-triage", { grants: [{ connector: "tickets", access: "read" }] });
-  w("builder", "builder", "f-builder", { accepts: [{ type: "doc" }], ...(o.pin ? { provider: o.pin } : {}) });
-  s.putConfig("pipeline", { id: "p", name: "Docs", automation: true, intake: [{ connector: "tickets", query: {}, intervalSec: 60 }], triage: "triage", routes: [{ type: "doc" }], retries: [60, 600], expected: {} });
+  // One step per ticket: an agent build, or (useRun off) an AI triage. `pin` is the step's model setting.
+  const step = st.useRun
+    ? { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make the thing.", ...(o.pin ? { model: o.pin } : {}) }
+    : { id: "build", name: "Build", kind: "triage", method: "ai", prompt: "step", outputs: ["done"], ...(o.pin ? { model: o.pin } : {}) };
+  s.putConfig("pipeline", {
+    id: "p",
+    name: "Docs",
+    running: true,
+    retries: [60, 600],
+    triggers: [{ id: "in", kind: "connector", connector: "tickets", intervalSec: 60 }],
+    steps: [step],
+    edges: [{ from: "in", to: "build" }],
+  } as never);
   const settle = async (rounds = 8) => {
     for (let i = 0; i < rounds; i++) {
       e.tick();
@@ -128,11 +123,13 @@ function setup(o: { pin?: string; failover?: Record<string, object[]> } = {}) {
     return res.result;
   };
   const calls = (id: number) => s.aiCalls(id) as any[];
-  return { e, s, clock, settle, pause, cmd, calls };
+  // The item's one branch: where a hold or retry shows (attempts, reason, not_before).
+  const br = (id: number) => e.runs.branches(id)[0]!;
+  return { e, s, clock, settle, pause, cmd, calls, br };
 }
 
 describe("failover routing", () => {
-  it("a pinned worker's paused provider fails over to its list, and the call is marked", async () => {
+  it("a pinned step's paused provider fails over to its list, and the call is marked", async () => {
     const { s, settle, pause, calls, cmd } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
     pause("a");
     st.tickets = [one()];
@@ -150,49 +147,49 @@ describe("failover routing", () => {
   });
 
   it("no failover list: the step waits without a retry", async () => {
-    const { s, settle, pause } = setup({ pin: "a" });
+    const { s, settle, pause, br } = setup({ pin: "a" });
     pause("a");
     st.tickets = [one()];
     await settle();
     const w = s.listWork()[0]!;
-    expect(w.stage).toBe("building");
-    expect(w.attempts).toBe(0);
+    expect(w.stage).toBe("running");
+    expect(br(w.id).attempts).toBe(0);
     expect(st.runs).toEqual([]);
   });
 
   it("a two-provider cycle ends in a hold", async () => {
-    const { s, settle, pause } = setup({ pin: "a", failover: { a: [{ to: "b" }], b: [{ to: "a" }] } });
+    const { s, settle, pause, br } = setup({ pin: "a", failover: { a: [{ to: "b" }], b: [{ to: "a" }] } });
     pause("a");
     pause("b", 7_200_000);
     st.tickets = [one()];
     await settle();
     const w = s.listWork()[0]!;
-    expect(w.stage).toBe("building");
-    expect(w.attempts).toBe(0);
-    expect(w.reason).toMatch(/Alpha is paused; Beta is paused/);
+    expect(w.stage).toBe("running");
+    expect(br(w.id).attempts).toBe(0);
+    expect(br(w.id).reason).toMatch(/Alpha is paused; Beta is paused/);
   });
 
   it("chains: a held target follows its own list", async () => {
-    const { s, settle, pause, calls } = setup({ pin: "a", failover: { a: [{ to: "b" }], b: [{ to: "c" }] } });
     st.useRun = false;
+    const { s, settle, pause, calls } = setup({ pin: "a", failover: { a: [{ to: "b" }], b: [{ to: "c" }] } });
     pause("a");
     pause("b");
     st.tickets = [one()];
     await settle();
     const w = s.listWork()[0]!;
     expect(w.stage).toBe("done");
-    expect(calls(w.id).find((c) => c.task === "quick")).toMatchObject({ provider: "c", failover_from: "b" });
+    expect(calls(w.id).find((c) => c.task === "understand")).toMatchObject({ provider: "c", failover_from: "b" });
   });
 
   it("a target that can't do agent runs is skipped and the step holds", async () => {
-    const { s, settle, pause } = setup({ pin: "a", failover: { a: [{ to: "c" }] } });
+    const { s, settle, pause, br } = setup({ pin: "a", failover: { a: [{ to: "c" }] } });
     pause("a");
     st.tickets = [one()];
     await settle();
     const w = s.listWork()[0]!;
-    expect(w.stage).toBe("building");
-    expect(w.attempts).toBe(0);
-    expect(w.reason).toMatch(/Gamma can't do agent runs/);
+    expect(w.stage).toBe("running");
+    expect(br(w.id).attempts).toBe(0);
+    expect(br(w.id).reason).toMatch(/Gamma can't do agent runs/);
   });
 
   it("task kinds limit an entry", async () => {
@@ -200,12 +197,12 @@ describe("failover routing", () => {
     pause("a");
     st.tickets = [one()];
     await settle();
-    expect(s.listWork()[0]!.stage).toBe("building");
+    expect(s.listWork()[0]!.stage).toBe("running");
     expect(st.runs).toEqual([]);
   });
 
   it("the daily cost guard stops failing over once today's failover spend reaches it", async () => {
-    const { s, settle, pause, clock } = setup({ pin: "a", failover: { a: [{ to: "b", maxDailyUsd: 1.5 }] } });
+    const { s, settle, pause, clock, br } = setup({ pin: "a", failover: { a: [{ to: "b", maxDailyUsd: 1.5 }] } });
     pause("a");
     st.tickets = [one("T1")];
     await settle();
@@ -215,8 +212,8 @@ describe("failover routing", () => {
     clock.now += 61_000;
     await settle();
     const t2 = s.listWork().find((x) => x.origin_ref === "T2")!;
-    expect(t2.stage).toBe("building");
-    expect(t2.reason).toMatch(/failover to Beta has used today's \$1\.50/);
+    expect(t2.stage).toBe("running");
+    expect(br(t2.id).reason).toMatch(/failover to Beta has used today's \$1\.50/);
   });
 
   it("a provider can't fail over to itself", () => {
@@ -224,39 +221,39 @@ describe("failover routing", () => {
   });
 
   it("a plain error from the stand-in uses a retry and keeps its message", async () => {
-    const { s, settle, pause } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+    const { s, settle, pause, br } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
     pause("a");
     st.fail.b = "boom";
     st.tickets = [one()];
     await settle(3);
     const w = s.listWork()[0]!;
-    expect(w.attempts).toBe(1);
-    expect(w.reason).toMatch(/boom from the vendor/);
+    expect(br(w.id).attempts).toBe(1);
+    expect(br(w.id).reason).toMatch(/boom from the vendor/);
   });
 
-  it("a plain error isn't mistaken for a hold while the worker's provider is over budget", async () => {
-    const { e, s, settle } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+  it("a plain error isn't mistaken for a hold while the step's provider is over budget", async () => {
+    const { e, s, settle, br } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
     s.recordAi({ kind: "ask", provider: "a", durationMs: 1, ok: true, usage: { costUsd: 5, costSource: "vendor" } });
     e.ai.budgets.set([{ id: "alpha", scope: "provider", target: "a", period: "day", limitUsd: 5 }]);
     st.fail.b = "boom";
     st.tickets = [one()];
     await settle(3);
     const w = s.listWork()[0]!;
-    expect(w.attempts).toBe(1);
-    expect(w.reason).toMatch(/boom from the vendor/);
+    expect(br(w.id).attempts).toBe(1);
+    expect(br(w.id).reason).toMatch(/boom from the vendor/);
   });
 });
 
 describe("sessions on failover", () => {
   it("a limit mid-run: retried soon on the stand-in, as a new session with a handoff", async () => {
-    const { s, settle, clock } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+    const { s, settle, clock, br } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
     st.fail.a = "usage_limit";
     st.tickets = [one()];
     await settle();
     const w = s.listWork()[0]!;
-    expect(w.stage).toBe("building");
-    expect(w.attempts).toBe(0);
-    expect(w.not_before).toBeLessThanOrEqual(clock.now + 60_000);
+    expect(w.stage).toBe("running");
+    expect(br(w.id).attempts).toBe(0);
+    expect(br(w.id).not_before).toBeLessThanOrEqual(clock.now + 60_000);
     clock.now += 61_000;
     await settle();
     expect(s.work(w.id)!.stage).toBe("done");

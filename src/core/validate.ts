@@ -1,0 +1,261 @@
+import { BUILT_IN_OUTPUTS, ITEM_FIELDS, outputsOf, type Edge, type PipelineConfig, type Step, type Trigger } from "./graph.js";
+import { RuleError, ruleRefs, templateRefs, valueRefs } from "./rules.js";
+
+/**
+ * Checks a pipeline graph. One checker serves the canvas (as you draw), import and Start:
+ * errors stop a pipeline from starting; warnings are shown but don't.
+ */
+
+export interface Problem {
+  level: "error" | "warning";
+  /** The step or trigger it's about, when there is one. */
+  at?: string;
+  message: string;
+}
+
+export interface CheckContext {
+  /** Connections that exist, with whether their items can be replied to. */
+  connectors: Map<string, { type: string; replyable: boolean; trigger: boolean }>;
+  /** Module functions installed, by "module/function", with their step kind and outputs. */
+  functions: Map<string, { kind: string; outputs: string[] }>;
+}
+
+/** Built-in action functions. */
+export const BUILT_IN_FUNCTIONS = {
+  "reply-to-source": { kind: "action", title: "Reply to source", outputs: ["done"] },
+  "git-push": { kind: "action", title: "Push the build's branch", outputs: ["done"] },
+} as const;
+
+/** Edges from a step with one output of its own may leave the output out; this fills it in. */
+export function normalize(p: PipelineConfig): PipelineConfig {
+  const steps = new Map(p.steps.map((s) => [s.id, s]));
+  const edges: Edge[] = p.edges.map((e) => {
+    const s = steps.get(e.from);
+    if (!s || e.output) return e;
+    const own = outputsOf(s).filter((o) => !(BUILT_IN_OUTPUTS as readonly string[]).includes(o));
+    return own.length === 1 ? { ...e, output: own[0] } : e;
+  });
+  return { ...p, edges };
+}
+
+/** Steps reachable from `start` (included), not going through `stopAt` steps (they're included). */
+export function reach(p: PipelineConfig, start: string[], stopAt: (s: Step) => boolean = () => false): Set<string> {
+  const steps = new Map(p.steps.map((s) => [s.id, s]));
+  const seen = new Set<string>();
+  const todo = [...start];
+  while (todo.length) {
+    const id = todo.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const s = steps.get(id);
+    if (s && stopAt(s) && !start.includes(id)) continue;
+    for (const e of p.edges) if (e.from === id) todo.push(e.to);
+  }
+  return seen;
+}
+
+/** Every step and trigger that can lead to `id`. */
+export function ancestors(p: PipelineConfig, id: string): Set<string> {
+  const seen = new Set<string>();
+  const todo = [id];
+  while (todo.length) {
+    const x = todo.pop()!;
+    for (const e of p.edges)
+      if (e.to === x && !seen.has(e.from)) {
+        seen.add(e.from);
+        todo.push(e.from);
+      }
+  }
+  return seen;
+}
+
+/** The fields a step reads: from its templates and rules. */
+export function readsOf(s: Step): { fields: string[]; visits: string[]; bad: string[] } {
+  const fields = new Set<string>(s.reads);
+  const visits = new Set<string>();
+  const bad: string[] = [];
+  for (const t of [s.prompt, s.question, s.until]) if (t) templateRefs(t).forEach((f) => fields.add(f));
+  valueRefs(s.input).forEach((f) => fields.add(f));
+  for (const r of s.rules) {
+    try {
+      const refs = ruleRefs(r.if);
+      refs.fields.forEach((f) => fields.add(f));
+      refs.visits.forEach((v) => visits.add(v));
+    } catch (e) {
+      bad.push(`Rule "${r.if}": ${(e as RuleError).message}`);
+    }
+  }
+  return { fields: [...fields], visits: [...visits], bad };
+}
+
+const TRIGGER_FIELDS = (t: Trigger) => ({ ...ITEM_FIELDS, ...t.writes, ...Object.fromEntries(Object.keys(t.save).map((k) => [k, "any" as const])) });
+
+/** Fields a step writes, including what it saves from a result. */
+export function writesOf(s: Step): string[] {
+  const out = new Set<string>([...Object.keys(s.writes), ...Object.keys(s.save)]);
+  if (s.kind === "build" && !Object.keys(s.writes).length) out.add("result");
+  return [...out];
+}
+
+export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[] {
+  const p = normalize(raw);
+  const out: Problem[] = [];
+  const err = (message: string, at?: string) => out.push({ level: "error", message, ...(at ? { at } : {}) });
+  const warn = (message: string, at?: string) => out.push({ level: "warning", message, ...(at ? { at } : {}) });
+
+  const ids = new Set<string>();
+  for (const x of [...p.triggers, ...p.steps]) {
+    if (ids.has(x.id)) err(`Two parts are called "${x.id}"; ids must be unique.`, x.id);
+    ids.add(x.id);
+  }
+  const steps = new Map(p.steps.map((s) => [s.id, s]));
+  const triggers = new Map(p.triggers.map((t) => [t.id, t]));
+  if (!p.triggers.length) warn("This pipeline has no trigger, so nothing comes in.");
+
+  // ── triggers ──
+  for (const t of p.triggers) {
+    const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
+    if (!t.connector && (t.kind === "connector" || t.tool)) err(`Trigger "${t.id}" needs a connection.`, t.id);
+    else if (!c) err(`Trigger "${t.id}" uses connection "${t.connector}", which doesn't exist.`, t.id);
+    if (t.kind === "connector" && c && !c.trigger) err(`"${t.connector}" can't bring work in on its own; use a schedule trigger with one of its read tools.`, t.id);
+    if (t.kind === "schedule") {
+      if (!t.everySec && !t.at.length) err(`Schedule "${t.id}" needs "every" seconds or "at" times.`, t.id);
+      if (t.tool && !t.key) warn(`Schedule "${t.id}" has no key, so the same thing can be taken in again on every check.`, t.id);
+      if (t.filter)
+        try {
+          ruleRefs(t.filter);
+        } catch (e) {
+          err(`Schedule "${t.id}" filter: ${(e as Error).message}`, t.id);
+        }
+    }
+    if (!p.edges.some((e) => e.from === t.id)) warn(`Trigger "${t.id}" isn't joined to a step.`, t.id);
+  }
+
+  // ── edges ──
+  p.edges.forEach((e) => {
+    const from = steps.get(e.from);
+    if (!from && !triggers.has(e.from)) return err(`A line starts at "${e.from}", which doesn't exist.`);
+    if (!steps.has(e.to)) return err(triggers.has(e.to) ? `A line ends at trigger "${e.to}"; lines end at steps.` : `A line goes to "${e.to}", which doesn't exist.`, e.from);
+    if (from) {
+      if (!e.output) err(`A line from "${e.from}" doesn't say which output it's on.`, e.from);
+      else if (!outputsOf(from).includes(e.output)) err(`"${from.name}" has no output "${e.output}".`, e.from);
+    } else if (e.output) err(`Lines from a trigger have no output name.`, e.from);
+  });
+
+  // ── steps ──
+  for (const s of p.steps) {
+    const need = (ok: unknown, what: string) => !ok && err(`"${s.name}" needs ${what}.`, s.id);
+    const fnName = s.function ?? s.code?.module;
+    const fn = fnName ? ctx.functions.get(fnName) : undefined;
+    if (fn) {
+      const missing = fn.outputs.filter((o) => !outputsOf(s).includes(o));
+      if (missing.length) err(`"${s.name}" uses "${fnName}", which can choose ${missing.map((o) => `"${o}"`).join(", ")}; add ${missing.length > 1 ? "them" : "it"} to the step's outputs.`, s.id);
+      if (fn.kind !== s.kind) err(`"${fnName}" is a ${fn.kind} function; "${s.name}" is a ${s.kind} step.`, s.id);
+    }
+    if (s.grants.length && s.kind === "triage" && s.method === "rule") warn(`"${s.name}" has read grants, but a rule triage doesn't use them.`, s.id);
+    switch (s.kind) {
+      case "triage":
+        need(s.method, "a method (ai, rule or code)");
+        if (s.method === "ai") (need(s.prompt?.trim(), "a prompt"), need(s.outputs.length, "outputs to choose from"));
+        if (s.method === "rule") need(s.rules.length, "at least one rule");
+        if (s.method === "code") {
+          need(s.code?.module || s.code?.script, "a module function or a script");
+          need(s.outputs.length, "its outputs");
+          if (s.code?.module && !ctx.functions.has(s.code.module)) err(`"${s.name}" uses "${s.code.module}", which isn't installed.`, s.id);
+        }
+        if (s.method === "rule" && !s.else) warn(`"${s.name}" has no "else" output, so an item no rule fits takes its error output.`, s.id);
+        break;
+      case "build":
+        if (s.tools && s.mode !== "agent") warn(`"${s.name}" lists tools, but only agent builds use them.`, s.id);
+        need(s.mode, "a mode (text or agent)");
+        need(s.prompt?.trim(), "a prompt");
+        if (s.mode === "agent" && !s.workspace) warn(`"${s.name}" has no workspace; it works in an empty folder of its own.`, s.id);
+        if (s.workspace?.type === "git" && !ctx.connectors.has(s.workspace.connector)) err(`"${s.name}" uses connection "${s.workspace.connector}", which doesn't exist.`, s.id);
+        break;
+      case "action":
+        if (s.function) {
+          if (!(s.function in BUILT_IN_FUNCTIONS) && !ctx.functions.has(s.function)) err(`"${s.name}" uses "${s.function}", which isn't installed.`, s.id);
+          if (s.function === "reply-to-source") need(typeof s.input === "string" || (s.input && typeof (s.input as { text?: unknown }).text === "string"), "the text to reply with");
+        } else {
+          need(s.connector, "a connection");
+          need(s.tool, "the tool to call");
+        }
+        break;
+      case "monitor":
+        need(s.connector, "a connection");
+        need(s.tool, "a read tool to check with");
+        need(s.rules.length, "rules that pick its outputs");
+        break;
+      case "ask":
+        need(s.question?.trim(), "a question");
+        need(s.outputs.length, "choices");
+        if (s.session && steps.get(s.session)?.kind !== "build") err(`"${s.name}" chats with "${s.session}", which isn't a build step.`, s.id);
+        break;
+      case "wait":
+        need(s.waitSec || s.until, "how long to wait (seconds) or until when");
+        break;
+      case "join":
+        if (p.edges.filter((e) => e.to === s.id).length < 2) warn(`"${s.name}" joins fewer than two lines.`, s.id);
+        break;
+    }
+    for (const g of s.grants) if (!ctx.connectors.has(g.connector)) err(`"${s.name}" may read "${g.connector}", which doesn't exist.`, s.id);
+    if (s.connector && !ctx.connectors.has(s.connector)) err(`"${s.name}" uses connection "${s.connector}", which doesn't exist.`, s.id);
+    const r = readsOf(s);
+    r.bad.forEach((m) => err(`"${s.name}": ${m}`, s.id));
+    for (const v of r.visits) if (!steps.has(v)) warn(`"${s.name}" counts visits to "${v}", which isn't a step.`, s.id);
+    if (!p.edges.some((e) => e.to === s.id)) warn(`Nothing leads to "${s.name}".`, s.id);
+  }
+
+  // ── fields read that nothing upstream writes ──
+  for (const s of p.steps) {
+    const up = ancestors(p, s.id);
+    const known = new Set<string>(Object.keys(ITEM_FIELDS));
+    for (const a of up) {
+      const t = triggers.get(a);
+      if (t) Object.keys(TRIGGER_FIELDS(t)).forEach((f) => known.add(f));
+      const st = steps.get(a);
+      if (st) writesOf(st).forEach((f) => known.add(f));
+    }
+    for (const f of readsOf(s).fields) if (!known.has(f)) warn(`"${s.name}" reads {${f}}, which nothing before it writes.`, s.id);
+  }
+
+  // ── no parallel writes: branches that can run at once may not write the same field ──
+  for (const s of p.steps) {
+    for (const o of outputsOf(s)) {
+      const outs = p.edges.filter((e) => e.from === s.id && e.output === o).map((e) => e.to);
+      if (outs.length < 2) continue;
+      const sets = outs.map((t) => reach(p, [t], (x) => x.kind === "join"));
+      const writer = new Map<string, number>();
+      sets.forEach((set, i) => {
+        for (const id of set) {
+          const st = steps.get(id);
+          if (!st || st.kind === "join") continue;
+          for (const f of writesOf(st)) {
+            const prev = writer.get(f);
+            if (prev !== undefined && prev !== i) err(`After "${s.name}" (${o}) splits, two branches write {${f}}. Branches must write different fields.`, st.id);
+            else writer.set(f, i);
+          }
+        }
+      });
+    }
+  }
+
+  // ── reply to source only where every trigger that reaches it can be replied to ──
+  for (const s of p.steps) {
+    if (s.function !== "reply-to-source") continue;
+    for (const a of ancestors(p, s.id)) {
+      const t = triggers.get(a);
+      if (!t) continue;
+      const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
+      if (t.kind === "schedule" || (c && !c.replyable)) err(`"${s.name}" replies to the source, but items from "${t.id}" can't be replied to.`, s.id);
+    }
+  }
+
+  // ── reachability ──
+  const live = reach(p, p.triggers.flatMap((t) => p.edges.filter((e) => e.from === t.id).map((e) => e.to)));
+  for (const s of p.steps) if (!live.has(s.id) && p.edges.some((e) => e.to === s.id)) warn(`No trigger reaches "${s.name}".`, s.id);
+
+  return out;
+}
+
+export const errorsOf = (ps: Problem[]) => ps.filter((x) => x.level === "error");

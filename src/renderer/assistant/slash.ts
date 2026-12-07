@@ -38,8 +38,8 @@ export const COMMANDS: SlashCommand[] = [
   { name: "commands", usage: "/commands [filter]", summary: "Lists the engine commands /run can run.", group: "Look" },
   { name: "pause", usage: "/pause", summary: "Pauses everything: no new work starts anywhere.", group: "Do" },
   { name: "resume", usage: "/resume", summary: "Lifts the pause.", group: "Do" },
-  { name: "start", usage: "/start <pipeline>", summary: "Starts a pipeline (turns its automation on).", group: "Do" },
-  { name: "stop", usage: "/stop <pipeline>", summary: "Stops a pipeline (turns its automation off).", group: "Do" },
+  { name: "start", usage: "/start <pipeline>", summary: "Starts a pipeline: it watches its triggers and runs its items.", group: "Do" },
+  { name: "stop", usage: "/stop <pipeline>", summary: "Stops a pipeline: no new items, and items in it wait.", group: "Do" },
   { name: "check", usage: "/check <pipeline>", summary: "Checks a pipeline's intake for new work now.", group: "Do" },
   { name: "retry", usage: "/retry <work id>", summary: "Runs a failed item's step again.", group: "Do" },
   {

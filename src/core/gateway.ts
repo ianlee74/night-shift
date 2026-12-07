@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Access, ConnectorHandle, ConnectorImpl, ToolDef, UndoHint } from "../sdk/index.js";
-import type { ConnectorConfig, WorkerConfig } from "./config.js";
+import type { ConnectorConfig } from "./config.js";
 import type { Registry } from "./modules.js";
 
 /**
@@ -34,12 +34,34 @@ export class MemorySecrets implements Secrets {
 
 export const secretName = (scope: "connector" | "worker" | "provider", id: string, name: string) => `${scope}:${id}:${name}`;
 
+export interface ToolCallLog {
+  workId?: number;
+  stepRun?: number;
+  connector: string;
+  tool: string;
+  access: Access;
+  input: unknown;
+  result?: unknown;
+  ok: boolean;
+  error?: string;
+  ms: number;
+}
+
 export class GrantError extends Error {
   code = "not_allowed";
 }
 
+/** Who is calling: a step (or Night Shift's own tools), with the connections it may use. */
+export interface Grantee {
+  id: string;
+  name: string;
+  grants: { connector: string; access: Access }[];
+}
+
 export interface Principal {
-  worker: WorkerConfig;
+  worker: Grantee;
+  /** The step run the call is made for (its tool calls are logged with it). */
+  stepRun?: number;
   dryRun?: boolean;
   /** The work item the call is for, so connectors can keep per-item limits. */
   workId?: number;
@@ -60,6 +82,9 @@ export class Gateway {
     /** What a pipeline uses of a connector (its `uses` setting). None: the connector as it is. */
     private readonly useOf: (pipeline: string, connector: string) => unknown = () => undefined,
   ) {}
+
+  /** Told about every tool call, for the run's log. */
+  onCall?: (c: ToolCallLog) => void;
 
   /** Told when a write for a work item says how to undo it (the result's `undo`). */
   onUndo?: (workId: number, connector: string, tool: string, hints: UndoHint[]) => void;
@@ -126,7 +151,7 @@ export class Gateway {
     await Promise.all(gone.map(([, p]) => p.then((i) => i.close?.()).catch(() => {})));
   }
 
-  grantOf(worker: WorkerConfig, connector: string): Access | undefined {
+  grantOf(worker: Grantee, connector: string): Access | undefined {
     const gs = worker.grants.filter((g) => g.connector === connector);
     if (!gs.length) return undefined;
     return gs.some((g) => g.access === "write") ? "write" : "read";
@@ -157,7 +182,7 @@ export class Gateway {
     if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
     if (t.access === "write" && p.dryRun) throw new GrantError(`Dry run: ${tool} on "${connector}" would write, so it was not run`);
     const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    const r = await (await this.instance(connector, p.pipeline)).call(tool, parsed, { workId: p.workId, worker: p.worker.id });
+    const r = await this.logged({ workId: p.workId, stepRun: p.stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, p.pipeline).then((i) => i.call(tool, parsed, { workId: p.workId, worker: p.worker.id })));
     if (t.access === "write" && p.workId !== undefined && r && typeof r === "object" && "undo" in r) {
       const { undo, ...rest } = r as { undo: unknown };
       const hints = (Array.isArray(undo) ? undo : [undo]).filter((h): h is UndoHint => !!h && typeof (h as UndoHint).tool === "string" && typeof (h as UndoHint).summary === "string");
@@ -177,10 +202,23 @@ export class Gateway {
    * A call the owner set up in config (a pipeline's notify rules). No worker grant is involved; the
    * owner's own configuration is the permission. Input is still checked.
    */
-  async callAsOwner(connector: string, tool: string, input: unknown, workId?: number, pipeline?: string): Promise<unknown> {
+  async callAsOwner(connector: string, tool: string, input: unknown, workId?: number, pipeline?: string, stepRun?: number): Promise<unknown> {
     const t = await this.tool(connector, tool, pipeline);
     const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    return (await this.instance(connector, pipeline)).call(tool, parsed, { workId, worker: "owner" });
+    return this.logged({ workId, stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, pipeline).then((i) => i.call(tool, parsed, { workId, worker: "owner" })));
+  }
+
+  /** Runs a tool call and tells `onCall` what went in and came out. */
+  private async logged<T>(c: Omit<ToolCallLog, "result" | "ok" | "error" | "ms">, run: () => Promise<T>): Promise<T> {
+    const started = Date.now();
+    try {
+      const result = await run();
+      this.onCall?.({ ...c, result, ok: true, ms: Date.now() - started });
+      return result;
+    } catch (e) {
+      this.onCall?.({ ...c, ok: false, error: (e as Error).message, ms: Date.now() - started });
+      throw e;
+    }
   }
 
   handle(p: Principal, connector: string): ConnectorHandle {

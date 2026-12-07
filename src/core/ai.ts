@@ -79,6 +79,27 @@ function hasContent(file: string): boolean {
   }
 }
 
+/**
+ * What an agent run was given, for the log. The provider's own built-in system prompt (Claude
+ * Code's) isn't visible to Night Shift; the full turn-by-turn record is the run's transcript file.
+ */
+function runRequestLog(r: ProviderRunRequest, provider: string, model?: string) {
+  return {
+    provider,
+    model: model ?? null,
+    system: r.system ?? null,
+    prompt: r.prompt,
+    cwd: r.cwd,
+    sessionId: r.sessionId,
+    resume: r.resume,
+    tools: r.tools,
+    allowedTools: r.allowedTools,
+    deniedTools: r.deniedTools ?? [],
+    mcpServers: Object.keys(r.mcpServers ?? {}),
+    transcript: r.transcriptPath,
+  };
+}
+
 function served(e: unknown, provider: string) {
   if (e && typeof e === "object" && !("provider" in e)) (e as { provider?: string }).provider = provider;
 }
@@ -93,6 +114,8 @@ export interface CallMeta {
   task?: string;
   /** Prompt versions the worker's step used (recorded on each call). */
   prompts?: Record<string, string>;
+  /** The step run the call is made for. */
+  stepRun?: number;
 }
 
 /** One ranked model choice. No model: the provider's own default. `newest:<prefix>` follows releases. */
@@ -221,18 +244,6 @@ export class AiGateway {
       if (spent < b.limitUsd) continue;
       const why = this.budgetBlock({ ...st, spent, state: "over" });
       for (const f of hit) this.stopRun(f, why);
-    }
-    const eq = this.store.setting("budget.itemIncludesEquivalent", false);
-    for (const id of new Set(runs().map((f) => f.workId).filter((x): x is number => x != null))) {
-      const w = this.store.work(id);
-      const ceiling = w ? this.budgets.itemCeiling(w) : null;
-      if (ceiling == null) continue;
-      const mine = runs().filter((f) => f.workId === id);
-      const spent = this.budgets.itemSpent(id) + mine.reduce((n, f) => n + this.liveUsd(f, eq), 0);
-      if (spent < ceiling) continue;
-      // Held only until the next look, which stops the item at its ceiling and asks you.
-      const why = new ProviderBlocked(`This work reached its ${fmtUsd(ceiling)} cost ceiling (${fmtUsd(spent)}); its run was stopped.`, "budget", now);
-      for (const f of mine) this.stopRun(f, why);
     }
   }
 
@@ -618,13 +629,28 @@ export class AiGateway {
       const r = await impl.ask({ prompt: o.prompt, system: o.system, jsonSchema, ...(model ? { model } : {}) });
       const parsed = schema.safeParse(r.value);
       const used = r.model ?? model;
-      this.record({ kind: "ask", provider: cfg.id, model: used, reason, failoverFrom, ...meta, sessionId: r.sessionId, usage: this.costed(cfg.id, used, r.usage), durationMs: this.clock() - started, ok: parsed.success, error: parsed.success ? undefined : "answer didn't match the schema" });
+      this.record({
+        kind: "ask",
+        provider: cfg.id,
+        model: used,
+        reason,
+        failoverFrom,
+        ...meta,
+        sessionId: r.sessionId,
+        usage: this.costed(cfg.id, used, r.usage),
+        durationMs: this.clock() - started,
+        ok: parsed.success,
+        error: parsed.success ? undefined : "answer didn't match the schema",
+        request: { provider: cfg.id, model: model ?? null, system: o.system ?? null, prompt: o.prompt, schema: jsonSchema },
+        response: { value: r.value, confidence: r.confidence ?? null, model: r.model ?? null, usage: r.usage ?? null },
+      });
       if (!parsed.success) throw new Error(`The AI's answer didn't match the expected shape: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
       return { ...r, value: parsed.data };
     } catch (e) {
       this.noteError(cfg.id, e);
       served(e, cfg.id);
-      if (!(e as Error).message.startsWith("The AI's answer")) this.record({ kind: "ask", provider: cfg.id, model, reason, failoverFrom, ...meta, durationMs: this.clock() - started, ok: false, error: (e as Error).message });
+      if (!(e as Error).message.startsWith("The AI's answer"))
+        this.record({ kind: "ask", provider: cfg.id, model, reason, failoverFrom, ...meta, durationMs: this.clock() - started, ok: false, error: (e as Error).message, request: { provider: cfg.id, model: model ?? null, system: o.system ?? null, prompt: o.prompt, schema: jsonSchema } });
       throw e;
     }
   }
@@ -700,7 +726,7 @@ export class AiGateway {
       });
       this.inflight.delete(fl);
       const used = r.model ?? model;
-      this.record({ kind: "run", provider: cfg.id, model: used, reason, failoverFrom, ...meta, sessionId: r.sessionId ?? call.sessionId, usage: this.costed(cfg.id, used, r.usage), durationMs: this.clock() - started, ok: true });
+      this.record({ kind: "run", provider: cfg.id, model: used, reason, failoverFrom, ...meta, sessionId: r.sessionId ?? call.sessionId, usage: this.costed(cfg.id, used, r.usage), durationMs: this.clock() - started, ok: true, request: runRequestLog(call, cfg.id, model), response: { text: r.text, sessionId: r.sessionId ?? call.sessionId, model: r.model ?? null, usage: r.usage ?? null, transcript: call.transcriptPath } });
       return { ...r, sessionId: r.sessionId ?? call.sessionId };
     } catch (err) {
       this.inflight.delete(fl);
@@ -712,7 +738,7 @@ export class AiGateway {
       if (e && typeof e === "object" && call.sessionId !== req.sessionId && hasContent(call.transcriptPath)) (e as { sessionId?: string }).sessionId = call.sessionId;
       // What the run used before it ended still counts.
       const usage = this.liveUsage(fl);
-      this.record({ kind: "run", provider: cfg.id, model, reason, failoverFrom, ...meta, sessionId: call.sessionId, ...(usage ? { usage } : {}), durationMs: this.clock() - started, ok: false, error: (e as Error).message });
+      this.record({ kind: "run", provider: cfg.id, model, reason, failoverFrom, ...meta, sessionId: call.sessionId, ...(usage ? { usage } : {}), durationMs: this.clock() - started, ok: false, error: (e as Error).message, request: runRequestLog(call, cfg.id, model), response: { transcript: call.transcriptPath } });
       throw e;
     } finally {
       req.signal.removeEventListener("abort", onAbort);

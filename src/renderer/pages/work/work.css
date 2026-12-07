@@ -448,3 +448,33 @@
     display: none;
   }
 }
+
+/* The path an item took through its pipeline. */
+.wk-path {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+}
+.wk-path li {
+  background: var(--raised);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.wk-path li + li::before {
+  content: "›";
+  color: var(--dim);
+  margin-right: 6px;
+}
+.wk-path li.bad {
+  color: var(--bad);
+}
+.wk-path li.run {
+  color: var(--accent);
+}
+.wk-path li.warn {
+  color: var(--warn-text);
+}

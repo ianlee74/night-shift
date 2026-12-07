@@ -406,7 +406,7 @@ function ChannelsStep({ id, mode, appName, onBack, onNext }: { id: string; mode:
     setError(null);
     setSent(null);
     try {
-      await call("notifications.test", { connector: id, channel: pick });
+      await call("connector.test-message", { connector: id, channel: pick });
       setSent(`Sent a test message to ${chosen ? label(chosen) : "the channel"}. Check that it arrived in Slack.`);
     } catch (e) {
       setError((e as Error).message);

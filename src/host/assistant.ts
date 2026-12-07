@@ -37,10 +37,11 @@ const NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
 const CMD_RE = /^[a-z][\w.-]*$/i;
 
 /**
- * Commands marked read that still call an AI or wait on a person; attaching them would make an
- * ask more than one AI call.
+ * Commands marked read that still call an AI, wait on a person or reach out to another system;
+ * attaching them would make an ask do more than one AI call. (Test items are write, so never
+ * attached anyway.)
  */
-const NEVER_ATTACH = new Set(["pipeline.try"]);
+const NEVER_ATTACH = new Set(["connector.test"]);
 
 /** Values that look like a key or token (the same shapes the designer chat refuses). */
 const SECRET_VALUE = /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(ant-)?[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;

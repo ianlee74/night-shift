@@ -5,31 +5,30 @@ import { age, cls, money, useCall, useNav, useNow, useProject, when, type Nav } 
 import { ProjectNote, ProjectTag, useProjectLabel } from "./home/ProjectNote";
 import { Inspector, StageBadge } from "./work/Inspector";
 import { ApprovalGroup, approvalGroups } from "./work/needs";
-import { FINAL, type Need, type PipelineLite, type WorkerLite, type WorkItem } from "./work/types";
-import { VerifyCard } from "./work/VerifyCard";
+import { AskCard } from "./work/AskCard";
+import { FINAL, type Need, type PipelineLite, type WorkItem } from "./work/types";
 import "./work/work.css";
 
 /**
  * Work: one screen for everything the pipelines are doing. A dense ledger of work items on the
  * left (filter chips, a text filter, pipeline and stage), and the selected item's inspector on the
- * right: what waits on you, its events, AI calls, links and raw record. The old Needs you and
- * Verify pages are this screen opened on a filter. With a project chosen in the side menu the ledger
+ * right: what waits on you, its path and step runs, events, AI calls, links and raw record. Needs
+ * you is this screen opened on a filter. With a project chosen in the side menu the ledger
  * lists that project's work only; an item opened by its id still opens, whatever its project.
  */
 
-export { StageBadge, VerifyCard };
-export type { VerifyCheck } from "./work/types";
+export { AskCard, StageBadge };
+export type { AskCardData } from "./work/types";
 
-const STAGES = ["intake", "triaging", "ready", "waiting", "building", "verifying", "delivering", "monitoring", "needs_you", "done", "failed", "cancelled"];
+const STAGES = ["running", "needs_you", "done", "failed", "cancelled"];
 
-type Chip = "all" | "active" | "needs" | "check" | "running" | "waiting" | "failed" | "done";
+type Chip = "all" | "active" | "needs" | "running" | "waiting" | "failed" | "done";
 const CHIPS: { id: Chip; label: string; hint: string }[] = [
   { id: "all", label: "All", hint: "Every work item, newest first" },
   { id: "active", label: "Active", hint: "Not done, failed or cancelled" },
-  { id: "needs", label: "Needs you", hint: "A question, an approval or a check is waiting for you" },
-  { id: "check", label: "Your check", hint: "Built and waiting for you to check it by hand" },
-  { id: "running", label: "Running", hint: "A worker is on it right now" },
-  { id: "waiting", label: "Waiting", hint: "Active, not running and not waiting on you: queued, held or between follow-ups" },
+  { id: "needs", label: "Needs you", hint: "An Ask me, a failed step, a decision or an approval is waiting for you" },
+  { id: "running", label: "Running", hint: "A step is running for it right now" },
+  { id: "waiting", label: "Waiting", hint: "Active, not running and not waiting on you: queued, held, paused or waiting a while" },
   { id: "failed", label: "Failed", hint: "Stopped on an error" },
   { id: "done", label: "Done", hint: "Finished" },
 ];
@@ -46,13 +45,12 @@ interface LedgerExtra {
 /** The filter a link into this screen asks for: the page it names, or a stage from the overview. */
 function chipFor(nav: Pick<Nav, "page" | "params">): Chip {
   if (nav.page === "needs" || nav.params.stage === "needs_you") return "needs";
-  if (nav.page === "verify" || nav.params.stage === "verifying") return "check";
   if (nav.params.stage === "failed") return "failed";
   if (nav.params.stage === "done") return "done";
   if (nav.params.active === "1") return "active";
   return "all";
 }
-const stageFor = (nav: Pick<Nav, "params">) => (nav.params.stage && !["needs_you", "verifying", "failed", "done"].includes(nav.params.stage) ? nav.params.stage : "");
+const stageFor = (nav: Pick<Nav, "params">) => (nav.params.stage && !["needs_you", "failed", "done"].includes(nav.params.stage) ? nav.params.stage : "");
 
 export function Work() {
   const nav = useNav();
@@ -66,7 +64,7 @@ export function Work() {
   const [selected, setSelected] = useState<number | null>(nav.params.id ? Number(nav.params.id) || null : null);
   const [cursor, setCursor] = useState<number | null>(selected);
 
-  // The shell may keep this screen mounted while it moves between the work, needs and verify views.
+  // The shell may keep this screen mounted while it moves between the work and needs views.
   const navKey = `${nav.page}|${JSON.stringify(nav.params)}`;
   const first = useRef(navKey);
   useEffect(() => {
@@ -80,11 +78,10 @@ export function Work() {
   }, [navKey]);
 
   const pipelines = useCall<PipelineLite[]>("pipeline.list", {}, ["config.changed"]);
-  const workers = useCall<WorkerLite[]>("worker.list", {}, ["config.changed"]);
   const status = useCall<{ paused: boolean; pausedProjects?: string[] }>("app.status", {}, ["app.status", "app.ready"]);
   const list = useCall<WorkItem[]>("work.list", { pipeline: pipeline || undefined, limit: 500 });
   const needs = useCall<Need[]>("needs.list", {});
-  // Worker and cost columns come from an extra command; without it the ledger shows the rest.
+  // Step and cost columns come from an extra command; without it the ledger shows the rest.
   const extra = useCall<LedgerExtra[]>("work.ledger", { pipeline: pipeline || undefined, limit: 500 });
   const now = useNow();
 
@@ -118,7 +115,7 @@ export function Work() {
   }, [list.data, openNeeds, project]);
 
   const match = (c: Chip, w: WorkItem) => {
-    const mine = w.stage === "needs_you" || w.stage === "verifying" || needIds.has(w.id);
+    const mine = w.stage === "needs_you" || needIds.has(w.id);
     switch (c) {
       case "all":
         return true;
@@ -126,8 +123,6 @@ export function Work() {
         return !FINAL.includes(w.stage) && w.stage !== "cancelled";
       case "needs":
         return mine;
-      case "check":
-        return w.stage === "verifying";
       case "running":
         return w.running;
       case "waiting":
@@ -182,12 +177,12 @@ export function Work() {
         <div className="wk-chips" role="group" aria-label="Filter work">
           {CHIPS.map((c) => (
             <button key={c.id} className={cls("wk-chip", chip === c.id && "on")} aria-pressed={chip === c.id} title={c.hint} onClick={() => setChip(c.id)} data-testid={`work-filter-${c.id}`}>
-              {c.label} <span className={cls("mono", (c.id === "needs" || c.id === "check") && counts[c.id] > 0 && "warn-text", c.id === "failed" && counts[c.id] > 0 && "bad")}>{counts[c.id]}</span>
+              {c.label} <span className={cls("mono", c.id === "needs" && counts[c.id] > 0 && "warn-text", c.id === "failed" && counts[c.id] > 0 && "bad")}>{counts[c.id]}</span>
             </button>
           ))}
         </div>
         <div className="wk-tools">
-          <input className="grow" type="search" placeholder="Filter by title, id, kind or worker" aria-label="Search work" value={q} onChange={(e) => setQ(e.target.value)} data-testid="work-search" />
+          <input className="grow" type="search" placeholder="Filter by title, id, kind or step" aria-label="Search work" value={q} onChange={(e) => setQ(e.target.value)} data-testid="work-search" />
           <label>
             <span className="dim small">Pipeline</span>
             <select value={pipeline} onChange={(e) => setPipeline(e.target.value)} data-testid="work-pipeline">
@@ -227,7 +222,7 @@ export function Work() {
           {!list.data ? (
             <p className="dim">Loading…</p>
           ) : !rows.length ? (
-            <Empty>{chip === "needs" ? "Nothing needs you right now." : chip === "check" ? "Nothing is waiting for you to check." : project.id && !items.length ? `No work in ${project.name} yet.` : "No work matches."}</Empty>
+            <Empty>{chip === "needs" ? "Nothing needs you right now." : project.id && !items.length ? `No work in ${project.name} yet.` : "No work matches."}</Empty>
           ) : (
             <table className="wk-table">
               <thead>
@@ -236,8 +231,8 @@ export function Work() {
                   <th>Title</th>
                   <th>Pipeline</th>
                   <th>Stage</th>
-                  {hasExtra && <th>Worker</th>}
-                  <th className="num" title="Time in its current stage">
+                  {hasExtra && <th title="The step it is at, or the last one it ran">Step</th>}
+                  <th className="num" title="Time in its current state">
                     Age
                   </th>
                   {hasExtra && (
@@ -308,7 +303,6 @@ export function Work() {
             paused={status.data?.paused ?? false}
             pausedProjects={project.projects.filter((x) => status.data?.pausedProjects?.includes(x.id))}
             pipelines={pipelines.data ?? []}
-            workers={workers.data ?? []}
             onClose={() => {
               setSelected(null);
               // Focus goes back to the row it came from.
@@ -324,12 +318,12 @@ export function Work() {
 
 /** A stage in the ledger: a dot and its name, coloured by whether it runs, waits on you or failed. */
 function StageMark({ stage, running, asked }: { stage: string; running: boolean; asked: boolean }) {
-  const tone = stage === "failed" ? "bad" : stage === "needs_you" || stage === "verifying" || asked ? "warn" : running ? "run" : stage === "done" ? "ok" : "";
+  const tone = stage === "failed" ? "bad" : stage === "needs_you" || asked ? "warn" : running ? "run" : stage === "done" ? "ok" : "";
   return (
     <span className={cls("wk-stage", tone)}>
       <span className="wk-dot" aria-hidden="true" />
       {STAGE_LABELS[stage] ?? stage}
-      {running ? " · running" : ""}
+      {running && stage !== "running" ? " · running" : ""}
     </span>
   );
 }

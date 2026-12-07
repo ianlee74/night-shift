@@ -13,9 +13,9 @@ import { Bridges } from "../src/core/bridge.js";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets, secretName } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
-import { defineConnector, defineProvider, defineWorker, type ConnectorImpl, type ConnectorType, type ProviderRunRequest } from "../src/sdk/index.js";
+import { defineConnector, defineProvider, type ConnectorImpl, type ConnectorType, type ProviderRunRequest } from "../src/sdk/index.js";
 
-/** Milestone 5: the MCP, web search and webhook connectors, and pipelines' notify rules. */
+/** Milestone 5: the MCP, web search and webhook connectors, and what a web search grant gives a run. */
 
 const FAKE_MCP = path.resolve("test/fixtures/fake-mcp.mjs");
 let cleanup: (() => unknown)[] = [];
@@ -118,7 +118,7 @@ describe("MCP connector", () => {
     const e = new Engine({ db, home: dir, registry: r, secrets: new MemorySecrets() });
     cleanup.push(() => (e.gateway.closeAll(), db.close(), fs.rmSync(dir, { recursive: true, force: true })));
     e.store.putConfig("connector", { id: "srv", name: "Server", type: "mcp", config: { ...stdio, readTools: ["echo"] }, enabled: true });
-    const worker = { id: "w", name: "W", role: "builder" as const, module: "m", config: {}, grants: [{ connector: "srv", access: "read" as const }], accepts: [], automation: false, enabled: true, cap: 1, priority: 0, intervalSec: 60 };
+    const worker = { id: "w", name: "W", grants: [{ connector: "srv", access: "read" as const }] };
     const b = new Bridges(e.gateway);
     const t = b.open({ worker, dryRun: false, connectors: ["srv"], workId: 1 });
     const list = await b.list(t);
@@ -200,15 +200,16 @@ describe("Webhook connector", () => {
 });
 
 describe("Engine with M5 connectors", () => {
-  const st = { items: [] as { ref: string; title: string }[], sent: [] as unknown[], runs: [] as ProviderRunRequest[] };
+  const st = { runs: [] as ProviderRunRequest[] };
   const inbox = defineConnector({
     kind: "connector",
     type: "inbox",
     title: "Inbox",
+    intakeQuery: (z) => z.object({}),
     create: () => ({
-      tools: () => [{ name: "send", access: "write", description: "send", input: (z) => z.object({ text: z.string() }).passthrough() }],
-      call: async (_t, input) => void st.sent.push(input),
-      intake: { poll: async () => ({ items: st.items, cursor: null }) },
+      tools: () => [],
+      call: async () => ({}),
+      intake: { poll: async () => ({ items: [], cursor: null }) },
     }),
   });
   const provider = defineProvider({
@@ -220,96 +221,41 @@ describe("Engine with M5 connectors", () => {
       run: async (req) => (st.runs.push(req), { text: "ok" }),
     }),
   });
-  const triage = defineWorker({
-    kind: "worker",
-    name: "t",
-    title: "T",
-    role: "triage",
-    triage: async (work, ctx) => {
-      if (work.title.includes("research")) await ctx.ai.run({ prompt: "look it up" });
-      return { kind: "close", reason: "handled" };
-    },
-  });
 
   function engine() {
-    st.items = [];
-    st.sent = [];
     st.runs = [];
     const r = new Registry();
-    for (const m of [inbox, provider, triage, webSearch]) r.register(m);
+    for (const m of [inbox, provider, webSearch]) r.register(m);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-m5-"));
     const db = new DatabaseSync(path.join(dir, "t.db"));
     const secrets = new MemorySecrets();
-    const e = new Engine({ db, home: dir, registry: r, secrets });
+    // The bridge is never started: the capture provider doesn't launch MCP servers.
+    const e = new Engine({ db, home: dir, registry: r, secrets, bridge: () => ({ command: "unused", args: [], env: {} }) });
     cleanup.push(() => (db.close(), fs.rmSync(dir, { recursive: true, force: true })));
     const s = e.store;
     s.putConfig("connector", { id: "in", name: "Inbox", type: "inbox", config: {}, enabled: true });
     s.putConfig("connector", { id: "web", name: "Web", type: "web-search", config: { blockedDomains: ["evil.com"] }, enabled: true });
     s.putConfig("provider", { id: "p", name: "P", type: "cap", config: {}, isDefault: true });
-    s.putConfig("worker", { id: "t", name: "T", role: "triage", module: "t", config: {}, grants: [{ connector: "in", access: "read" }, { connector: "web", access: "read" }], accepts: [], automation: true, enabled: true, cap: 5, priority: 0, intervalSec: 60 });
     s.putConfig("pipeline", {
       id: "pl",
       name: "Inbox",
-      automation: true,
-      intake: [{ connector: "in", query: {}, intervalSec: 60 }],
-      triage: "t",
-      routes: [],
+      running: false,
       retries: [60],
-      expected: {},
-      notify: [
-        { on: ["done"], connector: "in", tool: "send" },
-        { on: ["done", "failed"], connector: "in", tool: "send", input: { text: "{{pipeline}} #{{id}} {{stage}}", extra: ["{{title}}", "{{nope}}"] } },
-      ],
-    });
+      triggers: [{ id: "in", kind: "connector", connector: "in" }],
+      steps: [{ id: "look", name: "Look it up", kind: "build", mode: "agent", prompt: "look it up: {title}", grants: [{ connector: "web" }] }],
+      edges: [{ from: "in", to: "look" }],
+    } as never);
     const settle = async () => {
       for (let i = 0; i < 6; i++) (e.tick(), await e.idle());
     };
     return { e, s, settle, secrets };
   }
 
-  it("sends notify rules' messages when work is done, with the default text or a template", async () => {
-    const { s, settle } = engine();
-    st.items = [{ ref: "a", title: "Hello" }];
-    await settle();
-    const [w] = s.listWork();
-    expect(w!.stage).toBe("done");
-    expect(st.sent).toEqual([
-      { text: `✅ Inbox: #${w!.id} Hello is done. closed: handled ` },
-      { text: `Inbox #${w!.id} done`, extra: ["Hello", "{{nope}}"] },
-    ]);
-    expect(s.timeline(w!.id).filter((t) => t.kind === "notify")).toHaveLength(2);
-  });
-
-  it("sends app-wide notices too, once per connector and channel, only for the pipelines they cover", async () => {
-    const { e, s, settle } = engine();
-    s.putConfig("connector", { id: "in2", name: "Inbox 2", type: "inbox", config: {}, enabled: true });
-    expect(() => e.setNotificationRules([{ id: "x", on: ["done"], connector: "nope" }])).toThrow(/No connector/);
-    e.setNotificationRules([
-      { id: "same", on: ["done"], connector: "in", input: { text: "app same" } }, // the pipeline already sends to in/send
-      { id: "chan", on: ["done"], connector: "in", input: { channel: "C2" } }, // another channel on the same connector: sent, with the default text
-      { id: "other", on: ["done"], connector: "in2", input: { text: "app #{{id}} {{pipeline}}" } },
-      { id: "elsewhere", on: ["done"], connector: "in2", pipelines: ["another"], input: { text: "not this pipeline" } },
-      { id: "off", on: ["done"], connector: "in2", enabled: false, input: { text: "switched off" } },
-    ]);
-    expect(e.notificationRules().map((r) => r.id)).toEqual(["same", "chan", "other", "elsewhere", "off"]);
-    expect((await e.noticeChannels()).map((c) => c.id)).toEqual(["in", "in2"]);
-    st.items = [{ ref: "a", title: "Hello" }];
-    await settle();
-    const [w] = s.listWork();
-    expect(st.sent.map((m: any) => m.text)).toEqual([`✅ Inbox: #${w!.id} Hello is done. closed: handled `, `Inbox #${w!.id} done`, `✅ Inbox: #${w!.id} Hello is done. closed: handled `, `app #${w!.id} Inbox`]);
-    expect(st.sent[2]).toMatchObject({ channel: "C2" });
-    st.sent = [];
-    await e.testNotice("in2");
-    expect(st.sent[0]).toMatchObject({ title: "Test notice" });
-    await e.testNotice("in2", "send", "C9");
-    expect(st.sent[1]).toMatchObject({ title: "Test notice", channel: "C9" });
-  });
-
   it("gives runs the provider's web tools and the untrusted-content note from a web search grant", async () => {
-    const { s, settle } = engine();
-    st.items = [{ ref: "b", title: "research this" }];
+    const { e, s, settle } = engine();
+    const id = e.testItem("pl", undefined, { title: "research this" });
     await settle();
-    expect(s.listWork()[0]!.stage).toBe("done");
+    expect(s.work(id)!.stage).toBe("done");
     const [run] = st.runs;
     expect(run!.tools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     expect(run!.allowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));

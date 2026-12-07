@@ -15,7 +15,7 @@ export async function call<T = unknown>(cmd: string, args?: unknown): Promise<T>
 }
 
 /** Topics that mean "the work or its config changed". */
-export const LIVE = ["work.changed", "needs.changed", "config.changed", "app.ready"];
+export const LIVE = ["work.changed", "branch.changed", "needs.changed", "config.changed", "app.ready"];
 
 /**
  * Loads a command's result and reloads it (debounced) when any of `topics` is pushed. `deps`
@@ -86,11 +86,8 @@ export function useAction() {
 
 export const PAGES = [
   { id: "overview", label: "Overview" },
-  { id: "flow", label: "Flow" },
-  { id: "lanes", label: "Lanes" },
   { id: "work", label: "Work" },
   { id: "needs", label: "Needs you" },
-  { id: "verify", label: "Verify" },
   { id: "runs", label: "Runs" },
   { id: "usage", label: "Usage" },
   { id: "pipelines", label: "Pipelines" },
@@ -115,16 +112,12 @@ export const SECTIONS: [Section, ...Section[]] = [
     id: "work",
     label: "Work",
     views: [{ id: "work", label: "Work" }],
-    also: ["needs", "verify"],
+    also: ["needs"],
   },
   {
     id: "pipelines",
     label: "Pipelines",
-    views: [
-      { id: "pipelines", label: "Design" },
-      { id: "flow", label: "Live flow" },
-      { id: "lanes", label: "Lanes" },
-    ],
+    views: [{ id: "pipelines", label: "Pipelines" }],
   },
   {
     id: "spend",

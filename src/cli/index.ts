@@ -31,41 +31,37 @@ Usage: ns <command> [--json]
   approve <id>...                Runs each approval's actions once
   reject <id> [--note "text"]
   answer <id> "text" | answer <id> --choice C
-  verify list                    Work waiting for you to check it by hand
-  verify approve <id> ["note"]   Checked and good: on to delivery
-  verify changes <id> "notes"    Checked; the builder makes these changes
-  verify preview|open|session <id> [--stop]   Preview, open the folder, continue the session
-  verify chat <id> "message" [--stop]         Ask the build's session something (or stop its reply)
+  ask list                       Ask me questions waiting for you (answer them with \`ns answer\`)
+  ask preview|open|session <id> [--stop]   Preview, open the folder, continue the build's session
+  ask chat <id> "message" [--stop]         Ask the build's session something (or stop its reply)
   limits                         What holds AI work: usage limits, sign-ins, budgets
   budgets                        Budgets and this period's spend
   budgets put <file.json>        Replaces the budgets (a JSON list)
-  budgets item <dollars|off>     The cost ceiling for one work item
 
-  pipeline|worker|connector|provider list
-  pipeline|worker|connector|provider show <id>
-  pipeline|worker|connector|provider put <file.json>
-  pipeline|worker|connector|provider remove <id>
-  pipeline automation on|off <id>
+  pipeline|preset|connector|provider|project list
+  pipeline|preset|connector|provider|project show <id>
+  pipeline|preset|connector|provider|project put <file.json>
+  pipeline|preset|connector|provider|project remove <id>
+  overview                            One row per pipeline
+  pipeline start|stop <id>            (a pipeline with errors doesn't start)
+  pipeline check <id>                 Its errors and warnings
   pipeline check-now <id>
-  pipeline times <id>                 (time and cost per stage)
+  pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
-  pipeline import <p.yml> [--dry-run] (automation off)
-  worker enable|disable <id> [--automation on|off]
-  retention [days]               How long transcripts of finished work are kept (0 = forever)
-  worker prompt <id> [--history]      (its prompts: in the app or from a file, and saved versions)
-  worker prompt-revert <id> <key> <version>
+  pipeline import <p.yml> [--dry-run] (pipelines arrive stopped)
+  work step <run id>                  One step run in full: input, output, AI and tool calls
+  work release <branch id>            Lets a branch paused before a step go on
+  example list                        Example pipeline files (\`ns call example.list --json\` has the YAML)
+  retention [days] [--logs days] How long transcripts (and full step logs) are kept (0 = forever)
+  owner                          Who Ask me questions are sent to
   connector test|tools <id>
   provider status [id]           Sign-in and usage-limit pauses
   provider test <id>             Sign-in, then one tiny question (uses a little quota)
   provider sign-in <id>          Opens the provider's own sign-in (Claude Code's login)
   provider clear-pause <id>      Lifts a usage-limit pause early
-  notify list | notify channels  App-wide notices, and the connectors that can send them
-  notify test <connector> [--tool send]
-  notify set <file.json>         Replaces the app-wide notices (see \`ns notify list --json\`)
   secret set <scope> <id> <name>  Reads the value from stdin (never from the command line)
   secret list [scope] [id] | secret delete <scope> <id> <name>
   module list | module trust <name> [hash]
-  import nightshift1 [--dry-run] [--home DIR]   One-time import of Night Shift 1's projects (automation off)
 
   completion powershell          Prints the tab completion script
   completion install|uninstall [--documents DIR]   Adds it to (or removes it from) your PowerShell
@@ -136,7 +132,7 @@ async function readStdin(): Promise<string> {
   return s.replace(/\r?\n$/, "");
 }
 
-const CONFIG = ["pipeline", "worker", "connector", "provider"];
+const CONFIG = ["pipeline", "preset", "connector", "provider", "project"];
 
 /** Maps an ns command line to an app command, its args and a text renderer. */
 async function plan(pos: string[], flags: Record<string, string | true>): Promise<{ cmd: string; args?: unknown; text?: (r: any) => string }> {
@@ -171,37 +167,39 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
     case "budgets":
     case "budget":
       if (b === "put") return { cmd: "budgets.set", args: { budgets: JSON.parse(fs.readFileSync(need(c, "file.json"), "utf8")) }, text: () => "Budgets saved." };
-      if (b === "item") {
-        const v = need(c, "dollars or off");
-        return { cmd: "budgets.set", args: { itemUsd: v === "off" ? null : Number(v.replace(/^\$/, "")) }, text: () => (v === "off" ? "No per-item ceiling." : `Each item stops and asks you at $${v.replace(/^\$/, "")}.`) };
-      }
       return {
         cmd: "budgets.list",
         text: (r) =>
-          `${table(r.budgets.map((x: any) => ({ ...x, scope: x.target ? `${x.scope}:${x.target}` : x.scope, spent: `$${x.spent.toFixed(2)} of $${x.limitUsd}` })), ["id", "scope", "period", "spent", "state"])}\nPer item: ${r.item.usd ? `$${r.item.usd}` : "no ceiling"}`,
+          `${table(r.budgets.map((x: any) => ({ ...x, scope: x.target ? `${x.scope}:${x.target}` : x.scope, spent: `$${x.spent.toFixed(2)} of $${x.limitUsd}` })), ["id", "scope", "period", "spent", "state"])}`,
       };
-    case "verify":
+    case "ask":
       switch (b) {
         case "list":
         case undefined:
-          return { cmd: "verify.list", text: (r) => table(r, ["id", "pipeline", "title", "reason"]) };
-        case "approve":
-          return { cmd: "verify.approve", args: { id: need(c, "id"), note: rest[0] }, text: () => "Approved; it goes on to delivery." };
-        case "changes":
-          return { cmd: "verify.changes", args: { id: need(c, "id"), notes: need(rest[0], '"notes"') }, text: () => "Sent back to the builder with your notes." };
+          return { cmd: "ask.list", text: (r) => table(r, ["needs", "id", "pipeline", "title", "question"]) };
         case "preview":
-          return { cmd: "verify.preview", args: { id: need(c, "id"), stop: !!flags.stop }, text: (r) => (r.stopped !== undefined ? (r.stopped ? "Stopped the preview." : "No preview was running.") : `Started the preview in ${r.cwd}.`) };
+          return { cmd: "ask.preview", args: { id: need(c, "id"), stop: !!flags.stop }, text: (r) => (r.stopped !== undefined ? (r.stopped ? "Stopped the preview." : "No preview was running.") : `Started the preview in ${r.cwd}.`) };
         case "open":
-          return { cmd: "verify.open-folder", args: { id: need(c, "id") }, text: (r) => `Opened ${r.dir}.` };
+          return { cmd: "ask.open-folder", args: { id: need(c, "id") }, text: (r) => `Opened ${r.dir}.` };
         case "session":
-          return { cmd: "verify.open-session", args: { id: need(c, "id") }, text: (r) => `Opened session ${r.session} in ${r.cwd}. Close that window when you're done.` };
+          return { cmd: "ask.open-session", args: { id: need(c, "id") }, text: (r) => `Opened session ${r.session} in ${r.cwd}. Close that window when you're done.` };
         case "chat":
-          if (flags.stop) return { cmd: "verify.chat-stop", args: { id: need(c, "id") }, text: (r) => (r.stopped ? "Stopped the reply." : "No reply was coming.") };
-          return { cmd: "verify.chat", args: { id: need(c, "id"), text: need(rest[0], '"message"') }, text: () => `Sent. The reply goes on its timeline: ns work show ${c}` };
+          if (flags.stop) return { cmd: "ask.chat-stop", args: { id: need(c, "id") }, text: (r) => (r.stopped ? "Stopped the reply." : "No reply was coming.") };
+          return { cmd: "ask.chat", args: { id: need(c, "id"), text: need(rest[0], '"message"') }, text: () => `Sent. The reply goes on its timeline: ns work show ${c}` };
       }
       break;
+    case "overview":
+      return { cmd: "pipeline.overview", text: (r) => table(r, ["id", "name", "running", "inFlight", "needsYou", "today", "errors"]) };
+    case "example":
+      return { cmd: "example.list", text: (r) => table(r, ["id", "title", "description"]) };
+    case "owner":
+      return { cmd: "owner.get", text: (r) => JSON.stringify(r, null, 2) };
+    case "retention":
+      return b === undefined && flags.logs === undefined
+        ? { cmd: "retention.get", args: {}, text: (r) => `Transcripts of finished work are ${r.transcriptDays ? `kept ${r.transcriptDays} days` : "kept forever"}; full step logs ${r.logDays ? `${r.logDays} days` : "forever"}. Transcripts use ${(r.disk.bytes / 1048576).toFixed(1)} MB for ${r.disk.items} item(s).` }
+        : { cmd: "retention.set", args: { ...(b !== undefined ? { transcriptDays: Number(b) } : {}), ...(typeof flags.logs === "string" ? { logDays: Number(flags.logs) } : {}) }, text: () => "Saved." };
     case "needs":
-      if (b === "list" || !b) return { cmd: "needs.list", args: { all: !!flags.all }, text: (r) => table(r, ["id", "work_id", "status", "worker", "question"]) };
+      if (b === "list" || !b) return { cmd: "needs.list", args: { all: !!flags.all }, text: (r) => table(r, ["id", "work_id", "status", "kind", "step", "question"]) };
       break;
     case "work":
       switch (b) {
@@ -210,7 +208,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
           return {
             cmd: "work.list",
             args: { pipeline: str(flags.pipeline), stage: str(flags.stage), active: !!flags.active },
-            text: (r) => table(r, ["id", "pipeline", "stage", "title", "reason"]),
+            text: (r) => table(r.map((x: any) => ({ ...x, at: x.steps.map((st: any) => `${st.step}${st.status === "running" ? "" : ` (${st.status})`}`).join(", ") })), ["id", "pipeline", "stage", "at", "title"]),
           };
         case "show":
           return { cmd: "work.show", args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
@@ -218,6 +216,10 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         case "cancel":
         case "start-now":
           return { cmd: `work.${b}`, args: { id: need(c, "id") }, text: () => "Done." };
+        case "step":
+          return { cmd: "work.step", args: { id: need(c, "run id") }, text: (r) => JSON.stringify(r, null, 2) };
+        case "release":
+          return { cmd: "work.release", args: { branch: need(c, "branch id") }, text: () => "Released." };
         case "undo-again":
           return { cmd: "work.undo-again", args: { id: need(c, "id") }, text: (r) => { const o = r as { undone: number; left: number }; return `Undid ${o.undone}; ${o.left} still to undo.`; } };
         case "transcript":
@@ -250,45 +252,23 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         };
       if (b === "trust") return { cmd: "module.trust", args: { name: need(c, "name"), hash: rest[0] }, text: (r) => (r?.loaded ? `Trusted and loaded ${r.name}.` : `Trusted ${c}. ${r?.error ?? ""}`) };
       break;
-    case "notify":
-      if (b === "list" || !b)
-        return {
-          cmd: "notifications.list",
-          text: (r) => (r.length ? table(r.map((x: any) => ({ ...x, on: x.on.join(","), pipelines: x.pipelines.join(",") || "all" })), ["id", "on", "connector", "tool", "pipelines", "enabled"]) : "No app-wide notices. Add them in Settings → Notifications, or with `ns notify set <file.json>`."),
-        };
-      if (b === "channels") return { cmd: "notifications.channels", text: (r) => (r.length ? table(r, ["id", "name", "type"]) : "No connector can carry notices yet. Add a Discord, Email, Slack or Webhook connector.") };
-      if (b === "test") return { cmd: "notifications.test", args: { connector: need(c, "connector"), tool: typeof flags.tool === "string" ? flags.tool : undefined }, text: () => "Sent a test notice." };
-      if (b === "set") return { cmd: "notifications.set", args: { rules: JSON.parse(fs.readFileSync(need(c, "file"), "utf8")) }, text: (r) => `Saved ${r.length} notice${r.length === 1 ? "" : "s"}.` };
-      break;
-    case "import":
-      if (b === "nightshift1")
-        return {
-          cmd: "import.nightshift1",
-          args: { dryRun: !!flags["dry-run"], home: str(flags.home) },
-          text: (r: { dryRun: boolean; settings: string; projects: { id: string; repo: string; status: string; errors?: string[]; notes: string[] }[] }) =>
-            [
-              `${r.dryRun ? "Dry run: nothing was saved. " : ""}From ${r.settings}:`,
-              ...r.projects.map((p) =>
-                [`  ${p.repo} -> pipeline ${p.id}: ${p.status}`, ...(p.errors ?? []).map((e) => `    error: ${e}`), ...p.notes.map((n) => `    note: ${n}`)].join("\n"),
-              ),
-              r.projects.length ? "Everything imported starts with automation off." : "  (no projects)",
-            ].join("\n"),
-        };
-      break;
   }
   if (a && CONFIG.includes(a)) {
     switch (b) {
       case "list":
       case undefined:
-        return { cmd: `${a}.list`, text: (r) => table(r, ["id", "name", ...(a === "worker" ? ["role", "module", "enabled", "automation"] : a === "pipeline" ? ["automation", "triage"] : ["type"])]) };
+        return { cmd: `${a}.list`, text: (r) => table(r, ["id", "name", ...(a === "pipeline" ? ["running"] : a === "connector" || a === "provider" ? ["type"] : [])]) };
       case "show":
         return { cmd: `${a}.show`, args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
       case "put":
-        return { cmd: `${a}.put`, args: { config: JSON.parse(fs.readFileSync(need(c, "file"), "utf8")) }, text: (r) => `Saved ${a} ${r.id}.` };
+        return { cmd: `${a}.put`, args: { config: JSON.parse(fs.readFileSync(need(c, "file"), "utf8")) }, text: (r) => (a === "pipeline" ? [`Saved pipeline ${r.pipeline.id}${r.stopped ? "; it has errors, so it was stopped" : ""}.`, ...r.problems.map((x: any) => `  ${x.level}: ${x.message}`)].join("\n") : `Saved ${a} ${r.id}.`) };
       case "remove":
         return { cmd: `${a}.remove`, args: { id: need(c, "id") }, text: (r) => (r.removed ? "Removed." : "Nothing to remove.") };
     }
-    if (a === "pipeline" && b === "automation") return { cmd: "pipeline.automation", args: { on: onOff(c), id: need(rest[0], "id") }, text: (r) => `Automation ${r.automation ? "on" : "off"} for ${r.id}.` };
+    if (a === "pipeline" && (b === "start" || b === "stop")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${r.running ? "running" : "stopped"}.` };
+    if (a === "pipeline" && b === "check") return { cmd: "pipeline.check", args: { id: need(c, "id") }, text: (r) => (r.length ? r.map((x: any) => `${x.level}: ${x.message}`).join("\n") : "No problems.") };
+    if (a === "pipeline" && b === "test")
+      return { cmd: "pipeline.test-item", args: { id: need(c, "id"), title: need(rest[0], '"title"'), body: str(flags.body), trigger: str(flags.trigger) }, text: (r) => `Test item #${r.id} started. It stops before every action: ns work show ${r.id}` };
     if (a === "pipeline" && b === "export") return { cmd: "pipeline.export", args: { id: need(c, "id") }, text: (r) => r.yaml };
     if (a === "pipeline" && b === "import")
       return {
@@ -296,64 +276,10 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         args: { yaml: fs.readFileSync(need(c, "file"), "utf8"), dryRun: !!flags["dry-run"] },
         text: (r) =>
           [
-            `${r.dryRun ? "Would import" : "Imported"} ${r.pipelines.length} pipeline(s), ${r.workers.length} worker(s), ${r.connectors.length} connector(s), automation off.`,
+            `${r.dryRun ? "Would import" : "Imported"} ${r.pipelines.length} pipeline(s) and ${r.connectors.length} connector(s); pipelines arrive stopped.`,
+            ...r.pipelines.flatMap((p: any) => p.problems.map((x: any) => `  ${p.id} ${x.level}: ${x.message}`)),
             ...r.secrets.map((x: any) => `  set secret: ns secret set ${x.scope} ${x.id} ${x.name}`),
-            ...(r.droppedPromptFiles ?? []).map((x: any) => `  ${x.worker}'s ${x.key} prompt was read from ${x.path} there; it uses its in-app prompt here. Point it at a file again if you want one.`),
           ].join("\n"),
-      };
-    if (a === "pipeline" && b === "times")
-      return {
-        cmd: "pipeline.times",
-        args: { id: need(c, "id") },
-        text: (r: { stage: string; setting: number | "auto" | null; expectedSec: number; n: number; medianSec?: number; p90Sec?: number; medianUsd?: number; p90Usd?: number }[]) =>
-          table(
-            r.map((x) => ({
-              stage: x.stage,
-              expected: `${x.expectedSec ? dur(x.expectedSec) : "none"}${x.setting === "auto" ? " (auto)" : x.setting === null ? " (default)" : ""}`,
-              runs: x.n,
-              median: x.n ? dur(x.medianSec!) : "",
-              p90: x.n ? dur(x.p90Sec!) : "",
-              cost: x.medianUsd !== undefined ? `$${x.medianUsd.toFixed(2)} / $${x.p90Usd!.toFixed(2)}` : "",
-            })),
-            ["stage", "expected", "runs", "median", "p90", "cost"],
-          ),
-      };
-    if (a === "pipeline" && b === "check-now") return { cmd: "pipeline.check-now", args: { id: need(c, "id") }, text: (r) => `${r.new} new item(s).` };
-    if (a === "worker" && (b === "enable" || b === "disable"))
-      return {
-        cmd: `worker.${b}`,
-        args: { id: need(c, "id"), automation: flags.automation === undefined ? undefined : onOff(str(flags.automation)) },
-        text: (r) => `${r.id}: ${r.enabled ? "on" : "off"}${r.automation !== undefined ? `, automation ${r.automation ? "on" : "off"}` : ""}.`,
-      };
-    if (a === "retention")
-      return b === undefined
-        ? { cmd: "retention.get", args: {}, text: (r) => `Transcripts of finished work are ${r.transcriptDays ? `kept ${r.transcriptDays} days` : "kept forever"}; they use ${(r.disk.bytes / 1048576).toFixed(1)} MB for ${r.disk.items} item(s).` }
-        : { cmd: "retention.set", args: { transcriptDays: Number(b) }, text: (r) => `Saved.${r.pruned.removed ? ` Removed ${r.pruned.removed} item(s)' transcripts.` : ""}` };
-    if (a === "worker" && b === "prompt")
-      return {
-        cmd: "worker.prompts",
-        args: { id: need(c, "id") },
-        text: (r: { key: string; file: string | null; text: string | null; current: number | null; versions: { version: number; hash: string; source: string; at: number }[] }[]) =>
-          r.length
-            ? r
-                .map((p) =>
-                  [
-                    `${p.key}: ${p.file ? `from ${p.file}` : "in the app"}${p.current ? ` (v${p.current})` : ""}`,
-                    ...(flags.history
-                      ? p.versions.map((v) => `  v${v.version}  ${new Date(v.at).toLocaleString()}  ${v.hash}  ${v.source === "app" ? "app" : v.source.slice(5)}`)
-                      : p.text && !p.file
-                        ? p.text.split("\n").map((l) => `  ${l}`)
-                        : []),
-                  ].join("\n"),
-                )
-                .join("\n\n")
-            : "This worker has no prompts.",
-      };
-    if (a === "worker" && b === "prompt-revert")
-      return {
-        cmd: "worker.prompt-revert",
-        args: { id: need(c, "id"), key: need(rest[0], "key"), version: Number(need(rest[1], "version")) },
-        text: (r) => `${r.id}: ${r.key} is back in the app as v${r.version}.`,
       };
     if (a === "connector" && b === "test") return { cmd: "connector.test", args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
     if (a === "provider" && b === "status")

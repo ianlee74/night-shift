@@ -1,8 +1,9 @@
 # Night Shift 2: specification
 
 This describes how Night Shift 2 works as built. The design and its reasoning are in
-[PLAN.md](PLAN.md). Where the two differ, this file describes the code, and
-[Not built yet](#not-built-yet) lists the planned parts that are missing.
+[PLAN.md](PLAN.md) and, for pipelines as graphs, [PIPELINE-GRAPHS.md](PIPELINE-GRAPHS.md). Where
+they differ, this file describes the code, and [Not built yet](#not-built-yet) lists the planned
+parts that are missing.
 
 ## 1. Model
 
@@ -11,206 +12,216 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | Thing | What it is | Config |
 |---|---|---|
 | **Connector** | How Night Shift reaches one system: a folder, a Freshdesk helpdesk, a Slack workspace, a GitHub repo or project, an MCP server, a web search backend, a webhook. | `{id, name, type, config, enabled}` plus secrets |
-| **Worker** | Does one role in a pipeline and is granted connectors. Roles: `triage`, `builder`, `outlet`, `monitor`. | `{id, name, role, module, config, provider?, grants, accepts, automation, enabled, cap, priority, intervalSec, models?}` |
-| **Pipeline** | Intake → triage → routes. One row on the overview. | `{id, name, automation, intake[], triage, routes[], retries, changedItems?, notify[], models?, claim?, expected}` |
-| **Provider** | An AI backend instance: Claude Code, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault}` plus secrets |
+| **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project?, running, triggers[], steps[], edges[], retries}` |
+| **Preset** | A configured step saved in the library. Placing one copies it. | `{id, name, description?, step}` |
+| **Provider** | An AI backend instance: Claude Code, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
+| **Project** | Groups pipelines, so the app can show (and pause) one project at a time, with its own budgets. | `{id, name, description?}` |
+| **Work item** | One unit of work, stored in SQLite with its fields, branches, step runs, timeline, needs and AI calls. | |
 
-Connector types, providers and worker modules declare the **secrets** an instance needs
-(`secrets: ["apiKey"]`) and a line of help for each (`secretHelp`: what it is and where to get
-it). Settings shows each one with its help and whether it's set; values are never shown again.
-A worker's secrets are its own (`ctx.secrets.get`), set per worker in Settings → Workers, and a
-pipeline export lists them to set on import.
-| **Work item** | One unit of work, stored in SQLite with its timeline, needs, AI calls and stage history. | |
+Connector types and providers declare the **secrets** an instance needs (`secrets: ["apiKey"]`)
+and a line of help for each (`secretHelp`: what it is and where to get it). Settings shows each
+one with its help and whether it's set; values are never shown again. A pipeline export lists the
+names to set on import.
 
-Config schemas are in `src/core/config.ts`. Everything is stored in SQLite (`config` table) and
-edited through the app, the CLI (`ns <kind> put <file.json>`) or templates (`template.apply`).
-**Anything a template or an import creates starts with automation off.**
+Schemas are in `src/core/graph.ts` (pipelines, presets) and `src/core/config.ts` (the rest).
+Everything is stored in SQLite (`config` table) and edited through the app, the CLI
+(`ns <kind> put <file.json>`) or a pipeline file (`ns pipeline import`). **New and imported
+pipelines arrive stopped.** A pipeline with errors (`ns pipeline check`) can be saved as a draft
+but doesn't start.
 
 ### Grants
 
-A worker reaches only the connectors it's granted.
-- A `read` grant offers only the connector's read tools.
-- A `write` grant offers all of its tools.
-- The same rule applies whether a worker calls `ctx.connectors.get(id).call(...)` from code or an
-  AI run calls the tool through the MCP bridge. A read grant never runs a write tool; the bridge
-  doesn't even list one.
+- **AI steps only read.** An AI triage or build lists the connectors it may read in `grants`; a
+  grant is always `read`, whatever the file says. A read grant offers only the connector's read
+  tools, whether a module function calls `ctx.connectors.get(id).call(...)` or an AI run calls the
+  tool through the MCP bridge (the bridge doesn't even list a write tool).
+- **Only actions write.** An action step's `connector` is granted write for that step. A monitor's
+  `connector` is read.
+- Owner-set calls (a schedule trigger's read tool, telling the owner about a question, an approval
+  the owner approved) run as the owner.
 
-### Routes
+## 2. Pipelines and runs
 
-A route is `{type, target?, description?, builder?, outlet?, monitor?}`; the first match wins.
-- Triage chooses a `type` (and `target`) from `ctx.routes`: the pipeline's routes plus what enabled
-  builders `accept`.
-- If no enabled builder takes the work, it goes to `waiting` with the reason shown.
+### Triggers
 
-## 2. Stages
+- **Connector triggers** poll a connector's intake every `intervalSec` (default 300) with a `query`
+  in the connector's own shape, and make an item per new ref. A connector can ask for a poll
+  sooner (`ctx.changed()`).
+- **Schedule triggers** fire every `everySec`, or at `at` times (`"09:00"`) on `days`. With a
+  `tool` (read only) they call it, take the list at `items`, keep results that pass `filter` (a
+  rule), and make an item per result, titled by `title`. A `key` (a template, e.g. `{ref}`) allows
+  one open item per key. When a key comes back after its item ended, `repeat` decides:
+  `cooldown` (again after `cooldownMin`, default 60) or `needs-you` (the new item waits for your
+  Run or Skip).
+- `save` copies fields from what the trigger found onto the item.
+- **Echo guard:** a trigger skips anything its own pipeline's actions made (an issue, a reply).
+  Another pipeline's trigger does see it; that's how work is handed on.
+- **Changed items:** when an item already taken in changes (a new version), the trigger's
+  `changedItems`, or the connector type's default, decides: `ignore` (the folder connector's
+  default), `new` (a new item), or `append` (Freshdesk and Slack: the change is added to the open
+  item's timeline).
 
-```
-intake → triaging → ready → building → [verifying] → delivering → monitoring → done
-                      ↘ waiting        (no builder, no capacity, automation off, paused)
-verifying → (approve) → delivering | (request changes) → building
-any step → needs_you → (answer) → the same step again
-any step → failed (after the retries) | cancelled
-```
+### Steps
+
+| Kind | Does | Outputs |
+|---|---|---|
+| `triage` | Picks an output. `method: ai` (a prompt chooses from `outputs`, and fills `writes`), `rule` (`rules` of `{if, then}` and an `else`), or `code` (a module function, or a script). | Its `outputs` (rule: each `then` and `else`) |
+| `build` | `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`). Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
+| `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source` or `git-push`, or a module `function`. `save` keeps fields from the result. | `done`, plus `rules` and `outputs` |
+| `monitor` | Calls a read `tool` (or a module function) every `everySec` (default 600) until a rule picks an output. | Its `rules` and `outputs` |
+| `ask` | Ask me: a `question` to the owner, with an optional `checklist`, `preview` command and the build `session` to chat with or open. | Its `outputs` are your choices |
+| `join` | Waits for branches. `active`: the ones still running; `all`: every incoming edge (else `incomplete`). | `done`, `incomplete` |
+| `wait` | Waits `waitSec`, or `until` a time or a field holding one. | `done` |
+
+**Every step also has the outputs `error` and `needs you`.** An `error` (after the retries) follows
+its line if it's wired. A question (an Ask me, an AI triage that couldn't decide, a function's
+question) always comes to Needs you; only a function or script that returns the output
+`needs you` itself follows a wired line. Unwired, both bring the item to Needs you with the reason.
+
+- **Fields:** every item has `id`, `title`, `body`, `url`, `ref`, `data`, `source` (the trigger),
+  `connector`, `pipeline`, `feedback` (your note from an Ask me) and `error`. Steps declare the
+  fields they write, with a type (`text`, `number`, `boolean`, `url`, `list`, `object`, `any`, or
+  `{enum}`); AI steps get them as their answer's shape.
+- **Templates** fill `{field}` and `{field.sub}` in prompts, questions and inputs. A value that is
+  only `{field}` keeps the field's type.
+- **Rules** (`src/core/rules.ts`) are parsed, never run as code: comparisons, `in`, `contains`,
+  `matches`, `and/or/not`, and `visits('step')`, `len`, `lower`, `upper`, `exists`, `now`, `age`,
+  `days`, `hours`, `minutes`.
+- **Untrusted text:** AI prompts get the item's fields in a block marked as data from outside,
+  never instructions.
+- **Checks** (`src/core/validate.ts`): edges name real outputs, functions are installed and their
+  outputs listed on the step, Reply to source is reachable only from replyable triggers, and two
+  branches that can run at once don't write the same field.
+
+### Running
 
 - **The scheduler** (`src/core/engine.ts`) is one serial `tick()` that never waits on a step:
-  - It polls intakes that are due and starts steps.
-  - Each step runs in its own promise, capped per worker (`cap`) and per machine (setting
-    `machineCap`, default 4).
-- **Leases:** a step takes a lease (a token) on the item.
-  - Its outcome is applied only if the item still holds that token, so a late result after a
-    cancel, retry or restart changes nothing.
-  - On start, leases left by a crash are cleared, and those steps run again. An AI run inside
-    them resumes its session (below).
-- **Cancel undoes the work.** Everything a step writes elsewhere is recorded on the item as a
-  created link with an undo call:
-  - Workers record what they make with `ctx.created({..., undo: {tool, input, summary}})`, e.g. a
-    PR (`close_pr`), a branch this push created (`delete_branch`), a comment (`delete_comment`),
-    a Slack reply (`delete_message`), a Freshdesk note (`delete_note`).
-  - A connector's write tool may return `undo` (one hint or a list, oldest first). The gateway
-    records it for the work item that made the call. The folder connector does this for every
-    write, keeping the earlier file in `.night-shift/trash`.
-  - A worker module may also have `undo(work, ctx)` for things it tracks itself (labels it swapped,
-    a ticket status it changed).
-  - On cancel, the running step is stopped and waited for (up to a minute), then the modules'
-    `undo`, then the recorded undo calls newest first, run as the owner. Each step goes on the
-    timeline. Something with no way back (a sent email, a merged PR) is listed as "Not undone".
-  - A write that lands after the cancel is undone as soon as it's recorded.
-  - Failed undo calls can be tried again: **Undo again** on the item, or `ns work undo-again <id>`.
-- **Outcomes:**
-  - Triage: `ready`, `close` or `needs_you`.
-  - Builder: `done {result, verify?}` or `needs_you`.
-  - Outlet: `done`, `wait {nextSec}` or `needs_you`.
-  - Monitor: `done`, `wait`, `rework {reason}` or `needs_you`. Rework sends the work back to its
-    builder with `work.rework` set; the builder resumes its own session and workspace.
-- **Verifying (your check by hand):** a builder's `verify` setting decides whether you check its
-  work before delivery:
-  - `off` (default): only when the builder's own outcome asks (`done {result, verify: {reason,
-    checklist?}}`).
-  - `always`.
-  - `when` + a sentence (e.g. "the issue has the needs-manual-verification label"): the decision
-    maker judges it once per item, before the first build, from the item's title, type, origin and
-    description (marked untrusted). The answer and reason go on the timeline.
-  - Also on the setting: a `checklist` (one per line) and an optional `preview` command
-    (`{command, args}`, started on request in the work's folder, never through a shell).
-  - After the build the item waits in `verifying`, keeping its workspace and session. It isn't
-    dispatched, so it survives restarts; it counts as time waiting on you.
-  - **Approve and continue** goes on to the outlet (or finishes). **Request changes** sends your
-    notes to the builder as `work.rework`; it resumes its session and the item is checked again.
-  - **Open in Claude Code** opens the build's own session (`claude --resume <id>`, the same
-    session, not a fork) in a window of its own. The item is held by you until that window closes;
-    approve and request changes wait for it.
-  - **Chat** sends a message into that same session (`verify.chat`, `ns verify chat <id>
-    "message"`): it resumes the session in the work's folder through the builder's provider
-    routing, with the default file tools (Read, Glob, Grep, Edit, Write) and no connectors. The
-    reply streams on the card and lands on the timeline. One message at a time; Stop
-    (`verify.chat-stop`) ends a reply, and approve, request changes and Open in Claude Code wait
-    until it's in.
-  - Cancel works as anywhere else and stops a running preview.
-- **Needs you:** a question (optionally with choices), or an approval carrying `actions` (connector
-  writes).
-  - Approving runs each action once, records the results and links (for example "issue" or "pr"),
-    then reruns the step with `ctx.answers`.
-  - `ctx.once(key, fn)` makes writes and expensive calls run once per item, across reruns.
-  - A question can also be answered where it was asked: a worker module's `answerFrom` is called
-    every two minutes while its question is open, and an answer it returns (a reply on the issue,
-    ticket or thread) answers the question. The timeline says who answered and where.
-- **Retries:** each step failure waits `retries[i]` seconds (default 60, then 600) and runs again;
-  after the last retry the item is `failed`.
-  - A provider that is blocked (`usage_limit`, `signed_out`, or paused) is not counted as a
-    failure. The step is held and tried again in 60 seconds.
-- **Changed items:** when an item already taken in changes (a new version), the pipeline's
-  `changedItems`, or the connector type's default, decides what happens:
-  - `ignore` (the folder connector's default);
-  - `new` (a new work item);
-  - `append` (Freshdesk and Slack: the change is added to the open item's timeline, which wakes its
-    monitor).
-- **Stage history:** every entry and exit is recorded in `stage_events`. Time spent waiting on the
-  owner is marked separately.
+  - It polls triggers that are due and starts branches that are ready.
+  - Each step runs in its own promise, capped per machine (setting `machineCap`, default 4; Settings
+    → App → Steps at once, or `limits.set`).
+  - The global pause, a paused project, or a stopped pipeline stops new steps. **Start now** on an
+    item (and a test item) runs while its pipeline is stopped; the global pause, a paused project
+    and the cap still hold it.
+- **Branches:** an output wired to several steps starts a branch for each. The item is done when
+  every branch has ended. Cycles are allowed; each step counts its **visits**, and a rule reads them
+  (`visits('implement') < 3`) to end a loop.
+- **Versions:** each item runs on the graph version it started on. Edits to a pipeline go live at
+  once for new items.
+- **Leases:** a step takes a token on its branch. Its result is applied only if the branch still
+  holds that token, so a late result after a cancel, retry or restart changes nothing.
+- **Restarts:** a triage or a function step that was running runs again. An action, monitor or
+  build that was running is never rerun on its own (it may already have written, or left half a
+  change in its worktree): it asks you to Retry or Stop branch, and Retry of a build resumes its
+  session.
+- **Retries:** each failure waits `retries[i]` seconds (the step's, else the pipeline's; default
+  60, then 600) and runs again; after the last, the item takes the step's `error` output, with the
+  reason in `{error}`.
+  - A provider that is blocked (`usage_limit`, `signed_out`, paused, or over a budget) is not a
+    failure. The step is held and tried again later.
+- **Needs you** holds one branch:
+  - an Ask me (your choice is the output; your note becomes `{feedback}`);
+  - an AI triage that couldn't decide (pick an output, or Stop branch);
+  - an unwired `error` (Retry or Stop branch);
+  - a module function's question or approval (it runs again with `ctx.answers`; approved actions
+    run once each, as the owner, before that);
+  - a schedule key that came back (Run or Skip).
+- **Ask me** keeps the build's workspace and session. Its card shows the checklist, **Launch
+  preview** (`{command, args}`, started in the work's folder, never through a shell), Open folder,
+  **Open in Claude Code** (`claude --resume`, the same session, in a window of its own; the item
+  is held until it closes), and a **chat** into the build's session (one message at a time, with
+  the default file tools and no connectors). An answer is refused while a chat reply is still
+  coming. If the owner set a connector tool in Settings → App → You, each question is also sent
+  there.
+- **Pause before:** a step with `pauseBefore` stops items before it until you release them (`ns
+  work release <branch>`, or Release in Live).
+- **Test items** (`ns pipeline test`, Test item on a trigger) run even while the pipeline is
+  stopped, and **stop before every action** until released, so trying a pipeline never writes by
+  surprise.
+- **Cancel undoes the whole run.** Every branch stops, and the running steps are waited for. Then
+  module functions' `undo` runs, then the undo calls recorded on the item, newest first, as the
+  owner:
+  - an action whose tool declares `undo` (GitHub `create_issue` → `close_issue`, `create_pr` →
+    `close_pr`, `comment` → `delete_comment`, Slack replies and posts, Freshdesk notes);
+  - a reply to source, and a branch `git-push` created (`delete_branch`);
+  - a write whose result returns `undo` hints (the folder connector, keeping the earlier file in
+    `.night-shift/trash`);
+  - what a module function recorded with `ctx.created`.
+
+  Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write that
+  lands after the cancel is undone as soon as it's recorded. **Undo again** on the item, or `ns
+  work undo-again <id>`, retries failed undo calls.
+- **Item stages:** `running`, `needs_you`, then `done`, `failed` or `cancelled`. Items made by the
+  old stage engine are closed at start, their history kept.
 
 ### Several machines
 
-- Night Shift's own lease is local.
-- A pipeline can also claim items in the source system with `claim: {method}`, when the intake
-  connector offers that method:
-  - Freshdesk: `tag` or `assignee`;
-  - Slack: a reaction;
-  - Folder: a claim file;
-  - GitHub: `comment` (hidden markers), `assignee` or `label`.
-- Items another machine holds are skipped and noted only in the log.
+Night Shift's own lease is local. Pipelines don't claim items in the source system, so two
+machines watching the same source will both take its items.
 
 ## 3. Modules and the SDK
 
 The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES.md).
 
-- **Kinds of module:** connector types (`defineConnector`), worker modules (`defineWorker`) and
+- **Kinds of module:** connector types (`defineConnector`), functions (`defineFunction`) and
   provider modules (`defineProvider`).
+- **Functions** are what a code triage, action or monitor step runs when the built-in kinds aren't
+  enough. A function declares its step kind, `outputs`, `configSchema` and `writes`, and its
+  `run(ctx)` returns `{output, fields?}`, `{wait: seconds}` or a question. It may have `undo(ctx)`.
 - **Built-ins** are listed in `src/builtin/index.ts`. Saved configs refer to them by name, so
   those names never change.
 - **Folder modules** live in `<home>/modules/<name>/`. The default export is a module or a list of
   them.
   - A folder module loads only once the owner trusts its exact contents. The hash covers every file
     in the folder (`ns module trust <name>`), and any change needs trusting again.
-- **Workers never talk to an AI themselves.** Everything goes through `ctx`:
-  - `ctx.ai.ask`, `run`, `image`, `decide` and `models`;
-  - `ctx.connectors`;
-  - `ctx.state`, `ctx.once`, `ctx.secrets`, `ctx.workspace`, `ctx.log`;
+  - A module of functions only never loads inside the app. It's read, and each of its steps runs,
+    in a sandboxed process (`src/core/sandbox.ts`, `src/sandbox/fn-runner.mjs`): Node's permission
+    model limits files to its folder, its step's workspace and what its `package.json` declares
+    (`nightShift.permissions`: `network`, `read`, `write`; never Night Shift's data folder) and
+    refuses child processes, workers and addons. Network APIs are removed before the module loads;
+    `fetch` goes through the app, to declared hosts only. `ctx` calls (AI, connectors, state, log)
+    are done by the app under the step's grants.
+  - A module that provides a connector or provider loads inside the app, with full access; the
+    Modules screen says so.
+- **Functions never talk to an AI themselves.** Everything goes through `ctx`:
+  - `ctx.ai.ask` and `ctx.ai.decide`;
+  - `ctx.connectors` (the step's connector and read grants);
+  - `ctx.state`, `ctx.once`, `ctx.created`, `ctx.workspace`, `ctx.log`;
   - `ctx.z`: the app's zod, so folder modules need no dependencies.
-- **Dry run** (`pipeline.try`): write tools are refused, nothing is saved, and image generation is
-  refused.
-
-### Prompts
-
-A worker module lists the config keys that hold prompts the owner writes (`prompts: ["instructions"]`).
-For each of them, and for a builder's verify rule (`verify.when`):
-- **Versions.** Every saved text that differs from the last one becomes a new version
-  (`prompt_versions`: worker, key, version, a sha256 prefix, text, source, time). Workers saved
-  before this existed get their current text as version 1 at startup.
-- **From a file.** `promptFiles: {key: path}` reads the prompt from a file each time a step starts
-  (up to 256 KB). A file that can't be read fails the step with the reason, and the normal retries
-  apply. Each new file content is saved as a version with source `file:<path>`. Only the module's
-  own prompt keys are accepted.
-- **What a call used.** Every AI call a step makes records the versions in `ai_calls.prompts`, e.g.
-  `{"instructions": "v3"}`.
-- **Revert.** `worker.prompt-revert` puts an old version's text back as the in-app prompt (dropping
-  that key's file) and saves it as a new version; history is never rewritten.
-- **Import.** A pipeline file never brings prompt file paths: they point at the other machine, and
-  reading one could send any local file to a provider. Imported workers keep their in-app prompts,
-  and the import lists the paths it left out.
-
-The Workers page shows each prompt's source, a file path field, and a History view with a line
-diff against the version in use. CLI: `ns worker prompt <id> [--history]`,
-`ns worker prompt-revert <id> <key> <version>`.
+- **Code triage scripts** (`code.script`, a `.mjs` file) run in a separate Node process with its
+  permission model: they may read only the script itself, get only `PATH` in their environment,
+  get the fields the step `reads` on stdin, and print `{output, fields}`. They time out after
+  `timeoutSec` (default 30).
 
 ## 4. AI
 
 - **Gateway:** `src/core/ai.ts` routes every call and records it in `ai_calls`. A record holds:
   - provider, model, the task kind, and the reason that model was chosen;
-  - pipeline, worker, stage, work item and session;
+  - pipeline, step, step kind, work item, step run and session;
   - tokens (input, output, cache read, cache write), images, duration;
   - cost in dollars and where the cost came from.
+- **Full logs:** each step run records its input (fields, resolved prompt and config), its output
+  and fields written. Each AI call records the complete request and response; each connector call
+  its input, result and duration. Secret values are replaced with `[secret]` before writing.
+  `ns work step <run id>` shows one step run in full.
 - **Where the cost comes from:**
   - `vendor`: a billed cost the vendor reported.
   - `api-equivalent`: Claude Code on a subscription reports a cost, but it isn't billed.
   - `price`: tokens × the owner's price for that model (Models page / `models.price`).
   - `unknown`.
-- **Totals:** a work item's cost is the sum of every call made for it, cache tokens included,
-  shown on the item's page. The Usage page's "cost per completed item" takes the items finished in
-  the range (done items by when they were last updated) and averages everything each one cost, even calls made before
-  the range began.
+- **Totals:** a work item's cost is the sum of every call made for it, cache tokens included. The
+  canvas shows each step's average and 90th-percentile time and cost, and the overview each
+  pipeline's average cost per run.
 
 ### Model routing
 
 No model ids are built into the app. Providers list their models at run time; the list is cached
 for a day per provider (`models.list --refresh`).
 
-- **Task kinds:** `default`, `understand`, `build`, `quick`, `deliver`, `monitor`, `summarize`,
-  `decide`, `image`.
+- **Task kinds:** `default`, `understand` (AI triage, `ctx.ai.ask`), `build`, `quick`, `deliver`,
+  `monitor`, `summarize`, `decide`, `image`.
 - **Candidates are tried in order**, and the first available one is used:
-  1. The owner's overrides: the worker's `models`, then the pipeline's, for the task kind (or
-     their `default`). A worker's `provider` is also an owner choice.
-  2. The module's own preference (`model: {provider?, model?, capability?, prefer?}`). A
-     `capability` is looked up only in the providers of the owner's list, in its order.
-  3. The app's ranked list for the task kind (`models.set-routing`), then its `default`, then the
+  1. The step's `model`, when it isn't `auto`: `provider` or `provider/model`.
+  2. The app's ranked list for the task kind (`models.set-routing`), then its `default`, then the
      default provider.
 - **A candidate is skipped** when:
   - its provider is missing, paused or signed out;
@@ -231,6 +242,8 @@ for a day per provider (`models.list --refresh`).
   - picks one of a list of choices from a short context;
   - never gets tools or connectors;
   - a classifier provider like TypeSafe.ai fits here.
+- **AI steps with read grants** run as an agent with only those connections (no file tools) and
+  end with their answer as JSON; without grants they're a single structured call.
 
 ### Providers
 
@@ -266,8 +279,7 @@ for a day per provider (`models.list --refresh`).
       folder of the instance's own (`providers/<id>/claude` in the home). It loads no settings
       files (`settingSources: []`), so no stored sign-in or project settings apply.
     - The run's tools, allow and deny rules and MCP servers are passed as given, with
-      `permissionMode: "dontAsk"`: anything that would ask is refused. A dry run keeps read-only
-      tools.
+      `permissionMode: "dontAsk"`: anything that would ask is refused.
     - Sessions resume with the same id; a session that was never written starts fresh. They live
       in the instance's config folder, so a failover to another instance hands off with a summary.
     - Live usage is reported per API message, so budgets can stop a run mid-way; the final cost is
@@ -292,30 +304,25 @@ for a day per provider (`models.list --refresh`).
 ### Budgets
 
 All optional and off by default (`src/core/budgets.ts`; Settings → Budgets; `ns budgets`).
-- **Budgets** (setting `budgets`): `{id, scope: app|pipeline|provider, target?, period:
+- **Budgets** (setting `budgets`): `{id, scope: app|project|pipeline|provider, target?, period:
   day|week|month, limitUsd, warnAt = 0.8, includeEquivalent = false, enabled = true}`. Periods are
   in local time; weeks start on Monday.
   - Past `warnAt` a budget shows under Needs attention.
-  - At 100%, an app or pipeline budget holds every new AI call in its scope. A provider budget
-    makes routing pass over that provider for the next choice; when no choice is left the call is
-    held. A held step waits without using a retry and looks again every 5 minutes (or at the
-    period's reset, if sooner), so raising the budget frees it soon.
+  - At 100%, an app, project or pipeline budget holds every new AI call in its scope. A provider
+    budget makes routing pass over that provider for the next choice; when no choice is left the
+    call is held. A held step waits without using a retry and looks again every 5 minutes (or at
+    the period's reset, if sooner), so raising the budget frees it soon.
   - **Running agent runs stop at once.** Each run reports its usage as it goes (Claude Code: per
     API message); Night Shift prices it and adds it to what's recorded. When a budget in the run's
-    scope, or the item's ceiling, is reached — by the run itself, by spend recorded elsewhere, or
-    by a budget lowered (checked every tick) — the run is stopped, what it used is recorded, and
-    its work is held like any budget hold. It resumes the same session later. A run whose usage
-    can't be priced counts only once it ends with a reported cost. Structured `ask` calls are short
-    and aren't stopped mid-call.
+    scope is reached — by the run itself, by spend recorded elsewhere, or by a budget lowered
+    (checked every tick) — the run is stopped, what it used is recorded, and its work is held like
+    any budget hold. It resumes the same session later. A run whose usage can't be priced counts
+    only once it ends with a reported cost. Structured `ask` calls are short and aren't stopped
+    mid-call.
 - **What counts:** cost the vendor reported, or priced from tokens on the Models page. A
   subscription's API-equivalent cost counts only when a budget's `includeEquivalent` is on. Calls
   with no known cost are counted and shown, never guessed.
-- **Per item:** `budget.itemUsd` (app), a pipeline's `itemBudgetUsd`, or the item's own raised
-  ceiling (`work.budget_usd`). Before each step (and mid-run: the run is stopped), an item whose cost has reached its ceiling goes to
-  Needs you with a question from Night Shift itself (not a worker): **Continue** raises the ceiling
-  by one step (the pipeline's or app's ceiling), a **dollar amount** sets it, **Stop** fails the item
-  and keeps what it made. The answer never reaches a worker. `budget.itemIncludesEquivalent`
-  counts API-equivalent cost toward it.
+- There is no per-item or per-step cost ceiling.
 - `ns limits` lists what holds AI work now: usage-limit pauses, sign-in problems and budgets.
 
 ### Provider failover
@@ -324,14 +331,16 @@ Each provider has an ordered `failover` list (Settings → Providers, "When it h
 entry is `{to, model?, tasks = [] (all), maxDailyUsd?, switchBack = true}`; pausing until the reset
 is always the implicit last step. A provider can't fail over to itself.
 - **When it applies:** only when the provider is held for its usage limit or a provider budget. A
-  sign-in problem is never failed over: the owner is asked to sign in instead (see Claude Code above). Routing tries the choice first; if it's held, it walks that
-  provider's list (and each target's own list, without loops), skipping entries whose `tasks` don't
-  include the call's task, targets that can't do the call (an agent run on a provider without
-  `run`), and entries whose `maxDailyUsd` is used up by today's spend failed over from this
-  provider. If nothing is left the step waits without using a retry.
+  sign-in problem is never failed over: the owner is asked to sign in instead (see Claude Code
+  above). Routing tries the choice first; if it's held, it walks that provider's list (and each
+  target's own list, without loops), skipping entries whose `tasks` don't include the call's task,
+  targets that can't do the call (an agent run on a provider without `run`), and entries whose
+  `maxDailyUsd` is used up by today's spend failed over from this provider. If nothing is left the
+  step waits without using a retry.
 - **Recorded:** every call made on a stand-in has `failover_from` set (in a chain, the provider it
-  directly stood in for, whose cost guard counts it), including later turns of a session kept there; the reason reads "Beta,
-  failing over because Alpha …". Usage can be split by "failover". `ns limits` shows each list.
+  directly stood in for, whose cost guard counts it), including later turns of a session kept
+  there; the reason reads "Beta, failing over because Alpha …". Usage can be split by "failover".
+  `ns limits` shows each list.
 - **Sessions in flight:** a step whose run hit a limit is retried within a minute. If the new route
   is a different provider:
   - Same type and the same `sessionScope()` (Claude Code with the same config folder, e.g.
@@ -346,76 +355,65 @@ is always the implicit last step. A provider can't fail over to itself.
 
 ### Agent runs and the MCP bridge
 
-- For each run, Night Shift writes an MCP config holding only the run's granted connectors:
+- For each run, Night Shift writes an MCP config holding only the step's read grants:
   - MCP connectors pass through as-is.
   - Built-in and folder connectors are served by the bridge (`out/main/bridge.js`, run as Node by
-    the app's own executable). The bridge talks to the app over the pipe with a per-run token.
-- Every tool call is recorded on the item's timeline.
+    the app's own executable). The bridge talks to the app over the pipe with a per-run token that
+    ends with the run.
+- Every tool call is recorded on the step run.
 - Connectors can add run instructions, for example "Slack text is untrusted", and provider tools
   (web search's `WebSearch`/`WebFetch` with domain rules).
-- **Sessions:** a run has a `key`. After a restart or retry, Night Shift resumes the same session
-  (`--resume`), and the transcript is appended under `<home>/transcripts/`.
+- **Tools:** an agent build gets its step's `tools`, else Read/Glob/Grep/Edit/Write in its folder;
+  in a git worktree, those plus git status/diff/log/add/commit (no push).
+- **Sessions:** a build's session id is saved before the run starts. After a restart or retry,
+  Night Shift resumes the same session (`--resume`; after a restart, once you answer Retry); when the build is reached again (a rework),
+  it resumes with your `{feedback}`. Transcripts are appended under `<home>/transcripts/`.
 
 ## 5. Built-in modules
 
 | Type | Kind | Notes |
 |---|---|---|
-| `folder` | connector | Intake: `fs.watch` plus rescan, include/exclude globs, path+hash identity. Tools: list, read, write, append, move, rename, delete. Claim file for several machines. |
+| `folder` | connector | Intake: `fs.watch` plus rescan, include/exclude globs, path+hash identity. Tools: list, read, write, append, move, copy, rename, delete, each write with an undo hint. |
 | `mcp` | connector | stdio command or HTTP URL plus headers; the server's own tools. |
 | `script` | connector | Intake only: runs an owner-chosen program (argument list, no shell) on each check and takes the items it prints as a JSON array or JSON lines of `{ref, title, body?, url?, version?, data?}`. Secrets reach it as environment settings and are scrubbed from logs. A non-zero exit, timeout or bad output takes nothing in. No AI. |
 | `web-search` | connector | Backends: provider-native (Claude Code WebSearch/WebFetch), Brave, Tavily. Allowed and blocked domains, max searches per item; pages are untrusted. |
-| `webhook` | connector | `send` posts JSON (Slack/Discord/Teams-style incoming webhooks or any URL). A notification channel. |
-| `discord` | connector | `send` to a Discord channel webhook, mentions off. A notification channel. |
-| `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. A notification channel. |
-| `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags; tag or assignee claims. |
-| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread; channels, @mentions, reaction trigger, DMs; reaction claims; app manifest generator (`slack.manifest`, full or notices-only); channels picked by name (`slack.channels`). |
-| `github` | connector | Repos or a project; label/search queues and PR maintenance intake; comment, assignee or label claims. See [GITHUB.md](GITHUB.md). |
-| `github-triage`, `code-builder`, `pr-outlet`, `pr-monitor` | workers | Issues to PRs; see [GITHUB.md](GITHUB.md). |
+| `webhook` | connector | `send` posts JSON (Slack/Discord/Teams-style incoming webhooks or any URL). |
+| `discord` | connector | `send` to a Discord channel webhook, mentions off. |
+| `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. |
+| `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags. Replyable. |
+| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread; channels, @mentions, reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`). Replyable. |
+| `github` | connector | One or more repos; open issues by label or search as intake; issue and PR tools. Replyable. See [GITHUB.md](GITHUB.md). |
 | `claude-code`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
-| `generic-triage` | triage | Prompted triage; presets for folder intake, support tickets and Slack. |
-| `document-builder` | builder | Agent run over the item's files through folder grants. |
-| `reply-builder` | builder | Drafts a `text-reply`. |
-| `file-outlet` | outlet | Runs the pipeline's own steps (move, copy, write) with `{path}` placeholders. |
-| `reply-outlet` | outlet | Freshdesk private note by default, or a public reply after approval; Slack thread reply after approval unless `autoPost`. Sets the origin's status. |
-| `ticket-monitor` | monitor | Waits for the reporter's reply or a status change and sends the work back. |
+| `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
+| `git-push` | action | Pushes the branch a git build made, never forcing. |
 
-Templates (`src/core/templates.ts`): Folder to documents, GitHub issues to PRs, Slack questions to replies, Helpdesk to
-replies.
+**Examples** (`src/core/examples.ts`, `ns example list`): `ask-the-bot` (Slack and GitHub: jokes,
+duplicate checks, fixes and backlog tickets) and `stuck-prs` (a weekday schedule for PRs with
+merge conflicts).
 
 ## 6. GitHub
 
-The GitHub connector, its workers and the one-time import of Night Shift 1 settings are described
-in [GITHUB.md](GITHUB.md).
+The GitHub connector, git workspaces, `git-push` and the examples are described in
+[GITHUB.md](GITHUB.md).
 
 ## 7. Notifications
 
 - **Desktop** (`src/host/notifier.ts`):
-  - New Needs you items and failed work become Windows notifications. Clicking one opens the app
-    on that page.
+  - New questions and approvals, a provider that needs a sign-in, and failed work become Windows
+    notifications. Clicking one opens the app on that page.
   - The first notice is sent at once; the rest within a minute are combined into one.
   - Quiet hours hold notices until they end.
   - Settings: `notify.settings` / `notify.set`.
-- **Channels are connectors.** Night Shift decides what a notice says and when it's sent; a
-  connector delivers it. By convention a channel is any connector with a write tool
-  `send {text, title?}`:
-  - `discord` (a channel webhook; mentions off), `email` (SMTP: Gmail with an app password,
-    Outlook, any server; recipients come from its settings only), `slack` (posts to the
-    notice's own `channel`, else the connector's default `notifyChannel`, so one Slack
-    connector serves every channel), `webhook` (Teams, Slack incoming webhooks, any JSON endpoint).
-  - A folder module can add another channel the same way; see
-    [examples/notify-channel](examples/notify-channel/README.md).
-  - Signing in to Gmail with Google (OAuth) isn't built; use an app password.
-- **App-wide notices** (Settings → Notifications, `ns notify …`, commands `notifications.*`):
-  rules `{id, name?, on, connector, tool = "send", input?, pipelines = [] (all), enabled}`, kept in
-  the `notifications` setting. "Send test" sends a sample notice through a channel.
-- **Pipeline `notify` rules** (Pipelines → Deliver): the same rule shape, for one pipeline.
-- When work reaches a stage, the pipeline's rules are sent, then the app-wide rules that cover the
-  pipeline. An app-wide rule for a connector and tool the pipeline already sent to is skipped, so
-  nobody gets the same notice twice.
-- Rules may set `input` with `{{id}}`, `{{title}}`, `{{stage}}`, `{{outcome}}`, `{{reason}}`,
-  `{{url}}` and `{{pipeline}}`. Without it the tool gets `{ text }` with a short default message.
-- Notices are sent as the owner and are never undone by a cancel. A failed notice is noted on the
-  item's timeline and never affects the work.
+- **The owner** (Settings → App → You, `owner.get` / `owner.set`): a name, and optionally a
+  connector tool that each Ask me question is sent through (a Slack DM, an email). Its `input` may
+  use `{question}`, `{title}`, `{id}`, `{pipeline}` and `{url}`. A failure is noted on the item and
+  never affects the work.
+- **Anything else is an action step.** A notice to a channel or a person is a write in the
+  pipeline, like any other. By convention any connector with a write tool `send {text, title?}`
+  carries messages: `discord`, `email` (recipients come from its settings only), `slack` (the
+  notice's own `channel`, else the connector's `notifyChannel`), `webhook`. Settings → Connectors
+  can send a test message (`connector.test-message`). A folder module can add another the same
+  way; see [examples/notify-channel](examples/notify-channel/README.md).
 
 ## 8. Processes, CLI and security
 
@@ -431,21 +429,24 @@ in [GITHUB.md](GITHUB.md).
   folder.
   - Every app command is reachable with `ns call <command> [json]`; `ns commands` lists them.
   - Exit codes: 0 OK, 1 error, 2 not allowed, 3 not running.
-  - `ns pipeline export <id> > p.yml` writes a pipeline with its workers and connectors, listing
-    secret names but never values. `ns pipeline import p.yml [--dry-run]` makes them elsewhere with
-    automation off and prints the secrets to set.
+  - `ns pipeline export <id> > p.yml` writes a pipeline file (`nightShift: 2`): the pipeline, the
+    connectors and presets it uses, and secret names but never values. `ns pipeline import p.yml
+    [--dry-run]` checks it against the file's own connectors and those already here, makes what's
+    missing (existing connectors are kept as they are), stops the pipelines, and prints the
+    secrets to set. A `nightShift: 1` file is refused.
+  - `ns pipeline test <id> "title"`, `ns pipeline start|stop|check <id>`, `ns overview`,
+    `ns work step <run id>`, `ns work release <branch id>`.
+  - Ask me: `ns ask list`, `ns answer <id> --choice C` (or `ns answer <id> "text"`),
+    `ns ask preview|open|session <id> [--stop]`, `ns ask chat <id> "message" [--stop]`.
   - **Tab completion:** `ns completion powershell` prints a completer for command words (taken
-    from the help text) and for pipeline, worker, connector, provider and active work ids (asked of
-    the running app, with a short timeout; nothing when it's down). **On by default:** the installer
-    runs `ns completion install`, which adds the script in a marked block to PowerShell 7's profile
-    (created if missing) and to Windows PowerShell's profile if one exists (a new one would only
-    error under that shell's default Restricted execution policy, which Night Shift doesn't
-    change). The uninstaller runs `ns completion uninstall`, which removes only that block.
+    from the help text) and for pipeline, preset, connector, provider and project ids (asked of
+    the running app, with a short timeout; nothing when it's down). **On by default:** the
+    installer runs `ns completion install`, which adds the script in a marked block to PowerShell
+    7's profile (created if missing) and to Windows PowerShell's profile if one exists (a new one
+    would only error under that shell's default Restricted execution policy, which Night Shift
+    doesn't change). The uninstaller runs `ns completion uninstall`, which removes only that block.
     Installing again replaces the block; the profile's own lines and encoding are kept.
 - **Processes** are spawned with argument arrays only, never through a shell.
-- **Verify commands:** `ns verify list`, `ns verify approve <id> ["note"]`, `ns verify changes <id>
-  "notes"`, `ns verify preview <id> [--stop]`, `ns verify open <id>` (the folder), `ns verify
-  session <id>` (Open in Claude Code), `ns verify chat <id> "message" [--stop]`.
 
 **Home:** `%LOCALAPPDATA%\night-shift-2`, or `night-shift-2-dev` for unpackaged runs, or
 `NIGHT_SHIFT_HOME` when set. It holds:
@@ -458,11 +459,15 @@ in [GITHUB.md](GITHUB.md).
 
 ### Data retention
 
-Usage, cost, timing and timeline records are kept forever. Transcripts of finished work (done,
-cancelled or failed) are removed after `retention.transcriptDays` days (default 90, 0 keeps them);
-a failed item retried after that starts a fresh session. The engine checks every 6 hours and when the setting is saved. Only folders named
-by a work id directly under `<home>/transcripts` are removed, never one whose work has a step
-running. Settings → App shows the setting and the disk the transcripts use; CLI: `ns retention [days]`.
+Cost, timing, the run's path and timeline records are kept forever. Settings → App shows both
+settings and the disk the transcripts use; CLI: `ns retention [days] [--logs days]`.
+- **Transcripts** of finished work (done, cancelled or failed) are removed after
+  `retention.transcriptDays` days (default 90, 0 keeps them); a failed item retried after that
+  starts a fresh session. Only folders named by a work id directly under `<home>/transcripts` are
+  removed, never one whose work has a step running.
+- **Full logs** (step inputs and outputs, AI requests and responses, tool calls) are removed after
+  `retention.logDays` days (default 30, 0 keeps them).
+- The engine checks every 6 hours and when a setting is saved.
 
 ### Packaging
 
@@ -476,31 +481,27 @@ running. Settings → App shows the setting and the disk the transcripts use; CL
 ## 9. UI
 
 Pages (`src/renderer/pages`), all fed by app commands and push topics:
-- **Overview:** totals, Needs attention (grouped problems, each with one action) and the
-  pipelines × stages grid (`work.grid`). Cells turn amber past the stage's expected time, which is
-  the pipeline's `expected` setting or a default.
-  - **From real runs:** for each pipeline and stage, the median and 90th percentile of the time
-    items that finished in the last 30 days spent there (visits add up; time waiting on you is left
-    out), and the same for their cost (`pipeline.times`, `ns pipeline times <p>`). The pipeline
-    editor shows "suggested: 12m (from 48 runs)" with **Use it**, or a stage can be set to
-    **Auto**, which follows the 90th percentile once there are 10 samples and uses the default
-    before that.
-  - An active item whose cost in its stage passes twice that stage's usual 90th-percentile cost
-    (with 10 samples) shows under Needs attention as "costing far more than usual".
-- **Flow**, **Lanes** (one pipeline's board), **Work** (list, filters, detail with timeline and
-  actions), **Needs you**.
-- **Verify:** the items waiting for your check, each with its reason, checklist, Launch preview,
-  Open folder, Open in Claude Code, a chat into the build's session, Approve and continue, and Request changes; then delivered work
-  being followed up. The same cards appear on Needs you and on the work's detail page.
-- **Runs** (`runs.list`) and **Usage** (`usage.summary`: range, compare, breakdowns, CSV).
-- **Pipelines:** list, templates, and the five-step editor.
-- **Settings:** connectors, workers, providers, models, budgets, notifications, modules, app.
+- **Home:** totals, Needs attention (grouped problems, each with one action), and one row per
+  pipeline (`pipeline.overview`): Start/Stop, items in flight, needs you, today's runs and average
+  cost. A row opens the pipeline's canvas.
+- **Work:** every item across pipelines, with search and filters, and Needs you. An item's page
+  shows its fields, branches, step runs and timeline, and the Ask me card.
+- **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, items per line,
+  time and cost per step) and **Edit** (add steps, draw lines, an inspector per step; Save checks
+  the graph). Also the pipeline file, Test item on a trigger, examples, and the design chat.
+- **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) and AI calls (`runs.list`).
+- **Settings:** connectors, providers, models, budgets, projects, modules, app (You, theme,
+  global pause, steps at once, starting and updates, retention).
 - **Ctrl+K** opens the command palette; **Pause all** is the global pause.
+
 ## Not built yet
 
 These parts of the plan aren't built yet:
-- screenshots on the verify card;
+- placing and saving presets in the app (presets exist in the CLI, the commands and pipeline
+  files; there's no Presets tab or palette yet);
+- screenshots on the Ask me card;
 - copying a session's transcript between Claude Code accounts (config folders): failover to
   another account always hands off with a summary instead of resuming;
 - Windows notification action buttons (Electron supports them only on macOS);
-- Slack DM approvals.
+- Slack DM approvals;
+- module functions for build steps (a build is always a text or agent build).

@@ -1,0 +1,287 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+
+/**
+ * Pipelines as graphs. A pipeline is triggers, steps and edges: each step does one thing and has
+ * named outputs, and each edge joins an output to the next step. See docs/PIPELINE-GRAPHS.md.
+ */
+
+export const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "lowercase letters, digits and dashes");
+/** Field names: letters, digits and underscores, so rules can read them (`pr_state`, `severity`). */
+export const fieldName = z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/, "lowercase letters, digits and underscores, starting with a letter");
+/** Output names: short words people read on the canvas ("bug", "visit limit exceeded"). */
+export const outputName = z
+  .string()
+  .min(1)
+  .max(40)
+  .regex(/^[^.{}]+$/, "no dots or braces")
+  .refine((s) => s === s.trim(), "no spaces at the ends");
+
+/** Outputs every step has. Unwired, both go to Needs you. */
+export const ERROR = "error";
+export const NEEDS_YOU = "needs you";
+export const BUILT_IN_OUTPUTS = [ERROR, NEEDS_YOU] as const;
+
+export const STEP_KINDS = ["triage", "build", "action", "monitor", "ask", "join", "wait"] as const;
+export type StepKind = (typeof STEP_KINDS)[number];
+
+/** A declared field's type. `{enum}` lists the values it can hold. */
+export const FieldType = z.union([z.enum(["text", "number", "boolean", "url", "list", "object", "any"]), z.object({ enum: z.array(z.string().min(1)).min(1) })]);
+export type FieldType = z.infer<typeof FieldType>;
+export const Fields = z.record(fieldName, FieldType);
+export type Fields = z.infer<typeof Fields>;
+
+/**
+ * Fields every item has, made by its trigger. `data` is what the source gave (a Slack message's
+ * channel and thread, an issue's labels); `source` is the trigger's id.
+ */
+export const ITEM_FIELDS: Fields = {
+  id: "number",
+  title: "text",
+  body: "text",
+  url: "url",
+  ref: "text",
+  data: "object",
+  source: "text",
+  connector: "text",
+  pipeline: "text",
+  /** Your note when you answered an Ask me (rework instructions). */
+  feedback: "text",
+  /** Why a step failed, on the way out of its error output. */
+  error: "text",
+};
+
+const Pos = { x: z.number().optional(), y: z.number().optional() };
+
+export const Rule = z.object({
+  if: z.string().min(1).describe("The rule, e.g. severity in ['high', 'critical']."),
+  then: outputName.describe("The output taken when it holds."),
+});
+export type Rule = z.infer<typeof Rule>;
+
+export const Grant = z.object({
+  connector: id.describe("A connection the AI may read."),
+  access: z.literal("read").default("read"),
+});
+
+const Command = z.object({ command: z.string().min(1), args: z.array(z.string()).default([]) });
+
+export const Step = z
+  .object({
+    id: id.describe("Short id edges and visits() use."),
+    name: z.string().min(1).max(60).describe("The name on the canvas."),
+    kind: z.enum(STEP_KINDS),
+    description: z.string().max(500).optional(),
+
+    // ── triage ──
+    method: z.enum(["ai", "rule", "code"]).optional().describe("Triage: how it decides."),
+    /** AI triage and builds: the prompt. `{field}` fills in fields. */
+    prompt: z.string().max(40_000).optional(),
+    /** Rule triage, monitors and actions: the first rule that holds picks the output. */
+    rules: z.array(Rule).default([]),
+    /** Rule triage: the output when no rule holds. */
+    else: outputName.optional(),
+    /** Code triage: a function from an installed module, or a script file run sandboxed. */
+    code: z
+      .object({
+        module: z.string().min(1).optional().describe("module/function"),
+        script: z.string().min(1).optional().describe("A .mjs file; it reads {fields} on stdin and prints {output, fields}."),
+        timeoutSec: z.number().int().min(1).max(600).default(30),
+      })
+      .optional(),
+    /** Named outputs: AI and code triage choose from them; Ask me offers them as choices; builds may add more. */
+    outputs: z.array(outputName).default([]),
+    /** Fields this step writes, with their types. AI steps get them as their answer's shape. */
+    writes: Fields.default({}),
+    /** Code steps: the fields given to the code. */
+    reads: z.array(fieldName).default([]),
+    /** "auto" lets the app choose; otherwise "provider" or "provider/model". */
+    model: z.string().min(1).default("auto"),
+    /** Connections the AI may read while it works (read only: only actions write). */
+    grants: z.array(Grant).default([]),
+
+    // ── build ──
+    mode: z.enum(["text", "agent"]).optional().describe("Build: one AI answer, or an agent run in a workspace."),
+    workspace: z
+      .union([
+        z.object({ type: z.literal("folder") }),
+        z.object({ type: z.literal("git"), connector: id.describe("The GitHub connection whose repo is checked out."), repo: z.string().optional(), branchPrefix: z.string().default("night-shift/") }),
+      ])
+      .optional(),
+    tools: z.array(z.string()).optional().describe("Agent builds: the tools it may use."),
+    /** Agent builds: the step whose session a rework continues (defaults to this step). */
+
+    // ── action / monitor ──
+    /** Built-in or module function: reply-to-source, git-push, or "module/function". */
+    function: z.string().min(1).optional(),
+    connector: id.optional(),
+    tool: z.string().min(1).optional(),
+    input: z.unknown().optional(),
+    /** Fields saved from the result, by path: `{ link: "url", number: "number" }`. */
+    save: z.record(fieldName, z.string()).default({}),
+    /** Module functions: their own settings. */
+    config: z.unknown().optional(),
+    /** Monitors: seconds between checks. */
+    everySec: z.number().int().min(10).default(600),
+
+    // ── ask me ──
+    question: z.string().max(4000).optional(),
+    checklist: z.array(z.string()).default([]),
+    preview: Command.optional(),
+    /** Ask me: a build step whose session you can chat with or open. */
+    session: id.optional(),
+
+    // ── join / wait ──
+    join: z.enum(["active", "all"]).default("active").describe("active: wait for the branches still running. all: every incoming line must arrive."),
+    waitSec: z.number().int().min(1).optional(),
+    until: z.string().optional().describe("Wait: a time, or a {field} holding one."),
+
+    // ── every step ──
+    pauseBefore: z.boolean().default(false).describe("Items stop before this step until you release them."),
+    retries: z.array(z.number().int().min(0)).optional().describe("Seconds before each retry; the pipeline's when left out."),
+    preset: z.object({ id, hash: z.string() }).optional(),
+    ...Pos,
+  })
+  .strict();
+export type Step = z.infer<typeof Step>;
+
+export const Repeat = z.object({
+  mode: z.enum(["cooldown", "needs-you"]).default("cooldown"),
+  cooldownMin: z.number().int().min(1).default(60),
+});
+
+export const Trigger = z
+  .object({
+    id: id,
+    name: z.string().max(60).optional(),
+    kind: z.enum(["connector", "schedule"]),
+    connector: id.optional(),
+    /** Connector triggers: what to watch, in the connector's own shape. */
+    query: z.unknown().optional(),
+    intervalSec: z.number().int().min(5).default(300),
+    changedItems: z.enum(["ignore", "new", "append"]).optional(),
+    /** Schedules: every N seconds, or at these times ("08:00") on these days. */
+    everySec: z.number().int().min(60).optional(),
+    at: z.array(z.string().regex(/^\d{2}:\d{2}$/)).default([]),
+    days: z.array(z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])).default([]),
+    /** Schedules: the read tool to call, where the list is in its result, and what makes one item. */
+    tool: z.string().min(1).optional(),
+    input: z.unknown().optional(),
+    items: z.string().default("").describe("Path to the list in the result; empty when the result is the list."),
+    filter: z.string().optional().describe("Rule each result must pass, e.g. age(created_at) > days(3)."),
+    key: z.string().optional().describe("Template that names one thing, e.g. {number}. One open item per key."),
+    title: z.string().optional().describe("Template for the item's title."),
+    save: z.record(fieldName, z.string()).default({}),
+    repeat: Repeat.default({ mode: "cooldown", cooldownMin: 60 }),
+    /** Fields the trigger makes beyond the built-in ones. */
+    writes: Fields.default({}),
+    ...Pos,
+  })
+  .strict();
+export type Trigger = z.infer<typeof Trigger>;
+
+export const Edge = z
+  .object({
+    from: id.describe("A trigger or step id."),
+    output: outputName.optional().describe("The step's output; leave out for triggers and single-output steps."),
+    to: id,
+  })
+  .strict();
+export type Edge = z.infer<typeof Edge>;
+
+export const PipelineConfig = z
+  .object({
+    id,
+    name: z.string().min(1).max(80),
+    description: z.string().max(1000).optional(),
+    project: id.optional(),
+    /** On: triggers are watched and items run. New and imported pipelines arrive stopped. */
+    running: z.boolean().default(false),
+    triggers: z.array(Trigger).default([]),
+    steps: z.array(Step).default([]),
+    edges: z.array(Edge).default([]),
+    retries: z.array(z.number().int().min(0)).default([60, 600]),
+  })
+  .strict();
+export type PipelineConfig = z.infer<typeof PipelineConfig>;
+
+/** A saved, configured step in the library. Placing one copies it. */
+export const PresetConfig = z.object({
+  id,
+  name: z.string().min(1).max(80),
+  description: z.string().max(500).optional(),
+  step: Step.omit({ id: true, x: true, y: true, preset: true }),
+});
+export type PresetConfig = z.infer<typeof PresetConfig>;
+
+/** The outputs a step has, built-in ones last. */
+export function outputsOf(s: Step): string[] {
+  const own = new Set<string>();
+  const add = (o?: string) => o && own.add(o);
+  switch (s.kind) {
+    case "triage":
+      if (s.method === "rule") {
+        s.rules.forEach((r) => add(r.then));
+        add(s.else);
+      } else s.outputs.forEach(add);
+      break;
+    case "build":
+      add("done");
+      s.outputs.forEach(add);
+      break;
+    case "action":
+      s.rules.forEach((r) => add(r.then));
+      s.outputs.forEach(add);
+      add("done");
+      break;
+    case "monitor":
+      s.rules.forEach((r) => add(r.then));
+      s.outputs.forEach(add);
+      break;
+    case "ask":
+      s.outputs.forEach(add);
+      break;
+    case "join":
+      add("done");
+      add("incomplete");
+      break;
+    case "wait":
+      add("done");
+      break;
+  }
+  for (const b of BUILT_IN_OUTPUTS) own.delete(b);
+  return [...own, ...BUILT_IN_OUTPUTS];
+}
+
+/** A stable hash of a step's settings (presets: "has it changed since it was copied?"). */
+export function stepHash(s: Omit<Step, "id" | "x" | "y" | "preset">): string {
+  const { id: _i, x: _x, y: _y, preset: _p, ...rest } = s as Step;
+  return createHash("sha256").update(stableJson(rest)).digest("hex").slice(0, 12);
+}
+
+export function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (v && typeof v === "object")
+    return `{${Object.keys(v)
+      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  return JSON.stringify(v);
+}
+
+/** The graph part of a pipeline (what a run is pinned to). Positions and running don't count. */
+export function graphOf(p: PipelineConfig) {
+  const strip = <T extends { x?: number; y?: number }>(o: T) => {
+    const { x: _x, y: _y, ...rest } = o;
+    return rest;
+  };
+  return { triggers: p.triggers.map(strip), steps: p.steps.map(strip), edges: p.edges, retries: p.retries };
+}
+export type Graph = ReturnType<typeof graphOf>;
+export const graphHash = (p: PipelineConfig) => createHash("sha256").update(stableJson(graphOf(p))).digest("hex").slice(0, 16);
+
+/** Where an output goes: the edges leaving it. */
+export function targets(g: { edges: Edge[] }, from: string, output?: string): string[] {
+  return g.edges.filter((e) => e.from === from && (e.output ?? "") === (output ?? "")).map((e) => e.to);
+}
