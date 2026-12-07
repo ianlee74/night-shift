@@ -40,6 +40,7 @@ export const notes = {
   title: "Demo notes folder",
   secrets: [],                        // e.g. ["apiKey"]; read with ctx.secret("apiKey")
   secretHelp: {},                     // e.g. { apiKey: "From Example → Settings → API keys." }
+  secretWhen: {},                     // e.g. { apiKey: { auth: "key" } }: shown only while auth is "key"
   changedItems: "ignore",             // default for items that change after intake: ignore | new | append
   configSchema: (z) => z.object({ dir: z.string().min(1) }),
   intakeQuery: (z) => z.object({ pattern: z.string().default("*.txt") }),  // what a trigger watches
@@ -60,6 +61,10 @@ export const notes = {
   },
 };
 ```
+
+A setting used only with some others can say so: `.meta({ showWhen: { auth: "key" } })` (or a
+list of values) shows its field only while `auth` is `"key"`; `secretWhen` does the same for
+secrets. Settings and the setup wizard both follow them.
 
 ### Tools
 

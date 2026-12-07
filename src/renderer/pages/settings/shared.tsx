@@ -1,5 +1,6 @@
 import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Err, Field, Suggestions, type JsonSchema } from "../../components";
+import { applies } from "../../../shared/form";
 import { call, useAction, useCall } from "../../lib";
 
 /** Pieces the settings tabs share: installed module types and write-only secrets. */
@@ -14,6 +15,8 @@ export interface ModuleType {
   prompts?: string[];
   secrets: string[];
   secretHelp?: Record<string, string>;
+  /** Secrets used only with some settings (see the SDK's `secretWhen`). */
+  secretWhen?: Record<string, Record<string, unknown>>;
   schema: JsonSchema | null;
 }
 export interface FolderModule {
@@ -44,11 +47,34 @@ export type Scope = "connector" | "worker" | "provider";
  * Secrets for one connector, worker or provider. Values are write-only: the engine only ever
  * returns names, and the inputs are password fields that clear once saved.
  */
-export function Secrets({ scope, id, names, help = {}, onSaved }: { scope: Scope; id: string; names: string[]; help?: Record<string, string>; onSaved?(): void }) {
+/**
+ * A connector's or provider's secrets. With `when` (and the settings), a secret used only with
+ * some settings is listed only then; one already saved stays listed, marked as not in use.
+ */
+export function Secrets({
+  scope,
+  id,
+  names,
+  help = {},
+  when = {},
+  config,
+  schema,
+  onSaved,
+}: {
+  scope: Scope;
+  id: string;
+  names: string[];
+  help?: Record<string, string>;
+  when?: Record<string, Record<string, unknown>>;
+  config?: unknown;
+  schema?: JsonSchema | null;
+  onSaved?(): void;
+}) {
   const saved = useCall<string[]>("secret.list", { scope, id }, []);
   const [extra, setExtra] = useState("");
   const have = new Set((saved.data ?? []).map((n) => n.split(":").slice(2).join(":")));
-  const all = [...new Set([...names, ...have])];
+  const used = (n: string) => applies(when[n], config, schema);
+  const all = [...new Set([...names.filter(used), ...have])];
   return (
     <div className="secrets">
       <h3>Secrets</h3>
@@ -57,7 +83,7 @@ export function Secrets({ scope, id, names, help = {}, onSaved }: { scope: Scope
       {all.map((n) => (
         <div key={n}>
           <SecretRow scope={scope} id={id} name={n} set={have.has(n)} onDone={() => (void saved.reload(), onSaved?.())} />
-          {help[n] && <p className="dim small" style={{ margin: "2px 0 8px" }}>{help[n]}</p>}
+          {used(n) ? help[n] && <p className="dim small" style={{ margin: "2px 0 8px" }}>{help[n]}</p> : <p className="dim small" style={{ margin: "2px 0 8px" }}>Not used with these settings. Delete it if you no longer need it.</p>}
         </div>
       ))}
       <div className="row">

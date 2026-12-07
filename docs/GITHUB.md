@@ -24,6 +24,13 @@ Repos, labels and prompts are all config.
     (read, or write to push), and Metadata (read); no webhook. Pushing from a git workspace still
     uses this PC's git credentials, so the commits stay yours; `git-push` credits the app's bot
     as co-author on them (see `git-push` below).
+  - The setup wizard can make the app: **Walk me through making one** opens GitHub's new-app
+    page through its URL parameters (`src/shared/github-app-setup.ts`: name, the permissions
+    above, `webhook_active=false`, private; under an organization when one is named; on a GitHub
+    Enterprise server when `apiBase` is set), then guides the App ID, the private key (pasted or
+    read from the .pem file) and the install.
+  - Each sign-in shows only its own settings and secret (`showWhen` on `appId` and
+    `installationId`, `secretWhen` for `token` and `appKey`).
 - **Shared client:** every GitHub connector that uses the same token shares one client
   (`src/github/client.ts`):
   - rate-limit cooldowns;
