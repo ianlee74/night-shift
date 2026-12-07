@@ -8,7 +8,16 @@ import { retryAfter } from "./http.js";
  *   needed) and an optional `userToken` (xoxp-) that turns on message search. A notices-only app
  *   (`slackManifest(…, "notices")`) needs the bot token alone.
  * - Intake: one work item per thread (ref `channel:thread_ts`). The version is the thread's latest
- *   message, so a later reply is a change to the same item (the type's default is "append").
+ *   message from someone other than the bot, so a later reply is a change to the same item (the
+ *   type's default is "append") and the bot's own replies never are.
+ * - Answered threads: each candidate thread is read, and when the bot has posted after the latest
+ *   message that would start work (the first message, or a later @mention), the item is marked
+ *   `answered`: it never starts new work, whatever the pipeline or the app remembers. Slack itself is
+ *   the record, so restarts, a new pipeline or a lost database don't answer a thread twice.
+ *   (A thread started by a trigger reaction isn't marked: a reaction carries no time.)
+ * - Body: the request, i.e. the latest message that starts work (the first message, or a later
+ *   @mention), so a new item from a follow-up answers that, not the first message again. `data`
+ *   keeps the first message as `threadText`, and `user` is whoever asked.
  *   Socket Mode events are buffered and the engine is told to poll soon; polls also read recent
  *   channel history, so nothing depends on the socket alone.
  *   A query says what starts work: every message in `channels`, messages that @mention the bot
@@ -220,7 +229,8 @@ export default defineConnector({
     const cfg = ctx.config as Cfg;
     const base = (cfg.baseUrl ?? "https://slack.com/api").replace(/\/+$/, "");
     const held = new Set<string>();
-    const buffer: IntakeItem[] = [];
+    /** Threads Socket Mode events pointed at, read on the next poll. */
+    const buffer: { channel: string; ts: string; reactor?: string }[] = [];
     let me: { userId: string; botId?: string } | undefined;
     let ws: WebSocket | undefined;
     let closed = false;
@@ -276,21 +286,76 @@ export default defineConnector({
       return everything && !!q.channels?.includes(channel);
     }
 
-    function item(channel: string, root: Msg, latest: string, latestText?: string): IntakeItem {
+    /** The body is the request: the thread's first message, or a later message that asked again. */
+    function item(channel: string, root: Msg, latest: string, latestText?: string, answered?: boolean, request: Msg = root): IntakeItem {
       const text = root.text ?? "";
       const first = text.replace(/<@[A-Z0-9]+>/g, "").trim().split("\n")[0] ?? "";
       return {
         ref: threadRef(channel, root.ts),
         title: first.slice(0, 100) || `Slack thread ${root.ts}`,
-        body: text,
+        body: request.text ?? "",
         version: latest,
-        data: { channel, threadTs: root.ts, user: root.user ?? null, latestTs: latest, ...(latestText !== undefined ? { latestText } : {}) },
+        ...(answered ? { answered: true } : {}),
+        data: { channel, threadTs: root.ts, user: request.user ?? null, requestTs: request.ts, threadText: text, latestTs: latest, ...(latestText !== undefined ? { latestText } : {}), ...(answered ? { answered: true } : {}) },
       };
+    }
+
+    /** Slack timestamps compare as numbers ("1712345678.000100"). */
+    const after = (a: string, b: string) => {
+      const [ai = "0", af = ""] = a.split(".");
+      const [bi = "0", bf = ""] = b.split(".");
+      return ai.length !== bi.length ? ai.length > bi.length : ai !== bi ? ai > bi : af.padEnd(6, "0") > bf.padEnd(6, "0");
+    };
+
+    /**
+     * A thread (its messages, oldest first) as an item under the query, or nothing when no message
+     * in it starts work. The version is the latest message not from the bot; `answered` says the bot
+     * has posted since the latest message that starts work.
+     */
+    function fromThread(q: SlackQuery, channel: string, msgs: Msg[], reactor?: string): IntakeItem | undefined {
+      const root = msgs[0];
+      if (!root) return undefined;
+      const rootStarts = qualifies(q, channel, root, reactor);
+      // A reply starts work itself when it would on its own (an @mention part way down a thread).
+      const requests = msgs.filter((m, i) => (i === 0 ? rootStarts : !isNoise(m) && !ownMessage(m) && qualifies(q, channel, m)));
+      const request = requests.at(-1);
+      if (!request) return undefined;
+      const people = msgs.filter((m) => !isNoise(m) && !ownMessage(m));
+      const latest = people.at(-1) ?? root;
+      // A trigger reaction has no time, so a thread started by one is never taken as answered.
+      const byReaction = request === root && !!q.reaction && (reactor !== undefined || !!root.reactions?.some((r) => r.name === q.reaction));
+      const answered = !byReaction && msgs.some((m) => ownMessage(m) && after(m.ts, request.ts));
+      return item(channel, root, latest.ts, latest === root ? undefined : latest.text, answered, request);
     }
 
     async function rootOf(channel: string, ts: string): Promise<Msg | undefined> {
       const r = await api("conversations.replies", { channel, ts, limit: 1, inclusive: true });
       return (r.messages as Msg[] | undefined)?.[0];
+    }
+
+    /** Every message in a thread, oldest first. */
+    async function threadMessages(channel: string, threadTs: string): Promise<Msg[]> {
+      const out: Msg[] = [];
+      let cursor: string | undefined;
+      do {
+        const r = await api("conversations.replies", { channel, ts: threadTs, limit: 200, cursor });
+        out.push(...((r.messages as Msg[] | undefined) ?? []));
+        cursor = r.response_metadata?.next_cursor || undefined;
+      } while (cursor && out.length < 1000);
+      return out;
+    }
+
+    /** Threads read on earlier polls, kept until their latest reply changes. */
+    const threads = new Map<string, { latest: string; msgs: Msg[] }>();
+    async function threadOf(channel: string, root: Msg): Promise<Msg[]> {
+      if (!root.latest_reply) return [root];
+      const ref = threadRef(channel, root.ts);
+      const hit = threads.get(ref);
+      // The root comes fresh from history (a reaction may have been added since).
+      if (hit && hit.latest === root.latest_reply) return [root, ...hit.msgs.slice(1)];
+      const msgs = await threadMessages(channel, root.ts);
+      threads.set(ref, { latest: root.latest_reply, msgs });
+      return msgs;
     }
 
     // ── Socket Mode ──
@@ -341,7 +406,7 @@ export default defineConnector({
         if (!root) return;
         const thread = root.thread_ts ?? root.ts;
         const top = thread === root.ts ? root : await rootOf(e.item.channel, thread);
-        if (top && qualifies(query, e.item.channel, top, e.user)) push(item(e.item.channel, top, top.latest_reply ?? top.ts));
+        if (top && qualifies(query, e.item.channel, top, e.user)) push({ channel: e.item.channel, ts: top.ts, reactor: e.user });
         return;
       }
       if (e.type !== "message" && e.type !== "app_mention") return;
@@ -352,11 +417,11 @@ export default defineConnector({
       if (!root) return;
       // A reply joins its thread's item when the thread itself started work, or when the reply
       // itself would (an @mention part way down a thread starts work on the whole thread).
-      if (qualifies(query, m.channel, root) || (thread !== m.ts && qualifies(query, m.channel, m))) push(item(m.channel, root, m.ts, m.text));
+      if (qualifies(query, m.channel, root) || (thread !== m.ts && qualifies(query, m.channel, m))) push({ channel: m.channel, ts: root.ts });
     }
 
-    function push(i: IntakeItem) {
-      buffer.push(i);
+    function push(t: { channel: string; ts: string; reactor?: string }) {
+      buffer.push(t);
       ctx.changed?.();
     }
 
@@ -541,14 +606,31 @@ export default defineConnector({
             const prev = found.get(it.ref);
             if (!prev || String(prev.version) < String(it.version)) found.set(it.ref, it);
           };
-          for (const it of buffer.splice(0)) add(it);
+          // One bad thread (deleted, no access) mustn't lose the rest of this poll.
+          const take = async (channel: string, read: () => Promise<Msg[]>, reactor?: string) => {
+            try {
+              const it = fromThread(query, channel, await read(), reactor);
+              if (it) add(it);
+            } catch (e) {
+              ctx.log(`couldn't read a thread in ${channel}: ${(e as Error).message}`);
+            }
+          };
+          const events = new Map<string, { channel: string; ts: string; reactor?: string }>();
+          for (const t of buffer.splice(0)) events.set(threadRef(t.channel, t.ts), { ...events.get(threadRef(t.channel, t.ts)), ...t });
+          for (const t of events.values())
+            await take(t.channel, async () => {
+              const msgs = await threadMessages(t.channel, t.ts);
+              if (msgs[0]?.latest_reply) threads.set(threadRef(t.channel, t.ts), { latest: msgs[0].latest_reply, msgs });
+              return msgs;
+            }, t.reactor);
 
           // History catches what the socket missed (and is the whole intake without Socket Mode).
           const oldest = String(Math.floor(Date.now() / 1000 - cfg.lookbackHours * 3600));
           for (const channel of query.channels ?? []) {
             const r = await api("conversations.history", { channel, oldest, limit: 200 });
-            for (const m of (r.messages as Msg[]) ?? []) if (qualifies(query, channel, m)) add(item(channel, m, m.latest_reply ?? m.ts));
+            for (const m of (r.messages as Msg[]) ?? []) if (qualifies(query, channel, m)) await take(channel, () => threadOf(channel, m));
           }
+          for (const ref of threads.keys()) if (!after(parseRef(ref).ts, oldest)) threads.delete(ref);
           const items = [...found.values()].sort((a, b) => String(a.version).localeCompare(String(b.version)));
           const last = items.at(-1)?.version;
           return { items, cursor: last && (!cursor || last > cursor) ? last : cursor };

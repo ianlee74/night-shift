@@ -1,11 +1,18 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Duplex } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import freshdesk from "../src/connectors/freshdesk.js";
 import { retryAfter } from "../src/connectors/http.js";
+import { Engine } from "../src/core/engine.js";
+import { MemorySecrets, secretName } from "../src/core/gateway.js";
+import { Registry } from "../src/core/modules.js";
 import slack, { slackManifest } from "../src/connectors/slack.js";
 import { explainSlackError, tokenProblem } from "../src/shared/slack-setup.js";
 import type { ConnectorImpl, ConnectorType } from "../src/sdk/index.js";
@@ -211,7 +218,8 @@ function fakeSlack() {
     /** Channel names conversations.list knows, by ID. */
     names: new Map<string, string>([["C1", "support"], ["C2", "builds"]]),
   };
-  const nextTs = () => `${1_800_000_000 + ++st.tsN}.000100`;
+  const start = Math.floor(Date.now() / 1000);
+  const nextTs = () => `${start + ++st.tsN}.000100`;
   let base = "";
   const s = http.createServer(async (req, res) => {
     const u = new URL(req.url!, "http://x");
@@ -441,6 +449,126 @@ describe("Slack connector", () => {
     sl.st.missingScope = "channels:history";
     await expect(c.call("read_channel", { channel: "C9" })).rejects.toThrow(/lacks the permission this needs \(channels:history\).*manifest/);
   });
+  it("marks a thread answered once the bot has replied after its latest request, and its own replies never change the version", async () => {
+    const sl = fakeSlack();
+    const q = sl.say("C1", { ts: recent(), user: "U1", text: "<@UBOT> why did the chicken cross the road?" });
+    const c = await open(slack, { baseUrl: await sl.url, socketMode: false }, { botToken: "xoxb-1" });
+    const query = { channels: ["C1"], mentions: true };
+    const items = async () => (await c.intake!.poll(query, null)).items;
+    const poll = async () => (await items()).map((i) => ({ version: i.version, answered: !!i.answered }));
+    expect(await poll()).toEqual([{ version: q.ts, answered: false }]);
+
+    await c.call("reply_in_thread", { channel: "C1", threadTs: q.ts, text: "To get to the other side." });
+    expect(await poll()).toEqual([{ version: q.ts, answered: true }]);
+
+    // Chatter after the answer is a change, but not a new request: still answered.
+    const lol = sl.say("C1", { user: "U2", thread_ts: q.ts, text: "lol" });
+    expect(await poll()).toEqual([{ version: lol.ts, answered: true }]);
+    // A new @mention in the thread is a new request: not answered until the bot replies again.
+    const again = sl.say("C1", { user: "U2", thread_ts: q.ts, text: "<@UBOT> and the duck?" });
+    expect(await poll()).toEqual([{ version: again.ts, answered: false }]);
+    // Its body is that request, not the thread's first message.
+    expect((await items())[0]).toMatchObject({ title: "why did the chicken cross the road?", body: "<@UBOT> and the duck?", data: { user: "U2", requestTs: again.ts, threadText: q.text } });
+    await c.call("reply_in_thread", { channel: "C1", threadTs: q.ts, text: "Same reason." });
+    expect(await poll()).toEqual([{ version: again.ts, answered: true }]);
+  });
+});
+
+describe("A Slack punchline pipeline", () => {
+  /** The real Slack connector over fake Slack, a pipeline that replies to every @mention, and ways to restart it all. */
+  async function setup(changedItems: "new" | "append") {
+    const sl = fakeSlack();
+    const baseUrl = await sl.url;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-slack-"));
+    const clock = { now: Date.now() };
+    const reg = new Registry();
+    reg.register(slack);
+    const secrets = new MemorySecrets();
+    await secrets.set(secretName("connector", "slack", "botToken"), "xoxb-1");
+    let db: DatabaseSync;
+    let e: Engine;
+    const boot = (file = "t.db") => {
+      db = new DatabaseSync(path.join(dir, file));
+      e = new Engine({ db, home: dir, registry: reg, secrets, clock: () => clock.now });
+      e.recover();
+      return e;
+    };
+    const pipeline = (id: string) => ({
+      id,
+      name: "Joke punchlines",
+      running: true,
+      retries: [],
+      triggers: [{ id: "slack", kind: "connector", connector: "slack", intervalSec: 60, changedItems, query: { channels: ["C1"], mentions: true } }],
+      steps: [{ id: "reply", name: "Reply with punchline", kind: "action", function: "reply-to-source", input: { text: "Punchline for: {body}" } }],
+      edges: [{ from: "slack", to: "reply" }],
+    });
+    const configure = (ids: string[]) => {
+      e.store.putConfig("connector", { id: "slack", name: "Slack", type: "slack", config: { baseUrl, socketMode: false }, enabled: true });
+      for (const id of ids) e.store.putConfig("pipeline", pipeline(id) as never);
+    };
+    boot();
+    configure(["jokes"]);
+    cleanup.push(() => (e.gateway.closeAll(), db.isOpen && db.close(), fs.rmSync(dir, { recursive: true, force: true })));
+    const settle = async (rounds = 4) => {
+      for (let i = 0; i < rounds; i++) {
+        clock.now += 61_000;
+        e.tick();
+        await e.idle();
+      }
+    };
+    const restart = (file?: string) => {
+      e.gateway.closeAll();
+      db.close();
+      boot(file);
+    };
+    const replies = (threadTs: string) => (sl.st.channels.get("C1") ?? []).filter((m) => m.thread_ts === threadTs && m.user === "UBOT").length;
+    return { sl, settle, restart, configure, replies, engine: () => e };
+  }
+
+  const recent = () => `${Math.floor(Date.now() / 1000) - 60}.000100`;
+
+  for (const rule of ["new", "append"] as const)
+    it(`replies once per request (changed items: ${rule}), through polls, a pipeline restart, an app restart and a new pipeline`, async () => {
+      const t = await setup(rule);
+      const q = t.sl.say("C1", { ts: recent(), user: "U1", text: "<@UBOT> why did the chicken cross the road?" });
+      await t.settle();
+      expect(t.replies(q.ts)).toBe(1);
+
+      // More polls: its own reply is not a new request.
+      await t.settle(6);
+      expect(t.replies(q.ts)).toBe(1);
+
+      // Stop and start the pipeline.
+      t.engine().setRunning("jokes", false);
+      await t.settle(2);
+      t.engine().setRunning("jokes", true);
+      await t.settle();
+      expect(t.replies(q.ts)).toBe(1);
+
+      // Restart the app on the same database.
+      t.restart();
+      await t.settle();
+      expect(t.replies(q.ts)).toBe(1);
+
+      // A new pipeline on the same bot, and a database that remembers nothing: Slack shows it's answered.
+      t.configure(["jokes-2"]);
+      await t.settle();
+      t.restart("fresh.db");
+      t.configure(["jokes"]);
+      await t.settle();
+      expect(t.replies(q.ts)).toBe(1);
+
+      // Chatter after the answer gets nothing; a new @mention in the thread gets one reply.
+      t.sl.say("C1", { user: "U2", thread_ts: q.ts, text: "lol" });
+      await t.settle();
+      expect(t.replies(q.ts)).toBe(1);
+      if (rule === "new") {
+        t.sl.say("C1", { user: "U2", thread_ts: q.ts, text: "<@UBOT> and the duck?" });
+        await t.settle(6);
+        expect(t.replies(q.ts)).toBe(2);
+        expect((t.sl.st.channels.get("C1") ?? []).filter((m) => m.user === "UBOT").at(-1)!.text).toBe("Punchline for: <@UBOT> and the duck?");
+      }
+    });
 });
 
 // ───────────────────────────── The whole Slack pipeline ─────────────────────────────

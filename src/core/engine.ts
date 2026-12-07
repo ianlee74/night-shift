@@ -1250,10 +1250,14 @@ ${shape}`,
     // What this pipeline made itself (its own reply, its own issue) never comes back in as new work.
     if (this.runs.madeHere(p.id, connector, item.ref)) return this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, 0);
     const seen = this.store.seen(seenKey, connector, item.ref);
+    // Answered at the source (the bot already replied in the thread): never new work. Nothing is
+    // marked seen, so a later request in it is still new.
+    if (item.answered && !seen) return;
     if (seen) {
       if (!item.version || seen.version === item.version) return;
       const type = this.d.registry.connectors.get(this.store.getConfig("connector", connector)?.type ?? "");
       const rule = t.changedItems ?? type?.changedItems ?? "ignore";
+      if (item.answered && rule === "new") return;
       if (rule === "ignore" || (rule === "append" && !seen.work_id)) return this.store.markSeen(seenKey, connector, item.ref, item.version, seen.work_id ?? 0);
       if (rule === "append") {
         this.store.tx(() => {
