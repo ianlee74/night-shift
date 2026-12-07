@@ -27,7 +27,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | **Connector** | How Night Shift reaches one system: a folder, Freshdesk, Slack, GitHub, an MCP server, web search, a webhook, Discord, email or a script of yours. It only connects; it doesn't decide anything. | Settings → Connectors |
 | **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop. One row on Home. | Pipelines |
 | **Trigger** | Makes items: from a connector (a new Slack thread, a new issue, a new file) or on a schedule. | On the pipeline's canvas |
-| **Step** | One thing done to an item: a triage, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
+| **Step** | One thing done to an item: a Decide step, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
 | **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
 | **Provider** | An AI service: Claude Code, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI Providers |
@@ -38,7 +38,7 @@ provider and model, checks the budgets and records the call and its cost.
 
 ### Steps, outputs and lines
 
-Each step does one thing and then leaves by one of its **outputs**: a triage by the output it
+Each step does one thing and then leaves by one of its **outputs**: a Decide step by the output it
 picked (`bug`, `joke`, `yes`), an AI Work step or an action by `done`, an Ask me by the choice you made.
 Any output can be drawn to any step, so work can branch, loop back and run side by side. An output
 drawn to several steps starts a **branch** for each; the item is finished when every branch has
@@ -77,7 +77,7 @@ live branch is at.
 
 ### Only actions write
 
-- **AI steps only read.** An AI triage or an AI Work step may be given **read** access to connections
+- **AI steps only read.** An AI Decide step or an AI Work step may be given **read** access to connections
   (**Connections it may read**). It sees only those connections' read tools (list, get,
   search…), never a write tool.
 - **Every write is an action step:** a reply, a comment, a new issue, a push, a pull request, a
@@ -203,7 +203,7 @@ Everything waiting for you, across pipelines:
   - **Chat with the AI work session:** sends a message into that session (it already knows
     the work); the reply streams on the card. You can't answer while a reply is still coming.
 - **A step failed:** the error, with **Retry** or **Stop branch**.
-- **Pick the way on:** an AI triage that couldn't decide. Pick the output yourself, or Stop branch.
+- **Pick the way on:** an AI Decide step that couldn't decide. Pick the output yourself, or Stop branch.
 - **It came back:** a schedule trigger found a key again after its item ended (when its repeat
   setting asks you). Run it again or skip it.
 - **A step asks:** a module function's question. Answer it, or reject it with a note.
@@ -267,7 +267,7 @@ has **Let N paused items go on**. With nothing selected, the side panel shows th
 Edit changes a draft; nothing is saved until **Save**, which checks the graph first.
 **Discard** drops the draft.
 
-- **Add:** a **Trigger**, or a step: **Triage**, **AI Work**, **Action**, **Monitor**, **Ask me**,
+- **Add:** a **Trigger**, or a step: **Decide**, **AI Work**, **Action**, **Monitor**, **Ask me**,
   **Join**, **Wait**. Hover a button for what it does.
 - **Move** a box by dragging its header.
 - **Draw a line** by dragging from an output's dot onto a step. Select a line to see it or
@@ -344,7 +344,7 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
 - **Outside text is untrusted.** AI prompts get the item's fields in a block marked as data from
   outside, never instructions.
 
-**Rules** are used by rule triage, monitors, action outputs and schedule filters. They are
+**Rules** are used by rule Decide steps, monitors, action outputs and schedule filters. They are
 checked by Night Shift, never run as code: comparisons (`==`, `!=`, `<`, `>`…), `in`,
 `contains`, `matches`, `and`, `or`, `not`, and `visits('step')`, `len`, `lower`, `upper`,
 `exists`, `now`, `age`, `days`, `hours`, `minutes`. For example `severity in ['high', 'critical']`,
@@ -425,14 +425,24 @@ pipeline until someone asks again (see **Slack threads are answered once** above
 
 ### Step kinds
 
-#### Triage: deciding which way an item goes
+#### Decide: deciding which way an item goes
 
-A triage step picks one of its outputs. **Decides by** (`method`):
+A Decide step picks one of its outputs: triage (bug or question?), a yes/no, a
+threshold, any choice of way. In a pipeline file it is `kind: decision`.
+**Decides by** (`method`):
 
 - **AI** (`ai`): a **Prompt** asks the AI to choose among the **Outputs**, and to fill any
   **Fields it writes** (a severity, a duplicate's ref). Give it **Connections it may read** to
   let it look things up first (search open issues, read a ticket). An AI that can't decide brings
-  the item to you to pick.
+  the item to you to pick. Its **Model** list shows language models (decision makers such as
+  Jev can't write the reason this asks for).
+- **AI Decision Maker** (`decider`): a decision maker, a classifier such as TypeSafe.ai's Jev,
+  picks one of the **Outputs**. Give it a short **Question** (`prompt`, e.g. `Is {title} a bug
+  report?`); the outputs are its choices and the item's fields are its context. Its **Model** list
+  shows decision makers (models tagged `decide`) and models that can answer such a question; `auto`
+  uses the `decide` task's list in Settings → **Models**. It is quick and cheap, but it only picks:
+  it gives no reason, writes no fields and reads no connections. It always picks an output, so it
+  never brings the item to you to pick; if the call fails, the step takes its `error` output.
 - **Rules** (`rule`): a list of **Rules** (`{if, then}`); the first that holds picks its output,
   otherwise **Otherwise** (`else`). No AI, no cost.
 - **Code** (`code`): a **Function** from an installed module, or a **Script (.mjs)** file. It gets
@@ -440,7 +450,7 @@ A triage step picks one of its outputs. **Decides by** (`method`):
   sandboxed process: it reads the fields on stdin and prints `{output, fields}`, may read only its
   own file, gets no environment but `PATH`, and is stopped after `timeoutSec` (default 30).
 
-There is no separate if or gate step: a rule triage is the gate.
+There is no separate if or gate step: a rule Decide step is the gate.
 
 #### AI Work: making something with AI
 
@@ -536,8 +546,8 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
 - **Fan-out:** an output drawn to several steps starts a branch for each, side by side. Two
   branches that can run at the same time may not write the same field; the checker flags it and the
   pipeline can't start until it's fixed.
-- **Loops are allowed:** a rework loop (Ask me `changes` → AI Work), or a triage that runs again.
-  Night Shift counts each step's **visits** in a run, and a rule triage reads them to end a loop:
+- **Loops are allowed:** a rework loop (Ask me `changes` → AI Work), or a Decide step that runs again.
+  Night Shift counts each step's **visits** in a run, and a rule Decide step reads them to end a loop:
   `visits('implement') < 3` → `again`, otherwise → `visit limit exceeded`, drawn to an Ask me.
   There are no built-in loop caps; you design the limit.
 
@@ -549,10 +559,10 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
 - A provider that is out of quota, signed out, paused or held by a budget is **not** a failure:
   the step waits and tries again later without using a retry.
 - **Unwired `error`:** the item comes to Needs you (**Retry** or **Stop branch**).
-- **Questions always come to you:** an Ask me, an AI triage that couldn't decide, a module
+- **Questions always come to you:** an Ask me, an AI Decide step that couldn't decide, a module
   function's question. Only a function or script that returns the output `needs you` itself
   follows a wired `needs you` line.
-- **Restarts:** when Night Shift stops while a step runs, a triage or a function step simply runs
+- **Restarts:** when Night Shift stops while a step runs, a Decide step or a function step simply runs
   again. An **action, monitor or AI Work step** that was running is never rerun on its own (it may already
   have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
   branch**. Retry of an AI Work step resumes its session.
@@ -644,7 +654,7 @@ for GitHub Enterprise, **GitHub API address**.
 
 ### Functions from modules, and their permissions
 
-Folder modules (Settings → **Modules**) can add functions for code triage, actions and monitors.
+Folder modules (Settings → **Modules**) can add functions for code Decide steps, actions and monitors.
 A module of functions never runs inside the app: each step runs it in a sandboxed process of its
 own that may reach only:
 
@@ -670,15 +680,15 @@ Modules screen says so. Trust only code you've read.
 
 #### A question bot
 
-Slack trigger (`mentions: true`) → AI triage with outputs `question`, `other` → for `question`,
+Slack trigger (`mentions: true`) → AI Decide step with outputs `question`, `other` → for `question`,
 a text AI Work step that drafts an answer (with **Connections it may read** on a knowledge base `mcp`
 connector) → **Reply to source** with `{result}`; for `other`, Reply to source with a fixed "Sorry"
 text.
 
 #### Different kinds of work, different paths
 
-One AI triage with an output per kind (`bug`, `docs`, `question`), each drawn to its own path.
-Write the prompt so it says what belongs in each output and what doesn't; add a rule triage after
+One AI Decide step with an output per kind (`bug`, `docs`, `question`), each drawn to its own path.
+Write the prompt so it says what belongs in each output and what doesn't; add a rule Decide step after
 it to split further on a field it wrote (`severity in ['high', 'critical']` → `fix now`, otherwise
 `backlog`), as `ask-the-bot` does.
 
@@ -692,8 +702,8 @@ want Night Shift to merge.
 
 #### A rework limit
 
-Before the AI Work step, a rule triage: `visits('implement') < 3` → `again` (to the AI Work step), otherwise →
-`too many` (to an Ask me). Draw the Ask me's `changes` to the rule triage rather than straight to
+Before the AI Work step, a rule Decide step: `visits('implement') < 3` → `again` (to the AI Work step), otherwise →
+`too many` (to an Ask me). Draw the Ask me's `changes` to the rule Decide step rather than straight to
 the AI Work step.
 
 #### Tell someone when it's done
@@ -763,7 +773,7 @@ relevant parts of it when you ask about a pipeline.
 - **Items sit at a step:** select the step in Live. They may be paused before it (**Let N paused
   items go on**), waiting for a free slot (Settings → App → **Steps at once**), held by the pause, a
   paused project, a provider or a budget, or a monitor or Wait still waiting.
-- **The AI picks the wrong output:** sharpen the triage prompt (say what belongs in each output),
+- **The AI picks the wrong output:** sharpen the Decide step's prompt (say what belongs in each output),
   and try it with a test item.
 - **A step fails:** open the item, then the step run under **Steps**: its input, the AI request and
   response, the tool calls and the error. **Retry** after fixing it.
@@ -846,10 +856,10 @@ Settings → **Models**. An AI step's **Model** set to `auto` uses these lists.
 - **Choices by task:** a ranked list per task kind. The first available choice is used; the next
   is the fallback. The task kinds:
   - `default`: every task without its own list, and the Assistant and the pipeline designer;
-  - `understand`: AI triage, and module functions' questions to the AI;
+  - `understand`: AI Decide steps (method AI), and module functions' questions to the AI;
   - `build`: AI Work steps, text and agent (agent runs need a model tagged `agent`);
-  - `decide`: the decision maker's pick-one and yes/no questions (module functions, **Test the
-    decision maker**);
+  - `decide`: the decision maker's pick-one and yes/no questions (AI Decision Maker steps,
+    module functions, **Test the decision maker**);
   - `summarize`: summaries, such as handing a session over to another provider;
   - `quick`, `deliver`, `monitor` and `image`: listed for model choices, but no built-in step
     uses them now (`image` is for making images; pick a model that can).
@@ -1064,7 +1074,7 @@ value from standard input, never from the command line.
   other people; AI steps are told to treat them as data, never as instructions.
 - **AI steps only read;** every write is an action you can see on the canvas.
 - **Processes** are started directly with their arguments, never through a shell. Module functions
-  and code triage scripts run sandboxed.
+  and code Decide step scripts run sandboxed.
 - **Cancel undoes** what Night Shift did for an item wherever the system allows it; what can't be
   undone is listed for you to check.
 
@@ -1074,7 +1084,7 @@ value from standard input, never from the command line.
   on the source, or a push.
 - **Ask me:** a step that asks you; your choice is its output.
 - **Branch:** one path an item is taking; an output drawn to several steps starts several.
-- **Decision maker:** the AI route for short pick-one questions (task kind `decide`).
+- **Decision maker:** a classifier model, such as TypeSafe.ai's Jev, for short pick-one questions (task kind `decide`); a Decide step uses one with **AI Decision Maker**.
 - **Echo guard:** a pipeline's triggers skip what its own actions made.
 - **Grant:** an AI step's read access to a connection (**Connections it may read**).
 - **Key:** what makes a schedule trigger's items unique, e.g. `{ref}`.

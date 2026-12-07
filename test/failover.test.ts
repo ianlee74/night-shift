@@ -100,7 +100,7 @@ function setup(o: { pin?: string; failover?: Record<string, object[]> } = {}) {
   // One step per ticket: an agent build, or (useRun off) an AI triage. `pin` is the step's model setting.
   const step = st.useRun
     ? { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make the thing.", ...(o.pin ? { model: o.pin } : {}) }
-    : { id: "build", name: "Build", kind: "triage", method: "ai", prompt: "step", outputs: ["done"], ...(o.pin ? { model: o.pin } : {}) };
+    : { id: "build", name: "Build", kind: "decision", method: "ai", prompt: "step", outputs: ["done"], ...(o.pin ? { model: o.pin } : {}) };
   s.putConfig("pipeline", {
     id: "p",
     name: "Docs",

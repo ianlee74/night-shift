@@ -32,7 +32,7 @@ draw.** Each step has named outputs, and any output can point at any step.
 | Kind | Does | Outputs |
 |---|---|---|
 | **Trigger** | Makes items: a connector event (Slack mention, new GitHub issue, email, folder file) or a **schedule**. | (the item) |
-| **Triage** | Decides where the item goes. The method is **AI** (a prompt picks an output), **code** (a function), or **rule** (an inline condition). There's no separate if/gate step. | Named by you: `joke`, `bug`, `yes`, `visit limit exceeded`... |
+| **Decide** (`decision`) | Decides where the item goes. The method is **AI** (an LLM prompt picks an output), **AI Decision Maker** (a classifier such as Jev picks one), **code** (a function), or **rule** (an inline condition). There's no separate if/gate step. | Named by you: `joke`, `bug`, `yes`, `visit limit exceeded`... |
 | **Build** (shown as **AI Work**; `kind: build`) | Makes something with AI: text from a prompt, or an agent run in a workspace. **It writes nothing outside its workspace.** | `done` by default; may declare more *(proposed)*. |
 | **Action** | One connector write: Slack reply, create issue, comment, close issue, open PR, send email, **Reply to source**. | `done` by default; may declare more (e.g. `created`, `similar exists`). |
 | **Monitor** | Waits on something outside, checking on an interval, until a condition picks an output. Holds the item while it waits. | Named by you: `merged`, `changes asked`, `closed`. |
@@ -61,7 +61,7 @@ takes it today.
   schema.
 - Prompts, rules and action inputs read fields with `{field}`. The editor autocompletes them and
   flags a field that nothing upstream writes, or a rule comparing a field to a value it can't hold.
-- Code triage and code functions run **sandboxed**: they get the item's fields they declare they
+- Code Decide steps and code functions run **sandboxed**: they get the item's fields they declare they
   read, and return outputs and fields. No network, files or connectors. The code is written by
   the assistant or the pipeline designer, or comes from an installed module.
 
@@ -70,9 +70,9 @@ takes it today.
 - **Fan-out:** an output wired to several steps starts a branch for each. The run ends when every
   branch has ended.
 - **Join** waits for all of its incoming branches.
-- **Cycles are allowed** (triage → triage, rework loops). Night Shift counts visits per step per
-  run, and a rule triage reads them (`visits(Implement) < 3`). Loop limits are designed by you as a
-  triage output (for example `visit limit exceeded` → Ask me), not built-in caps.
+- **Cycles are allowed** (Decide → Decide, rework loops). Night Shift counts visits per step per
+  run, and a rule Decide step reads them (`visits(Implement) < 3`). Loop limits are designed by you as a
+  Decide step output (for example `visit limit exceeded` → Ask me), not built-in caps.
 - **Leases, retries and resuming sessions** work as today (SPEC §2): a step's result applies only
   if its run still holds the lease, failures wait and retry, and an agent build resumes its own
   session after a retry or a rework. An action, monitor or build interrupted by a restart asks
@@ -104,11 +104,11 @@ takes it today.
 
 ## AI and models
 
-- Every place AI is used (an AI triage, a build, an agent run) has a **model** choice: a specific
+- Every place AI is used (an AI Decide step, an AI Work step, an agent run) has a **model** choice: a specific
   provider and model, or **Auto** (the default), where the app picks using today's routing (SPEC §4, model
   routing), failover and usage-limit handling.
 - The AI gateway, providers, failover, the MCP bridge and grants carry over unchanged. Grants
-  move from workers to steps: an AI triage or build lists the connectors it may read, and only
+  move from workers to steps: an AI Decide step or AI Work step lists the connectors it may read, and only
   Actions write.
 
 ## Logging and cost
@@ -158,7 +158,7 @@ notifications for Needs you and failures stay as app behaviour.
 - A **preset** is a configured step saved to the library ("App A triage", "Claude Code
   implementer"). Placing it copies it into the pipeline. If the preset changes later, the step
   shows **Update from preset** with the differences. Nothing updates silently.
-- A **module** adds functions: a code triage function, an Action (a connector write with its undo),
+- A **module** adds functions: a code Decide function, an Action (a connector write with its undo),
   a Monitor check, a trigger, or a Build. Each function declares its kind, config schema, the fields
   it reads and writes, and its outputs. [WRITING-MODULES.md](WRITING-MODULES.md) gets rewritten
   for this.
@@ -198,7 +198,7 @@ pipelines:
     steps:
       - id: what
         name: What is it?
-        kind: triage
+        kind: decision
         method: ai
         prompt: "Someone asked the bot in Slack: {body}\n\nIs it a request for a joke, a bug report, a feature idea, or something else?"
         outputs: [joke, bug, feature, other]
@@ -213,7 +213,7 @@ pipelines:
         y: 110
       - id: app-a-kind
         name: App A triage
-        kind: triage
+        kind: decision
         method: ai
         grants: [{ connector: github }]
         prompt: "This is about App A: {title}\n{body}\n\nIs it a bug, a feature, or already reported? Rate how severe it is."
@@ -225,7 +225,7 @@ pipelines:
         y: 440
       - id: severe
         name: Severe?
-        kind: triage
+        kind: decision
         method: rule
         rules: [{ if: "severity in ['high', 'critical']", then: "fix now" }]
         else: backlog

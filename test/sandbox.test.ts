@@ -59,7 +59,7 @@ import { createRequire } from "node:module";
 const req = createRequire(import.meta.url);
 const tryIt = async (f) => { try { await f(); return "allowed"; } catch (e) { return "denied: " + (e.code ?? e.message).toString().slice(0, 80); } };
 export default {
-  kind: "function", name: "hostile", title: "Hostile", step: "triage", outputs: ["done"],
+  kind: "function", name: "hostile", title: "Hostile", step: "decision", outputs: ["done"],
   async run(ctx) {
     const r = {};
     r.readHome = await tryIt(() => fs.readFileSync(${JSON.stringify(path.join(home, "night-shift.db"))}));
@@ -142,7 +142,7 @@ describe("the sandbox", () => {
     const mod = tmp("ns-sbprobe-");
     fs.writeFileSync(
       path.join(mod, "index.mjs"),
-      `export default { kind: "function", name: "pick", title: "Pick", step: "triage", outputs: ["a", "b"], configSchema: (z) => z.object({ n: z.number().default(1) }), run: async () => ({ output: "a" }) };`,
+      `export default { kind: "function", name: "pick", title: "Pick", step: "decision", outputs: ["a", "b"], configSchema: (z) => z.object({ n: z.number().default(1) }), run: async () => ({ output: "a" }) };`,
     );
     const probe = (await runSandboxed({ mode: "probe", dir: mod, entry: path.join(mod, "index.mjs"), permissions: NO_PERMISSIONS, home: tmp("ns-sbh-") })) as { name: string; outputs: string[]; configJsonSchema: { properties: object } }[];
     expect(probe[0]).toMatchObject({ kind: "function", name: "pick", outputs: ["a", "b"], hasRun: true, hasUndo: false });

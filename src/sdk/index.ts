@@ -504,7 +504,7 @@ export interface ConnectorHandle {
 }
 
 /**
- * What a module function gets when its step runs. A function does one thing: decide (triage),
+ * What a module function gets when its step runs. A function does one thing: decide (a Decide step, `decision`),
  * write somewhere (action), check something (monitor) or make something (build).
  */
 export interface FunctionCtx {
@@ -540,7 +540,7 @@ export interface FunctionModule {
   title: string;
   description?: string;
   /** The step kind that can use it. */
-  step: "triage" | "action" | "monitor" | "build";
+  step: "decision" | "action" | "monitor" | "build";
   /** Its outputs (besides error and needs you). */
   outputs: string[];
   configSchema?: SchemaFactory;

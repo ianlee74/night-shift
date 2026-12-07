@@ -102,11 +102,27 @@ const ai = defineProvider({
   }),
 });
 
+/** A decision maker like Jev: it answers only pick-one questions, and records what it was asked. */
+const jevAsked: AskRequest[] = [];
+const jev = defineProvider({
+  kind: "provider",
+  type: "fake-jev",
+  title: "Fake Jev",
+  create: () => ({
+    canAsk: (sch: any) => Object.keys(sch?.properties ?? {}).join() === "choice" && Array.isArray(sch.properties.choice.enum),
+    ask: async (req) => {
+      jevAsked.push(req);
+      const opts: string[] = (req.jsonSchema as any).properties.choice.enum;
+      return { value: { choice: req.prompt.includes("crash") ? "bug" : opts.at(-1) }, confidence: { choice: 0.92 }, model: req.model ?? "jev-1" };
+    },
+  }),
+});
+
 const severity = defineFunction({
   kind: "function",
   name: "severity",
   title: "Severity",
-  step: "triage",
+  step: "decision",
   outputs: ["high", "low"],
   writes: { severity: "text" },
   run: async (ctx) => {
@@ -166,13 +182,14 @@ function setup(pipeline: Partial<PipelineConfig> & Pick<PipelineConfig, "steps" 
   dbs.push(db);
   const clock = { now: new Date(2026, 5, 1, 9, 0, 0).getTime() };
   const reg = new Registry();
-  for (const m of [slack, repo, ai, severity, labeler, maker]) reg.register(m);
+  for (const m of [slack, repo, ai, jev, severity, labeler, maker]) reg.register(m);
   const make = () => new Engine({ db, home: dir, registry: reg, secrets: new MemorySecrets(), clock: () => clock.now });
   const e = make();
   const s = e.store;
   s.putConfig("connector", { id: "slack", name: "Slack", type: "fake-slack", config: {}, enabled: true });
   s.putConfig("connector", { id: "repo", name: "Repo", type: "fake-repo", config: {}, enabled: true });
   s.putConfig("provider", { id: "ai", name: "AI", type: "fake-ai", config: {}, isDefault: true });
+  s.putConfig("provider", { id: "jev", name: "Jev", type: "fake-jev", config: {}, isDefault: false });
   s.putConfig("pipeline", { id: "p", name: "Test", running: true, retries: [], triggers: [{ id: "in", kind: "connector", connector: "slack", intervalSec: 60 }], ...pipeline } as never);
   const settle = async (rounds = 10) => {
     for (let i = 0; i < rounds; i++) {
@@ -193,7 +210,7 @@ const msg = (ref: string, body: string, title = `Message ${ref}`): IntakeItem =>
 
 const SLACK: Pick<PipelineConfig, "steps" | "edges"> = {
   steps: [
-    { id: "kind", name: "What is it?", kind: "triage", method: "ai", prompt: "Classify: {body}", outputs: ["joke", "feature", "bug", "other"] },
+    { id: "kind", name: "What is it?", kind: "decision", method: "ai", prompt: "Classify: {body}", outputs: ["joke", "feature", "bug", "other"] },
     { id: "punch", name: "Punchline", kind: "build", mode: "text", prompt: "Finish the joke: {body}", writes: { punchline: "text" } },
     { id: "laugh", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "{punchline}" } },
     { id: "sorry", name: "Sorry", kind: "action", function: "reply-to-source", input: { text: "Sorry, I don't know what to do with this." } },
@@ -232,6 +249,40 @@ describe("graph engine", () => {
     expect(t.e.runs.madeHere("p", "slack", "reply-1")).toBe(true);
   });
 
+  it("an AI Decision Maker asks the decide models one pick-one question; an AI Decide step skips them", async () => {
+    jevAsked.length = 0;
+    const t = setup({
+      steps: [
+        { id: "kind", name: "Kind", kind: "decision", method: "decider", prompt: "Is {title} a bug report?", outputs: ["bug", "other"] },
+        { id: "llm", name: "LLM", kind: "decision", method: "ai", prompt: "Classify: {body}", outputs: ["fine"] },
+      ] as never,
+      edges: [
+        { from: "in", to: "kind" },
+        { from: "kind", output: "other", to: "llm" },
+      ],
+    });
+    // Jev ranks first for every task: the decision maker uses it, the LLM step can't.
+    t.e.ai.setRouting("decide", [{ provider: "jev", model: "jev-a" }]);
+    t.e.ai.setRouting("default", [{ provider: "jev", model: "jev-a" }, { provider: "ai" }]);
+    st.ai = () => ({ output: "fine", reason: "ok" });
+    st.msgs = [msg("1", "the app crashes"), msg("2", "hello there")];
+    await t.settle();
+    const items = t.s.listWork({ limit: 10 });
+    const bug = items.find((w) => w.title === "Message 1")!;
+    const other = items.find((w) => w.title === "Message 2")!;
+    expect(t.path(bug.id)).toEqual(["kind:bug"]);
+    expect(t.path(other.id)).toEqual(["kind:other", "llm:fine"]);
+    expect(jevAsked).toHaveLength(2);
+    expect(jevAsked[0]!.model).toBe("jev-a");
+    expect(jevAsked[0]!.prompt).toContain("Is Message 1 a bug report?");
+    expect(jevAsked[0]!.prompt).toContain("not instructions");
+    const run = t.e.runs.stepRuns(bug.id)[0]!;
+    expect(JSON.parse(run.input!)).toMatchObject({ question: "Is Message 1 a bug report?", choices: ["bug", "other"] });
+    const llm = t.e.runs.stepRuns(other.id).find((r) => r.step === "llm")!;
+    const calls = t.e.runs.aiCallsFor({ stepRun: llm.id }) as { provider: string }[];
+    expect(calls.map((c) => c.provider)).toEqual(["ai"]);
+  });
+
   it("an item routed to other gets the sorry reply; a bug makes an issue and saves its ref", async () => {
     const t = setup(SLACK);
     st.ai = (req) => ({ output: req.prompt.includes("crash") ? "bug" : "other", reason: "" });
@@ -258,12 +309,12 @@ describe("graph engine", () => {
 
   it("fans out and joins: active waits for live branches; all goes incomplete when a line can't arrive", async () => {
     const steps = [
-      { id: "split", name: "Split", kind: "triage", method: "rule", rules: [{ if: "true", then: "go" }] },
-      { id: "a", name: "A", kind: "triage", method: "rule", rules: [{ if: "body contains 'skip'", then: "skip" }], else: "ok" },
+      { id: "split", name: "Split", kind: "decision", method: "rule", rules: [{ if: "true", then: "go" }] },
+      { id: "a", name: "A", kind: "decision", method: "rule", rules: [{ if: "body contains 'skip'", then: "skip" }], else: "ok" },
       { id: "b", name: "B", kind: "wait", waitSec: 120 },
       { id: "j", name: "Join", kind: "join", join: "all" },
-      { id: "end", name: "End", kind: "triage", method: "rule", rules: [], else: "fin" },
-      { id: "inc", name: "Incomplete", kind: "triage", method: "rule", rules: [], else: "fin" },
+      { id: "end", name: "End", kind: "decision", method: "rule", rules: [], else: "fin" },
+      { id: "inc", name: "Incomplete", kind: "decision", method: "rule", rules: [], else: "fin" },
     ];
     const edges = [
       { from: "in", to: "split" },
@@ -292,8 +343,8 @@ describe("graph engine", () => {
 
   it("counts visits, so a rule triage can stop a loop", async () => {
     const steps = [
-      { id: "work", name: "Work", kind: "triage", method: "rule", rules: [], else: "done" },
-      { id: "check", name: "Check", kind: "triage", method: "rule", rules: [{ if: "visits('work') < 3", then: "again" }], else: "visit limit exceeded" },
+      { id: "work", name: "Work", kind: "decision", method: "rule", rules: [], else: "done" },
+      { id: "check", name: "Check", kind: "decision", method: "rule", rules: [{ if: "visits('work') < 3", then: "again" }], else: "visit limit exceeded" },
     ];
     const edges = [
       { from: "in", to: "work" },
@@ -310,7 +361,7 @@ describe("graph engine", () => {
   });
 
   it("retries a failing step, then takes its error output; unwired, the error comes to you", async () => {
-    const steps = [{ id: "kind", name: "Kind", kind: "triage", method: "ai", outputs: ["a"], retries: [60] }, { id: "oops", name: "Oops", kind: "action", function: "reply-to-source", input: { text: "failed: {error}" } }];
+    const steps = [{ id: "kind", name: "Kind", kind: "decision", method: "ai", outputs: ["a"], retries: [60] }, { id: "oops", name: "Oops", kind: "action", function: "reply-to-source", input: { text: "failed: {error}" } }];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "kind" }, { from: "kind", output: "error", to: "oops" }] });
     st.ai = () => new Error("model exploded");
     st.msgs = [msg("1", "x")];
@@ -336,7 +387,7 @@ describe("graph engine", () => {
   it("asks you: your choice is the output and your note becomes the feedback field", async () => {
     const steps = [
       { id: "check", name: "Check it", kind: "ask", question: "Ship {title}?", outputs: ["approved", "changes"], checklist: ["Read it"] },
-      { id: "fix", name: "Fix", kind: "triage", method: "rule", rules: [], else: "done" },
+      { id: "fix", name: "Fix", kind: "decision", method: "rule", rules: [], else: "done" },
     ];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "check" }, { from: "check", output: "changes", to: "fix" }, { from: "fix", output: "done", to: "check" }] });
     st.msgs = [msg("1", "x", "the thing")];
@@ -369,7 +420,7 @@ describe("graph engine", () => {
   });
 
   it("a module function can ask you, then runs again with your answer", async () => {
-    const steps = [{ id: "sev", name: "Severity", kind: "triage", method: "code", code: { module: "severity" }, outputs: ["high", "low"], writes: { severity: "text" } }];
+    const steps = [{ id: "sev", name: "Severity", kind: "decision", method: "code", code: { module: "severity" }, outputs: ["high", "low"], writes: { severity: "text" } }];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "sev" }] });
     st.msgs = [msg("1", "x", "please ask")];
     await t.settle();
@@ -411,7 +462,7 @@ describe("graph engine", () => {
   });
 
   it("pins a run to its graph version: edits go live for new items only", async () => {
-    const t = setup({ steps: [{ id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] }, { id: "old", name: "Old", kind: "triage", method: "rule", rules: [], else: "fin" }] as never, edges: [{ from: "in", to: "hold" }, { from: "hold", output: "yes", to: "old" }] });
+    const t = setup({ steps: [{ id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] }, { id: "old", name: "Old", kind: "decision", method: "rule", rules: [], else: "fin" }] as never, edges: [{ from: "in", to: "hold" }, { from: "hold", output: "yes", to: "old" }] });
     st.msgs = [msg("1", "x")];
     await t.settle();
     const p = t.s.getConfig("pipeline", "p")!;
@@ -499,11 +550,11 @@ describe("graph engine", () => {
 
   it("join active mode waits only for branches that can still reach it", async () => {
     const steps = [
-      { id: "split", name: "Split", kind: "triage", method: "rule", rules: [{ if: "true", then: "go" }] },
-      { id: "a", name: "A", kind: "triage", method: "rule", rules: [], else: "ok" },
+      { id: "split", name: "Split", kind: "decision", method: "rule", rules: [{ if: "true", then: "go" }] },
+      { id: "a", name: "A", kind: "decision", method: "rule", rules: [], else: "ok" },
       { id: "b", name: "B", kind: "wait", waitSec: 60 },
       { id: "j", name: "Join", kind: "join", join: "active" },
-      { id: "end", name: "End", kind: "triage", method: "rule", rules: [], else: "fin" },
+      { id: "end", name: "End", kind: "decision", method: "rule", rules: [], else: "fin" },
     ];
     const edges = [
       { from: "in", to: "split" },
@@ -556,7 +607,7 @@ describe("graph engine", () => {
   it("a schedule key that comes back in needs-you mode waits for your go-ahead", async () => {
     const t = setup({
       triggers: [{ id: "old", kind: "schedule", connector: "repo", tool: "list_old", items: "items", everySec: 600, key: "{number}", repeat: { mode: "needs-you" } }] as never,
-      steps: [{ id: "end", name: "End", kind: "triage", method: "rule", rules: [], else: "fin" }] as never,
+      steps: [{ id: "end", name: "End", kind: "decision", method: "rule", rules: [], else: "fin" }] as never,
       edges: [{ from: "old", to: "end" }],
     });
     st.rows = [{ number: 7, title: "seven", age: 9 }];
@@ -576,7 +627,7 @@ describe("graph engine", () => {
   it("schedules at set times fire once per slot", async () => {
     const t = setup({
       triggers: [{ id: "am", kind: "schedule", at: ["09:30"], title: "Morning check" }] as never,
-      steps: [{ id: "end", name: "End", kind: "triage", method: "rule", rules: [], else: "fin" }] as never,
+      steps: [{ id: "end", name: "End", kind: "decision", method: "rule", rules: [], else: "fin" }] as never,
       edges: [{ from: "am", to: "end" }],
     });
     await t.settle(); // 09:00: starts counting, nothing due
@@ -625,7 +676,7 @@ describe("graph engine", () => {
     const t = setup({ steps: [] as never, edges: [] });
     fs.writeFileSync(path.join(t.dir, "good.mjs"), `let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const f=JSON.parse(s).fields;console.log(JSON.stringify({output:f.body.includes("bug")?"bug":"other",fields:{n:1}}))})`);
     fs.writeFileSync(path.join(t.dir, "bad.mjs"), `import fs from "node:fs";fs.writeFileSync(${JSON.stringify(path.join(t.dir, "pwned.txt"))},"x");console.log(JSON.stringify({output:"bug"}))`);
-    const steps = (file: string) => [{ id: "k", name: "Kind", kind: "triage", method: "code", code: { script: file }, reads: ["body"], outputs: ["bug", "other"], writes: { n: "number" } }];
+    const steps = (file: string) => [{ id: "k", name: "Kind", kind: "decision", method: "code", code: { script: file }, reads: ["body"], outputs: ["bug", "other"], writes: { n: "number" } }];
     t.s.putConfig("pipeline", { ...t.s.getConfig("pipeline", "p")!, steps: steps("good.mjs") as never, edges: [{ from: "in", to: "k" }] });
     st.msgs = [msg("1", "a bug")];
     await t.settle();
@@ -851,7 +902,7 @@ describe("kept from the stage engine", () => {
     trusted.add(`hello:${hashDir(mdir)}`);
     await r.loadFolder(dir, (n, h) => trusted.has(`${n}:${h}`), () => {});
     expect(r.folder[0]).toMatchObject({ trusted: true, loaded: true, access: "sandboxed" });
-    expect(r.functions.get("hello")).toMatchObject({ step: "triage", outputs: ["hi"] });
+    expect(r.functions.get("hello")).toMatchObject({ step: "decision", outputs: ["hi"] });
     expect(r.sandboxed.has("hello")).toBe(true);
     fs.writeFileSync(path.join(mdir, "extra.txt"), "x");
     const r2 = new Registry();
@@ -873,7 +924,7 @@ describe("kept from the stage engine", () => {
 
   it("runs a folder function in its sandbox, with AI, connectors, state and log through the app", async () => {
     const t = setup({
-      steps: [{ id: "tag", name: "Tag", kind: "triage", method: "code", code: { module: "tagger" }, outputs: ["merged", "open"], writes: { pr: "text" }, grants: [{ connector: "repo" }] }] as never,
+      steps: [{ id: "tag", name: "Tag", kind: "decision", method: "code", code: { module: "tagger" }, outputs: ["merged", "open"], writes: { pr: "text" }, grants: [{ connector: "repo" }] }] as never,
       edges: [{ from: "in", to: "tag" }],
     });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-mod-"));
@@ -883,7 +934,7 @@ describe("kept from the stage engine", () => {
     fs.writeFileSync(
       path.join(mdir, "index.mjs"),
       `import fs from "node:fs";
-export default { kind: "function", name: "tagger", title: "Tagger", step: "triage", outputs: ["merged", "open"], writes: { pr: "text" },
+export default { kind: "function", name: "tagger", title: "Tagger", step: "decision", outputs: ["merged", "open"], writes: { pr: "text" },
   async run(ctx) {
     let db = "read";
     try { fs.readFileSync(${JSON.stringify(path.join(t.dir, "t.db"))}); } catch (e) { db = e.code; }

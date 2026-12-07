@@ -30,8 +30,8 @@ interface Box {
 function boxes(p: Pipeline): Box[] {
   const kindLabel = (k: string) => STEP_KINDS.find((x) => x.kind === k)?.label ?? k;
   const sub = (s: Step) =>
-    s.kind === "triage"
-      ? `Triage · ${s.method === "rule" ? "rule" : s.method === "code" ? "code" : "AI"}`
+    s.kind === "decision"
+      ? `Decide · ${s.method === "rule" ? "rule" : s.method === "code" ? "code" : s.method === "decider" ? "AI Decision Maker" : "AI"}`
       : s.kind === "build"
         ? `AI Work · ${s.mode === "agent" ? "agent" : "text"}`
         : s.kind === "action"

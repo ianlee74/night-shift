@@ -70,8 +70,8 @@ function setup() {
     retries: [60, 600],
     triggers: [{ id: "in", kind: "connector", connector: "tickets", intervalSec: 60 }],
     steps: [
-      { id: "one", name: "One", kind: "triage", method: "ai", prompt: "t", outputs: ["go"] },
-      { id: "two", name: "Two", kind: "triage", method: "ai", prompt: "t", outputs: ["go"] },
+      { id: "one", name: "One", kind: "decision", method: "ai", prompt: "t", outputs: ["go"] },
+      { id: "two", name: "Two", kind: "decision", method: "ai", prompt: "t", outputs: ["go"] },
     ],
     edges: [
       { from: "in", to: "one" },
