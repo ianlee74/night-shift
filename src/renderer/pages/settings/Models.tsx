@@ -21,7 +21,7 @@ type PriceKey = (typeof PRICE_KEYS)[number]["k"];
 const TASK_HELP: Record<string, string> = {
   default: "Every task without its own list.",
   understand: "Triage: reading new items.",
-  build: "Build steps' agent runs (needs an agent model).",
+  build: "AI Work steps' agent runs (needs an agent model).",
   quick: "Small structured answers.",
   deliver: "Delivering (nothing built in uses it yet).",
   monitor: "Monitor checks (nothing built in uses it yet).",

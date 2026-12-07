@@ -15,7 +15,7 @@ export interface Problem {
 
 export interface CheckContext {
   /** Connections that exist, with whether their items can be replied to. */
-  connectors: Map<string, { type: string; replyable: boolean; trigger: boolean }>;
+  connectors: Map<string, { type: string; replyable: boolean; reactable?: boolean; trigger: boolean }>;
   /** Module functions installed, by "module/function", with their step kind and outputs. */
   functions: Map<string, { kind: string; outputs: string[] }>;
 }
@@ -23,7 +23,8 @@ export interface CheckContext {
 /** Built-in action functions. */
 export const BUILT_IN_FUNCTIONS = {
   "reply-to-source": { kind: "action", title: "Reply to source", outputs: ["done"] },
-  "git-push": { kind: "action", title: "Push the build's branch", outputs: ["done"] },
+  "react-to-source": { kind: "action", title: "React to source", outputs: ["done"] },
+  "git-push": { kind: "action", title: "Push the AI work branch", outputs: ["done"] },
 } as const;
 
 /** Edges from a step with one output of its own may leave the output out; this fills it in. */
@@ -166,7 +167,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         if (s.method === "rule" && !s.else) warn(`"${s.name}" has no "else" output, so an item no rule fits takes its error output.`, s.id);
         break;
       case "build":
-        if (s.tools && s.mode !== "agent") warn(`"${s.name}" lists tools, but only agent builds use them.`, s.id);
+        if (s.tools && s.mode !== "agent") warn(`"${s.name}" lists tools, but only AI Work agents use them.`, s.id);
         need(s.mode, "a mode (text or agent)");
         need(s.prompt?.trim(), "a prompt");
         if (s.mode === "agent" && !s.workspace) warn(`"${s.name}" has no workspace; it works in an empty folder of its own.`, s.id);
@@ -176,6 +177,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         if (s.function) {
           if (!(s.function in BUILT_IN_FUNCTIONS) && !ctx.functions.has(s.function)) err(`"${s.name}" uses "${s.function}", which isn't installed.`, s.id);
           if (s.function === "reply-to-source") need(typeof s.input === "string" || (s.input && typeof (s.input as { text?: unknown }).text === "string"), "the text to reply with");
+          if (s.function === "react-to-source") need(typeof (s.input as { emoji?: unknown } | undefined)?.emoji === "string" && (s.input as { emoji: string }).emoji.trim(), "the emoji to react with");
         } else {
           need(s.connector, "a connection");
           need(s.tool, "the tool to call");
@@ -189,7 +191,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       case "ask":
         need(s.question?.trim(), "a question");
         need(s.outputs.length, "choices");
-        if (s.session && steps.get(s.session)?.kind !== "build") err(`"${s.name}" chats with "${s.session}", which isn't a build step.`, s.id);
+        if (s.session && steps.get(s.session)?.kind !== "build") err(`"${s.name}" chats with "${s.session}", which isn't an AI Work step.`, s.id);
         break;
       case "wait":
         need(s.waitSec || s.until, "how long to wait (seconds) or until when");
@@ -248,6 +250,17 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       if (!t) continue;
       const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
       if (t.kind === "schedule" || (c && !c.replyable)) err(`"${s.name}" replies to the source, but items from "${t.id}" can't be replied to.`, s.id);
+    }
+  }
+
+  // ── react to source only where every trigger that reaches it can take a reaction ──
+  for (const s of p.steps) {
+    if (s.function !== "react-to-source") continue;
+    for (const a of ancestors(p, s.id)) {
+      const t = triggers.get(a);
+      if (!t) continue;
+      const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
+      if (t.kind === "schedule" || (c && !c.reactable)) err(`"${s.name}" reacts to the source, but items from "${t.id}" can't take an emoji reaction.`, s.id);
     }
   }
 

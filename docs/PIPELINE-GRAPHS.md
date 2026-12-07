@@ -33,7 +33,7 @@ draw.** Each step has named outputs, and any output can point at any step.
 |---|---|---|
 | **Trigger** | Makes items: a connector event (Slack mention, new GitHub issue, email, folder file) or a **schedule**. | (the item) |
 | **Triage** | Decides where the item goes. The method is **AI** (a prompt picks an output), **code** (a function), or **rule** (an inline condition). There's no separate if/gate step. | Named by you: `joke`, `bug`, `yes`, `visit limit exceeded`... |
-| **Build** | Makes something with AI: text from a prompt, or an agent run in a workspace. **It writes nothing outside its workspace.** | `done` by default; may declare more *(proposed)*. |
+| **Build** (shown as **AI Work**; `kind: build`) | Makes something with AI: text from a prompt, or an agent run in a workspace. **It writes nothing outside its workspace.** | `done` by default; may declare more *(proposed)*. |
 | **Action** | One connector write: Slack reply, create issue, comment, close issue, open PR, send email, **Reply to source**. | `done` by default; may declare more (e.g. `created`, `similar exists`). |
 | **Monitor** | Waits on something outside, checking on an interval, until a condition picks an output. Holds the item while it waits. | Named by you: `merged`, `changes asked`, `closed`. |
 | **Ask me** | Puts a question or an approval to you; waits for the answer. Replaces the builder's verify setting: a "Check it" Ask me after a build shows the diff, checklist and preview, a chat into the build's session, and Open in Claude Code. | Your choices: `approved`, `changes`, `later`... |
@@ -48,6 +48,10 @@ like any other output; left unwired, the item goes to the Needs you list with th
 **Reply to source** is a built-in action that answers wherever the item came from: in the Slack
 thread, as a comment on the GitHub issue, or by email to the sender. One pipeline can take
 items from several triggers without checking the source before every reply.
+
+**React to source** is its sibling: it adds (or removes) an emoji reaction on the message the item
+came from, e.g. `eyes` on pickup and `white_check_mark` when done. Slack is the one connector that
+takes it today.
 
 ## Item fields
 
@@ -249,7 +253,8 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
 - **No parallel writes:** two branches that can run at once may not write the same field. The
   editor flags it and a pipeline with such a clash can't be started.
 - **Reply to source:** a trigger says whether its items can be replied to (`replyable`). Reply to
-  source is offered only when every trigger that can reach it is replyable.
+  source is offered only when every trigger that can reach it is replyable. React to source
+  likewise needs every trigger that can reach it to be `reactable`.
 - **Ask me** always goes to the app's owner (Settings → App: owner name and where notices go).
   Asking anyone else is an ordinary Action that names them.
 - **Overview:** a simple list, one row per pipeline: name, Start/Stop, a strip that pulses when a

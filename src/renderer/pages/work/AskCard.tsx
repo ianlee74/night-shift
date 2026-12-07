@@ -62,7 +62,7 @@ export function AskCard({ id, v, onDone, plain }: { id: number; v: AskCardData; 
         {v.session && (
           <button
             disabled={busy}
-            title="Continues the build's own session in a window of its own. Night Shift won't run it until you close that window."
+            title="Continues the AI work session in a window of its own. Night Shift won't run it until you close that window."
             onClick={() => void act.run(() => call("ask.open-session", { id }), "Opened. Close that window when you're done.").then(onDone)}
           >
             Open in Claude Code
@@ -99,7 +99,7 @@ export function AskCard({ id, v, onDone, plain }: { id: number; v: AskCardData; 
       <textarea
         rows={2}
         className="wk-notes"
-        placeholder="A note to go with your answer (optional; a build that's sent back reads it)"
+        placeholder="A note to go with your answer (optional; an AI Work step that's sent back reads it)"
         aria-label="Note with your answer"
         value={notes}
         onChange={(e) => setNotes(e.target.value)}
@@ -157,12 +157,12 @@ function AskChat({ id, v, onDone }: { id: number; v: AskCardData; onDone(): void
     });
   };
   return (
-    <div aria-label="Chat with the build's session" className="wk-chat">
+    <div aria-label="Chat with the AI work session" className="wk-chat">
       {log.length > 0 && (
         <ul className="plain small wk-chat-log">
           {log.map((m, i) => (
             <li key={i}>
-              <strong>{m.who === "you" ? "You" : "Build"}:</strong> {m.text}
+              <strong>{m.who === "you" ? "You" : "AI Work"}:</strong> {m.text}
             </li>
           ))}
         </ul>
@@ -170,8 +170,8 @@ function AskChat({ id, v, onDone }: { id: number; v: AskCardData; onDone(): void
       <div className="row">
         <input
           className="grow"
-          placeholder={v.chatting ? "Replying…" : "Ask the build's session something"}
-          aria-label="Message to the build's session"
+          placeholder={v.chatting ? "Replying…" : "Ask the AI work session something"}
+          aria-label="Message to the AI work session"
           value={text}
           disabled={v.held}
           onChange={(e) => setText(e.target.value)}
@@ -180,7 +180,7 @@ function AskChat({ id, v, onDone }: { id: number; v: AskCardData; onDone(): void
         {v.chatting ? (
           <button onClick={() => void act.run(() => call("ask.chat-stop", { id }), "Stopped the reply.").then(onDone)}>Stop</button>
         ) : (
-          <button disabled={act.busy || v.held || !text.trim()} onClick={send} title="Resumes the build's own session with your message (it already knows the work)">
+          <button disabled={act.busy || v.held || !text.trim()} onClick={send} title="Resumes the AI work session with your message (it already knows the work)">
             Send
           </button>
         )}

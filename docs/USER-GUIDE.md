@@ -2,7 +2,7 @@
 
 Night Shift is a desktop work coordinator. **Connectors** reach the places work lives: a folder,
 a helpdesk, Slack, GitHub, email, an MCP server or the web. **Pipelines** are graphs you draw on a
-canvas: **triggers** bring items in, **steps** each do one thing (decide, build with AI, write
+canvas: **triggers** bring items in, **steps** each do one thing (decide, do AI work, write
 somewhere, watch, ask you, wait, join), and **lines** carry an item from a step's output to the
 next step. Night Shift owns the queue, the AI providers and models, the cost records and the
 person in the loop: you.
@@ -27,7 +27,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | **Connector** | How Night Shift reaches one system: a folder, Freshdesk, Slack, GitHub, an MCP server, web search, a webhook, Discord, email or a script of yours. It only connects; it doesn't decide anything. | Settings → Connectors |
 | **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop. One row on Home. | Pipelines |
 | **Trigger** | Makes items: from a connector (a new Slack thread, a new issue, a new file) or on a schedule. | On the pipeline's canvas |
-| **Step** | One thing done to an item: a triage, a build, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
+| **Step** | One thing done to an item: a triage, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
 | **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
 | **Provider** | An AI service: Claude Code, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI Providers |
@@ -39,7 +39,7 @@ provider and model, checks the budgets and records the call and its cost.
 ### Steps, outputs and lines
 
 Each step does one thing and then leaves by one of its **outputs**: a triage by the output it
-picked (`bug`, `joke`, `yes`), a build or an action by `done`, an Ask me by the choice you made.
+picked (`bug`, `joke`, `yes`), an AI Work step or an action by `done`, an Ask me by the choice you made.
 Any output can be drawn to any step, so work can branch, loop back and run side by side. An output
 drawn to several steps starts a **branch** for each; the item is finished when every branch has
 ended. An output with no line ends its branch there.
@@ -77,7 +77,7 @@ live branch is at.
 
 ### Only actions write
 
-- **AI steps only read.** An AI triage or a build may be given **read** access to connections
+- **AI steps only read.** An AI triage or an AI Work step may be given **read** access to connections
   (**Connections it may read**). It sees only those connections' read tools (list, get,
   search…), never a write tool.
 - **Every write is an action step:** a reply, a comment, a new issue, a push, a pull request, a
@@ -202,13 +202,13 @@ Everything waiting for you, across pipelines:
 
 - **Ask me:** the question, any checklist, and one button per choice (the step's outputs), with an
   optional **Note with your answer** (it reaches later steps as `{feedback}`). When the Ask me
-  follows an agent build it also has:
+  follows an AI Work agent run it also has:
   - **Launch preview** / **Stop preview:** runs the step's preview command (for example a dev
     server) in the work's folder.
   - **Open folder.**
-  - **Open in Claude Code:** continues the build's own session in a window of its own. The item is
+  - **Open in Claude Code:** continues the AI work session in a window of its own. The item is
     held by you until you close that window.
-  - **Chat with the build's session:** sends a message into the build's session (it already knows
+  - **Chat with the AI work session:** sends a message into that session (it already knows
     the work); the reply streams on the card. You can't answer while a reply is still coming.
 - **A step failed:** the error, with **Retry** or **Stop branch**.
 - **Pick the way on:** an AI triage that couldn't decide. Pick the output yourself, or Stop branch.
@@ -230,7 +230,7 @@ card. Click a pipeline to open its canvas.
 - **Start from an example:** a ready-made pipeline file, imported Stopped. The examples:
   - `ask-the-bot` (**Ask the bot (Slack and GitHub)**): Slack questions and new GitHub issues.
     Jokes get a punchline; bugs and features about one app are checked against open issues and
-    rated; severe ones are fixed now (an agent build in a git worktree, an Ask me to check it,
+    rated; severe ones are fixed now (an AI Work agent in a git worktree, an Ask me to check it,
     `git-push`, a pull request, a reply), the rest go on the backlog as new issues; duplicates
     from GitHub are noted on the original and closed; anything else gets a polite "sorry".
   - `stuck-prs` (**Stuck pull requests**): every weekday at 9:00, open pull requests with merge
@@ -275,7 +275,7 @@ has **Let N paused items go on**. With nothing selected, the side panel shows th
 Edit changes a draft; nothing is saved until **Save**, which checks the graph first.
 **Discard** drops the draft.
 
-- **Add:** a **Trigger**, or a step: **Triage**, **Build**, **Action**, **Monitor**, **Ask me**,
+- **Add:** a **Trigger**, or a step: **Triage**, **AI Work**, **Action**, **Monitor**, **Ask me**,
   **Join**, **Wait**. Hover a button for what it does.
 - **Move** a box by dragging its header.
 - **Draw a line** by dragging from an output's dot onto a step. Select a line to see it or
@@ -343,9 +343,9 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
 - **Written by steps:** each AI step declares the fields it writes (**Fields it writes**,
   `writes`) with a type: `text`, `number`, `boolean`, `url`, `list`, `object`, `any`, or a list of
   choices (`{enum: [low, medium, high, critical]}`). The AI answers in exactly that shape. A text
-  build without `writes` puts its answer in `result`. Actions and schedule triggers keep fields
+  AI Work step without `writes` puts its answer in `result`. Actions and schedule triggers keep fields
   from their result with `save` (**Save from the result**: field name → where in the result).
-  Agent builds in a git worktree write `branch`, `base`, `repo`, `head`, `worktree`, `result` and
+  AI Work agents in a git worktree write `branch`, `base`, `repo`, `head`, `worktree`, `result` and
   `session`; `git-push` writes `branch`, `head`, `repo` and `base`.
 - **Templates:** `{field}` and `{field.sub}` fill in a field, e.g. `{title}`, `{data.repo}`. A
   value that is only `{field}` keeps the field's type (a list stays a list).
@@ -450,9 +450,10 @@ A triage step picks one of its outputs. **Decides by** (`method`):
 
 There is no separate if or gate step: a rule triage is the gate.
 
-#### Build: making something with AI
+#### AI Work: making something with AI
 
-A build makes something and writes nothing outside its workspace. **Mode** (`mode`):
+An AI Work step makes something and writes nothing outside its workspace. In a pipeline file it
+is `kind: build`. **Mode** (`mode`):
 
 - **One AI answer** (`text`): one AI call with the **Prompt**; the answer goes into its
   **Fields it writes**, or `result`.
@@ -463,11 +464,11 @@ A build makes something and writes nothing outside its workspace. **Mode** (`mod
 
   **Tools it may use** (`tools`) replaces the default tools, e.g. `Bash(npm test:*)`.
 
-A build leaves by `done`. It can also have **Extra outputs**: an agent picks one by ending with a
+An AI Work step leaves by `done`. It can also have **Extra outputs**: an agent picks one by ending with a
 line `OUTPUT: <name>`.
 
-When a build is reached again (a rework loop, an Ask me's `changes` drawn back to it), an agent
-build resumes the same session in the same workspace, with your note as `{feedback}`.
+When an AI Work step is reached again (a rework loop, an Ask me's `changes` drawn back to it), an
+agent run resumes the same session in the same workspace, with your note as `{feedback}`.
 
 #### Action: one write
 
@@ -480,7 +481,15 @@ An action is the only kind of step that writes. **Does**:
   **Reply text**: in the Slack thread, as a comment on the GitHub issue, or on the Freshdesk ticket.
   One pipeline fed by several triggers can reply without checking the source first. It's allowed
   only when every trigger that can reach it can be replied to.
-- **Push the build's branch** (`function: git-push`): see
+- **React to source** (`function: react-to-source`): puts an emoji reaction on the message that
+  asked: in Slack, the message the item was taken in for (the thread's first message, or a later
+  @mention that started a new item). The bot's own reactions never start work, even with a
+  trigger's **When this emoji is added** set to the same emoji. **Emoji** is the Slack name without colons, e.g. `eyes` or `white_check_mark` (templates fill in fields).
+  Tick **Take it away instead** (`remove: true`) to remove the bot's reaction with that emoji,
+  e.g. take `eyes` away once the work is done. In the file: `input: {emoji: eyes}` or
+  `input: {emoji: eyes, remove: true}`. Adding an emoji that's already there, or taking away one
+  that isn't, is fine. It's allowed only when every trigger that can reach it is a Slack trigger.
+- **Push the AI work branch** (`function: git-push`): see
   [Git workspaces](#git-workspaces-and-git-push).
 - A function from an installed module.
 
@@ -488,7 +497,7 @@ An action leaves by `done`. **Rules** can pick another output from its result (f
 `created` or `similar exists`); list those under **Outputs**.
 
 What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
-a pull request closed, a comment deleted, a Slack reply removed, a Freshdesk note removed, a pushed
+a pull request closed, a comment deleted, a Slack reply or reaction removed, a Freshdesk note removed, a pushed
 branch deleted, a folder write restored). What can't be undone (a sent email) is listed.
 
 **Notices are actions.** To tell a channel or a person something, add an action that calls a
@@ -512,14 +521,14 @@ are the buttons you get, and the one you press is the way it goes on. Your note 
 Windows notification, and, if set in Settings → App → **Also message me**, a message too.
 
 - **Checklist** (`checklist`): lines for you to tick.
-- **Chat with a build's session** (`session`): names an agent build, so the card can chat with
-  that build's session, open it in Claude Code, open its folder and launch a preview.
+- **Chat with an AI work session** (`session`): names an AI Work agent step, so the card can chat
+  with its session, open it in Claude Code, open its folder and launch a preview.
 - **Preview** (`preview: {command, args}`, in the file or with **Edit as JSON**): a program and
   its arguments, run in the work's folder when you press **Launch preview**, never through a
   shell.
 
-A "Check it" Ask me after a build, with `approved`, `changes` and `drop`, is how you review work
-before it goes out: wire `changes` back to the build, `approved` on to the push or reply.
+A "Check it" Ask me after an AI Work step, with `approved`, `changes` and `drop`, is how you review work
+before it goes out: wire `changes` back to the AI Work step, `approved` on to the push or reply.
 
 #### Join and Wait
 
@@ -535,7 +544,7 @@ before it goes out: wire `changes` back to the build, `approved` on to the push 
 - **Fan-out:** an output drawn to several steps starts a branch for each, side by side. Two
   branches that can run at the same time may not write the same field; the checker flags it and the
   pipeline can't start until it's fixed.
-- **Loops are allowed:** a rework loop (Ask me `changes` → build), or a triage that runs again.
+- **Loops are allowed:** a rework loop (Ask me `changes` → AI Work), or a triage that runs again.
   Night Shift counts each step's **visits** in a run, and a rule triage reads them to end a loop:
   `visits('implement') < 3` → `again`, otherwise → `visit limit exceeded`, drawn to an Ask me.
   There are no built-in loop caps; you design the limit.
@@ -552,9 +561,9 @@ before it goes out: wire `changes` back to the build, `approved` on to the push 
   function's question. Only a function or script that returns the output `needs you` itself
   follows a wired `needs you` line.
 - **Restarts:** when Night Shift stops while a step runs, a triage or a function step simply runs
-  again. An **action, monitor or build** that was running is never rerun on its own (it may already
+  again. An **action, monitor or AI Work step** that was running is never rerun on its own (it may already
   have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
-  branch**. Retry of a build resumes its session.
+  branch**. Retry of an AI Work step resumes its session.
 
 ### AI steps: prompts, grants and models
 
@@ -566,7 +575,7 @@ before it goes out: wire `changes` back to the build, `approved` on to the push 
 - **Model** (`model`): a dropdown. **Auto (the app chooses)** (the default) lets Night Shift
   choose (see [Models](#models)). Below it, grouped by AI provider, are every provider's models as
   its vendor lists them (the same lists as Settings → **Models**), each provider headed by
-  **"<provider>: its default model"**. An agent build, or a step with **Connections it may read**,
+  **"<provider>: its default model"**. An AI Work agent, or a step with **Connections it may read**,
   lists only models tagged `agent`. A value saved earlier that no provider lists any more stays
   in the list marked **(saved)**. In a pipeline file it's `auto`, a provider's id, or
   `<provider id>/<model>` (for example `my-claude/sonnet`, where `my-claude` is the id of a
@@ -574,7 +583,7 @@ before it goes out: wire `changes` back to the build, `approved` on to the push 
 
 ### Git workspaces and `git-push`
 
-A build with **Agent run in a workspace** and **A git worktree of a repo** works on code:
+An AI Work step with **Agent run in a workspace** and **A git worktree of a repo** works on code:
 
 - **The repo** is the step's **Repo**, else the item's `data.repo` (from a GitHub trigger), else
   the connection's default repo. Its **Local folder** (`path`) must be set on the GitHub connector:
@@ -589,8 +598,8 @@ A build with **Agent run in a workspace** and **A git worktree of a repo** works
 - **Clean-up:** the worktree is removed when the item is done or cancelled; one with uncommitted
   work is kept and noted on the timeline.
 
-**`git-push`** (an action, **Push the build's branch**) pushes the branch of the latest git build
-in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
+**`git-push`** (an action, **Push the AI work branch**) pushes the branch of the latest AI Work step with a
+git workspace in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
 as an action calling `create_pr` with `head: "{branch}"`. Cancelling the item deletes a branch the
 push created. Pushing uses this PC's own git credentials, so the commits are yours.
 
@@ -670,7 +679,7 @@ Modules screen says so. Trust only code you've read.
 #### A question bot
 
 Slack trigger (`mentions: true`) → AI triage with outputs `question`, `other` → for `question`,
-a text build that drafts an answer (with **Connections it may read** on a knowledge base `mcp`
+a text AI Work step that drafts an answer (with **Connections it may read** on a knowledge base `mcp`
 connector) → **Reply to source** with `{result}`; for `other`, Reply to source with a fixed "Sorry"
 text.
 
@@ -683,17 +692,17 @@ it to split further on a field it wrote (`severity in ['high', 'critical']` → 
 
 #### Issue to pull request, with your check
 
-GitHub trigger (`label: ready`) → agent build in a git worktree → Ask me "Check it" (`session` the
-build; `approved`, `changes`, `drop`; `changes` drawn back to the build) → `git-push` → action
+GitHub trigger (`label: ready`) → AI Work agent in a git worktree → Ask me "Check it" (`session` the
+AI Work step; `approved`, `changes`, `drop`; `changes` drawn back to it) → `git-push` → action
 `create_pr` (`head: "{branch}"`, save `pr` and `pr_url`) → **Reply to source** "I'm on it:
 {pr_url}" → monitor on `get_pr` (`merged`, `closed`). Add an Ask me and a `merge_pr` action if you
 want Night Shift to merge.
 
 #### A rework limit
 
-Before the build, a rule triage: `visits('implement') < 3` → `again` (to the build), otherwise →
+Before the AI Work step, a rule triage: `visits('implement') < 3` → `again` (to the AI Work step), otherwise →
 `too many` (to an Ask me). Draw the Ask me's `changes` to the rule triage rather than straight to
-the build.
+the AI Work step.
 
 #### Tell someone when it's done
 
@@ -788,7 +797,7 @@ tool and whether it reads or writes).
 | `folder` | Files in a folder (or a shared drive). New files become work. Tools list, read, write, append, move, copy, rename and delete inside it; every write keeps the earlier file so a cancel can restore it. |
 | `github` | Issues and pull requests in one or more repos: issues by label or search as a trigger; read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`…) and write tools (`comment`, `add_labels`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
 | `freshdesk` | Freshdesk tickets in; notes, replies, status, priority and tags out. Can be replied to. |
-| `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to. |
+| `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to, and reacted to with **React to source**. |
 | `mcp` | Any MCP server, by program or web address. Its tools become the connector's tools. Mark which are read-only; every other tool counts as a write. |
 | `web-search` | Search the web and read pages: the AI provider's own search, Brave or Tavily, with allowed and blocked websites and per-item limits. |
 | `script` | Runs your program on each check and takes in the items it prints. No AI. |
@@ -846,7 +855,7 @@ Settings → **Models**. An AI step's **Model** set to `auto` uses these lists.
   is the fallback. The task kinds:
   - `default`: every task without its own list, and the Assistant and the pipeline designer;
   - `understand`: AI triage, and module functions' questions to the AI;
-  - `build`: builds, text and agent (agent runs need a model tagged `agent`);
+  - `build`: AI Work steps, text and agent (agent runs need a model tagged `agent`);
   - `decide`: the decision maker's pick-one and yes/no questions (module functions, **Test the
     decision maker**);
   - `summarize`: summaries, such as handing a session over to another provider;
@@ -1071,8 +1080,8 @@ value from standard input, never from the command line.
 
 ## Glossary
 
-- **Action:** the only kind of step that writes: one connector tool call, a reply to source, or a
-  push.
+- **Action:** the only kind of step that writes: one connector tool call, a reply to or reaction
+  on the source, or a push.
 - **Ask me:** a step that asks you; your choice is its output.
 - **Branch:** one path an item is taking; an output drawn to several steps starts several.
 - **Decision maker:** the AI route for short pick-one questions (task kind `decide`).

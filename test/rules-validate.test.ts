@@ -37,7 +37,7 @@ describe("rules", () => {
 
 const ctx: CheckContext = {
   connectors: new Map([
-    ["slack", { type: "slack", replyable: true, trigger: true }],
+    ["slack", { type: "slack", replyable: true, reactable: true, trigger: true }],
     ["repo", { type: "github", replyable: true, trigger: true }],
     ["mail", { type: "email", replyable: false, trigger: false }],
   ]),
@@ -88,6 +88,16 @@ describe("validator", () => {
   it("reply to source needs every trigger that reaches it to be replyable", () => {
     const p = base({ triggers: [...base().triggers, { id: "tick", kind: "schedule", everySec: 600 } as never], edges: [...base().edges, { from: "tick", to: "kind" }] });
     expect(errors(p).join("\n")).toMatch(/replies to the source/);
+  });
+
+  it("react to source needs an emoji, and every trigger that reaches it to take reactions", () => {
+    const react = (input: unknown) => ({ id: "eyes", name: "Eyes", kind: "action", function: "react-to-source", input }) as never;
+    const ok = base({ steps: [...base().steps, react({ emoji: "eyes" })], edges: [...base().edges, { from: "in", to: "eyes" }] });
+    expect(errors(ok)).toEqual([]);
+    const empty = base({ steps: [...base().steps, react({ emoji: " " })], edges: [...base().edges, { from: "in", to: "eyes" }] });
+    expect(errors(empty).join("\n")).toMatch(/needs the emoji to react with/);
+    const gh = base({ triggers: [{ id: "in", kind: "connector", connector: "repo" } as never], steps: [...base().steps, react({ emoji: "eyes" })], edges: [...base().edges, { from: "in", to: "eyes" }] });
+    expect(errors(gh).join("\n")).toMatch(/can't take an emoji reaction/);
   });
 
   it("rejects two branches that can run at once writing the same field", () => {

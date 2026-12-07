@@ -99,7 +99,7 @@ export const WIZARDS: Record<string, WizardDef> = {
         label: "Repos",
         title: "Which repos does it work in?",
         intro: "Triggers, steps and git workspaces that use this connection reach these repos and no others.",
-        help: ["Set a repo's local folder if agent builds should work in it: they make a git worktree from that checkout."],
+        help: ["Set a repo's local folder if AI Work agents should work in it: they make a git worktree from that checkout."],
         fields: ["repos"],
       },
       {
