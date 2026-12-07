@@ -29,7 +29,7 @@ Night Shift 1, the GitHub-only web daemon, is kept under `legacy/` for reference
    rights. It adds `ns` to your PATH.
 2. On first start, add a provider: Claude Code signed in locally, or an API key for Claude Code,
    the Anthropic API, OpenAI or TypeSafe.ai.
-3. Add a pipeline in Pipelines: start from an example, design it in a chat, import a file, or draw
+3. Add a pipeline in Pipelines: start from an example, design it with the Assistant, import a file, or draw
    it from empty. **New pipelines arrive stopped.** Run a test item from a trigger (it stops before
    every action), then Start it.
 
