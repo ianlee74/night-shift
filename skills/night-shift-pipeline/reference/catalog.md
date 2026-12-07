@@ -20,7 +20,7 @@ A pipeline is triggers, steps and lines (`edges`). A trigger makes items; each l
 
 Text in prompts, questions and inputs fills in `{field}` from the item: `title`, `body`, `url`, `ref`, `author`, `source` (the trigger id), `result` (the last AI Work step's text), `feedback` (your note from Ask me), and every field a step `writes` or `save`s. A value that is only `{field}` keeps the field's type.
 
-Rules (`if:` in rule triage, monitors, trigger filters) compare fields: `severity in ['high', 'critical']`, `title contains 'urgent' and not draft`, `visits('implement') < 3`, `age(created) > days(3)`, `len(labels) >= 2`, `lower(app) == 'x'`, `exists(field)`.
+Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `severity in ['high', 'critical']`, `title contains 'urgent' and not draft`, `visits('implement') < 3`, `age(created) > days(3)`, `len(labels) >= 2`, `lower(app) == 'x'`, `exists(field)`.
 
 ### Connector
 - `id` (Id; text; required): Short id other settings use to refer to this connector.
@@ -69,9 +69,9 @@ Rules (`if:` in rule triage, monitors, trigger filters) compare fields: `severit
 ### Step
 - `id` (Id; text; required): Short id edges and visits() use.
 - `name` (Name; text; required): The name on the canvas.
-- `kind` (Kind; one of `"triage"` (triage), `"build"` (build), `"action"` (action), `"monitor"` (monitor), `"ask"` (ask), `"join"` (join), `"wait"` (wait); required): (no description)
+- `kind` (Kind; one of `"decision"` (decision), `"build"` (build), `"action"` (action), `"monitor"` (monitor), `"ask"` (ask), `"join"` (join), `"wait"` (wait); required): (no description)
 - `description` (Description; text (can be long)): (no description)
-- `method` (Method; one of `"ai"` (ai), `"rule"` (rule), `"code"` (code)): Triage: how it decides.
+- `method` (Method; one of `"ai"` (ai), `"decider"` (decider), `"rule"` (rule), `"code"` (code)): Decide: how it decides. ai: an LLM answers a prompt; decider: an AI decision maker (a classifier such as Jev) picks an output; rule; code.
 - `prompt` (Prompt; text (can be long)): (no description)
 - `rules` (Rules; list of objects; default `[]`): (no description)
   - `if` (If; text; required): The rule, e.g. severity in ['high', 'critical'].
@@ -115,7 +115,7 @@ Rules (`if:` in rule triage, monitors, trigger filters) compare fields: `severit
 - `x` (X; number): (no description)
 - `y` (Y; number): (no description)
 
-Step kinds: `triage` (method `ai`, `rule` or `code`; picks one of its `outputs`), `build` (shown as AI Work; mode `text`: one AI answer into `{result}`; mode `agent`: an AI agent run in a folder or git `workspace`), `action` (calls a connection's `tool` with `input`, or a `function`), `monitor` (checks a read tool every `everySec` until a rule picks an output), `ask` (asks you `question`; its `outputs` are your choices), `join` and `wait`.
+Step kinds: `decision` (shown as Decide; method `ai` (an LLM), `decider` (an AI Decision Maker such as Jev: `prompt` is its question; no `writes` or `grants`), `rule` or `code`; picks one of its `outputs`), `build` (shown as AI Work; mode `text`: one AI answer into `{result}`; mode `agent`: an AI agent run in a folder or git `workspace`), `action` (calls a connection's `tool` with `input`, or a `function`), `monitor` (checks a read tool every `everySec` until a rule picks an output), `ask` (asks you `question`; its `outputs` are your choices), `join` and `wait`.
 
 AI steps may read connections listed in `grants` (read only). Only actions write.
 
@@ -358,7 +358,7 @@ pipelines:
     steps:
       - id: what
         name: What is it?
-        kind: triage
+        kind: decision
         method: ai
         prompt: "Someone asked the bot in Slack: {body}\n\nIs it a request for a joke, a bug report, a feature idea, or something else?"
         outputs: [joke, bug, feature, other]
@@ -388,7 +388,7 @@ pipelines:
         y: 110
       - id: which-app
         name: Which app?
-        kind: triage
+        kind: decision
         method: ai
         prompt: "This was reported to the bot: {body}\n\nApp A is the game client. App B is the website. Which app is it about?"
         outputs: [app-a, app-b, unknown]
@@ -396,7 +396,7 @@ pipelines:
         y: 330
       - id: app-a-kind
         name: App A triage
-        kind: triage
+        kind: decision
         method: ai
         grants: [{ connector: github }]
         prompt: "This is about App A: {title}\n{body}\n\nSearch App A's open issues to see whether it's already reported. Decide whether it's a bug, a feature, or already reported, and rate how severe it is. If it's already reported, give the issue's ref (owner/name#number) as duplicate_of."
@@ -408,7 +408,7 @@ pipelines:
         y: 440
       - id: severe
         name: Severe?
-        kind: triage
+        kind: decision
         method: rule
         rules: [{ if: "severity in ['high', 'critical']", then: "fix now" }]
         else: backlog
@@ -480,7 +480,7 @@ pipelines:
         y: 330
       - id: from-github
         name: From GitHub?
-        kind: triage
+        kind: decision
         method: rule
         rules: [{ if: "source == 'issues'", then: "yes" }]
         else: "no"
