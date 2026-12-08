@@ -570,6 +570,16 @@ The GitHub connector, git workspaces, `git-push` and the examples are described 
 - `install-token` (the CLI's key to the pipe);
 - `logs/`.
 
+### Worktree folders
+
+A git workspace's worktree goes in `<folder>/<item>-<step>` for a project with `worktrees.where:
+folder`, in `<checkout>.worktrees/<item>-<step>` for `beside`, and otherwise (`data`, the default)
+in the app's default worktree folder: the `worktrees.defaultFolder` setting (Settings → App;
+`worktrees.get`/`worktrees.set`; CLI `ns worktree-folder [path|--clear]`) as
+`<defaultFolder>/<project id>/<item>-<step>`, or `<home>/workspaces/<item>/<step>` when it isn't
+set. The worktree's folder is saved with the item, so changing a setting only moves new ones and
+clean-up always finds the old ones.
+
 ### Data retention
 
 Cost, timing, the run's path and timeline records are kept forever. Settings → App shows both

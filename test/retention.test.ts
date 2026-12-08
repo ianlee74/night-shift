@@ -136,6 +136,17 @@ describe("transcript retention", () => {
     await expect(cmd("retention.set", { transcriptDays: -1 })).rejects.toThrow(/0 or more/);
   });
 
+  it("the app's default worktree folder is saved as a full path, and empty clears it", async () => {
+    const { e, dir, cmd } = setup();
+    expect(await cmd("worktrees.get")).toEqual({ folder: null, dataFolder: path.join(dir, "workspaces") });
+    const root = path.join(os.tmpdir(), "ns-wt-root");
+    expect(await cmd("worktrees.set", { folder: `  ${root} ` })).toMatchObject({ folder: root });
+    expect(e.worktreeFolder).toBe(root);
+    await expect(cmd("worktrees.set", { folder: "relative/wt" })).rejects.toThrow(/full path/);
+    expect(await cmd("worktrees.set", { folder: "" })).toMatchObject({ folder: null });
+    expect(e.worktreeFolder).toBeUndefined();
+  });
+
   it("the engine prunes on its own as it ticks", () => {
     const { e, s, clock, item, has } = setup();
     s.setSetting("retention.transcriptDays", 1);
