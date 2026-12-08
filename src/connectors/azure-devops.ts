@@ -324,7 +324,7 @@ export default defineConnector({
         assignedTo: identity(f["System.AssignedTo"]) || null,
         author: identity(f["System.CreatedBy"]),
         created_at: String(f["System.CreatedDate"] ?? ""),
-        url: j._links?.html?.href ?? `${(client && cfg.serverUrl) || baseOf(cfg)}/${enc(project)}/_workitems/edit/${j.id}`,
+        url: j._links?.html?.href ?? `${baseOf(cfg)}/${enc(project)}/_workitems/edit/${j.id}`,
       };
     };
     /** A work item, checked to be in the pipeline's project's Azure DevOps projects. */
@@ -456,8 +456,12 @@ export default defineConnector({
       }
       return b;
     };
-    /** Comment ids name the thread and the comment in it: thread × 1000 + comment. */
-    const prCommentId = (thread: number, comment: number) => thread * 1000 + comment;
+    /** Comment ids name the thread and the comment in it: thread × 1,000,000 + comment. */
+    const THREAD = 1_000_000;
+    const prCommentId = (thread: number, comment: number) => {
+      if (comment >= THREAD) throw new Error(`Comment ${comment} in thread ${thread} is past what Night Shift can name`);
+      return thread * THREAD + comment;
+    };
 
     // ───────────── intake ─────────────
 
@@ -481,7 +485,7 @@ export default defineConnector({
           const project = projectOf(r.repo);
           const closed = await closedStates(project);
           const ids = await queryIds(project, wiqlFor(plan, project, closed, extraWiql));
-          const found = (await getWIs(ids)).sort((a, b) => a.created_at.localeCompare(b.created_at));
+          const found = (await getWIs(ids)).filter((w) => plan.wiMatches(w)).sort((a, b) => a.created_at.localeCompare(b.created_at));
           for (const w of found) {
             items.push({
               ref: wiRef(w),
@@ -620,7 +624,7 @@ export default defineConnector({
             const q = tool === "list_issues" ? `is:issue ${a.state === "all" ? "state:any" : `is:${a.state ?? "open"}`}${a.label ? ` label:"${String(a.label).replace(/"/g, "")}"` : ""}` : `is:issue is:open ${a.query}`;
             const plan = planSearch(q);
             const ids = await queryIds(project, wiqlFor(plan, project, await closedStates(project)), 100);
-            return Promise.all((await getWIs(ids)).map(issueSummary));
+            return Promise.all((await getWIs(ids)).filter((w) => plan.wiMatches(w)).map(issueSummary));
           }
           case "get_pr": {
             const { repo, number } = prRef(a.ref);
@@ -727,7 +731,7 @@ export default defineConnector({
           case "delete_comment": {
             if (isPR(a.ref)) {
               const { repo, number } = prRef(a.ref);
-              await req("DELETE", `${repoPath(repo)}/pullRequests/${number}/threads/${Math.floor(a.id / 1000)}/comments/${a.id % 1000}`);
+              await req("DELETE", `${repoPath(repo)}/pullRequests/${number}/threads/${Math.floor(a.id / THREAD)}/comments/${a.id % THREAD}`);
               return { deleted: a.id };
             }
             const w = await getWI(wiId(a.ref));

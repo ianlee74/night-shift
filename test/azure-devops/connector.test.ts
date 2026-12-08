@@ -77,6 +77,8 @@ describe("Azure DevOps connector intake", () => {
     expect(f.wiqls.at(-1)).toContain("AND ([Microsoft.VSTS.Common.Priority] <= 2)");
     await expect(poll({ search: "label:bug OR label:crash" })).rejects.toThrow(/don't understand "OR"/);
     await expect(poll({ search: "mentions:someone" })).rejects.toThrow(/can't search by "mentions"/);
+    f.addItem(2);
+    expect((await poll({ search: "no:label" })).map((i) => i.ref)).toEqual(["Game#2"]);
   });
 });
 

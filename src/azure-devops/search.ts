@@ -20,6 +20,8 @@ export interface AdoSearchPlan {
   repos: string[];
   /** WIQL conditions for work items, ANDed, without the project and state (added per project). */
   wiql: string[];
+  /** For work items: whether one matches what WIQL can't say (a work item with no tags). */
+  wiMatches(w: { tags: string[] }): boolean;
   /** For pull requests: whether one matches (the PR as the connector reads it). */
   prMatches(pr: PrFacts, me: string): boolean;
 }
@@ -90,6 +92,7 @@ export function planSearch(q: string, now: Date = new Date()): AdoSearchPlan {
   }
   const wiql: string[] = [];
   const prTests: ((pr: PrFacts, me: string) => boolean)[] = [];
+  const wiTests: ((w: { tags: string[] }) => boolean)[] = [];
   const issueOnly = (what: string) => {
     if (s.kind === "pr") throw new Error(`${what} is about work items: Azure DevOps pull requests don't have it`);
   };
@@ -110,7 +113,8 @@ export function planSearch(q: string, now: Date = new Date()): AdoSearchPlan {
         break;
       }
       case "no-label":
-        wiql.push("[System.Tags] = ''");
+        // WIQL compares tags only with CONTAINS: work items without tags are picked after the query.
+        wiTests.push((w) => w.tags.length === 0);
         prTests.push((pr) => pr.labels.length === 0);
         break;
       case "author":
@@ -199,8 +203,9 @@ export function planSearch(q: string, now: Date = new Date()): AdoSearchPlan {
   if (words.length) {
     const inWhere = s.conds.find((c) => c.id === "in")?.value ?? "title,body";
     if (inWhere.includes("comments")) throw new Error("Azure DevOps triggers can't search comments: look in the title or the body");
-    const fields = [inWhere.includes("title") ? "[System.Title]" : "", inWhere.includes("body") ? "[System.Description]" : ""].filter(Boolean);
-    for (const w of words) wiql.push(`(${fields.map((f) => `${f} CONTAINS ${lit(w)}`).join(" OR ")})`);
+    // Description is rich text (a long-text field): WIQL searches those with CONTAINS WORDS only.
+    const fields = [inWhere.includes("title") ? "[System.Title] CONTAINS" : "", inWhere.includes("body") ? "[System.Description] CONTAINS WORDS" : ""].filter(Boolean);
+    for (const w of words) wiql.push(`(${fields.map((f) => `${f} ${lit(w)}`).join(" OR ")})`);
     prTests.push((pr) => words.every((w) => (inWhere.includes("title") && pr.title.toLowerCase().includes(w.toLowerCase())) || (inWhere.includes("body") && pr.body.toLowerCase().includes(w.toLowerCase()))));
   }
   if (!typed) wiql.push(`[System.WorkItemType] NOT IN (${HIDDEN_TYPES.map(lit).join(", ")})`);
@@ -211,6 +216,7 @@ export function planSearch(q: string, now: Date = new Date()): AdoSearchPlan {
     state: s.state,
     repos,
     wiql,
+    wiMatches: (w) => wiTests.every((t) => t(w)),
     prMatches: (pr, me) => prTests.every((t) => t(pr, me)),
   };
 }
