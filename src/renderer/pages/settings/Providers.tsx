@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Empty, Err, Field, Loading, Modal, ModelChoices, SchemaForm, type ModelInfoLite, type ModelsByProvider } from "../../components";
 import { call, cls, LIVE, money, useAction, useCall } from "../../lib";
 import { usedBy, useAiData, type Routing } from "./Ai";
+import { day, modelRows, refreshNote } from "./models-view";
 import { ProviderIcon } from "./ProviderIcon";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
 import "./settings.css";
@@ -210,6 +211,8 @@ function ProviderEditor({
   const refresh = useAction();
   const [status, setStatus] = useState<Status | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [openFamilies, setOpenFamilies] = useState<Set<string>>(new Set());
+  const toggleFamily = (f: string) => setOpenFamilies((s) => (s.has(f) ? new Set([...s].filter((x) => x !== f)) : new Set([...s, f])));
   const listed = models?.[p.id];
   const own = { models: isNew ? [] : (listed?.models ?? []), empty: isNew ? "save the account to list its models" : !models ? "loading its models…" : listed?.error ? "its models can't be listed" : "it lists no models" };
   useEffect(() => setV(p), [p]);
@@ -282,12 +285,22 @@ function ProviderEditor({
           <div className="row">
             <h2 style={{ margin: 0 }}>Models</h2>
             <span className="grow" />
-            <button disabled={refresh.busy} onClick={() => void refresh.run(() => call<ModelsByProvider>("models.list", { provider: p.id, refresh: true })).then((r) => r && models && setModels({ ...models, ...r }))}>
+            <button
+              disabled={refresh.busy}
+              title="Lists its models again and reads their prices from the vendor's price page."
+              onClick={() => {
+                const started = Date.now();
+                void refresh.run(() => call<ModelsByProvider>("models.list", { provider: p.id, refresh: true }), (r) => refreshNote(r[p.id], started, p.name)).then((r) => r && models && setModels({ ...models, ...r }));
+              }}
+            >
               {refresh.busy ? "Loading…" : `Refresh from ${p.name}`}
             </button>
           </div>
-          <p className="dim small">Turn a model off to stop it being offered anywhere. Prices are dollars per million tokens (per image for images); a model without one records its calls as "cost unknown". Open a model to correct what it can do or its price.</p>
+          <p className="dim small">
+            Turn a model off to stop it being offered anywhere. Prices are dollars per million tokens (per image for images), read from the vendor's price page when you refresh; a model without one records its calls as "cost unknown". Open a model to correct what it can do or its price. A name like <span className="mono">opus</span> follows the newest version: show its versions to see or pick a fixed one.
+          </p>
           <Err error={refresh.error} />
+          {refresh.done && <p className="ok-text small">{refresh.done}</p>}
           {listed?.error && <p className="bad">{listed.error}</p>}
           {!models ? (
             <Loading />
@@ -306,9 +319,23 @@ function ProviderEditor({
                 </tr>
               </thead>
               <tbody>
-                {own.models.map((m) => (
-                  <ModelRow key={m.id} provider={p.id} m={m} used={usedBy(routing?.chains, routing?.routing, p.id, m)} onSaved={reloadModels} />
-                ))}
+                {modelRows(own.models)
+                  // A family's versions show only while it's open.
+                  .filter((row) => row.kind !== "model" || !row.version || openFamilies.has(row.version))
+                  .map((row) =>
+                  row.kind === "model" ? (
+                    <ModelRow key={row.m.id} provider={p.id} m={row.m} version={row.version} pointedBy={row.pointedBy} used={usedBy(routing?.chains, routing?.routing, p.id, row.m)} onSaved={reloadModels} />
+                  ) : (
+                    <tr key={`versions-${row.family}`} className="model-versions-toggle">
+                      <td />
+                      <td colSpan={5}>
+                        <button className="ghost small" aria-expanded={openFamilies.has(row.family)} onClick={() => toggleFamily(row.family)}>
+                          {openFamilies.has(row.family) ? "Hide" : "Show"} {row.count} {row.count === 1 ? "version" : "versions"} of {row.family}
+                        </button>
+                      </td>
+                    </tr>
+                  ),
+                )}
               </tbody>
             </table>
           )}
@@ -357,41 +384,88 @@ function ProviderEditor({
   );
 }
 
+
+const tokensShort = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : n >= 1000 ? `${n / 1000}K` : String(n));
+
+/** A rate per million tokens; 0 is "free" (TypeSafe's output tokens). */
+const rate = (v: number | undefined) => (v === 0 ? "free" : money(v ?? 0));
+
 const priceText = (m: ModelInfoLite) => {
   const pr = m.price ?? {};
-  if (typeof pr.input === "number" || typeof pr.output === "number") return `${money(pr.input ?? 0)} / ${money(pr.output ?? 0)}`;
+  if (typeof pr.input === "number" || typeof pr.output === "number") return `${rate(pr.input)} / ${rate(pr.output)}`;
   if (typeof pr.image === "number") return `${money(pr.image)} an image`;
   return null;
 };
 
-function ModelRow({ provider, m, used, onSaved }: { provider: string; m: ModelInfoLite; used: string[]; onSaved(): void }) {
+const priceSource = (m: ModelInfoLite) =>
+  m.priceFrom === "owner"
+    ? "set by you"
+    : m.priceFrom === "vendor"
+      ? `vendor's price page, ${day(m.priceAt)}`
+      : m.priceFrom === "earlier"
+        ? `vendor's price page, ${day(m.priceAt)} (not readable since)`
+        : m.priceFrom === "built-in"
+          ? "Night Shift's copy (the vendor's page couldn't be read)"
+          : null;
+
+/** The edit fields: base rates, image, and the long-context rates ("lc." keys). */
+const LC_KEYS = [
+  { k: "above", label: "Prompt over (tokens)" },
+  { k: "input", label: "In" },
+  { k: "output", label: "Out" },
+  { k: "cacheRead", label: "Cache read" },
+  { k: "cacheWrite", label: "Cache write" },
+] as const;
+const str = (v: number | undefined) => (v !== undefined ? String(v) : "");
+function fieldsOf(p: ModelInfoLite["price"]): Record<string, string> {
+  const f: Record<string, string> = {};
+  for (const { k } of PRICE_KEYS) f[k] = str(p?.[k]);
+  for (const { k } of LC_KEYS) f[`lc.${k}`] = str(p?.longContext?.[k]);
+  return f;
+}
+const num = (s: string | undefined) => (s !== undefined && s !== "" && Number.isFinite(Number(s)) && Number(s) >= 0 ? Number(s) : undefined);
+
+function ModelRow({ provider, m, used, version, pointedBy, onSaved }: { provider: string; m: ModelInfoLite; used: string[]; version?: string; pointedBy?: string[]; onSaved(): void }) {
   const act = useAction();
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState<Record<string, string>>({});
-  const reset = () => setPrice(Object.fromEntries(PRICE_KEYS.map(({ k }) => [k, m.price?.[k] !== undefined ? String(m.price[k]) : ""])));
+  const reset = () => setPrice(fieldsOf(m.price));
   useEffect(reset, [JSON.stringify(m.price)]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = priceText(m);
-  const dirty = PRICE_KEYS.some(({ k }) => (price[k] ?? "") !== (m.price?.[k] !== undefined ? String(m.price[k]) : ""));
+  const source = shown ? priceSource(m) : null;
+  const lc = m.price?.longContext;
+  const dirty = JSON.stringify(price) !== JSON.stringify(fieldsOf(m.price));
   const tag = (cap: string, on: boolean) => {
     const caps = on ? [...m.capabilities, cap] : m.capabilities.filter((c) => c !== cap);
     void act.run(() => call("models.tag", { provider, model: m.id, capabilities: caps })).then((r) => r && onSaved());
   };
   const savePrice = () => {
-    const p: Partial<Record<PriceKey, number>> = {};
-    for (const { k } of PRICE_KEYS) if (price[k] !== "" && price[k] !== undefined && Number.isFinite(Number(price[k]))) p[k] = Number(price[k]);
+    const p: Partial<Record<PriceKey, number>> & { longContext?: Record<string, number> } = {};
+    for (const { k } of PRICE_KEYS) if (num(price[k]) !== undefined) p[k] = num(price[k]);
+    const above = num(price["lc.above"]);
+    const rates = Object.fromEntries(LC_KEYS.filter(({ k }) => k !== "above" && num(price[`lc.${k}`]) !== undefined).map(({ k }) => [k, num(price[`lc.${k}`])!]));
+    if (above && Object.keys(rates).length) p.longContext = { above, ...rates };
     void act.run(() => call("models.price", { provider, model: m.id, price: Object.keys(p).length ? p : null })).then((r) => r && onSaved());
   };
   return (
     <>
-      <tr className={cls(m.hidden && "dim")} data-testid={`model-${m.id}`}>
+      <tr className={cls(m.hidden && "dim", version && "model-version")} data-testid={`model-${m.id}`}>
         <td>
           <label className="toggle" title={m.hidden ? "Not offered in model lists" : "Offered in model lists"}>
             <input type="checkbox" aria-label={`Offer ${m.id}`} checked={!m.hidden} disabled={act.busy} onChange={(e) => void act.run(() => call("models.offer", { provider, model: m.id, offered: e.target.checked })).then((r) => r && onSaved())} />
           </label>
         </td>
         <td>
-          <div className="mono">{m.id}</div>
+          <div className="mono">
+            {m.id}
+            {pointedBy?.map((a) => (
+              <span key={a} className="badge" title={`${a} uses this version now`}>
+                {a} now
+              </span>
+            ))}
+          </div>
           {m.title && m.title !== m.id && <div className="dim small">{m.title}</div>}
+          {m.aliasOf && <div className="dim small">Follows the newest; now {m.aliasOf}</div>}
         </td>
         <td>
           <span className="caps-chips">
@@ -402,7 +476,15 @@ function ModelRow({ provider, m, used, onSaved }: { provider: string; m: ModelIn
             ))}
           </span>
         </td>
-        <td>{shown ?? <span className="badge amber">cost unknown</span>}</td>
+        <td>
+          {shown ?? <span className="badge amber">cost unknown</span>}
+          {lc && (
+            <div className="small">
+              over {tokensShort(lc.above)}: {rate(lc.input ?? m.price?.input)} / {rate(lc.output ?? m.price?.output)}
+            </div>
+          )}
+          {source && <div className="dim small">{source}</div>}
+        </td>
         <td className="small">
           {used.length ? used.join(", ") : <span className="dim">—</span>}
           {m.hidden && used.length > 0 && <div className="warn-text small">Off, but still in a chain</div>}
@@ -439,9 +521,28 @@ function ModelRow({ provider, m, used, onSaved }: { provider: string; m: ModelIn
                     <input type="number" min={0} step="any" aria-label={`${label} price for ${m.id}`} value={price[k] ?? ""} onChange={(e) => setPrice({ ...price, [k]: e.target.value })} />
                   </label>
                 ))}
+              </div>
+              <div className="row">
+                <span className="dim small" title="Higher rates for a question whose prompt is longer than this. Agent runs are priced at the rates above.">
+                  Long prompts
+                </span>
+                {LC_KEYS.map(({ k, label }) => (
+                  <label key={k} className="small">
+                    {label}
+                    <br />
+                    <input type="number" min={0} step="any" aria-label={`Long-prompt ${label} for ${m.id}`} value={price[`lc.${k}`] ?? ""} onChange={(e) => setPrice({ ...price, [`lc.${k}`]: e.target.value })} />
+                  </label>
+                ))}
+              </div>
+              <div className="row">
                 <button disabled={!dirty || act.busy} onClick={savePrice}>
                   Save price
                 </button>
+                {m.priceFrom === "owner" && (
+                  <button className="ghost small" disabled={act.busy} title="Drops your price; the vendor's (from the last refresh) is used." onClick={() => void act.run(() => call("models.price", { provider, model: m.id, price: null })).then((r) => r && onSaved())}>
+                    Use the vendor's price
+                  </button>
+                )}
               </div>
               <Err error={act.error} />
             </div>

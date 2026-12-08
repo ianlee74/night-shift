@@ -444,15 +444,32 @@ function PairsField({ label, help, value, onChange }: { label: string; help?: st
 
 // ───────────────────────── ranked model choices ─────────────────────────
 
+export interface PriceRatesLite {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+export interface PriceLite extends PriceRatesLite {
+  image?: number;
+  longContext?: PriceRatesLite & { above: number };
+}
 export interface ModelInfoLite {
   id: string;
   title?: string;
   capabilities: string[];
-  price?: Record<string, number>;
+  price?: PriceLite;
+  /** vendor: read from the vendor; built-in: Night Shift's copy; earlier: an earlier read; owner: set by you. */
+  priceFrom?: "vendor" | "built-in" | "earlier" | "owner";
+  priceAt?: number;
+  /** An alias: the version it points to now. */
+  aliasOf?: string;
+  /** The family an alias and its versions share. */
+  family?: string;
   /** Turned off in Settings → AI: not offered in model lists. */
   hidden?: boolean;
 }
-export type ModelsByProvider = Record<string, { name: string; type: string; error?: string; models: ModelInfoLite[] }>;
+export type ModelsByProvider = Record<string, { name: string; type: string; error?: string; models: ModelInfoLite[]; listedAt?: number | null }>;
 export interface Choice {
   provider: string;
   model?: string;

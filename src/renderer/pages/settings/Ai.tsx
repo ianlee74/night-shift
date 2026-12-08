@@ -94,7 +94,7 @@ function StepSelect({ task, value, models, label, onChange, extra, selected }: {
           {g.none && <option value={`${g.pid}|`}>{`${g.name}: its default model`}</option>}
           {g.ms.map((m) => (
             <option key={m.id} value={`${g.pid}|${m.id}`} title={m.title}>
-              {`${g.name} · ${m.id}`}
+              {m.aliasOf ? `${g.name} · ${m.id} (newest, now ${m.aliasOf})` : `${g.name} · ${m.id}`}
             </option>
           ))}
         </optgroup>

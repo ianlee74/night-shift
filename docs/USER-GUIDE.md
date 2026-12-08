@@ -935,12 +935,33 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
 
 - **Check sign-in**, **Test (asks one question)** (asks only this account) and **Clear usage-limit
   pause**;
-- **Models**, from its vendor (**Refresh from** it): **Offer** (off: not offered in any model list,
-  nor picked by a module's capability request or `newest:`; a chain that names it still uses it),
-  what each **Can do** (`agent`, `ask`, `decide`, `vision`, `image-generation`, `long-context`,
-  `fast`, `cheap`), its **Price** per million tokens (per image for images; none: its calls record
-  "cost unknown"), and **Used by** (the jobs whose chains name it). **Edit** corrects what it can
-  do (**Use the vendor's tags** undoes that) or its price;
+- **Models**, from its vendor: **Offer** (off: not offered in any model list, nor picked by a
+  module's capability request or `newest:`; a chain that names it still uses it), what each **Can
+  do** (`agent`, `ask`, `decide`, `vision`, `image-generation`, `long-context`, `fast`, `cheap`),
+  its **Price** per million tokens (per image for images; none: its calls record "cost unknown"),
+  and **Used by** (the jobs whose chains name it). **Edit** corrects what it can do (**Use the
+  vendor's tags** undoes that) or its price (below);
+- **Refresh from** it lists the models again and reads their prices from the vendor's price page
+  (Anthropic's pricing page for `claude-code` and `anthropic`; TypeSafe's models page for
+  `typesafe`; `openai` has none, so you set its prices). The line under the button says what it
+  found, including when the vendor couldn't be reached and the list shown is from an earlier day.
+  The list is also refreshed by itself once a day;
+- **Versions:** a name that follows the newest model (`opus`, `sonnet` and `haiku` on Claude Code;
+  `jev-latest` and `jev-preview` on TypeSafe) shows which version it uses now ("Follows the newest;
+  now claude-opus-5-5"), and **Show N versions of …** lists that family's versions, each with its
+  own price ("opus now" marks the one in use). A chain step can name a version to stay on it.
+  Claude Code's names point at the family's highest version on Anthropic's pricing page;
+- Under each price, where it came from: **vendor's price page** with the day it was read; **(not
+  readable since)** when later refreshes couldn't read the page, so the earlier prices are kept;
+  **Night Shift's copy** when the page has never been read (Night Shift carries a copy of the
+  current models' prices for that); or **set by you**. A price you save in **Edit** wins over the
+  vendor's until you press **Use the vendor's price**. **Long prompts** sets higher rates for a
+  question whose prompt is over a number of tokens (Claude Haiku 5.5's prompts over 100K tokens,
+  for example; shown as "over 100K: …"). Agent runs add up many requests, so they're priced at the
+  base rates;
+- A call is priced by the version that answered (Claude Code and TypeSafe report it). A price you
+  set wins: on that version, else on a name pointing at it (a price set on `jev-latest` covers calls
+  answered by `jev-1.14.0`). Otherwise the vendor's price for that version, else for the name;
 - **Settings** (**Id**, **Name** and the service's own settings) and **Secrets**.
 
 A service's own default-model settings (**Default model**; Claude Code's **Model for questions**;
@@ -964,8 +985,8 @@ default-model settings picked. A provider file with such a list (an import) is m
 - **AI calls:** what is running now, and every recent call with its provider and model, **Why this
   model**, task, work item, step, tokens, cost, time and result, with an agent run's transcript.
 
-Where a cost comes from: **from the vendor** (billed), **from the price list** (tokens × your price
-in Settings → AI → Accounts & models), **API-equivalent** (what a subscription's usage would cost at API prices; not
+Where a cost comes from: **from the vendor** (billed), **from the price list** (tokens × the model's price
+in Settings → AI → Accounts & models: yours, else the vendor's), **API-equivalent** (what a subscription's usage would cost at API prices; not
 billed), or **cost unknown**.
 
 ### Budgets
