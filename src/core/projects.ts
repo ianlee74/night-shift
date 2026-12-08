@@ -55,12 +55,17 @@ export function branchPrefixOf(stepPrefix: string | undefined, p: ProjectConfig 
   return stepPrefix ?? p?.workspace?.worktrees.branchPrefix ?? DEFAULT_BRANCH_PREFIX;
 }
 
-/** The folder an item's worktree goes in (the repo's own folder is made inside it). */
-export function worktreeRoot(p: ProjectConfig | undefined, home: string, checkout: string | null, workId: number | string, stepId: string): string {
+/**
+ * The folder an item's worktree goes in (the repo's own folder is made inside it). A project left
+ * on the default ("data") uses the app's default worktree folder (Settings → App), one folder per
+ * project inside it, or Night Shift's data folder when that isn't set.
+ */
+export function worktreeRoot(p: ProjectConfig | undefined, home: string, checkout: string | null, workId: number | string, stepId: string, appFolder?: string): string {
   const wt = p?.workspace?.worktrees;
   const leaf = `${workId}-${stepId}`;
   if (wt?.where === "folder" && wt.folder) return path.join(wt.folder, leaf);
   if (wt?.where === "beside" && checkout) return path.join(path.dirname(path.resolve(checkout)), `${path.basename(path.resolve(checkout))}.worktrees`, leaf);
+  if (appFolder?.trim()) return p ? path.join(appFolder.trim(), p.id, leaf) : path.join(appFolder.trim(), leaf);
   return path.join(home, "workspaces", String(workId), stepId);
 }
 
@@ -158,11 +163,11 @@ export interface PreviewRepo {
 }
 
 /** What an agent step on one of the project's repos starts with: the Projects page's preview. */
-export function preview(p: ProjectConfig, home: string, repo: PreviewRepo | null, secretNames: string[]) {
+export function preview(p: ProjectConfig, home: string, repo: PreviewRepo | null, secretNames: string[], appFolder?: string) {
   const ws = p.workspace;
   const access = repo ? repoAccess(p, repo.connector, repo.repo) : null;
   const prefix = branchPrefixOf(undefined, p);
-  const root = worktreeRoot(p, home, repo?.path ?? null, "<item>", "<step>");
+  const root = worktreeRoot(p, home, repo?.path ?? null, "<item>", "<step>", appFolder);
   const folders = ws?.folders ?? [];
   const tools = runAccess(p, ["Read", "Glob", "Grep", "Edit", "Write"], false);
   return {

@@ -119,7 +119,8 @@ works in a git worktree (`src/core/git-workspace.ts`):
   `forPipeline`) and gives each an access level, `read < branch < push < pr < merge`. A worktree
   needs `branch`, `git-push` and `delete_branch` need `push`, `create_pr` and `close_pr` need
   `pr`, `approve_pr` and `merge_pr` need `merge`. Its `worktrees` settings choose where the
-  worktree goes (`data`, `beside` the checkout, or a `folder`), the branch prefix, a setup
+  worktree goes (`data`: the app's default worktree folder, `<folder>/<project id>`, set in
+  Settings → App, else the data folder; `beside` the checkout; or a `folder`), the branch prefix, a setup
   command run once in each new worktree, a cap on open worktrees, and how long a failed item's
   worktree is kept.
 

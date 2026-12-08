@@ -48,6 +48,13 @@ describe("project rules", () => {
     const at = (worktrees: unknown) => project({ worktrees });
     expect(worktreeRoot(at({ where: "folder", folder: "/wt" }), "/home", "/code/app", 7, "build")).toBe(path.join("/wt", "7-build"));
     expect(worktreeRoot(at({ where: "beside" }), "/home", "/code/app", 7, "build")).toBe(path.join(path.resolve("/code"), "app.worktrees", "7-build"));
+    // The app's default worktree folder: a folder per project, only for projects left on the default.
+    expect(worktreeRoot(at({}), "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt-root", "rr", "7-build"));
+    expect(worktreeRoot(project(), "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt-root", "rr", "7-build"));
+    expect(worktreeRoot(undefined, "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt-root", "7-build"));
+    expect(worktreeRoot(at({}), "/home", "/code/app", 7, "build", "  ")).toBe(path.join("/home", "workspaces", "7", "build"));
+    expect(worktreeRoot(at({ where: "folder", folder: "/wt" }), "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt", "7-build"));
+    expect(worktreeRoot(at({ where: "beside" }), "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join(path.resolve("/code"), "app.worktrees", "7-build"));
     expect(branchPrefixOf(undefined, at({ branchPrefix: "ns/" }))).toBe("ns/");
     expect(branchPrefixOf("mine/", at({ branchPrefix: "ns/" }))).toBe("mine/");
   });
@@ -70,6 +77,8 @@ describe("project rules", () => {
     expect(v.branch).toBe("ns/<item>-<title> from main");
     expect(v.setup).toBe("npm ci");
     expect(v.may).toEqual(["read", "branch", "push"]);
+    expect(v.cwd).toBe(path.join("/home", "workspaces", "<item>", "<step>", "app"));
+    expect(preview(p, "/home", { repo: "org/app", connector: "github", path: "/code/app", defaultBranch: "main" }, [], "/wt-root").cwd).toBe(path.join("/wt-root", "rr", "<item>-<step>", "app"));
   });
 
   it("runs the setup command with the project's variables, and reports a failure", { timeout: 30_000 }, async () => {
