@@ -70,6 +70,8 @@ export interface RunAccess {
   tools: string[];
   allowed: string[];
   addDirs: string[];
+  /** The folders besides the run's own it may change (for providers without path rules). */
+  writeDirs: string[];
 }
 
 /**
@@ -79,14 +81,14 @@ export interface RunAccess {
  */
 export function runAccess(p: ProjectConfig | undefined, tools: string[], ownTools: boolean, platform: NodeJS.Platform = process.platform): RunAccess {
   const ws = p?.workspace;
-  if (!ws) return { tools: [...tools], allowed: [...tools], addDirs: [] };
+  if (!ws) return { tools: [...tools], allowed: [...tools], addDirs: [], writeDirs: [] };
   const shell = ownTools ? [] : ws.shell.map((s) => `Bash(${s})`);
   const all = [...tools, ...shell];
   const edits = all.some((t) => t === "Edit" || t === "Write");
   const allowed = all.filter((t) => t !== "Edit" && t !== "Write");
   if (edits) allowed.push("Edit(./**)", ...ws.folders.filter((f) => f.write).map((f) => `Edit(${rulePath(f.path, platform)}/**)`));
   allowed.push(...ws.folders.map((f) => `Read(${rulePath(f.path, platform)}/**)`));
-  return { tools: [...new Set(all)], allowed: [...new Set(allowed)], addDirs: ws.folders.map((f) => f.path) };
+  return { tools: [...new Set(all)], allowed: [...new Set(allowed)], addDirs: ws.folders.map((f) => f.path), writeDirs: edits ? ws.folders.filter((f) => f.write).map((f) => f.path) : [] };
 }
 
 /** The project's variables plus its secrets (by name), for a run's environment. */

@@ -322,7 +322,10 @@ for a day per provider (`models.list --refresh`).
     prompt is `developer_instructions`; MCP servers are `-c mcp_servers.<name>={…}` with
     `required=true` and `default_tools_approval_mode="approve"` (the bridge enforces grants).
     Sandbox: `read-only` when every tool only reads (Read, Glob, Grep, LS, WebSearch, WebFetch) or
-    for a dry run, otherwise `workspace-write`. Tool rules aren't enforced finer than that.
+    for a dry run, otherwise `workspace-write`. Tool rules aren't enforced finer than that. In a
+    project with a workspace, its read-and-write folders are `--add-dir` (when writing), its
+    variables and secrets are in the environment, and secret values are hidden in the
+    transcript; its shell rules don't apply (the sandbox decides what runs).
   - Codex chooses its thread ids, so Night Shift keeps its own session id and maps it to the thread
     (`providers/<id>/threads.json`, else the transcript's `thread.started`). A resume is `codex exec
     resume <thread>`; a session with no thread starts fresh, and so does a resume that ends without a
