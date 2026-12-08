@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
-import { Empty, Err, Field, Loading, Modal, ModelChoices, ModelPick, SchemaForm, Toggle, type ModelsByProvider } from "../../components";
-import { call, cls, LIVE, useAction, useCall } from "../../lib";
+import { Empty, Err, Field, Loading, Modal, ModelChoices, SchemaForm, type ModelInfoLite, type ModelsByProvider } from "../../components";
+import { call, cls, LIVE, money, useAction, useCall } from "../../lib";
+import { usedBy, useAiData, type Routing } from "./Ai";
 import { ProviderIcon } from "./ProviderIcon";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
 import "./settings.css";
 import "./wizard/wizard.css";
 
 /**
- * Providers: the AI providers, a gallery of types to add (in place of the list, like Connectors), their status (checked when you press it, since it can use quota),
- * a test question, clearing a usage-limit pause, settings and secrets.
+ * Settings → AI → Accounts & models: the AI services (providers), a gallery of types to add, each
+ * one's sign-in, settings and secrets, its status (checked when you press it, since it can use
+ * quota), and its models: whether each is offered, what it can do, its price, and which jobs use it.
  */
 
 interface Provider {
@@ -17,17 +19,7 @@ interface Provider {
   type: string;
   config: unknown;
   isDefault: boolean;
-  failover?: Failover[];
 }
-interface Failover {
-  to: string;
-  model?: string;
-  tasks: string[];
-  maxDailyUsd?: number;
-  switchBack: boolean;
-}
-/** Task kinds an entry can be limited to (Settings → Models uses the same names). */
-const TASKS = ["understand", "build", "quick", "deliver", "monitor", "summarize", "decide", "image"];
 interface Status {
   ok: boolean;
   detail?: string;
@@ -37,19 +29,37 @@ interface Problem {
   key: string;
   text: string;
 }
+type Today = Record<string, { usd: number; held: { code: string; text: string } | null }>;
 
-export function ProvidersTab({ initial }: { initial?: string }) {
+const CAPS = ["agent", "ask", "decide", "vision", "image-generation", "long-context", "fast", "cheap"] as const;
+const PRICE_KEYS = [
+  { k: "input", label: "In" },
+  { k: "output", label: "Out" },
+  { k: "cacheRead", label: "Cache read" },
+  { k: "cacheWrite", label: "Cache write" },
+  { k: "image", label: "Image" },
+] as const;
+type PriceKey = (typeof PRICE_KEYS)[number]["k"];
+
+export function AccountsView({ initial }: { initial?: string }) {
   const list = useCall<Provider[]>("provider.list", {}, ["config.changed", "app.ready"]);
   const problems = useCall<Problem[]>("engine.attention", {}, [...LIVE, "provider.signed-out"]);
+  const today = useCall<Today>("provider.today", {}, [...LIVE, "provider.signed-out"]);
   const mods = useModules();
+  const ai = useAiData();
   const [sel, setSel] = useState<string | null>(initial ?? null);
   const [draft, setDraft] = useState<Provider | null>(null);
   const [adding, setAdding] = useState(false);
   if (list.error) return <Err error={list.error} />;
   if (!list.data) return <Loading />;
   const types = (mods.data?.types ?? []).filter((t) => t.kind === "provider");
-  const current = draft ?? list.data.find((p) => p.id === sel) ?? null;
+  const current = draft ?? list.data.find((p) => p.id === sel) ?? list.data[0] ?? null;
   const problemOf = (id: string) => (problems.data ?? []).find((p) => p.key === `provider:${id}` || p.key === `limit:${id}`)?.text;
+  const line = (p: Provider) => {
+    const t = today.data?.[p.id];
+    if (t?.held) return { text: t.held.code === "usage_limit" ? "Paused: usage limit" : t.held.code === "budget" ? "Over its budget" : "Signed out", bad: true };
+    return { text: `${p.type}${t?.usd ? ` · ${money(t.usd)} today` : ""}`, bad: false };
+  };
 
   if (adding) {
     return (
@@ -57,13 +67,13 @@ export function ProvidersTab({ initial }: { initial?: string }) {
         <div className="conn-gallery-head">
           <nav className="wiz-crumbs small dim" aria-label="Where you are">
             <button className="link" onClick={() => setAdding(false)}>
-              AI Providers
+              Accounts &amp; models
             </button>
             <span aria-hidden="true"> › </span>
             <span>Add</span>
           </nav>
           <h2>Which AI service should pipelines use?</h2>
-          <p className="dim">Pick one to set it up. You can add several and choose which one each kind of work uses, or fall back to another when one hits a limit.</p>
+          <p className="dim">Pick one to set it up. You can add several, then choose which one each job uses (Per job), and which one stands in when another hits a limit.</p>
         </div>
         <Err error={mods.error} />
         {!mods.data && !mods.error && <p className="dim">Loading…</p>}
@@ -101,7 +111,7 @@ export function ProvidersTab({ initial }: { initial?: string }) {
       list={
         <>
           <button className="primary" onClick={() => setAdding(true)} data-testid="provider-add">
-            Add provider…
+            Add account…
           </button>
           <ul className="pick-list">
             {draft && (
@@ -111,29 +121,29 @@ export function ProvidersTab({ initial }: { initial?: string }) {
                     <ProviderIcon type={draft.type} />
                   </span>
                   <span className="pick-text">
-                    <b>{draft.name || "New provider"}</b>
+                    <b>{draft.name || "New account"}</b>
                     <span className="dim small">{draft.type} · not saved</span>
                   </span>
                 </button>
               </li>
             )}
-            {list.data.map((p) => (
-              <li key={p.id}>
-                <button className={cls("pick", "pick-icon", p.id === current?.id && !draft && "on")} onClick={() => (setDraft(null), setSel(p.id))} data-testid={`provider-${p.id}`}>
-                  <span className="connector-badge">
-                    <ProviderIcon type={p.type} />
-                  </span>
-                  <span className="pick-text">
-                    <b>{p.name}</b>
-                    <span className="dim small">
-                      {p.type}
-                      {p.isDefault ? " · default" : ""}
+            {list.data.map((p) => {
+              const l = line(p);
+              return (
+                <li key={p.id}>
+                  <button className={cls("pick", "pick-icon", p.id === current?.id && !draft && "on")} onClick={() => (setDraft(null), setSel(p.id))} data-testid={`provider-${p.id}`}>
+                    <span className="connector-badge">
+                      <ProviderIcon type={p.type} />
                     </span>
-                  </span>
-                  {problemOf(p.id) && <span className="badge red">problem</span>}
-                </button>
-              </li>
-            ))}
+                    <span className="pick-text">
+                      <b>{p.name}</b>
+                      <span className={cls("small", l.bad ? "warn-text" : "dim")}>{l.text}</span>
+                    </span>
+                    {problemOf(p.id) && <span className="badge red">problem</span>}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </>
       }
@@ -143,37 +153,65 @@ export function ProvidersTab({ initial }: { initial?: string }) {
           key={draft ? `new:${draft.id}` : current.id}
           p={current}
           isNew={!!draft}
-          others={list.data.filter((x) => x.id !== current.id)}
           problem={problemOf(current.id)}
           type={types.find((t) => t.name === current.type)}
+          models={ai.models.data}
+          routing={ai.routing.data}
+          reloadModels={() => ai.reload()}
+          setModels={(m) => ai.models.setData(m)}
           onSaved={(id) => {
             setDraft(null);
             setSel(id);
             void list.reload();
+            ai.reload();
           }}
           onRemoved={() => {
             setSel(null);
             void list.reload();
+            ai.reload();
           }}
           onCancel={() => setDraft(null)}
         />
       ) : (
-        <Empty>Choose a provider, or add one. Providers are the AI services pipeline steps use (a subscription CLI or an API).</Empty>
+        <Empty>Add an account: the AI services pipeline steps use (a subscription sign-in or an API key).</Empty>
       )}
     </Split>
   );
 }
 
-function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, onCancel }: { p: Provider; isNew: boolean; others: Provider[]; type?: ModuleType; problem?: string; onSaved(id: string): void; onRemoved(): void; onCancel(): void }) {
+function ProviderEditor({
+  p,
+  isNew,
+  type,
+  problem,
+  models,
+  routing,
+  reloadModels,
+  setModels,
+  onSaved,
+  onRemoved,
+  onCancel,
+}: {
+  p: Provider;
+  isNew: boolean;
+  type?: ModuleType;
+  problem?: string;
+  models: ModelsByProvider | null;
+  routing: Routing | null;
+  reloadModels(): void;
+  setModels(m: ModelsByProvider): void;
+  onSaved(id: string): void;
+  onRemoved(): void;
+  onCancel(): void;
+}) {
   const [v, setV] = useState(p);
   const act = useAction();
   const check = useAction();
+  const refresh = useAction();
   const [status, setStatus] = useState<Status | null>(null);
   const [confirm, setConfirm] = useState(false);
-  // Every provider's listed models: this one's fill its own model fields, the others' its failover models.
-  const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
-  const listed = models.data?.[p.id];
-  const own = { models: isNew ? [] : (listed?.models ?? []), empty: isNew ? "save the provider to list its models" : !models.data ? "loading its models…" : listed?.error ? "its models can't be listed" : "it lists no models" };
+  const listed = models?.[p.id];
+  const own = { models: isNew ? [] : (listed?.models ?? []), empty: isNew ? "save the account to list its models" : !models ? "loading its models…" : listed?.error ? "its models can't be listed" : "it lists no models" };
   useEffect(() => setV(p), [p]);
   const dirty = isNew || JSON.stringify(v) !== JSON.stringify(p);
   return (
@@ -202,35 +240,8 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
         {act.done && !dirty && <p className="ok-text small">{act.done}</p>}
         {problem && <p className="bad-box">{problem}</p>}
         {!type && <p className="warn-box">The "{p.type}" provider type isn't installed.</p>}
-        <div className="row">
-          <Field label="Id">
-            <input className="mono" value={v.id} disabled={!isNew} onChange={(e) => setV({ ...v, id: e.target.value })} />
-          </Field>
-          <Field label="Name">
-            <input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} />
-          </Field>
-          <Toggle on={v.isDefault} onChange={(on) => setV({ ...v, isDefault: on })} label="Default provider" />
-        </div>
-        <ModelChoices.Provider value={own}>
-          <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
-        </ModelChoices.Provider>
-      </section>
-      <FailoverList value={v.failover ?? []} others={others} models={models.data} name={v.name} onChange={(failover) => setV({ ...v, failover })} />
-      {type && type.secrets.length > 0 && (
-        <section className="card">
-          {isNew ? (
-            <>
-              <h2>Secrets</h2>
-              <p className="dim">Save first, then set {type.secrets.join(" and ")} here.</p>
-            </>
-          ) : (
-            <Secrets scope="provider" id={p.id} names={type.secrets} help={type.secretHelp} />
-          )}
-        </section>
-      )}
-      {!isNew && (
-        <section className="card">
-          <h2>Status</h2>
+        {!isNew && (
+          <>
           <div className="row">
             <button disabled={check.busy} onClick={() => void check.run(() => call<Record<string, Status>>("provider.status", { name: p.id })).then((r) => r && setStatus(r[p.id] ?? null))}>
               Check sign-in
@@ -254,6 +265,7 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
               Clear usage-limit pause
             </button>
           </div>
+          <p className="dim small">When it hits a usage limit or a budget, each job moves to the next step of its chain (Per job), or waits until it resets.</p>
           <Err error={check.error} />
           {status && (
             <p className={status.ok ? "ok-text" : "bad"}>
@@ -262,11 +274,76 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
             </p>
           )}
           {check.done && <p className="ok-text small">{check.done}</p>}
+          </>
+        )}
+      </section>
+      {!isNew && (
+        <section className="card" data-testid={`models-${p.id}`}>
+          <div className="row">
+            <h2 style={{ margin: 0 }}>Models</h2>
+            <span className="grow" />
+            <button disabled={refresh.busy} onClick={() => void refresh.run(() => call<ModelsByProvider>("models.list", { provider: p.id, refresh: true })).then((r) => r && models && setModels({ ...models, ...r }))}>
+              {refresh.busy ? "Loading…" : `Refresh from ${p.name}`}
+            </button>
+          </div>
+          <p className="dim small">Turn a model off to stop it being offered anywhere. Prices are dollars per million tokens (per image for images); a model without one records its calls as "cost unknown". Open a model to correct what it can do or its price.</p>
+          <Err error={refresh.error} />
+          {listed?.error && <p className="bad">{listed.error}</p>}
+          {!models ? (
+            <Loading />
+          ) : !own.models.length ? (
+            <p className="dim small">{listed?.error ? "" : "It lists no models. Its own default model (above) is used."}</p>
+          ) : (
+            <table className="list models-table">
+              <thead>
+                <tr>
+                  <th>Offer</th>
+                  <th>Model</th>
+                  <th>Can do</th>
+                  <th>Price</th>
+                  <th>Used by</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {own.models.map((m) => (
+                  <ModelRow key={m.id} provider={p.id} m={m} used={usedBy(routing?.chains, routing?.routing, p.id, m)} onSaved={reloadModels} />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
+      <section className="card">
+        <h2>Settings</h2>
+        <div className="row">
+          <Field label="Id">
+            <input className="mono" value={v.id} disabled={!isNew} onChange={(e) => setV({ ...v, id: e.target.value })} />
+          </Field>
+          <Field label="Name">
+            <input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} />
+          </Field>
+        </div>
+        {/* Its own default-model settings only show when it lists no models to pick from in Per job. */}
+        <ModelChoices.Provider value={{ ...own, hide: own.models.length > 0 }}>
+          <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
+        </ModelChoices.Provider>
+      </section>
+      {type && type.secrets.length > 0 && (
+        <section className="card">
+          {isNew ? (
+            <>
+              <h2>Secrets</h2>
+              <p className="dim">Save first, then set {type.secrets.join(" and ")} here.</p>
+            </>
+          ) : (
+            <Secrets scope="provider" id={p.id} names={type.secrets} help={type.secretHelp} />
+          )}
         </section>
       )}
       {confirm && (
         <Modal title={`Remove ${p.name}?`} onClose={() => setConfirm(false)}>
-          <p>Model choices that name it will fall back to the next choice or the default provider.</p>
+          <p>Its steps are taken out of every job's chain; a job left with none uses Most work's chain again.</p>
           <div className="row">
             <span className="grow" />
             <button onClick={() => setConfirm(false)}>Keep it</button>
@@ -280,84 +357,97 @@ function ProviderEditor({ p, isNew, others, type, problem, onSaved, onRemoved, o
   );
 }
 
-/**
- * What happens when this provider hits a usage limit or a budget: try each entry in order, then
- * pause until it resets (always the last step).
- */
-function FailoverList({ value, others, models, name, onChange }: { value: Failover[]; others: Provider[]; models: ModelsByProvider | null; name: string; onChange(v: Failover[]): void }) {
-  const set = (i: number, f: Partial<Failover>) => onChange(value.map((x, j) => (j === i ? { ...x, ...f } : x)));
-  const move = (i: number, d: number) => {
-    const v = [...value];
-    const [x] = v.splice(i, 1);
-    v.splice(i + d, 0, x!);
-    onChange(v);
+const priceText = (m: ModelInfoLite) => {
+  const pr = m.price ?? {};
+  if (typeof pr.input === "number" || typeof pr.output === "number") return `${money(pr.input ?? 0)} / ${money(pr.output ?? 0)}`;
+  if (typeof pr.image === "number") return `${money(pr.image)} an image`;
+  return null;
+};
+
+function ModelRow({ provider, m, used, onSaved }: { provider: string; m: ModelInfoLite; used: string[]; onSaved(): void }) {
+  const act = useAction();
+  const [open, setOpen] = useState(false);
+  const [price, setPrice] = useState<Record<string, string>>({});
+  const reset = () => setPrice(Object.fromEntries(PRICE_KEYS.map(({ k }) => [k, m.price?.[k] !== undefined ? String(m.price[k]) : ""])));
+  useEffect(reset, [JSON.stringify(m.price)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = priceText(m);
+  const dirty = PRICE_KEYS.some(({ k }) => (price[k] ?? "") !== (m.price?.[k] !== undefined ? String(m.price[k]) : ""));
+  const tag = (cap: string, on: boolean) => {
+    const caps = on ? [...m.capabilities, cap] : m.capabilities.filter((c) => c !== cap);
+    void act.run(() => call("models.tag", { provider, model: m.id, capabilities: caps })).then((r) => r && onSaved());
   };
-  const free = others.filter((o) => !value.some((f) => f.to === o.id));
+  const savePrice = () => {
+    const p: Partial<Record<PriceKey, number>> = {};
+    for (const { k } of PRICE_KEYS) if (price[k] !== "" && price[k] !== undefined && Number.isFinite(Number(price[k]))) p[k] = Number(price[k]);
+    void act.run(() => call("models.price", { provider, model: m.id, price: Object.keys(p).length ? p : null })).then((r) => r && onSaved());
+  };
   return (
-    <section className="card">
-      <h2>When it hits a limit</h2>
-      <p className="dim small">
-        If {name || "this provider"} reaches its usage limit or a budget, Night Shift tries these in order, then pauses until it resets. Use only accounts you're entitled to use under
-        the vendor's terms; Night Shift doesn't hide or rotate accounts to get around limits.
-      </p>
-      {value.length === 0 && <p className="dim">Pause until it resets.</p>}
-      <ol className="stack">
-        {value.map((f, i) => {
-          const to = others.find((o) => o.id === f.to);
-          return (
-            <li key={f.to} className="card inner">
+    <>
+      <tr className={cls(m.hidden && "dim")} data-testid={`model-${m.id}`}>
+        <td>
+          <label className="toggle" title={m.hidden ? "Not offered in model lists" : "Offered in model lists"}>
+            <input type="checkbox" aria-label={`Offer ${m.id}`} checked={!m.hidden} disabled={act.busy} onChange={(e) => void act.run(() => call("models.offer", { provider, model: m.id, offered: e.target.checked })).then((r) => r && onSaved())} />
+          </label>
+        </td>
+        <td>
+          <div className="mono">{m.id}</div>
+          {m.title && m.title !== m.id && <div className="dim small">{m.title}</div>}
+        </td>
+        <td>
+          <span className="caps-chips">
+            {m.capabilities.map((c) => (
+              <span key={c} className="badge">
+                {c}
+              </span>
+            ))}
+          </span>
+        </td>
+        <td>{shown ?? <span className="badge amber">cost unknown</span>}</td>
+        <td className="small">
+          {used.length ? used.join(", ") : <span className="dim">—</span>}
+          {m.hidden && used.length > 0 && <div className="warn-text small">Off, but still in a chain</div>}
+        </td>
+        <td>
+          <button className="ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Close" : "Edit"}
+          </button>
+        </td>
+      </tr>
+      {open && (
+        <tr className="model-edit">
+          <td />
+          <td colSpan={5}>
+            <div className="stack">
               <div className="row">
-                <b>{to?.name ?? `${f.to} (missing)`}</b>
-                <span className="grow" />
-                <button disabled={i === 0} onClick={() => move(i, -1)} title="Earlier">
-                  ↑
-                </button>
-                <button disabled={i === value.length - 1} onClick={() => move(i, 1)} title="Later">
-                  ↓
-                </button>
-                <button onClick={() => onChange(value.filter((_, j) => j !== i))}>Remove</button>
-              </div>
-              <div className="row">
-                <Field label="Model">
-                  <ModelPick value={f.model} models={models?.[f.to]?.models ?? []} blank="Its own routing" empty={!models ? "loading its models…" : "it lists no models"} label="Model" onChange={(model) => set(i, { model })} />
-                </Field>
-                <Field label="Only while today's failover spend is under ($, blank: no limit)">
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={f.maxDailyUsd ?? ""}
-                    onChange={(e) => set(i, { maxDailyUsd: e.target.value === "" ? undefined : Number(e.target.value) })}
-                  />
-                </Field>
-                <Toggle on={f.switchBack} onChange={(on) => set(i, { switchBack: on })} label={`Switch back to ${name || "it"} when it resets`} />
-              </div>
-              <div className="row small">
-                <span className="dim">For:</span>
-                <Toggle on={f.tasks.length === 0} onChange={(on) => set(i, { tasks: on ? [] : ["understand"] })} label="every kind of work" />
-                {f.tasks.length > 0 &&
-                  TASKS.map((t) => (
-                    <label key={t} className="row" style={{ gap: 4 }}>
-                      <input type="checkbox" checked={f.tasks.includes(t)} onChange={(e) => set(i, { tasks: e.target.checked ? [...f.tasks, t] : f.tasks.filter((x) => x !== t) })} />
-                      {t}
+                <span className="dim small">Can do</span>
+                <div className="caps">
+                  {CAPS.map((c) => (
+                    <label key={c}>
+                      <input type="checkbox" checked={m.capabilities.includes(c)} disabled={act.busy} onChange={(e) => tag(c, e.target.checked)} /> {c}
                     </label>
                   ))}
+                </div>
+                <button className="ghost small" disabled={act.busy} onClick={() => void act.run(() => call("models.tag", { provider, model: m.id, capabilities: null })).then((r) => r && onSaved())}>
+                  Use the vendor's tags
+                </button>
               </div>
-            </li>
-          );
-        })}
-      </ol>
-      {free.length > 0 && (
-        <select value="" onChange={(e) => e.target.value && onChange([...value, { to: e.target.value, tasks: [], switchBack: true }])}>
-          <option value="">Add a provider to fail over to…</option>
-          {free.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name}
-            </option>
-          ))}
-        </select>
+              <div className="row">
+                {PRICE_KEYS.map(({ k, label }) => (
+                  <label key={k} className="small">
+                    {label}
+                    <br />
+                    <input type="number" min={0} step="any" aria-label={`${label} price for ${m.id}`} value={price[k] ?? ""} onChange={(e) => setPrice({ ...price, [k]: e.target.value })} />
+                  </label>
+                ))}
+                <button disabled={!dirty || act.busy} onClick={savePrice}>
+                  Save price
+                </button>
+              </div>
+              <Err error={act.error} />
+            </div>
+          </td>
+        </tr>
       )}
-      {value.length > 0 && <p className="dim small">Then: pause until it resets.</p>}
-    </section>
+    </>
   );
 }

@@ -195,9 +195,10 @@ function SuggestMeaning({ value, list }: { value: unknown; list: Suggestion[] })
 /**
  * The models a form's `suggest: "model"` fields pick from: the models of the provider being edited.
  * `empty` says why there are none (e.g. not saved yet); the field is then a locked dropdown. With
- * no context at all (a form that isn't a provider's), those fields are plain text boxes.
+ * no context at all (a form that isn't a provider's), those fields are plain text boxes. With
+ * `hide`, they aren't shown (Settings → AI: each job's chain names its model instead).
  */
-export const ModelChoices = createContext<{ models: ModelInfoLite[]; empty: string } | null>(null);
+export const ModelChoices = createContext<{ models: ModelInfoLite[]; empty: string; hide?: boolean } | null>(null);
 
 /** A model picked from a provider's listed models; a value saved earlier stays listed as "(saved)". */
 export function ModelPick({ value, models, blank, empty, label, onChange }: { value: string | undefined; models: ModelInfoLite[]; blank: string; empty: string; label?: string; onChange(v: string | undefined): void }) {
@@ -206,7 +207,7 @@ export function ModelPick({ value, models, blank, empty, label, onChange }: { va
     <select className="mono" aria-label={label} value={v} disabled={!models.length} title={models.length ? undefined : empty} onChange={(e) => onChange(e.target.value || undefined)}>
       <option value="">{models.length ? blank : `${blank} (${empty})`}</option>
       {v && !models.some((m) => m.id === v) && <option value={v}>{`${v} (saved)`}</option>}
-      {models.map((m) => (
+      {models.filter((m) => !m.hidden || m.id === v).map((m) => (
         <option key={m.id} value={m.id}>
           {m.title && m.title !== m.id ? `${m.title} (${m.id})` : m.id}
         </option>
@@ -270,6 +271,7 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
     }
     case "text":
     case "longtext":
+      if (widget === "text" && suggest === "model" && modelChoices?.hide) return null;
       if (widget === "text" && suggest === "model" && modelChoices)
         return (
           <Field label={label} help={help}>
@@ -447,11 +449,16 @@ export interface ModelInfoLite {
   title?: string;
   capabilities: string[];
   price?: Record<string, number>;
+  /** Turned off in Settings → AI: not offered in model lists. */
+  hidden?: boolean;
 }
 export type ModelsByProvider = Record<string, { name: string; type: string; error?: string; models: ModelInfoLite[] }>;
 export interface Choice {
   provider: string;
   model?: string;
+  /** A later step: only while today's spend on it standing in is under this. */
+  maxDailyUsd?: number;
+  switchBack?: boolean;
 }
 
 /**
@@ -492,7 +499,7 @@ export function ChoiceList({
   const need = capsFor(task);
   const options = (current?: Choice) => {
     const groups = Object.entries(models ?? {}).map(([pid, p]) => {
-      const ms = p.models.filter((m) => !need || m.capabilities.some((c) => need.includes(c)));
+      const ms = p.models.filter((m) => (!m.hidden || (current?.provider === pid && current.model === m.id)) && (!need || m.capabilities.some((c) => need.includes(c))));
       return { pid, name: p.name, ms };
     });
     const known = current && groups.some((g) => g.pid === current.provider && (!current.model || g.ms.some((m) => m.id === current.model)));
@@ -512,7 +519,7 @@ export function ChoiceList({
       </>
     );
   };
-  const anyOffered = Object.values(models ?? {}).some((p) => p.models.some((m) => !need || m.capabilities.some((c) => need.includes(c))));
+  const anyOffered = Object.values(models ?? {}).some((p) => p.models.some((m) => !m.hidden && (!need || m.capabilities.some((c) => need.includes(c)))));
   const move = (i: number, d: number) => {
     const next = [...value];
     const [x] = next.splice(i, 1);
@@ -542,7 +549,7 @@ export function ChoiceList({
       </ol>
       {models && !anyOffered && need ? (
         <div className="warn-box">
-          No configured provider has a model tagged {need.join(" or ")}. Add a provider, or tag a model on the Models tab.
+          No account has a model tagged {need.join(" or ")}. Add one, or tag a model in Settings → AI → Accounts &amp; models.
         </div>
       ) : (
         <select

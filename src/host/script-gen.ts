@@ -385,7 +385,7 @@ export function scriptCommands(d: ScriptDeps): CommandTable {
         if (previous && previous.length > MAX_SCRIPT) throw new CommandFailure("bad_args", "The script is too long to send.");
         if (looksSecret(prompt) || looksSecret(feedback)) throw new CommandFailure("bad_args", "That looks like a password, key or token. Don't put secrets in the description: the script reads them from the connector's secrets, which you set in the next step.");
         if (previous && looksSecret(previous)) throw new CommandFailure("bad_args", "The script contains something that looks like a key or token, so it wasn't sent to the AI. Take it out of the file and give it to the script as a secret instead.");
-        if (!s.listConfig("provider").length) throw new CommandFailure("no_provider", "No AI provider is set up. Add one in Settings → AI Providers, then come back.");
+        if (!s.listConfig("provider").length) throw new CommandFailure("no_provider", "No AI provider is set up. Add one in Settings → AI → Accounts & models, then come back.");
         if (generating) throw new CommandFailure("busy", "A script is already being written; wait for it.");
         generating = true;
         try {

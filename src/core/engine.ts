@@ -122,6 +122,7 @@ export class Engine {
       for (const h of hints) this.recordCreated(workId, { connector, ref: `${h.tool} ${JSON.stringify(h.input)}`, title: h.summary, role: "change", created: true, undo: { tool: h.tool, input: h.input, summary: h.summary } });
     };
     this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock, d.home);
+    this.ai.migrateChains();
     this.ai.onSignedOut = (id, text) => this.publish("provider.signed-out", { id, name: this.store.getConfig("provider", id)?.name ?? id, text });
     this.bridges = new Bridges(this.gateway);
     this.machineId = this.store.setting<string | null>("machineId", null) ?? this.newMachineId();
