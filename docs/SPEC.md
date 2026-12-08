@@ -220,9 +220,14 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
 - **Where the cost comes from:**
   - `vendor`: a billed cost the vendor reported.
   - `api-equivalent`: a subscription (Claude Code or Codex) isn't billed. Claude Code reports what
-    it would cost; Codex reports tokens only, priced from the owner's price when one is set, and
+    it would cost; Codex reports tokens only, priced like `price` below when a price is known, and
     still marked `api-equivalent`.
-  - `price`: tokens × the owner's price for that model (Settings → AI → Accounts & models / `models.price`).
+  - `price`: tokens × the model's price (`AiGateway.priceOf`), for the model id the call recorded
+    (the version that answered), also tried without a date suffix. The owner's price (`models.price`)
+    on that id, else on an alias pointing at it, else on the version an alias points to; then the
+    listed prices in the same order. A question (one request) whose prompt, cache included, is over
+    `price.longContext.above` tokens uses the long-context rates; run usage, a sum of many requests,
+    never does.
   - `unknown`.
 - **Totals:** a work item's cost is the sum of every call made for it, cache tokens included. The
   canvas shows each step's average and 90th-percentile time and cost, and the overview each
@@ -230,8 +235,23 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
 
 ### Model routing
 
-No model ids are built into the app. Providers list their models at run time; the list is cached
+No model ids are built into the core. Providers list their models at run time; the list is cached
 for a day per provider (`models.list --refresh`).
+
+- **Prices and versions** (`src/providers/price-pages.ts`): the vendors' model endpoints carry no
+  prices, so `listModels` also reads the vendor's price page (Anthropic's pricing page; TypeSafe's
+  models page) and sets `price` and `priceFrom: "vendor"`. When the page can't be read (or has no
+  table it knows), the module uses its own copy of the current models' prices (`"built-in"`). On
+  each refresh the core stamps vendor prices with `priceAt`. A list built from the copy keeps an
+  earlier vendor read's prices (`"earlier"`), where its aliases pointed, and versions the copy
+  lacks. `models.list` marks an owner's price `"owner"` and gives each provider's `listedAt` (older
+  than a refresh: that refresh couldn't list). Pages are read with an 8-second limit and shared
+  between providers for 10 minutes (a failure for 1); `NIGHT_SHIFT_NO_PRICE_PAGES=1` turns reading
+  them off (the end-to-end smoke test).
+- An alias carries `aliasOf` (the version it points to now) and `family`; its versions are listed
+  too, with the same `family`. Claude Code lists `opus`, `sonnet` and `haiku` pointing at the
+  family's highest version on the price page, then each family's non-retired versions. TypeSafe
+  lists its API's names (the aliases) with the models page's alias table, then the page's versions.
 
 - **Task kinds ("jobs" in Settings → AI):** `default` (Most work), `understand` (AI Decide steps,
   `ctx.ai.ask`), `build`, `quick`, `deliver`, `monitor`, `summarize`, `decide`, `image`.
