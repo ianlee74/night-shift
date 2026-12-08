@@ -34,8 +34,10 @@ import "./assistant.css";
  * With a project chosen in the side menu, /status, /work, /needs and the figures sent with a
  * question or /analyze follow it, and a line under the header says so.
  *
- * /design-pipeline (or Pipelines → Design a pipeline…) turns the open conversation into a pipeline
- * design: from then on what's typed goes to the designer's AI (the host's design chat, given the
+ * /design-pipeline turns the open conversation into a pipeline design; Pipelines → Design a
+ * pipeline… starts a new conversation designing (or uses the open one if nothing's been typed in it);
+ * and when the owner asks the Assistant for a new pipeline, its answer carries a brief, and the
+ * conversation turns into a design started with that brief. Designing: from then on what's typed goes to the designer's AI (the host's design chat, given the
  * conversation so far), and its draft shows as a card with Import. Slash commands still work; Stop
  * designing goes back to plain questions. It's all one conversation, saved in History like any
  * other; reopened after the designer's chat is gone (a restart), the next message starts a new one
@@ -93,6 +95,8 @@ interface Answer {
   dropped?: string[];
   /** The pipeline the changes are for, and its fingerprint when asked (set here, not by the host). */
   editing?: { pipeline: string; base: string };
+  /** The owner asked for a new pipeline: the brief the designer is started with. */
+  design?: string;
 }
 /** A change to put in a pipeline's editor. */
 interface ChangeOffer {
@@ -521,12 +525,14 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       save(mine);
     };
     setAsking(true);
+    let design: string | undefined;
     try {
       const answer = await exec<Answer>("assistant.ask", { text: q.context ? `${q.text}\n\n${q.context}`.trim() : q.text, skill: q.skill, attach: q.attach, history: mine.history.slice(-8), project: project.id ?? undefined, editor: q.editor });
       if (q.editor && answer.changes?.length) answer.editing = { pipeline: q.editor.pipeline, base: fingerprint(q.editor.config) };
       const offered = answer.changes?.length ? `\n\n(Offered as buttons: ${answer.changes.map((c) => c.label).join("; ")}.)` : "";
       mine.history = [...mine.history, { who: "you", text: q.skill ? `/${q.skill} ${q.text}`.trim() : q.text }, { who: "ai", text: answer.text + offered }];
       land({ kind: "ai", answer });
+      design = answer.design?.trim() || undefined;
     } catch (e) {
       if ((e as Failed).code === "no_provider") land({ kind: "no-provider" });
       else land({ kind: "note", ai: true, tone: "bad", text: (e as Error).message, actions: [{ label: "Open AI calls", go: { page: "runs" } }] });
@@ -535,6 +541,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       asked.current = null;
       setAsking(false);
     }
+    return design ? { design, session: mine } : null;
   };
 
   // ── designing a pipeline ──
@@ -559,14 +566,39 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       return [...xs.filter((x) => x !== old), { id, kind: "draft", chat, draft: d } as Entry];
     });
 
-  /** Turns the open conversation into a pipeline design (Pipelines' button, or /design-pipeline). */
+  /** Turns the open conversation into a pipeline design (/design-pipeline, or the Assistant handing over). */
   const startDesign = useCallback(() => {
     setBrowsing(null);
     setPending(null);
     if (!designing) add({ kind: "design", on: true });
     input.current?.focus();
   }, [add, designing]);
-  useEffect(() => onDesignInAssistant(startDesign), [startDesign]);
+  /**
+   * The owner asked the Assistant for a new pipeline: the conversation the answer landed in turns
+   * into a design, started with the AI's brief. If the owner has moved to another conversation by
+   * then, that one gets a button instead.
+   */
+  const handOff = async (h: { design: string; session: Session } | null | undefined) => {
+    if (!h) return;
+    if (session.current !== h.session) {
+      addTo(h.session, { kind: "note", text: `The Assistant was going to start designing this pipeline:\n\n${h.design}`, actions: [{ label: "Design it", type: `/design-pipeline ${h.design}` }] });
+      return;
+    }
+    if (designing) return;
+    startDesign();
+    note(`Started designing a pipeline, with this brief:\n\n${h.design}`);
+    await designSay(h.design);
+  };
+  /** Pipelines → Design a pipeline…: a new conversation, designing (unless the open one is still empty). */
+  const designAnew = useCallback(() => {
+    const s = session.current;
+    if (s.entries.some((x) => x.kind === "you") || asked.current === s) {
+      show(newSession());
+      add({ kind: "design", on: true });
+      input.current?.focus();
+    } else startDesign();
+  }, [show, add, startDesign]);
+  useEffect(() => onDesignInAssistant(designAnew), [designAnew]);
 
   /** This conversation's design chat on the host: the one it has if that's still running, or a new one given the conversation and draft so far. */
   const designChat = async (s: Session): Promise<string> => {
@@ -883,7 +915,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         if (context) context += " The spend figures are already this project's.";
       }
     }
-    await askAi({ text: question, skill: s.name, attach, context: context || undefined });
+    await handOff(await askAi({ text: question, skill: s.name, attach, context: context || undefined }));
   };
 
   /** A plain question: sent straight to the AI with what the owner is looking at. */
@@ -898,7 +930,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     const shown = new Set(here.attach.filter((a) => a.cmd === "work.show").map((a) => (a.args as { id: number }).id));
     const attach: Attach[] = [...here.attach.filter((a) => !(editor && a.cmd === "pipeline.show")), { cmd: "engine.summary" }, { cmd: "engine.attention" }, ...ids.filter((id) => !shown.has(id)).map((id) => ({ cmd: "work.show", args: { id } }))];
     const context = [here.context, editor ? "It is open in the editor; its config there, with any unsaved changes, is attached as editor.pipeline." : "", await projectContext()].filter(Boolean).join(" ") || undefined;
-    return askAi({ text: q, attach, context, editor });
+    await handOff(await askAi({ text: q, attach, context, editor }));
   };
 
   const slash = async (name: string, rest: string) => {
