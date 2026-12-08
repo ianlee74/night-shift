@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Err, Field } from "../../components";
+import { Err, Field, SuggestInput } from "../../components";
 import { call, cls, since, useAction, useCall, useNav, useProject } from "../../lib";
 import { useModules, type CodeHostInfo } from "./shared";
 
@@ -367,15 +367,17 @@ function RepoAdder(props: { github: Connector[]; taken: Workspace["repos"]; onAd
             ))}
           </select>
         )}
-        <input className="mono grow" list="pj-repo-choices" aria-label="Repo to add" placeholder={conn?.host?.repoHint ?? "owner/name"} value={text} onChange={(e) => setText(e.target.value)} autoFocus data-testid="repo-add" />
-        <datalist id="pj-repo-choices">
-          {free.map((r) => (
-            <option key={r.repo} value={r.repo}>
-              {r.private ? "private" : "public"}
-              {r.path ? ` · ${r.path}` : ""}
-            </option>
-          ))}
-        </datalist>
+        <SuggestInput
+          className="mono grow"
+          aria-label="Repo to add"
+          placeholder={conn?.host?.repoHint ?? "owner/name"}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          offers={free.map((r) => ({ value: r.repo, hint: `${r.private ? "private" : "public"}${r.path ? ` · ${r.path}` : ""}` }))}
+          onPick={setText}
+          autoFocus
+          data-testid="repo-add"
+        />
         <button type="submit" disabled={!valid}>
           Add
         </button>

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
 import { applies, choicesOf, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
 import { cls } from "./lib";
 
@@ -167,17 +167,104 @@ export const Suggestions = createContext<Record<string, Suggestion[]>>({});
 const sugValue = (x: Suggestion) => (typeof x === "string" ? x : x.value);
 const sugLabel = (x: Suggestion) => (typeof x === "string" ? undefined : x.label);
 
-/** The datalist for a text box's suggestions, and what the typed value stands for (e.g. "#general"). */
-function SuggestList({ id, list }: { id: string; list: Suggestion[] }) {
-  if (!list.length) return null;
+/** A text box's suggestions in the app's own list: offered by label ("#general"), saved as the value. */
+const offersOf = (list: Suggestion[]): Offer[] => list.map((x) => ({ value: sugValue(x), label: sugLabel(x) }));
+
+/** One suggestion a text box offers: saved as `value`, shown by `label` (or the value), with a dim `hint`. */
+export type Offer = { value: string; label?: string; hint?: ReactNode };
+
+/**
+ * A text box with the app's own suggestion list below it, in place of the system's datalist pop-up.
+ * Typing filters the list; arrow keys move through it, Enter or a click picks one (`onPick`) and
+ * Escape closes it. Anything typed that isn't on the list still works.
+ */
+export function SuggestInput({ offers, onPick, ...input }: InputHTMLAttributes<HTMLInputElement> & { offers: Offer[]; onPick(value: string): void }) {
+  const [open, setOpen] = useState(false);
+  const [on, setOn] = useState(-1);
+  const list = useRef<HTMLUListElement>(null);
+  const id = useId();
+  const anchor = `--sg${id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const typed = String(input.value ?? "").trim().toLowerCase();
+  const shown = offers.filter((o) => !typed || o.value.toLowerCase().includes(typed) || !!o.label?.toLowerCase().includes(typed)).slice(0, 100);
+  const showing = open && shown.length > 0 && !(shown.length === 1 && shown[0]!.value.toLowerCase() === typed);
+  useEffect(() => {
+    const el = list.current;
+    if (!el?.showPopover) return;
+    if (showing && !el.matches(":popover-open")) el.showPopover();
+    if (!showing && el.matches(":popover-open")) el.hidePopover();
+  }, [showing]);
+  useEffect(() => setOn(-1), [typed]);
+  useEffect(() => {
+    if (on >= 0) list.current?.children[on]?.scrollIntoView({ block: "nearest" });
+  }, [on]);
+  const pick = (o: Offer) => {
+    onPick(o.value);
+    setOpen(false);
+    setOn(-1);
+  };
   return (
-    <datalist id={id}>
-      {list.map((x) => (
-        <option key={sugValue(x)} value={sugValue(x)} label={sugLabel(x)}>
-          {sugLabel(x)}
-        </option>
-      ))}
-    </datalist>
+    <>
+      <input
+        {...input}
+        style={{ ...input.style, anchorName: anchor } as CSSProperties}
+        role="combobox"
+        autoComplete="off"
+        aria-autocomplete="list"
+        aria-expanded={showing}
+        aria-controls={`${id}-list`}
+        aria-activedescendant={showing && on >= 0 ? `${id}-${on}` : undefined}
+        onChange={(e) => {
+          setOpen(true);
+          input.onChange?.(e);
+        }}
+        onClick={(e) => {
+          setOpen((o) => !o);
+          input.onClick?.(e);
+        }}
+        onBlur={(e) => {
+          setOpen(false);
+          input.onBlur?.(e);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            if (!showing) return setOpen(true);
+            const n = shown.length;
+            setOn((i) => (e.key === "ArrowDown" ? (i + 1) % n : i <= 0 ? n - 1 : i - 1));
+            return;
+          }
+          if (showing && e.key === "Enter" && on >= 0) {
+            e.preventDefault();
+            return pick(shown[on]!);
+          }
+          if (showing && e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            return setOpen(false);
+          }
+          input.onKeyDown?.(e);
+        }}
+      />
+      <ul ref={list} id={`${id}-list`} className="suggest-list" role="listbox" popover="manual" style={{ positionAnchor: anchor } as CSSProperties}>
+        {shown.map((o, i) => (
+          <li
+            key={o.value}
+            id={`${id}-${i}`}
+            role="option"
+            aria-selected={i === on}
+            className={i === on ? "on" : undefined}
+            onMouseDown={(e) => {
+              e.preventDefault(); // keep the focus in the box, so its blur doesn't run first
+              pick(o);
+            }}
+            onMouseEnter={() => setOn(i)}
+          >
+            <span>{o.label ?? o.value}</span>
+            {o.label && o.label !== o.value ? <span className="dim mono">{o.value}</span> : o.hint ? <span className="dim">{o.hint}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 /** A typed name ("builds", "#builds") that matches a labelled suggestion becomes its value. */
@@ -221,7 +308,6 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
   const suggest = (schema.suggest ?? s.suggest) as string;
   const suggestions = useContext(Suggestions)[suggest] ?? [];
   const modelChoices = useContext(ModelChoices);
-  const listId = useId();
   const label = `${labelOf(name, schema)}${required && s.default === undefined ? " *" : ""}`;
   const help = schema.description ?? s.description;
   const widget = widgetOf(name, schema);
@@ -284,8 +370,9 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
             <textarea rows={5} value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
           ) : (
             <>
-              <input
-                list={suggestions.length ? listId : undefined}
+              <SuggestInput
+                offers={offersOf(suggestions)}
+                onPick={(v) => onChange(v)}
                 value={(value as string) ?? ""}
                 placeholder={placeholder}
                 onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
@@ -294,7 +381,6 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
                   if (r !== value) onChange(r);
                 }}
               />
-              <SuggestList id={listId} list={suggestions} />
               <SuggestMeaning value={value} list={suggestions} />
             </>
           )}
@@ -344,7 +430,6 @@ const typeOfS = (s: JsonSchema) => (Array.isArray(s.type) ? s.type.find((t) => t
 /** A list of words or numbers: one box each, with Add and Remove. */
 function ListField({ label, help, items, value, fallback, onChange }: { label: string; help?: string; items: JsonSchema; value: unknown; fallback: unknown; onChange(v: unknown): void }) {
   const suggestions = useContext(Suggestions)[(items.suggest ?? unwrap(items).suggest) as string] ?? [];
-  const listId = useId();
   const set = Array.isArray(value);
   const list = (set ? value : Array.isArray(fallback) ? fallback : []) as unknown[];
   const num = typeOfS(unwrap(items)) !== "string";
@@ -356,11 +441,12 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
       {!set && list.length > 0 && <p className="field-help dim">Using the default.</p>}
       {list.map((x, i) => (
         <div className="row" key={i}>
-          <input
+          <SuggestInput
+            offers={num ? [] : offersOf(suggestions)}
+            onPick={(v) => save(list.map((y, j) => (j === i ? v : y)))}
             className="grow"
             type={num ? "number" : "text"}
             aria-label={`${label} ${i + 1}`}
-            list={!num && suggestions.length ? listId : undefined}
             value={x === undefined || x === null ? "" : String(x)}
             onChange={(e) => save(list.map((y, j) => (j === i ? (num ? Number(e.target.value) : e.target.value) : y)))}
             onBlur={() => {
@@ -374,7 +460,6 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
           </button>
         </div>
       ))}
-      {!num && <SuggestList id={listId} list={suggestions} />}
       <div className="row">
         <button type="button" onClick={() => onChange([...list, num ? 0 : ""])}>
           Add
