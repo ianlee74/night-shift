@@ -298,8 +298,18 @@ export const myProvider = {
   - `sessionScope()`: where sessions live, so another instance with the same scope can resume them.
   - `modelsComplete: false`, when `listModels` returns only aliases and other ids are still
     accepted.
+- **Models and prices from `listModels`:** each model can carry:
+  - `price`: dollars per million tokens (`input`, `output`, `cacheRead`, `cacheWrite`), per image
+    (`image`), and `longContext: {above, ...rates}` for a vendor that charges more for a long prompt.
+  - `priceFrom`: `"vendor"` when read from the vendor just now (e.g. its published price page), or
+    `"built-in"` when it's the module's own copy, used because the vendor's couldn't be read. Never
+    fail `listModels` because a price page can't be read. Night Shift keeps an earlier vendor read
+    over a built-in copy.
+  - `aliasOf` on an alias (the versioned id it points to now) and `family` on the alias and its
+    versions, so the models table groups them. List the versions too, after the aliases.
 - **Cost:** report the vendor's billed cost as `costSource: "vendor"` when it gives one.
-  Otherwise Night Shift prices tokens from the owner's price list.
+  Otherwise Night Shift prices tokens from the owner's price, else the listed one. Return the model
+  id that actually answered (`model`), so the call is priced by that version.
 
 ## Testing a module
 

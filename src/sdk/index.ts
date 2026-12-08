@@ -413,15 +413,37 @@ export interface ModelInfo {
   released?: string;
   /** Known price in dollars per million tokens, when the provider module knows it. */
   price?: Price;
+  /**
+   * Where `price` came from: `vendor`, read from the vendor just now (e.g. its price page);
+   * `built-in`, the module's own copy, used when the vendor's couldn't be read. Night Shift adds
+   * `earlier` (an earlier vendor read, kept when a later one failed) and `owner` (set by you).
+   */
+  priceFrom?: "vendor" | "built-in" | "earlier" | "owner";
+  /** When the vendor's price was read (ms). Set by Night Shift. */
+  priceAt?: number;
+  /** An alias (e.g. `opus`, `jev-latest`): the versioned id it points to now, listed too. */
+  aliasOf?: string;
+  /** The family an alias and its versions share (e.g. `opus`), so they're shown together. */
+  family?: string;
 }
 
-export interface Price {
+/** Dollars per million tokens (per image for `image`). */
+export interface PriceRates {
   input?: number;
   output?: number;
   cacheRead?: number;
   cacheWrite?: number;
+}
+
+export interface Price extends PriceRates {
   /** Dollars per image. */
   image?: number;
+  /**
+   * Higher rates for a request whose prompt (all input tokens, cache reads and writes included) is
+   * over `above` tokens. Applied to single-request calls (questions) only: an agent run's usage adds
+   * up many requests, so it is priced at the base rates.
+   */
+  longContext?: PriceRates & { above: number };
 }
 
 export interface ImageRequest {
@@ -445,7 +467,11 @@ export interface ProviderImpl {
   canAsk?(jsonSchema: object): boolean;
   run?(req: ProviderRunRequest): Promise<RunResult>;
   generateImage?(req: ImageRequest): Promise<ImageResult>;
-  /** The vendor's current models, asked at run time. No model ids are built into Night Shift. */
+  /**
+   * The vendor's current models, asked at run time (Refresh asks again). The core never holds a
+   * model id; a module may keep its own copy of the vendor's prices for when its price page can't
+   * be read (marked `priceFrom: "built-in"`).
+   */
   listModels?(): Promise<ModelInfo[]>;
   /** False when `listModels` gives only some of the ids the provider accepts (e.g. aliases). */
   modelsComplete?: boolean;

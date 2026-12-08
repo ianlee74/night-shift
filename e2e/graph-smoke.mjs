@@ -1,5 +1,6 @@
 // Electron smoke test for graph pipelines: the built app, a temp home (NIGHT_SHIFT_HOME), a fake
-// `claude`, and a local folder connection, so nothing reaches the network and no AI is paid for.
+// `claude`, and a local folder connection, so nothing reaches the network and no AI is paid for
+// (NIGHT_SHIFT_NO_PRICE_PAGES: model lists use the providers' own price copies).
 // A pipeline is made on the canvas's terms (pipeline.put), started, and a dropped file runs through
 // AI triage into a folder write. Then every page renders without a console error. Screenshots go to
 // <home>/shots. Run with `npm run e2e` (builds first); --keep keeps the temp folders.
@@ -19,7 +20,7 @@ const only = process.argv.includes("--engine-only");
 const shots = path.join(home, "shots");
 fs.mkdirSync(shots);
 
-const env = { ...process.env, NIGHT_SHIFT_HOME: home, FAKE_CLAUDE_LOG: path.join(home, "fake.log"), FAKE_CLAUDE_SESSIONS: path.join(home, "sessions") };
+const env = { ...process.env, NIGHT_SHIFT_HOME: home, NIGHT_SHIFT_NO_PRICE_PAGES: "1", FAKE_CLAUDE_LOG: path.join(home, "fake.log"), FAKE_CLAUDE_SESSIONS: path.join(home, "sessions") };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: (await import("electron")).default, args: [path.join(root, "out", "main", "index.js")], env, cwd: root });
 const logs = [];

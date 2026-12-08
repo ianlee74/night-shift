@@ -2,7 +2,8 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { defineProvider, type Capability, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
+import { defineProvider, type Capability, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
+import { ANTHROPIC_PRICES_COPY, byVersionDesc, readAnthropicPrices, type ClaudePrice } from "./price-pages.js";
 
 /**
  * Claude Code as an AI provider: `ask` is `claude -p` with a JSON schema, and `run` is a Claude Code
@@ -15,6 +16,26 @@ import { defineProvider, type Capability, type ProviderError, type ProviderRunRe
  * - Nothing prompts: `dontAsk` mode denies anything not on the run's allow list.
  * - Programs are spawned with argument arrays, never a shell.
  */
+
+const FAMILIES = ["opus", "sonnet", "haiku"];
+
+/**
+ * Claude Code's model list: an alias per family (`opus`, `sonnet`, `haiku`), pointing at the
+ * family's highest version on the price page (what Claude Code's alias picks), then each family's
+ * versions, newest first. Claude Code accepts either.
+ */
+export function claudeCodeModels(rows: ClaudePrice[], from: "vendor" | "built-in"): ModelInfo[] {
+  const caps: Capability[] = ["agent", "ask", "vision"];
+  const aliases: ModelInfo[] = [];
+  const versions: ModelInfo[] = [];
+  for (const family of FAMILIES) {
+    const vs = rows.filter((r) => r.family === family).sort(byVersionDesc);
+    const top = vs[0];
+    aliases.push({ id: family, title: `Claude ${family[0]!.toUpperCase()}${family.slice(1)} (newest)`, capabilities: caps, family, ...(top ? { aliasOf: top.id, price: top.price, priceFrom: from } : {}) });
+    for (const v of vs) versions.push({ id: v.id, title: v.name, capabilities: caps, family, price: v.price, priceFrom: from });
+  }
+  return [...aliases, ...versions];
+}
 
 export const DEFAULT_RUN_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"];
 const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch"]);
@@ -212,9 +233,10 @@ export default defineProvider({
       },
 
       modelsComplete: false,
-      /** Claude Code resolves its family aliases to the current model itself. */
+      /** Its family aliases (Claude Code resolves them itself) and each family's versions, priced from Anthropic's price page. */
       async listModels() {
-        return ["opus", "sonnet", "haiku"].map((id) => ({ id, title: `Claude ${id[0]!.toUpperCase()}${id.slice(1)} (newest)`, capabilities: ["agent", "ask", "vision"] as Capability[] }));
+        const read = await readAnthropicPrices(ctx.log);
+        return claudeCodeModels(read ?? ANTHROPIC_PRICES_COPY, read ? "vendor" : "built-in");
       },
 
       async status() {
