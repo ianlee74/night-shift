@@ -105,7 +105,7 @@ export const Step = z
     workspace: z
       .union([
         z.object({ type: z.literal("folder") }),
-        z.object({ type: z.literal("git"), connector: id.describe("The GitHub connection whose repo is checked out."), repo: z.string().optional(), branchPrefix: z.string().default("night-shift/") }),
+        z.object({ type: z.literal("git"), connector: id.describe("The GitHub connection whose repo is checked out."), repo: z.string().optional(), branchPrefix: z.string().optional().describe("Branch names start with this. Default: the project's, else night-shift/.") }),
       ])
       .optional(),
     tools: z.array(z.string()).optional().describe("AI Work agents: the tools it may use."),

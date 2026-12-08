@@ -1,0 +1,294 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import github from "../src/connectors/github.js";
+import { ProjectConfig } from "../src/core/config.js";
+import { Engine } from "../src/core/engine.js";
+import { MemorySecrets } from "../src/core/gateway.js";
+import { PipelineConfig } from "../src/core/graph.js";
+import { Registry } from "../src/core/modules.js";
+import { branchPrefixOf, connectorAllowed, needAccess, preview, repoAccess, rulePath, runAccess, runSetup, worktreeRoot } from "../src/core/projects.js";
+import { setGitHubFactoryForTests } from "../src/github/client.js";
+import { dispatch } from "../src/host/commands.js";
+import { engineCommands } from "../src/host/engine-commands.js";
+import { defineConnector, defineProvider, type ProviderRunRequest } from "../src/sdk/index.js";
+import { FakeGitHub } from "./github/fakes.js";
+
+/** A project's workspace: the repos, folders and connections its pipelines may use, and what agent runs start with. */
+
+const project = (workspace?: unknown) => ProjectConfig.parse({ id: "rr", name: "Harbor Lights", ...(workspace ? { workspace } : {}) });
+
+describe("project rules", () => {
+  it("limit nothing without a workspace", () => {
+    const p = project();
+    expect(repoAccess(p, "github", "org/app")).toBe("merge");
+    expect(connectorAllowed(p, "slack")).toBe(true);
+    expect(runAccess(p, ["Read", "Edit"], false)).toEqual({ tools: ["Read", "Edit"], allowed: ["Read", "Edit"], addDirs: [] });
+    expect(worktreeRoot(p, "/home", "/code/app", 7, "build")).toBe(path.join("/home", "workspaces", "7", "build"));
+    expect(branchPrefixOf(undefined, p)).toBe("night-shift/");
+  });
+
+  it("say how far steps may go in each repo, and what to change", () => {
+    const p = project({ repos: [{ connector: "github", repo: "org/app", access: "branch" }], connectors: ["discord"] });
+    expect(repoAccess(p, "github", "ORG/app")).toBe("branch");
+    expect(repoAccess(p, "github", "org/other")).toBeNull();
+    expect(() => needAccess(p, "github", "org/app", "branch", "work")).not.toThrow();
+    expect(() => needAccess(p, "github", "org/app", "push", "push a branch")).toThrow(/lets its steps branch in org\/app, and push a branch needs push. Change it in Settings → Projects/);
+    expect(() => needAccess(p, "github", "org/other", "read", "read it")).toThrow(/org\/other isn't in the project Harbor Lights/);
+    expect(connectorAllowed(p, "github")).toBe(true); // a repo's connection
+    expect(connectorAllowed(p, "discord")).toBe(true);
+    expect(connectorAllowed(p, "slack")).toBe(false);
+  });
+
+  it("put worktrees where the project says, with its branch prefix unless the step sets one", () => {
+    const at = (worktrees: unknown) => project({ worktrees });
+    expect(worktreeRoot(at({ where: "folder", folder: "/wt" }), "/home", "/code/app", 7, "build")).toBe(path.join("/wt", "7-build"));
+    expect(worktreeRoot(at({ where: "beside" }), "/home", "/code/app", 7, "build")).toBe(path.join(path.resolve("/code"), "app.worktrees", "7-build"));
+    expect(branchPrefixOf(undefined, at({ branchPrefix: "ns/" }))).toBe("ns/");
+    expect(branchPrefixOf("mine/", at({ branchPrefix: "ns/" }))).toBe("mine/");
+  });
+
+  it("let agents change files only in their folder and the read-and-write folders, and add the shell commands", () => {
+    const p = project({ folders: [{ path: "C:\\Art", write: false }, { path: "D:\\Notes\\", write: true }], shell: ["npm test:*"] });
+    const r = runAccess(p, ["Read", "Edit", "Write"], false, "win32");
+    expect(r.tools).toEqual(["Read", "Edit", "Write", "Bash(npm test:*)"]);
+    expect(r.allowed).toEqual(["Read", "Bash(npm test:*)", "Edit(./**)", "Edit(D:/Notes/**)", "Read(C:/Art/**)", "Read(D:/Notes/**)"]);
+    expect(r.addDirs).toEqual(["C:\\Art", "D:\\Notes\\"]);
+    // A step with its own tools list gets no shell commands from the project.
+    expect(runAccess(p, ["Read"], true, "win32").tools).toEqual(["Read"]);
+    expect(rulePath("/srv/notes/", "linux")).toBe("//srv/notes");
+  });
+
+  it("preview secrets by name only", () => {
+    const p = project({ repos: [{ connector: "github", repo: "org/app", access: "push" }], env: { NODE_ENV: "test" }, worktrees: { branchPrefix: "ns/", setup: "npm ci" } });
+    const v = preview(p, "/home", { repo: "org/app", connector: "github", path: "/code/app", defaultBranch: "main" }, ["API_KEY"]);
+    expect(v.env).toEqual(["NODE_ENV=test", "API_KEY=•••• (secret)"]);
+    expect(v.branch).toBe("ns/<item>-<title> from main");
+    expect(v.setup).toBe("npm ci");
+    expect(v.may).toEqual(["read", "branch", "push"]);
+  });
+
+  it("runs the setup command with the project's variables, and reports a failure", { timeout: 30_000 }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-setup-"));
+    try {
+      const ok = await runSetup(`node -e "require('fs').writeFileSync('out.txt', process.env.GREETING)"`, dir, { GREETING: "hi" });
+      expect(ok.ok).toBe(true);
+      expect(fs.readFileSync(path.join(dir, "out.txt"), "utf8")).toBe("hi");
+      const bad = await runSetup(`node -e "console.error('nope'); process.exit(3)"`, dir, {});
+      expect(bad).toMatchObject({ ok: false, output: "nope" });
+      const leak = await runSetup(`node -e "console.log('key=' + process.env.KEY)"`, dir, { KEY: "s3cr3t-value" }, { hide: ["s3cr3t-value"] });
+      expect(leak.output).toBe("key=[secret]");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("GitHub in a project", () => {
+  const make = (access: string) => {
+    const config = github.forPipeline!(github.configSchema!(z).parse({ repos: [{ repo: "org/app" }, { repo: "org/other" }] }), { repos: [{ repo: "org/app", access }], project: "Harbor Lights" });
+    return github.create({ id: "github", name: "GitHub", config, secret: async () => undefined, log: () => {}, z, changed: () => {} }) as Awaited<ReturnType<typeof github.create>>;
+  };
+
+  it("reaches only the project's repos", async () => {
+    const g = await make("merge");
+    await expect(g.call("list_prs", { repo: "org/other" })).rejects.toThrow(/"org\/other" isn't in the project Harbor Lights \(it has org\/app\)\. Change it in Settings → Projects\./);
+  });
+
+  it("refuses PRs and merges the project doesn't allow", async () => {
+    const g = await make("push");
+    await expect(g.call("create_pr", { repo: "org/app", head: "x", title: "t" })).rejects.toThrow(/lets its steps push in org\/app, and create_pr needs open PR/);
+    await expect(g.call("merge_pr", { ref: "org/app#3" })).rejects.toThrow(/merge_pr needs merge/);
+  });
+});
+
+// ── in the engine ──
+
+let gh: FakeGitHub;
+let runs: ProviderRunRequest[];
+let dirs: string[] = [];
+let dbs: DatabaseSync[] = [];
+beforeEach(() => {
+  runs = [];
+  gh = new FakeGitHub("bot");
+  setGitHubFactoryForTests(() => gh.asGitHub());
+});
+afterEach(() => {
+  setGitHubFactoryForTests(null);
+  for (const d of dbs) if (d.isOpen) d.close();
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  dirs = [];
+  dbs = [];
+});
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+const ai = defineProvider({
+  kind: "provider",
+  type: "fake-ai",
+  title: "Fake AI",
+  create: () => ({
+    ask: async () => ({ value: {} }),
+    run: async (req) => {
+      runs.push(req);
+      fs.appendFileSync(path.join(req.cwd, "fix.txt"), "fix\n");
+      return { text: "Fixed it.", sessionId: req.sessionId };
+    },
+  }),
+});
+
+const chat = defineConnector({
+  kind: "connector",
+  type: "chat",
+  title: "Chat",
+  intakeQuery: (z) => z.object({}),
+  create: () => ({ tools: () => [], call: async () => ({}), intake: { poll: async () => ({ items: [{ ref: "m1", title: "hello" }], cursor: null }) } }),
+});
+
+async function setup() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-pws-"));
+  dirs.push(home);
+  const origin = path.join(home, "origin.git");
+  const checkout = path.join(home, "app");
+  git(home, "init", "--bare", "-b", "main", origin);
+  git(home, "clone", "-q", origin, checkout);
+  git(checkout, "config", "user.email", "test@example.test");
+  git(checkout, "config", "user.name", "Test");
+  fs.writeFileSync(path.join(checkout, "README.md"), "App\n");
+  git(checkout, "add", "-A");
+  git(checkout, "commit", "-qm", "start");
+  git(checkout, "push", "-q", "origin", "HEAD:main");
+  for (const d of ["art", "notes", "wt"]) fs.mkdirSync(path.join(home, d));
+
+  const db = new DatabaseSync(path.join(home, "night-shift.db"));
+  dbs.push(db);
+  const reg = new Registry();
+  for (const m of [github, ai, chat]) reg.register(m);
+  const clock = { now: new Date(2026, 5, 1, 9, 0, 0).getTime() };
+  const secrets = new MemorySecrets();
+  const e = new Engine({ db, home, registry: reg, secrets, clock: () => clock.now });
+  const table = engineCommands({ engine: e, home, modulesDir: path.join(home, "modules"), reloadModules: async () => {} });
+  const call = async (cmd: string, args: unknown = {}) => {
+    const r = await dispatch(table, cmd, args, { origin: "cli" });
+    if (!r.ok) throw new Error(`${cmd}: ${r.error.message}`);
+    return r.result as any;
+  };
+  const settle = async (rounds = 8) => {
+    for (let i = 0; i < rounds; i++) {
+      clock.now += 61_000;
+      e.tick();
+      await e.idle();
+    }
+  };
+  await call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: { repos: [{ repo: "org/app", default: true, path: checkout, defaultBranch: "main" }] }, enabled: true } });
+  await call("connector.put", { config: { id: "chat", name: "Chat", type: "chat", config: {}, enabled: true } });
+  await call("provider.put", { config: { id: "ai", name: "AI", type: "fake-ai", config: {}, isDefault: true } });
+  const workspace = (over: Record<string, unknown> = {}) => ({
+    repos: [{ connector: "github", repo: "org/app", access: "branch" }],
+    folders: [{ path: path.join(home, "art") }, { path: path.join(home, "notes"), write: true }],
+    worktrees: { where: "folder", folder: path.join(home, "wt"), branchPrefix: "ns/", setup: `node -e "require('fs').writeFileSync('setup.txt', process.env.MODE + ':' + process.env.TOKEN)"` },
+    env: { MODE: "test" },
+    shell: ["npm test:*"],
+    ...over,
+  });
+  await call("project.put", { config: { id: "rr", name: "Harbor Lights", workspace: workspace() } });
+  await call("secret.set", { scope: "project", id: "rr", name: "TOKEN", value: "s3cret" });
+  await call(
+    "pipeline.put",
+    {
+      config: PipelineConfig.parse({
+        id: "fix",
+        name: "Fix",
+        project: "rr",
+        running: true,
+        retries: [],
+        triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
+        steps: [
+          { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "github", repo: "org/app" } },
+          { id: "push", name: "Push", kind: "action", function: "git-push" },
+        ],
+        edges: [{ from: "in", to: "build" }, { from: "build", to: "push" }],
+      }),
+    },
+  );
+  return { home, checkout, e, s: e.store, call, settle, workspace };
+}
+
+describe("a project's workspace in the engine", { timeout: 30_000 }, () => {
+  it("makes the worktree where the project says, runs its setup, and starts the agent with its folders, variables and shell commands", async () => {
+    const t = await setup();
+    const id = t.e.testItem("fix", undefined, { title: "Loot dupe" });
+    await t.settle();
+    const [run] = runs;
+    expect(run).toBeDefined();
+    expect(path.dirname(path.dirname(run!.cwd))).toBe(path.join(t.home, "wt"));
+    expect(fs.readFileSync(path.join(run!.cwd, "setup.txt"), "utf8")).toBe("test:s3cret");
+    expect(git(run!.cwd, "rev-parse", "--abbrev-ref", "HEAD")).toMatch(/^ns\/\d+-test-loot-dupe$/);
+    expect(run!.env).toEqual({ MODE: "test", TOKEN: "s3cret" });
+    expect(run!.addDirs).toEqual([path.join(t.home, "art"), path.join(t.home, "notes")]);
+    expect(run!.allowedTools).toContain("Bash(npm test:*)");
+    expect(run!.allowedTools).toContain("Edit(./**)");
+    expect(run!.allowedTools).not.toContain("Edit");
+    // Branch only: the push is refused, saying what to change.
+    t.e.release({ pipeline: "fix", step: "push" });
+    await t.settle(2);
+    const needs = t.s.listNeeds({ open: true, workId: id });
+    expect(needs.map((n) => n.question).join("\n")).toMatch(/lets its steps branch in org\/app, and push a branch needs push/);
+    // The open worktree is listed for the project, and the preview shows secrets by name only.
+    expect((await t.call("project.worktrees", { id: "rr" })).map((w: any) => w.dir)).toEqual([run!.cwd]);
+    expect((await t.call("project.preview", { id: "rr" })).env).toEqual(["MODE=test", "TOKEN=•••• (secret)"]);
+  });
+
+  it("holds a new worktree while the project has its most open", async () => {
+    const t = await setup();
+    const p = t.s.getConfig("project", "rr")!;
+    await t.call("project.put", { config: { ...p, workspace: { ...p.workspace, worktrees: { ...p.workspace!.worktrees, max: 1 } } } });
+    const a = t.e.testItem("fix", undefined, { title: "first" });
+    const b = t.e.testItem("fix", undefined, { title: "second" });
+    await t.settle();
+    expect(runs.length).toBe(1);
+    const waiting = t.e.runs.branches(runs[0]!.cwd.includes(`${a}-`) ? b : a);
+    expect(waiting.some((x) => /Waiting for a worktree: 1 are open in Harbor Lights/.test(x.reason ?? ""))).toBe(true);
+  });
+
+  it("refuses a connection the project leaves out, and says so before the pipeline starts", async () => {
+    const t = await setup();
+    await t.call("pipeline.put", {
+      config: PipelineConfig.parse({
+        id: "watch",
+        name: "Watch",
+        project: "rr",
+        running: false,
+        triggers: [{ id: "in", kind: "connector", connector: "chat", intervalSec: 60 }],
+        steps: [{ id: "w", name: "Wait", kind: "wait", waitSec: 1 }],
+        edges: [{ from: "in", to: "w" }],
+      }),
+    });
+    const problems = await t.call("pipeline.check", { id: "watch" });
+    expect(problems.map((x: any) => x.message)).toContain("The project Harbor Lights can't use Chat. Add it to the project in Settings → Projects, or move the pipeline to another project.");
+    await expect(t.call("pipeline.start", { id: "watch" })).rejects.toThrow(/can't use Chat/);
+    const p = t.s.getConfig("project", "rr")!;
+    await t.call("project.put", { config: { ...p, workspace: { ...p.workspace, connectors: ["chat"] } } });
+    await t.call("pipeline.start", { id: "watch" });
+    await t.settle(2);
+    expect(t.s.listWork().filter((w) => w.pipeline === "watch").length).toBe(1);
+  });
+
+  it("won't add a repo its connection doesn't have", async () => {
+    const t = await setup();
+    await expect(t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "github", repo: "org/nope" }] } } })).rejects.toThrow(/org\/nope isn't one of GitHub's repos/);
+  });
+
+  it("tries a worktree: made where the project's go, setup run, then removed", async () => {
+    const t = await setup();
+    const r = await t.call("project.try-worktree", { id: "rr", repo: "org/app" });
+    expect(r.ok).toBe(true);
+    expect(r.dir.startsWith(path.join(t.home, "wt"))).toBe(true);
+    expect(fs.existsSync(r.dir)).toBe(false);
+    expect(git(t.checkout, "worktree", "list")).not.toContain("wt");
+  });
+});

@@ -370,6 +370,12 @@ export interface ProviderRunRequest {
   allowedTools: string[];
   /** Tool permission rules that are always refused. */
   deniedTools?: string[];
+  /** Folders the run may use besides `cwd` (the project's folders). */
+  addDirs?: string[];
+  /** Environment variables to add for the run (the project's variables and secrets). */
+  env?: Record<string, string>;
+  /** Secret values (from `env`) to replace with [secret] in the transcript and the run's events. */
+  hide?: string[];
   mcpServers: Record<string, McpServer>;
   /** Where to append the raw transcript. */
   transcriptPath: string;

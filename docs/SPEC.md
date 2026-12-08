@@ -15,7 +15,7 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project?, running, triggers[], steps[], edges[], retries}` |
 | **Preset** | A configured step saved in the library. Placing one copies it. | `{id, name, description?, step}` |
 | **Provider** | An AI backend instance: Claude Code, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
-| **Project** | Groups pipelines, so the app can show (and pause) one project at a time, with its own budgets. | `{id, name, description?}` |
+| **Project** | Groups pipelines, so the app can show (and pause) one project at a time, with its own budgets. An optional workspace is its boundary: the repos (with an access level), folders and connections its pipelines may use, and what agent runs start with. | `{id, name, description?, workspace?: {repos[{connector, repo, access}], folders[{path, write}], connectors[], worktrees{where, folder?, branchPrefix?, setup?, max?, keepFailedDays?}, env, shell[]}}` |
 | **Work item** | One unit of work, stored in SQLite with its fields, branches, step runs, timeline, needs and AI calls. | |
 
 Connector types and providers declare the **secrets** an instance needs (`secrets: ["apiKey"]`)
@@ -42,6 +42,10 @@ but doesn't start.
   `connector` is read.
 - Owner-set calls (a schedule trigger's read tool, telling the owner about a question, an approval
   the owner approved) run as the owner.
+- **Project boundary.** When a pipeline's project has a `workspace`, the gateway refuses any
+  connector not in it (`refuse`, a `GrantError`; `check()` lists it as an error), and narrows
+  connectors that support it (GitHub: `pipelineSchema`/`forPipeline`) to the project's repos and
+  access levels. Telling the owner isn't project-limited. Rules live in `src/core/projects.ts`.
 
 ## 2. Pipelines and runs
 
@@ -410,6 +414,12 @@ also gets the one its provider's Default model / Model for questions / Default i
   (web search's `WebSearch`/`WebFetch` with domain rules).
 - **Tools:** an agent build gets its step's `tools`, else Read/Glob/Grep/Edit/Write in its folder;
   in a git worktree, those plus git status/diff/log/add/commit (no push).
+- **Project workspace:** in a project with a `workspace`, a run also gets `--add-dir` for each
+  folder, `Read(<folder>/**)` rules, and edit rules only for its own folder and the folders marked
+  `write` (bare `Edit`/`Write` are replaced with path rules); the project's `shell` rules unless
+  the step lists its own tools; and the project's `env` plus its secrets (scope `project`) in its
+  environment. Logs show only the variable names. A worktree's setup command runs once, before
+  the agent, with the same environment.
 - **Sessions:** a build's session id is saved before the run starts. After a restart or retry,
   Night Shift resumes the same session (`--resume`; after a restart, once you answer Retry); when the build is reached again (a rework),
   it resumes with your `{feedback}`. Transcripts are appended under `<home>/transcripts/`.
@@ -494,7 +504,9 @@ The GitHub connector, git workspaces, `git-push` and the examples are described 
     would only error under that shell's default Restricted execution policy, which Night Shift
     doesn't change). The uninstaller runs `ns completion uninstall`, which removes only that block.
     Installing again replaces the block; the profile's own lines and encoding are kept.
-- **Processes** are spawned with argument arrays only, never through a shell.
+- **Processes** are spawned with argument arrays only, never through a shell, except a project's
+  setup command (owner's text, `shell: true`, in the new worktree, with the project's env; its
+  output has the project's secret values replaced) and the project's `shell` Bash rules for agents.
 
 **Home:** `%LOCALAPPDATA%\night-shift-2`, or `night-shift-2-dev` for unpackaged runs, or
 `NIGHT_SHIFT_HOME` when set. It holds:

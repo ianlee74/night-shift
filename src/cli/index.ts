@@ -52,6 +52,9 @@ Usage: ns <command> [--json]
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> [--dry-run] (pipelines arrive stopped)
+  project worktrees <id>              Its items' open git worktrees
+  project preview <id> [repo]         What an agent step in it starts with (secrets by name only)
+  project try-worktree <id> <repo>    Makes a test worktree, runs the setup, removes it (no AI)
   work step <run id>                  One step run in full: input, output, AI and tool calls
   work release <branch id>            Lets a branch paused before a step go on
   example list                        Example pipeline files (\`ns call example.list --json\` has the YAML)
@@ -274,6 +277,18 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         return { cmd: `${a}.remove`, args: { id: need(c, "id") }, text: (r) => (r.removed ? "Removed." : "Nothing to remove.") };
     }
     if (a === "pipeline" && (b === "start" || b === "stop")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${r.running ? "running" : "stopped"}.` };
+    if (a === "project" && b === "worktrees")
+      return { cmd: "project.worktrees", args: { id: need(c, "id") }, text: (r: any[]) => (r.length ? table(r.map((x) => ({ item: x.workId, stage: x.stage, branch: x.branch, dir: x.dir })), ["item", "stage", "branch", "dir"]) : "No worktrees open.") };
+    if (a === "project" && b === "preview")
+      return {
+        cmd: "project.preview",
+        args: { id: need(c, "id"), ...(rest[0] ? { repo: rest[0] } : {}) },
+        text: (r) =>
+          [["cwd", r.cwd], ["branch", r.branch ?? "-"], ["setup", r.setup ?? "none"], ["write", r.write.join(", ")], ["read", r.read.join(", ") || "-"], ["env", r.env.join("  ") || "-"], ["shell", r.shell.join("  ") || "-"], ["may", r.may.join(", ") || "-"]]
+            .map(([k, v]) => `${String(k).padEnd(8)} ${v}`)
+            .join("\n"),
+      };
+    if (a === "project" && b === "try-worktree") return { cmd: "project.try-worktree", args: { id: need(c, "id"), repo: need(rest[0], "repo") }, text: (r) => `${r.ok ? "It worked" : "The setup failed"} (${Math.round(r.ms / 1000)}s).${r.output ? `\n${r.output}` : ""}` };
     if (a === "pipeline" && b === "check") return { cmd: "pipeline.check", args: { id: need(c, "id") }, text: (r) => (r.length ? r.map((x: any) => `${x.level}: ${x.message}`).join("\n") : "No problems.") };
     if (a === "pipeline" && b === "test")
       return { cmd: "pipeline.test-item", args: { id: need(c, "id"), title: need(rest[0], '"title"'), body: str(flags.body), trigger: str(flags.trigger) }, text: (r) => `Test item #${r.id} started. It stops before every action: ns work show ${r.id}` };

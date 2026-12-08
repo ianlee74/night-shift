@@ -222,7 +222,7 @@ export default defineProvider({
       },
 
       async run(req) {
-        const e = await env();
+        const e = { ...(await env()), ...(req.env ?? {}) };
         const first = await runOnce(req, e, req.resume);
         // A resume of a session that was never written (stopped before its first turn) starts fresh.
         if (req.resume && first.missingSession) {
@@ -271,6 +271,7 @@ export default defineProvider({
       const args = ["-p", "--output-format", "stream-json", "--verbose"];
       if (resume) args.push("--resume", req.sessionId);
       else args.push("--session-id", req.sessionId);
+      if (req.addDirs?.length) args.push("--add-dir", ...req.addDirs);
       args.push("--permission-mode", "dontAsk", "--permission-prompts", "none");
       args.push("--tools", [...new Set(tools.map((t) => t.replace(/\(.*$/, "")))].join(","));
       if (allowed.length) args.push("--allowedTools", allowed.join(","));
@@ -306,13 +307,17 @@ export default defineProvider({
 
       let buf = "";
       child.stdout!.setEncoding("utf8");
+      // Whole lines, so a secret value is never split between two writes.
+      const hide = req.hide?.filter((v) => v.length >= 4) ?? [];
+      const hidden = (s: string) => hide.reduce((a, v) => a.split(v).join("[secret]"), s);
       child.stdout!.on("data", (chunk: string) => {
-        out.write(chunk);
         buf += chunk;
         let i: number;
         while ((i = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, i).trim();
+          const raw = hidden(buf.slice(0, i + 1));
           buf = buf.slice(i + 1);
+          out.write(raw);
+          const line = raw.trim();
           if (line) onLine(line);
         }
       });
@@ -363,7 +368,9 @@ export default defineProvider({
         const done = (code: number) => {
           clearTimeout(timer);
           req.signal.removeEventListener("abort", onAbort);
-          if (buf.trim()) onLine(buf.trim());
+          if (buf) out.write(hidden(buf) + "\n");
+          if (buf.trim()) onLine(hidden(buf).trim());
+          st.stderr = hidden(st.stderr);
           out.write(JSON.stringify({ type: "nightshift_exit", code, stderr: st.stderr.slice(0, 2000) }) + "\n");
           out.end();
           if (mcpFile) fs.rmSync(mcpFile, { force: true });

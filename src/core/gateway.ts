@@ -32,7 +32,7 @@ export class MemorySecrets implements Secrets {
   }
 }
 
-export const secretName = (scope: "connector" | "worker" | "provider", id: string, name: string) => `${scope}:${id}:${name}`;
+export const secretName = (scope: "connector" | "worker" | "provider" | "project", id: string, name: string) => `${scope}:${id}:${name}`;
 
 export interface ToolCallLog {
   workId?: number;
@@ -86,6 +86,9 @@ export class Gateway {
   /** Told about every tool call, for the run's log. */
   onCall?: (c: ToolCallLog) => void;
 
+  /** Says why a pipeline may not use a connection (its project leaves it out), or null. */
+  refuse?: (pipeline: string, connector: string) => string | null;
+
   /** Told when a write for a work item says how to undo it (the result's `undo`). */
   onUndo?: (workId: number, connector: string, tool: string, hints: UndoHint[]) => void;
 
@@ -94,6 +97,8 @@ export class Gateway {
    * of the connector gets its own instance that reaches only that; every other caller shares one.
    */
   instance(id: string, pipeline?: string): Promise<ConnectorImpl> {
+    const refused = pipeline ? this.refuse?.(pipeline, id) : null;
+    if (refused) return Promise.reject(new GrantError(refused));
     const use = pipeline ? this.useFor(id, pipeline) : undefined;
     const key = use !== undefined ? `${id}\n${pipeline}` : id;
     let p = this.live.get(key);
