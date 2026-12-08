@@ -69,7 +69,7 @@ function List({ onOpen }: { onOpen(id: string): void }) {
           {project.name && <span> It goes in {project.name}.</span>}
         </p>
         <div className="row" style={{ gap: 8 }}>
-          <button onClick={designInAssistant} data-testid="design-pipeline" title="Opens the Assistant, where you say what you want and it designs the pipeline with you">
+          <button onClick={designInAssistant} data-testid="design-pipeline" title="Opens the Assistant in a new conversation, where you say what you want and it designs the pipeline with you">
             Design a pipeline…
           </button>
           <button onClick={() => setMaking("empty")} data-testid="new-empty">

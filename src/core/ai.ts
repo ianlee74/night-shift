@@ -241,8 +241,7 @@ export class AiGateway {
   /** A run's usage so far, priced (subscription usage stays marked as not billed). */
   private liveUsage(f: Inflight): Usage | undefined {
     if (!f.live) return undefined;
-    const u = this.costed(f.provider, f.model, f.live);
-    return u && f.live.costSource === "api-equivalent" && u.costSource === "price" ? { ...u, costSource: "api-equivalent" } : u;
+    return this.costed(f.provider, f.model, f.live);
   }
 
   private liveUsd(f: Inflight, includeEquivalent: boolean): number {
@@ -709,8 +708,10 @@ export class AiGateway {
    */
   private costed(provider: string, model: string | undefined, u: Usage | undefined, single = false): Usage | undefined {
     if (!u || u.costUsd !== undefined) return u;
+    // A subscription's usage (api-equivalent) stays marked as not billed, priced or not.
+    const equivalent = u.costSource === "api-equivalent";
     const base = this.priceOf(provider, model);
-    if (!base) return { ...u, costSource: "unknown" };
+    if (!base) return { ...u, costSource: equivalent ? "api-equivalent" : "unknown" };
     const prompt = (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
     const lc = single && base.longContext && prompt > base.longContext.above ? base.longContext : undefined;
     const p = lc ? { ...base, ...Object.fromEntries(Object.entries(lc).filter(([k, v]) => k !== "above" && v !== undefined)) } : base;
@@ -721,7 +722,7 @@ export class AiGateway {
       (u.cacheReadTokens ?? 0) * m * (p.cacheRead ?? p.input ?? 0) +
       (u.cacheWriteTokens ?? 0) * m * (p.cacheWrite ?? p.input ?? 0) +
       (u.images ?? 0) * (p.image ?? 0);
-    return { ...u, costUsd: cost, costSource: "price" };
+    return { ...u, costUsd: cost, costSource: equivalent ? "api-equivalent" : "price" };
   }
 
   /** Models configured on this machine and whether their provider is available now. */

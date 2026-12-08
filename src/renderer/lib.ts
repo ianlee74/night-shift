@@ -142,8 +142,8 @@ export function offerChange(pipeline: string, config: unknown) {
   waiting = { pipeline, config };
 }
 /**
- * Pipelines → Design a pipeline… : opens the Assistant and turns its conversation into a pipeline
- * design, ready to type. The shell opens the panel; the panel starts designing.
+ * Pipelines → Design a pipeline… : opens the Assistant in a new conversation (or the open one, if
+ * it's still empty) designing a pipeline, ready to type. The shell opens the panel; the panel starts designing.
  */
 const DESIGN_EVENT = "ns:design-pipeline";
 export function designInAssistant() {
