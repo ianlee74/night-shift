@@ -30,7 +30,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | **Step** | One thing done to an item: a Decide step, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
 | **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
-| **Provider** (account) | An AI service: Claude Code, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI → Accounts & models |
+| **Provider** (account) | An AI service: Claude Code, Codex, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI → Accounts & models |
 | **Project** | An optional group of pipelines and budgets, so you can look at (and pause) one at a time. | Settings → Projects |
 
 Steps never talk to an AI themselves. Every AI call goes through Night Shift, which picks the
@@ -107,8 +107,9 @@ the title bar is the side menu: **Project**, then Home, Work, Pipelines, Spend, 
 
 With no providers and no pipelines, Home shows **Three things before the first shift**:
 
-1. **Choose an AI provider** → **Set up a provider** (Settings → AI → Accounts & models). Claude Code signed in
-   on this computer, or an API key for Claude Code, the Anthropic API, OpenAI or TypeSafe.ai.
+1. **Choose an AI provider** → **Set up a provider** (Settings → AI → Accounts & models). Claude Code or Codex
+   signed in on this computer (your Claude or ChatGPT subscription), or an API key for Claude Code,
+   Codex, the Anthropic API, OpenAI or TypeSafe.ai.
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
 3. **Make your first pipeline** → **Start from an example or design one** (Pipelines): start from
@@ -221,8 +222,8 @@ Everything waiting for you, across pipelines:
   - **Launch preview** / **Stop preview:** runs the step's preview command (for example a dev
     server) in the work's folder.
   - **Open folder.**
-  - **Open in Claude Code:** continues the AI work session in a window of its own. The item is
-    held by you until you close that window.
+  - **Open in Claude Code** (or **Open in Codex**, for a session Codex ran): continues the AI
+    work session in a window of its own. The item is held by you until you close that window.
   - **Chat with the AI work session:** sends a message into that session (it already knows
     the work); the reply streams on the card. You can't answer while a reply is still coming.
 - **A step failed:** the error, with **Retry** or **Stop branch**.
@@ -930,6 +931,31 @@ A job whose later steps aren't just that fallback shows "then N more steps (Per 
   API key. Agent runs and structured answers. When it needs signing in, Home shows **Sign in**,
   which opens Claude Code's own sign-in; meanwhile its jobs move to the next step of their chains,
   or wait (never fail). A usage limit pauses it until the reset.
+- `codex` (Codex (OpenAI)): runs OpenAI's Codex program on this computer, signed in with your
+  ChatGPT plan (Plus, Pro, Business or Enterprise) or an OpenAI API key (**Sign-in method**:
+  **ChatGPT subscription** or **OpenAI API key**). It needs Codex on this computer: the Codex
+  desktop app (Night Shift uses the copy of the program it comes with) or the Codex CLI (`npm
+  install -g @openai/codex`). If you're already signed in to the Codex app, Night Shift uses that
+  sign-in. **Program to run** points at another copy, and **Account folder** keeps a second
+  account's sign-in apart (Codex's `CODEX_HOME`). Agent runs and
+  structured answers. **Sign in** opens `codex login`, which signs in with your ChatGPT account in
+  the browser. Like Claude Code, a usage limit pauses it until the time Codex gives, and a sign-in
+  holds its work. Differences from Claude Code:
+  - Codex has no per-tool permissions. An AI Work run whose tools only read (Read, Glob, Grep)
+    runs in Codex's read-only sandbox; one that can edit (Edit, Write, or a shell command) runs in
+    its workspace-write sandbox, which can change files in the work's folder and run commands
+    there. Connections still go through Night Shift and keep to the step's grants.
+  - Codex reports a run's usage when the run ends, not as it goes, so a budget reached during a
+    Codex run stops it only when it ends.
+  - A subscription's usage is recorded as not billed; with a model price set, it shows what the
+    API would have cost. Codex doesn't say which model it used, so a call whose job chain names
+    no model (Codex's own default) records no model and its cost stays unknown.
+  - Questions whose answer has a free-form map (a record of any keys) aren't sent to Codex; their
+    job chain's next step answers them.
+  - Your own Codex settings file (`config.toml`) isn't used: runs get only Night Shift's
+    connections and never stop to ask. The sign-in is kept in the account folder's `auth.json`.
+  - A `web-search` connection's provider-native backend (Claude Code's own web tools) does
+    nothing on Codex; use its Brave or Tavily backend for Codex runs.
 - `anthropic` (Anthropic API): by API key; structured answers and agent runs.
 - `openai` (OpenAI): by API key; structured answers and image generation; no agent runs.
 - `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
@@ -968,7 +994,7 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   answered by `jev-1.14.0`). Otherwise the vendor's price for that version, else for the name;
 - **Settings** (**Id**, **Name** and the service's own settings) and **Secrets**.
 
-A service's own default-model settings (**Default model**; Claude Code's **Model for questions**;
+A service's own default-model settings (**Default model**; Claude Code's and Codex's **Model for questions**;
 OpenAI's **Default image model**) show only when it lists no models; a chain step that names no
 model uses them. **Remove…** takes the account's steps out of every chain; a job left with none
 uses Most work's chain again.
