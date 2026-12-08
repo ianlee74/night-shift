@@ -14,7 +14,7 @@ import "./settings/settings.css";
 
 /**
  * Settings: the generic things pipelines use (connectors, AI accounts and models, budgets, projects,
- * modules) and the app itself (you, theme, starting, pause, steps at once, retention). Everything about one
+ * modules) and the app itself (you, theme, starting, pause, steps at once, worktree folder, retention). Everything about one
  * pipeline is on its canvas.
  */
 
@@ -85,6 +85,7 @@ function AppTab({ status }: { status: AppStatus | null }) {
         </button>
       </section>
       <Limits />
+      <WorktreeFolder />
       <Retention />
       {status && (
         <section className="card">
@@ -161,6 +162,43 @@ function Limits() {
           disabled={cap === null || act.busy}
           onClick={() => void act.run(() => call("limits.set", { machineCap: Number(cap) }), "Saved.").then((x) => x && (setCap(null), r.reload()))}
           data-testid="machine-cap-save"
+        >
+          Save
+        </button>
+      </div>
+      <Err error={act.error ?? r.error} />
+      {act.done && <p className="ok-text small">{act.done}</p>}
+    </section>
+  );
+}
+
+/** The app's default worktree folder: projects left on the default make their worktrees in it. */
+function WorktreeFolder() {
+  const r = useCall<{ folder: string | null; dataFolder: string }>("worktrees.get", {}, ["config.changed"]);
+  const act = useAction();
+  const [folder, setFolder] = useState<string | null>(null);
+  return (
+    <section className="card" data-testid="worktree-folder">
+      <h2>Worktrees</h2>
+      <p className="dim">
+        Where git worktrees go for projects that leave <b>Where they're made</b> on the app's default (Settings → Projects → Worktrees). Each project gets its own folder inside it. Empty: Night Shift's
+        data folder. Worktrees already made stay where they are.
+      </p>
+      <div className="row">
+        <Field label="Default worktree folder">
+          <input
+            className="mono"
+            value={folder ?? r.data?.folder ?? ""}
+            placeholder={r.data?.dataFolder ?? "e.g. D:\\worktrees"}
+            onChange={(e) => setFolder(e.target.value)}
+            data-testid="worktree-folder-input"
+          />
+        </Field>
+        <button
+          className="primary"
+          disabled={folder === null || act.busy}
+          onClick={() => void act.run(() => call("worktrees.set", { folder }), "Saved.").then((x) => x && (setFolder(null), r.reload()))}
+          data-testid="worktree-folder-save"
         >
           Save
         </button>
