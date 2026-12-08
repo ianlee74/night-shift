@@ -8,7 +8,7 @@ import { eventsOf as codexEventsOf } from "../providers/codex.js";
 /** Steps from a transcript line of either agent program (Codex lines are "thread.*", "turn.*", "item.*"). */
 const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item)\./.test(j.type) ? codexEventsOf(j) : claudeEventsOf(j));
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
-import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
+import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
 import { PipelineConfig, stepHash, type PresetConfig, type Step } from "../core/graph.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import type { WorkRow } from "../core/store.js";
@@ -247,7 +247,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const secrets = (await e.secrets.list()).filter((n) => n.startsWith(secretName("project", p.id, ""))).map((n) => n.slice(secretName("project", p.id, "").length));
         return {
           repo: entry?.repo ?? null,
-          ...projectPreview(p, d.home, entry ? { repo: entry.repo, connector: entry.connector, path: entry.path ?? null, defaultBranch: entry.defaultBranch ?? "the default branch" } : null, secrets),
+          ...projectPreview(p, d.home, entry ? { repo: entry.repo, connector: entry.connector, path: entry.path ?? null, defaultBranch: entry.defaultBranch ?? "the default branch" } : null, secrets, e.worktreeFolder),
         };
       },
     },
@@ -286,7 +286,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         if (!entry) throw bad(`${a.repo} isn't one of ${p.name}'s repos.`);
         if (!entry.path) throw bad(`Set where ${entry.repo} is checked out on this computer: its local checkout, on the repo in ${p.name}.`);
         const info = { repo: entry.repo, path: entry.path, defaultBranch: entry.defaultBranch ?? ((await e.gateway.callAsOwner(entry.connector, "repo_info", { repo: entry.repo })) as { defaultBranch: string }).defaultBranch };
-        const dir = path.join(worktreeRoot(p, d.home, info.path, "try", String(Date.now())), "repo");
+        const dir = path.join(worktreeRoot(p, d.home, info.path, "try", String(Date.now()), e.worktreeFolder), "repo");
         const started = Date.now();
         await addWorktree({ checkout: info.path, dir, defaultBranch: info.defaultBranch });
         try {
@@ -448,6 +448,21 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         if (!Number.isInteger(n) || n < 1 || n > 32) throw bad("Steps at once must be a whole number from 1 to 32.");
         s.setSetting("machineCap", n);
         return { machineCap: n };
+      },
+    },
+    "worktrees.get": {
+      access: "read",
+      summary: "The app's default worktree folder (folder; null: Night Shift's data folder) and the data folder used without one (dataFolder).",
+      run: () => ({ folder: e.worktreeFolder ?? null, dataFolder: path.join(e.home, "workspaces") }),
+    },
+    "worktrees.set": {
+      access: "write",
+      summary: "Sets the app's default worktree folder ({folder}: a full path; empty: Night Shift's data folder). Projects whose worktrees go in the default folder make them in <folder>/<project id>; new worktrees only.",
+      run: (a: { folder?: string | null }) => {
+        const f = String(a.folder ?? "").trim();
+        if (f && !path.isAbsolute(f)) throw bad("Give the full path of the folder, e.g. D:\\worktrees.");
+        s.setSetting(WORKTREE_FOLDER_KEY, f || null);
+        return { folder: f || null, dataFolder: path.join(e.home, "workspaces") };
       },
     },
     "owner.get": { access: "read", summary: "Who Ask me steps go to, and how they're told a question is waiting.", run: () => e.owner },
