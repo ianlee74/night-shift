@@ -27,6 +27,10 @@ export interface GitWorkspace {
   pushed?: boolean;
   /** The project's setup command has run in it. */
   setup?: boolean;
+  /** The GitHub connection the repo comes from. */
+  connector?: string;
+  /** Made because the project requires a worktree for every agent run (shared by the item's steps). */
+  auto?: boolean;
 }
 
 export function pickRepo(all: RepoInfo[], repo?: string): RepoInfo {

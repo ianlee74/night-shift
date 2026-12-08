@@ -15,7 +15,7 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project, running, triggers[], steps[], edges[], retries}` (`project` is required when saving, importing or starting; older ones are moved into "My pipelines" at start, see `migrate-projects.ts`) |
 | **Preset** | A configured step saved in the library. Placing one copies it. | `{id, name, description?, step}` |
 | **Provider** | An AI backend instance: Claude Code, Codex, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
-| **Project** | Groups pipelines (every pipeline is in one; a project with pipelines can't be removed), so the app can show (and pause) one project at a time, with its own budgets. An optional workspace is its boundary: the repos (with an access level), folders and connections its pipelines may use, and what agent runs start with. | `{id, name, description?, workspace?: {repos[{connector, repo, access, path?, defaultBranch?}], folders[{path, write}], connectors[], worktrees{where, folder?, branchPrefix?, setup?, max?, keepFailedDays?}, env, shell[]}}` |
+| **Project** | Groups pipelines (every pipeline is in one; a project with pipelines can't be removed), so the app can show (and pause) one project at a time, with its own budgets. An optional workspace is its boundary: the repos (with an access level), folders and connections its pipelines may use, and what agent runs start with. | `{id, name, description?, workspace?: {repos[{connector, repo, access, path?, defaultBranch?}], folders[{path, write}], connectors[], worktrees{where, folder?, branchPrefix?, setup?, max?, keepFailedDays?, required?}, env, shell[]}}` |
 | **Work item** | One unit of work, stored in SQLite with its fields, branches, step runs, timeline, needs and AI calls. | |
 
 Connector types and providers declare the **secrets** an instance needs (`secrets: ["apiKey"]`)
@@ -77,7 +77,7 @@ but doesn't start.
 | Kind | Does | Outputs |
 |---|---|---|
 | `decision` (shown as Decide) | Picks an output. `method: ai` (an LLM prompt chooses from `outputs`, and fills `writes`; task `understand`), `decider` (an AI Decision Maker such as Jev picks one of `outputs` through `ai.decide`, task `decide`; the `prompt` is its question, the item its context; no `writes` or `grants`), `rule` (`rules` of `{if, then}` and an `else`), or `code` (a module function, or a script). | Its `outputs` (rule: each `then` and `else`) |
-| `build` | Shown as **AI Work** in the app. `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`). Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
+| `build` | Shown as **AI Work** in the app. `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`, or any agent step when its project's `worktrees.required` is set: the item's `repo` field or the project's first repo, one worktree shared by the item's such steps). Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
 | `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source` or `git-push`, or a module `function`. `save` keeps fields from the result. | `done`, plus `rules` and `outputs` |
 | `monitor` | Calls a read `tool` (or a module function) every `everySec` (default 600) until a rule picks an output. | Its `rules` and `outputs` |
 | `ask` | Ask me: a `question` to the owner, with an optional `checklist`, `preview` command and the build `session` to chat with or open. | Its `outputs` are your choices |
@@ -258,7 +258,14 @@ for a day per provider (`models.list --refresh`).
   lists its API's names (the aliases) with the models page's alias table, then the page's versions.
 
 - **Task kinds ("jobs" in Settings → AI):** `default` (Most work), `understand` (AI Decide steps,
-  `ctx.ai.ask`), `build`, `quick`, `deliver`, `monitor`, `summarize`, `decide`, `image`.
+  `ctx.ai.ask`), `build`, `quick`, `deliver`, `monitor`, `summarize`, `decide`, `image`,
+  `advisor`.
+- **The advisor** (`advisor`, opt-in: `OPT_IN_TASKS` in `src/core/ai.ts`): it never falls back to
+  `default`'s chain, so with no chain of its own `chain("advisor")` is empty. When it has one, every
+  agent run (`Engine.aiRun`) opens the MCP bridge (even with no grants) with an extra own tool,
+  `ask_advisor {question, context?}` (`BridgeSession.extra`), and its system prompt says when to use
+  it. A call is an `askFull` on the advisor chain with no step override, task `advisor`, logged on the
+  item's timeline; at most `ADVISOR_MAX_CALLS` (5) per run.
 - **Job chains** (setting `models.routing`, `src/core/chains.ts`): each task kind has an ordered
   list of steps `{provider, model?, maxDailyUsd?, switchBack = true}`; a kind without one uses
   `default`'s, then the default provider (`default`'s first step, else `isDefault`). An empty list

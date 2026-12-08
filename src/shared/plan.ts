@@ -18,6 +18,8 @@ export interface Job {
   help: string;
   /** No built-in step uses it yet (listed under "more kinds of work"). */
   unused?: boolean;
+  /** Never uses Most work's chain: with none of its own, nothing does it. */
+  optIn?: boolean;
 }
 
 /** The jobs in the order Settings → AI shows them. */
@@ -27,6 +29,7 @@ export const JOBS: Job[] = [
   { task: "understand", label: "Reading new items", help: "AI Decide steps (method AI) and module functions' questions." },
   { task: "decide", label: "Decisions", help: "Yes/no and pick-one questions: AI Decision Maker steps and module functions." },
   { task: "summarize", label: "Summaries", help: "Summaries, such as handing a session over to another account." },
+  { task: "advisor", label: "Advisor", help: "The most capable model, which AI runs ask for advice to confirm an approach or solve what they can't. Not set: runs have no advisor.", optIn: true },
   { task: "image", label: "Images", help: "Making images. Pick a model that makes images." },
   { task: "quick", label: "Quick answers", help: "Small structured answers. No built-in step uses it yet.", unused: true },
   { task: "deliver", label: "Delivering", help: "No built-in step uses it yet.", unused: true },
@@ -81,7 +84,8 @@ export function planOf(routing: Record<string, Step[]>, chains: Record<string, S
  */
 export function withFirst(task: string, first: Step | null | "off", routing: Record<string, Step[]>, chains: Record<string, Step[]>): Step[] | null | "off" {
   if (first === null || first === "off") return first;
-  const rest = (task !== "default" && routing[task]?.length ? chains[task]! : chains.default ?? []).slice(1);
+  // An opt-in job (the advisor) never takes Most work's fallbacks.
+  const rest = (task !== "default" && routing[task]?.length ? chains[task]! : JOBS.find((j) => j.task === task)?.optIn ? [] : (chains.default ?? [])).slice(1);
   return [{ provider: first.provider, ...(first.model ? { model: first.model } : {}) }, ...rest.filter((s) => !(s.provider === first.provider && (s.model ?? "") === (first.model ?? "")))];
 }
 
