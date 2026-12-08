@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, useCall } from "../../lib";
+import { SuggestInput } from "../../components";
 import {
   conditionsFor,
   condDef,
@@ -387,8 +388,9 @@ function LabelsEditor(props: { value: string; onChange(v: string): void; connect
             </button>
           </span>
         ))}
-        <input
-          list="gs-labels"
+        <SuggestInput
+          offers={offer.map((n) => ({ value: n }))}
+          onPick={add}
           value={text}
           placeholder="Add a label"
           onChange={(e) => setText(e.target.value)}
@@ -402,11 +404,6 @@ function LabelsEditor(props: { value: string; onChange(v: string): void; connect
           aria-label="Add a label"
           autoFocus
         />
-        <datalist id="gs-labels">
-          {offer.map((n) => (
-            <option key={n} value={n} />
-          ))}
-        </datalist>
       </div>
       {offer.length > 0 && (
         <span className="small dim">
