@@ -531,7 +531,7 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Wo
             <button className={cls("pj-tile", on({ kind: "worktrees" }) && "on")} aria-pressed={on({ kind: "worktrees" })} onClick={() => props.onPick({ kind: "worktrees" })}>
               <span>Worktrees</span>
               <span className="small dim mono">
-                {ws.worktrees.branchPrefix ?? "night-shift/"} · {ws.worktrees.where === "folder" ? ws.worktrees.folder : ws.worktrees.where === "beside" ? "beside each checkout" : "data folder"}
+                {ws.worktrees.branchPrefix ?? "night-shift/"} · {ws.worktrees.where === "folder" ? ws.worktrees.folder : ws.worktrees.where === "beside" ? "beside each checkout" : "app's default folder"}
               </span>
               <span className="small dim">{ws.worktrees.setup ? `setup: ${ws.worktrees.setup}` : "no setup command"}</span>
               {ws.worktrees.required && <span className="small dim">every agent run gets one</span>}
@@ -790,8 +790,19 @@ function GitHubRepos(props: { p: Project; c: Connector; ws: Workspace; set(w: Pa
   );
 }
 
+/** Where "the app's default" puts a project's worktrees: its folder in Settings → App's, else the data folder. */
+function useDefaultWorktrees(projectId: string): string {
+  const d = useCall<{ folder: string | null; dataFolder: string }>("worktrees.get", {}, CONFIG);
+  if (!d.data) return "the app's default folder";
+  const f = d.data.folder;
+  if (!f) return "Night Shift's data folder";
+  const sep = f.includes("\\") || !f.includes("/") ? "\\" : "/";
+  return `${f.replace(/[\\/]+$/, "")}${sep}${projectId}`;
+}
+
 function Worktrees(props: { p: Project; ws: Workspace; set(w: Partial<Workspace>): void }) {
   const wt = props.ws.worktrees;
+  const def = useDefaultWorktrees(props.p.id);
   const put = (w: Partial<Workspace["worktrees"]>) => props.set({ worktrees: { ...wt, ...w } });
   const tryIt = useAction();
   const [repo, setRepo] = useState(props.ws.repos[0]?.repo ?? "");
@@ -817,7 +828,7 @@ function Worktrees(props: { p: Project; ws: Workspace; set(w: Partial<Workspace>
         <legend className="small dim">Where they're made</legend>
         {(
           [
-            ["data", "In Night Shift's data folder"],
+            ["data", `In the app's default folder (${def})`],
             ["beside", "Beside each checkout (<checkout>.worktrees)"],
             ["folder", "In this folder"],
           ] as const
