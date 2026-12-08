@@ -126,6 +126,30 @@ try {
     await page.screenshot({ path: path.join(shots, "canvas-live.png") });
     await page.getByTestId("node-kind").click();
     await page.locator(".pc-insp").getByText("Notes?").first().waitFor();
+    // Dragging the empty canvas scrolls it, and keeps the selection.
+    const gc = page.getByTestId("graph-canvas");
+    await gc.evaluate((el) => ((el.style.maxWidth = "300px"), (el.style.maxHeight = "200px"), (el.style.minHeight = "0"), (el.scrollLeft = 200), (el.scrollTop = 100)));
+    const panFrom = await gc.evaluate((el) => [el.scrollLeft, el.scrollTop]);
+    const gb = await gc.boundingBox();
+    const empty = await gc.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      for (let y = r.top + 5; y < r.bottom - 20; y += 10)
+        for (let x = r.left + 5; x < r.right - 20; x += 10) {
+          const t = document.elementFromPoint(x, y);
+          if (t === el || t === el.firstElementChild) return { x, y };
+        }
+      return null;
+    });
+    assert.ok(empty && gb, "the canvas has an empty spot to grab");
+    await page.mouse.move(empty.x, empty.y);
+    await page.mouse.down();
+    await page.mouse.move(empty.x - 60, empty.y - 40, { steps: 6 });
+    await page.mouse.up();
+    const panTo = await gc.evaluate((el) => [el.scrollLeft, el.scrollTop]);
+    assert.deepEqual(panTo, [panFrom[0] + 60, panFrom[1] + 40], "dragging the canvas pans it");
+    await page.locator(".pc-insp").getByText("Notes?").first().waitFor();
+    await gc.evaluate((el) => el.removeAttribute("style"));
+    console.log("pan: ok");
     await page.getByTestId("mode-edit").click();
     await page.getByTestId("add-wait").click();
     await page.getByTestId("node-wait").waitFor();
