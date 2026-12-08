@@ -46,7 +46,7 @@ export interface AzureDevOps {
   request<T = any>(method: string, path: string, body?: unknown, o?: { contentType?: string; version?: string; allow404?: boolean }): Promise<T>;
   /** Until when calls are paused by a rate limit, if they are. */
   blockedUntil(): Date | null;
-  /** The service principal's credentials as a commit co-author, or null (Azure DevOps has no bot e-mail). */
+  /** How it signs in. */
   readonly mode: AdoAuth["mode"];
 }
 

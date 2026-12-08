@@ -1,3 +1,4 @@
+import azureDevOps from "../connectors/azure-devops.js";
 import discord from "../connectors/discord.js";
 import email from "../connectors/email.js";
 import folder from "../connectors/folder.js";
@@ -18,5 +19,5 @@ import type { ModuleDef } from "../sdk/index.js";
 /** Modules that ship with the app. Saved configs refer to these names, so they don't change. */
 export const BUILTINS: ModuleDef[] = [
   claudeCode, codex, anthropic, openai, typesafe,
-  folder, github, mcp, webSearch, webhook, discord, email, freshdesk, slack, script,
+  folder, github, azureDevOps, mcp, webSearch, webhook, discord, email, freshdesk, slack, script,
 ];

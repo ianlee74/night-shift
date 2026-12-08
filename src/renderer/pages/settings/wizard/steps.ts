@@ -106,6 +106,51 @@ export const WIZARDS: Record<string, WizardDef> = {
     done: "Which repos it works in is set per project: add them in Settings → Projects, with each one's local checkout. What to take in is a trigger's search: in a pipeline, add a trigger on this connection and design its search.",
   },
 
+  "azure-devops": {
+    steps: [
+      {
+        id: "where",
+        label: "Organization",
+        title: "Which Azure DevOps organization?",
+        intro: "The name in your Azure DevOps address: dev.azure.com/<organization>. For Azure DevOps Server, leave it empty and give the collection's address instead.",
+        fields: ["organization"],
+        more: ["serverUrl"],
+      },
+      {
+        id: "sign-in",
+        label: "Sign in",
+        title: "How should Night Shift sign in to Azure DevOps?",
+        help: [
+          "The usual way: a personal access token (Azure DevOps → User settings → Personal access tokens). Give it Work Items (read and write) and Code (read and write), and Code (status) to see branch policies. It acts as you.",
+          "The Azure CLI needs no token saved here: Night Shift uses the az login on this computer, and acts as you. Run az login in a terminal once.",
+          "A service principal acts as its own identity, with short-lived tokens and only the projects you give it. Register an app in Microsoft Entra, give it a client secret, add it to the organization (Organization settings → Users) with Basic access, then enter its tenant id, client id and secret.",
+        ],
+        fields: ["token", { key: "tenantId", when: { key: "token", is: "app" } }, { key: "clientId", when: { key: "token", is: "app" } }],
+        secrets: [
+          { key: "token", when: { key: "token", is: "secret" } },
+          { key: "clientSecret", when: { key: "token", is: "app" } },
+        ],
+        needSecrets: [
+          { key: "token", when: { key: "token", is: "secret" } },
+          { key: "clientSecret", when: { key: "token", is: "app" } },
+        ],
+        needFields: [
+          { key: "tenantId", when: { key: "token", is: "app" } },
+          { key: "clientId", when: { key: "token", is: "app" } },
+        ],
+      },
+      {
+        id: "work",
+        label: "Work items",
+        title: "What should new work items be, and how are pull requests merged?",
+        intro: "create_issue makes this work item type; it must exist in your projects' process. Merging is used when a pipeline's action merges a pull request.",
+        fields: ["workItemType", "mergeMethod"],
+      },
+    ],
+    test: "Signs in to Azure DevOps and says who it signed in as.",
+    done: "Which repos it works in is set per project: add them in Settings → Projects (as project/repo), with each one's local checkout. What to take in is a trigger's search: in a pipeline, add a trigger on this connection and design its search. Pipelines made for GitHub work here by switching their steps to this connection.",
+  },
+
   freshdesk: {
     steps: [
       {

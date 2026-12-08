@@ -5,6 +5,10 @@ built-in `git-push` action, and two example pipelines. They replace the old GitH
 (triage, code builder, PR outlet, PR monitor). Nothing in them is specific to one project.
 Repos, labels and prompts are all config.
 
+The connector is one of two **code hosts**: Azure DevOps ([AZURE-DEVOPS.md](AZURE-DEVOPS.md)) has
+the same tools, inputs and result shapes (`src/codehost/tools.ts`), so everything below about git
+workspaces, `git-push`, following PRs and the examples works with an Azure DevOps connection too.
+
 ## Connector (`github`)
 
 - **Scope:** a connection is one GitHub account (its sign-in, merge method and API address); it
