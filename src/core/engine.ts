@@ -12,6 +12,8 @@ import { runSandboxed } from "./sandbox.js";
 import { commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, prepareGitWorkspace, pushBranch, removeGitWorkspace, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
 import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
 import type { ProjectConfig } from "./config.js";
+import { migrateGitHubRepos } from "./migrate-github.js";
+import { migrateLoosePipelines } from "./migrate-projects.js";
 import { branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, runAccess, runEnv, runSetup, worktreeRoot } from "./projects.js";
 import { ERROR, NEEDS_YOU, outputsOf, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
@@ -141,6 +143,8 @@ export class Engine {
     };
     this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock, d.home);
     this.ai.migrateChains();
+    migrateGitHubRepos(this.store, this.log);
+    migrateLoosePipelines(this.store, this.log);
     this.ai.onSignedOut = (id, text) => this.publish("provider.signed-out", { id, name: this.store.getConfig("provider", id)?.name ?? id, text });
     this.bridges = new Bridges(this.gateway);
     this.machineId = this.store.setting<string | null>("machineId", null) ?? this.newMachineId();

@@ -6,7 +6,7 @@ import { ExportView, ImportBox } from "./pipeline/FileTab";
 import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
 import { autoArrange } from "./pipeline/layout";
 import { EdgeInspector, StepInspector, TriggerInspector, type InspectorCtx } from "./pipeline/Inspector";
-import { putInProject } from "./pipeline/parts";
+import { ProjectChoiceField, projectFor, useProjectChoice } from "./pipeline/parts";
 import { freshId, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Problem, type Step, type StepKind, type Trigger } from "./pipeline/types";
 import "./pipeline/graph.css";
 
@@ -35,7 +35,7 @@ interface Example {
 }
 
 function List({ onOpen }: { onOpen(id: string): void }) {
-  const project = useProject();
+  const into = useProjectChoice();
   const examples = useCall<Example[]>("example.list", {}, []);
   const [making, setMaking] = useState<"empty" | "import" | null>(null);
   const [name, setName] = useState("");
@@ -47,15 +47,16 @@ function List({ onOpen }: { onOpen(id: string): void }) {
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 50) || "pipeline";
-    const p: Pipeline = { id, name: name || "New pipeline", running: false, triggers: [], steps: [], edges: [], retries: [60, 600], ...(project.id ? { project: project.id } : {}) };
+    const project = await projectFor(into.choice!);
+    const p: Pipeline = { id, name: name || "New pipeline", running: false, triggers: [], steps: [], edges: [], retries: [60, 600], project };
     await call("pipeline.put", { config: p });
     return id;
   };
   const fromExample = async (x: Example) => {
-    const r = await call<{ pipelines: { id: string }[] }>("pipeline.import", { yaml: x.yaml });
-    if (project.id) await putInProject(project.id, { pipelines: r.pipelines.map((p) => p.id) });
+    const r = await call<{ pipelines: { id: string }[] }>("pipeline.import", { yaml: x.yaml, project: await projectFor(into.choice!) });
     return r.pipelines[0]?.id;
   };
+  const ready = !!into.choice;
   return (
     <div className="stack">
       <section className="card">
@@ -66,16 +67,20 @@ function List({ onOpen }: { onOpen(id: string): void }) {
         <h2>New pipeline</h2>
         <p className="dim" style={{ marginTop: 0 }}>
           A new pipeline arrives stopped. Lay it out on its canvas, run a test item from a trigger (it stops before every action), then Start it.
-          {project.name && <span> It goes in {project.name}.</span>}
         </p>
+        <div style={{ maxWidth: 360 }}>
+          <ProjectChoiceField c={into} />
+        </div>
         <div className="row" style={{ gap: 8 }}>
           <button onClick={designInAssistant} data-testid="design-pipeline" title="Opens the Assistant in a new conversation, where you say what you want and it designs the pipeline with you">
             Design a pipeline…
           </button>
-          <button onClick={() => setMaking("empty")} data-testid="new-empty">
+          <button onClick={() => setMaking("empty")} disabled={!ready} data-testid="new-empty">
             Start empty…
           </button>
-          <button onClick={() => setMaking("import")}>Import a file…</button>
+          <button onClick={() => setMaking("import")} disabled={!ready}>
+            Import a file…
+          </button>
         </div>
         <Err error={act.error} />
         <h3>Start from an example</h3>
@@ -83,7 +88,7 @@ function List({ onOpen }: { onOpen(id: string): void }) {
         <ul className="plain">
           {(examples.data ?? []).map((x) => (
             <li key={x.id} style={{ marginBottom: 6 }}>
-              <button className="link" disabled={act.busy} onClick={() => void act.run(() => fromExample(x)).then((id) => id && onOpen(id))} data-testid={`example-${x.id}`}>
+              <button className="link" disabled={act.busy || !ready} onClick={() => void act.run(() => fromExample(x)).then((id) => id && onOpen(id))} data-testid={`example-${x.id}`}>
                 {x.title}
               </button>{" "}
               <span className="dim small">{x.description}</span>
@@ -108,7 +113,7 @@ function List({ onOpen }: { onOpen(id: string): void }) {
       )}
       {making === "import" && (
         <Modal title="Import a pipeline file" onClose={() => setMaking(null)} wide>
-          <ImportBox onMade={(id) => (setMaking(null), onOpen(id))} />
+          <ImportBox into={into.choice!} onMade={(id) => (setMaking(null), onOpen(id))} />
         </Modal>
       )}
     </div>
@@ -118,8 +123,9 @@ function List({ onOpen }: { onOpen(id: string): void }) {
 // ───────────────────────── canvas ─────────────────────────
 
 function useModules() {
-  const mods = useCall<{ types: { kind: string; name: string; querySchema?: JsonSchema | null }[] }>("module.list", {}, []);
-  return (type: string) => mods.data?.types.find((t) => t.kind === "connector" && t.name === type)?.querySchema ?? null;
+  const mods = useCall<{ types: { kind: string; name: string; querySchema?: JsonSchema | null; itemData?: Record<string, string> | null }[] }>("module.list", {}, []);
+  const find = (type: string) => mods.data?.types.find((t) => t.kind === "connector" && t.name === type);
+  return { querySchema: (type: string) => find(type)?.querySchema ?? null, itemData: (type: string) => find(type)?.itemData ?? null };
 }
 
 function Canvas({ id, onBack }: { id: string; onBack(): void }) {
@@ -128,7 +134,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const connectors = useCall<Connector[]>("connector.list", {}, ["config.changed"]);
   const functions = useCall<FunctionInfo[]>("function.list", {}, ["config.changed"]);
   const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
-  const querySchema = useModules();
+  const { querySchema, itemData } = useModules();
   const nav = useNav();
   const [mode, setMode] = useState<"live" | "edit">(nav.params.mode === "edit" ? "edit" : "live");
   const [draft, setDraft] = useState<Pipeline | null>(null);
@@ -200,7 +206,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
     act
       .run(() => call<{ problems: Problem[]; stopped: boolean }>("pipeline.put", { config: p }), (r) => (r.stopped ? "Saved. It has problems to fix, so it was stopped." : "Saved."))
       .then((r) => r && (setDraft(null), setFromAssistant(false), void saved.reload(), void live.reload()));
-  const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, edit: mode === "edit", live: live.data, setEdges };
+  const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, itemData, edit: mode === "edit", live: live.data, setEdges };
   const step = sel?.kind === "step" ? p.steps.find((s) => s.id === sel.id) : undefined;
   const trigger = sel?.kind === "trigger" ? p.triggers.find((t) => t.id === sel.id) : undefined;
   const errors = problems.filter((x) => x.level === "error");
@@ -438,11 +444,14 @@ function TestItem({ p, dirty, onClose, onStarted }: { p: Pipeline; dirty: boolea
 
 function ProjectPick({ value, onChange }: { value?: string; onChange(v: string | undefined): void }) {
   const project = useProject();
-  if (!project.projects.length && !value) return null;
   return (
-    <Field label="Project">
+    <Field label="Project" help="Every pipeline belongs to a project: its repos, folders and limits apply (Settings → Projects).">
       <select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
-        <option value="">None</option>
+        {!value && (
+          <option value="" disabled>
+            Pick a project
+          </option>
+        )}
         {project.projects.map((x) => (
           <option key={x.id} value={x.id}>
             {x.name}

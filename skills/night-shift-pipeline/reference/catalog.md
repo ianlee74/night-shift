@@ -35,7 +35,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `id` (Id; text; required): (no description)
 - `name` (Name; text; required): (no description)
 - `description` (Description; text (can be long)): (no description)
-- `project` (Project; text): (no description)
+- `project` (Project; text): The project it belongs to. Every pipeline has one; left out of a file, the import says which (ns pipeline import --project).
 - `running` (Running; true or false; default `false`): (no description)
 - `retries` (Retries; list of integer; default `[60,600]`): (no description)
 
@@ -64,7 +64,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `x` (X; number): (no description)
 - `y` (Y; number): (no description)
 
-`kind: connector` watches a connection (`query` is its "What to watch" settings, below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.
+`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.
 
 ### Step
 - `id` (Id; text; required): Short id edges and visits() use.
@@ -139,7 +139,7 @@ Settings (`config`):
 - `settleMs` (Wait for files to settle (ms); whole number, at least 0, at most 600000; default `2000`): How long a file must stay unchanged, in milliseconds (1000 is one second), before it is taken in, so a file still being copied isn't picked up half-written.
 - `watch` (Watch for changes; true or false; default `true`): Notice new files as soon as they appear. Off: the folder is only checked at the regular interval.
 
-What to watch (a connector trigger's `query`). Checking it uses no AI:
+Take in (a connector trigger's `query`). Checking it uses no AI:
 - `include` (Take in files matching; list of string): Only files matching one of these patterns. When set, these replace the connector's own list; leave it empty to use the connector's list.
 - `exclude` (Also skip files matching; list of string): Also skip files matching these patterns, on top of the ones the connector already skips.
 
@@ -147,27 +147,19 @@ When a taken item changes, by default: `ignore`.
 
 ### `github`: GitHub
 
-Issues and pull requests in one or more GitHub repos: open issues by label or search as intake, and issue and PR tools.
+A GitHub account: issues matching a search as intake, and issue and pull request tools in the repos it can reach.
 
 Secrets (set in the app after import, never in the file): `token` (A GitHub personal access token (a fine-grained one is best).), `appKey` (The GitHub App's private key, the .pem file GitHub gave you (Generate a private key on the app's settings page). Paste the whole file.).
 
 Settings (`config`):
-- `repos` (Repositories; list of objects; default `[]`): The repos this connection works in. Triggers, steps and git workspaces that use it reach these repos and no others.
-  - `repo` (Repository; text; required): The repo on GitHub, written as owner/name, e.g. octocat/hello-world.
-  - `short` (Short name; text): Optional. A nickname for the repo, used in place of owner/name when talking about it. Left empty, it is the repo's name in lowercase.
-  - `default` (Default repo; true or false; default `false`): The repo used when nothing says which repo to use. If no repo is marked, the first one in the list is the default.
-  - `path` (Local folder; text): Optional. Where this repo is checked out on this computer, so builders and research runs can work in it. Leave it empty if there is no local copy.
-  - `defaultBranch` (Main branch; text): Optional. The repo's main branch, e.g. main. Left empty, Night Shift asks GitHub for it.
 - `token` (Sign-in; one of `"gh"` (Use the GitHub CLI's sign-in (gh)), `"secret"` (A token saved in Night Shift), `"app"` (A GitHub App (its own bot account)); default `"gh"`): How Night Shift signs in to GitHub. The GitHub CLI's sign-in acts as you. A GitHub App acts as its own bot account, with only the repos and permissions you install it with, and short-lived tokens.
 - `appId` (App ID; text): Only for a GitHub App: its App ID, from the top of the app's settings page (github.com → Settings → Developer settings → GitHub Apps).
 - `installationId` (Installation id; text): Optional, only for a GitHub App installed on more than one account: which installation to use (the number at the end of its settings address). Left empty, it's found from the repos.
 - `apiBase` (GitHub API address; text): Optional. Only for GitHub Enterprise: your server's API address, e.g. https://github.example.com/api/v3. Leave it empty for github.com.
 - `mergeMethod` (Merge method; one of `"merge"` (Merge commit), `"squash"` (Squash into one commit), `"rebase"` (Rebase onto the branch); default `"merge"`): How pull requests are merged when Night Shift merges them.
 
-What to watch (a connector trigger's `query`). Checking it uses no AI:
-- `label` (Label; text): Watch open issues with this label.
-- `search` (Search; text): Watch open issues matching this GitHub search, e.g. label:bug -label:wontfix. Used only when no label is set.
-- `repos` (Repos; list of string): Only these repos. Leave it empty to watch all of the connector's repos.
+Take in (a connector trigger's `query`). Checking it uses no AI:
+- `search` (Search; text): The GitHub search for what to take in, e.g. is:issue is:open label:bug -label:wontfix. Open issues unless it says otherwise (is:pr, is:closed). A search that names no repo, org or user looks in the project's repos. @today-14d is the date 14 days before each check.
 
 Items from it can be answered with the `reply-to-source` action.
 
@@ -266,7 +258,7 @@ Settings (`config`):
 - `baseUrl` (Connect through; text): Optional. A different address to reach Freshdesk through, for testing or a proxy. Leave it empty to use the helpdesk address above.
 - `maxPages` (Pages to read; whole number, at least 1, at most 30; default `5`): The most pages of results read each time tickets or a ticket's conversation are fetched. Higher reads more but uses more of Freshdesk's request allowance.
 
-What to watch (a connector trigger's `query`). Checking it uses no AI:
+Take in (a connector trigger's `query`). Checking it uses no AI:
 - `filter` (Built-in view; text): One of Freshdesk's built-in ticket views, e.g. new_and_my_open or watching. Leave it empty for Freshdesk's standard ticket list. Ignored when a search is set.
 - `search` (Search; text): Only tickets matching this Freshdesk search, e.g. status:2 AND tag:'billing' (status 2 is open, 3 pending). Used instead of the built-in view.
 
@@ -286,7 +278,7 @@ Settings (`config`):
 - `lookbackHours` (Look back (hours); number, at least 1, at most 336; default `24`): How many hours back each check reads the watched channels for new threads and replies.
 - `notifyChannel` (Default notices channel; text): Optional. An action that calls send can name its own channel; this one is used when it doesn't, and by Send test message.
 
-What to watch (a connector trigger's `query`). Checking it uses no AI:
+Take in (a connector trigger's `query`). Checking it uses no AI:
 - `channels` (Channels; list of string): Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.
 - `mentions` (When the bot is mentioned; true or false): Start work only from messages that @mention the bot (plus any other triggers set here), instead of from every message in the channels.
 - `reaction` (When this emoji is added; text): Start work when someone adds this emoji to a message, by its Slack name without colons, e.g. robot_face. When set, messages are no longer taken in just for being in the channels.
@@ -313,7 +305,7 @@ Settings (`config`):
 - `env` (Environment settings; names with values; default `{}`): Extra environment settings the program gets, as name and value. Don't put passwords or keys here; use Secret environment settings.
 - `secretEnv` (Secret environment settings; names with values; default `{}`): Environment settings filled from this connector's secrets. Give the setting's name (e.g. API_KEY) and which secret holds its value. Secret values are never written to the log.
 
-What to watch (a connector trigger's `query`). Checking it uses no AI:
+Take in (a connector trigger's `query`). Checking it uses no AI:
 - `args` (Extra arguments; list of string): Words added after the connector's own Arguments for this pipeline, e.g. a queue name, so one script can feed several pipelines. Leave it empty to add none.
 
 When a taken item changes, by default: `ignore`.
@@ -352,10 +344,11 @@ pipelines:
     description: >-
       People ask the bot in Slack, and new issues come in from GitHub. Jokes get a punchline;
       bugs and features about App A are checked against what's already reported, then fixed now
-      (severe ones) or put on the backlog. Anything else gets a polite "sorry".
+      (severe ones) or put on the backlog. Anything else gets a polite "sorry". Its project needs
+      org/app-a (its local checkout, up to open PR) and org/app-b, and the Slack connection.
     triggers:
       - { id: slack, name: "Slack #ask-bot", kind: connector, connector: slack, query: { channels: ["#ask-bot"] }, x: 0, y: 220 }
-      - { id: issues, name: New App A issues, kind: connector, connector: github, query: { label: needs-triage }, x: 0, y: 660 }
+      - { id: issues, name: New App A issues, kind: connector, connector: github, query: { search: "repo:org/app-a label:needs-triage" }, x: 0, y: 660 }
     steps:
       - id: what
         name: What is it?
@@ -555,7 +548,9 @@ nightShift: 2
 pipelines:
   - id: stuck-prs
     name: Stuck pull requests
-    description: Every weekday morning, open PRs with merge conflicts come to you, one item per PR.
+    description: >-
+      Every weekday morning, open PRs with merge conflicts come to you, one item per PR. Closing one
+      needs org/app-a in the pipeline's project, allowed up to open PR.
     triggers:
       - id: morning
         name: Weekday mornings

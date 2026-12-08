@@ -234,6 +234,7 @@ async function app() {
       await new Promise((r) => setTimeout(r, 100));
     }
   };
+  engine.store.putConfig("project", { id: "office", name: "Office" });
   return { home, dir, engine, s: engine.store, call, until };
 }
 
@@ -250,6 +251,7 @@ async function docsPipeline(t: Awaited<ReturnType<typeof app>>, opts: { hold?: b
     config: {
       id: "docs",
       name: "Docs",
+      project: "office",
       triggers: [{ id: "drop", kind: "connector", connector: "docs-folder", query: { exclude: ["out/**", "done/**"] }, intervalSec: 60 }],
       steps,
       edges: [
@@ -310,7 +312,11 @@ describe("Folder pipeline", () => {
     const dry = await b.call<any>("pipeline.import", { yaml: ex.yaml, dryRun: true });
     expect(dry.pipelines.map((p: any) => p.id)).toEqual(["docs"]);
     expect(b.s.listConfig("pipeline")).toEqual([]);
-    const made = await b.call<any>("pipeline.import", { yaml: ex.yaml });
+    // A project the file names that isn't here is refused; a project given wins over the file's.
+    b.s.putConfig("project", { id: "elsewhere", name: "Elsewhere" });
+    await expect(b.call("pipeline.import", { yaml: ex.yaml.replace("project: office", "project: nowhere") })).rejects.toThrow(/nowhere/);
+    const made = await b.call<any>("pipeline.import", { yaml: ex.yaml, project: "elsewhere" });
+    expect(b.s.getConfig("pipeline", "docs")!.project).toBe("elsewhere");
     expect(made.connectors).toEqual(["docs-folder"]);
     expect(b.s.listConfig("pipeline").map((p) => p.running)).toEqual([false]);
     expect(made.pipelines[0].problems.filter((x: any) => x.level === "error")).toEqual([]);

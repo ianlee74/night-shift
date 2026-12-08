@@ -406,6 +406,13 @@ Answered (2026-12-07):
   dropped on load and an old `queue`/`prs` trigger stops with an error saying what to use.
 - GitHub sign-in: a third option, `token: app`, signs in as a GitHub App (App ID + private key
   as the `appKey` secret; installation found from the repos). See GITHUB.md.
+- The GitHub connection is only an account. Its repos, local checkouts and base branches moved to
+  the project's boundary (migrated at start); a trigger is one `{search}` built in the search
+  designer (an old `{label}` still reads as `label:"…"`). Items keep their labels in `data`, so a
+  rule step sorts on them instead of one trigger per label.
+- Every pipeline belongs to a project: saving, importing and starting one needs it, a project with
+  pipelines can't be removed, and pipelines that had none are moved into "My pipelines" at start.
+  The GitHub tools' open mode (any repo, no branches or PRs) is now a project without a boundary.
 
 Still open:
 

@@ -46,7 +46,7 @@ export interface WizardDef {
   done: string;
 }
 
-const WATCH_NEXT = "What to watch and how often are chosen where it's used: in a pipeline's Watch step, pick this connector, what to take in, and how often to check.";
+const WATCH_NEXT = "What to take in and how often are chosen where it's used: in a pipeline's trigger, pick this connection under Watch, then what to take in and how often to check.";
 const NOTICE_NEXT = "It's ready to carry notices: choose it wherever a pipeline step sends a notice.";
 const GRANT_NEXT = "Pipeline steps can use it once you give them access: on a pipeline's canvas, add it to an AI step's Connections it may read, or call its tools from an action.";
 
@@ -95,14 +95,6 @@ export const WIZARDS: Record<string, WizardDef> = {
         more: ["installationId", "apiBase"],
       },
       {
-        id: "repos",
-        label: "Repos",
-        title: "Which repos does it work in?",
-        intro: "Triggers, steps and git workspaces that use this connection reach these repos and no others.",
-        help: ["Set a repo's local folder if AI Work agents should work in it: they make a git worktree from that checkout."],
-        fields: ["repos"],
-      },
-      {
         id: "merging",
         label: "Merging",
         title: "How should it merge pull requests?",
@@ -111,7 +103,7 @@ export const WIZARDS: Record<string, WizardDef> = {
       },
     ],
     test: "Signs in to GitHub and says who it signed in as.",
-    done: WATCH_NEXT,
+    done: "Which repos it works in is set per project: add them in Settings → Projects, with each one's local checkout. What to take in is a trigger's search: in a pipeline, add a trigger on this connection and design its search.",
   },
 
   freshdesk: {

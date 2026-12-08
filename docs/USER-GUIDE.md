@@ -31,7 +31,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
 | **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
 | **Provider** (account) | An AI service: Claude Code, Codex, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI → Accounts & models |
-| **Project** | An optional group of pipelines and budgets, so you can look at (and pause) one at a time. It can also set a boundary: the repos, folders and connections its pipelines may use, and how their worktrees are made. | Settings → Projects |
+| **Project** | A group of pipelines and budgets, so you can look at (and pause) one at a time. Every pipeline belongs to one. It can also set a boundary: the repos, folders and connections its pipelines may use, and how their worktrees are made. | Settings → Projects |
 
 Steps never talk to an AI themselves. Every AI call goes through Night Shift, which picks the
 provider and model, checks the budgets and records the call and its cost.
@@ -114,7 +114,8 @@ With no providers and no pipelines, Home shows **Three things before the first s
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
 3. **Make your first pipeline** → **Start from an example or design one** (Pipelines): start from
-   an example, design one with the Assistant, import a file or start empty.
+   an example, design one with the Assistant, import a file or start empty. Every pipeline belongs
+   to a project; with none yet, the first pipeline makes one (by default **My pipelines**).
 
 ### A safe way to bring a pipeline up
 
@@ -244,6 +245,11 @@ card. Click a pipeline to open its canvas.
 
 ### Making a pipeline
 
+Every pipeline belongs to a project. **New pipeline** starts with **Project**: the project you are
+looking at, else the only one, else **Pick a project**. With no projects yet, it asks for the name
+of a new one (**My pipelines** to start with), made along with the pipeline. Its repos, folders and
+limits are set later in Settings → Projects.
+
 - **Start from an example:** a ready-made pipeline file, imported Stopped. The examples:
   - `ask-the-bot` (**Ask the bot (Slack and GitHub)**): Slack questions and new GitHub issues.
     Jokes get a punchline; bugs and features about one app are checked against open issues and
@@ -262,7 +268,9 @@ card. Click a pipeline to open its canvas.
 - **Import a file…:** paste a pipeline file, **Check it**, then **Import, stopped**. The result
   lists what it made and the secrets to set.
 
-A new pipeline goes into the project you are looking at.
+A pipeline moves to another project with its **Project** field on the canvas (with nothing
+selected). Pipelines made before every pipeline had a project were put into **My pipelines** (a
+project with no boundary, so they reach what they did before); rename it or move them.
 
 ### The canvas
 
@@ -361,7 +369,10 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
 - **Always there:** `id`, `title`, `body`, `url`, `ref` (its id in the source system), `data`
   (anything else the source gave), `source` (the trigger's id), `connector`, `pipeline`, and
   `feedback` (your note from the last Ask me) and `error` (the last failure) once set.
-- **From a GitHub trigger:** `data` holds `repo`, `number`, `labels` and `author`.
+- **From a GitHub trigger:** `data` holds `kind` (`issue` or `pr`), `repo`, `number`, `labels`,
+  `assignees`, `author` and `state`, as they were when the item was taken in (an action's
+  `get_issue` reads them again). So one trigger can take in every issue and a rule sort them by
+  label: `data.labels contains 'confirm-intent'` (see [Recipes](#different-kinds-of-work-different-paths)).
 - **From a Slack trigger:** `title` is the thread's first line; `body` is the request: the
   thread's first message, or the later message that asked again (an @mention part way down the
   thread). `data` holds `channel`, `threadTs`, `user` (who asked), `requestTs`, `threadText` (the
@@ -391,19 +402,62 @@ ones. Draw a line from the trigger to the first step.
 
 #### Watching a connection
 
-`kind: connector` (**Watch a connection**): `connector`, `query` (**What to watch**, that
-connector's own filters) and `intervalSec` (**Check every (seconds)**, default 300, at least 5).
-Watching never uses AI, so make the filter as narrow as the source allows.
+`kind: connector` (**Watch a connection**): **Watch** (`connector`), **Take in** (`query`, that
+connector's own filters) and **Check every** (`intervalSec`: 1, 2, 5, 10, 15 or 30 minutes or an
+hour; default 5 minutes; a file can set any number of seconds, at least 5). The trigger's **Name**
+and **Id** are under **Name and id**. Watching never uses AI, so make the filter as narrow as the
+source allows.
 
-| Connector | What to watch (`query`) | Changed item default |
+| Connector | Take in (`query`) | Changed item default |
 |---|---|---|
 | `folder` | `include` / `exclude` file patterns (on top of the connector's own). With **Watch for changes** on, new files are noticed at once. | ignore |
-| `github` | `label` (open issues with that label) or `search` (open issues matching GitHub search qualifiers), and `repos` to limit it to some of the connector's repos. Oldest first. | ignore |
+| `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. Oldest first, at most 300 a check. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author` and `state`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
 | `slack` | `channels`, `mentions` (only @mentions of the bot), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
 | `script` | `args`: extra arguments for this pipeline, so one script can feed several pipelines. | ignore |
 
 `mcp`, `web-search`, `webhook`, `discord` and `email` can't be triggers; steps use them.
+
+**The GitHub search designer.** A GitHub trigger's **Take in** is a sentence, such as *open issues
+in the project's repos, labelled needs-triage, with no one assigned*. Click an underlined part to
+change it:
+
+- **which** (Open, Closed, and for pull requests Merged and Closed unmerged, or All) and **what**
+  (Issues, Pull requests or Both);
+- **where**: **+ Repo, organization or user** (`repo:`, `org:`, `user:`); none means the project's
+  repos;
+- each condition, with **Not** where GitHub allows it, **Done** and **Remove**. Labels are typed or
+  picked from the repo's labels (**From the repo:**); several labels in one condition mean any of
+  them. Dates can be *in the last* N days or weeks, *more than … ago*, *since*, *before* or
+  *between*; numbers *more than*, *at least*, *fewer than*, *at most* or *exactly*.
+
+**+ Add a condition** lists every GitHub search option by group, each with the qualifier it
+writes:
+
+- **Labels:** Has a label, Has no labels.
+- **People:** Opened by…, Assigned to…, Assigned to no one, Mentions…, Commented on by…,
+  Involves…, Mentions a team…. A login, or `@me` for the signed-in account.
+- **Planning:** In milestone…, In no milestone, In project…, In no project, Closed as…, Has a
+  linked pull request.
+- **Pull requests:** Linked to an issue, Draft or ready, Review status, Review requested from…,
+  Reviewed by…, Review requested from a team…, From branch…, Into branch…, Checks….
+- **Dates:** Opened…, Updated…, Closed…, Merged….
+- **Activity:** Number of comments, Number of reactions, Comments and reactions.
+- **Text:** Look for the words only in… (title, body or comments).
+- **More:** Repo language…, Locked, Not locked, Not in archived repos, In public repos, In private
+  repos.
+
+Adding a pull-request condition to an issue search switches it to pull requests.
+**+ Words to look for** adds free text (a phrase in quotes).
+
+Under the sentence, **GitHub search** shows the search as text; **Edit as text** lets you type it,
+and **Done** reads it back. Anything the sentence can't show is kept as typed, and a search with
+`AND`, `OR`, `NOT` or brackets is edited as text only. `@today-14d`, `type:any` (issues and pull
+requests) and `state:any` (open and closed) are Night Shift's own: they become GitHub's search
+before each check. **Matches now** asks GitHub what the search would take in now (the count and
+the first few, with their labels) without taking anything; **Check again** asks again. Each check
+counts against GitHub's limit of about 30 searches a minute. **What each item brings for later
+steps** lists the item's fields.
 
 **When an item it took changes** (`changedItems`): an edited issue, a new reply in the thread, a
 re-saved file.
@@ -478,7 +532,8 @@ threshold, any choice of way. In a pipeline file it is `kind: decision`.
   it gives no reason, writes no fields and reads no connections. It always picks an output, so it
   never brings the item to you to pick; if the call fails, the step takes its `error` output.
 - **Rules** (`rule`): a list of **Rules** (`{if, then}`); the first that holds picks its output,
-  otherwise **Otherwise** (`else`). No AI, no cost.
+  otherwise **Otherwise** (`else`). No AI, no cost. **Fields a rule can use** lists the item's
+  fields, with the `data` this pipeline's triggers bring (for GitHub, `data.labels` and the rest).
 - **Code** (`code`): a **Function** from an installed module, or a **Script (.mjs)** file. It gets
   the **Fields it reads** (`reads`) and returns an output and fields. A script runs in a separate,
   sandboxed process: it reads the fields on stdin and prints `{output, fields}`, may read only its
@@ -622,8 +677,9 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
 An AI Work step with **Agent run in a workspace** and **A git worktree of a repo** works on code:
 
 - **The repo** is the step's **Repo**, else the item's `data.repo` (from a GitHub trigger), else
-  the connection's default repo. Its **Local folder** (`path`) must be set on the GitHub connector:
-  the worktree is made from that checkout, which is never changed.
+  the first repo of the pipeline's project. It must be one of the project's repos, with its
+  **Local checkout** set (Settings → Projects): the worktree is made from that checkout, which is
+  never changed. A project with no repos can't make worktrees.
 - **The branch** is `<Branch prefix><item id>-<title>`: the step's **Branch prefix**, else the
   project's **Branches start with**, else `night-shift/`.
 - **The project's boundary**, if it has one, applies (see
@@ -662,8 +718,8 @@ The GitHub connector's **Sign-in** (`token`) is one of:
 - **A GitHub App (its own bot account)** (`app`): issues, comments and pull requests show as the
   app's bot (`<name>[bot]`), and it reaches only the repos and permissions it is installed with.
   Set **App ID** (`appId`) and paste the app's private key (.pem) as the `appKey` secret. The
-  installation is found from the repos; set **Installation id** when the app is installed on
-  several accounts. The app needs Issues and Pull requests (read and write), Contents (read, or
+  installation is found from the project's repos (or, in a project with no repos, from the app's
+  only installation); set **Installation id** when the app is installed on several accounts. The app needs Issues and Pull requests (read and write), Contents (read, or
   write to push) and Metadata (read); no webhook. Night Shift trades the key for short-lived
   tokens and renews them itself.
 
@@ -690,9 +746,22 @@ so you can delete it.
   and dates stay yours; commits already pushed are never reworded, so nothing is force-pushed. A
   branch with signed commits is left as it is, with a note in the item's log.
 
-The connector's other settings: **Repositories** (`repos`: each `{repo, short?, default?, path?,
-defaultBranch?}`; every trigger, tool and workspace reaches only these), **Merge method** and,
-for GitHub Enterprise, **GitHub API address**.
+The connector's other settings: **Merge method** and, for GitHub Enterprise, **GitHub API
+address**. That's all: a GitHub connection is one account, not a list of repos.
+
+### Which repos GitHub reaches
+
+- **In a project with a boundary**, a pipeline's GitHub connection reaches only the project's
+  repos (Settings → Projects → **Code**), each as far as its access level allows. A tool or step
+  that names no repo uses the project's first repo; a repo can also be named by its short name
+  (the part after the `/`). Each repo's **Local checkout** and **Base branch** are set there too.
+- **In a project without a boundary** (such as **My pipelines**), tools read and search any repo the
+  account can see, named as `owner/name` (and issues as `owner/name#number`), and issue writes
+  (comments, labels, title and body, closing, new issues) reach any of them too. Steps that branch,
+  push, open, close, approve or merge pull requests, or delete branches, are refused: add the repo
+  to the project.
+- The connection's `account_repos` tool lists every repo the account can reach (a GitHub App: the
+  repos it's installed on); **+ Repo** on the Projects page offers them.
 
 ### Functions from modules, and their permissions
 
@@ -734,9 +803,14 @@ Write the prompt so it says what belongs in each output and what doesn't; add a 
 it to split further on a field it wrote (`severity in ['high', 'critical']` → `fix now`, otherwise
 `backlog`), as `ask-the-bot` does.
 
+When the kind is already in the source, such as a GitHub label, don't make a trigger per label:
+one trigger takes everything in (say `label:needs-triage no:assignee`) and a rule Decide step sorts
+it on what the item brought, e.g. `data.labels contains 'confirm-intent'` → `confirm`, otherwise
+`triage`. The labels are the ones the issue had when it was taken in.
+
 #### Issue to pull request, with your check
 
-GitHub trigger (`label: ready`) → AI Work agent in a git worktree → Ask me "Check it" (`session` the
+GitHub trigger (`search: "label:ready"`) → AI Work agent in a git worktree → Ask me "Check it" (`session` the
 AI Work step; `approved`, `changes`, `drop`; `changes` drawn back to it) → `git-push` → action
 `create_pr` (`head: "{branch}"`, save `pr` and `pr_url`) → **Reply to source** "I'm on it:
 {pr_url}" → monitor on `get_pr` (`merged`, `closed`). Add an Ask me and a `merge_pr` action if you
@@ -798,7 +872,9 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
   secret set`).
 - A `nightShift: 1` file (the old worker model) is refused.
 - **Export:** the canvas's **File…**, or `ns pipeline export <id> > p.yml`. **Import:** Pipelines →
-  **Import a file…**, or `ns pipeline import p.yml --dry-run` to check, then without `--dry-run`.
+  **Import a file…**, or `ns pipeline import p.yml --dry-run` to check, then `ns pipeline import p.yml
+  --project <id>`. A file's pipelines go into that project (or the one the file names, if it's
+  here); importing needs one.
 - **Presets** are configured steps saved for reuse. They can be carried in a file and managed with
   `ns preset`; placing them from a library on the canvas isn't in the app yet.
 
@@ -839,7 +915,7 @@ tool and whether it reads or writes).
 | Type | What it does |
 |---|---|
 | `folder` | Files in a folder (or a shared drive). New files become work. Tools list, read, write, append, move, copy, rename and delete inside it; every write keeps the earlier file so a cancel can restore it. |
-| `github` | Issues and pull requests in one or more repos: issues by label or search as a trigger; read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`…) and write tools (`comment`, `add_labels`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
+| `github` | A GitHub account: issues and pull requests matching a search as a trigger (in the project's repos, or where the search says); read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`, `list_labels`, `repo_info`, `account_repos`…) and write tools (`comment`, `add_labels`, `remove_label`, `update_issue`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
 | `freshdesk` | Freshdesk tickets in; notes, replies, status, priority and tags out. Can be replied to. |
 | `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to, and reacted to with **React to source**. |
 | `mcp` | Any MCP server, by program or web address. Its tools become the connector's tools. Mark which are read-only; every other tool counts as a write. |
@@ -1046,37 +1122,44 @@ Settings → **Budgets**. All optional.
 
 Settings → **Projects**. A project groups pipelines and budgets. Pick it in **Project** at the top
 of the side menu and Home, Work, Pipelines and Spend show only that project ("Showing <project>"
-with **Show all projects**). New pipelines, examples, imports and designer drafts go into the
-project you are looking at. With a project chosen, **Pause all** asks whether to pause that project
+with **Show all projects**). Every pipeline belongs to a project: new pipelines, examples,
+imports and designer drafts go into the project you are looking at, or the one you pick when
+making them. With a project chosen, **Pause all** asks whether to pause that project
 or everything; a paused project shows "<project> paused · Resume" at the top. Providers (AI
 accounts) are always shared.
 
 **The page:** the projects are cards along the top, with **+ New project** (a name, then **Add
 project**). The chosen one opens below with its **Project name** and **What it is**, the pipelines
 in it, **Show only this** (the same as picking it in the side menu), **Save** and **Remove…**
-(**Remove project**: its pipelines stay, with no project; its budgets and secrets are removed).
+(**Remove project**: its budgets and secrets are removed. A project that still has pipelines
+can't be removed: move them to another project or delete them first).
 Changes take effect when you press **Save**.
 
 ### The project boundary (its workspace)
 
 A project can also be a workspace, like an environment: what its pipelines may reach and what
 every agent run starts with. A project with no boundary ("No boundary: reaches everything") limits
-nothing. **Set a boundary** starts one with the repos and connections its pipelines use now, so
-nothing stops working; **Take the boundary away** removes it. The boundary has four groups of
+nothing. **Set a boundary** starts one with the connections its pipelines use now and the repos
+their git steps name, so nothing stops working; **Take the boundary away** removes it. The boundary has four groups of
 tiles; pick a tile to change it in the panel beside them:
 
-- **Code** (**+ Repo**): the git repos its steps may work on, from your GitHub connections. Each
-  has **How far steps may go**, and each level includes the ones before:
+- **Code** (**+ Repo**): the git repos its steps may work on. **+ Repo** picks a GitHub connection
+  (when you have more than one) and a repo: type to search the repos its account can reach, or
+  type any `owner/name`, then **Add**. A repo whose checkout Night Shift already knows gets its
+  **Local checkout** filled in. Each has **How far steps may go**, and each level includes the
+  ones before:
   - **Read**: read only; no worktrees.
   - **Branch**: an AI Work step may make a worktree and a branch.
   - **Push**: `git-push` may push the branch; `delete_branch` is allowed.
   - **Open PR** (the default): `create_pr` and `close_pr` are allowed.
   - **Merge**: `approve_pr` and `merge_pr` are allowed.
 
-  The base branch is never pushed to. A repo's panel also shows its **Local checkout** and **Base
-  branch** (set on the connection: **change them in Connectors**) and its **Open worktrees**, each
-  linked to its item. The project's GitHub connections reach only its repos: a step or trigger on
-  another repo fails, saying to change it in Settings → Projects.
+  The base branch is never pushed to. A repo's panel also has its **Local checkout** (where it's
+  checked out on this PC; worktrees are made from it, and without it steps can't work on the
+  code), its **Base branch** (empty: the repo's default branch on GitHub), **Make it the repo steps
+  use when they name none** (the first repo is that one) and its **Open worktrees**, each linked
+  to its item. The project's GitHub connections reach only its repos: a step or trigger on another
+  repo fails, saying to change it in Settings → Projects.
 - **Folders** (**+ Folder**, a full path): folders agent runs are given in place, never copied.
   **Read only** (the default) or **Read and write**. An agent run may change files only in its
   own worktree and the folders marked **Read and write**. Its file tools can still read outside
@@ -1105,7 +1188,7 @@ tiles; pick a tile to change it in the panel beside them:
     as the step's defaults. A step with its own tools list gets only its own. They run as you,
     with your access to this PC.
 
-**Outside this project** lists the repos and connections the app has that this project can't use,
+**Outside this project** lists the connections the app has that this project can't use,
 each with **Bring in**. Under the boundary, **What a step on <repo> starts with** (**Show**)
 previews a run from the saved settings: its folder, branch, setup, where it may write and read,
 variables (secrets masked), shell commands, what it may do in the repo, and the exact Claude Code
@@ -1216,7 +1299,7 @@ Assistant's (task kind `default`).
 The **Draft** card in the conversation shows what the draft would make (its pipelines and steps,
 new connectors and presets, the secrets to set) and whether it passes its check. **Check again**
 checks the file again (e.g. after you edited it by hand). **Import** makes it, Stopped, in the
-project you are looking at; a line then offers **Open** for each pipeline and **Set secrets…**. If
+project you are looking at (with all projects shown, the card asks for **Project** first); a line then offers **Open** for each pipeline and **Set secrets…**. If
 the file changed since the card was shown, Import shows the new check instead and you click it
 again. A draft can be imported once; to change that pipeline afterwards, edit it on its
 canvas (or ask the designer for a new draft with another id). The designer can't import or change settings on its own, and never needs a password or key:
@@ -1315,6 +1398,7 @@ ns pipeline test support "A test title" --body "..."
 ns pipeline start support
 ns pipeline export support > support.yml
 ns pipeline import support.yml --dry-run
+ns pipeline import support.yml --project my-game
 ns example list
 ns secret set connector support-slack botToken
 ns secret set project my-game STEAM_API_KEY

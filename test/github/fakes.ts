@@ -22,6 +22,8 @@ export class FakeGitHub {
   app: string | null = null;
   /** Fields every PR opened through createPR starts with (e.g. a review decision). */
   prDefaults: Partial<PullRequest> = {};
+  /** Every search query sent. */
+  searches: string[] = [];
   /** Every call made through asGitHub(), by method name. */
   calls: string[] = [];
 
@@ -118,25 +120,41 @@ export class FakeGitHub {
           .map((i) => structuredClone(i));
       },
       async searchIssues(query, repo) {
-        // Understands label:"x" / label:x, -label:..., no:label, no:assignee; other qualifiers are ignored.
+        // Understands repo:, org:, is:issue/pr, is:open/closed, label:"x" / label:x, -label:..., no:label,
+        // no:assignee; other qualifiers are ignored. Each query is recorded in `searches`.
+        self.searches.push(query);
         const terms = query.match(/-?[a-z]+:(?:"[^"]*"|\S+)/g) ?? [];
+        const repos = terms.filter((t) => t.startsWith("repo:")).map((t) => t.slice(5).toLowerCase());
+        const orgs = terms.filter((t) => t.startsWith("org:") || t.startsWith("user:")).map((t) => t.slice(t.indexOf(":") + 1).toLowerCase());
         return [...self.issues.values()]
           .filter((i) => {
-            if (i.repo !== repo || i.state !== "open") return false;
+            if (repo && i.repo !== repo) return false;
+            if (repos.length && !repos.includes(i.repo.toLowerCase())) return false;
+            if (orgs.length && !orgs.includes(i.repo.slice(0, i.repo.indexOf("/")).toLowerCase())) return false;
             for (const t of terms) {
               const neg = t.startsWith("-");
               const [k, ...rest] = t.replace(/^-/, "").split(":");
               const v = rest.join(":").replace(/^"|"$/g, "");
               let hit = true;
-              if (k === "label") hit = i.labels.includes(v);
+              if (k === "label") hit = v.split(",").some((x) => i.labels.includes(x));
               else if (k === "no" && v === "label") hit = i.labels.length === 0;
               else if (k === "no" && v === "assignee") hit = i.assignees.length === 0;
+              else if (k === "is" && (v === "open" || v === "closed")) hit = i.state === v;
+              else if (k === "is" && v === "issue") hit = !i.isPR;
+              else if (k === "is" && v === "pr") hit = !!i.isPR;
               else continue;
               if (hit === neg) return false;
             }
             return true;
           })
           .map((i) => structuredClone(i));
+      },
+      async listLabels(repo) {
+        const names = new Set([...self.issues.values()].filter((i) => i.repo === repo).flatMap((i) => i.labels));
+        return [...names].sort().map((name) => ({ name, color: "ededed", description: "" }));
+      },
+      async accountRepos() {
+        return [...new Set([...self.issues.values()].map((i) => i.repo))].sort().map((repo) => ({ repo, private: false, defaultBranch: "main" }));
       },
       async getIssue(repo, n) {
         return structuredClone(self.issue(repo, n));
@@ -171,6 +189,13 @@ export class FakeGitHub {
         self.writes.push(`unassign ${repo}#${n} ${logins.join(",")}`);
         const i = self.issue(repo, n);
         i.assignees = i.assignees.filter((a) => !logins.includes(a));
+      },
+      async updateIssue(repo, n, o) {
+        self.writes.push(`update ${repo}#${n}${o.title !== undefined ? " title" : ""}${o.body !== undefined ? " body" : ""}`);
+        const i = self.issue(repo, n);
+        if (o.title !== undefined) i.title = o.title;
+        if (o.body !== undefined) i.body = o.body;
+        return { ...i };
       },
       async closeIssue(repo, n) {
         self.writes.push(`close ${repo}#${n}`);
