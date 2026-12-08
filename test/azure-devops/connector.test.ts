@@ -298,4 +298,30 @@ describe("Azure DevOps merging never guesses", () => {
   it("puts back a rich-text body as it was", () => {
     expect(textToHtml("<p>a</p><ul><li>b</li></ul>")).toBe("<p>a</p><ul><li>b</li></ul>");
   });
+
+  it("puts back a body without tags without escaping it twice", async () => {
+    const { impl } = await connector();
+    const w = f.addItem(1, { description: "a &amp; b" });
+    const r = (await impl.call("update_issue", { ref: "Game#1", body: "new" })) as { undo: { tool: string; input: unknown } };
+    await impl.call(r.undo.tool, r.undo.input);
+    expect(w.description).toBe("<div>a &amp; b</div>");
+  });
+});
+
+describe("Azure DevOps refs written GitHub's way", () => {
+  it("reads project/repo#45 as a pull request, never as work item 45", async () => {
+    const { impl } = await connector();
+    f.addItem(45, { tags: [] });
+    f.addPR(45, { labels: [] });
+    await impl.call("add_labels", { ref: `${A}#45`, labels: ["x"] });
+    expect(f.items.find((x) => x.id === 45)!.tags).toEqual([]);
+    expect(f.prs.find((x) => x.id === 45)!.labels).toEqual(["x"]);
+    await expect(impl.call("close_issue", { ref: `${A}#45` })).rejects.toThrow(/is a pull request, not a work item/);
+  });
+
+  it("get_issue on a pull request returns it marked isPR, as GitHub does", async () => {
+    const { impl } = await connector();
+    f.addPR(7, { labels: ["bug"] });
+    expect(await impl.call("get_issue", { ref: `${A}!7` })).toMatchObject({ ref: `${A}!7`, number: 7, state: "open", labels: ["bug"], isPR: true });
+  });
 });

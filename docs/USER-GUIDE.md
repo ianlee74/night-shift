@@ -823,7 +823,7 @@ results and item data keep working.
 |---|---|---|
 | A repo | `owner/name` | `project/repo` |
 | An issue | an issue, `owner/name#12` | a work item, `Project#12` (`#12` works too) |
-| A pull request | `owner/name#34` | `Project/Repo!34` (PR tools also take `Project/Repo#34`) |
+| A pull request | `owner/name#34` | `Project/Repo!34` (`Project/Repo#34` works too: it's always the pull request, never work item 34) |
 | Labels | labels | tags (pull requests: labels) |
 | Assignees | several | one per work item; pull requests have reviewers, so `assign` refuses them |
 | Closing | completed or not planned | the type's first Completed state; not planned uses a Removed state when the type has one |

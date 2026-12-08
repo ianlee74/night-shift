@@ -30,10 +30,11 @@ live organization in CI; the REST paths and bodies follow Microsoft's api-versio
 
 ## Mapping onto the contract
 
-- **Refs:** work items `Project#123` (also `#123`, `123`, any `X#123`: ids are unique in the
-  organization); pull requests `Project/Repo!45` (PR tools also take `Project/Repo#45` and
-  `short!45`). Tools that take either (`comment`, `add_labels`, `remove_label`, `update_issue`,
-  `list_comments`, `delete_comment`) read `!` as a pull request.
+- **Refs:** work items `Project#123` (also `#123`, `123`: ids are unique in the organization);
+  pull requests `Project/Repo!45` (also `short!45`, and GitHub's `Project/Repo#45`). A ref with
+  `!`, or with a slash before `#`, is a pull request in every tool: `comment`, `add_labels` and the
+  others never read `Project/Repo#45` as work item 45, and work item tools (`close_issue`…) refuse
+  it. `get_issue` on a pull request returns it with `isPR: true`, as on GitHub.
 - **Scope:** in a project boundary, PR and repo tools reach only the project's repos; work items
   only in the Azure DevOps projects those repos are in (checked by reading the work item).
 - **Work items:** read with `$expand=links` (one) or `workitemsbatch` (200 at a time); body from

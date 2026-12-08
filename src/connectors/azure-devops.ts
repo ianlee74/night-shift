@@ -14,7 +14,7 @@ import { NEEDS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHo
  *   repo: a pipeline in a project boundary reaches the work items of its repos' Azure DevOps
  *   projects. Labels are tags; a work item has one assignee.
  * - Refs: a work item is `Project#123` (`#123` and `123` work too: ids are unique in the
- *   organization); a pull request is `Project/Repo!45` (PR tools also take `Project/Repo#45`).
+ *   organization); a pull request is `Project/Repo!45` (`Project/Repo#45` too: a slash makes it a PR).
  * - States: a work item is closed when its state is in the Completed or Removed category of its
  *   type. Closing picks the first such state (Removed for "not planned", when the type has one).
  * - Pull requests report GitHub's values (`OPEN`/`MERGED`/`CLOSED`, `MERGEABLE`/`CONFLICTING`,
@@ -306,9 +306,14 @@ export default defineConnector({
       if (!m) throw new Error(`"${String(ref)}" isn't a pull request: use project/repo!number`);
       return { repo: repoOf(m[1]).repo, number: Number(m[2]) };
     };
-    const isPR = (ref: unknown) => /!\d+$/.test(String(ref ?? "").trim());
+    /** A pull request ref: project/repo!45, short!45, or GitHub's way, project/repo#45 (a work item ref has no slash). */
+    const isPR = (ref: unknown) => {
+      const s = String(ref ?? "").trim();
+      return /!\d+$/.test(s) || /^[^#!]+\/[^#!/]+#\d+$/.test(s);
+    };
     /** A work item ref: Project#123, #123 or 123. */
     const wiId = (ref: unknown): number => {
+      if (isPR(ref)) throw new Error(`"${String(ref)}" is a pull request, not a work item: use the pull request tools`);
       const m = /^(?:.*#)?(\d+)$/.exec(String(ref ?? "").trim());
       if (!m) throw new Error(`"${String(ref)}" isn't a work item: use Project#123`);
       return Number(m[1]);
@@ -613,6 +618,12 @@ export default defineConnector({
           case "viewer":
             return { login: (await viewer()).login };
           case "get_issue": {
+            if (isPR(a.ref)) {
+              // As on GitHub: a pull request read as an issue, marked isPR.
+              const { repo, number } = prRef(a.ref);
+              const p = await getPR(repo, number);
+              return { ref: prRefOf(repo, number), number, title: p.title, state: p.state === "OPEN" ? "open" : "closed", labels: p.labels, assignees: [], author: p.author, url: p.url, created_at: p.created_at, body: p.body, isPR: true };
+            }
             const w = await getWI(wiId(a.ref));
             return { ...(await issueSummary(w)), body: htmlToText(w.html), isPR: false, type: w.type, status: w.status };
           }
@@ -743,7 +754,7 @@ export default defineConnector({
               ...(a.body !== undefined ? [{ op: "add", path: `/fields/${bodyField(before.type, before.fields)}`, value: textToHtml(a.body) }] : []),
             ]);
             const ref = wiRef(before);
-            const back = { ref, ...(a.title !== undefined ? { title: before.title } : {}), ...(a.body !== undefined ? { body: before.html } : {}) };
+            const back = { ref, ...(a.title !== undefined ? { title: before.title } : {}), ...(a.body !== undefined ? { body: /<[a-z][a-z0-9]*[\s>/]/i.test(before.html) ? before.html : `<div>${before.html}</div>` } : {}) };
             return { ref, url: w.url || before.url, title: w.title, undo: { tool: "update_issue", input: back, summary: `Put back ${ref}'s old ${what}` } };
           }
           case "delete_comment": {
