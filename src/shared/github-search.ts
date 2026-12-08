@@ -115,6 +115,18 @@ export interface CondDef {
   /** A first value when it's added. */
   start?: string;
   hint?: string;
+  /** Which code hosts' triggers understand it. Default: GitHub only. */
+  hosts?: Host[];
+}
+
+/** The code hosts whose triggers use this search language (GitHub's syntax; Azure DevOps translates it). */
+export type Host = "github" | "azure-devops";
+const BOTH: Host[] = ["github", "azure-devops"];
+const ADO: Host[] = ["azure-devops"];
+
+/** The conditions a host's triggers understand. */
+export function conditionsFor(host: Host = "github"): CondDef[] {
+  return CONDITIONS.filter((c) => (c.hosts ?? ["github"]).includes(host));
 }
 
 const list = (v: string) => splitList(v).join(" or ");
@@ -122,11 +134,11 @@ const who = (v: string) => (v === "@me" ? "me" : v);
 
 /** Every condition the designer can make, in the add menu's order. */
 export const CONDITIONS: CondDef[] = [
-  { id: "label", label: "Has a label", group: "Labels", q: "label", input: "labels", negatable: true, say: (v, n) => (n ? `not labelled ${list(v)}` : `labelled ${list(v)}`), hint: "Any of these. Add the condition again to need all of them." },
-  { id: "no-label", label: "Has no labels", group: "Labels", q: "no", fixed: "label", input: "none", say: () => "with no labels" },
-  { id: "author", label: "Opened by…", group: "People", q: "author", input: "user", negatable: true, say: (v, n) => `${n ? "not opened" : "opened"} by ${who(v)}`, hint: "A login, @me, or app/name for a bot." },
-  { id: "assignee", label: "Assigned to…", group: "People", q: "assignee", input: "user", negatable: true, say: (v, n) => `${n ? "not assigned" : "assigned"} to ${who(v)}` },
-  { id: "no-assignee", label: "Assigned to no one", group: "People", q: "no", fixed: "assignee", input: "none", say: () => "with no one assigned" },
+  { id: "label", label: "Has a label", group: "Labels", q: "label", input: "labels", negatable: true, hosts: BOTH, say: (v, n) => (n ? `not labelled ${list(v)}` : `labelled ${list(v)}`), hint: "Any of these. Add the condition again to need all of them." },
+  { id: "no-label", label: "Has no labels", group: "Labels", q: "no", fixed: "label", input: "none", hosts: BOTH, say: () => "with no labels" },
+  { id: "author", label: "Opened by…", group: "People", q: "author", input: "user", negatable: true, hosts: BOTH, say: (v, n) => `${n ? "not opened" : "opened"} by ${who(v)}`, hint: "A login, @me, or app/name for a bot." },
+  { id: "assignee", label: "Assigned to…", group: "People", q: "assignee", input: "user", negatable: true, hosts: BOTH, say: (v, n) => `${n ? "not assigned" : "assigned"} to ${who(v)}` },
+  { id: "no-assignee", label: "Assigned to no one", group: "People", q: "no", fixed: "assignee", input: "none", hosts: BOTH, say: () => "with no one assigned" },
   { id: "mentions", label: "Mentions…", group: "People", q: "mentions", input: "user", negatable: true, say: (v, n) => `${n ? "not mentioning" : "mentioning"} ${who(v)}` },
   { id: "commenter", label: "Commented on by…", group: "People", q: "commenter", input: "user", negatable: true, say: (v, n) => `${n ? "not commented on" : "commented on"} by ${who(v)}` },
   { id: "involves", label: "Involves…", group: "People", q: "involves", input: "user", negatable: true, say: (v, n) => `${n ? "not involving" : "involving"} ${who(v)}`, hint: "Opened by, assigned to, mentioning or commented on by them." },
@@ -135,10 +147,13 @@ export const CONDITIONS: CondDef[] = [
   { id: "no-milestone", label: "In no milestone", group: "Planning", q: "no", fixed: "milestone", input: "none", say: () => "in no milestone" },
   { id: "project", label: "In project…", group: "Planning", q: "project", input: "text", say: (v) => `in project ${v}`, hint: "owner/number, e.g. github/57" },
   { id: "no-project", label: "In no project", group: "Planning", q: "no", fixed: "project", input: "none", say: () => "in no project" },
+  { id: "wit", label: "Work item type…", group: "Planning", q: "wit", input: "text", negatable: true, hosts: ADO, say: (v, n) => `${n ? "not of type" : "of type"} ${list(v)}`, hint: "Bug, User Story, Task… Any of these, comma separated." },
+  { id: "area", label: "In area path…", group: "Planning", q: "area", input: "text", negatable: true, hosts: ADO, say: (v, n) => `${n ? "not in" : "in"} area ${v}`, hint: "Project\\Team: this area and the areas under it." },
+  { id: "iteration", label: "In iteration…", group: "Planning", q: "iteration", input: "text", negatable: true, hosts: ADO, say: (v, n) => `${n ? "not in" : "in"} iteration ${v}`, hint: "Project\\Sprint 12: this iteration and the ones under it." },
   { id: "reason", label: "Closed as…", group: "Planning", q: "reason", input: "choice", choices: { completed: "completed", "not planned": "not planned" }, say: (v) => `closed as ${v}`, start: "completed" },
   { id: "linked-pr", label: "Has a linked pull request", group: "Planning", q: "linked", fixed: "pr", input: "none", negatable: true, say: (_, n) => (n ? "without a linked pull request" : "with a linked pull request") },
   { id: "linked-issue", label: "Linked to an issue", group: "Pull requests", q: "linked", fixed: "issue", input: "none", negatable: true, pr: true, say: (_, n) => (n ? "not linked to an issue" : "linked to an issue") },
-  { id: "draft", label: "Draft or ready", group: "Pull requests", q: "draft", input: "choice", choices: { true: "drafts", false: "ready for review" }, pr: true, say: (v) => (v === "true" ? "that are drafts" : "ready for review"), start: "false" },
+  { id: "draft", label: "Draft or ready", group: "Pull requests", q: "draft", input: "choice", choices: { true: "drafts", false: "ready for review" }, pr: true, hosts: BOTH, say: (v) => (v === "true" ? "that are drafts" : "ready for review"), start: "false" },
   {
     id: "review",
     label: "Review status",
@@ -147,23 +162,24 @@ export const CONDITIONS: CondDef[] = [
     input: "choice",
     choices: { none: "not reviewed", required: "review required", approved: "approved", changes_requested: "changes requested" },
     pr: true,
+    hosts: BOTH,
     say: (v) => ({ none: "not reviewed yet", required: "needing a review", approved: "approved", changes_requested: "with changes requested" })[v] ?? `review ${v}`,
     start: "required",
   },
-  { id: "review-requested", label: "Review requested from…", group: "Pull requests", q: "review-requested", input: "user", pr: true, say: (v) => `waiting for ${who(v)}'s review` },
-  { id: "reviewed-by", label: "Reviewed by…", group: "Pull requests", q: "reviewed-by", input: "user", negatable: true, pr: true, say: (v, n) => `${n ? "not reviewed" : "reviewed"} by ${who(v)}` },
+  { id: "review-requested", label: "Review requested from…", group: "Pull requests", q: "review-requested", input: "user", pr: true, hosts: BOTH, say: (v) => `waiting for ${who(v)}'s review` },
+  { id: "reviewed-by", label: "Reviewed by…", group: "Pull requests", q: "reviewed-by", input: "user", negatable: true, pr: true, hosts: BOTH, say: (v, n) => `${n ? "not reviewed" : "reviewed"} by ${who(v)}` },
   { id: "team-review-requested", label: "Review requested from a team…", group: "Pull requests", q: "team-review-requested", input: "text", pr: true, say: (v) => `waiting for team ${v}'s review`, hint: "org/team" },
-  { id: "head", label: "From branch…", group: "Pull requests", q: "head", input: "text", negatable: true, pr: true, say: (v, n) => `${n ? "not from" : "from"} branch ${v}` },
-  { id: "base", label: "Into branch…", group: "Pull requests", q: "base", input: "text", negatable: true, pr: true, say: (v, n) => `${n ? "not into" : "into"} branch ${v}` },
+  { id: "head", label: "From branch…", group: "Pull requests", q: "head", input: "text", negatable: true, pr: true, hosts: BOTH, say: (v, n) => `${n ? "not from" : "from"} branch ${v}` },
+  { id: "base", label: "Into branch…", group: "Pull requests", q: "base", input: "text", negatable: true, pr: true, hosts: BOTH, say: (v, n) => `${n ? "not into" : "into"} branch ${v}` },
   { id: "status", label: "Checks…", group: "Pull requests", q: "status", input: "choice", choices: { success: "passing", failure: "failing", pending: "running" }, pr: true, say: (v) => `with checks ${({ success: "passing", failure: "failing", pending: "running" } as Record<string, string>)[v] ?? v}`, start: "failure" },
-  { id: "created", label: "Opened…", group: "Dates", q: "created", input: "date", say: (v) => `opened ${sayDate(v)}`, start: ">=@today-7d" },
-  { id: "updated", label: "Updated…", group: "Dates", q: "updated", input: "date", say: (v) => `updated ${sayDate(v)}`, start: ">=@today-7d" },
-  { id: "closed", label: "Closed…", group: "Dates", q: "closed", input: "date", say: (v) => `closed ${sayDate(v)}`, start: ">=@today-7d" },
-  { id: "merged", label: "Merged…", group: "Dates", q: "merged", input: "date", pr: true, say: (v) => `merged ${sayDate(v)}`, start: ">=@today-7d" },
-  { id: "comments", label: "Number of comments", group: "Activity", q: "comments", input: "number", say: (v) => `with ${sayNumber(v)} comments`, start: ">5" },
+  { id: "created", label: "Opened…", group: "Dates", q: "created", input: "date", hosts: BOTH, say: (v) => `opened ${sayDate(v)}`, start: ">=@today-7d" },
+  { id: "updated", label: "Updated…", group: "Dates", q: "updated", input: "date", hosts: BOTH, say: (v) => `updated ${sayDate(v)}`, start: ">=@today-7d" },
+  { id: "closed", label: "Closed…", group: "Dates", q: "closed", input: "date", hosts: BOTH, say: (v) => `closed ${sayDate(v)}`, start: ">=@today-7d" },
+  { id: "merged", label: "Merged…", group: "Dates", q: "merged", input: "date", pr: true, hosts: BOTH, say: (v) => `merged ${sayDate(v)}`, start: ">=@today-7d" },
+  { id: "comments", label: "Number of comments", group: "Activity", q: "comments", input: "number", hosts: BOTH, say: (v) => `with ${sayNumber(v)} comments`, start: ">5" },
   { id: "reactions", label: "Number of reactions", group: "Activity", q: "reactions", input: "number", say: (v) => `with ${sayNumber(v)} reactions`, start: ">5" },
   { id: "interactions", label: "Comments and reactions", group: "Activity", q: "interactions", input: "number", say: (v) => `with ${sayNumber(v)} comments and reactions`, start: ">10" },
-  { id: "in", label: "Look for the words only in…", group: "Text", q: "in", input: "choice", choices: { title: "the title", body: "the body", comments: "comments", "title,body": "the title or body" }, say: (v) => `(words in ${({ title: "the title", body: "the body", comments: "comments", "title,body": "the title or body" } as Record<string, string>)[v] ?? v})`, start: "title" },
+  { id: "in", label: "Look for the words only in…", group: "Text", q: "in", input: "choice", choices: { title: "the title", body: "the body", comments: "comments", "title,body": "the title or body" }, hosts: BOTH, say: (v) => `(words in ${({ title: "the title", body: "the body", comments: "comments", "title,body": "the title or body" } as Record<string, string>)[v] ?? v})`, start: "title" },
   { id: "language", label: "Repo language…", group: "More", q: "language", input: "text", negatable: true, say: (v, n) => `${n ? "not in" : "in"} ${v} repos` },
   { id: "locked", label: "Locked", group: "More", q: "is", fixed: "locked", input: "none", say: () => "locked" },
   { id: "unlocked", label: "Not locked", group: "More", q: "is", fixed: "unlocked", input: "none", say: () => "not locked" },
@@ -295,11 +311,12 @@ const KINDS: Record<Kind, string> = { issue: "issues", pr: "pull requests", any:
 const STATES: Record<State, string> = { open: "open", closed: "closed", merged: "merged", unmerged: "unmerged", any: "all" };
 
 /** The search in words, in parts the designer makes clickable. */
-export function sentence(s: Search): { state: string; kind: string; where: string; conds: string[]; words: string } {
+export function sentence(s: Search, host: Host = "github"): { state: string; kind: string; where: string; conds: string[]; words: string } {
+  const kinds = host === "azure-devops" ? { issue: "work items", pr: "pull requests", any: "work items and pull requests" } : KINDS;
   const where = s.where.length ? `in ${s.where.map((w) => (w.type === "repo" ? w.value : `${w.type === "org" ? "the org" : "the user"} ${w.value}`)).join(", ")}` : "in the project's repos";
   return {
     state: STATES[s.state],
-    kind: KINDS[s.kind],
+    kind: kinds[s.kind],
     where,
     conds: s.conds.map((c) => condDef(c.id)?.say(c.value, !!c.neg) ?? c.id),
     words: s.words.trim() ? `containing ${s.words.trim()}` : "",
@@ -307,7 +324,7 @@ export function sentence(s: Search): { state: string; kind: string; where: strin
 }
 
 /** The whole sentence as text, e.g. "open issues in the project's repos, labelled bug". */
-export function sayAll(s: Search): string {
-  const p = sentence(s);
+export function sayAll(s: Search, host: Host = "github"): string {
+  const p = sentence(s, host);
   return [`${p.state} ${p.kind} ${p.where}`, ...p.conds, p.words].filter(Boolean).join(", ");
 }
