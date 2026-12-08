@@ -1153,14 +1153,18 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   vendor's tags** undoes that) or its price (below);
 - **Refresh from** it lists the models again and reads their prices from the vendor's price page
   (Anthropic's pricing page for `claude-code` and `anthropic`; TypeSafe's models page for
-  `typesafe`; `openai` has none, so you set its prices). The line under the button says what it
+  `typesafe`; `openai` has none, so you set its prices). The list itself comes from the provider:
+  `claude-code` asks Claude Code which models your sign-in can use (the same ones its `/model`
+  picker offers), and `anthropic` asks Anthropic's API, so a new model such as a new family shows
+  up on the next refresh. The line under the button says what it
   found, including when the vendor couldn't be reached and the list shown is from an earlier day.
   The list is also refreshed by itself once a day;
-- **Versions:** a name that follows the newest model (`opus`, `sonnet` and `haiku` on Claude Code;
-  `jev-latest` and `jev-preview` on TypeSafe) shows which version it uses now ("Follows the newest;
-  now claude-opus-5-5"), and **Show N versions of …** lists that family's versions, each with its
-  own price ("opus now" marks the one in use). A chain step can name a version to stay on it.
-  Claude Code's names point at the family's highest version on Anthropic's pricing page;
+- **Versions:** a name that follows the newest model (Claude Code's family names, such as `opus`,
+  `fable`, `sonnet` and `haiku`; `jev-latest` and `jev-preview` on TypeSafe) shows which version it
+  uses now ("Follows the newest; now claude-opus-5-5"), and **Show N versions of …** lists that
+  family's versions, each with its own price ("opus now" marks the one in use). A chain step can
+  name a version to stay on it. Claude Code's names point at the version Claude Code itself uses
+  for them;
 - Under each price, where it came from: **vendor's price page** with the day it was read; **(not
   readable since)** when later refreshes couldn't read the page, so the earlier prices are kept;
   **Night Shift's copy** when the page has never been read (Night Shift carries a copy of the
