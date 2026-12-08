@@ -217,8 +217,7 @@ export class AiGateway {
   /** A run's usage so far, priced (subscription usage stays marked as not billed). */
   private liveUsage(f: Inflight): Usage | undefined {
     if (!f.live) return undefined;
-    const u = this.costed(f.provider, f.model, f.live);
-    return u && f.live.costSource === "api-equivalent" && u.costSource === "price" ? { ...u, costSource: "api-equivalent" } : u;
+    return this.costed(f.provider, f.model, f.live);
   }
 
   private liveUsd(f: Inflight, includeEquivalent: boolean): number {
@@ -654,7 +653,9 @@ export class AiGateway {
   private costed(provider: string, model: string | undefined, u: Usage | undefined): Usage | undefined {
     if (!u || u.costUsd !== undefined) return u;
     const p = model ? (this.prices()[`${provider}/${model}`] ?? this.cached(provider)?.models.find((m) => m.id === model)?.price) : undefined;
-    if (!p) return { ...u, costSource: "unknown" };
+    // A subscription's usage (api-equivalent) stays marked as not billed, priced or not.
+    const equivalent = u.costSource === "api-equivalent";
+    if (!p) return { ...u, costSource: equivalent ? "api-equivalent" : "unknown" };
     const m = 1e-6;
     const cost =
       (u.inputTokens ?? 0) * m * (p.input ?? 0) +
@@ -662,7 +663,7 @@ export class AiGateway {
       (u.cacheReadTokens ?? 0) * m * (p.cacheRead ?? p.input ?? 0) +
       (u.cacheWriteTokens ?? 0) * m * (p.cacheWrite ?? p.input ?? 0) +
       (u.images ?? 0) * (p.image ?? 0);
-    return { ...u, costUsd: cost, costSource: "price" };
+    return { ...u, costUsd: cost, costSource: equivalent ? "api-equivalent" : "price" };
   }
 
   /** Models configured on this machine and whether their provider is available now. */
