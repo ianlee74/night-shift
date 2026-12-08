@@ -1482,9 +1482,10 @@ ${shape}`,
 
   // ───────────────────────── triggers ─────────────────────────
 
-  private pollDue(p: PipelineConfig, now: number, force: boolean, woken?: Set<string>): Promise<unknown>[] {
+  private pollDue(p: PipelineConfig, now: number, force: boolean, woken?: Set<string>, only?: string): Promise<unknown>[] {
     const started: Promise<unknown>[] = [];
     for (const t of p.triggers) {
+      if (only !== undefined && t.id !== only) continue;
       const key = `${p.id}:${t.id}`;
       const wake = t.kind === "connector" && !!t.connector && (woken?.has(t.connector) ?? false);
       if (this.polling.has(key)) {
@@ -1497,6 +1498,7 @@ ${shape}`,
         continue;
       }
       this.polling.add(key);
+      this.publish("trigger.checked", { pipeline: p.id, trigger: t.id, checking: true });
       const run = this.track(
         (t.kind === "schedule" ? this.fireSchedule(p, t, now) : this.pollConnector(p, t, st.cursor, now))
           .then(() => this.attention.delete(`trigger:${key}`))
@@ -1505,7 +1507,7 @@ ${shape}`,
             this.runs.setTriggerState(p.id, t.id, st.cursor, now);
             this.log(`trigger ${key}: ${(e as Error).message}`);
           })
-          .finally(() => this.polling.delete(key)),
+          .finally(() => (this.polling.delete(key), this.publish("trigger.checked", { pipeline: p.id, trigger: t.id }))),
       );
       started.push(run);
     }
@@ -1516,6 +1518,37 @@ ${shape}`,
   async checkNow(pipelineId: string) {
     const p = this.mustPipeline(pipelineId);
     await Promise.allSettled(this.pollDue(p, this.clock(), true));
+  }
+
+  /**
+   * Checks one trigger now and starts its countdown again from this moment. Only while the pipeline
+   * runs and isn't paused. A trigger that is already checking isn't checked twice (`started: false`).
+   */
+  async checkTrigger(pipelineId: string, triggerId: string): Promise<{ started: boolean; error: string | null }> {
+    const p = this.mustPipeline(pipelineId);
+    if (!p.triggers.some((t) => t.id === triggerId)) throw new Error(`No trigger "${triggerId}" in pipeline "${p.id}"`);
+    if (!p.running) throw new Error("The pipeline is stopped. Start it first.");
+    if (this.onHold(p)) throw new Error("Night Shift or this pipeline's project is paused. Resume it first.");
+    const started = this.pollDue(p, this.clock(), true, undefined, triggerId);
+    if (!started.length) return { started: false, error: null };
+    await Promise.allSettled(started);
+    return { started: true, error: this.attention.get(`trigger:${p.id}:${triggerId}`)?.text ?? null };
+  }
+
+  /** For the canvas: each trigger's last and next check, and whether it's checking now. */
+  triggerTimes(p: PipelineConfig) {
+    const now = this.clock();
+    const out: Record<string, { last: number | null; next: number | null; checking: boolean }> = {};
+    for (const t of p.triggers) {
+      const last = this.runs.triggerState(p.id, t.id).last_poll;
+      out[t.id] = { last, next: nextCheck(t, last, now), checking: this.polling.has(`${p.id}:${t.id}`) };
+    }
+    return out;
+  }
+
+  /** Whether a pipeline's triggers are held by a global or project pause. */
+  isOnHold(p: { project?: string }) {
+    return this.onHold(p);
   }
 
   private async pollConnector(p: PipelineConfig, t: Trigger, cursor: string | null, now: number) {
@@ -2219,6 +2252,33 @@ export function lastSlot(t: Pick<Trigger, "at" | "days">, now: number): number |
     if (best !== null) return best;
   }
   return best;
+}
+
+/** The earliest scheduled moment after `now`, for a schedule with `at` times. */
+export function nextSlot(t: Pick<Trigger, "at" | "days">, now: number): number | null {
+  for (let ahead = 0; ahead < 8; ahead++) {
+    const day = new Date(now);
+    day.setDate(day.getDate() + ahead);
+    if (t.days.length && !t.days.includes(DAYS[day.getDay()]!)) continue;
+    let best: number | null = null;
+    for (const at of t.at) {
+      const [h, m] = at.split(":").map(Number);
+      const d = new Date(day);
+      d.setHours(h!, m!, 0, 0);
+      const ms = d.getTime();
+      if (ms > now && (best === null || ms < best)) best = ms;
+    }
+    if (best !== null) return best;
+  }
+  return null;
+}
+
+/** When a trigger next checks for work (it may already be due: at or before `now`); null if never. */
+export function nextCheck(t: Trigger, last: number | null, now: number): number | null {
+  if (t.kind === "connector") return last === null ? now : last + t.intervalSec * 1000;
+  if (t.everySec) return last === null ? now : last + t.everySec * 1000;
+  if (!t.at.length) return null;
+  return nextSlot(t, now);
 }
 
 /** Whether a trigger should run now. */

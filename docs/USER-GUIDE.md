@@ -288,6 +288,14 @@ taking the gap that crosses the fewest other lines. Problems are listed under th
 writing the same field) keep the pipeline from starting; warnings (a step nothing leads to, a
 `{field}` that nothing before it writes, a schedule with no key) don't.
 
+Above each saved trigger, in Live and Edit, a countdown shows how long until it next checks for
+work: **next check 4:05** (or **1:02:05**, or **2d 3h** for a schedule days away), **checking…**
+while it checks, **checking soon** when it is due, **stopped** while the pipeline is stopped and
+**paused** while Night Shift or the pipeline's project is paused. Hover it for when it last
+checked. A connection trigger and a schedule with **Every (seconds)** count down a full interval
+from their last check; a schedule with **At times** counts down to its next time. It follows the
+saved trigger, so a trigger you have just added or changed shows its new countdown once saved.
+
 When a pipeline is bigger than the window, drag an empty part of the canvas to move around it
 (or drag with the middle mouse button anywhere on it); the scroll bars and mouse wheel work too.
 Clicking an empty part without dragging clears the selection.
@@ -326,6 +334,17 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
 
 Edits to a running pipeline go live at once for new items. Items already running finish on the
 version of the graph they started on.
+
+#### Check now
+
+**Check now** on a trigger (in its inspector, beside **Run a test item…**) checks it for work at
+once, a real check that takes items in, and starts its countdown again from that moment, so the
+next check is a full interval later. A schedule fires: it makes its item (or reads its tool) now;
+one with **At times** still fires at its next time too. It runs the saved trigger, so it waits
+while the draft has unsaved changes, and only works while the pipeline is running and Night Shift
+isn't paused. It says what it took in (**Took in 2 new items.**, **Nothing new.**). A trigger that
+is already checking isn't checked twice. On a GitHub trigger each check is a search, counted
+against GitHub's limit of about 30 a minute.
 
 #### Test item
 
@@ -470,8 +489,10 @@ and **Done** reads it back. Anything the sentence can't show is kept as typed, a
 requests) and `state:any` (open and closed) are Night Shift's own: they become GitHub's search
 before each check (for Azure DevOps, a WIQL query; a condition it can't do is an error naming it,
 never dropped). **Matches now** asks the host what the search would take in now (the count and
-the first few, with their labels) without taking anything; **Check again** asks again. Each check
-counts against GitHub's limit of about 30 searches a minute. **What each item brings for later
+the first few, with their labels) without taking anything: **Preview** (then **Preview again**)
+asks, and while editing it asks by itself once you stop typing. To take the work in now, use
+**Check now** (see [Check now](#check-now)). Each preview and check counts against GitHub's limit
+of about 30 searches a minute. **What each item brings for later
 steps** lists the item's fields.
 
 **When an item it took changes** (`changedItems`): an edited issue, a new reply in the thread, a
@@ -1540,6 +1561,7 @@ ns approve 17
 ns pipeline list
 ns pipeline check support        # its errors and warnings
 ns pipeline check-now support    # check its triggers now
+ns pipeline check-now support --trigger issues   # check one trigger now; its countdown starts again
 ns pipeline test support "A test title" --body "..."
 ns pipeline start support
 ns pipeline export support > support.yml

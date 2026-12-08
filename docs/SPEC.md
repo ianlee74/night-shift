@@ -61,6 +61,15 @@ but doesn't start.
   `cooldown` (again after `cooldownMin`, default 60) or `needs-you` (the new item waits for your
   Run or Skip).
 - `save` copies fields from what the trigger found onto the item.
+- **Next check and Check now:** each trigger's `last_poll` (`trigger_state`) gives its next check
+  (`nextCheck` in `core/engine.ts`: a full `intervalSec`/`everySec` after the last, or the next
+  `at` slot). `pipeline.live` returns it per trigger (`triggers: {last, next, checking}`, plus
+  `running` and `paused`) for the canvas countdown, and the engine publishes `trigger.checked`
+  when a check starts and ends (`app.paused` when Night Shift or a project is paused or resumed).
+  `trigger.check-now {pipeline, trigger}` (`engine.checkTrigger`) checks one trigger at once and
+  saves `last_poll`, so its countdown starts again; it refuses while the pipeline is stopped or
+  paused and doesn't start a second check of a trigger that is checking. `pipeline.check-now`
+  does every trigger of a pipeline.
 - **Echo guard:** a trigger skips anything its own pipeline's actions made (an issue, a reply).
   Another pipeline's trigger does see it; that's how work is handed on.
 - **Changed items:** when an item already taken in changes (a new version), the trigger's
@@ -621,7 +630,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, items per line,
   time and cost per step) and **Edit** (add steps, draw lines, Auto-arrange, an inspector per step; Save
   checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
-  **Matches now** from `trigger.preview` and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
+  **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
   opens the Assistant in design mode (below).
 - **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) and AI calls (`runs.list`).
 - **Settings:** connectors, providers, models, budgets, projects, modules, app (You, theme,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Field, JsonField, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../../components";
-import { money, ms, useCall } from "../../lib";
+import { call, money, ms, useAction, useCall } from "../../lib";
 import { GitHubSearch } from "./GitHubSearch";
 import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Tool, type Trigger } from "./types";
 
@@ -21,6 +21,8 @@ export interface InspectorCtx {
   /** Whether a connector type is a code host (GitHub, Azure DevOps): git workspaces check its repos out. */
   codeHost?(type: string): boolean;
   edit: boolean;
+  /** The draft has unsaved changes. */
+  dirty?: boolean;
   live: Live | null;
   setEdges(edges: Edge[]): void;
   /** Every AI provider's models (from models.list); null while loading. */
@@ -666,6 +668,20 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
   const conn = ctx.connectors.find((c) => c.id === t.connector);
   const qs = conn ? ctx.querySchema(conn.type) : null;
   const att = (ctx.live?.attention ?? []).filter((a) => a.key.includes(`:${t.id}`));
+  const check = useAction();
+  // Check now runs the saved trigger, so only one that's saved, unchanged and able to take work in.
+  const saved = !!ctx.live?.triggers?.[t.id];
+  const checkBlock = !saved
+    ? "Save the pipeline first."
+    : ctx.dirty
+      ? "Save your changes first: Check now runs the saved trigger."
+      : !ctx.live?.running
+        ? "Start the pipeline first."
+        : ctx.live?.paused
+          ? "Night Shift or this pipeline's project is paused."
+          : ctx.live?.triggers[t.id]?.checking
+            ? "It's checking now."
+            : null;
   // A connector whose query has a search designer (a code host) gets it in place of the plain form.
   const searchKey = Object.entries(qs?.properties ?? {}).find(([, p]) => p.widget === "code-search" || p.widget === "github-search")?.[0] ?? null;
   // Older triggers named one `label` and a `repos` list beside the search: they fold into the
@@ -692,10 +708,25 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
         </p>
       ))}
       <div className="row" style={{ marginBottom: 10 }}>
+        <button
+          onClick={() =>
+            void check.run(
+              () => call<{ started: boolean; new: number }>("trigger.check-now", { pipeline: ctx.pipeline.id, trigger: t.id }),
+              (r) => (!r.started ? "It was already checking." : r.new ? `Took in ${r.new} new item${r.new === 1 ? "" : "s"}.` : "Nothing new."),
+            )
+          }
+          disabled={check.busy || !!checkBlock}
+          title={checkBlock ?? "Check for work now; the countdown starts again from now"}
+          data-testid="check-now"
+        >
+          {check.busy ? "Checking…" : "Check now"}
+        </button>
         <button onClick={onTest} data-testid="test-item">
           Run a test item…
         </button>
       </div>
+      {check.error && <p className="bad small">{check.error}</p>}
+      {check.done && <p className="ok-text small">{check.done}</p>}
       <fieldset disabled={!ctx.edit} style={{ border: 0, padding: 0, margin: 0 }}>
         <Field label="Kind">
           <select value={t.kind} onChange={(e) => set({ kind: e.target.value as Trigger["kind"] })}>
