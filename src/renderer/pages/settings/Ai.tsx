@@ -148,12 +148,12 @@ function PlanView({ go }: { go(v: AiView): void }) {
                 task={j.task}
                 label={jobLabel(j.task)}
                 value={j.own ? j.first : null}
-                selected={j.off ? "off" : j.own ? undefined : "same"}
+                selected={j.off && !JOBS.find((x) => x.task === j.task)?.optIn ? "off" : j.own ? undefined : "same"}
                 models={models.data}
                 onChange={(v) => pick(j.task, v)}
                 extra={JOBS.find((x) => x.task === j.task)?.optIn ? [{ value: "same", label: "no advisor" }] : [{ value: "same", label: "the same as most work" }, ...(j.task === "image" || j.off ? [{ value: "off", label: "nothing (off)" }] : [])]}
               />
-              {j.off && j.task !== "image" && <span className="dim small"> (turned off)</span>}
+              {j.off && j.task !== "image" && !JOBS.find((x) => x.task === j.task)?.optIn && <span className="dim small"> (turned off)</span>}
               {!j.fits && <span className="dim small"> then {j.more === 1 ? "1 more step" : `${j.more} more steps`} (Per job)</span>}.
             </p>
           ))}
