@@ -59,6 +59,7 @@ Usage: ns <command> [--json]
   work release <branch id>            Lets a branch paused before a step go on
   example list                        Example pipeline files (\`ns call example.list --json\` has the YAML)
   retention [days] [--logs days] How long transcripts (and full step logs) are kept (0 = forever)
+  worktree-folder [path|--clear] The app's default worktree folder (a folder per project in it)
   owner                          Who Ask me questions are sent to
   connector test|tools <id>
   provider status [id]           Sign-in and usage-limit pauses
@@ -200,6 +201,10 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       return { cmd: "pipeline.overview", text: (r) => table(r, ["id", "name", "running", "inFlight", "needsYou", "today", "errors"]) };
     case "example":
       return { cmd: "example.list", text: (r) => table(r, ["id", "title", "description"]) };
+    case "worktree-folder":
+      return b === undefined && !flags.clear
+        ? { cmd: "worktrees.get", args: {}, text: (r) => (r.folder ? `Worktrees go in ${r.folder} (a folder per project).` : `Worktrees go in Night Shift's data folder (${r.dataFolder}).`) }
+        : { cmd: "worktrees.set", args: { folder: flags.clear ? "" : b }, text: (r) => (r.folder ? `Saved: new worktrees go in ${r.folder}.` : "Saved: new worktrees go in Night Shift's data folder.") };
     case "owner":
       return { cmd: "owner.get", text: (r) => JSON.stringify(r, null, 2) };
     case "retention":

@@ -717,6 +717,9 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   most open at once** are open, and runs its setup command first; the run gets its folders,
   variables and shell commands, and may change files only in the worktree and its **Read and
   write** folders. `git-push` needs **Push**.
+- **Where the worktree goes:** a project with no boundary, or one whose **Where they're made** is
+  **In the app's default folder**, puts it in the **Default worktree folder** (Settings → App),
+  in a folder named after the project's id; with none set, in Night Shift's data folder.
 - **The run** may read, edit and use git status, diff, log, add and commit, and never push.
   Connections it may read add read tools.
 - **After the run**, Night Shift commits whatever is left. No change at all, or merge conflicts
@@ -1280,8 +1283,11 @@ tiles; pick a tile to change it in the panel beside them:
     branch, a step that makes no change goes on, and `git-push` pushes it. It needs a repo under
     **Code** with at least **Branch** access; with no repos, the pipeline check says so. Off, only
     steps with a git workspace get a worktree and other agent runs get an empty folder.
-    **Where they're made**: **In Night Shift's data folder** (the default), **Beside
-    each checkout (<checkout>.worktrees)** or **In this folder** (**Worktree folder**). **Branches
+    **Where they're made**: **In the app's default folder** (the default; it shows where that
+    is), **Beside each checkout (<checkout>.worktrees)** or **In this folder** (**Worktree
+    folder**). The app's default folder is the **Default worktree folder** in Settings → App, with
+    a folder per project inside it (`<folder>\<project id>\<item>-<step>`); when that isn't set,
+    it is Night Shift's data folder. **Branches
     start with** (default `night-shift/`; a step's own **Branch prefix** wins). **At most open at
     once**: more wait their turn ("Waiting for a worktree: …"). **Keep a failed item's worktree**:
     **Until I remove it** (the default), **Remove it at the next clean-up**, **1 day**, **7 days**
@@ -1336,6 +1342,12 @@ module, built in or not. Writing modules is described in `docs/WRITING-MODULES.m
 - **Steps at once:** the most steps that run at the same time across all pipelines on this
   computer (1 to 32, default 4). More finishes sooner but uses more of the PC and more AI at once.
   Running steps finish; the rest wait for a free slot.
+- **Worktrees:** **Default worktree folder**, a full path (for example `D:\worktrees`). Projects
+  whose **Where they're made** is **In the app's default folder**, and projects with no boundary,
+  make their git worktrees in it,
+  each in a folder named after the project's id. Empty (the default): Night Shift's data folder.
+  Changing it affects new worktrees only; ones already made stay where they are. Also `ns
+  worktree-folder [path|--clear]`.
 - **Data retention:** **Keep transcripts (days)** of finished work (default 90) and **Keep full
   logs (days)** (step inputs and outputs, AI requests and responses, tool calls; default 30). 0
   keeps them. Cost, timing, the path and timeline records are kept forever.
@@ -1517,6 +1529,7 @@ ns project list
 ns project preview my-game owner/repo   # what an agent run on that repo starts with
 ns project worktrees my-game            # its open worktrees
 ns project try-worktree my-game owner/repo
+ns worktree-folder D:/worktrees         # the app's default worktree folder (--clear: the data folder)
 ns limits
 ns guide triggers
 ns call <command> '{"json":"args"}'

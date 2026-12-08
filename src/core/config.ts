@@ -47,7 +47,7 @@ export const ProjectWorkspace = z.object({
   connectors: z.array(id).default([]).describe("Other connections its pipelines may use (a repo's connection is always allowed)."),
   worktrees: z
     .object({
-      where: z.enum(["data", "beside", "folder"]).default("data").describe("data: Night Shift's data folder; beside: next to each checkout; folder: the folder below."),
+      where: z.enum(["data", "beside", "folder"]).default("data").describe("data: the app's default worktree folder (Settings → App; a folder per project in it), or Night Shift's data folder when none is set; beside: next to each checkout; folder: the folder below."),
       folder: z.string().optional(),
       branchPrefix: z.string().optional().describe("Branch names start with this, unless the step sets its own. Default night-shift/."),
       setup: z.string().optional().describe("A command run in each new worktree before the agent starts."),
