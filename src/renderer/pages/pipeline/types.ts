@@ -106,12 +106,25 @@ export interface Problem {
   at?: string;
 }
 
+/** A trigger's last and next check (ms), from `pipeline.live`. */
+export interface TriggerTimes {
+  last: number | null;
+  next: number | null;
+  checking: boolean;
+}
+
 export interface Live {
   live: Record<string, Record<string, number>>;
   lines: Record<string, number>;
   stats: Record<string, { runs: number; avgMs: number; p90Ms: number; avgUsd: number; p90Usd: number }>;
   problems: Problem[];
   attention: { key: string; message?: string }[];
+  /** Each saved trigger's last and next check. */
+  triggers: Record<string, TriggerTimes>;
+  /** The pipeline is started. */
+  running: boolean;
+  /** Night Shift (or the pipeline's project) is paused, so triggers don't check. */
+  paused: boolean;
 }
 
 export interface Connector {

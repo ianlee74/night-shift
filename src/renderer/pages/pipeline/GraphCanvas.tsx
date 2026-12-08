@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import { cls } from "../../lib";
+import { cls, useNow } from "../../lib";
+import { countdown } from "./countdown";
 import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
-import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Pipeline, type Step, type Trigger } from "./types";
+import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import "./graph.css";
 
 /**
@@ -57,9 +58,11 @@ export interface CanvasProps {
   lines?: Record<string, number>;
   /** Steps and triggers with a problem. */
   flagged?: Set<string>;
+  /** Each saved trigger's next check, drawn as a countdown above it. */
+  clocks?: { triggers: Record<string, TriggerTimes>; running: boolean; paused: boolean };
 }
 
-export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, live, lines, flagged }: CanvasProps) {
+export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, live, lines, flagged, clocks }: CanvasProps) {
   const all = boxes(pipeline);
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; x: number; y: number } | null>(null);
   const [wire, setWire] = useState<{ from: string; output: string; x1: number; y1: number; x2: number; y2: number } | null>(null);
@@ -200,6 +203,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
                   {b.sub}
                 </span>
               </div>
+              {b.trigger && clocks && <Countdown id={b.id} clocks={clocks} />}
               {mode === "live" && !b.trigger && (
                 <div className="gc-live" data-testid={`live-${b.id}`}>
                   {counts.running ? <span className="on">{counts.running} running</span> : null}
@@ -221,6 +225,18 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/** The time left until a trigger's next check; only it re-renders each second. */
+function Countdown({ id, clocks }: { id: string; clocks: NonNullable<CanvasProps["clocks"]> }) {
+  const now = useNow(1000);
+  const c = countdown(clocks.triggers[id], { running: clocks.running, paused: clocks.paused, now });
+  if (!c) return null;
+  return (
+    <div className="gc-live gc-clock" data-testid={`clock-${id}`} title={clocks.triggers[id]?.last ? `Last checked ${new Date(clocks.triggers[id]!.last!).toLocaleTimeString()}` : "Not checked yet"}>
+      <span className={c.tone || undefined}>{c.text}</span>
     </div>
   );
 }

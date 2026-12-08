@@ -92,9 +92,10 @@ async function main() {
     ...coreCommands({
       status,
       setPaused: (p, project) => {
-        if (!project) return engine.setPaused(p);
-        if (!engine.store.getConfig("project", project)) throw new Error(`No project "${project}"`);
-        engine.setProjectPaused(project, p);
+        if (project && !engine.store.getConfig("project", project)) throw new Error(`No project "${project}"`);
+        if (project) engine.setProjectPaused(project, p);
+        else engine.setPaused(p);
+        publish("app.paused", { paused: p, project: project ?? null });
       },
       requestQuit: () => post({ type: "quit" }),
       publish,
