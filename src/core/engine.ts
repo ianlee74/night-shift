@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -1555,8 +1555,34 @@ ${shape}`,
     const impl = await this.gateway.instance(t.connector!, p.id);
     if (!impl.intake) throw new Error(`connection "${t.connector}" has no intake`);
     const r = await impl.intake.poll(t.query, cursor);
+    const whole = this.sameScope(p, t);
     for (const item of r.items) this.take(p, t, item);
+    if (whole && r.complete === true) this.store.noteMissing(p.id, t.connector!, t.id, new Set(r.items.map((i) => i.ref)));
     this.runs.setTriggerState(p.id, t.id, r.cursor, now);
+  }
+
+  /**
+   * Re-entry, for connections whose checks return every match (`wholeResults`): after a check that
+   * says it is complete, the items this trigger took that it didn't return are missing once more,
+   * and leave the search after LEFT_AFTER checks in a row. A check that may have been cut off marks
+   * nothing. When the search (or the project's repos for the connection) changed, nothing counts as
+   * missing or gone under the old one, before this check's items are taken. False when this check
+   * mustn't mark anything as missing.
+   */
+  private sameScope(p: PipelineConfig, t: Trigger): boolean {
+    const connector = t.connector!;
+    const type = this.d.registry.connectors.get(this.store.getConfig("connector", connector)?.type ?? "");
+    if (!type?.wholeResults) return false;
+    const scope = createHash("sha256")
+      .update(JSON.stringify([connector, t.query ?? null, connectorUse(this.projectOf(p.id), connector)?.repos.map((r) => r.repo).sort() ?? null]))
+      .digest("hex")
+      .slice(0, 16);
+    if (this.runs.triggerScope(p.id, t.id) === scope) return true;
+    this.store.tx(() => {
+      this.store.forgetLeft(p.id, t.id);
+      this.runs.setTriggerScope(p.id, t.id, scope);
+    });
+    return false;
   }
 
   private take(p: PipelineConfig, t: Trigger, item: IntakeItem) {
@@ -1565,6 +1591,8 @@ ${shape}`,
     // What this pipeline made itself (its own reply, its own issue) never comes back in as new work.
     if (this.runs.madeHere(p.id, connector, item.ref)) return this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, 0);
     const seen = this.store.seen(seenKey, connector, item.ref);
+    // Only the trigger that took it notices it left; another trigger that finds it treats it as seen.
+    if (seen?.left_at != null && seen.trigger === t.id) return this.cameBack(p, t, item, seen.work_id ?? 0);
     // Answered at the source (the bot already replied in the thread): never new work. Nothing is
     // marked seen, so a later request in it is still new.
     if (item.answered && !seen) return;
@@ -1586,7 +1614,38 @@ ${shape}`,
     for (const [f, path_] of Object.entries(t.save)) fields[f] = pick(item, path_);
     this.store.tx(() => {
       const id = this.newItem(p, t, { connector, ref: item.ref, url: item.url, title: item.title, body: item.body, data: item.data, fields });
-      this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, id);
+      this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, id, t.id);
+    });
+  }
+
+  /**
+   * An item this trigger took left its search and is back. While the item it made is still open,
+   * that item is told and nothing new starts. Otherwise, with `whenBack: new` (the default on
+   * connections that return every match), it runs again as a new item made from the source as it is
+   * now; the two items' timelines name each other.
+   */
+  private cameBack(p: PipelineConfig, t: Trigger, item: IntakeItem, prevId: number) {
+    const connector = t.connector!;
+    const prev = prevId ? this.store.work(prevId) : undefined;
+    if (prev && !FINAL.has(prev.stage)) {
+      this.store.tx(() => {
+        this.store.event(prev.id, "origin", `Back in the trigger's search in ${connector} while this item is still open; not started again: ${item.title}`, { body: item.body, data: item.data });
+        this.store.markBack(p.id, connector, item.ref);
+      });
+      return;
+    }
+    const type = this.d.registry.connectors.get(this.store.getConfig("connector", connector)?.type ?? "");
+    const rule = t.whenBack ?? (type?.wholeResults ? "new" : "ignore");
+    if (rule === "ignore" || item.answered) return this.store.markBack(p.id, connector, item.ref);
+    const fields: Record<string, unknown> = {};
+    for (const [f, path_] of Object.entries(t.save)) fields[f] = pick(item, path_);
+    this.store.tx(() => {
+      const id = this.newItem(p, t, { connector, ref: item.ref, url: item.url, title: item.title, body: item.body, data: item.data, fields });
+      this.store.markSeen(p.id, connector, item.ref, item.version ?? null, id, t.id);
+      if (prev) {
+        this.store.event(prev.id, "note", `It left the trigger's search and came back: run again as #${id}.`);
+        this.store.event(id, "note", `Run again from #${prev.id}: it left the trigger's search and came back.`);
+      } else this.store.event(id, "note", "It left the trigger's search and came back.");
     });
   }
 

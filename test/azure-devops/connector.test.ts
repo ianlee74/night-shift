@@ -25,6 +25,16 @@ async function connector(config: Record<string, unknown> = {}, secrets: Record<s
 }
 
 describe("Azure DevOps connector intake", () => {
+  it("says a check is complete only when no query returned its whole limit of 300", async () => {
+    const { impl } = await connector();
+    f.addItem(1, { tags: ["bug"] });
+    expect((await impl.intake!.poll({ search: "label:bug" }, null)).complete).toBe(true);
+    for (let n = 2; n <= 300; n++) f.addItem(n, { tags: ["bug"] });
+    const r = await impl.intake!.poll({ search: "label:bug" }, null);
+    expect(r.items).toHaveLength(300);
+    expect(r.complete).toBe(false);
+  });
+
   it("takes open work items with a tag in the projects of the pipeline's repos, oldest first", async () => {
     const { poll } = await connector();
     f.addItem(3, { tags: ["bug"] });

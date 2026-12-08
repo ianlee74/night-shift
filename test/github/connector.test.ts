@@ -35,6 +35,14 @@ async function connector(config: Record<string, unknown> = {}, secrets: Record<s
 }
 
 describe("GitHub connector intake", () => {
+  it("says a check is complete only when no repo's search was cut off", async () => {
+    const { impl } = await connector();
+    f.addIssue(A, 1, { labels: ["bug"] });
+    expect((await impl.intake!.poll({ search: "label:bug" }, null)).complete).toBe(true);
+    f.searchIncomplete = true;
+    expect((await impl.intake!.poll({ search: "label:bug" }, null)).complete).toBe(false);
+  });
+
   it("takes open issues matching a search in the project's repos, oldest first, skipping PRs", async () => {
     const { poll } = await connector();
     f.addIssue(A, 3, { labels: ["bug"] });

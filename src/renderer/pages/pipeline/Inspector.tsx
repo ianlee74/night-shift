@@ -20,6 +20,8 @@ export interface InspectorCtx {
   itemData?(type: string): Record<string, string> | null;
   /** Whether a connector type is a code host (GitHub, Azure DevOps): git workspaces check its repos out. */
   codeHost?(type: string): boolean;
+  /** Whether a connector type's checks return every match, so its triggers can notice items leaving and coming back. */
+  wholeResults?(type: string): boolean;
   edit: boolean;
   /** The draft has unsaved changes. */
   dirty?: boolean;
@@ -789,6 +791,14 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                 <option value="append">Add it to the item</option>
               </select>
             </Field>
+            {conn && ctx.wholeResults?.(conn.type) && (
+              <Field label="When an item comes back" help="An item this trigger took that leaves its search (for two checks in a row) and later matches it again, e.g. after its label is removed and added back.">
+                <select value={t.whenBack ?? "new"} onChange={(e) => set({ whenBack: e.target.value === "new" ? undefined : (e.target.value as Trigger["whenBack"]) })}>
+                  <option value="new">Run it again as a new item</option>
+                  <option value="ignore">Ignore it</option>
+                </select>
+              </Field>
+            )}
           </>
         ) : (
           <>

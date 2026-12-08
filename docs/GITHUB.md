@@ -67,7 +67,9 @@ workspaces, `git-push`, following PRs and the examples works with an Azure DevOp
   no `repo:`, `org:` or `user:` runs once per project repo; in a project with no repos it must name one. In
   a project, a `repo:` outside it is an error and results from other repos are dropped. Old
   triggers' `{label, repos}` are read as `label:"…"` in those repos. Results come in oldest first
-  (at most 300 a search). Items carry `data` with `kind` (`issue` or `pr`), `repo`, `number`,
+  (at most 300 a search). A poll says it is `complete` only when no search was cut off (300
+  matches, or GitHub's `incomplete_results`); the type has `wholeResults`, so a trigger can run an
+  issue again when it leaves its search and comes back (`whenBack`, see SPEC). Items carry `data` with `kind` (`issue` or `pr`), `repo`, `number`,
   `labels`, `assignees`, `author` and `state` (the module's `itemData` describes them; the trigger
   panel and the rule editor list them). They are a snapshot from when the item was taken in, so a
   rule can sort on `data.labels contains '…'` instead of one trigger per label.

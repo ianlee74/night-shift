@@ -187,8 +187,9 @@ shows **Let it go on**.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
   posted, restores files it changed. The dialog lists what will be undone and what can't be (a
-  merged pull request, a sent email) so you can check those yourself. A cancelled item is never
-  picked up from its source again, so the dialog offers two ways out: **Cancel and undo** leaves it
+  merged pull request, a sent email) so you can check those yourself. A cancelled item isn't
+  picked up from its source again (unless it leaves its trigger's search and comes back: see
+  **When an item comes back**), so the dialog offers two ways out: **Cancel and undo** leaves it
   at that (ignore it), and **Cancel and run again** undoes it and then starts it over as a new item
   (see **Run again**).
 - **Run again:** on a cancelled or failed item. Starts it over as a new item from the same source
@@ -504,6 +505,38 @@ re-saved file.
   default). A change to an item that has no open run is ignored.
 
 Left at **The connection's default**, the table above applies.
+
+**When an item comes back** (`whenBack`, GitHub and Azure DevOps triggers): what happens when an
+item this trigger took leaves its search and later matches it again. Once a pipeline has taken an
+issue it never takes it again just for still matching, so this is how the people who manage the
+tickets ask for a rerun from GitHub or Azure DevOps itself, without opening Night Shift.
+
+- **Run it again as a new item** (`new`, the default): it becomes a new item, made from the issue
+  as it is now (its current title, body and data; fields taken afresh by the trigger's **Save**
+  rules), run by the pipeline as it is now. Both items' timelines name the other, as with **Run
+  again**.
+- **Ignore it** (`ignore`): nothing happens.
+
+What makes an issue leave and come back is whatever the search filters on: a label, an assignee, a
+milestone, open or closed. For example, a triage pipeline whose search is `label:"needs triage"`
+and whose last step removes that label: to redo the triage, add the label back. Likewise a
+pipeline searching `is:open` runs an issue again when it is closed and later reopened.
+
+- An issue counts as gone only after **two checks in a row** didn't find it, so a moment's lag in
+  GitHub's search doesn't start a rerun. To redo one, leave the label off for at least two check
+  intervals (or press **Check now** twice) before adding it back.
+- A check that may have missed some matches marks nothing as gone: when a search has more than
+  300 matches (GitHub's limit, per repo; for Azure DevOps 300 work items or pull requests), when
+  GitHub says the search timed out, or when the check fails.
+- Changing the trigger's search, its connection, or the project's repos starts afresh: nothing
+  counts as gone under the old search, so editing a search never reruns old items.
+- While the item it made is still open (running or waiting for you), the issue leaving the search
+  doesn't count, so a pipeline that takes its own label off while it works and puts it back never
+  starts itself again. Counting starts once the item has ended (done, failed or cancelled). If an
+  issue that has left comes back while its item is open again (after **Retry**), no second item
+  starts: the open item's timeline notes that it came back.
+- Only the trigger that took an item notices it leaving. Other connections (Slack, Freshdesk, a
+  folder) only see what's new, so they don't have this setting.
 
 **Slack threads are answered once.** Night Shift reads each thread and only starts work when someone
 other than the bot has asked since the bot last posted there. The bot's own replies never count as
