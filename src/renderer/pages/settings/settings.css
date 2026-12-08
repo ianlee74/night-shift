@@ -236,3 +236,13 @@ h3.set-group {
 .models-table tr.model-edit td {
   background: var(--bg);
 }
+.models-table tr.model-version td:nth-child(2) {
+  padding-left: 24px;
+}
+.models-table tr.model-versions-toggle td {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.models-table td .mono .badge {
+  margin-left: 6px;
+}

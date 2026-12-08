@@ -6,6 +6,21 @@ import Anthropic from "@anthropic-ai/sdk";
 import { defineProvider, type Capability, type ModelInfo, type ProviderRunRequest, type RunResult, type Usage } from "../sdk/index.js";
 import { eventsOf } from "./claude-code.js";
 import { perr } from "./http.js";
+import { ANTHROPIC_PRICES_COPY, claudeIdOf, readAnthropicPrices, type ClaudePrice } from "./price-pages.js";
+
+/**
+ * Prices from Anthropic's price page on the models its API lists: matched by display name ("Claude
+ * Opus 5.5"), else by id without a date suffix (`claude-haiku-4-5-20251001` → `claude-haiku-4-5`).
+ */
+export function withClaudePrices(models: ModelInfo[], rows: ClaudePrice[], from: "vendor" | "built-in"): ModelInfo[] {
+  const byName = new Map(rows.map((r) => [r.name.toLowerCase(), r]));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return models.map((m) => {
+    const hit = (m.title && byName.get(m.title.toLowerCase())) || byId.get(m.id.replace(/-\d{8}$/, ""));
+    const family = (m.title && claudeIdOf(m.title)?.family) || hit?.family;
+    return { ...m, ...(family ? { family } : {}), ...(hit ? { price: hit.price, priceFrom: from } : {}) };
+  });
+}
 
 /**
  * Anthropic by API key: structured answers through the Messages API (`output_config.format`
@@ -406,7 +421,8 @@ export default defineProvider({
         } catch (e) {
           throw mapError(ctx.name, e);
         }
-        return out;
+        const read = await readAnthropicPrices(ctx.log);
+        return withClaudePrices(out, read ?? ANTHROPIC_PRICES_COPY, read ? "vendor" : "built-in");
       },
 
       async status() {

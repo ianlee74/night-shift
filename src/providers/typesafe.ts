@@ -1,13 +1,36 @@
 import { defineProvider, type ModelInfo } from "../sdk/index.js";
 import { callJson } from "./http.js";
+import { readTypeSafeModels, TYPESAFE_MODELS_COPY, type TypeSafeModels } from "./price-pages.js";
 
 /**
  * TypeSafe.ai by API key: Jev models through POST /v1/systemone. Jev is a classifier, not a chat
  * model: it answers yes/no (`noul`), pick-one (`choice`) and scale (`score`) questions about a piece
  * of text. So `ask` takes only schemas whose fields are booleans, string enums or small integer
  * ranges, and `canAsk` says so, letting model routing skip it for anything else. That makes it a
- * good decision maker. Models come from GET /v1/models; none are built in.
+ * good decision maker. Models come from GET /v1/models (its aliases); their versions and prices
+ * from TypeSafe's models page, or a copy of it when it can't be read.
  */
+
+const familyOf = (id: string) => /^(.*?)-\d/.exec(id)?.[1];
+
+/** The listed names with the version each alias points to, then the page's versions (all priced). */
+export function withTypeSafeVersions(listed: ModelInfo[], page: TypeSafeModels, from: "vendor" | "built-in"): ModelInfo[] {
+  const byId = new Map(page.versions.map((v) => [v.id, v]));
+  const ids = new Set(listed.map((m) => m.id));
+  const out: ModelInfo[] = listed.map((m) => {
+    const v = byId.get(m.id);
+    if (v) return { ...m, family: familyOf(m.id), ...(v.price ? { price: v.price, priceFrom: from } : {}) };
+    const to = page.aliases[m.id];
+    const target = to ? byId.get(to) : undefined;
+    if (!to) return m;
+    return { ...m, aliasOf: to, ...(familyOf(to) ? { family: familyOf(to) } : {}), ...(target?.price ? { price: target.price, priceFrom: from } : {}) };
+  });
+  for (const v of page.versions) {
+    if (ids.has(v.id)) continue;
+    out.push({ id: v.id, ...(v.title ? { title: v.title } : {}), capabilities: ["decide"], ...(familyOf(v.id) ? { family: familyOf(v.id) } : {}), ...(v.price ? { price: v.price, priceFrom: from } : {}) });
+  }
+  return out;
+}
 
 interface Cfg {
   baseUrl: string;
@@ -96,13 +119,16 @@ export default defineProvider({
         },
       });
 
+    /** The names its API lists (aliases), each pointing at a version from its models page, then those versions, with prices. */
     async function listModels(): Promise<ModelInfo[]> {
       const r = await api<any>("/v1/models");
       const list: any[] = Array.isArray(r) ? r : (r?.models ?? r?.data ?? []);
-      return list
+      const listed: ModelInfo[] = list
         .map((m) => (typeof m === "string" ? { name: m } : m))
         .filter((m) => typeof m?.name === "string" || typeof m?.id === "string")
         .map((m) => ({ id: m.name ?? m.id, description: m.description, released: m.release_date, capabilities: ["decide"] }));
+      const read = await readTypeSafeModels(ctx.log);
+      return withTypeSafeVersions(listed, read ?? TYPESAFE_MODELS_COPY, read ? "vendor" : "built-in");
     }
 
     return {
