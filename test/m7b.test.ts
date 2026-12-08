@@ -153,7 +153,13 @@ describe("TypeSafe provider", () => {
     expect(r.model).toBe("jev-9.0.0");
     expect(r.usage).toMatchObject({ inputTokens: 40, outputTokens: 6 });
     expect(f.seen[0]!.body).toMatchObject({ model: "jev-latest", state: "Ticket:\n\nSite is down for everyone" });
-    expect(await p.listModels!()).toEqual([{ id: "jev-latest", description: "newest", released: "2026-10-14", capabilities: ["decide"] }]);
+    // The listed alias points at a version from TypeSafe's models page (here its built-in copy: no web in tests).
+    const jev = { input: 0.042, output: 0 };
+    expect(await p.listModels!()).toEqual([
+      { id: "jev-latest", description: "newest", released: "2026-10-14", capabilities: ["decide"], aliasOf: "jev-1.14.0", family: "jev", price: jev, priceFrom: "built-in" },
+      { id: "jev-1.14.0", title: "Jev 1.14", capabilities: ["decide"], family: "jev", price: jev, priceFrom: "built-in" },
+      { id: "jev-1.13.0", title: "Jev 1.13", capabilities: ["decide"], family: "jev", price: jev, priceFrom: "built-in" },
+    ]);
   });
 
   it("reports validation details", async () => {

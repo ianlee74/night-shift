@@ -221,13 +221,15 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     // ── models ──
     "models.list": {
       access: "read",
-      summary: "Each provider's models from its vendor (cached a day), with capabilities and prices.",
+      summary: "Each provider's models from its vendor (cached a day), with capabilities, prices (priceFrom: vendor, built-in, earlier or owner) and, for an alias, aliasOf: the version it uses now. refresh: list again and read the vendors' price pages.",
       run: async (a: { provider?: string; refresh?: boolean }) => {
         const out: Record<string, unknown> = {};
         for (const p of s.listConfig("provider")) {
           if (a.provider && p.id !== resolve("provider", a.provider)) continue;
           try {
-            out[p.id] = { name: p.name, type: p.type, models: await e.ai.models(p.id, !!a.refresh) };
+            const models = await e.ai.models(p.id, !!a.refresh);
+            // listedAt: when the list was last read from the vendor (older than a refresh: that refresh failed).
+            out[p.id] = { name: p.name, type: p.type, models, listedAt: e.ai.listedAt(p.id) };
           } catch (err) {
             out[p.id] = { name: p.name, type: p.type, error: (err as Error).message, models: [] };
           }
@@ -290,7 +292,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "models.price": {
       access: "write",
-      summary: "Sets a model's price: dollars per million input/output/cacheRead/cacheWrite tokens, and per image. null clears it.",
+      summary: "Sets your price for a model (it wins over the vendor's): dollars per million input/output/cacheRead/cacheWrite tokens, per image, and longContext {above, ...rates} for a question whose prompt is over `above` tokens. null clears it (back to the vendor's).",
       run: (a: { provider: string; model: string; price: Price | null }) => {
         e.ai.setPrice(resolve("provider", a.provider), a.model, a.price ?? null);
         return { ok: true };
