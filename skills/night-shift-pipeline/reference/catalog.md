@@ -331,6 +331,7 @@ Built in:
 The owner sets these up in the app. A pipeline file never adds a provider or picks a model for the owner: leave `model` as `auto`.
 
 - `claude-code`: Claude Code
+- `codex`: Codex (OpenAI)
 - `anthropic`: Anthropic API
 - `openai`: OpenAI
 - `typesafe`: TypeSafe.ai

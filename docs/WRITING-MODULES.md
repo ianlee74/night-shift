@@ -292,8 +292,8 @@ export const myProvider = {
     rules.
   - `generateImage`.
   - `openSession({sessionId, cwd})`: opens a run's session for the owner to continue by hand
-    (Claude Code: `claude --resume`), resolving when they close it. Used by Open in Claude Code on
-    an Ask me.
+    (Claude Code: `claude --resume`; Codex: `codex resume`), resolving when they close it. Used by
+    Open in Claude Code / Open in Codex on an Ask me.
   - `signIn()`: opens the vendor's own sign-in.
   - `sessionScope()`: where sessions live, so another instance with the same scope can resume them.
   - `modelsComplete: false`, when `listModels` returns only aliases and other ids are still
