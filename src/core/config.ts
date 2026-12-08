@@ -27,18 +27,19 @@ export const ProjectWorkspace = z.object({
   repos: z
     .array(
       z.object({
-        connector: id.describe("The GitHub connection the repo comes from."),
+        connector: id.describe("The code connection (GitHub or Azure DevOps) the repo comes from."),
         repo: z
           .string()
-          .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "Write it as owner/name, e.g. octocat/hello-world")
-          .describe("owner/name, a repo that connection's account can reach."),
+          .regex(/^[^/\\]+\/[^/\\]+$/, "Write it as owner/name (GitHub, e.g. octocat/hello-world) or project/repo (Azure DevOps)")
+          .refine((v) => v.trim() === v, "No spaces at the start or end")
+          .describe("owner/name on GitHub, project/repo on Azure DevOps: a repo that connection's account can reach."),
         access: z.enum(REPO_ACCESS).default("pr").describe("How far steps may go: read, branch (a worktree and local commits), push, pr (open pull requests) or merge."),
         path: z.string().optional().describe("Where the repo is checked out on this computer. Worktrees are made from it; without it, steps can't work on the code."),
-        defaultBranch: z.string().optional().describe("The branch work starts from and pull requests go to. Left empty, the repo's default branch on GitHub."),
+        defaultBranch: z.string().optional().describe("The branch work starts from and pull requests go to. Left empty, the repo's default branch on its host."),
       }),
     )
     .default([])
-    .describe("Git repos its steps may use. A GitHub connection reaches only these. The first is used when a step names no repo."),
+    .describe("Git repos its steps may use. A code connection (GitHub, Azure DevOps) reaches only these. The first is used when a step names no repo."),
   folders: z
     .array(z.object({ path: z.string().min(1), write: z.boolean().default(false).describe("Agents may change files here.") }))
     .default([])

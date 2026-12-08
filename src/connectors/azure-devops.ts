@@ -1,7 +1,6 @@
 import { defineConnector, type ConnectorImpl, type IntakeItem } from "../sdk/index.js";
 import { baseOf, sharedAzureDevOps, type AzureDevOps } from "../azure-devops/client.js";
 import { planSearch, prStatus, wiqlFor, type PrFacts } from "../azure-devops/search.js";
-import { triggerQuery } from "../shared/github-search.js";
 import { NEEDS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, type IssueSummary, type PRSummary, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
 /**
@@ -463,7 +462,7 @@ export default defineConnector({
     // ───────────── intake ─────────────
 
     async function pollSearch(search: string, extraWiql: string | undefined, repos: RepoEntry[]): Promise<IntakeItem[]> {
-      const plan = planSearch(triggerQuery(search));
+      const plan = planSearch(search);
       let where: RepoEntry[];
       if (plan.repos.length) {
         if (scoped) {

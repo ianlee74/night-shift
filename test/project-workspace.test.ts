@@ -278,9 +278,9 @@ describe("a project's workspace in the engine", { timeout: 30_000 }, () => {
     expect(t.s.listWork().filter((w) => w.pipeline === "watch").length).toBe(1);
   });
 
-  it("won't add a repo from a connection that isn't GitHub, the same repo twice, or a checkout that isn't a full path", async () => {
+  it("won't add a repo from a connection that isn't a code host, the same repo twice, or a checkout that isn't a full path", async () => {
     const t = await setup();
-    await expect(t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "chat", repo: "org/nope" }] } } })).rejects.toThrow(/isn't a GitHub connection/);
+    await expect(t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "chat", repo: "org/nope" }] } } })).rejects.toThrow(/isn't a code connection \(GitHub or Azure DevOps\)/);
     await expect(t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "github", repo: "org/a" }, { connector: "github", repo: "ORG/a" }] } } })).rejects.toThrow(/in the project twice/);
     await expect(t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "github", repo: "org/a", path: "rel/dir" }] } } })).rejects.toThrow(/isn't a full path/);
     await t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "github", repo: "org/any-repo-the-account-reaches" }] } } });
