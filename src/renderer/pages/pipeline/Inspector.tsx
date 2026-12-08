@@ -698,6 +698,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
           edit={ctx.edit}
           itemData={ctx.itemData?.(conn.type) ?? null}
           host={conn.type === "azure-devops" ? "azure-devops" : "github"}
+          rest={Object.fromEntries(Object.entries(withoutLegacy(t.query)).filter(([k]) => k !== searchKey))}
         />
       )}
       <fieldset disabled={!ctx.edit} style={{ border: 0, padding: 0, margin: 0 }}>

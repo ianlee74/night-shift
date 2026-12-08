@@ -35,7 +35,7 @@ interface Preview {
 
 const GROUPS = ["Labels", "People", "Planning", "Pull requests", "Dates", "Activity", "Text", "More"] as const;
 
-export function GitHubSearch(props: { value: string; onChange(q: string): void; connector: string; pipeline: string; edit: boolean; itemData?: Record<string, string> | null; host?: Host }) {
+export function GitHubSearch(props: { value: string; onChange(q: string): void; connector: string; pipeline: string; edit: boolean; itemData?: Record<string, string> | null; host?: Host; /** The query's other settings (e.g. a WIQL condition), sent with Matches now. */ rest?: Record<string, unknown> }) {
   const host: Host = props.host ?? "github";
   const ado = host === "azure-devops";
   const advanced = isAdvanced(props.value);
@@ -161,7 +161,7 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
         </span>
       </div>
 
-      <Matches query={props.value} connector={props.connector} pipeline={props.pipeline} auto={props.edit} />
+      <Matches query={props.value} rest={props.rest} connector={props.connector} pipeline={props.pipeline} auto={props.edit} />
 
       {props.itemData && (
         <details className="gs-fields">
@@ -185,7 +185,7 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
   );
 }
 
-function Matches(props: { query: string; connector: string; pipeline: string; auto: boolean }) {
+function Matches(props: { query: string; rest?: Record<string, unknown>; connector: string; pipeline: string; auto: boolean }) {
   const [res, setRes] = useState<Preview | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -193,7 +193,7 @@ function Matches(props: { query: string; connector: string; pipeline: string; au
   const run = () => {
     const n = ++seq.current;
     setBusy(true);
-    call<Preview>("trigger.preview", { connector: props.connector, pipeline: props.pipeline, query: { search: props.query }, limit: 5 })
+    call<Preview>("trigger.preview", { connector: props.connector, pipeline: props.pipeline, query: { ...props.rest, search: props.query }, limit: 5 })
       .then((r) => n === seq.current && (setRes(r), setErr(null)))
       .catch((e: Error) => n === seq.current && (setErr(e.message), setRes(null)))
       .finally(() => n === seq.current && setBusy(false));
@@ -205,7 +205,7 @@ function Matches(props: { query: string; connector: string; pipeline: string; au
     const t = setTimeout(run, 1500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.query, props.connector, props.pipeline]);
+  }, [props.query, JSON.stringify(props.rest ?? {}), props.connector, props.pipeline]);
   return (
     <div className="gs-matches" data-testid="gs-matches">
       <div className="gs-row">

@@ -300,7 +300,7 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
       ) : (
         <div className="pj-body">
           <div className="pj-main">
-            <Boundary ws={ws} connectors={props.connectors} worktrees={worktrees.data ?? []} pick={pick} onPick={setPick} set={set} />
+            <Boundary ws={ws} connectors={props.connectors} isHost={isHost} worktrees={worktrees.data ?? []} pick={pick} onPick={setPick} set={set} />
             <button className="link small" onClick={() => setDraft({ ...draft, workspace: undefined })}>
               Take the boundary away
             </button>
@@ -391,12 +391,12 @@ function RepoAdder(props: { github: Connector[]; taken: Workspace["repos"]; onAd
   );
 }
 
-function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Worktree[]; pick: Pick; onPick(p: Pick): void; set(w: Partial<Workspace>): void }) {
+function Boundary(props: { ws: Workspace; connectors: Connector[]; isHost(type?: string): boolean; worktrees: Worktree[]; pick: Pick; onPick(p: Pick): void; set(w: Partial<Workspace>): void }) {
   const { ws, connectors } = props;
   const [adding, setAdding] = useState<null | "repo" | "folder" | "connector">(null);
   const [text, setText] = useState("");
   const on = (p: Pick) => JSON.stringify(p) === JSON.stringify(props.pick);
-  const isHost = useCodeHosts();
+  const isHost = props.isHost;
   const github = connectors.filter((c) => isHost(c.type));
   const inProject = services(ws);
   const outsideConnectors = connectors.filter((c) => !inProject.includes(c.id));

@@ -27,11 +27,14 @@ describe("Azure DevOps search: GitHub's search language as WIQL", () => {
   });
 
   it("writes dates, counts, words, closed and every state", () => {
-    expect(where("created:>=@today-7d comments:>5 crash")).toContain("[System.CreatedDate] >= '2026-03-03' AND [System.CommentCount] > 5 AND ([System.Title] CONTAINS 'crash' OR [System.Description] CONTAINS 'crash')");
+    expect(where("created:>=@today-7d comments:>5 crash")).toContain("[System.CreatedDate] >= '2026-03-03' AND [System.CommentCount] > 5 AND ([System.Title] CONTAINS 'crash' OR [System.Description] CONTAINS WORDS 'crash')");
     expect(where("updated:2026-01-01..2026-02-01 in:title crash")).toContain("[System.ChangedDate] >= '2026-01-01' AND [System.ChangedDate] <= '2026-02-01' AND ([System.Title] CONTAINS 'crash')");
     expect(where("is:closed")).toContain("[System.State] IN ('Done', 'Closed')");
     expect(where("state:any")).not.toContain("[System.State]");
-    expect(where("no:label no:assignee")).toContain("[System.Tags] = '' AND [System.AssignedTo] = ''");
+    expect(where("no:label no:assignee")).toContain("[System.AssignedTo] = ''");
+    expect(where("no:label")).not.toContain("[System.Tags]"); // tags compare only with CONTAINS: filtered after the query
+    const plan = planSearch("no:label", NOW);
+    expect([plan.wiMatches({ tags: [] }), plan.wiMatches({ tags: ["x"] })]).toEqual([true, false]);
     expect(where("label:\"it's\"")).toContain("CONTAINS 'it''s'");
     expect(where("label:bug")).toContain("[System.WorkItemType] NOT IN ('Test Case'");
   });

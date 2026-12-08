@@ -263,7 +263,7 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
 
 ## Open questions
 
-- **GitHub flows:** done as graph pieces: agent builds in a git worktree, the `git-push`
+- **GitHub and Azure DevOps flows:** done as graph pieces (both are code hosts with the same tools, so the same pieces work on either; see [AZURE-DEVOPS.md](AZURE-DEVOPS.md)): agent builds in a git worktree, the `git-push`
   function, `create_pr`/comment/label tools as Actions, and a Monitor on `get_pr` (see
   [GITHUB.md](GITHUB.md) and the `ask-the-bot` and `stuck-prs` examples). Presets for them in the
   library are still to do.
@@ -285,7 +285,7 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
 - Step functions replace worker modules (`FunctionModule` in the SDK, `registry.functions`);
   `src/workers/*` removed. Built-in actions `reply-to-source` and `git-push`; agent builds can use a
   git worktree (`src/core/git-workspace.ts`, ported from the code builder).
-- Connectors: `replyable` + `reply()` for Slack, GitHub and Freshdesk; write tools declare
+- Connectors: `replyable` + `reply()` for Slack, GitHub, Azure DevOps and Freshdesk; write tools declare
   `creates` and `undo` (GitHub create_issue/create_pr/comment, Slack reply/post, Freshdesk note).
 - `test/graph-engine.test.ts`: the Slack example end to end and each running rule above.
 

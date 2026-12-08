@@ -73,7 +73,9 @@ class Slots {
 
 /** A token from the Azure CLI's sign-in on this machine. */
 export async function azToken(): Promise<{ token: string; expires: number }> {
-  const r = await run(process.platform === "win32" ? "az.cmd" : "az", ["account", "get-access-token", "--resource", ADO_RESOURCE, "--query", "{t:accessToken,e:expires_on}", "-o", "json"], { timeoutMs: 30_000 });
+  const args = ["account", "get-access-token", "--resource", ADO_RESOURCE, "--query", "{t:accessToken,e:expires_on}", "-o", "json"];
+  // On Windows az is az.cmd, which Node won't start without a shell: go through cmd.exe (the arguments are fixed, never user text).
+  const r = process.platform === "win32" ? await run("cmd.exe", ["/d", "/s", "/c", "az", ...args], { timeoutMs: 30_000 }) : await run("az", args, { timeoutMs: 30_000 });
   if (r.code !== 0) throw new AzureDevOpsError("The Azure CLI isn't signed in. Run `az login` (install it from https://aka.ms/azcli if it's missing).", 401);
   try {
     const j = JSON.parse(r.stdout) as { t: string; e?: number };
