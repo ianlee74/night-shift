@@ -3,7 +3,7 @@ import { cls, fingerprint, offerChange, onDesignInAssistant, PAGES, pipelineEdit
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
-import { putInProject } from "../pages/pipeline/parts";
+import { ProjectChoiceField, projectFor, useProjectChoice, type ProjectChoice } from "../pages/pipeline/parts";
 import { analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type Named, type SlashCommand } from "./slash";
 import "./assistant.css";
 
@@ -700,7 +700,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     if (chat === d.chat) showDraft(mine, chat, await exec<Draft>("design.check", { id: chat }));
   };
   /** The draft card's Import: imports exactly what the card shows, stopped, into the project being looked at. */
-  const importDraft = async (d: Extract<Entry, { kind: "draft" }>) => {
+  const importDraft = async (d: Extract<Entry, { kind: "draft" }>, into: ProjectChoice) => {
     const mine = session.current;
     const chat = await designChat(mine);
     const now = (await exec<{ chat: DesignChat }>("design.show", { id: chat })).chat.draft;
@@ -710,19 +710,17 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     }
     let r: { pipelines: string[]; secrets: DraftSummary["secrets"] };
     try {
-      r = await exec("design.import", { id: chat });
+      r = await exec("design.import", { id: chat, project: await projectFor(into) });
     } catch (err) {
       // The file changed since the card was shown: show the new check.
       const c = (await exec<{ chat: DesignChat }>("design.show", { id: chat }).catch(() => null))?.chat;
       if (c?.draft) showDraft(mine, chat, c.draft);
       throw err;
     }
-    const where = project.id ? project.name : undefined;
-    let placed = true;
-    if (project.id) await putInProject(project.id, { pipelines: r.pipelines }).catch((err) => ((placed = false), note(`It was imported, but couldn't all be added to ${project.name}: ${(err as Error).message}. Add it in Settings → Projects.`, "bad")));
-    change(mine, (xs) => xs.map((x) => (x.kind === "draft" && x.draft.id === d.draft.id ? ({ ...x, imported: { ...r, ...(where && placed ? { project: where } : {}) } } as Entry) : x)));
+    const where = "id" in into ? (project.projects.find((x) => x.id === into.id)?.name ?? into.id) : into.name;
+    change(mine, (xs) => xs.map((x) => (x.kind === "draft" && x.draft.id === d.draft.id ? ({ ...x, imported: { ...r, project: where } } as Entry) : x)));
     note(
-      `Imported${where && placed ? ` into ${where}` : ""}, stopped. Open it to try a test item, then Start it.`,
+      `Imported into ${where}, stopped. Open it to try a test item, then Start it.`,
       "ok",
       [
         ...r.pipelines.map((p): Action => ({ label: `Open ${p}`, go: { page: "pipelines", params: { id: p } } })),
@@ -1188,10 +1186,10 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
               doing={doing}
               busy={asking || drafting}
               projectName={project.id ? project.name : null}
-              onDraft={(what, d) => {
+              onDraft={(what, d, into) => {
                 if (drafting) return;
                 setDrafting(true);
-                void (what === "import" ? importDraft(d) : checkDraft(d)).catch((err) => note((err as Error).message, "bad")).finally(() => setDrafting(false));
+                void (what === "import" && into ? importDraft(d, into) : checkDraft(d)).catch((err) => note((err as Error).message, "bad")).finally(() => setDrafting(false));
               }}
               onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "ai", view: "accounts" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
           ))}
@@ -1394,7 +1392,7 @@ function EntryView({
   busy: boolean;
   /** The project being looked at, where an import goes (null for all projects). */
   projectName: string | null;
-  onDraft(what: "check" | "import", d: Extract<Entry, { kind: "draft" }>): void;
+  onDraft(what: "check" | "import", d: Extract<Entry, { kind: "draft" }>, into?: ProjectChoice): void;
   onAction(a: Action): void;
   onType(text: string): void;
   onProviders(): void;
@@ -1622,8 +1620,10 @@ function EntryView({
 }
 
 /** The designer's draft: what it would make, whether it passes its check, and Import. */
-function DraftCard({ e, busy, projectName, onDraft }: { e: Extract<Entry, { kind: "draft" }>; busy: boolean; projectName: string | null; onDraft(what: "check" | "import", d: Extract<Entry, { kind: "draft" }>): void }) {
+function DraftCard({ e, busy, projectName, onDraft }: { e: Extract<Entry, { kind: "draft" }>; busy: boolean; projectName: string | null; onDraft(what: "check" | "import", d: Extract<Entry, { kind: "draft" }>, into?: ProjectChoice): void }) {
   const d = e.draft;
+  // Every pipeline belongs to a project: the one being looked at, or one picked here.
+  const into = useProjectChoice();
   const s = d.summary;
   return (
     <div className="as-entry as-draft" data-testid="assistant-draft">
@@ -1644,6 +1644,7 @@ function DraftCard({ e, busy, projectName, onDraft }: { e: Extract<Entry, { kind
             {s.presets.length > 0 && <p>New presets: {s.presets.join(", ")}.</p>}
             {s.secrets.length > 0 && <p>Secrets to set after importing: {s.secrets.map((x) => `${x.name} (${x.scope} ${x.id})`).join(", ")}.</p>}
             <p>It arrives stopped{projectName ? `, in ${projectName}` : ""}.</p>
+            {!projectName && !e.imported && <ProjectChoiceField c={into} />}
           </div>
         )}
         {e.imported ? (
@@ -1655,7 +1656,7 @@ function DraftCard({ e, busy, projectName, onDraft }: { e: Extract<Entry, { kind
             <button className="small" disabled={busy} onClick={() => onDraft("check", e)} title="Checks the file again, e.g. after you edited it">
               Check again
             </button>
-            <button className="small primary" data-testid="assistant-draft-import" disabled={busy || !d.ok} onClick={() => onDraft("import", e)}>
+            <button className="small primary" data-testid="assistant-draft-import" disabled={busy || !d.ok || !into.choice} onClick={() => onDraft("import", e, into.choice!)}>
               Import
             </button>
           </div>

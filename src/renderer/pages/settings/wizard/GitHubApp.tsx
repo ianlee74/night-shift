@@ -140,7 +140,7 @@ export function GitHubAppSetup({
           </li>
           <li>
             <b>Click Next</b>
-            <p className="small">You'll pick the same repos on the next step. The Test step checks that Night Shift can sign in as the app.</p>
+            <p className="small">Night Shift can reach only the repos you install it on. Add the ones a project works in under Settings → Projects. The Test step checks that Night Shift can sign in as the app.</p>
           </li>
         </ol>
       )}

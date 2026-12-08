@@ -137,7 +137,16 @@ async function setup() {
       await e.idle();
     }
   };
-  return { home, origin, checkout, e, s: e.store, call, settle, clock };
+  /** Puts a pipeline in a project with these GitHub repos (up to merge) and other connections. */
+  const inProject = async (pipeline: string, repos: { repo: string; path?: string }[], connectors: string[] = []) => {
+    await call("project.put", {
+      config: { id: "game", name: "Game", workspace: { repos: repos.map((r) => ({ connector: "github", access: "merge", ...r })), connectors, worktrees: { where: "data" } } },
+    });
+    await call("pipeline.put", { config: { ...e.store.getConfig("pipeline", pipeline)!, project: "game" } });
+  };
+  // Every pipeline belongs to a project: imports go into Game, and inProject gives it a boundary.
+  e.store.putConfig("project", { id: "game", name: "Game" });
+  return { home, origin, checkout, e, s: e.store, call, settle, clock, inProject };
 }
 
 const say = (ts: string, text: string): IntakeItem => ({ ref: `C1/${ts}`, title: text.slice(0, 40), body: text, url: `https://slack.example.test/C1/${ts}`, version: "1", data: { channel: "C1", ts } });
@@ -151,13 +160,15 @@ describe("Ask the bot, end to end", () => {
     const dry = await t.call("pipeline.import", { yaml, dryRun: true });
     expect(dry.pipelines[0].id).toBe("ask-the-bot");
     expect(t.s.getConfig("pipeline", "ask-the-bot")).toBeUndefined();
-    await t.call("pipeline.import", { yaml });
+    await expect(t.call("pipeline.import", { yaml })).rejects.toThrow(/needs a project/);
+    await t.call("pipeline.import", { yaml, project: "game" });
     expect(t.s.getConfig("pipeline", "ask-the-bot")!.running).toBe(false);
 
     // Its connections don't exist yet: starting is refused with the problems.
     await expect(t.call("pipeline.start", { id: "ask-the-bot" })).rejects.toThrow();
     await t.call("connector.put", { config: { id: "slack", name: "Slack", type: "slack", config: {}, enabled: true } });
-    await t.call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: { repos: [{ repo: "org/app-a", default: true, path: t.checkout }, { repo: "org/app-b" }] }, enabled: true } });
+    await t.call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: {}, enabled: true } });
+    await t.inProject("ask-the-bot", [{ repo: "org/app-a", path: t.checkout }, { repo: "org/app-b" }], ["slack"]);
     await t.call("provider.put", { config: { id: "ai", name: "AI", type: "fake-ai", config: {}, isDefault: true } });
     const problems = await t.call("pipeline.check", { id: "ask-the-bot" });
     expect(problems.filter((x: any) => x.level === "error")).toEqual([]);
@@ -247,9 +258,10 @@ describe("Ask the bot, end to end", () => {
 
   it("a test item runs while the pipeline is stopped and stops before every action", async () => {
     const t = await setup();
-    await t.call("pipeline.import", { yaml: EXAMPLES.find((x) => x.id === "ask-the-bot")!.yaml });
+    await t.call("pipeline.import", { yaml: EXAMPLES.find((x) => x.id === "ask-the-bot")!.yaml, project: "game" });
     await t.call("connector.put", { config: { id: "slack", name: "Slack", type: "slack", config: {}, enabled: true } });
-    await t.call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: { repos: [{ repo: "org/app-a", default: true, path: t.checkout }] }, enabled: true } });
+    await t.call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: {}, enabled: true } });
+    await t.inProject("ask-the-bot", [{ repo: "org/app-a", path: t.checkout }], ["slack"]);
     await t.call("provider.put", { config: { id: "ai", name: "AI", type: "fake-ai", config: {}, isDefault: true } });
     const r = await t.call("pipeline.test-item", { id: "ask-the-bot", trigger: "slack", title: "Joke", body: "tell me a joke please" });
     await t.settle();
@@ -264,8 +276,9 @@ describe("Ask the bot, end to end", () => {
 
   it("stuck PRs: a weekday 09:00 schedule brings each conflicting PR once, and Nudge comments on it", async () => {
     const t = await setup();
-    await t.call("pipeline.import", { yaml: EXAMPLES.find((x) => x.id === "stuck-prs")!.yaml });
-    await t.call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: { repos: [{ repo: "org/app-a", default: true }] }, enabled: true } });
+    await t.call("pipeline.import", { yaml: EXAMPLES.find((x) => x.id === "stuck-prs")!.yaml, project: "game" });
+    await t.call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: {}, enabled: true } });
+    await t.inProject("stuck-prs", [{ repo: "org/app-a" }]);
     await t.call("pipeline.start", { id: "stuck-prs" });
     gh.addPR({ repo: "org/app-a", number: 7, title: "Add dark mode", mergeable: "CONFLICTING" });
     gh.addPR({ repo: "org/app-a", number: 8, title: "Fine one", mergeable: "MERGEABLE" });

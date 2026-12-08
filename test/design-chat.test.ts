@@ -119,6 +119,7 @@ function setup({ withProvider = true, withSource = true } = {}) {
     if (!res.ok) throw new Error(res.error.message);
     return res.result;
   };
+  e.store.putConfig("project", { id: "docs-work", name: "Docs work" });
   return { e, dz, home, cmd, topics };
 }
 
@@ -207,7 +208,7 @@ describe("design a pipeline", () => {
     expect(shown.chat.draft.summary.secrets).toEqual([{ scope: "connector", id: "dz-src", name: "apiKey" }]);
 
     // The owner clicks Import: the pipeline arrives stopped, though the file says running.
-    const imp = await cmd("design.import", { id: c.id });
+    const imp = await cmd("design.import", { id: c.id, project: "docs-work" });
     expect(imp.pipelines).toEqual(["dz"]);
     expect(e.store.getConfig("pipeline", "dz")!.running).toBe(false);
     expect(e.store.getConfig("connector", "dz-src")).toBeTruthy();
@@ -255,7 +256,7 @@ describe("design a pipeline", () => {
     const shown = await cmd("design.show", { id: c.id });
     expect(shown.chat.draft.summary.pipelines[0].name).toBe("Edited");
     // Clicking Import again imports what is now shown.
-    await cmd("design.import", { id: c.id });
+    await cmd("design.import", { id: c.id, project: "docs-work" });
     expect(e.store.getConfig("pipeline", "dz")!.name).toBe("Edited");
   });
 
