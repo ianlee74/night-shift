@@ -10,6 +10,11 @@
   height: 100%;
   min-height: 360px;
   user-select: none;
+  cursor: grab;
+}
+.gc.panning,
+.gc.panning * {
+  cursor: grabbing !important;
 }
 .gc-inner {
   position: relative;
@@ -58,6 +63,7 @@
 }
 .gc-box {
   position: absolute;
+  cursor: default;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 8px;
