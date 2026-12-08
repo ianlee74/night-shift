@@ -80,7 +80,9 @@ live branch is at.
 - **AI steps only read.** An AI Decide step or an AI Work step may be given **read** access to connections
   (**Connections it may read**). It sees only those connections' read tools (list, get,
   search…), never a write tool. (An AI Work step working in a workspace changes files there, and
-  in a project's **Read and write** folders, but writes to no connection.)
+  in a project's **Read and write** folders, but writes to no connection.) The `ask_advisor`
+  tool an agent run may get (see [AI Work](#ai-work-making-something-with-ai)) writes nothing
+  either: it only asks the Advisor job's model a question.
 - **Every write is an action step:** a reply, a comment, a new issue, a push, a pull request, a
   message. You can see each one on the canvas.
 - A monitor's connection is read only too.
@@ -553,7 +555,20 @@ is `kind: build`. **Mode** (`mode`):
   - **A git worktree of a repo** (`{type: git, connector, repo?, branchPrefix?}`): see
     [Git workspaces](#git-workspaces-and-git-push).
 
+  When the pipeline's project has **Every agent run works in a worktree** on, every agent run gets
+  a git worktree whatever its **Workspace** says (see [Git workspaces](#git-workspaces-and-git-push)).
+
   **Tools it may use** (`tools`) replaces the default tools, e.g. `Bash(npm test:*)`.
+
+  **Asking the advisor:** when the **Advisor** job has a chain (see
+  [Jobs and their chains](#jobs-and-their-chains)), every agent run also gets an `ask_advisor`
+  tool: AI Work agent runs, and AI Decide steps or one-answer AI Work steps with **Connections it
+  may read** (those run as agents too). A one-answer step with no connections, and chatting with
+  a work session from its card, don't get it. The agent uses it to check an approach before committing to it, or when it's stuck; it
+  sends a question and the context, and the Advisor job's model (never the step's own **Model**)
+  answers. The advisor sees only what the agent sends and uses no tools. A run may ask it at most 5
+  times. Each question shows on the item's timeline ("Build asked the advisor: …"), and its cost
+  is counted like any other AI call. With no Advisor chain, runs have no such tool.
 
 An AI Work step leaves by `done`. It can also have **Extra outputs**: an agent picks one by ending with a
 line `OUTPUT: <name>`.
@@ -694,12 +709,19 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   left in the worktree, come to Needs you. Otherwise the item gets `branch`, `base`, `repo`,
   `head`, `worktree`, `result` (the run's summary) and `session`.
 - **Rework** resumes the same session in the same worktree, with `{feedback}`.
+- **One worktree per item and repo:** a later agent step on the same repo works in the worktree an
+  earlier step of the item made, on the same branch, rather than making another.
+- **Required by the project:** with the project's **Every agent run works in a worktree** on
+  (Settings → Projects → **Worktrees**), an agent AI Work step with no git workspace of its own
+  gets one too: of the item's `data.repo`, else the project's first repo. A step that gets its
+  worktree this way may end with no change and goes on (it doesn't come to Needs you). With no
+  repos in the project, the pipeline check reports an error and such steps fail.
 - **Clean-up:** the worktree is removed when the item is done or cancelled; one with uncommitted
   work is kept and noted on the timeline. A failed item's worktree is kept until you remove it,
   or for as long as the project's **Keep a failed item's worktree** says.
 
 **`git-push`** (an action, **Push the AI work branch**) pushes the branch of the latest AI Work step with a
-git workspace in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
+git workspace (or a worktree the project required) in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
 as an action calling `create_pr` with `head: "{branch}"`. Cancelling the item deletes a branch the
 push created. Pushing uses this PC's own git credentials, so the commits are yours.
 
@@ -960,6 +982,11 @@ Each kind of AI work is a **job** (in a pipeline file and the `ns` commands, a t
   steps, module functions). **Try a question** asks it one (a question, choices and context).
 - **Summaries** (`summarize`): summaries, such as handing a session over to another account.
 - **Images** (`image`): making images; pick a model that can (every model is listed).
+- **Advisor** (`advisor`): the most capable model, which agent runs ask for advice to confirm an
+  approach or solve what they can't (see [AI Work](#ai-work-making-something-with-ai)).
+  Unlike the other jobs it never uses Most work's chain: until you give it a chain it shows **Not
+  set: runs have no advisor**, and nothing asks it. Pick a model stronger than the ones doing the
+  work, or the advice adds cost without adding much.
 - **Quick answers** (`quick`), **Delivering** (`deliver`) and **Monitoring** (`monitor`): no
   built-in step uses them yet; they're under "more kinds of work".
 
@@ -983,6 +1010,7 @@ A job's **chain** is an ordered list of steps, each an account and one of its mo
 **Per job** shows each job's chain. **Edit** changes it: pick each step's account and model, add a
 fallback, reorder (↑ ↓) or remove (✕) steps, then **Save**. **Use Most work's chain** goes back to
 the Most work chain, and **Turn off** turns a job off (nothing does it; a call fails saying so).
+The Advisor has **Remove** instead of both: runs then have no advisor.
 
 A step's own provider or model (an override) is tried first; while it's held by a usage limit or a
 budget, its job's other accounts stand in for it, in their order. A sign-in problem on an override
@@ -991,7 +1019,8 @@ that prefix. Use only accounts you are entitled to use under the vendor's terms.
 
 From the command line, `ns call models.routing` shows every job's chain, and `ns call
 models.set-routing '{"task":"build","choices":[{"provider":"claude-code","model":"opus"},{"provider":"anthropic","model":"claude-opus-5-5","maxDailyUsd":5}]}'`
-sets one (`"choices":[]` goes back to Most work's chain; `"off":true` turns the job off).
+sets one (`"choices":[]` goes back to Most work's chain, or for `advisor` removes it; `"off":true`
+turns the job off).
 
 ### Plan
 
@@ -1000,7 +1029,8 @@ sets one (`"choices":[]` goes back to Most work's chain; `"off":true` turns the 
 - "Use … for **most work**": Most work's first step.
 - "For **building**, use …" (and the other jobs): a job's first step, **the same as most work**, or
   for images **nothing (off)**. A job that used Most work's chain gets its own, keeping Most work's
-  later steps.
+  later steps. "For **advisor**, use …" offers **no advisor** instead of the same as most work, and
+  picking a model gives it a chain of just that step.
 - "When … can't be used (a usage limit, a budget or sign-in), switch to … while it costs under $… a
   day, then switch back / stay there": Most work's second step. The cap and switch-back you set
   here apply to that account's later steps in every job's chain. With no second step, Plan says work
@@ -1164,12 +1194,24 @@ tiles; pick a tile to change it in the panel beside them:
   **Read only** (the default) or **Read and write**. An agent run may change files only in its
   own worktree and the folders marked **Read and write**. Its file tools can still read outside
   the folders: the boundary limits changes, not reading.
-- **Services** (**+ Connection**): the connections its pipelines may use besides the ones its
+- **Services** (**+ Connection**): the connections its pipelines may use, including the ones its
   repos come from. A pipeline step or trigger using any other connection fails ("The project … can't
   use …"), and the pipeline check lists it as an error. Replies to you on your own channel are not
-  limited.
+  limited. A GitHub connection's tile says how many repos the project has from it ("no repos yet:
+  pick them" when none). Pick it to choose **Repos in <project>**: tick the repos its pipelines may
+  use from the list of repos the account can reach (**Filter, or type any owner/name**; a typed
+  `owner/name` that isn't listed gets **+ Add owner/name**). Ticked repos appear under **Code**,
+  with **Open PR** access, where you set their access, checkout and base branch. Unticking the last
+  one keeps the connection in the project, but with no repos every step and trigger on it fails.
+  **Take out of project** on a GitHub connection takes its repos out too.
 - **Runs with**:
-  - **Worktrees**: **Where they're made**: **In Night Shift's data folder** (the default), **Beside
+  - **Worktrees**: **Every agent run works in a worktree** (off by default): an AI Work agent step
+    without a git workspace of its own still gets a worktree, of the item's repo (its `repo` field)
+    or else the project's first repo. All such steps of one item share that worktree and its
+    branch, a step that makes no change goes on, and `git-push` pushes it. It needs a repo under
+    **Code** with at least **Branch** access; with no repos, the pipeline check says so. Off, only
+    steps with a git workspace get a worktree and other agent runs get an empty folder.
+    **Where they're made**: **In Night Shift's data folder** (the default), **Beside
     each checkout (<checkout>.worktrees)** or **In this folder** (**Worktree folder**). **Branches
     start with** (default `night-shift/`; a step's own **Branch prefix** wins). **At most open at
     once**: more wait their turn ("Waiting for a worktree: …"). **Keep a failed item's worktree**:

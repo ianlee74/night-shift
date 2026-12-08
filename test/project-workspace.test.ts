@@ -286,6 +286,63 @@ describe("a project's workspace in the engine", { timeout: 30_000 }, () => {
     await t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "github", repo: "org/any-repo-the-account-reaches" }] } } });
   });
 
+  it("gives every agent run a worktree when the project requires one, shared by the item's steps, and pushes it", async () => {
+    const t = await setup();
+    await t.call("project.put", { config: { id: "rr", name: "Reckless Realms", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "push", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/", required: true } }) } });
+    await t.call("pipeline.put", {
+      config: PipelineConfig.parse({
+        id: "plain",
+        name: "Plain",
+        project: "rr",
+        running: true,
+        retries: [],
+        triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
+        steps: [
+          { id: "write", name: "Write", kind: "build", mode: "agent", prompt: "Write it" },
+          { id: "check", name: "Check", kind: "build", mode: "agent", prompt: "Check it" },
+          { id: "push", name: "Push", kind: "action", function: "git-push" },
+        ],
+        edges: [{ from: "in", to: "write" }, { from: "write", to: "check" }, { from: "check", to: "push" }],
+      }),
+    });
+    const id = t.e.testItem("plain", undefined, { title: "Shared tree" });
+    await t.settle();
+    expect(runs.length).toBe(2);
+    expect(runs[1]!.cwd).toBe(runs[0]!.cwd);
+    expect(path.dirname(path.dirname(runs[0]!.cwd))).toBe(path.join(t.home, "wt"));
+    const branch = git(runs[0]!.cwd, "rev-parse", "--abbrev-ref", "HEAD");
+    expect(branch).toMatch(/^ns\/\d+-test-shared-tree$/);
+    expect((await t.call("project.worktrees", { id: "rr" })).filter((w: any) => w.workId === id).length).toBe(1);
+    t.e.release({ pipeline: "plain", step: "push" });
+    await t.settle(3);
+    expect(git(t.checkout, "ls-remote", "origin", branch)).toContain(branch);
+  });
+
+  it("lets a plain agent step work in the worktree a git step made, when the project requires one", async () => {
+    const t = await setup();
+    const p = t.s.getConfig("project", "rr")!;
+    await t.call("project.put", { config: { ...p, workspace: { ...p.workspace, worktrees: { ...p.workspace!.worktrees, required: true } } } });
+    const g = t.s.getConfig("pipeline", "fix")!;
+    await t.call("pipeline.put", {
+      config: {
+        ...g,
+        steps: [g.steps[0], { id: "review", name: "Review", kind: "build", mode: "agent", prompt: "Review it" }],
+        edges: [{ from: "in", to: "build" }, { from: "build", to: "review" }],
+      },
+    });
+    t.e.testItem("fix", undefined, { title: "Mixed" });
+    await t.settle();
+    expect(runs.length).toBe(2);
+    expect(runs[1]!.cwd).toBe(runs[0]!.cwd);
+  });
+
+  it("says before it starts that a project requiring worktrees needs a repo", async () => {
+    const t = await setup();
+    await t.call("project.put", { config: { id: "rr", name: "Reckless Realms", workspace: t.workspace({ repos: [], connectors: ["github"], worktrees: { required: true } }) } });
+    const problems = await t.call("pipeline.check", { id: "fix" });
+    expect(problems.map((x: any) => x.message)).toContain("Reckless Realms requires a worktree for every agent run, and has no repos. Add one in Settings → Projects → Code.");
+  });
+
   it("tries a worktree: made where the project's go, setup run, then removed", async () => {
     const t = await setup();
     const r = await t.call("project.try-worktree", { id: "rr", repo: "org/app" });
