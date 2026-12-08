@@ -258,7 +258,14 @@ for a day per provider (`models.list --refresh`).
   lists its API's names (the aliases) with the models page's alias table, then the page's versions.
 
 - **Task kinds ("jobs" in Settings → AI):** `default` (Most work), `understand` (AI Decide steps,
-  `ctx.ai.ask`), `build`, `quick`, `deliver`, `monitor`, `summarize`, `decide`, `image`.
+  `ctx.ai.ask`), `build`, `quick`, `deliver`, `monitor`, `summarize`, `decide`, `image`,
+  `advisor`.
+- **The advisor** (`advisor`, opt-in: `OPT_IN_TASKS` in `src/core/ai.ts`): it never falls back to
+  `default`'s chain, so with no chain of its own `chain("advisor")` is empty. When it has one, every
+  agent run (`Engine.aiRun`) opens the MCP bridge (even with no grants) with an extra own tool,
+  `ask_advisor {question, context?}` (`BridgeSession.extra`), and its system prompt says when to use
+  it. A call is an `askFull` on the advisor chain with no step override, task `advisor`, logged on the
+  item's timeline; at most `ADVISOR_MAX_CALLS` (5) per run.
 - **Job chains** (setting `models.routing`, `src/core/chains.ts`): each task kind has an ordered
   list of steps `{provider, model?, maxDailyUsd?, switchBack = true}`; a kind without one uses
   `default`'s, then the default provider (`default`'s first step, else `isDefault`). An empty list

@@ -555,6 +555,14 @@ is `kind: build`. **Mode** (`mode`):
 
   **Tools it may use** (`tools`) replaces the default tools, e.g. `Bash(npm test:*)`.
 
+  **Asking the advisor:** when the **Advisor** job has a chain (see
+  [Jobs and their chains](#jobs-and-their-chains)), every agent run also gets an `ask_advisor`
+  tool. The agent uses it to check an approach before committing to it, or when it's stuck; it
+  sends a question and the context, and the Advisor job's model (never the step's own **Model**)
+  answers. The advisor sees only what the agent sends and uses no tools. A run may ask it at most 5
+  times. Each question shows on the item's timeline ("Build asked the advisor: …"), and its cost
+  is counted like any other AI call. With no Advisor chain, runs have no such tool.
+
 An AI Work step leaves by `done`. It can also have **Extra outputs**: an agent picks one by ending with a
 line `OUTPUT: <name>`.
 
@@ -960,6 +968,11 @@ Each kind of AI work is a **job** (in a pipeline file and the `ns` commands, a t
   steps, module functions). **Try a question** asks it one (a question, choices and context).
 - **Summaries** (`summarize`): summaries, such as handing a session over to another account.
 - **Images** (`image`): making images; pick a model that can (every model is listed).
+- **Advisor** (`advisor`): the most capable model, which AI Work agent runs ask for advice to
+  confirm an approach or solve what they can't (see [AI Work](#ai-work-making-something-with-ai)).
+  Unlike the other jobs it never uses Most work's chain: until you give it a chain it shows **Not
+  set: runs have no advisor**, and nothing asks it. Pick a model stronger than the ones doing the
+  work, or the advice adds cost without adding much.
 - **Quick answers** (`quick`), **Delivering** (`deliver`) and **Monitoring** (`monitor`): no
   built-in step uses them yet; they're under "more kinds of work".
 
@@ -983,6 +996,7 @@ A job's **chain** is an ordered list of steps, each an account and one of its mo
 **Per job** shows each job's chain. **Edit** changes it: pick each step's account and model, add a
 fallback, reorder (↑ ↓) or remove (✕) steps, then **Save**. **Use Most work's chain** goes back to
 the Most work chain, and **Turn off** turns a job off (nothing does it; a call fails saying so).
+The Advisor has **Remove** instead of both: runs then have no advisor.
 
 A step's own provider or model (an override) is tried first; while it's held by a usage limit or a
 budget, its job's other accounts stand in for it, in their order. A sign-in problem on an override
@@ -991,7 +1005,8 @@ that prefix. Use only accounts you are entitled to use under the vendor's terms.
 
 From the command line, `ns call models.routing` shows every job's chain, and `ns call
 models.set-routing '{"task":"build","choices":[{"provider":"claude-code","model":"opus"},{"provider":"anthropic","model":"claude-opus-5-5","maxDailyUsd":5}]}'`
-sets one (`"choices":[]` goes back to Most work's chain; `"off":true` turns the job off).
+sets one (`"choices":[]` goes back to Most work's chain, or for `advisor` removes it; `"off":true`
+turns the job off).
 
 ### Plan
 
@@ -1000,7 +1015,8 @@ sets one (`"choices":[]` goes back to Most work's chain; `"off":true` turns the 
 - "Use … for **most work**": Most work's first step.
 - "For **building**, use …" (and the other jobs): a job's first step, **the same as most work**, or
   for images **nothing (off)**. A job that used Most work's chain gets its own, keeping Most work's
-  later steps.
+  later steps. "For **advisor**, use …" offers **no advisor** instead of the same as most work, and
+  picking a model gives it a chain of just that step.
 - "When … can't be used (a usage limit, a budget or sign-in), switch to … while it costs under $… a
   day, then switch back / stay there": Most work's second step. The cap and switch-back you set
   here apply to that account's later steps in every job's chain. With no second step, Plan says work

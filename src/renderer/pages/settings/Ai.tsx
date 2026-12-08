@@ -151,7 +151,7 @@ function PlanView({ go }: { go(v: AiView): void }) {
                 selected={j.off ? "off" : j.own ? undefined : "same"}
                 models={models.data}
                 onChange={(v) => pick(j.task, v)}
-                extra={[{ value: "same", label: "the same as most work" }, ...(j.task === "image" || j.off ? [{ value: "off", label: "nothing (off)" }] : [])]}
+                extra={JOBS.find((x) => x.task === j.task)?.optIn ? [{ value: "same", label: "no advisor" }] : [{ value: "same", label: "the same as most work" }, ...(j.task === "image" || j.off ? [{ value: "off", label: "nothing (off)" }] : [])]}
               />
               {j.off && j.task !== "image" && <span className="dim small"> (turned off)</span>}
               {!j.fits && <span className="dim small"> then {j.more === 1 ? "1 more step" : `${j.more} more steps`} (Per job)</span>}.
@@ -242,7 +242,7 @@ function JobsView() {
           {off ? (
             <span className="ai-pill dim">Off: nothing does this</span>
           ) : task !== "default" && !saved ? (
-            <span className="ai-pill ai-same">Same as most work</span>
+            <span className="ai-pill ai-same">{j.optIn ? "Not set: runs have no advisor" : "Same as most work"}</span>
           ) : chain.length ? (
             <>
               {chain.map((s, i) => (
@@ -315,7 +315,7 @@ function ChainEditor({ task, saved, chain, models, onDone }: { task: string; sav
           Save
         </button>
       </div>
-      {task !== "default" && !saved && <p className="dim small">This job uses Most work's chain now. Saving gives it its own.</p>}
+      {task !== "default" && !saved && <p className="dim small">{j.optIn ? "Not set: nothing does this job. Saving sets it." : "This job uses Most work's chain now. Saving gives it its own."}</p>}
       <div className="ai-steps">
         <span className="dim small">#</span>
         <span className="dim small">Account · model</span>
@@ -333,10 +333,10 @@ function ChainEditor({ task, saved, chain, models, onDone }: { task: string; sav
         <span className="grow" />
         {task !== "default" && saved && (
           <button disabled={act.busy} onClick={() => save({ choices: [] })}>
-            Use Most work's chain
+            {j.optIn ? "Remove" : "Use Most work's chain"}
           </button>
         )}
-        {task !== "default" && !(saved && !saved.length) && (
+        {task !== "default" && !j.optIn && !(saved && !saved.length) && (
           <button disabled={act.busy} onClick={() => save({ off: true })}>
             Turn off
           </button>
