@@ -694,7 +694,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       "ok",
       [
         ...r.pipelines.map((p): Action => ({ label: `Open ${p}`, go: { page: "pipelines", params: { id: p } } })),
-        ...(r.secrets.length ? [{ label: "Set secrets…", go: { page: "settings" as PageId, params: { tab: r.secrets[0]!.scope === "provider" ? "providers" : "connectors", id: r.secrets[0]!.id } } }] : []),
+        ...(r.secrets.length ? [{ label: "Set secrets…", go: { page: "settings" as PageId, params: { tab: r.secrets[0]!.scope === "provider" ? "ai" : "connectors", id: r.secrets[0]!.id } } }] : []),
       ],
     );
   };
@@ -940,9 +940,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         return note(`Opened Help at "${h.text}".`);
       }
       case "settings": {
-        const tab = rest ? SETTINGS_TABS.find((t) => t.startsWith(rest.toLowerCase())) : undefined;
+        // The old AI Providers and Models tabs are views of the AI tab now (Settings maps them).
+        const old = /^providers?$/i.test(rest) ? "providers" : /^models?$/i.test(rest) ? "models" : undefined;
+        const tab = old ? "ai" : rest ? SETTINGS_TABS.find((t) => t.startsWith(rest.toLowerCase())) : undefined;
         if (rest && !tab) return note(`Settings has no "${rest}" tab. Its tabs: ${SETTINGS_TABS.join(", ")}.`, "bad");
-        go("settings", tab ? { tab } : undefined);
+        go("settings", old ? { tab: old } : tab ? { tab } : undefined);
         return note(tab ? `Opened Settings: ${tab}.` : "Opened Settings.");
       }
       case "open":
@@ -1159,7 +1161,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
                 setDrafting(true);
                 void (what === "import" ? importDraft(d) : checkDraft(d)).catch((err) => note((err as Error).message, "bad")).finally(() => setDrafting(false));
               }}
-              onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "providers" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
+              onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "ai", view: "accounts" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
           ))}
           {pending && (
             <div className="as-confirm" data-testid="assistant-confirm" role="group" aria-label="Confirm the command">
@@ -1507,7 +1509,7 @@ function EntryView({
           <div>No AI provider is set up, so there is nothing to ask. Slash commands work without one.</div>
           <div className="row as-actions">
             <button className="link" onClick={onProviders}>
-              Settings → AI Providers
+              Settings → AI → Accounts & models
             </button>
           </div>
         </div>
@@ -1527,7 +1529,7 @@ function EntryView({
               <b>Say what you want Night Shift to do</b>, e.g. "Watch issues labelled needs-docs in my repo and write the docs".
             </div>
             <div className="small dim">
-              The designer asks about one topic at a time, then writes a draft pipeline file and checks it; the draft shows here with an Import button. It knows what was said earlier in this conversation. It uses your AI provider (Settings → Models, "default"), can't import anything or change settings by itself, and never needs a
+              The designer asks about one topic at a time, then writes a draft pipeline file and checks it; the draft shows here with an Import button. It knows what was said earlier in this conversation. It uses your AI settings (Settings → AI, Most work), can't import anything or change settings by itself, and never needs a
               password or key: you set secrets after importing, so don't paste them here.
             </div>
           </div>

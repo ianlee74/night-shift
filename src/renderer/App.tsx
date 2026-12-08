@@ -207,7 +207,7 @@ function useSuggestions(): Record<string, string[]> {
   const pipelines = useCall<{ steps?: { outputs?: string[] }[] }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
   return useMemo(() => {
     const model = new Set<string>();
-    for (const p of Object.values(models.data ?? {})) for (const m of p.models) model.add(m.id);
+    for (const p of Object.values(models.data ?? {})) for (const m of p.models) if (!m.hidden) model.add(m.id);
     const kind = new Set<string>();
     for (const p of pipelines.data ?? []) for (const st of p.steps ?? []) for (const o of st.outputs ?? []) kind.add(o);
     return { model: [...model].sort(), kind: [...kind].sort() };

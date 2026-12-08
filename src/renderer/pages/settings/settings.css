@@ -137,3 +137,102 @@ details.set-details[open] > summary {
 h3.set-group {
   margin: 14px 0 0;
 }
+
+/* Settings → AI: Plan's sentence, Per job's chains, and the models table. */
+.ai-plan p {
+  margin: 0 0 10px;
+  font-size: 16px;
+  line-height: 2.1;
+}
+.ai-plan select {
+  font-weight: 600;
+  color: var(--accent);
+  max-width: 340px;
+}
+.ai-cap {
+  width: 80px;
+}
+.ai-plan .ai-cap {
+  display: inline-block;
+  width: 70px;
+  padding: 2px 6px;
+  margin: 0 2px;
+}
+.ai-jobs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: 12px;
+}
+.ai-job {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-editing {
+  grid-column: 1 / -1;
+  border-color: var(--accent);
+}
+.ai-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ai-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.ai-pill > span:last-child {
+  display: flex;
+  flex-direction: column;
+}
+.ai-same {
+  border-style: dashed;
+  color: var(--dim);
+}
+.ai-cond {
+  font-size: 11px;
+  color: var(--warn-text);
+}
+.ai-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 700;
+  flex: none;
+}
+.ai-num.off {
+  background: var(--raised);
+  color: var(--dim);
+}
+.ai-steps {
+  display: grid;
+  grid-template-columns: 28px minmax(220px, 2fr) minmax(160px, 1.2fr) minmax(130px, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+}
+.caps-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.models-table tr.model-edit td {
+  background: var(--bg);
+}
