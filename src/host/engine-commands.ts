@@ -158,7 +158,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     new Set(
       [
         ...p.triggers.map((t) => t.connector),
-        ...p.steps.flatMap((st) => [st.connector, ...st.grants.map((g) => g.connector), st.workspace?.type === "git" ? st.workspace.connector : undefined]),
+        ...p.steps.flatMap((st) => [st.connector, ...st.grants.map((g) => g.connector), st.workspace?.type === "git" || st.workspace?.type === "repo" ? st.workspace.connector : undefined]),
       ].filter((x): x is string => !!x),
     );
 

@@ -38,7 +38,7 @@ export interface Step {
   model?: string;
   grants?: Grant[];
   mode?: "text" | "agent";
-  workspace?: { type: "folder" } | { type: "git"; connector: string; repo?: string; branchPrefix?: string };
+  workspace?: { type: "folder" } | { type: "git"; connector: string; repo?: string; branchPrefix?: string } | { type: "repo"; connector: string; repo?: string };
   tools?: string[];
   function?: string;
   connector?: string;

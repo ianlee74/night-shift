@@ -444,12 +444,34 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 <Field label="Workspace">
                   <select
                     value={s.workspace?.type ?? "folder"}
-                    onChange={(e) => set({ workspace: e.target.value === "git" ? { type: "git", connector: ctx.connectors.find((c) => isCodeHost(ctx, c.type))?.id ?? "", branchPrefix: "night-shift/" } : { type: "folder" } })}
+                    onChange={(e) => {
+                      const code = ctx.connectors.find((c) => isCodeHost(ctx, c.type))?.id ?? "";
+                      const repo = s.workspace && "repo" in s.workspace ? s.workspace.repo : undefined;
+                      set({
+                        workspace:
+                          e.target.value === "git"
+                            ? { type: "git", connector: s.workspace && "connector" in s.workspace ? s.workspace.connector : code, ...(repo ? { repo } : {}), branchPrefix: "night-shift/" }
+                            : e.target.value === "repo"
+                              ? { type: "repo", connector: s.workspace && "connector" in s.workspace ? s.workspace.connector : code, ...(repo ? { repo } : {}) }
+                              : { type: "folder" },
+                      });
+                    }}
                   >
                     <option value="folder">A folder of its own</option>
                     <option value="git">A git worktree of a repo</option>
+                    <option value="repo">The repo's local checkout (read only)</option>
                   </select>
                 </Field>
+                {s.workspace?.type === "repo" && (
+                  <>
+                    <Field label="Code connection" help="A GitHub or Azure DevOps connection. The step reads the repo's Local checkout from the pipeline's project, as it is, with no worktree. It may not change files there; it writes only in a scratch folder of its own, outside the repo.">
+                      <ConnectorSelect value={s.workspace.connector} connectors={ctx.connectors.filter((c) => isCodeHost(ctx, c.type))} onChange={(v) => set({ workspace: { ...(s.workspace as { type: "repo"; connector: string }), connector: v ?? "" } })} />
+                    </Field>
+                    <Field label="Repo" help="owner/name (GitHub) or project/repo (Azure DevOps); empty uses the item's repo, else the project's first.">
+                      <input className="mono" value={s.workspace.repo ?? ""} onChange={(e) => set({ workspace: { ...(s.workspace as { type: "repo"; connector: string }), repo: e.target.value || undefined } })} />
+                    </Field>
+                  </>
+                )}
                 {s.workspace?.type === "git" && (
                   <>
                     <Field label="Code connection" help="A GitHub or Azure DevOps connection: the repo comes from the pipeline's project.">
@@ -463,7 +485,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     </Field>
                   </>
                 )}
-                <Field label="Tools it may use" help="Empty for the defaults (file tools; in a git worktree also git status, diff, add and commit, never push).">
+                <Field label="Tools it may use" help="Empty for the defaults (file tools; in a git worktree also git status, diff, add and commit, never push; reading a local checkout: also git diff, log and show; Edit and Write reach only its scratch folder, outside the repo).">
                   <List value={s.tools ?? []} onChange={(tools) => set({ tools: tools.length ? tools : undefined })} placeholder="Bash(npm test:*)" />
                 </Field>
               </>
