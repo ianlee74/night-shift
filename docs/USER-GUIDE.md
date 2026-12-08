@@ -276,6 +276,10 @@ taking the gap that crosses the fewest other lines. Problems are listed under th
 writing the same field) keep the pipeline from starting; warnings (a step nothing leads to, a
 `{field}` that nothing before it writes, a schedule with no key) don't.
 
+When a pipeline is bigger than the window, drag an empty part of the canvas to move around it
+(or drag with the middle mouse button anywhere on it); the scroll bars and mouse wheel work too.
+Clicking an empty part without dragging clears the selection.
+
 #### Live
 
 Live shows where items are now: counts on each step (running, waiting, paused, needs you) and on
