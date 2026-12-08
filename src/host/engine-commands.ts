@@ -762,6 +762,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           stats: e.runs.stepStats(p.id, a.days ?? 30),
           problems: problemsOf(p),
           attention: [...e.attention.entries()].filter(([k]) => k.startsWith(`trigger:${p.id}:`)).map(([key, v]) => ({ key, ...v })),
+          triggers: e.triggerTimes(p),
+          running: p.running,
+          paused: e.isOnHold(p),
         };
       },
     },
@@ -834,6 +837,23 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const problem = [...e.attention.entries()].find(([k]) => k.startsWith(`trigger:${id}:`))?.[1]?.text;
         if (problem) throw new CommandFailure("failed", problem);
         return { new: s.listWork({ pipeline: id }).filter((w) => w.id > before).length };
+      },
+    },
+    "trigger.check-now": {
+      access: "write",
+      summary: "Checks one trigger now and starts its countdown again: {pipeline, trigger} gives {started, new}. Only while the pipeline runs and isn't paused; started is false when it was already checking.",
+      run: async (a: { pipeline: string; trigger: string }) => {
+        const id = resolve("pipeline", a.pipeline);
+        if (typeof a.trigger !== "string" || !a.trigger) throw bad("A trigger id is needed.");
+        const before = s.listWork({ pipeline: id, limit: 1 })[0]?.id ?? 0;
+        let r: { started: boolean; error: string | null };
+        try {
+          r = await e.checkTrigger(id, a.trigger);
+        } catch (err) {
+          throw bad((err as Error).message);
+        }
+        if (r.error) throw new CommandFailure("failed", r.error);
+        return { started: r.started, new: s.listWork({ pipeline: id }).filter((w) => w.id > before && w.trigger === a.trigger).length };
       },
     },
     "pipeline.test-item": {

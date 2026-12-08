@@ -200,7 +200,7 @@ function Matches(props: { query: string; rest?: Record<string, unknown>; connect
       .finally(() => n === seq.current && setBusy(false));
   };
   // GitHub allows about 30 searches a minute, shared with the running triggers: only while editing,
-  // and once typing stops. Otherwise it waits for Check.
+  // and once typing stops. Otherwise it waits for Preview.
   useEffect(() => {
     if (!props.auto) return;
     const t = setTimeout(run, 1500);
@@ -215,7 +215,7 @@ function Matches(props: { query: string; rest?: Record<string, unknown>; connect
         {busy && <span className="small dim">checking…</span>}
         <span className="grow" />
         <button type="button" className="link small" onClick={run} disabled={busy}>
-          {res || err ? "Check again" : "Check"}
+          {res || err ? "Preview again" : "Preview"}
         </button>
       </div>
       {err && <p className="bad small">{err}</p>}
@@ -233,7 +233,7 @@ function Matches(props: { query: string; rest?: Record<string, unknown>; connect
         </div>
       ))}
       {res && res.count > res.items.length && <span className="small dim">{res.count - res.items.length} more.</span>}
-      {res && <span className="small dim">Nothing is taken in until the pipeline runs.</span>}
+      {res && <span className="small dim">A preview: nothing is taken in. Check now takes work in.</span>}
     </div>
   );
 }

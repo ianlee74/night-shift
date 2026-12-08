@@ -130,7 +130,7 @@ function useModules() {
 
 function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const saved = useCall<Pipeline>("pipeline.show", { id }, ["config.changed"]);
-  const live = useCall<Live>("pipeline.live", { id }, ["work.changed", "branch.changed", "needs.changed", "config.changed", "app.ready"], 15_000);
+  const live = useCall<Live>("pipeline.live", { id }, ["work.changed", "branch.changed", "needs.changed", "config.changed", "app.ready", "trigger.checked", "app.paused"], 15_000);
   const connectors = useCall<Connector[]>("connector.list", {}, ["config.changed"]);
   const functions = useCall<FunctionInfo[]>("function.list", {}, ["config.changed"]);
   const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
@@ -206,7 +206,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
     act
       .run(() => call<{ problems: Problem[]; stopped: boolean }>("pipeline.put", { config: p }), (r) => (r.stopped ? "Saved. It has problems to fix, so it was stopped." : "Saved."))
       .then((r) => r && (setDraft(null), setFromAssistant(false), void saved.reload(), void live.reload()));
-  const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, itemData, codeHost, edit: mode === "edit", live: live.data, setEdges };
+  const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, itemData, codeHost, edit: mode === "edit", dirty, live: live.data, setEdges };
   const step = sel?.kind === "step" ? p.steps.find((s) => s.id === sel.id) : undefined;
   const trigger = sel?.kind === "trigger" ? p.triggers.find((t) => t.id === sel.id) : undefined;
   const errors = problems.filter((x) => x.level === "error");
@@ -306,6 +306,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
             live={mode === "live" ? live.data?.live : undefined}
             lines={mode === "live" ? live.data?.lines : undefined}
             flagged={flagged}
+            clocks={live.data?.triggers ? { triggers: live.data.triggers, running: live.data.running, paused: live.data.paused } : undefined}
           />
           {problems.length > 0 && (
             <ul className="pc-problems" data-testid="problems">

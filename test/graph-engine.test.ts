@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Engine } from "../src/core/engine.js";
+import { Engine, nextCheck, nextSlot } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import type { PipelineConfig } from "../src/core/graph.js";
 import { hashDir, Registry } from "../src/core/modules.js";
@@ -1017,4 +1017,51 @@ export default { kind: "function", name: "tagger", title: "Tagger", step: "decis
     expect(t.s.getState(w.id, "tag", "once:count")).toEqual({ value: 7 });
   }, 60_000);
 
+});
+
+describe("trigger countdown and Check now", () => {
+  it("shows each trigger's next check, a full interval after the last", async () => {
+    const t = setup(SLACK);
+    const start = t.clock.now;
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: null, next: start, checking: false });
+    await t.settle(1);
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: start, next: start + 60_000, checking: false });
+  });
+
+  it("Check now takes work in at once and starts the countdown again", async () => {
+    const t = setup(SLACK);
+    await t.settle(1);
+    t.clock.now += 30_000;
+    st.msgs = [msg("1", "hi")];
+    const r = await t.e.checkTrigger("p", "in");
+    expect(r).toEqual({ started: true, error: null });
+    expect(t.s.listWork({ limit: 10 })).toHaveLength(1);
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in!.next).toBe(t.clock.now + 60_000);
+  });
+
+  it("Check now doesn't check a trigger twice at once, and refuses when stopped or paused", async () => {
+    const t = setup(SLACK);
+    const [a, b] = await Promise.all([t.e.checkTrigger("p", "in"), t.e.checkTrigger("p", "in")]);
+    expect([a.started, b.started]).toEqual([true, false]);
+    await expect(t.e.checkTrigger("p", "nope")).rejects.toThrow(/No trigger/);
+    t.e.setPaused(true);
+    await expect(t.e.checkTrigger("p", "in")).rejects.toThrow(/paused/);
+    t.e.setPaused(false);
+    t.e.setRunning("p", false);
+    await expect(t.e.checkTrigger("p", "in")).rejects.toThrow(/stopped/);
+  });
+
+  it("counts a schedule down to its next time, or a full interval", () => {
+    const now = new Date(2026, 5, 1, 9, 0, 0).getTime(); // a Monday
+    const at = (d: number, h: number, m = 0) => new Date(2026, 5, d, h, m, 0).getTime();
+    const sched = (o: object) => ({ id: "s", kind: "schedule", at: [], days: [], ...o }) as never;
+    expect(nextSlot({ at: ["08:00", "17:30"], days: [] }, now)).toBe(at(1, 17, 30));
+    expect(nextSlot({ at: ["08:00"], days: [] }, now)).toBe(at(2, 8));
+    expect(nextSlot({ at: ["08:00"], days: ["fri"] }, now)).toBe(at(5, 8));
+    expect(nextSlot({ at: ["09:00"], days: [] }, now)).toBe(at(2, 9));
+    expect(nextCheck(sched({ at: ["17:30"] }), now - 1000, now)).toBe(at(1, 17, 30));
+    expect(nextCheck(sched({ everySec: 600 }), now - 60_000, now)).toBe(now + 540_000);
+    expect(nextCheck(sched({ everySec: 600 }), null, now)).toBe(now);
+    expect(nextCheck(sched({}), null, now)).toBe(null);
+  });
 });
