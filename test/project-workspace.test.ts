@@ -27,7 +27,7 @@ describe("project rules", () => {
     const p = project();
     expect(repoAccess(p, "github", "org/app")).toBe("merge");
     expect(connectorAllowed(p, "slack")).toBe(true);
-    expect(runAccess(p, ["Read", "Edit"], false)).toEqual({ tools: ["Read", "Edit"], allowed: ["Read", "Edit"], addDirs: [] });
+    expect(runAccess(p, ["Read", "Edit"], false)).toEqual({ tools: ["Read", "Edit"], allowed: ["Read", "Edit"], addDirs: [], writeDirs: [] });
     expect(worktreeRoot(p, "/home", "/code/app", 7, "build")).toBe(path.join("/home", "workspaces", "7", "build"));
     expect(branchPrefixOf(undefined, p)).toBe("night-shift/");
   });
