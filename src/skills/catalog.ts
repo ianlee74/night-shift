@@ -105,7 +105,7 @@ export function catalog(): string {
     "### Trigger",
     ...schema(Trigger),
     "",
-    "`kind: connector` watches a connection (`query` is its \"What to watch\" settings, below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.",
+    "`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.",
     "",
     "### Step",
     ...schema(Step),
@@ -128,7 +128,7 @@ export function catalog(): string {
     const cfg = fields(toSchema(m.configSchema));
     push("Settings (`config`):", ...(cfg.length ? cfg : ["- none"]), "");
     const q = fields(toSchema(m.intakeQuery));
-    if (m.intakeQuery) push("What to watch (a connector trigger's `query`). Checking it uses no AI:", ...(q.length ? q : ["- nothing to set"]), "");
+    if (m.intakeQuery) push("Take in (a connector trigger's `query`). Checking it uses no AI:", ...(q.length ? q : ["- nothing to set"]), "");
     else push("It can't be a trigger; steps use it through actions and grants.", "");
     if (m.replyable) push("Items from it can be answered with the `reply-to-source` action.", "");
     if (m.reactable) push("Items from it can get an emoji reaction with the `react-to-source` action.", "");

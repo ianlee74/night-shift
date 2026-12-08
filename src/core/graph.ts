@@ -194,7 +194,7 @@ export const PipelineConfig = z
     id,
     name: z.string().min(1).max(80),
     description: z.string().max(1000).optional(),
-    project: id.optional(),
+    project: id.optional().describe("The project it belongs to. Every pipeline has one; left out of a file, the import says which (ns pipeline import --project)."),
     /** On: triggers are watched and items run. New and imported pipelines arrive stopped. */
     running: z.boolean().default(false),
     triggers: z.array(Trigger).default([]),

@@ -149,6 +149,12 @@ export interface ConnectorType {
   configSchema?: SchemaFactory;
   /** What a pipeline's intake query on this connector looks like, drawn as a form in the pipeline editor. */
   intakeQuery?: SchemaFactory;
+  /**
+   * What its intake items carry in `data`, by name, with a line each, e.g. `{ labels: "The
+   * issue's labels (a list)" }`. Shown on its triggers and where rules are written, so later steps
+   * can use them (`data.labels contains 'bug'`).
+   */
+  itemData?: Record<string, string>;
   /** Names of the secrets an instance needs, e.g. ["apiKey"]. */
   secrets?: string[];
   /** One line per secret, shown next to it in Settings: what it is and where to get it. */

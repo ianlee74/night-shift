@@ -42,9 +42,13 @@ export function notAllowedMessage(p: ProjectConfig, connectorName: string) {
 }
 
 /** What a project's pipelines use of a connection that can be narrowed (GitHub: its repos and their access). */
-export function connectorUse(p: ProjectConfig | undefined, connector: string): { repos: { repo: string; access: RepoAccess }[] } | undefined {
+export function connectorUse(p: ProjectConfig | undefined, connector: string): { repos: { repo: string; access: RepoAccess; path?: string; defaultBranch?: string }[] } | undefined {
   if (!p?.workspace) return undefined;
-  return { repos: p.workspace.repos.filter((r) => r.connector === connector).map((r) => ({ repo: r.repo, access: r.access })) };
+  return {
+    repos: p.workspace.repos
+      .filter((r) => r.connector === connector)
+      .map((r) => ({ repo: r.repo, access: r.access, ...(r.path ? { path: r.path } : {}), ...(r.defaultBranch ? { defaultBranch: r.defaultBranch } : {}) })),
+  };
 }
 
 export function branchPrefixOf(stepPrefix: string | undefined, p: ProjectConfig | undefined): string {

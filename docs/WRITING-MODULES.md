@@ -105,7 +105,10 @@ connector like this (its README still describes the old notification settings).
   in the thread since the latest request). Night Shift never starts new work from it, in any
   pipeline; a change still reaches the item that took it under `append`.
 - **`cursor`** is yours: a timestamp or a page token. Night Shift saves it between polls.
-- **`intakeQuery`** is what a connector trigger's `query` looks like, drawn as a form.
+- **`intakeQuery`** is what a connector trigger's `query` looks like, drawn as a form (**Take in**).
+- **`itemData`** (on the type) describes what your items carry in `data`, field → one line, e.g.
+  `{ labels: "Its labels when it was taken in, a list: data.labels contains 'bug'." }`. The trigger
+  panel and the rule editor list it, so people can sort items with a rule instead of a trigger per value.
 - **Push:** if the system can tell you when something changes (a file watcher, a socket), call
   `ctx.changed()` and Night Shift polls soon. `poll` stays the source of truth.
 - **Reply to source:** set `replyable: true` on the type and add `reply(origin, text)` to the

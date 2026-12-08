@@ -111,8 +111,40 @@ describe("pausing one project", () => {
   it("forgets the pause when the project is removed", async () => {
     const { e, run } = engine();
     e.setProjectPaused("ops", true);
+    // Every pipeline belongs to a project: one with pipelines stays until they're moved.
+    expect((await run("project.remove", { id: "ops" }) as { error?: { message: string } }).error?.message).toMatch(/Move or delete its pipelines first: po/);
+    expect((await run("pipeline.remove", { id: "po" })).ok).toBe(true);
     expect((await run("project.remove", { id: "ops" })).ok).toBe(true);
     expect(e.pausedProjects).toEqual([]);
+  });
+});
+
+describe("every pipeline belongs to a project", () => {
+  it("can't be saved, imported or started without one", async () => {
+    const { s, run } = engine();
+    const bare = { ...s.getConfig("pipeline", "pw")!, id: "px", name: "Loose", project: undefined, running: false };
+    expect((await run("pipeline.put", { config: bare }) as { error?: { message: string } }).error?.message).toMatch(/Loose needs a project: every pipeline belongs to one\. Pick one\./);
+    expect((await run("pipeline.put", { config: { ...bare, project: "web" } })).ok).toBe(true);
+    expect((await run("pipeline.start", { id: "pn" }) as { error?: { message: string } }).error?.message).toMatch(/pn needs a project/);
+    const yaml = `nightShift: 2
+pipelines:
+  - { id: py, name: Imported }
+`;
+    expect((await run("pipeline.import", { yaml, dryRun: true })).ok).toBe(true);
+    expect((await run("pipeline.import", { yaml }) as { error?: { message: string } }).error?.message).toMatch(/Imported needs a project/);
+    expect((await run("pipeline.import", { yaml, project: "ops" })).ok).toBe(true);
+    expect(s.getConfig("pipeline", "py")!.project).toBe("ops");
+  });
+
+  it("at start, pipelines with no project (or a project that's gone) go into My pipelines", () => {
+    const { s } = engine();
+    s.putConfig("pipeline", { ...s.getConfig("pipeline", "po")!, id: "pg", project: "gone" });
+    const db = (s as unknown as { db: DatabaseSync }).db;
+    const again = new Engine({ db, home: os.tmpdir(), registry: new Registry(), secrets: new MemorySecrets() });
+    const into = (id: string) => again.store.getConfig("pipeline", id)!.project;
+    expect([into("pn"), into("pg"), into("pw"), into("po")]).toEqual(["my-pipelines", "my-pipelines", "web", "ops"]);
+    expect(again.store.getConfig("project", "my-pipelines")).toMatchObject({ name: "My pipelines" });
+    expect(again.store.getConfig("project", "my-pipelines")!.workspace).toBeUndefined();
   });
 });
 

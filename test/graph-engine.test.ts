@@ -341,6 +341,26 @@ describe("graph engine", () => {
     expect(t.path(two!.id).at(-1)).toBe("inc:fin");
   });
 
+  it("one trigger, sorted by a rule on what the item brought (a GitHub issue's labels), instead of a trigger per label", async () => {
+    const steps = [
+      { id: "sort", name: "Sort", kind: "decision", method: "rule", rules: [{ if: "data.labels contains 'confirm-intent'", then: "confirm" }], else: "triage" },
+      { id: "confirm", name: "Confirm", kind: "decision", method: "rule", rules: [], else: "fin" },
+      { id: "triage", name: "Triage", kind: "decision", method: "rule", rules: [], else: "fin" },
+    ];
+    const edges = [
+      { from: "in", to: "sort" },
+      { from: "sort", output: "confirm", to: "confirm" },
+      { from: "sort", output: "triage", to: "triage" },
+    ];
+    const t = setup({ steps: steps as never, edges });
+    const issue = (n: string, labels: string[]): IntakeItem => ({ ref: `o/app#${n}`, title: `Issue ${n}`, body: "", version: "1", data: { kind: "issue", repo: "o/app", number: Number(n), labels } });
+    st.msgs = [issue("1", ["needs-triage"]), issue("2", ["needs-triage", "confirm-intent"])];
+    await t.settle();
+    const [one, two] = t.s.listWork({ limit: 10 }).sort((x, y) => x.id - y.id);
+    expect(t.path(one!.id)).toEqual(["sort:triage", "triage:fin"]);
+    expect(t.path(two!.id)).toEqual(["sort:confirm", "confirm:fin"]);
+  });
+
   it("counts visits, so a rule triage can stop a loop", async () => {
     const steps = [
       { id: "work", name: "Work", kind: "decision", method: "rule", rules: [], else: "done" },

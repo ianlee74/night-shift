@@ -20,7 +20,7 @@ const ACCESS: { id: Access; label: string }[] = [
 const ACCESS_SAYS: Record<Access, string> = { read: "read only", branch: "branch", push: "branch, push", pr: "branch, push, open PR", merge: "up to merge" };
 
 interface Workspace {
-  repos: { connector: string; repo: string; access: Access }[];
+  repos: { connector: string; repo: string; access: Access; path?: string; defaultBranch?: string }[];
   folders: { path: string; write: boolean }[];
   connectors: string[];
   worktrees: { where: "data" | "beside" | "folder"; folder?: string; branchPrefix?: string; setup?: string; max?: number; keepFailedDays?: number };
@@ -37,7 +37,11 @@ interface Connector {
   id: string;
   name: string;
   type: string;
-  config?: { repos?: { repo: string; path?: string; defaultBranch?: string }[] };
+}
+/** What `project.repo-choices` gives: each GitHub connection's reachable repos. */
+interface RepoChoices {
+  connections: { connector: string; name: string; repos: { repo: string; private: boolean; defaultBranch: string; path?: string }[]; error?: string }[];
+  known: Record<string, { path?: string; defaultBranch?: string }>;
 }
 interface Worktree {
   workId: number;
@@ -78,15 +82,14 @@ export function slug(name: string, taken: string[]) {
   return id;
 }
 
-/** A workspace that keeps a project's pipelines working: the repos and connections they use now. */
-export function seedWorkspace(pipelines: { steps?: { connector?: string; tool?: string; grants?: { connector: string }[]; workspace?: { type: string; connector?: string; repo?: string } }[]; triggers?: { connector?: string }[] }[], connectors: Connector[]): Workspace {
+/**
+ * A workspace that keeps a project's pipelines working: the connections they use now, and the
+ * repos their git steps name. Other repos are added from what the GitHub account can reach.
+ */
+export function seedWorkspace(pipelines: { steps?: { connector?: string; tool?: string; grants?: { connector: string }[]; workspace?: { type: string; connector?: string; repo?: string } }[]; triggers?: { connector?: string }[] }[], known: RepoChoices["known"] = {}): Workspace {
   const used = new Set<string>();
   const repos: Workspace["repos"] = [];
-  // Merge where a pipeline approves or merges PRs on the connection, so nothing stops working.
   const merges = new Set<string>();
-  const addRepo = (connector: string, repo: string) => {
-    if (!repos.some((r) => r.connector === connector && r.repo.toLowerCase() === repo.toLowerCase())) repos.push({ connector, repo, access: merges.has(connector) ? "merge" : "pr" });
-  };
   for (const p of pipelines) {
     for (const t of p.triggers ?? []) if (t.connector) used.add(t.connector);
     for (const s of p.steps ?? []) {
@@ -96,18 +99,11 @@ export function seedWorkspace(pipelines: { steps?: { connector?: string; tool?: 
       if (s.workspace?.type === "git" && s.workspace.connector) used.add(s.workspace.connector);
     }
   }
-  for (const id of used) {
-    const c = connectors.find((x) => x.id === id);
-    if (c?.type === "github") for (const r of c.config?.repos ?? []) addRepo(id, r.repo);
-  }
-  return {
-    repos,
-    folders: [],
-    connectors: [...used].filter((id) => connectors.find((x) => x.id === id)?.type !== "github"),
-    worktrees: { where: "data" },
-    env: {},
-    shell: [],
-  };
+  for (const p of pipelines)
+    for (const s of p.steps ?? [])
+      if (s.workspace?.type === "git" && s.workspace.connector && s.workspace.repo && !repos.some((r) => r.connector === s.workspace!.connector && r.repo.toLowerCase() === s.workspace!.repo!.toLowerCase()))
+        repos.push({ connector: s.workspace.connector, repo: s.workspace.repo, access: merges.has(s.workspace.connector) ? "merge" : "pr", ...known[s.workspace.repo.toLowerCase()] });
+  return { repos, folders: [], connectors: [...used], worktrees: { where: "data" }, env: {}, shell: [] };
 }
 
 const short = (repo: string) => repo.slice(repo.indexOf("/") + 1);
@@ -258,11 +254,19 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
       {act.done && !dirty && <p className="small pj-ok">{act.done}</p>}
       {removing && (
         <div className="proj-confirm" role="alert">
-          <span>Remove {p.name}? Its pipelines stay, with no project. Its budgets and secrets are removed.</span>
-          <button className="danger" disabled={act.busy} onClick={() => void act.run(() => call("project.remove", { id: p.id })).then(() => (scope.id === p.id && scope.set(null), props.onRemoved()))} data-testid={`project-remove-${p.id}`}>
-            Remove project
-          </button>
-          <button onClick={() => setRemoving(false)}>Keep it</button>
+          {props.pipelines.length ? (
+            <span data-testid="project-remove-blocked">
+              Every pipeline belongs to a project, so {p.name} stays while it has pipelines. Move them to another project (their Project field on the canvas) or delete them first: {props.pipelines.map((x) => x.name).join(", ")}.
+            </span>
+          ) : (
+            <>
+              <span>Remove {p.name}? Its budgets and secrets are removed.</span>
+              <button className="danger" disabled={act.busy} onClick={() => void act.run(() => call("project.remove", { id: p.id })).then(() => (scope.id === p.id && scope.set(null), props.onRemoved()))} data-testid={`project-remove-${p.id}`}>
+                Remove project
+              </button>
+            </>
+          )}
+          <button onClick={() => setRemoving(false)}>{props.pipelines.length ? "OK" : "Keep it"}</button>
         </div>
       )}
 
@@ -272,7 +276,7 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
             <b>{p.name} has no boundary.</b> Its pipelines can use every connection, repo and folder, as before. Give it one to say which repos, folders and connections they may use, how far
             they may go in each repo, and what every agent run starts with.
           </p>
-          <button className="primary" onClick={() => setDraft({ ...draft, workspace: seedWorkspace(props.pipelines, props.connectors) })} data-testid="project-boundary">
+          <button className="primary" onClick={() => setDraft({ ...draft, workspace: seedWorkspace(props.pipelines) })} data-testid="project-boundary">
             Set a boundary
           </button>
           <span className="small dim">It starts with the repos and connections its pipelines use now, so nothing stops working. Save to apply it.</span>
@@ -306,18 +310,82 @@ function Level({ access }: { access: Access }) {
   );
 }
 
+/** A repo entry without empty settings. */
+function clean<T extends { path?: string; defaultBranch?: string }>(r: T): T {
+  const out = { ...r };
+  if (!out.path?.trim()) delete out.path;
+  if (!out.defaultBranch?.trim()) delete out.defaultBranch;
+  return out;
+}
+
+/** Picks a repo the GitHub account can reach (or any owner/name typed in), with its known checkout. */
+function RepoAdder(props: { github: Connector[]; taken: Workspace["repos"]; onAdd(r: { connector: string; repo: string; path?: string; defaultBranch?: string }): void }) {
+  const choices = useCall<RepoChoices>("project.repo-choices", {}, CONFIG);
+  const [connector, setConnector] = useState(props.github[0]?.id ?? "");
+  const [text, setText] = useState("");
+  const conn = choices.data?.connections.find((c) => c.connector === connector);
+  const free = (conn?.repos ?? []).filter((r) => !props.taken.some((x) => x.connector === connector && x.repo.toLowerCase() === r.repo.toLowerCase()));
+  const valid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(text.trim());
+  const add = () => {
+    const repo = text.trim();
+    const hit = conn?.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase());
+    const known = choices.data?.known[repo.toLowerCase()];
+    props.onAdd({ connector, repo: hit?.repo ?? repo, path: hit?.path ?? known?.path, defaultBranch: known?.defaultBranch });
+  };
+  return (
+    <form
+      className="col pj-adder"
+      style={{ gap: 6 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) add();
+      }}
+    >
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        {props.github.length > 1 && (
+          <select aria-label="GitHub connection" value={connector} onChange={(e) => setConnector(e.target.value)}>
+            {props.github.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <input className="mono grow" list="pj-repo-choices" aria-label="Repo to add" placeholder="owner/name" value={text} onChange={(e) => setText(e.target.value)} autoFocus data-testid="repo-add" />
+        <datalist id="pj-repo-choices">
+          {free.map((r) => (
+            <option key={r.repo} value={r.repo}>
+              {r.private ? "private" : "public"}
+              {r.path ? ` · ${r.path}` : ""}
+            </option>
+          ))}
+        </datalist>
+        <button type="submit" disabled={!valid}>
+          Add
+        </button>
+      </div>
+      <span className="small dim">
+        {choices.loading && !choices.data
+          ? "Asking GitHub which repos the account can reach…"
+          : conn?.error
+            ? `Couldn't list the account's repos (${conn.error}). You can still type owner/name.`
+            : `${free.length} more repo${free.length === 1 ? "" : "s"} this account can reach. Type to search, or type any owner/name.`}
+      </span>
+    </form>
+  );
+}
+
 function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Worktree[]; pick: Pick; onPick(p: Pick): void; set(w: Partial<Workspace>): void }) {
   const { ws, connectors } = props;
   const [adding, setAdding] = useState<null | "repo" | "folder" | "connector">(null);
   const [text, setText] = useState("");
   const on = (p: Pick) => JSON.stringify(p) === JSON.stringify(props.pick);
-  const allRepos = connectors.filter((c) => c.type === "github").flatMap((c) => (c.config?.repos ?? []).map((r) => ({ connector: c.id, connectorName: c.name, repo: r.repo, path: r.path, base: r.defaultBranch })));
-  const repoInfo = (r: { connector: string; repo: string }) => allRepos.find((x) => repoKey(x) === repoKey(r));
-  const outsideRepos = allRepos.filter((r) => !ws.repos.some((x) => repoKey(x) === repoKey(r)));
+  const github = connectors.filter((c) => c.type === "github");
   const viaRepos = [...new Set(ws.repos.map((r) => r.connector))];
-  const outsideConnectors = connectors.filter((c) => c.type !== "github" && !ws.connectors.includes(c.id));
-  const bringRepo = (r: { connector: string; repo: string }) => {
-    props.set({ repos: [...ws.repos, { connector: r.connector, repo: r.repo, access: "pr" }] });
+  const outsideConnectors = connectors.filter((c) => !ws.connectors.includes(c.id) && !viaRepos.includes(c.id));
+  const bringRepo = (r: { connector: string; repo: string; path?: string; defaultBranch?: string }) => {
+    if (ws.repos.some((x) => repoKey(x) === repoKey(r))) return props.onPick({ kind: "repo", key: repoKey(r) });
+    props.set({ repos: [...ws.repos, { connector: r.connector, repo: r.repo, access: "pr", ...(r.path ? { path: r.path } : {}), ...(r.defaultBranch ? { defaultBranch: r.defaultBranch } : {}) }] });
     props.onPick({ kind: "repo", key: repoKey(r) });
   };
   const bringConnector = (id: string) => {
@@ -346,30 +414,18 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Wo
             <h3 className="cap">Code</h3>
             <span className="small dim">git repos · steps work in worktrees</span>
             <span className="grow" />
-            <button className="link" onClick={() => setAdding(adding === "repo" ? null : "repo")} disabled={!outsideRepos.length} title={outsideRepos.length ? undefined : "Every repo your GitHub connections have is in"}>
+            <button className="link" onClick={() => setAdding(adding === "repo" ? null : "repo")} disabled={!github.length} title={github.length ? undefined : "Add a GitHub connection first, in Settings → Connectors"}>
               + Repo
             </button>
           </div>
-          {adding === "repo" && (
-            <div className="row pj-adder">
-              <select aria-label="Repo to add" defaultValue="" onChange={(e) => (e.target.value && bringRepo(outsideRepos.find((r) => repoKey(r) === e.target.value)!), setAdding(null))}>
-                <option value="">Pick a repo…</option>
-                {outsideRepos.map((r) => (
-                  <option key={repoKey(r)} value={repoKey(r)}>
-                    {r.repo} ({r.connectorName})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          {adding === "repo" && <RepoAdder github={github} taken={ws.repos} onAdd={(r) => (bringRepo(r), setAdding(null))} />}
           <div className="pj-tiles">
             {ws.repos.map((r) => {
-              const info = repoInfo(r);
               const open = props.worktrees.filter((t) => t.repo.toLowerCase() === r.repo.toLowerCase()).length;
               return (
                 <button key={repoKey(r)} className={cls("pj-tile", on({ kind: "repo", key: repoKey(r) }) && "on")} aria-pressed={on({ kind: "repo", key: repoKey(r) })} onClick={() => props.onPick({ kind: "repo", key: repoKey(r) })}>
                   <span className="mono">{short(r.repo)}</span>
-                  <span className="small dim mono">{info?.path ? `${info.path} · ${info.base ?? "default branch"}` : "no local checkout set"}</span>
+                  <span className="small dim mono">{r.path ? `${r.path} · ${r.defaultBranch ?? "default branch"}` : "no local checkout set"}</span>
                   <span className="small dim pj-tile-line">
                     <Level access={r.access} />
                     {ACCESS_SAYS[r.access]}
@@ -487,19 +543,10 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Wo
         </div>
       </div>
 
-      {(outsideRepos.length > 0 || outsideConnectors.length > 0) && (
+      {outsideConnectors.length > 0 && (
         <div className="pj-group">
           <h3 className="cap">Outside this project</h3>
           <div className="pj-tiles">
-            {outsideRepos.map((r) => (
-              <div key={repoKey(r)} className="pj-out">
-                <span className="mono">{r.repo}</span>
-                <span className="grow" />
-                <button className="link" onClick={() => bringRepo(r)}>
-                  Bring in
-                </button>
-              </div>
-            ))}
             {outsideConnectors.map((c) => (
               <div key={c.id} className="pj-out">
                 <span>{c.name}</span>
@@ -525,7 +572,7 @@ function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Wo
     const r = ws.repos[i];
     if (!r) return <p className="dim small">Pick something in the boundary.</p>;
     const c = props.byId(r.connector);
-    const info = c?.config?.repos?.find((x) => x.repo.toLowerCase() === r.repo.toLowerCase());
+    const put = (patch: Partial<Workspace["repos"][number]>) => set({ repos: ws.repos.map((x, j) => (j === i ? clean({ ...x, ...patch }) : x)) });
     const open = props.worktrees.filter((t) => t.repo.toLowerCase() === r.repo.toLowerCase());
     return (
       <div className="pj-panel">
@@ -545,19 +592,18 @@ function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Wo
           </div>
           <span className="small dim">Each includes the ones before. Read: no worktrees. The base branch is never pushed to.</span>
         </div>
-        <dl className="set-kv">
-          <dt>Local checkout</dt>
-          <dd className="mono">{info?.path ?? "not set"}</dd>
-          <dt>Base branch</dt>
-          <dd className="mono">{info?.defaultBranch ?? "the repo's default"}</dd>
-        </dl>
-        <span className="small dim">
-          These belong to the connection and are shared by every project:{" "}
-          <button className="link" onClick={() => nav.go("settings", { tab: "connectors", id: r.connector })}>
-            change them in Connectors
+        <Field label="Local checkout" help="Where the repo is checked out on this computer. Worktrees are made from it and it's never changed. Without it, steps can't work on the code.">
+          <input className="mono" value={r.path ?? ""} placeholder="e.g. C:\\Code\\my-repo" onChange={(e) => put({ path: e.target.value })} data-testid="repo-path" />
+        </Field>
+        <Field label="Base branch" help="Work starts from it and pull requests go to it. Empty: the repo's default branch on GitHub.">
+          <input className="mono" value={r.defaultBranch ?? ""} placeholder="the repo's default" onChange={(e) => put({ defaultBranch: e.target.value })} />
+        </Field>
+        {i === 0 && ws.repos.length > 1 && <span className="small dim">The first repo is the one steps use when they name none.</span>}
+        {i > 0 && (
+          <button className="link small" style={{ alignSelf: "start" }} onClick={() => set({ repos: [r, ...ws.repos.filter((_, j) => j !== i)] })}>
+            Make it the repo steps use when they name none
           </button>
-          .
-        </span>
+        )}
         <div>
           <h3 className="pj-sub">Open worktrees</h3>
           {open.length ? (

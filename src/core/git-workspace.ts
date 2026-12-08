@@ -9,7 +9,7 @@ import { addWorktree, removeWorktree, repoDirName, safeBranch } from "../github/
  * `git-push` action pushes the branch. Ported from the old code builder.
  */
 
-/** The GitHub connector's `repos` tool. */
+/** The GitHub connector's `repos` tool: the project's repos on that connection. */
 export interface RepoInfo {
   repo: string;
   short: string;
@@ -31,7 +31,14 @@ export interface GitWorkspace {
 
 export function pickRepo(all: RepoInfo[], repo?: string): RepoInfo {
   const r = (repo ? all.find((x) => x.repo.toLowerCase() === repo.toLowerCase()) : undefined) ?? all.find((x) => x.default) ?? (all.length === 1 ? all[0] : undefined);
-  if (!r) throw new Error(repo ? `The GitHub connection has no repo ${repo}` : "Say which repo to check out: the GitHub connection has several and none is the default");
+  if (!r)
+    throw new Error(
+      !all.length
+        ? `A worktree needs the repo${repo ? ` ${repo}` : ""} in the pipeline's project, with its local checkout. Add it in Settings → Projects.`
+        : repo
+          ? `${repo} isn't in the pipeline's project. Add it in Settings → Projects.`
+          : "Say which repo to check out: the project has several",
+    );
   return r;
 }
 
@@ -49,7 +56,7 @@ export function branchName(prefix: string, id: number, title: string): string {
 
 /** Makes (or reuses) the item's worktree. */
 export async function prepareGitWorkspace(o: { info: RepoInfo; root: string; branch: string; existing: boolean }): Promise<GitWorkspace> {
-  if (!o.info.path) throw new Error(`Set where ${o.info.repo} is checked out on this computer, in the GitHub connection's repos`);
+  if (!o.info.path) throw new Error(`Set where ${o.info.repo} is checked out on this computer: its local checkout, on the repo in Settings → Projects`);
   const dir = path.join(o.root, repoDirName(o.info.repo));
   if (!fs.existsSync(dir)) await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, ...(o.existing ? { branch: o.branch } : { newBranch: o.branch }) });
   return { repo: o.info.repo, branch: o.branch, base: o.info.defaultBranch, dir, checkout: o.info.path };

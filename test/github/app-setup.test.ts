@@ -49,7 +49,7 @@ describe("GitHub settings show only what the chosen sign-in uses", () => {
   });
 
   test("a GitHub App shows its App ID, installation and key", () => {
-    expect(shown({ token: "app" })).toEqual(expect.arrayContaining(["appId", "installationId", "repos", "apiBase", "mergeMethod"]));
+    expect(shown({ token: "app" })).toEqual(expect.arrayContaining(["appId", "installationId", "apiBase", "mergeMethod"]));
     expect(secrets({ token: "app" })).toEqual(["appKey"]);
   });
 });

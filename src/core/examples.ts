@@ -1,6 +1,8 @@
 /**
  * Example pipelines to start from, as pipeline files (what `pipeline import` takes). They name
  * connections by id (`slack`, `github`); make those first, or change the ids after importing.
+ * Every pipeline goes into a project when it's made. Steps that branch, push or open pull requests
+ * work only in the project's repos: add them to it (Settings → Projects).
  */
 
 export interface Example {
@@ -17,10 +19,11 @@ pipelines:
     description: >-
       People ask the bot in Slack, and new issues come in from GitHub. Jokes get a punchline;
       bugs and features about App A are checked against what's already reported, then fixed now
-      (severe ones) or put on the backlog. Anything else gets a polite "sorry".
+      (severe ones) or put on the backlog. Anything else gets a polite "sorry". Its project needs
+      org/app-a (its local checkout, up to open PR) and org/app-b, and the Slack connection.
     triggers:
       - { id: slack, name: "Slack #ask-bot", kind: connector, connector: slack, query: { channels: ["#ask-bot"] }, x: 0, y: 220 }
-      - { id: issues, name: New App A issues, kind: connector, connector: github, query: { label: needs-triage }, x: 0, y: 660 }
+      - { id: issues, name: New App A issues, kind: connector, connector: github, query: { search: "repo:org/app-a label:needs-triage" }, x: 0, y: 660 }
     steps:
       - id: what
         name: What is it?
@@ -215,7 +218,9 @@ const STUCK_PRS = `nightShift: 2
 pipelines:
   - id: stuck-prs
     name: Stuck pull requests
-    description: Every weekday morning, open PRs with merge conflicts come to you, one item per PR.
+    description: >-
+      Every weekday morning, open PRs with merge conflicts come to you, one item per PR. Closing one
+      needs org/app-a in the pipeline's project, allowed up to open PR.
     triggers:
       - id: morning
         name: Weekday mornings
