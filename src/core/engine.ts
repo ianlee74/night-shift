@@ -877,12 +877,12 @@ ${shape}`,
         const question = typeof a.question === "string" ? a.question.trim() : "";
         if (!question) throw new Error("Give a question.");
         if (used >= ADVISOR_MAX_CALLS) throw new Error(`The advisor has answered ${ADVISOR_MAX_CALLS} times in this run; carry on with what you have.`);
-        used++;
         const context = typeof a.context === "string" ? a.context : "";
         this.store.event(w.id, "log", `${step.name} asked the advisor: ${question.slice(0, 300)}`);
         const prompt = `${question}${context ? `\n\n<context>\n${context}\n</context>` : ""}`;
-        // The Advisor job's chain, never the step's own model.
+        // The Advisor job's chain, never the step's own model. Only answers count toward the cap.
         const r = await this.ai.askFull({}, { prompt, system: ADVISOR_SYSTEM, schema: z.object({ advice: z.string() }) }, this.meta(w, step, sr, "advisor"));
+        used++;
         return (r.value as { advice: string }).advice;
       },
     };

@@ -80,7 +80,9 @@ live branch is at.
 - **AI steps only read.** An AI Decide step or an AI Work step may be given **read** access to connections
   (**Connections it may read**). It sees only those connections' read tools (list, get,
   search…), never a write tool. (An AI Work step working in a workspace changes files there, and
-  in a project's **Read and write** folders, but writes to no connection.)
+  in a project's **Read and write** folders, but writes to no connection.) The `ask_advisor`
+  tool an agent run may get (see [AI Work](#ai-work-making-something-with-ai)) writes nothing
+  either: it only asks the Advisor job's model a question.
 - **Every write is an action step:** a reply, a comment, a new issue, a push, a pull request, a
   message. You can see each one on the canvas.
 - A monitor's connection is read only too.
@@ -557,7 +559,9 @@ is `kind: build`. **Mode** (`mode`):
 
   **Asking the advisor:** when the **Advisor** job has a chain (see
   [Jobs and their chains](#jobs-and-their-chains)), every agent run also gets an `ask_advisor`
-  tool. The agent uses it to check an approach before committing to it, or when it's stuck; it
+  tool: AI Work agent runs, and AI Decide steps or one-answer AI Work steps with **Connections it
+  may read** (those run as agents too). A one-answer step with no connections, and chatting with
+  a work session from its card, don't get it. The agent uses it to check an approach before committing to it, or when it's stuck; it
   sends a question and the context, and the Advisor job's model (never the step's own **Model**)
   answers. The advisor sees only what the agent sends and uses no tools. A run may ask it at most 5
   times. Each question shows on the item's timeline ("Build asked the advisor: …"), and its cost
@@ -968,8 +972,8 @@ Each kind of AI work is a **job** (in a pipeline file and the `ns` commands, a t
   steps, module functions). **Try a question** asks it one (a question, choices and context).
 - **Summaries** (`summarize`): summaries, such as handing a session over to another account.
 - **Images** (`image`): making images; pick a model that can (every model is listed).
-- **Advisor** (`advisor`): the most capable model, which AI Work agent runs ask for advice to
-  confirm an approach or solve what they can't (see [AI Work](#ai-work-making-something-with-ai)).
+- **Advisor** (`advisor`): the most capable model, which agent runs ask for advice to confirm an
+  approach or solve what they can't (see [AI Work](#ai-work-making-something-with-ai)).
   Unlike the other jobs it never uses Most work's chain: until you give it a chain it shows **Not
   set: runs have no advisor**, and nothing asks it. Pick a model stronger than the ones doing the
   work, or the advice adds cost without adding much.
