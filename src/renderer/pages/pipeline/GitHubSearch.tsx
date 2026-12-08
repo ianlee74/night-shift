@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, useCall } from "../../lib";
 import {
-  CONDITIONS,
+  conditionsFor,
   condDef,
   isAdvanced,
   joinList,
@@ -11,6 +11,7 @@ import {
   writeSearch,
   type Cond,
   type CondDef,
+  type Host,
   type Kind,
   type Scope,
   type Search,
@@ -19,7 +20,7 @@ import {
 import "./pipeline.css";
 
 /**
- * A GitHub trigger's search, built as a sentence: "open issues in the project's repos, labelled
+ * A code host trigger's search (GitHub, Azure DevOps), built as a sentence: "open issues in the project's repos, labelled
  * bug, with no one assigned". Each underlined part opens its editor; "+ Add a condition" lists every
  * GitHub search option by group. The query GitHub gets is shown underneath and can be typed by
  * hand; what the designer can't show stays as typed. "Matches now" asks GitHub what it would take.
@@ -34,14 +35,16 @@ interface Preview {
 
 const GROUPS = ["Labels", "People", "Planning", "Pull requests", "Dates", "Activity", "Text", "More"] as const;
 
-export function GitHubSearch(props: { value: string; onChange(q: string): void; connector: string; pipeline: string; edit: boolean; itemData?: Record<string, string> | null }) {
+export function GitHubSearch(props: { value: string; onChange(q: string): void; connector: string; pipeline: string; edit: boolean; itemData?: Record<string, string> | null; host?: Host; /** The query's other settings (e.g. a WIQL condition), sent with Matches now. */ rest?: Record<string, unknown> }) {
+  const host: Host = props.host ?? "github";
+  const ado = host === "azure-devops";
   const advanced = isAdvanced(props.value);
   const s = useMemo(() => parseSearch(props.value), [props.value]);
   const [open, setOpen] = useState<Part | null>(null);
   const [menu, setMenu] = useState(false);
   const [text, setText] = useState<string | null>(advanced ? props.value : null);
   const put = (next: Search) => props.onChange(writeSearch(next));
-  const p = sentence(s);
+  const p = sentence(s, host);
   const same = (a: Part | null, b: Part) => !!a && a.kind === b.kind && (a.kind !== "cond" || (b.kind === "cond" && a.i === b.i));
   const fill = (part: Part, label: string, key?: string) => (
     <button
@@ -80,7 +83,7 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
           </p>
           {open && (
             <div className="gs-editor">
-              <PartEditor part={open} s={s} put={put} connector={props.connector} pipeline={props.pipeline} onClose={() => setOpen(null)} onRemove={(i) => (put({ ...s, conds: s.conds.filter((_, j) => j !== i) }), setOpen(null))} />
+              <PartEditor part={open} s={s} put={put} host={host} connector={props.connector} pipeline={props.pipeline} onClose={() => setOpen(null)} onRemove={(i) => (put({ ...s, conds: s.conds.filter((_, j) => j !== i) }), setOpen(null))} />
             </div>
           )}
           {props.edit && (
@@ -96,7 +99,7 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
               {menu && (
                 <div className="gs-menu" role="menu">
                   {GROUPS.map((g) => {
-                    const ds = CONDITIONS.filter((d) => d.group === g && !(d.pr && s.kind === "issue" && g !== "Pull requests"));
+                    const ds = conditionsFor(host).filter((d) => d.group === g && !(d.pr && s.kind === "issue" && g !== "Pull requests"));
                     if (!ds.length) return null;
                     return (
                       <div key={g} className="gs-menu-group">
@@ -125,7 +128,7 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
 
       <div className="gs-query">
         <div className="gs-row">
-          <h4 className="gs-head">GitHub search</h4>
+          <h4 className="gs-head">{ado ? "Search" : "GitHub search"}</h4>
           <span className="grow" />
           {props.edit &&
             (text === null ? (
@@ -141,21 +144,31 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
         {text === null ? (
           <div className="gs-term mono">{props.value.trim() || writeSearch(s)}</div>
         ) : (
-          <textarea className="mono" rows={3} value={text} onChange={(e) => setText(e.target.value)} onBlur={() => props.onChange(text.trim())} aria-label="GitHub search" data-testid="gs-text" />
+          <textarea className="mono" rows={3} value={text} onChange={(e) => setText(e.target.value)} onBlur={() => props.onChange(text.trim())} aria-label={ado ? "Search" : "GitHub search"} data-testid="gs-text" />
         )}
         <span className="small dim">
-          <span className="mono">@today-14d</span>, <span className="mono">type:any</span> and <span className="mono">state:any</span> are Night Shift's own: they become dates and GitHub's search before each check. With no repo, org or user, it looks in the project's repos.
+          {ado ? (
+            <>
+              GitHub's search language, turned into a WIQL query for work items (labels are tags) and filters for pull requests before each check. <span className="mono">@today-14d</span> becomes a date. With no repo, it looks in the
+              projects of the pipeline's project's repos.
+            </>
+          ) : (
+            <>
+              <span className="mono">@today-14d</span>, <span className="mono">type:any</span> and <span className="mono">state:any</span> are Night Shift's own: they become dates and GitHub's search before each check. With no repo, org or user, it
+              looks in the project's repos.
+            </>
+          )}
         </span>
       </div>
 
-      <Matches query={props.value} connector={props.connector} pipeline={props.pipeline} auto={props.edit} />
+      <Matches query={props.value} rest={props.rest} connector={props.connector} pipeline={props.pipeline} auto={props.edit} />
 
       {props.itemData && (
         <details className="gs-fields">
           <summary className="small">What each item brings for later steps</summary>
           <dl>
             <dt className="mono">{"{title}"}, {"{body}"}, {"{url}"}, {"{ref}"}</dt>
-            <dd className="dim small">The issue or pull request itself.</dd>
+            <dd className="dim small">The {ado ? "work item" : "issue"} or pull request itself.</dd>
             {Object.entries(props.itemData).map(([k, v]) => (
               <div key={k}>
                 <dt className="mono">data.{k}</dt>
@@ -172,7 +185,7 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
   );
 }
 
-function Matches(props: { query: string; connector: string; pipeline: string; auto: boolean }) {
+function Matches(props: { query: string; rest?: Record<string, unknown>; connector: string; pipeline: string; auto: boolean }) {
   const [res, setRes] = useState<Preview | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -180,7 +193,7 @@ function Matches(props: { query: string; connector: string; pipeline: string; au
   const run = () => {
     const n = ++seq.current;
     setBusy(true);
-    call<Preview>("trigger.preview", { connector: props.connector, pipeline: props.pipeline, query: { search: props.query }, limit: 5 })
+    call<Preview>("trigger.preview", { connector: props.connector, pipeline: props.pipeline, query: { ...props.rest, search: props.query }, limit: 5 })
       .then((r) => n === seq.current && (setRes(r), setErr(null)))
       .catch((e: Error) => n === seq.current && (setErr(e.message), setRes(null)))
       .finally(() => n === seq.current && setBusy(false));
@@ -192,7 +205,7 @@ function Matches(props: { query: string; connector: string; pipeline: string; au
     const t = setTimeout(run, 1500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.query, props.connector, props.pipeline]);
+  }, [props.query, JSON.stringify(props.rest ?? {}), props.connector, props.pipeline]);
   return (
     <div className="gs-matches" data-testid="gs-matches">
       <div className="gs-row">
@@ -224,7 +237,7 @@ function Matches(props: { query: string; connector: string; pipeline: string; au
   );
 }
 
-function PartEditor(props: { part: Part; s: Search; put(s: Search): void; connector: string; pipeline: string; onClose(): void; onRemove(i: number): void }) {
+function PartEditor(props: { part: Part; s: Search; put(s: Search): void; host: Host; connector: string; pipeline: string; onClose(): void; onRemove(i: number): void }) {
   const { part, s, put } = props;
   if (part.kind === "kind")
     return (
@@ -248,7 +261,7 @@ function PartEditor(props: { part: Part; s: Search; put(s: Search): void; connec
     ];
     return <Seg<State> label="Which" value={s.state} options={opts} onChange={(state) => put({ ...s, state })} />;
   }
-  if (part.kind === "where") return <WhereEditor s={s} put={put} />;
+  if (part.kind === "where") return <WhereEditor s={s} put={put} host={props.host} />;
   if (part.kind === "words")
     return (
       <div className="gs-ed">
@@ -301,7 +314,8 @@ function Seg<T extends string>(props: { label: string; value: T; options: [T, st
   );
 }
 
-function WhereEditor({ s, put }: { s: Search; put(s: Search): void }) {
+function WhereEditor({ s, put, host }: { s: Search; put(s: Search): void; host: Host }) {
+  const ado = host === "azure-devops";
   const set = (where: Scope[]) => put({ ...s, where });
   return (
     <div className="gs-ed">
@@ -309,17 +323,17 @@ function WhereEditor({ s, put }: { s: Search; put(s: Search): void }) {
         <div key={i} className="gs-row">
           <select aria-label="Where" value={w.type} onChange={(e) => set(s.where.map((x, j) => (j === i ? { ...x, type: e.target.value as Scope["type"] } : x)))}>
             <option value="repo">Repo</option>
-            <option value="org">Organization</option>
-            <option value="user">User's repos</option>
+            {!ado && <option value="org">Organization</option>}
+            {!ado && <option value="user">User's repos</option>}
           </select>
-          <input className="mono grow" value={w.value} placeholder={w.type === "repo" ? "owner/name" : "name"} onChange={(e) => set(s.where.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+          <input className="mono grow" value={w.value} placeholder={w.type === "repo" ? (ado ? "project/repo" : "owner/name") : "name"} onChange={(e) => set(s.where.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
           <button type="button" className="ghost small" aria-label="Remove" onClick={() => set(s.where.filter((_, j) => j !== i))}>
             ×
           </button>
         </div>
       ))}
       <button type="button" className="link small" style={{ alignSelf: "start" }} onClick={() => set([...s.where, { type: "repo", value: "" }])}>
-        + Repo, organization or user
+        {ado ? "+ Repo" : "+ Repo, organization or user"}
       </button>
       <span className="small dim">None: the pipeline's project's repos. In a project, only its repos are ever taken in.</span>
     </div>

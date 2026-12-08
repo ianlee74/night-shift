@@ -2,7 +2,7 @@
 
 A Windows desktop work coordinator (Electron).
 
-- **Connectors** reach the places work lives: a folder, Freshdesk, Slack, GitHub, email, any MCP
+- **Connectors** reach the places work lives: a folder, Freshdesk, Slack, GitHub, Azure DevOps, email, any MCP
   server or the web.
 - **Pipelines** are graphs you draw on a canvas: **triggers** bring items in, **steps** each do one
   thing (sort, build, write, watch, ask you, wait, join), and **lines** carry an item from a

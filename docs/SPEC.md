@@ -11,7 +11,7 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 
 | Thing | What it is | Config |
 |---|---|---|
-| **Connector** | How Night Shift reaches one system: a folder, a Freshdesk helpdesk, a Slack workspace, a GitHub repo or project, an MCP server, a web search backend, a webhook. | `{id, name, type, config, enabled}` plus secrets |
+| **Connector** | How Night Shift reaches one system: a folder, a Freshdesk helpdesk, a Slack workspace, a GitHub account, an Azure DevOps organization, an MCP server, a web search backend, a webhook. | `{id, name, type, config, enabled}` plus secrets |
 | **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project, running, triggers[], steps[], edges[], retries}` (`project` is required when saving, importing or starting; older ones are moved into "My pipelines" at start, see `migrate-projects.ts`) |
 | **Preset** | A configured step saved in the library. Placing one copies it. | `{id, name, description?, step}` |
 | **Provider** | An AI backend instance: Claude Code, Codex, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
@@ -490,7 +490,8 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. |
 | `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags. Replyable. |
 | `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`). Replyable and reactable (React to source reacts to the request the item was taken in for, `data.requestTs`; the bot's own reactions never trigger). |
-| `github` | connector | One GitHub account (repos come from the pipeline's project); issues and PRs matching a search as intake; issue and PR tools. Replyable. See [GITHUB.md](GITHUB.md). |
+| `github` | connector | One GitHub account (repos come from the pipeline's project); issues and PRs matching a search as intake; issue and PR tools. A code host. Replyable. See [GITHUB.md](GITHUB.md). |
+| `azure-devops` | connector | One Azure DevOps organization or Server collection (repos `project/repo` come from the pipeline's project); work items (WIQL) and PRs matching the same search language as intake; the same tools as `github`. A code host. Replyable. See [AZURE-DEVOPS.md](AZURE-DEVOPS.md). |
 | `claude-code`, `codex`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
 | `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
@@ -500,10 +501,18 @@ also gets the one its provider's Default model / Model for questions / Default i
 duplicate checks, fixes and backlog tickets) and `stuck-prs` (a weekday schedule for PRs with
 merge conflicts).
 
-## 6. GitHub
+## 6. GitHub and Azure DevOps (code hosts)
 
 The GitHub connector, git workspaces, `git-push` and the examples are described in
-[GITHUB.md](GITHUB.md).
+[GITHUB.md](GITHUB.md); the Azure DevOps connector in [AZURE-DEVOPS.md](AZURE-DEVOPS.md).
+
+Both are **code hosts** (`codeHost` on the connector type): one contract in
+`src/codehost/tools.ts` (tool names, inputs, result shapes, project access levels, the project
+pipeline schema), so the engine (git workspaces, `git-push`, `repos`, `co_author`,
+`delete_branch`), project validation (`project.put` checks the repo against the host's
+`repoPattern`), `project.repo-choices`, the Projects page, the git workspace picker and the
+trigger search designer treat them alike. A pipeline moves between them by changing connection
+ids.
 
 ## 7. Notifications
 
@@ -611,7 +620,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   shows its fields, branches, step runs and timeline, and the Ask me card.
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, items per line,
   time and cost per step) and **Edit** (add steps, draw lines, Auto-arrange, an inspector per step; Save
-  checks the graph). A GitHub trigger's search is built as a sentence (the search designer), with
+  checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
   **Matches now** from `trigger.preview` and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
   opens the Assistant in design mode (below).
 - **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) and AI calls (`runs.list`).

@@ -18,6 +18,8 @@ export interface InspectorCtx {
   querySchema(type: string): JsonSchema | null;
   /** What a connector type's items carry in `data`, field → description (from the module's itemData). */
   itemData?(type: string): Record<string, string> | null;
+  /** Whether a connector type is a code host (GitHub, Azure DevOps): git workspaces check its repos out. */
+  codeHost?(type: string): boolean;
   edit: boolean;
   live: Live | null;
   setEdges(edges: Edge[]): void;
@@ -442,7 +444,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 <Field label="Workspace">
                   <select
                     value={s.workspace?.type ?? "folder"}
-                    onChange={(e) => set({ workspace: e.target.value === "git" ? { type: "git", connector: ctx.connectors.find((c) => c.type === "github")?.id ?? "", branchPrefix: "night-shift/" } : { type: "folder" } })}
+                    onChange={(e) => set({ workspace: e.target.value === "git" ? { type: "git", connector: ctx.connectors.find((c) => isCodeHost(ctx, c.type))?.id ?? "", branchPrefix: "night-shift/" } : { type: "folder" } })}
                   >
                     <option value="folder">A folder of its own</option>
                     <option value="git">A git worktree of a repo</option>
@@ -450,10 +452,10 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 </Field>
                 {s.workspace?.type === "git" && (
                   <>
-                    <Field label="GitHub connection">
-                      <ConnectorSelect value={s.workspace.connector} connectors={ctx.connectors.filter((c) => c.type === "github")} onChange={(v) => set({ workspace: { ...(s.workspace as object), type: "git", connector: v ?? "" } })} />
+                    <Field label="Code connection" help="A GitHub or Azure DevOps connection: the repo comes from the pipeline's project.">
+                      <ConnectorSelect value={s.workspace.connector} connectors={ctx.connectors.filter((c) => isCodeHost(ctx, c.type))} onChange={(v) => set({ workspace: { ...(s.workspace as object), type: "git", connector: v ?? "" } })} />
                     </Field>
-                    <Field label="Repo" help="owner/name; empty uses the connection's default repo.">
+                    <Field label="Repo" help="owner/name (GitHub) or project/repo (Azure DevOps); empty uses the item's repo, else the project's first.">
                       <input className="mono" value={s.workspace.repo ?? ""} onChange={(e) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), repo: e.target.value || undefined } })} />
                     </Field>
                     <Field label="Branch prefix">
@@ -629,6 +631,9 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
   );
 }
 
+/** A code host connection type (GitHub, Azure DevOps); github counts before the module list loads. */
+const isCodeHost = (ctx: InspectorCtx, type: string) => type === "github" || !!ctx.codeHost?.(type);
+
 // ───────────── trigger ─────────────
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
@@ -639,8 +644,8 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
   const conn = ctx.connectors.find((c) => c.id === t.connector);
   const qs = conn ? ctx.querySchema(conn.type) : null;
   const att = (ctx.live?.attention ?? []).filter((a) => a.key.includes(`:${t.id}`));
-  // A connector whose query has a search designer (GitHub) gets it in place of the plain form.
-  const searchKey = Object.entries(qs?.properties ?? {}).find(([, p]) => p.widget === "github-search")?.[0] ?? null;
+  // A connector whose query has a search designer (a code host) gets it in place of the plain form.
+  const searchKey = Object.entries(qs?.properties ?? {}).find(([, p]) => p.widget === "code-search" || p.widget === "github-search")?.[0] ?? null;
   // Older triggers named one `label` and a `repos` list beside the search: they fold into the
   // search, and the old `queue`/`prs` switches (no longer read) go, the first time it's edited.
   const searchOf = (query: unknown) => {
@@ -692,11 +697,21 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
           pipeline={ctx.pipeline.id}
           edit={ctx.edit}
           itemData={ctx.itemData?.(conn.type) ?? null}
+          host={conn.type === "azure-devops" ? "azure-devops" : "github"}
+          rest={Object.fromEntries(Object.entries(withoutLegacy(t.query)).filter(([k]) => k !== searchKey))}
         />
       )}
       <fieldset disabled={!ctx.edit} style={{ border: 0, padding: 0, margin: 0 }}>
         {t.kind === "connector" ? (
           <>
+            {conn && searchKey && qs?.properties && Object.keys(qs.properties).length > 1 && (
+              // The query's other settings, beside the search designer (e.g. Azure DevOps' WIQL condition).
+              <SchemaForm
+                schema={{ ...qs, properties: Object.fromEntries(Object.entries(qs.properties).filter(([k]) => k !== searchKey)) }}
+                value={withoutLegacy(t.query)}
+                onChange={(rest) => set({ query: { ...(rest as object), [searchKey]: searchOf(t.query) } })}
+              />
+            )}
             {conn && !searchKey && (
               <Field label="Take in">
                 {qs?.properties && Object.keys(qs.properties).length ? <SchemaForm schema={qs} value={t.query ?? {}} onChange={(query) => set({ query })} /> : <JsonField value={t.query ?? {}} onChange={(query) => set({ query })} rows={3} label="Query" />}

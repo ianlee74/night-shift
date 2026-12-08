@@ -178,10 +178,26 @@ export interface ConnectorType {
   pipelineSchema?: SchemaFactory;
   /** The settings for one pipeline's instance: the connector's own, with what the pipeline uses. */
   forPipeline?(config: any, use: any): unknown;
+  /**
+   * A code host (GitHub, Azure DevOps): it has the code-host tools (src/codehost/tools.ts), its
+   * repos can be a project's repos, and git workspaces can check them out. Steps that use one work
+   * on any other code host by changing only the connection.
+   */
+  codeHost?: CodeHostInfo;
   create(ctx: ConnectorInstanceCtx): ConnectorImpl | Promise<ConnectorImpl>;
 }
 
 export type ChangedItems = "ignore" | "new" | "append";
+
+/** What the app needs to know about a code host to show and check its repos. */
+export interface CodeHostInfo {
+  /** How a repo is written, as a placeholder: "owner/name", "project/repo". */
+  repoHint: string;
+  /** A repo name this host takes (a regular expression's source, matched against the whole name). */
+  repoPattern: string;
+  /** What the host calls an issue: "issue", "work item". */
+  issueNoun: string;
+}
 
 // ───────────────────────────── Work ─────────────────────────────
 

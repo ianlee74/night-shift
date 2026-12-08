@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Err, Field } from "../../components";
 import { call, cls, since, useAction, useCall, useNav, useProject } from "../../lib";
+import { useModules, type CodeHostInfo } from "./shared";
 
 /**
  * Settings → Projects. A project groups pipelines and can have its own budgets. With a workspace it
@@ -10,6 +11,14 @@ import { call, cls, since, useAction, useCall, useNav, useProject } from "../../
  */
 
 type Access = "read" | "branch" | "push" | "pr" | "merge";
+
+/** Whether a connection type is a code host (GitHub, Azure DevOps), so its repos can be the project's. GitHub counts before the module list loads. */
+function useCodeHosts() {
+  const m = useModules();
+  return (type?: string) => !!type && (type === "github" || !!m.data?.types.find((t) => t.kind === "connector" && t.name === type)?.codeHost);
+}
+const GITHUB_HOST: CodeHostInfo = { repoHint: "owner/name", repoPattern: "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", issueNoun: "issue" };
+const matches = (host: CodeHostInfo | undefined, repo: string) => new RegExp(`^(?:${(host ?? GITHUB_HOST).repoPattern})$`).test(repo);
 const ACCESS: { id: Access; label: string }[] = [
   { id: "read", label: "Read" },
   { id: "branch", label: "Branch" },
@@ -38,9 +47,9 @@ interface Connector {
   name: string;
   type: string;
 }
-/** What `project.repo-choices` gives: each GitHub connection's reachable repos. */
+/** What `project.repo-choices` gives: each code connection's reachable repos. */
 interface RepoChoices {
-  connections: { connector: string; name: string; repos: { repo: string; private: boolean; defaultBranch: string; path?: string }[]; error?: string }[];
+  connections: { connector: string; name: string; type?: string; host?: CodeHostInfo; repos: { repo: string; private: boolean; defaultBranch: string; path?: string }[]; error?: string }[];
   known: Record<string, { path?: string; defaultBranch?: string }>;
 }
 interface Worktree {
@@ -84,7 +93,7 @@ export function slug(name: string, taken: string[]) {
 
 /**
  * A workspace that keeps a project's pipelines working: the connections they use now, and the
- * repos their git steps name. Other repos are added from what the GitHub account can reach.
+ * repos their git steps name. Other repos are added from what the code connection's account can reach.
  */
 export function seedWorkspace(pipelines: { steps?: { connector?: string; tool?: string; grants?: { connector: string }[]; workspace?: { type: string; connector?: string; repo?: string } }[]; triggers?: { connector?: string }[] }[], known: RepoChoices["known"] = {}): Workspace {
   const used = new Set<string>();
@@ -223,6 +232,7 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
   const ws = draft.workspace;
   const worktrees = useCall<Worktree[]>("project.worktrees", { id: p.id }, ["work.changed", "branch.changed", ...CONFIG]);
   const byId = (id: string) => props.connectors.find((c) => c.id === id);
+  const isHost = useCodeHosts();
   const set = (w: Partial<Workspace>) => setDraft((d) => ({ ...d, workspace: { ...d.workspace!, ...w } }));
 
   const save = () => void act.run(() => call("project.put", { config: draft }), "Saved.");
@@ -290,13 +300,13 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
       ) : (
         <div className="pj-body">
           <div className="pj-main">
-            <Boundary ws={ws} connectors={props.connectors} worktrees={worktrees.data ?? []} pick={pick} onPick={setPick} set={set} />
+            <Boundary ws={ws} connectors={props.connectors} isHost={isHost} worktrees={worktrees.data ?? []} pick={pick} onPick={setPick} set={set} />
             <button className="link small" onClick={() => setDraft({ ...draft, workspace: undefined })}>
               Take the boundary away
             </button>
           </div>
           <aside className="pj-side" aria-label="Selected">
-            <Panel pick={pick} p={draft} ws={ws} set={set} byId={byId} worktrees={worktrees.data ?? []} onPick={setPick} />
+            <Panel pick={pick} p={draft} ws={ws} set={set} byId={byId} isHost={isHost} worktrees={worktrees.data ?? []} onPick={setPick} />
             <StepPreview p={p} repo={pick.kind === "repo" ? ws.repos.find((r) => repoKey(r) === pick.key)?.repo : undefined} dirty={dirty} />
           </aside>
         </div>
@@ -324,14 +334,14 @@ function clean<T extends { path?: string; defaultBranch?: string }>(r: T): T {
   return out;
 }
 
-/** Picks a repo the GitHub account can reach (or any owner/name typed in), with its known checkout. */
+/** Picks a repo a code connection's account can reach (or any repo name typed in), with its known checkout. */
 function RepoAdder(props: { github: Connector[]; taken: Workspace["repos"]; onAdd(r: { connector: string; repo: string; path?: string; defaultBranch?: string }): void }) {
   const choices = useCall<RepoChoices>("project.repo-choices", {}, CONFIG);
   const [connector, setConnector] = useState(props.github[0]?.id ?? "");
   const [text, setText] = useState("");
   const conn = choices.data?.connections.find((c) => c.connector === connector);
   const free = (conn?.repos ?? []).filter((r) => !props.taken.some((x) => x.connector === connector && x.repo.toLowerCase() === r.repo.toLowerCase()));
-  const valid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(text.trim());
+  const valid = matches(conn?.host, text.trim());
   const add = () => {
     const repo = text.trim();
     const hit = conn?.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase());
@@ -349,7 +359,7 @@ function RepoAdder(props: { github: Connector[]; taken: Workspace["repos"]; onAd
     >
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         {props.github.length > 1 && (
-          <select aria-label="GitHub connection" value={connector} onChange={(e) => setConnector(e.target.value)}>
+          <select aria-label="Code connection" value={connector} onChange={(e) => setConnector(e.target.value)}>
             {props.github.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -357,7 +367,7 @@ function RepoAdder(props: { github: Connector[]; taken: Workspace["repos"]; onAd
             ))}
           </select>
         )}
-        <input className="mono grow" list="pj-repo-choices" aria-label="Repo to add" placeholder="owner/name" value={text} onChange={(e) => setText(e.target.value)} autoFocus data-testid="repo-add" />
+        <input className="mono grow" list="pj-repo-choices" aria-label="Repo to add" placeholder={conn?.host?.repoHint ?? "owner/name"} value={text} onChange={(e) => setText(e.target.value)} autoFocus data-testid="repo-add" />
         <datalist id="pj-repo-choices">
           {free.map((r) => (
             <option key={r.repo} value={r.repo}>
@@ -372,21 +382,22 @@ function RepoAdder(props: { github: Connector[]; taken: Workspace["repos"]; onAd
       </div>
       <span className="small dim">
         {choices.loading && !choices.data
-          ? "Asking GitHub which repos the account can reach…"
+          ? "Asking which repos the account can reach…"
           : conn?.error
-            ? `Couldn't list the account's repos (${conn.error}). You can still type owner/name.`
-            : `${free.length} more repo${free.length === 1 ? "" : "s"} this account can reach. Type to search, or type any owner/name.`}
+            ? `Couldn't list the account's repos (${conn.error}). You can still type ${conn.host?.repoHint ?? "owner/name"}.`
+            : `${free.length} more repo${free.length === 1 ? "" : "s"} this account can reach. Type to search, or type any ${conn?.host?.repoHint ?? "owner/name"}.`}
       </span>
     </form>
   );
 }
 
-function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Worktree[]; pick: Pick; onPick(p: Pick): void; set(w: Partial<Workspace>): void }) {
+function Boundary(props: { ws: Workspace; connectors: Connector[]; isHost(type?: string): boolean; worktrees: Worktree[]; pick: Pick; onPick(p: Pick): void; set(w: Partial<Workspace>): void }) {
   const { ws, connectors } = props;
   const [adding, setAdding] = useState<null | "repo" | "folder" | "connector">(null);
   const [text, setText] = useState("");
   const on = (p: Pick) => JSON.stringify(p) === JSON.stringify(props.pick);
-  const github = connectors.filter((c) => c.type === "github");
+  const isHost = props.isHost;
+  const github = connectors.filter((c) => isHost(c.type));
   const inProject = services(ws);
   const outsideConnectors = connectors.filter((c) => !inProject.includes(c.id));
   const bringRepo = (r: NewRepo) => {
@@ -419,7 +430,7 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Wo
             <h3 className="cap">Code</h3>
             <span className="small dim">git repos · steps work in worktrees</span>
             <span className="grow" />
-            <button className="link" onClick={() => setAdding(adding === "repo" ? null : "repo")} disabled={!github.length} title={github.length ? undefined : "Add a GitHub connection first, in Settings → Connectors"}>
+            <button className="link" onClick={() => setAdding(adding === "repo" ? null : "repo")} disabled={!github.length} title={github.length ? undefined : "Add a GitHub or Azure DevOps connection first, in Settings → Connectors"}>
               + Repo
             </button>
           </div>
@@ -513,8 +524,8 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Wo
               return (
                 <button key={id} className={cls("pj-tile", on({ kind: "connector", id }) && "on")} aria-pressed={on({ kind: "connector", id })} onClick={() => props.onPick({ kind: "connector", id })} data-testid={`service-${id}`}>
                   <span>{c?.name ?? id}</span>
-                  <span className={cls("small", c?.type === "github" && !n ? "pj-warn" : "dim")}>
-                    {!c ? "missing" : c.type === "github" ? (n ? `${n} repo${n === 1 ? "" : "s"} · only these` : "no repos yet: pick them") : c.type}
+                  <span className={cls("small", isHost(c?.type) && !n ? "pj-warn" : "dim")}>
+                    {!c ? "missing" : isHost(c.type) ? (n ? `${n} repo${n === 1 ? "" : "s"} · only these` : "no repos yet: pick them") : c.type}
                   </span>
                 </button>
               );
@@ -570,7 +581,7 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Wo
   );
 }
 
-function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Workspace>): void; byId(id: string): Connector | undefined; worktrees: Worktree[]; onPick(p: Pick): void }) {
+function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Workspace>): void; byId(id: string): Connector | undefined; isHost(type?: string): boolean; worktrees: Worktree[]; onPick(p: Pick): void }) {
   const { pick, ws, set } = props;
   const nav = useNav();
   if (pick.kind === "repo") {
@@ -601,7 +612,7 @@ function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Wo
         <Field label="Local checkout" help="Where the repo is checked out on this computer. Worktrees are made from it and it's never changed. Without it, steps can't work on the code.">
           <input className="mono" value={r.path ?? ""} placeholder="e.g. C:\\Code\\my-repo" onChange={(e) => put({ path: e.target.value })} data-testid="repo-path" />
         </Field>
-        <Field label="Base branch" help="Work starts from it and pull requests go to it. Empty: the repo's default branch on GitHub.">
+        <Field label="Base branch" help="Work starts from it and pull requests go to it. Empty: the repo's default branch on its host.">
           <input className="mono" value={r.defaultBranch ?? ""} placeholder="the repo's default" onChange={(e) => put({ defaultBranch: e.target.value })} />
         </Field>
         {i === 0 && ws.repos.length > 1 && <span className="small dim">The first repo is the one steps use when they name none.</span>}
@@ -668,7 +679,7 @@ function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Wo
   }
   if (pick.kind === "connector") {
     const c = props.byId(pick.id);
-    if (c?.type === "github") return <GitHubRepos key={c.id} p={props.p} c={c} ws={ws} set={set} onPick={props.onPick} />;
+    if (c && props.isHost(c.type)) return <CodeHostRepos key={c.id} p={props.p} c={c} ws={ws} set={set} onPick={props.onPick} />;
     const viaRepo = ws.repos.some((r) => r.connector === pick.id);
     return (
       <div className="pj-panel">
@@ -697,8 +708,8 @@ function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Wo
   return <Worktrees p={props.p} ws={ws} set={set} />;
 }
 
-/** A GitHub connection in a project: tick the repos its pipelines may use. */
-function GitHubRepos(props: { p: Project; c: Connector; ws: Workspace; set(w: Partial<Workspace>): void; onPick(p: Pick): void }) {
+/** A code connection (GitHub, Azure DevOps) in a project: tick the repos its pipelines may use. */
+function CodeHostRepos(props: { p: Project; c: Connector; ws: Workspace; set(w: Partial<Workspace>): void; onPick(p: Pick): void }) {
   const { c, ws, set } = props;
   const choices = useCall<RepoChoices>("project.repo-choices", { connector: c.id }, CONFIG);
   const [filter, setFilter] = useState("");
@@ -719,7 +730,7 @@ function GitHubRepos(props: { p: Project; c: Connector; ws: Workspace; set(w: Pa
   );
   const shown = rows.filter((r) => !q || r.repo.toLowerCase().includes(q));
   const LIMIT = 60;
-  const typed = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(filter.trim()) && !rows.some((r) => r.repo.toLowerCase() === q);
+  const typed = matches(conn?.host, filter.trim()) && !rows.some((r) => r.repo.toLowerCase() === q);
   const tick = (repo: string, yes: boolean) => {
     if (yes) {
       const hit = conn?.repos.find((x) => x.repo.toLowerCase() === repo.toLowerCase());
@@ -737,7 +748,7 @@ function GitHubRepos(props: { p: Project; c: Connector; ws: Workspace; set(w: Pa
       <div>
         <span className="mono small dim">connection in {props.p.name}</span>
         <h2 className="pj-panel-title">{c.name}</h2>
-        <span className="small dim">github</span>
+        <span className="small dim">{c.type}</span>
       </div>
       <p className="small dim">
         Tick the repos this project's pipelines may use. They reach only these, each as far as its access says (pick its tile under Code to change that, its local checkout or its base
@@ -746,7 +757,7 @@ function GitHubRepos(props: { p: Project; c: Connector; ws: Workspace; set(w: Pa
       <h3 className="pj-sub">
         Repos in {props.p.name} ({mine.length})
       </h3>
-      <input className="mono" aria-label="Filter repos" placeholder="Filter, or type any owner/name" value={filter} onChange={(e) => setFilter(e.target.value)} data-testid="gh-repo-filter" />
+      <input className="mono" aria-label="Filter repos" placeholder={`Filter, or type any ${conn?.host?.repoHint ?? "owner/name"}`} value={filter} onChange={(e) => setFilter(e.target.value)} data-testid="gh-repo-filter" />
       {typed && (
         <button className="link small" style={{ alignSelf: "start" }} onClick={() => (tick(filter.trim(), true), setFilter(""))}>
           + Add {filter.trim()}
@@ -768,9 +779,9 @@ function GitHubRepos(props: { p: Project; c: Connector; ws: Workspace; set(w: Pa
       </ul>
       <span className="small dim">
         {choices.loading && !choices.data
-          ? "Asking GitHub which repos the account can reach…"
+          ? "Asking which repos the account can reach…"
           : conn?.error
-            ? `Couldn't list the account's repos (${conn.error}). You can still type owner/name.`
+            ? `Couldn't list the account's repos (${conn.error}). You can still type ${conn.host?.repoHint ?? "owner/name"}.`
             : shown.length > LIMIT
               ? `${shown.length - LIMIT} more: filter to find them.`
               : !shown.length
