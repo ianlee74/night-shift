@@ -176,6 +176,7 @@ describe("Codex provider", () => {
     const mcp = inv.args.find((a) => a.startsWith("mcp_servers.nightshift="))!;
     expect(mcp).toMatch(/required=true/);
     expect(mcp).toMatch(/default_tools_approval_mode="approve"/);
+    expect(mcp).toMatch(/tool_timeout_sec=600/);
     const tdir = path.join(t.home, "transcripts", String(id));
     const files = fs.readdirSync(tdir).filter((f) => f.endsWith(".jsonl"));
     expect(files).toHaveLength(1);
