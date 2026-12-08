@@ -90,6 +90,15 @@ but doesn't start.
   event is added and the row is marked back (no rerun later); else under `whenBack: new` (the
   default for `wholeResults` types) a new item is made from the item as polled now, `seen` points
   at it, and both timelines name each other; under `ignore` the row is just marked back.
+- **Hide previous (`hidePrevious`):** when `cameBack` or `runAgain` makes a new item from a trigger
+  with `hidePrevious`, `engine.hidePrevious` takes the previous item's links that were `created`,
+  not `undone`, on the origin connector, and whose ref is under the origin ref (`<origin>#…`), and
+  calls the connector instance's `hide(link)` for each (types with `hideable`; GitHub minimizes a
+  `…#comment-<id>` as `OUTDATED`, looking up its node id from the REST id). Each call is logged as
+  a `hide` tool call on the new item. The new item is in `engine.hiding` until that's done, and
+  `dispatch` skips its branches meanwhile; failures are `error` events and never stop the run. The
+  GitHub client's `listComments` marks `minimized` (a GraphQL lookup), and the `list_comments` tool
+  drops those.
 - **Answered at the source:** a connector may mark an item `answered` (Slack: the bot has posted in
   the thread since its latest request). Such an item never starts new work, in any pipeline, and
   under `new` it isn't a new item; under `append` or `ignore` the change is handled as usual. It

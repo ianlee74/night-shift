@@ -73,6 +73,8 @@ export interface Comment {
   created_at: string;
   updated_at: string;
   user: string;
+  /** Hidden in the thread (minimized as outdated, off-topic, resolved…). */
+  minimized?: boolean;
 }
 
 export interface PullRequest {
@@ -132,7 +134,10 @@ export interface GitHub {
   /** The repos the signed-in account can reach (a GitHub App: its installation's repos). */
   accountRepos(): Promise<{ repo: string; private: boolean; defaultBranch: string }[]>;
   getIssue(repo: string, n: number): Promise<Issue>;
+  /** An issue's or PR's conversation comments, oldest first, each saying whether it is minimized (hidden). */
   listComments(repo: string, n: number): Promise<Comment[]>;
+  /** Minimizes (hides) a comment as outdated; it stays in the thread. False when it no longer exists. */
+  minimizeComment(repo: string, id: number): Promise<boolean>;
   postComment(repo: string, n: number, body: string): Promise<Comment>;
   addLabels(repo: string, n: number, labels: string[]): Promise<void>;
   removeLabel(repo: string, n: number, label: string): Promise<void>;
@@ -545,13 +550,46 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       const all = await paged<{ id: number; body: string; created_at: string; updated_at: string; user: { login: string } | null }>(
         `/repos/${repo}/issues/${n}/comments`,
       );
+      if (!all.length) return [];
+      // REST doesn't say which comments are hidden; GraphQL does.
+      const [owner, name] = repo.split("/");
+      const hidden = new Set<number>();
+      let after: string | null = null;
+      for (let page = 0; page < 10; page++) {
+        type Conn = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: { databaseId: number | null; isMinimized: boolean }[] };
+        const d: { repository: { issueOrPullRequest: { comments: Conn } | null } | null } = await gql(
+          `query($owner: String!, $name: String!, $n: Int!, $after: String) {
+            repository(owner: $owner, name: $name) {
+              issueOrPullRequest(number: $n) {
+                ... on Issue { comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { databaseId isMinimized } } }
+                ... on PullRequest { comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { databaseId isMinimized } } }
+              }
+            }
+          }`,
+          { owner, name, n, after },
+        );
+        const c = d.repository?.issueOrPullRequest?.comments;
+        if (!c) break;
+        for (const x of c.nodes) if (x.isMinimized && x.databaseId !== null) hidden.add(x.databaseId);
+        if (!c.pageInfo.hasNextPage) break;
+        after = c.pageInfo.endCursor;
+      }
       return all.map((c) => ({
         id: c.id,
         body: c.body ?? "",
         created_at: c.created_at,
         updated_at: c.updated_at,
         user: c.user?.login ?? "ghost",
+        minimized: hidden.has(c.id),
       }));
+    },
+    async minimizeComment(repo, id) {
+      const res = await request("GET", `/repos/${repo}/issues/comments/${id}`);
+      if (res.status === 404) return false;
+      if (!res.ok) throw new GitHubError(`GitHub ${res.status} reading comment ${id}`, res.status);
+      const { node_id } = (await res.json()) as { node_id: string };
+      await gql(`mutation($id: ID!) { minimizeComment(input: { subjectId: $id, classifier: OUTDATED }) { minimizedComment { isMinimized } } }`, { id: node_id });
+      return true;
     },
     async postComment(repo, n, body) {
       const c = await json<{ id: number; body: string; created_at: string; updated_at: string; user: { login: string } }>(

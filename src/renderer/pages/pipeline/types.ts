@@ -69,6 +69,7 @@ export interface Trigger {
   intervalSec?: number;
   changedItems?: "ignore" | "new" | "append";
   whenBack?: "new" | "ignore";
+  hidePrevious?: boolean;
   everySec?: number;
   at?: string[];
   days?: string[];

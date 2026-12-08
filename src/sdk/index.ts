@@ -131,6 +131,13 @@ export interface ConnectorImpl {
    * Only connectors with `reactable` have it.
    */
   react?(origin: { ref: string; url?: string; data?: unknown }, emoji: string, opts?: { remove?: boolean }): Promise<unknown>;
+  /**
+   * Hides something an earlier item posted (a link it recorded with `created`), without deleting it:
+   * on GitHub, minimizes a comment as outdated. Returns false for what it can't hide (not a comment,
+   * already gone). Used when a trigger with `hidePrevious` runs an item again. Only connectors with
+   * `hideable` have it.
+   */
+  hide?(link: { ref: string; url?: string; role?: string }): Promise<boolean>;
   status?(): Promise<ConnectorStatus>;
   close?(): void | Promise<void>;
 }
@@ -188,6 +195,11 @@ export interface ConnectorType {
    * comes back, and run it again (the trigger's `whenBack`).
    */
   wholeResults?: boolean;
+  /**
+   * Its instance has `hide`: on a rerun, what the last run posted on the source item can be hidden
+   * (the trigger's `hidePrevious`).
+   */
+  hideable?: boolean;
   /**
    * What one pipeline uses of this connector (for GitHub: which repos), drawn as a form on the
    * pipeline. The connector itself is only the connection; a pipeline that sets this gets its own
