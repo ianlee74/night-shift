@@ -48,7 +48,7 @@ Usage: ns <command> [--json]
   overview                            One row per pipeline
   pipeline start|stop <id>            (a pipeline with errors doesn't start)
   pipeline check <id>                 Its errors and warnings
-  pipeline check-now <id>
+  pipeline check-now <id> [--trigger id]  Checks its triggers (or one) now; its countdown starts again
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
@@ -295,6 +295,10 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       };
     if (a === "project" && b === "try-worktree") return { cmd: "project.try-worktree", args: { id: need(c, "id"), repo: need(rest[0], "repo") }, text: (r) => `${r.ok ? "It worked" : "The setup failed"} (${Math.round(r.ms / 1000)}s).${r.output ? `\n${r.output}` : ""}` };
     if (a === "pipeline" && b === "check") return { cmd: "pipeline.check", args: { id: need(c, "id") }, text: (r) => (r.length ? r.map((x: any) => `${x.level}: ${x.message}`).join("\n") : "No problems.") };
+    if (a === "pipeline" && b === "check-now")
+      return str(flags.trigger)
+        ? { cmd: "trigger.check-now", args: { pipeline: need(c, "id"), trigger: str(flags.trigger) }, text: (r) => (r.started ? `Checked: ${r.new} new item(s).` : "It's already checking.") }
+        : { cmd: "pipeline.check-now", args: { id: need(c, "id") }, text: (r) => `Checked: ${r.new} new item(s).` };
     if (a === "pipeline" && b === "test")
       return { cmd: "pipeline.test-item", args: { id: need(c, "id"), title: need(rest[0], '"title"'), body: str(flags.body), trigger: str(flags.trigger) }, text: (r) => `Test item #${r.id} started. It stops before every action: ns work show ${r.id}` };
     if (a === "pipeline" && b === "export") return { cmd: "pipeline.export", args: { id: need(c, "id") }, text: (r) => r.yaml };
