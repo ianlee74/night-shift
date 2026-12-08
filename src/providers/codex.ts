@@ -325,7 +325,8 @@ export default defineProvider({
         if (!/^[A-Za-z0-9_-]+$/.test(name)) continue;
         const envTable = Object.entries(s.env ?? {}).map(([k, v]) => `${toml(k)}=${toml(v)}`).join(",");
         // Night Shift's bridge checks every call against the step's grants, so Codex needn't ask.
-        args.push("-c", `mcp_servers.${name}={command=${toml(s.command)},args=[${s.args.map(toml).join(",")}],env={${envTable}},required=true,default_tools_approval_mode="approve"}`);
+        // Ten minutes a tool call: ask_advisor waits for another model's answer (Codex's default is 60s).
+        args.push("-c", `mcp_servers.${name}={command=${toml(s.command)},args=[${s.args.map(toml).join(",")}],env={${envTable}},required=true,default_tools_approval_mode="approve",tool_timeout_sec=600}`);
       }
       if (prior) args.push("resume", prior.thread);
       args.push("-");
