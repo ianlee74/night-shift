@@ -43,6 +43,16 @@ const paths: Record<string, ReactNode> = {
       <path d="M6 7v10M18 9c0 5-6 4-11.5 8.5" />
     </>
   ),
+  // Azure DevOps: a board of work items beside a branch.
+  "azure-devops": (
+    <>
+      <rect x="3" y="4" width="8" height="16" rx="1.5" />
+      <path d="M5.5 8h3M5.5 12h3M5.5 16h3" />
+      <circle cx="16" cy="6" r="2" />
+      <circle cx="16" cy="18" r="2" />
+      <path d="M16 8v8M16 12h4" />
+    </>
+  ),
   mcp: (
     <>
       <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0Z" />

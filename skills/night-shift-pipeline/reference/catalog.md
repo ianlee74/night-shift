@@ -165,6 +165,29 @@ Items from it can be answered with the `reply-to-source` action.
 
 When a taken item changes, by default: `ignore`.
 
+### `azure-devops`: Azure DevOps
+
+An Azure DevOps organization: work items and pull requests matching a search as intake, and work item, pull request and repo tools in the projects it can reach.
+
+Secrets (set in the app after import, never in the file): `token` (An Azure DevOps personal access token (User settings → Personal access tokens). Give it Work Items (read and write) and Code (read and write; status to see policies).), `clientSecret` (The service principal's client secret (the Microsoft Entra app's Certificates & secrets page).).
+
+Settings (`config`):
+- `organization` (Organization; text): Your organization's name, as in dev.azure.com/<name> (or that whole address). Leave it empty for Azure DevOps Server and set the collection address instead.
+- `serverUrl` (Server collection address; text): Optional. Only for Azure DevOps Server: the collection's address, e.g. https://devops.example.com/tfs/DefaultCollection. Leave it empty for dev.azure.com.
+- `token` (Sign-in; one of `"az"` (Use the Azure CLI's sign-in (az login)), `"secret"` (A personal access token saved in Night Shift), `"app"` (A service principal (a Microsoft Entra app)); default `"secret"`): How Night Shift signs in. A personal access token or the Azure CLI's sign-in acts as you. A service principal acts as its own identity, with only the projects and permissions you give it, and short-lived tokens.
+- `tenantId` (Tenant id; text): Only for a service principal: the Microsoft Entra tenant (directory) id, from the app registration's Overview page.
+- `clientId` (Client id; text): Only for a service principal: the app's Application (client) id, from its Overview page.
+- `workItemType` (New work item type; text; default `"Issue"`): The work item type create_issue makes: Issue (Basic, Agile, CMMI), Bug, User Story, Product Backlog Item (Scrum)… It must exist in the project's process.
+- `mergeMethod` (Merge method; one of `"merge"` (Merge (no fast-forward)), `"squash"` (Squash commit), `"rebase"` (Rebase and fast-forward); default `"merge"`): How pull requests are completed when Night Shift merges them.
+
+Take in (a connector trigger's `query`). Checking it uses no AI:
+- `search` (Search; text): What to take in, in the same search language as GitHub triggers, e.g. label:bug -label:wontfix wit:Bug. Open work items unless it says otherwise (is:pr, is:closed). Labels are tags. A search that names no repo looks in the projects of the pipeline's project's repos. @today-14d is the date 14 days before each check.
+- `wiql` (WIQL condition; text): Optional, for work items: a WIQL condition added to the search, e.g. [Microsoft.VSTS.Common.Priority] <= 2.
+
+Items from it can be answered with the `reply-to-source` action.
+
+When a taken item changes, by default: `ignore`.
+
 ### `mcp`: MCP server
 
 Any MCP server, by command (stdio) or URL (HTTP). Its tools become this connector's tools.

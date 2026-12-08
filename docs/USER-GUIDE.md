@@ -24,7 +24,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 
 | Part | What it is | Where you set it up |
 |---|---|---|
-| **Connector** | How Night Shift reaches one system: a folder, Freshdesk, Slack, GitHub, an MCP server, web search, a webhook, Discord, email or a script of yours. It only connects; it doesn't decide anything. | Settings → Connectors |
+| **Connector** | How Night Shift reaches one system: a folder, Freshdesk, Slack, GitHub, Azure DevOps, an MCP server, web search, a webhook, Discord, email or a script of yours. It only connects; it doesn't decide anything. | Settings → Connectors |
 | **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop. One row on Home. | Pipelines |
 | **Trigger** | Makes items: from a connector (a new Slack thread, a new issue, a new file) or on a schedule. | On the pipeline's canvas |
 | **Step** | One thing done to an item: a Decide step, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
@@ -371,9 +371,11 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
 - **Always there:** `id`, `title`, `body`, `url`, `ref` (its id in the source system), `data`
   (anything else the source gave), `source` (the trigger's id), `connector`, `pipeline`, and
   `feedback` (your note from the last Ask me) and `error` (the last failure) once set.
-- **From a GitHub trigger:** `data` holds `kind` (`issue` or `pr`), `repo`, `number`, `labels`,
+- **From a GitHub or Azure DevOps trigger:** `data` holds `kind` (`issue` or `pr`), `repo`, `number`, `labels`,
   `assignees`, `author` and `state`, as they were when the item was taken in (an action's
-  `get_issue` reads them again). So one trigger can take in every issue and a rule sort them by
+  `get_issue` reads them again). Azure DevOps adds `type` (a work item's type: Bug, User Story…)
+  and `status` (its own state, such as Active, or a pull request's active, completed or abandoned);
+  its `labels` are tags. So one trigger can take in every issue and a rule sort them by
   label: `data.labels contains 'confirm-intent'` (see [Recipes](#different-kinds-of-work-different-paths)).
 - **From a Slack trigger:** `title` is the thread's first line; `body` is the request: the
   thread's first message, or the later message that asked again (an @mention part way down the
@@ -414,13 +416,14 @@ source allows.
 |---|---|---|
 | `folder` | `include` / `exclude` file patterns (on top of the connector's own). With **Watch for changes** on, new files are noticed at once. | ignore |
 | `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. Oldest first, at most 300 a check. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author` and `state`. | ignore |
+| `azure-devops` | `search`: the same search language as `github` (see [Code hosts](#code-hosts-github-and-azure-devops)), such as `label:bug wit:Bug -label:wontfix`, turned into a WIQL query for work items and filters for pull requests. Open work items unless it says otherwise (`is:pr`, `is:closed`, `is:merged`, `state:any`, `type:any`). With no `repo:` (`project/repo`) it looks in the Azure DevOps projects of the pipeline's project's repos. Optional `wiql`: a WIQL condition added to the work item search, such as `[Microsoft.VSTS.Common.Priority] <= 2`. Oldest first, at most 300 work items a project. Items carry what GitHub's do, plus `type` and `status`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
 | `slack` | `channels`, `mentions` (only @mentions of the bot), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
 | `script` | `args`: extra arguments for this pipeline, so one script can feed several pipelines. | ignore |
 
 `mcp`, `web-search`, `webhook`, `discord` and `email` can't be triggers; steps use them.
 
-**The GitHub search designer.** A GitHub trigger's **Take in** is a sentence, such as *open issues
+**The search designer.** A GitHub or Azure DevOps trigger's **Take in** is a sentence, such as *open issues
 in the project's repos, labelled needs-triage, with no one assigned*. Click an underlined part to
 change it:
 
@@ -433,8 +436,8 @@ change it:
   them. Dates can be *in the last* N days or weeks, *more than … ago*, *since*, *before* or
   *between*; numbers *more than*, *at least*, *fewer than*, *at most* or *exactly*.
 
-**+ Add a condition** lists every GitHub search option by group, each with the qualifier it
-writes:
+**+ Add a condition** lists every search option the connection's host understands, by group, each
+with the qualifier it writes. For GitHub:
 
 - **Labels:** Has a label, Has no labels.
 - **People:** Opened by…, Assigned to…, Assigned to no one, Mentions…, Commented on by…,
@@ -449,14 +452,24 @@ writes:
 - **More:** Repo language…, Locked, Not locked, Not in archived repos, In public repos, In private
   repos.
 
+For Azure DevOps the sentence says *work items*, **where** is **+ Repo** only (`repo:project/repo`),
+and the menu has what Azure DevOps can search: **Labels** (its tags), **People** (Opened by…,
+Assigned to…, Assigned to no one), **Planning** (**Work item type…** `wit:`, **In area path…**
+`area:` and **In iteration…** `iteration:`, each that path and the ones under it), **Pull
+requests** (Draft or ready, Review status, Review requested from…, Reviewed by…, From branch…,
+Into branch…), **Dates** (Opened…, Updated…, Closed…, Merged…), **Activity** (Number of comments)
+and **Text** (title or body). Below the sentence, **WIQL condition** adds a condition the search
+language can't say.
+
 Adding a pull-request condition to an issue search switches it to pull requests.
 **+ Words to look for** adds free text (a phrase in quotes).
 
-Under the sentence, **GitHub search** shows the search as text; **Edit as text** lets you type it,
+Under the sentence, **GitHub search** (for Azure DevOps, **Search**) shows the search as text; **Edit as text** lets you type it,
 and **Done** reads it back. Anything the sentence can't show is kept as typed, and a search with
 `AND`, `OR`, `NOT` or brackets is edited as text only. `@today-14d`, `type:any` (issues and pull
 requests) and `state:any` (open and closed) are Night Shift's own: they become GitHub's search
-before each check. **Matches now** asks GitHub what the search would take in now (the count and
+before each check (for Azure DevOps, a WIQL query; a condition it can't do is an error naming it,
+never dropped). **Matches now** asks the host what the search would take in now (the count and
 the first few, with their labels) without taking anything; **Check again** asks again. Each check
 counts against GitHub's limit of about 30 searches a minute. **What each item brings for later
 steps** lists the item's fields.
@@ -691,7 +704,8 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
 
 An AI Work step with **Agent run in a workspace** and **A git worktree of a repo** works on code:
 
-- **The repo** is the step's **Repo**, else the item's `data.repo` (from a GitHub trigger), else
+- **The connection** is the step's **Code connection**: a GitHub or Azure DevOps connection.
+- **The repo** is the step's **Repo**, else the item's `data.repo` (from a GitHub or Azure DevOps trigger), else
   the first repo of the pipeline's project. It must be one of the project's repos, with its
   **Local checkout** set (Settings → Projects): the worktree is made from that checkout, which is
   never changed. A project with no repos can't make worktrees.
@@ -730,8 +744,8 @@ push created. Pushing uses this PC's own git credentials, so the commits are you
 
 **Following a pull request:** use a monitor on `get_pr` (see Monitor above). **Merging** is a
 `merge_pr` action; put an Ask me before it to approve each merge. `merge_pr` merges only when
-GitHub allows it (checks and reviews as the repo requires), never a draft, and only into the
-default branch.
+the host allows it (checks, reviews and Azure DevOps branch policies as the repo requires), never a
+draft, and only into the default branch.
 
 ### GitHub sign-in
 
@@ -774,19 +788,70 @@ so you can delete it.
 The connector's other settings: **Merge method** and, for GitHub Enterprise, **GitHub API
 address**. That's all: a GitHub connection is one account, not a list of repos.
 
-### Which repos GitHub reaches
+### Azure DevOps sign-in and settings
 
-- **In a project with a boundary**, a pipeline's GitHub connection reaches only the project's
+An Azure DevOps connection (`azure-devops`) is one organization: **Organization** (`organization`,
+the name in `dev.azure.com/<name>`), or for Azure DevOps Server, **Server collection address**
+(`serverUrl`, e.g. `https://devops.example.com/tfs/DefaultCollection`). Its **Sign-in** (`token`)
+is one of:
+
+- **A personal access token saved in Night Shift** (`secret`, the default): in the connector's
+  `token` secret. Give it Work Items (read and write) and Code (read and write), and Code (status)
+  to see branch policies. Work shows as you.
+- **Use the Azure CLI's sign-in (az login)** (`az`): no token saved; work shows as you. Run
+  `az login` once.
+- **A service principal (a Microsoft Entra app)** (`app`): it acts as its own identity, with only
+  the projects and permissions it is given. Set **Tenant id** (`tenantId`) and **Client id**
+  (`clientId`) and paste its client secret as the `clientSecret` secret. Add it to the organization
+  (Organization settings → Users) with Basic access first. Night Shift trades the secret for
+  short-lived tokens itself.
+
+Its other settings: **New work item type** (`workItemType`, default `Issue`: what `create_issue`
+makes, which must exist in the project's process: Bug, User Story, Product Backlog Item…) and
+**Merge method** (`merge`, `squash` or `rebase`). Pushing from a git workspace uses this PC's git
+credentials, as with GitHub; `co_author` is always empty, so `git-push` adds no co-author.
+
+### Code hosts: GitHub and Azure DevOps
+
+GitHub and Azure DevOps connections are both **code hosts**: they have the same tools, with the
+same inputs and the same result fields, and both can be a project's repos and a git workspace's
+connection. A pipeline built on one moves to the other by pointing its triggers, actions, grants
+and git workspaces at the other connection (and its repos at the other host's repos); rules on
+results and item data keep working.
+
+| | GitHub | Azure DevOps |
+|---|---|---|
+| A repo | `owner/name` | `project/repo` |
+| An issue | an issue, `owner/name#12` | a work item, `Project#12` (`#12` works too) |
+| A pull request | `owner/name#34` | `Project/Repo!34` (`Project/Repo#34` works too: it's always the pull request, never work item 34) |
+| Labels | labels | tags (pull requests: labels) |
+| Assignees | several | one per work item; pull requests have reviewers, so `assign` refuses them |
+| Closing | completed or not planned | the type's first Completed state; not planned uses a Removed state when the type has one |
+
+Results use GitHub's values on both: a pull request's `state` is `OPEN`, `MERGED` or `CLOSED`,
+`mergeable` is `MERGEABLE`, `CONFLICTING` or `UNKNOWN`, `checks` is `SUCCESS`, `FAILURE` or
+`PENDING` (Azure DevOps: from its branch policies), and `reviewDecision` is `APPROVED`,
+`CHANGES_REQUESTED` or `REVIEW_REQUIRED` (Azure DevOps: from reviewer votes). An issue's `state` is
+`open` or `closed`. With Azure DevOps, `list_comments` gives `canWrite` as unknown (`null`),
+`list_labels` lists the project's tags, and `list_issues` and `search_issues` look in the repo's
+project.
+
+### Which repos a code host reaches
+
+- **In a project with a boundary**, a pipeline's GitHub or Azure DevOps connection reaches only the project's
   repos (Settings → Projects → **Code**), each as far as its access level allows. A tool or step
   that names no repo uses the project's first repo; a repo can also be named by its short name
   (the part after the `/`). Each repo's **Local checkout** and **Base branch** are set there too.
 - **In a project without a boundary** (such as **My pipelines**), tools read and search any repo the
-  account can see, named as `owner/name` (and issues as `owner/name#number`), and issue writes
+  account can see, named as `owner/name` (and issues as `owner/name#number`; Azure DevOps:
+  `project/repo` and `Project#number`), and issue writes
   (comments, labels, title and body, closing, new issues) reach any of them too. Steps that branch,
   push, open, close, approve or merge pull requests, or delete branches, are refused: add the repo
   to the project.
 - The connection's `account_repos` tool lists every repo the account can reach (a GitHub App: the
   repos it's installed on); **+ Repo** on the Projects page offers them.
+- **Azure DevOps work items** belong to a project, not a repo: a pipeline reaches the work items of
+  the Azure DevOps projects its repos are in, and a work item elsewhere is refused.
 
 ### Functions from modules, and their permissions
 
@@ -1180,9 +1245,9 @@ nothing. **Set a boundary** starts one with the connections its pipelines use no
 their git steps name, so nothing stops working; **Take the boundary away** removes it. The boundary has four groups of
 tiles; pick a tile to change it in the panel beside them:
 
-- **Code** (**+ Repo**): the git repos its steps may work on. **+ Repo** picks a GitHub connection
-  (when you have more than one) and a repo: type to search the repos its account can reach, or
-  type any `owner/name`, then **Add**. A repo whose checkout Night Shift already knows gets its
+- **Code** (**+ Repo**): the git repos its steps may work on. **+ Repo** picks a code connection (GitHub
+  or Azure DevOps, when you have more than one) and a repo: type to search the repos its account
+  can reach, or type any `owner/name` (Azure DevOps: `project/repo`), then **Add**. A repo whose checkout Night Shift already knows gets its
   **Local checkout** filled in. Each has **How far steps may go**, and each level includes the
   ones before:
   - **Read**: read only; no worktrees.
@@ -1193,9 +1258,9 @@ tiles; pick a tile to change it in the panel beside them:
 
   The base branch is never pushed to. A repo's panel also has its **Local checkout** (where it's
   checked out on this PC; worktrees are made from it, and without it steps can't work on the
-  code), its **Base branch** (empty: the repo's default branch on GitHub), **Make it the repo steps
+  code), its **Base branch** (empty: the repo's default branch on its host), **Make it the repo steps
   use when they name none** (the first repo is that one) and its **Open worktrees**, each linked
-  to its item. The project's GitHub connections reach only its repos: a step or trigger on another
+  to its item. The project's code connections reach only its repos: a step or trigger on another
   repo fails, saying to change it in Settings → Projects.
 - **Folders** (**+ Folder**, a full path): folders agent runs are given in place, never copied.
   **Read only** (the default) or **Read and write**. An agent run may change files only in its
@@ -1204,13 +1269,13 @@ tiles; pick a tile to change it in the panel beside them:
 - **Services** (**+ Connection**): the connections its pipelines may use, including the ones its
   repos come from. A pipeline step or trigger using any other connection fails ("The project … can't
   use …"), and the pipeline check lists it as an error. Replies to you on your own channel are not
-  limited. A GitHub connection's tile says how many repos the project has from it ("no repos yet:
+  limited. A code connection's (GitHub, Azure DevOps) tile says how many repos the project has from it ("no repos yet:
   pick them" when none). Pick it to choose **Repos in <project>**: tick the repos its pipelines may
   use from the list of repos the account can reach (**Filter, or type any owner/name**; a typed
   `owner/name` that isn't listed gets **+ Add owner/name**). Ticked repos appear under **Code**,
   with **Open PR** access, where you set their access, checkout and base branch. Unticking the last
   one keeps the connection in the project, but with no repos every step and trigger on it fails.
-  **Take out of project** on a GitHub connection takes its repos out too.
+  **Take out of project** on a code connection takes its repos out too.
 - **Runs with**:
   - **Worktrees**: **Every agent run works in a worktree** (off by default): an AI Work agent step
     without a git workspace of its own still gets a worktree, of the item's repo (its `repo` field)

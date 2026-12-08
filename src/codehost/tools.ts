@@ -1,0 +1,232 @@
+import type { ToolDef } from "../sdk/index.js";
+
+/**
+ * The code-host contract: what every code-hosting connector (GitHub, Azure DevOps) offers, under
+ * the same tool names, with the same inputs and the same result shapes. A pipeline built on one
+ * moves to another by pointing its steps, triggers and git workspaces at the other connection;
+ * rules on results (`state == 'MERGED'`, `mergeable == 'CONFLICTING'`) and item data
+ * (`data.kind`, `data.labels`) keep working, because each host maps its own values onto these.
+ *
+ * - An issue is the host's work tracking item: a GitHub issue, an Azure Boards work item.
+ * - A repo is named the host's way: owner/name on GitHub, project/repo on Azure DevOps.
+ * - Refs name an issue or a pull request; each host has its own forms and reads them back.
+ *
+ * The engine relies on `repos`, `repo_info`, `account_repos`, `co_author` and `delete_branch`
+ * (git workspaces, `git-push`, the Projects page); `CODE_HOST_TOOLS` is the whole list, and a test
+ * checks that every code host has exactly these tools with these inputs.
+ */
+
+/** How far a project's steps may go in one of its repos. Each level includes the ones before it. */
+export type ProjectAccess = "read" | "branch" | "push" | "pr" | "merge";
+export const LEVELS: ProjectAccess[] = ["read", "branch", "push", "pr", "merge"];
+/** What a write tool needs of a project's repo. Issue and comment tools need nothing more. */
+export const NEEDS: Record<string, ProjectAccess> = { delete_branch: "push", create_pr: "pr", close_pr: "pr", approve_pr: "merge", merge_pr: "merge" };
+export const LEVEL_LABEL: Record<ProjectAccess, string> = { read: "read", branch: "branch", push: "push", pr: "open PR", merge: "merge" };
+
+/** A repo a pipeline may use: one of its project's, or (outside a project boundary) any the account can reach. */
+export interface RepoEntry {
+  repo: string;
+  short: string;
+  default: boolean;
+  /** This machine's checkout of the repo (set on the project's repo), for builds and research runs. */
+  path?: string;
+  defaultBranch?: string;
+}
+
+/** What an issue reads as, on every host. */
+export interface IssueSummary {
+  ref: string;
+  number: number;
+  title: string;
+  state: "open" | "closed";
+  labels: string[];
+  assignees: string[];
+  author?: string;
+  url: string;
+  created_at: string;
+}
+
+/** What a pull request reads as, on every host. */
+export interface PRSummary {
+  ref: string;
+  number: number;
+  title: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  draft: boolean;
+  author: string;
+  branch: string;
+  base: string;
+  head: string;
+  mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  mergeState: string;
+  /** SUCCESS | FAILURE | PENDING | ERROR | EXPECTED, or null with no checks. */
+  checks: string | null;
+  /** APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED, or null when no review is required. */
+  reviewDecision: string | null;
+  labels: string[];
+  closingIssues: string[];
+  fromFork: boolean;
+  url: string;
+}
+
+/** The words a host uses in its tool descriptions. */
+export interface HostWords {
+  /** "GitHub", "Azure DevOps". */
+  host: string;
+  /** "issue", "work item". */
+  issue: string;
+  /** Labels as the host calls them: "labels", "tags". */
+  labels: string;
+  /** How a repo is written: "owner/name", "project/repo". */
+  repo: string;
+  /** Where issues live, from a repo: "a repo", "a repo's project". */
+  where: string;
+}
+
+/** Every code host's tools, in the order the app lists them. */
+export function codeHostTools(w: HostWords): ToolDef[] {
+  const { host, issue, labels } = w;
+  return [
+    { name: "repos", access: "read", description: `Lists the project's repos on this connection: ${w.repo}, short name, default branch and local checkout path. Empty when the project has no repos.` },
+    { name: "repo_info", access: "read", description: `Reads a repo's settings on ${host}: default branch and whether it's private.`, input: (z) => z.object({ repo: z.string().optional() }) },
+    { name: "list_labels", access: "read", description: `Lists the ${labels} ${issue}s can have in a repo: name, color and description.`, input: (z) => z.object({ repo: z.string().optional() }) },
+    { name: "account_repos", access: "read", description: `Lists the repos the signed-in account can reach on ${host}: ${w.repo}, private, default branch.` },
+    { name: "viewer", access: "read", description: `The ${host} login the connector works as.` },
+    { name: "co_author", access: "read", description: "Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null." },
+    { name: "get_issue", access: "read", description: `Reads an ${issue}: title, body, ${labels}, assignees, state.`, input: (z) => z.object({ ref: z.string().min(3) }) },
+    {
+      name: "list_comments",
+      access: "read",
+      description: `Lists an ${issue}'s or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.`,
+      input: (z) => z.object({ ref: z.string().min(3), access: z.boolean().optional() }),
+    },
+    {
+      name: "list_issues",
+      access: "read",
+      description: `Lists ${issue}s in ${w.where}, optionally with a label.`,
+      input: (z) => z.object({ repo: z.string().optional(), label: z.string().optional(), state: z.enum(["open", "closed", "all"]).default("open") }),
+    },
+    {
+      name: "search_issues",
+      access: "read",
+      description: `Searches open ${issue}s in ${w.where} with the trigger search's qualifiers (e.g. 'label:bug crash').`,
+      input: (z) => z.object({ repo: z.string().optional(), query: z.string().min(1).max(300) }),
+    },
+    { name: "get_pr", access: "read", description: "Reads a pull request: branch, base, mergeability, checks, review decision.", input: (z) => z.object({ ref: z.string().min(3) }) },
+    { name: "find_pr", access: "read", description: "Finds the open pull request from a branch of the repo.", input: (z) => z.object({ repo: z.string().optional(), branch: z.string().min(1) }) },
+    { name: "list_prs", access: "read", description: "Lists open pull requests in a repo.", input: (z) => z.object({ repo: z.string().optional() }) },
+    { name: "pr_reviews", access: "read", description: "Lists a pull request's reviews, oldest first.", input: (z) => z.object({ ref: z.string().min(3) }) },
+    {
+      name: "read_file",
+      access: "read",
+      description: "Reads a text file from a repo at a branch or commit (default: the default branch).",
+      input: (z) => z.object({ repo: z.string().optional(), path: z.string().min(1), ref: z.string().optional() }),
+    },
+    {
+      name: "comment",
+      access: "write",
+      description: `Posts a comment on an ${issue} or PR.`,
+      input: (z) => z.object({ ref: z.string().min(3), body: z.string().min(1).max(60_000) }),
+      creates: { ref: "{ref}#comment-{id}" },
+      undo: { tool: "delete_comment", input: { ref: "{ref}", id: "{id}" }, summary: "Delete the comment on" },
+    },
+    { name: "add_labels", access: "write", description: `Adds ${labels} to an ${issue} or PR.`, input: (z) => z.object({ ref: z.string().min(3), labels: z.array(z.string().min(1)).min(1) }) },
+    { name: "remove_label", access: "write", description: `Removes a label from an ${issue} or PR (no error when it isn't there).`, input: (z) => z.object({ ref: z.string().min(3), label: z.string().min(1) }) },
+    {
+      name: "assign",
+      access: "write",
+      description: `Assigns people to an ${issue} or PR (default: the connector's own login).`,
+      input: (z) => z.object({ ref: z.string().min(3), logins: z.array(z.string().min(1)).optional() }),
+    },
+    {
+      name: "unassign",
+      access: "write",
+      description: `Removes people from an ${issue} or PR (default: the connector's own login).`,
+      input: (z) => z.object({ ref: z.string().min(3), logins: z.array(z.string().min(1)).optional() }),
+    },
+    {
+      name: "close_issue",
+      access: "write",
+      description: `Closes an ${issue} as completed or not planned.`,
+      input: (z) => z.object({ ref: z.string().min(3), reason: z.enum(["completed", "not_planned"]).default("completed") }),
+    },
+    {
+      name: "create_issue",
+      access: "write",
+      description: `Opens an ${issue}.`,
+      input: (z) => z.object({ repo: z.string().optional(), title: z.string().min(1).max(256), body: z.string().max(60_000), labels: z.array(z.string()).optional() }),
+      creates: {},
+      undo: { tool: "close_issue", input: { ref: "{ref}", reason: "not_planned" }, summary: `Close ${issue}` },
+    },
+    {
+      name: "create_pr",
+      access: "write",
+      description: "Opens a pull request from a pushed branch (or returns the one already open from it).",
+      input: (z) =>
+        z.object({
+          repo: z.string().optional(),
+          head: z.string().min(1),
+          base: z.string().optional(),
+          title: z.string().min(1).max(256),
+          body: z.string().max(60_000),
+          draft: z.boolean().default(false),
+        }),
+      creates: {},
+      undo: { tool: "close_pr", summary: "Close pull request" },
+    },
+    { name: "approve_pr", access: "write", description: "Approves a pull request with a review.", input: (z) => z.object({ ref: z.string().min(3), body: z.string().optional() }) },
+    {
+      name: "merge_pr",
+      access: "write",
+      description: `Merges a pull request when ${host} says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch. With sha, only if the head is still that commit.`,
+      input: (z) => z.object({ ref: z.string().min(3), sha: z.string().optional(), method: z.enum(["merge", "squash", "rebase"]).optional() }),
+    },
+    { name: "close_pr", access: "write", description: "Closes a pull request without merging, with an optional comment.", input: (z) => z.object({ ref: z.string().min(3), comment: z.string().max(60_000).optional() }) },
+    { name: "reopen_issue", access: "write", description: `Reopens a closed ${issue}.`, input: (z) => z.object({ ref: z.string().min(3) }) },
+    {
+      name: "update_issue",
+      access: "write",
+      description: `Changes an ${issue}'s or PR's title or body (or both). Cancelling the item puts the old ones back.`,
+      input: (z) =>
+        z
+          .object({ ref: z.string().min(3), title: z.string().min(1).max(256).optional(), body: z.string().max(60_000).optional() })
+          .refine((o) => o.title !== undefined || o.body !== undefined, { message: "Give a title, a body, or both." }),
+    },
+    { name: "delete_comment", access: "write", description: `Deletes a comment (by id) on an ${issue} or PR.`, input: (z) => z.object({ ref: z.string().min(3), id: z.number().int() }) },
+    { name: "delete_branch", access: "write", description: "Deletes a branch in a configured repo. Never the default branch.", input: (z) => z.object({ repo: z.string().optional(), branch: z.string().min(1) }) },
+  ];
+}
+
+/** The names every code host's tools have (the contract a test checks both hosts against). */
+export const CODE_HOST_TOOLS = codeHostTools({ host: "", issue: "", labels: "", repo: "", where: "" }).map((t) => t.name);
+
+/** The item `data` keys every code host's intake gives (hosts may add their own). */
+export const CODE_HOST_ITEM_DATA = ["kind", "repo", "number", "labels", "assignees", "author", "state"] as const;
+
+/**
+ * Checks a write tool against the project's access levels, throwing what to change when it may not.
+ * `repo` is the repo the tool acts in; `access` is unset outside a project boundary.
+ */
+export function checkAccess(tool: string, repo: string, access: Record<string, ProjectAccess> | undefined, project: string | undefined): void {
+  const need = NEEDS[tool];
+  if (!need) return;
+  const inProject = project ? ` ${project}` : "";
+  if (!access) throw new Error(`${tool} works only in a project's repos: add ${repo} to this pipeline's project, and let its steps ${LEVEL_LABEL[need]} there (Settings → Projects → Code).`);
+  const have = access[repo.toLowerCase()] ?? "read";
+  if (LEVELS.indexOf(have) < LEVELS.indexOf(need)) throw new Error(`The project${inProject} lets its steps ${LEVEL_LABEL[have]} in ${repo}, and ${tool} needs ${LEVEL_LABEL[need]}. Change it in Settings → Projects.`);
+}
+
+/** The pipeline-schema every code host shares: the project's repos and how far its steps may go in each. */
+export const codeHostPipelineSchema = (z: any) =>
+  z.object({
+    repos: z
+      .array(z.object({ repo: z.string(), access: z.enum(["read", "branch", "push", "pr", "merge"]), path: z.string().optional(), defaultBranch: z.string().optional() }))
+      .default([]),
+    project: z.string().optional(),
+  });
+
+/** One pipeline's settings for a code host: the connection's own, with the project's repos and access. */
+export function codeHostForPipeline(config: any, use: { repos: { repo: string; access: ProjectAccess; path?: string; defaultBranch?: string }[]; project?: string }) {
+  const repos = use.repos.map((r, i) => ({ repo: r.repo, default: i === 0, ...(r.path ? { path: r.path } : {}), ...(r.defaultBranch ? { defaultBranch: r.defaultBranch } : {}) }));
+  return { ...config, repos, access: Object.fromEntries(use.repos.map((r) => [r.repo.toLowerCase(), r.access])), project: use.project };
+}

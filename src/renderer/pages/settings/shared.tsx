@@ -18,6 +18,14 @@ export interface ModuleType {
   /** Secrets used only with some settings (see the SDK's `secretWhen`). */
   secretWhen?: Record<string, Record<string, unknown>>;
   schema: JsonSchema | null;
+  /** A code host (GitHub, Azure DevOps): its repos can be a project's repos. */
+  codeHost?: CodeHostInfo | null;
+}
+/** How a code host writes its repos (see the SDK's `codeHost`). */
+export interface CodeHostInfo {
+  repoHint: string;
+  repoPattern: string;
+  issueNoun: string;
 }
 export interface FolderModule {
   name: string;

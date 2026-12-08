@@ -114,6 +114,12 @@ connector like this (its README still describes the old notification settings).
 - **Reply to source:** set `replyable: true` on the type and add `reply(origin, text)` to the
   instance. The built-in `reply-to-source` action then answers there (the Slack thread, a comment
   on the issue, the ticket). Return `{ref, url?, undo?}` for what the reply made.
+- **Code hosts:** a connector that hosts git repos (the built-in `github` and `azure-devops`) sets
+  `codeHost: {repoHint, repoPattern, issueNoun}` on the type and offers exactly the code-host tools
+  (`codeHostTools()` in `src/codehost/tools.ts`), with `pipelineSchema: codeHostPipelineSchema` and
+  `forPipeline: codeHostForPipeline`. Its repos can then be a project's repos, git workspaces can
+  check them out, and pipelines move between hosts by changing the connection. A test
+  (`test/azure-devops/search.test.ts`, "the code-host contract") checks the built-in ones match.
 - **React to source:** set `reactable: true` on the type and add `react(origin, emoji, {remove?})`
   to the instance. The built-in `react-to-source` action then adds (or removes) that emoji on the
   message the item came from. Return `{ref, undo}` when it added one, so Cancel can take it away.

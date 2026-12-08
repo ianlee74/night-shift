@@ -112,7 +112,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       for (const r of v.workspace.repos) {
         const c = s.getConfig("connector", r.connector);
         if (!c) throw bad(`The repo ${r.repo} names connection "${r.connector}", which doesn't exist.`);
-        if (c.type !== "github") throw bad(`The repo ${r.repo} names ${c.name}, which isn't a GitHub connection.`);
+        const host = e.registry.connectors.get(c.type)?.codeHost;
+        if (!host) throw bad(`The repo ${r.repo} names ${c.name}, which isn't a code connection (GitHub or Azure DevOps).`);
+        if (!new RegExp(`^(?:${host.repoPattern})$`).test(r.repo)) throw bad(`${r.repo} isn't a repo on ${c.name}: write it as ${host.repoHint}.`);
         const key = `${r.connector}:${r.repo.toLowerCase()}`;
         if (seen.has(key)) throw bad(`${r.repo} is in the project twice.`);
         seen.add(key);
@@ -217,7 +219,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const moduleTypes = () => {
     const r = e.registry;
     return [
-      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), itemData: m.itemData ?? null, pipelineSchema: schemaOf(m.pipelineSchema) })),
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), itemData: m.itemData ?? null, pipelineSchema: schemaOf(m.pipelineSchema), codeHost: m.codeHost ?? null })),
       ...[...r.functions.values()].map((m) => ({ kind: "function" as const, name: m.name, title: m.title, description: m.description, step: m.step, outputs: m.outputs, writes: m.writes ?? {}, secrets: [] as string[], secretHelp: {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
@@ -251,16 +253,20 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "project.repo-choices": {
       access: "read",
-      summary: "The repos each GitHub connection's account can reach, to add to a project, with the local checkout Night Shift knows for each ({connector?}).",
+      summary: "The repos each code connection's (GitHub, Azure DevOps) account can reach, to add to a project, with the local checkout Night Shift knows for each ({connector?}).",
       run: async (a: { connector?: string }) => {
+        // Checkouts moved from old GitHub connections, by owner/name (GitHub's only).
         const known = s.setting<Record<string, { path?: string; defaultBranch?: string }>>("github.checkouts", {});
         const out = [];
-        for (const c of s.listConfig("connector").filter((x) => x.type === "github" && x.enabled && (!a.connector || x.id === a.connector))) {
+        const hostOf = (type: string) => e.registry.connectors.get(type)?.codeHost;
+        for (const c of s.listConfig("connector").filter((x) => hostOf(x.type) && x.enabled && (!a.connector || x.id === a.connector))) {
+          const host = hostOf(c.type)!;
+          const mine = c.type === "github" ? known : {};
           try {
             const repos = (await e.gateway.callAsOwner(c.id, "account_repos", {})) as { repo: string; private: boolean; defaultBranch: string }[];
-            out.push({ connector: c.id, name: c.name, repos: repos.map((r) => ({ ...r, ...known[r.repo.toLowerCase()] })) });
+            out.push({ connector: c.id, name: c.name, type: c.type, host, repos: repos.map((r) => ({ ...r, ...mine[r.repo.toLowerCase()] })) });
           } catch (err) {
-            out.push({ connector: c.id, name: c.name, repos: [], error: (err as Error).message });
+            out.push({ connector: c.id, name: c.name, type: c.type, host, repos: [], error: (err as Error).message });
           }
         }
         return { connections: out, known };
