@@ -7,7 +7,7 @@
 .help-toc {
   position: sticky;
   top: 0;
-  max-height: calc(100vh - 120px);
+  max-height: calc(100vh - var(--titlebar-h) - 120px);
   overflow: auto;
   display: flex;
   flex-direction: column;
