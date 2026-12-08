@@ -43,7 +43,7 @@ const MODEL_FITS: Record<ModelUse, (caps: string[]) => boolean> = {
 
 function ModelSelect({ value, models, use, onChange }: { value: string; models: ModelsByProvider | null | undefined; use: ModelUse; onChange(v: string): void }) {
   const groups = Object.entries(models ?? {})
-    .map(([pid, p]) => ({ pid, name: p.name, ms: p.models.filter((m) => MODEL_FITS[use](m.capabilities)) }))
+    .map(([pid, p]) => ({ pid, name: p.name, ms: p.models.filter((m) => (!m.hidden || value === `${pid}/${m.id}`) && MODEL_FITS[use](m.capabilities)) }))
     .filter((g) => g.ms.length);
   const known = value === "auto" || groups.some((g) => value === g.pid || g.ms.some((m) => value === `${g.pid}/${m.id}`));
   return (
@@ -572,7 +572,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
               </>
             )}
             {decider && (
-              <Field label="Model" help="Auto uses the decide task's models (Settings → Models). Lists decision makers, such as TypeSafe.ai's Jev, and models that can answer one.">
+              <Field label="Model" help="Auto uses the Decisions job's chain (Settings → AI). Lists decision makers, such as TypeSafe.ai's Jev, and models that can answer one.">
                 <ModelSelect value={s.model ?? "auto"} models={ctx.models} use="decide" onChange={(model) => set({ model })} />
               </Field>
             )}

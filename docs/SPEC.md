@@ -220,7 +220,7 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
 - **Where the cost comes from:**
   - `vendor`: a billed cost the vendor reported.
   - `api-equivalent`: Claude Code on a subscription reports a cost, but it isn't billed.
-  - `price`: tokens × the owner's price for that model (Models page / `models.price`).
+  - `price`: tokens × the owner's price for that model (Settings → AI → Accounts & models / `models.price`).
   - `unknown`.
 - **Totals:** a work item's cost is the sum of every call made for it, cache tokens included. The
   canvas shows each step's average and 90th-percentile time and cost, and the overview each
@@ -231,18 +231,29 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
 No model ids are built into the app. Providers list their models at run time; the list is cached
 for a day per provider (`models.list --refresh`).
 
-- **Task kinds:** `default`, `understand` (AI Decide steps, `ctx.ai.ask`), `build`, `quick`, `deliver`,
-  `monitor`, `summarize`, `decide`, `image`.
+- **Task kinds ("jobs" in Settings → AI):** `default` (Most work), `understand` (AI Decide steps,
+  `ctx.ai.ask`), `build`, `quick`, `deliver`, `monitor`, `summarize`, `decide`, `image`.
+- **Job chains** (setting `models.routing`, `src/core/chains.ts`): each task kind has an ordered
+  list of steps `{provider, model?, maxDailyUsd?, switchBack = true}`; a kind without one uses
+  `default`'s, then the default provider (`default`'s first step, else `isDefault`). An empty list
+  turns the kind off. `models.routing` returns what's saved (`routing`) and what each kind uses
+  (`chains`); `models.set-routing` sets one.
 - **Candidates are tried in order**, and the first available one is used:
-  1. The step's `model`, when it isn't `auto`: `provider` or `provider/model`.
-  2. The app's ranked list for the task kind (`models.set-routing`), then its `default`, then the
-     default provider.
+  1. The step's `model`, when it isn't `auto`: `provider` or `provider/model` (an override). Its
+     job's other accounts follow it as fallbacks, used only while it's held by a usage limit or a
+     budget (not a sign-in problem, which waits for you). A provider test (`provider.test`) asks
+     only that provider.
+  2. Otherwise the module's preference, then the job's chain.
 - **A candidate is skipped** when:
-  - its provider is missing, paused or signed out;
+  - its provider is missing, paused, signed out or over a provider budget;
   - it can't do the call (no `run`, no `generateImage`, or `canAsk` refuses the schema);
-  - its model is no longer listed.
+  - its model is no longer listed;
+  - it would stand in for a held one and its `maxDailyUsd` is used up (below).
 
   The reason is recorded ("Claude Code / sonnet, because OpenAI is over its usage limit").
+- **Models turned off** (setting `models.hidden`, `models.offer`) aren't offered in any model list
+  and aren't picked by a module's capability request or by `newest:`. A chain that names one still
+  uses it.
 - **`newest:<prefix>`** as a model follows the newest listed model with that prefix.
 - A saved model that disappears shows under Needs attention.
 - **Capabilities** (`agent`, `ask`, `decide`, `vision`, `image-generation`, `long-context`,
@@ -271,7 +282,7 @@ for a day per provider (`models.list --refresh`).
     attention row with a **Sign in** button, and `ns provider sign-in <id>`. Sign in opens
     `claude auth login` in its own window with the instance's config folder; once the provider
     reports signed in, the held work goes on. In API-key mode there is no sign-in window: the row
-    says to enter the key in Settings → AI Providers.
+    says to enter the key in Settings → AI → Accounts & models.
   - Its model list is the family aliases (opus, sonnet, haiku), marked partial, so explicit ids
     still work.
 - **Anthropic API** (`anthropic`), by API key, through the official `@anthropic-ai/sdk`:
@@ -286,7 +297,7 @@ for a day per provider (`models.list --refresh`).
   - The key is required before any call, so the SDK never falls back to `ANTHROPIC_API_KEY` or
     other credentials on the machine. A bad key is `signed_out`; billing errors and spend limits
     are `usage_limit`; rate limits and overloads are retried, then pause it briefly.
-  - Usage includes cache reads and writes, priced from the Models page.
+  - Usage includes cache reads and writes, priced from the owner's price (Accounts & models).
   - `run` (agent runs) goes through the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) with
     the same key:
     - The run's process gets only OS variables, this key, the instance's `baseUrl`, and a config
@@ -333,28 +344,27 @@ All optional and off by default (`src/core/budgets.ts`; Settings → Budgets; `n
     any budget hold. It resumes the same session later. A run whose usage can't be priced counts
     only once it ends with a reported cost. Structured `ask` calls are short and aren't stopped
     mid-call.
-- **What counts:** cost the vendor reported, or priced from tokens on the Models page. A
+- **What counts:** cost the vendor reported, or priced from tokens at the owner's price (Accounts & models). A
   subscription's API-equivalent cost counts only when a budget's `includeEquivalent` is on. Calls
   with no known cost are counted and shown, never guessed.
 - There is no per-item or per-step cost ceiling.
 - `ns limits` lists what holds AI work now: usage-limit pauses, sign-in problems and budgets.
 
-### Provider failover
+### Standing in (failover)
 
-Each provider has an ordered `failover` list (Settings → AI Providers, "When it hits a limit"). Each
-entry is `{to, model?, tasks = [] (all), maxDailyUsd?, switchBack = true}`; pausing until the reset
-is always the implicit last step. A provider can't fail over to itself.
-- **When it applies:** only when the provider is held for its usage limit or a provider budget. A
-  sign-in problem is never failed over: the owner is asked to sign in instead (see Claude Code
-  above). Routing tries the choice first; if it's held, it walks that provider's list (and each
-  target's own list, without loops), skipping entries whose `tasks` don't include the call's task,
-  targets that can't do the call (an agent run on a provider without `run`), and entries whose
-  `maxDailyUsd` is used up by today's spend failed over from this provider. If nothing is left the
-  step waits without using a retry.
-- **Recorded:** every call made on a stand-in has `failover_from` set (in a chain, the provider it
-  directly stood in for, whose cost guard counts it), including later turns of a session kept
-  there; the reason reads "Beta, failing over because Alpha …". Usage can be split by "failover".
-  `ns limits` shows each list.
+A job's later chain steps stand in for earlier ones; waiting until a limit resets is always the
+implicit last step. (The old per-provider `failover` lists are folded into the chains at start and
+when a provider config with one is saved, e.g. imported: each entry goes right after its provider's
+step in every chain it applied to, then the list is cleared. The first time, a step without a model
+also gets the one its provider's Default model / Model for questions / Default image model picked.)
+- **When it applies:** a step is used when every earlier one was skipped. If an earlier one was
+  held (usage limit, provider budget or sign-in), the step stands in for the first held one:
+  its `maxDailyUsd` applies (today's spend on its provider standing in for that one), and the call
+  is recorded as failover. If nothing is left the step waits without using a retry.
+- **Recorded:** every call made on a stand-in has `failover_from` set (the first held provider,
+  whose spend counts against the step's cap), including later turns of a session kept there; the
+  reason reads "Beta, failing over because Alpha …". Usage can be split by "failover".
+  `ns limits` shows, for each provider, the accounts after it in some chain.
 - **Sessions in flight:** a step whose run hit a limit is retried within a minute. If the new route
   is a different provider:
   - Same type and the same `sessionScope()` (Claude Code with the same config folder, e.g.
@@ -362,8 +372,9 @@ is always the implicit last step. A provider can't fail over to itself.
   - Otherwise a **handoff**: a new session in the same folder whose prompt has the work item, a
     summary of the old transcript (task `summarize`, or its last steps if that fails; marked
     untrusted) and the step's prompt. The timeline says "Continued on X because …".
-- **Switching back:** with `switchBack` on, the next resume after the original is free goes back to
-  it (a handoff again unless the scopes match). Off, the session stays on the stand-in until it ends.
+- **Switching back:** with the stand-in step's `switchBack` on, the next resume after the original is
+  free goes back to it (a handoff again unless the scopes match). Off, the session stays on the
+  stand-in until it ends.
 - Accounts must be ones you're entitled to use under the vendor's terms; Night Shift doesn't hide or
   rotate accounts.
 

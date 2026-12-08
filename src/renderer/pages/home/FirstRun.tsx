@@ -20,7 +20,7 @@ export function FirstRun() {
             <b>Choose an AI provider</b>
             <span className="dim small">Who does the thinking. Pipeline steps never call an AI themselves: Night Shift does it through the provider you pick, and records every call and its cost.</span>
           </div>
-          <button className="primary" onClick={() => nav.go("settings", { tab: "providers" })} data-testid="first-run-provider">
+          <button className="primary" onClick={() => nav.go("settings", { tab: "ai", view: "accounts" })} data-testid="first-run-provider">
             Set up a provider
           </button>
         </li>

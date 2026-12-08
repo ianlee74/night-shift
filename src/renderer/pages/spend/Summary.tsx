@@ -198,7 +198,7 @@ function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; sta
           </table>
         )}
         <p className="dim small">
-          API-equivalent is what a subscription's usage would cost at API prices; it isn't billed. Calls with cost unknown have no price set (Settings → Models).
+          API-equivalent is what a subscription's usage would cost at API prices; it isn't billed. Calls with cost unknown have no price set (Settings → AI → Accounts &amp; models).
           {onCalls && (
             <>
               {" "}

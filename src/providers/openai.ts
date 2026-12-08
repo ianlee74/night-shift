@@ -63,12 +63,12 @@ export default defineProvider({
       model: z
         .string()
         .optional()
-        .describe("A model to fall back on for questions when Settings → Models doesn't pick one for the job. Leave empty to rely on Settings → Models alone.")
+        .describe("Used only for questions by a job step that names no model (Settings → AI picks a model for each job).")
         .meta({ title: "Default model", suggest: "model" }),
       imageModel: z
         .string()
         .optional()
-        .describe("A model to fall back on for making images when Settings → Models doesn't pick one. Leave empty to rely on Settings → Models alone.")
+        .describe("Used only for images by a job step that names no model (Settings → AI picks a model for each job).")
         .meta({ title: "Default image model", suggest: "model" }),
     }),
   create(ctx) {

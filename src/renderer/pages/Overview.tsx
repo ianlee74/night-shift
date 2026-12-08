@@ -246,13 +246,13 @@ function SystemRow({ p }: { p: Problem }) {
     kind === "provider" && p.signIn
       ? { label: busy ? "Waiting for the sign-in window…" : "Sign in", go: () => void signIn() }
       : kind === "provider"
-        ? { label: "Enter key", go: () => nav.go("settings", { tab: "providers", id }) }
+        ? { label: "Enter key", go: () => nav.go("settings", { tab: "ai", view: "accounts", id }) }
         : kind === "intake"
       ? { label: "Open pipeline", go: () => nav.go("pipelines", { id }) }
       : kind === "limit"
-        ? { label: "Open provider", go: () => nav.go("settings", { tab: "providers", id }) }
+        ? { label: "Open provider", go: () => nav.go("settings", { tab: "ai", view: "accounts", id }) }
         : kind === "model"
-          ? { label: "Open models", go: () => nav.go("settings", { tab: "models" }) }
+          ? { label: "Open models", go: () => nav.go("settings", { tab: "ai", view: "jobs" }) }
           : null;
   return (
     <li data-testid={`attention-system-${kind}`}>

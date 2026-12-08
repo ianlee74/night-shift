@@ -10,6 +10,7 @@ import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.
 import type { WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
 import { TASK_KINDS } from "../core/ai.js";
+import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
 import { EXAMPLES } from "../core/examples.js";
 import type { Capability, Price } from "../sdk/index.js";
@@ -138,7 +139,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const v = validate(kind, a.config);
         s.putConfig(kind, v);
         if (kind === "connector") await e.gateway.reset(v.id);
-        if (kind === "provider") e.ai.reset(v.id);
+        if (kind === "provider") {
+          e.ai.reset(v.id);
+          // An old-style failover list (an import) goes into the job chains.
+          if (v.failover.length) e.ai.migrateChains();
+        }
         return v;
       },
     },
@@ -149,7 +154,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const id = resolve(kind, a.id);
         if (kind === "connector") await e.gateway.reset(id);
         if (kind === "pipeline") await e.gateway.resetPipeline(id);
-        if (kind === "provider") e.ai.reset(id);
+        if (kind === "provider") {
+          e.ai.reset(id);
+          e.ai.dropProvider(id);
+        }
         if (kind === "project") {
           // Its pipelines stay, with no project; its budgets go.
           s.tx(() => {
@@ -229,18 +237,48 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "models.routing": {
       access: "read",
-      summary: "The app-wide ranked model choices for each task kind.",
-      run: () => ({ tasks: [...TASK_KINDS], routing: e.ai.routing() }),
+      summary: "Each job's chain (task kind → ordered provider/model steps, with a stand-in's daily cap and switch-back). `routing` is what's saved; `chains` is what each job uses now (its own, else the default).",
+      run: () => ({ tasks: [...TASK_KINDS], routing: e.ai.routing(), chains: Object.fromEntries(TASK_KINDS.map((t) => [t, e.ai.chain(t)])) }),
     },
     "models.set-routing": {
       access: "write",
-      summary: 'Sets the ranked choices for a task kind, e.g. {"task":"decide","choices":[{"provider":"typesafe","model":"jev-latest"}]}. Empty clears it; {"off":true} turns the task off.',
-      run: (a: { task: string; choices?: { provider: string; model?: string }[]; off?: boolean }) => {
+      summary:
+        'Sets a job chain, e.g. {"task":"build","choices":[{"provider":"claude-code","model":"opus"},{"provider":"anthropic","model":"claude-opus-5-5","maxDailyUsd":5,"switchBack":true}]}. A later step stands in while an earlier one is held, within its maxDailyUsd a day. Empty clears it (back to the default chain); {"off":true} turns the job off.',
+      run: (a: { task: string; choices?: { provider: string; model?: string; maxDailyUsd?: number; switchBack?: boolean }[]; off?: boolean }) => {
         if (!a.task) throw bad("Give a task kind.");
-        const choices = a.off ? [] : (a.choices ?? []).map((c) => ({ provider: resolve("provider", c.provider), ...(c.model ? { model: c.model } : {}) }));
+        const choices = a.off
+          ? []
+          : (a.choices ?? []).map((c) => {
+              if (c.maxDailyUsd !== undefined && !(typeof c.maxDailyUsd === "number" && c.maxDailyUsd > 0)) throw bad("maxDailyUsd is a number of dollars above 0.");
+              return {
+                provider: resolve("provider", c.provider),
+                ...(c.model ? { model: c.model } : {}),
+                ...(c.maxDailyUsd !== undefined ? { maxDailyUsd: c.maxDailyUsd } : {}),
+                ...(c.switchBack === false ? { switchBack: false } : {}),
+              };
+            });
         e.ai.setRouting(a.task, choices, !!a.off);
         return { task: a.task, choices, off: !!a.off };
       },
+    },
+    "models.offer": {
+      access: "write",
+      summary: "Turns a model on or off in every model list (off: not offered, nor picked by capability or newest:).",
+      run: (a: { provider: string; model: string; offered: boolean }) => {
+        e.ai.setOffered(resolve("provider", a.provider), a.model, a.offered !== false);
+        return { ok: true };
+      },
+    },
+    "provider.today": {
+      access: "read",
+      summary: "Each AI provider's spend today (billed dollars) and whether it's held right now.",
+      run: () =>
+        Object.fromEntries(
+          s.listConfig("provider").map((p) => {
+            const b = e.ai.blocked(p.id);
+            return [p.id, { usd: s.spend({ from: periodStart("day", Date.now()), provider: p.id }).usd, held: b ? { code: b.code, text: b.message } : null }];
+          }),
+        ),
     },
     "models.tag": {
       access: "write",

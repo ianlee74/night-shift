@@ -67,12 +67,12 @@ export default defineProvider({
       model: z
         .string()
         .optional()
-        .describe("A model to fall back on when Settings → Models doesn't pick one for the job. Leave empty to use Claude Code's own default in that case.")
+        .describe("Used only by a job step that names no model (Settings → AI picks a model for each job). Leave empty to use Claude Code's own default then.")
         .meta({ title: "Default model", suggest: "model" }),
       askModel: z
         .string()
         .optional()
-        .describe("A model to fall back on for quick questions (not agent runs) when Settings → Models doesn't pick one. Leave empty to use the default model above.")
+        .describe("Used only for questions (not agent runs) by a job step that names no model. Leave empty to use the default model above.")
         .meta({ title: "Model for questions", suggest: "model" }),
       timeoutMin: z
         .number({ error: "Enter a number" })
