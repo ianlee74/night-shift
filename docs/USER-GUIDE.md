@@ -553,6 +553,9 @@ is `kind: build`. **Mode** (`mode`):
   - **A git worktree of a repo** (`{type: git, connector, repo?, branchPrefix?}`): see
     [Git workspaces](#git-workspaces-and-git-push).
 
+  When the pipeline's project has **Every agent run works in a worktree** on, every agent run gets
+  a git worktree whatever its **Workspace** says (see [Git workspaces](#git-workspaces-and-git-push)).
+
   **Tools it may use** (`tools`) replaces the default tools, e.g. `Bash(npm test:*)`.
 
 An AI Work step leaves by `done`. It can also have **Extra outputs**: an agent picks one by ending with a
@@ -694,12 +697,19 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   left in the worktree, come to Needs you. Otherwise the item gets `branch`, `base`, `repo`,
   `head`, `worktree`, `result` (the run's summary) and `session`.
 - **Rework** resumes the same session in the same worktree, with `{feedback}`.
+- **One worktree per item and repo:** a later agent step on the same repo works in the worktree an
+  earlier step of the item made, on the same branch, rather than making another.
+- **Required by the project:** with the project's **Every agent run works in a worktree** on
+  (Settings → Projects → **Worktrees**), an agent AI Work step with no git workspace of its own
+  gets one too: of the item's `data.repo`, else the project's first repo. A step that gets its
+  worktree this way may end with no change and goes on (it doesn't come to Needs you). With no
+  repos in the project, the pipeline check reports an error and such steps fail.
 - **Clean-up:** the worktree is removed when the item is done or cancelled; one with uncommitted
   work is kept and noted on the timeline. A failed item's worktree is kept until you remove it,
   or for as long as the project's **Keep a failed item's worktree** says.
 
 **`git-push`** (an action, **Push the AI work branch**) pushes the branch of the latest AI Work step with a
-git workspace in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
+git workspace (or a worktree the project required) in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
 as an action calling `create_pr` with `head: "{branch}"`. Cancelling the item deletes a branch the
 push created. Pushing uses this PC's own git credentials, so the commits are yours.
 
@@ -1164,12 +1174,24 @@ tiles; pick a tile to change it in the panel beside them:
   **Read only** (the default) or **Read and write**. An agent run may change files only in its
   own worktree and the folders marked **Read and write**. Its file tools can still read outside
   the folders: the boundary limits changes, not reading.
-- **Services** (**+ Connection**): the connections its pipelines may use besides the ones its
+- **Services** (**+ Connection**): the connections its pipelines may use, including the ones its
   repos come from. A pipeline step or trigger using any other connection fails ("The project … can't
   use …"), and the pipeline check lists it as an error. Replies to you on your own channel are not
-  limited.
+  limited. A GitHub connection's tile says how many repos the project has from it ("no repos yet:
+  pick them" when none). Pick it to choose **Repos in <project>**: tick the repos its pipelines may
+  use from the list of repos the account can reach (**Filter, or type any owner/name**; a typed
+  `owner/name` that isn't listed gets **+ Add owner/name**). Ticked repos appear under **Code**,
+  with **Open PR** access, where you set their access, checkout and base branch. Unticking the last
+  one keeps the connection in the project, but with no repos every step and trigger on it fails.
+  **Take out of project** on a GitHub connection takes its repos out too.
 - **Runs with**:
-  - **Worktrees**: **Where they're made**: **In Night Shift's data folder** (the default), **Beside
+  - **Worktrees**: **Every agent run works in a worktree** (off by default): an AI Work agent step
+    without a git workspace of its own still gets a worktree, of the item's repo (its `repo` field)
+    or else the project's first repo. All such steps of one item share that worktree and its
+    branch, a step that makes no change goes on, and `git-push` pushes it. It needs a repo under
+    **Code** with at least **Branch** access; with no repos, the pipeline check says so. Off, only
+    steps with a git workspace get a worktree and other agent runs get an empty folder.
+    **Where they're made**: **In Night Shift's data folder** (the default), **Beside
     each checkout (<checkout>.worktrees)** or **In this folder** (**Worktree folder**). **Branches
     start with** (default `night-shift/`; a step's own **Branch prefix** wins). **At most open at
     once**: more wait their turn ("Waiting for a worktree: …"). **Keep a failed item's worktree**:

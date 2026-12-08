@@ -232,6 +232,8 @@ export class Engine {
         ),
       );
       for (const c of used) if (!connectorAllowed(project, c)) problems.push({ level: "error", message: notAllowedMessage(project, this.store.getConfig("connector", c)?.name ?? c) });
+      if (project.workspace.worktrees.required && !project.workspace.repos.length && p.steps.some((st) => st.kind === "build" && st.mode === "agent"))
+        problems.push({ level: "error", message: `${project.name} requires a worktree for every agent run, and has no repos. Add one in Settings → Projects → Code.` });
     }
     return problems;
   }
@@ -660,6 +662,22 @@ ${shape}`,
     };
   }
 
+  /**
+   * The git worktree an agent AI Work step works in: its own git workspace, or, when its project
+   * requires a worktree for every agent run, one of the item's repo (its `repo` field) or else the
+   * project's first repo.
+   */
+  private gitWorkspaceOf(w: WorkRow, step: Step, project: ProjectConfig | undefined): { connector: string; repo?: string; branchPrefix?: string; auto?: boolean } | null {
+    if (step.workspace?.type === "git") return { connector: step.workspace.connector, repo: step.workspace.repo ?? (this.itemFields(w).data as { repo?: string } | undefined)?.repo, branchPrefix: step.workspace.branchPrefix };
+    const pw = project?.workspace;
+    if (!pw?.worktrees.required) return null;
+    const wanted = (this.itemFields(w).data as { repo?: string } | undefined)?.repo;
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase() || a.toLowerCase().endsWith(`/${b.toLowerCase()}`);
+    const r = (typeof wanted === "string" && pw.repos.find((x) => same(x.repo, wanted))) || pw.repos[0];
+    if (!r) throw new Error(`${project!.name} requires a worktree for every agent run, and has no repos. Add one in Settings → Projects → Code, or turn off "Every agent run works in a worktree".`);
+    return { connector: r.connector, repo: r.repo, auto: true };
+  }
+
   private async agentBuild(w: WorkRow, b: BranchRow, step: Step, sr: number, signal: AbortSignal): Promise<StepOut> {
     const env = this.env(w);
     const st = this.state(w.id, step.id);
@@ -668,13 +686,21 @@ ${shape}`,
     let root = path.join(this.d.home, "workspaces", String(w.id), step.id);
     let ws: GitWorkspace | undefined;
     let cwd = root;
-    if (step.workspace?.type === "git") {
-      ws = st.get<GitWorkspace>("ws");
+    const git = this.gitWorkspaceOf(w, step, project);
+    // A step without a worktree of its own works in one the item already has for the same repo (one branch per item).
+    const want = (git?.repo ?? project?.workspace?.repos[0]?.repo)?.toLowerCase();
+    const shared = (s: Step) => {
+      const x = this.state(w.id, s.id).get<GitWorkspace>("ws");
+      return !!x && (want!.includes("/") ? x.repo.toLowerCase() === want : x.repo.toLowerCase().endsWith(`/${want}`)) && fs.existsSync(x.dir);
+    };
+    const owner = git && want && !st.get<GitWorkspace>("ws") ? (this.graphOf(w)?.steps.find((s) => s.id !== step.id && shared(s))?.id ?? step.id) : step.id;
+    const ost = this.state(w.id, owner);
+    if (git) {
+      ws = ost.get<GitWorkspace>("ws");
       if (!ws || !fs.existsSync(ws.dir)) {
-        const all = (await this.gateway.callAsOwner(step.workspace.connector, "repos", {}, w.id, w.pipeline, sr)) as RepoInfo[];
-        const repo = step.workspace.repo ?? (this.itemFields(w).data as { repo?: string } | undefined)?.repo;
-        const info = pickRepo(all, repo);
-        needAccess(project, step.workspace.connector, info.repo, "branch", "work in a worktree of it");
+        const all = (await this.gateway.callAsOwner(git.connector, "repos", {}, w.id, w.pipeline, sr)) as RepoInfo[];
+        const info = pickRepo(all, git.repo);
+        needAccess(project, git.connector, info.repo, "branch", "work in a worktree of it");
         // A project's cap: a new worktree waits while that many are open.
         const max = project?.workspace?.worktrees.max;
         const slot = `${w.id}:${step.id}`;
@@ -689,21 +715,22 @@ ${shape}`,
         }
         try {
           root = worktreeRoot(project, this.d.home, info.path, w.id, step.id);
-          const branch = ws?.branch ?? branchName(branchPrefixOf(step.workspace.branchPrefix, project), w.id, w.title);
-          ws = await prepareGitWorkspace({ info, root, branch, existing: !!ws?.pushed });
-          st.set("ws", ws);
+          const branch = ws?.branch ?? branchName(branchPrefixOf(git.branchPrefix, project), w.id, w.title);
+          ws = { ...(await prepareGitWorkspace({ info, root, branch, existing: !!ws?.pushed })), connector: git.connector, ...(git.auto ? { auto: true } : {}) };
+          ost.set("ws", ws);
         } finally {
           making?.delete(slot);
         }
-        this.store.event(w.id, "log", `${step.name}: made a worktree for ${ws.branch} at ${ws.dir}`);
+        this.store.event(w.id, "log", `${step.name}: made a worktree for ${ws.branch} at ${ws.dir}${git.auto ? ` (${project!.name} requires one for every agent run)` : ""}`);
       }
+      if (owner !== step.id) this.store.event(w.id, "log", `${step.name}: working in the item's worktree ${ws.dir}`);
       const setup = project?.workspace?.worktrees.setup?.trim();
       if (setup && !ws.setup) {
         this.store.event(w.id, "log", `${step.name}: running the project's setup in ${ws.dir}`);
         const r = await runSetup(setup, ws.dir, runEnvVars.env, { signal, hide: runEnvVars.hide });
         if (!r.ok) throw new Error(`The project's setup command failed in ${ws.dir}: ${r.output.slice(-600) || "no output"}`);
         ws = { ...ws, setup: true };
-        st.set("ws", ws);
+        ost.set("ws", ws);
         this.store.event(w.id, "log", `${step.name}: setup done in ${Math.round(r.ms / 1000)}s`);
       }
       cwd = ws.dir;
@@ -732,7 +759,7 @@ ${shape}`,
     if (ws) {
       const c = await commitLeftovers(ws, `${w.title} (#${w.id})`);
       if (c.conflicts.length) return { kind: "needs", type: "fn", question: `The run ended with merge conflicts still in ${ws.dir}: ${c.conflicts.join(", ")}. Resolve them there, then answer to go on.`, result: r.text };
-      if (!c.ahead) return { kind: "needs", type: "fn", question: `${step.name} made no change. It said: ${r.text.trim().slice(0, 1500) || "(nothing)"}`, result: r.text };
+      if (!c.ahead && !git?.auto) return { kind: "needs", type: "fn", question: `${step.name} made no change. It said: ${r.text.trim().slice(0, 1500) || "(nothing)"}`, result: r.text };
       Object.assign(fields, { branch: ws.branch, base: ws.base, repo: ws.repo, head: c.head, worktree: ws.dir });
     }
     const extra = step.outputs.filter((o) => o !== "done");
@@ -942,24 +969,24 @@ ${shape}`,
   /** Pushes the branch an agent build made (the latest one, or the build step named in config.step). */
   private async gitPush(w: WorkRow, step: Step, g: PipelineConfig, sr: number): Promise<StepOut> {
     const from = (step.config as { step?: string } | undefined)?.step;
-    const builds = g.steps.filter((s) => s.kind === "build" && s.workspace?.type === "git" && (!from || s.id === from));
+    const builds = g.steps.filter((s) => s.kind === "build" && (s.workspace?.type === "git" || s.mode === "agent") && (!from || s.id === from));
     const ws = builds.map((s) => ({ s, ws: this.state(w.id, s.id).get<GitWorkspace>("ws") })).find((x) => x.ws)?.ws;
-    const conn = builds.find((s) => this.state(w.id, s.id).get("ws"))?.workspace as { connector: string } | undefined;
-    if (!ws || !conn) throw new Error("There's no git branch to push: an AI Work step with a git workspace has to run first");
-    needAccess(this.projectOf(w.pipeline), conn.connector, ws.repo, "push", "push a branch");
+    const holder = builds.find((s) => this.state(w.id, s.id).get("ws"));
+    const conn = ws && holder ? { connector: ws.connector ?? (holder.workspace as { connector: string } | undefined)?.connector } : undefined;
+    if (!ws || !conn?.connector) throw new Error("There's no git branch to push: an AI Work step with a git workspace has to run first");
+    needAccess(this.projectOf(w.pipeline), conn.connector!, ws.repo, "push", "push a branch");
     this.runs.noteInput(sr, { push: { repo: ws.repo, branch: ws.branch, dir: ws.dir } });
     // Signed in as a GitHub App: commits stay yours, crediting the app's bot as co-author.
-    const co = (await this.gateway.callAsOwner(conn.connector, "co_author", {}, w.id, w.pipeline, sr).catch(() => null)) as CoAuthor | null;
+    const co = (await this.gateway.callAsOwner(conn.connector!, "co_author", {}, w.id, w.pipeline, sr).catch(() => null)) as CoAuthor | null;
     if (co?.name && co.email) {
       const c = await creditCoAuthor(ws, co);
       if (c.reworded) this.store.event(w.id, "log", `${step.name}: credited ${co.name} as co-author on ${c.reworded} commit${c.reworded === 1 ? "" : "s"}`);
       else if (c.skipped) this.store.event(w.id, "log", `${step.name}: didn't credit ${co.name} as co-author: ${c.skipped}`);
     }
     const r = await pushBranch(ws);
-    const st = builds.find((s) => this.state(w.id, s.id).get("ws"))!;
-    this.state(w.id, st.id).set("ws", { ...ws, pushed: true });
+    this.state(w.id, holder!.id).set("ws", { ...ws, pushed: true });
     if (r.created)
-      this.recordCreated(w.id, { connector: conn.connector, ref: `${ws.repo}@${ws.branch}`, title: ws.branch, role: "branch", created: true, undo: { tool: "delete_branch", input: { repo: ws.repo, branch: ws.branch }, summary: `Delete branch ${ws.branch} in ${ws.repo}` } });
+      this.recordCreated(w.id, { connector: conn.connector!, ref: `${ws.repo}@${ws.branch}`, title: ws.branch, role: "branch", created: true, undo: { tool: "delete_branch", input: { repo: ws.repo, branch: ws.branch }, summary: `Delete branch ${ws.branch} in ${ws.repo}` } });
     this.store.event(w.id, "log", `${step.name}: pushed ${ws.branch} at ${r.head.slice(0, 12)}`);
     return { kind: "output", output: "done", fields: { branch: ws.branch, head: r.head, repo: ws.repo, base: ws.base }, result: r };
   }
