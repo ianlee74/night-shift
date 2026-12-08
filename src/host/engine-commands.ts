@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
-import { eventsOf } from "../providers/claude-code.js";
+import { eventsOf as claudeEventsOf } from "../providers/claude-code.js";
+import { eventsOf as codexEventsOf } from "../providers/codex.js";
+
+/** Steps from a transcript line of either agent program (Codex lines are "thread.*", "turn.*", "item.*"). */
+const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item)\./.test(j.type) ? codexEventsOf(j) : claudeEventsOf(j));
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
 import { PipelineConfig, stepHash, type PresetConfig, type Step } from "../core/graph.js";
@@ -48,6 +52,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     const n = s.listNeeds({ open: true, workId: w.id }).find((x) => x.worker.startsWith("ask:"));
     if (!n) return null;
     const det = e.askDetails(n.id);
+    const bs = e.buildSession(w.id);
     let dir: string | null = null;
     try {
       dir = e.workDir(w.id);
@@ -62,7 +67,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       preview: det?.preview ? [det.preview.command, ...det.preview.args].join(" ") : null,
       previewRunning: e.previewRunning(w.id),
       dir,
-      session: e.buildSession(w.id)?.session ?? null,
+      session: bs?.session ?? null,
+      sessionApp: bs && s.getConfig("provider", bs.provider)?.type === "codex" ? "Codex" : "Claude Code",
       held: e.isHeld(w.id),
       chatting: e.isChatting(w.id),
     };

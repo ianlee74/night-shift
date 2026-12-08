@@ -14,7 +14,7 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | **Connector** | How Night Shift reaches one system: a folder, a Freshdesk helpdesk, a Slack workspace, a GitHub repo or project, an MCP server, a web search backend, a webhook. | `{id, name, type, config, enabled}` plus secrets |
 | **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project?, running, triggers[], steps[], edges[], retries}` |
 | **Preset** | A configured step saved in the library. Placing one copies it. | `{id, name, description?, step}` |
-| **Provider** | An AI backend instance: Claude Code, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
+| **Provider** | An AI backend instance: Claude Code, Codex, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
 | **Project** | Groups pipelines, so the app can show (and pause) one project at a time, with its own budgets. | `{id, name, description?}` |
 | **Work item** | One unit of work, stored in SQLite with its fields, branches, step runs, timeline, needs and AI calls. | |
 
@@ -135,7 +135,7 @@ question) always comes to Needs you; only a function or script that returns the 
   - a schedule key that came back (Run or Skip).
 - **Ask me** keeps the build's workspace and session. Its card shows the checklist, **Launch
   preview** (`{command, args}`, started in the work's folder, never through a shell), Open folder,
-  **Open in Claude Code** (`claude --resume`, the same session, in a window of its own; the item
+  **Open in Claude Code** / **Open in Codex** (`claude --resume` / `codex resume <thread>`, the same session, in a window of its own; the item
   is held until it closes), and a **chat** into the build's session (one message at a time, with
   the default file tools and no connectors). An answer is refused while a chat reply is still
   coming. If the owner set a connector tool in Settings → App → You, each question is also sent
@@ -219,7 +219,9 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
   `ns work step <run id>` shows one step run in full.
 - **Where the cost comes from:**
   - `vendor`: a billed cost the vendor reported.
-  - `api-equivalent`: Claude Code on a subscription reports a cost, but it isn't billed.
+  - `api-equivalent`: a subscription (Claude Code or Codex) isn't billed. Claude Code reports what
+    it would cost; Codex reports tokens only, priced like `price` below when a price is known, and
+    still marked `api-equivalent`.
   - `price`: tokens × the model's price (`AiGateway.priceOf`), for the model id the call recorded
     (the version that answered), also tried without a date suffix. The owner's price (`models.price`)
     on that id, else on an alias pointing at it, else on the version an alias points to; then the
@@ -305,6 +307,44 @@ for a day per provider (`models.list --refresh`).
     says to enter the key in Settings → AI → Accounts & models.
   - Its model list is the family aliases (opus, sonnet, haiku), marked partial, so explicit ids
     still work.
+- **Codex** (`codex`): OpenAI's Codex CLI.
+  - `ask` is `codex exec --json --ephemeral --output-schema <file>` in a neutral folder and the
+    read-only sandbox; the answer is the last `agent_message`. Codex's structured output is always
+    strict, so the schema is made strict (objects closed, every property required, optional ones
+    "or null") and the nulls are taken out of the answer. Schemas with open maps are refused
+    (`canAsk`).
+  - `run` is `codex exec --json` in the work's folder, streamed into the transcript. Every call has
+    `--ignore-user-config`, `--skip-git-repo-check` and `-c approval_policy="never"`; the system
+    prompt is `developer_instructions`; MCP servers are `-c mcp_servers.<name>={…}` with
+    `required=true` and `default_tools_approval_mode="approve"` (the bridge enforces grants).
+    Sandbox: `read-only` when every tool only reads (Read, Glob, Grep, LS, WebSearch, WebFetch) or
+    for a dry run, otherwise `workspace-write`. Tool rules aren't enforced finer than that.
+  - Codex chooses its thread ids, so Night Shift keeps its own session id and maps it to the thread
+    (`providers/<id>/threads.json`, else the transcript's `thread.started`). A resume is `codex exec
+    resume <thread>`; a session with no thread starts fresh, and so does a resume that ends without a
+    `thread.started` for any reason but a usage limit or a sign-in (Codex's error for an unknown
+    thread has no fixed text).
+  - Usage: `turn.completed` gives the thread's running total; a run's usage is the difference from
+    the total saved after its previous turn. Input excludes cached input (cache reads). It arrives
+    only at the end of the run.
+  - Auth: every call passes `-c cli_auth_credentials_store="file"`, so login, status and runs
+    (which ignore config.toml) agree on where the sign-in is. Subscription uses the sign-in in
+    `CODEX_HOME` (the **Account folder**), with
+    `CODEX_API_KEY`, `OPENAI_API_KEY` and `CODEX_ACCESS_TOKEN` removed from the child's
+    environment; API-key mode sets `CODEX_API_KEY` for that child only. Status is `codex login
+    status`; Sign in opens `codex login` in its own window.
+  - "You've hit your usage limit … try again at <time>" is `usage_limit` with that local time as
+    `resetsAt`; "Not logged in" and refresh failures are `signed_out`.
+  - Models come from `codex debug models` (hidden ones left out), marked partial.
+  - Connector `runTools` (the web-search native backend's WebSearch/WebFetch) have no Codex
+    equivalent and are dropped, with a log line.
+  - The program is looked up on each call: `codex` on the PATH. On Windows the npm shim
+    (`codex.cmd`) can't be spawned without a shell, so the real `codex.exe` is found in
+    `@openai/codex`'s platform package; failing that, the newest `codex.exe` the Codex desktop app
+    keeps under `%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\` (the folder changes when the app
+    updates).
+  - Codex's JSON output doesn't name the model; a call records the model it asked for, or none.
+  - `test/codex-live.test.ts` runs against the real Codex when `CODEX_LIVE=1`.
 - **Anthropic API** (`anthropic`), by API key, through the official `@anthropic-ai/sdk`:
   - `ask` uses the Messages API with `output_config.format` (JSON schema). Constraints the API
     doesn't support (number ranges, string lengths, item limits) are removed from the schema sent
@@ -358,7 +398,7 @@ All optional and off by default (`src/core/budgets.ts`; Settings → Budgets; `n
     call is held. A held step waits without using a retry and looks again every 5 minutes (or at
     the period's reset, if sooner), so raising the budget frees it soon.
   - **Running agent runs stop at once.** Each run reports its usage as it goes (Claude Code: per
-    API message); Night Shift prices it and adds it to what's recorded. When a budget in the run's
+    API message; Codex only when the run ends); Night Shift prices it and adds it to what's recorded. When a budget in the run's
     scope is reached — by the run itself, by spend recorded elsewhere, or by a budget lowered
     (checked every tick) — the run is stopped, what it used is recorded, and its work is held like
     any budget hold. It resumes the same session later. A run whose usage can't be priced counts
@@ -387,7 +427,7 @@ also gets the one its provider's Default model / Model for questions / Default i
   `ns limits` shows, for each provider, the accounts after it in some chain.
 - **Sessions in flight:** a step whose run hit a limit is retried within a minute. If the new route
   is a different provider:
-  - Same type and the same `sessionScope()` (Claude Code with the same config folder, e.g.
+  - Same type and the same `sessionScope()` (Claude Code with the same config folder, Codex with the same account folder, e.g.
     subscription → API key on this machine): the same session resumes.
   - Otherwise a **handoff**: a new session in the same folder whose prompt has the work item, a
     summary of the old transcript (task `summarize`, or its last steps if that fails; marked
@@ -428,7 +468,7 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags. Replyable. |
 | `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`). Replyable and reactable (React to source reacts to the request the item was taken in for, `data.requestTs`; the bot's own reactions never trigger). |
 | `github` | connector | One or more repos; open issues by label or search as intake; issue and PR tools. Replyable. See [GITHUB.md](GITHUB.md). |
-| `claude-code`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
+| `claude-code`, `codex`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
 | `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
 | `git-push` | action | Pushes the branch a git build made, never forcing. |
