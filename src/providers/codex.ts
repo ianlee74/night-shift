@@ -256,7 +256,7 @@ export default defineProvider({
       },
 
       async run(req) {
-        const e = await env();
+        const e = { ...(await env()), ...(req.env ?? {}) };
         const prior = req.resume ? threadOf(req.sessionId, req.transcriptPath) : null;
         if (req.resume && !prior) ctx.log(`session ${req.sessionId} has no Codex thread yet; starting it fresh`);
         const first = await runOnce(req, e, prior);
@@ -319,6 +319,8 @@ export default defineProvider({
       if (tools.some((t) => t === "WebSearch" || t === "WebFetch")) ctx.log("Codex runs don't get Claude Code's WebSearch/WebFetch; use a web-search connection with the Brave or Tavily backend");
       const model = req.model ?? cfg.model;
       const args = common(req.cwd, writes ? "workspace-write" : "read-only", req.system, model);
+      // The project's read-and-write folders; Codex's sandbox reads everywhere already.
+      if (writes) for (const d of req.writeDirs ?? []) args.push("--add-dir", d);
       for (const [name, s] of Object.entries(req.mcpServers)) {
         if (!/^[A-Za-z0-9_-]+$/.test(name)) continue;
         const envTable = Object.entries(s.env ?? {}).map(([k, v]) => `${toml(k)}=${toml(v)}`).join(",");
@@ -347,13 +349,17 @@ export default defineProvider({
 
       let buf = "";
       child.stdout!.setEncoding("utf8");
+      // Whole lines, so a secret value is never split between two writes.
+      const hide = req.hide?.filter((v) => v.length >= 4) ?? [];
+      const hidden = (s: string) => hide.reduce((a, v) => a.split(v).join("[secret]"), s);
       child.stdout!.on("data", (chunk: string) => {
-        out.write(chunk);
         buf += chunk;
         let i: number;
         while ((i = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, i).trim();
+          const raw = hidden(buf.slice(0, i + 1));
           buf = buf.slice(i + 1);
+          out.write(raw);
+          const line = raw.trim();
           if (line) onLine(line);
         }
       });
@@ -390,7 +396,9 @@ export default defineProvider({
         const done = (code: number) => {
           clearTimeout(timer);
           req.signal.removeEventListener("abort", onAbort);
-          if (buf.trim()) onLine(buf.trim());
+          if (buf) out.write(hidden(buf) + "\n");
+          if (buf.trim()) onLine(hidden(buf).trim());
+          st.stderr = hidden(st.stderr);
           out.write(JSON.stringify({ type: "nightshift_exit", code, stderr: st.stderr.slice(0, 2000) }) + "\n");
           out.end();
           st.code = code;

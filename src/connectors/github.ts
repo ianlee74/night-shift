@@ -31,7 +31,17 @@ export interface GitHubConfig {
   installationId?: string;
   apiBase?: string;
   mergeMethod: "merge" | "squash" | "rebase";
+  /** Set for a pipeline in a project with a workspace: how far it may go in each repo (lower-case owner/name). */
+  access?: Record<string, ProjectAccess>;
+  /** The project that narrowed the repos, for messages. */
+  project?: string;
 }
+
+type ProjectAccess = "read" | "branch" | "push" | "pr" | "merge";
+const LEVELS: ProjectAccess[] = ["read", "branch", "push", "pr", "merge"];
+/** What a write tool needs of a project's repo. Issue and comment tools need nothing more. */
+const NEEDS: Record<string, ProjectAccess> = { delete_branch: "push", create_pr: "pr", close_pr: "pr", approve_pr: "merge", merge_pr: "merge" };
+const LABEL: Record<ProjectAccess, string> = { read: "read", branch: "branch", push: "push", pr: "open PR", merge: "merge" };
 
 export interface GitHubQuery {
   /** Open issues with this label. */
@@ -68,6 +78,8 @@ export function normaliseConfig(raw: any): GitHubConfig {
     ...(raw.installationId ? { installationId: String(raw.installationId) } : {}),
     ...(raw.apiBase ? { apiBase: raw.apiBase } : {}),
     mergeMethod: raw.mergeMethod ?? "merge",
+    ...(raw.access ? { access: raw.access } : {}),
+    ...(raw.project ? { project: String(raw.project) } : {}),
   };
 }
 
@@ -125,6 +137,17 @@ export default defineConnector({
   // Each sign-in uses only its own secret and settings; the others are hidden while it's chosen.
   secretWhen: { token: { token: "secret" }, appKey: { token: "app" } },
   changedItems: "ignore",
+  // A pipeline in a project with a workspace reaches only the project's repos, each as far as the project allows.
+  pipelineSchema: (z) =>
+    z.object({
+      repos: z.array(z.object({ repo: z.string(), access: z.enum(["read", "branch", "push", "pr", "merge"]) })).default([]),
+      project: z.string().optional(),
+    }),
+  forPipeline(config: any, use: { repos: { repo: string; access: ProjectAccess }[]; project?: string }) {
+    const want = new Map(use.repos.map((r) => [r.repo.toLowerCase(), r.access]));
+    const repos = (config.repos ?? []).filter((r: { repo: string }) => want.has(String(r.repo).toLowerCase()));
+    return { ...config, repos, access: Object.fromEntries(want), project: use.project };
+  },
   configSchema: (z) =>
     z.object({
       repos: repoList(z),
@@ -212,7 +235,9 @@ export default defineConnector({
     const repoOf = (name: unknown): RepoEntry => {
       const s = String(name ?? "").trim();
       const r = s ? cfg.repos.find((x) => x.repo.toLowerCase() === s.toLowerCase() || x.short === s) : cfg.repos.find((x) => x.default);
-      if (!cfg.repos.length) throw new Error("No GitHub repos are set for this connection. Add them in Settings → Connectors.");
+      if (!cfg.repos.length)
+        throw new Error(cfg.access ? `The project${cfg.project ? ` ${cfg.project}` : ""} has none of this connection's repos. Add one in Settings → Projects.` : "No GitHub repos are set for this connection. Add them in Settings → Connectors.");
+      if (!r && cfg.access) throw new Error(`"${s}" isn't in the project${cfg.project ? ` ${cfg.project}` : ""} (it has ${cfg.repos.map((x) => x.repo).join(", ")}). Change it in Settings → Projects.`);
       if (!r) throw new Error(`"${s}" isn't one of this connection's repos (${cfg.repos.map((x) => x.repo).join(", ")})`);
       return r;
     };
@@ -400,6 +425,13 @@ export default defineConnector({
 
       async call(tool, input) {
         const a = (input ?? {}) as Record<string, any>;
+        const need = cfg.access && NEEDS[tool];
+        if (need) {
+          const repo = "ref" in a ? refIn(a.ref).repo : repoOf(a.repo).repo;
+          const have = cfg.access![repo.toLowerCase()] ?? "read";
+          if (LEVELS.indexOf(have) < LEVELS.indexOf(need))
+            throw new Error(`The project${cfg.project ? ` ${cfg.project}` : ""} lets its steps ${LABEL[have]} in ${repo}, and ${tool} needs ${LABEL[need]}. Change it in Settings → Projects.`);
+        }
         const g = await gh();
         switch (tool) {
           case "co_author":

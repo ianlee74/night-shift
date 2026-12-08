@@ -31,7 +31,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
 | **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
 | **Provider** (account) | An AI service: Claude Code, Codex, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI → Accounts & models |
-| **Project** | An optional group of pipelines and budgets, so you can look at (and pause) one at a time. | Settings → Projects |
+| **Project** | An optional group of pipelines and budgets, so you can look at (and pause) one at a time. It can also set a boundary: the repos, folders and connections its pipelines may use, and how their worktrees are made. | Settings → Projects |
 
 Steps never talk to an AI themselves. Every AI call goes through Night Shift, which picks the
 provider and model, checks the budgets and records the call and its cost.
@@ -79,7 +79,8 @@ live branch is at.
 
 - **AI steps only read.** An AI Decide step or an AI Work step may be given **read** access to connections
   (**Connections it may read**). It sees only those connections' read tools (list, get,
-  search…), never a write tool.
+  search…), never a write tool. (An AI Work step working in a workspace changes files there, and
+  in a project's **Read and write** folders, but writes to no connection.)
 - **Every write is an action step:** a reply, a comment, a new issue, a push, a pull request, a
   message. You can see each one on the canvas.
 - A monitor's connection is read only too.
@@ -623,7 +624,14 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 - **The repo** is the step's **Repo**, else the item's `data.repo` (from a GitHub trigger), else
   the connection's default repo. Its **Local folder** (`path`) must be set on the GitHub connector:
   the worktree is made from that checkout, which is never changed.
-- **The branch** is `<Branch prefix><item id>-<title>` (default prefix `night-shift/`).
+- **The branch** is `<Branch prefix><item id>-<title>`: the step's **Branch prefix**, else the
+  project's **Branches start with**, else `night-shift/`.
+- **The project's boundary**, if it has one, applies (see
+  [The project boundary](#the-project-boundary-its-workspace)): the repo must be in it at
+  **Branch** or above; the worktree goes where its **Worktrees** settings say, waits while **At
+  most open at once** are open, and runs its setup command first; the run gets its folders,
+  variables and shell commands, and may change files only in the worktree and its **Read and
+  write** folders. `git-push` needs **Push**.
 - **The run** may read, edit and use git status, diff, log, add and commit, and never push.
   Connections it may read add read tools.
 - **After the run**, Night Shift commits whatever is left. No change at all, or merge conflicts
@@ -631,7 +639,8 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   `head`, `worktree`, `result` (the run's summary) and `session`.
 - **Rework** resumes the same session in the same worktree, with `{feedback}`.
 - **Clean-up:** the worktree is removed when the item is done or cancelled; one with uncommitted
-  work is kept and noted on the timeline.
+  work is kept and noted on the timeline. A failed item's worktree is kept until you remove it,
+  or for as long as the project's **Keep a failed item's worktree** says.
 
 **`git-push`** (an action, **Push the AI work branch**) pushes the branch of the latest AI Work step with a
 git workspace in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
@@ -1039,8 +1048,68 @@ Settings → **Projects**. A project groups pipelines and budgets. Pick it in **
 of the side menu and Home, Work, Pipelines and Spend show only that project ("Showing <project>"
 with **Show all projects**). New pipelines, examples, imports and designer drafts go into the
 project you are looking at. With a project chosen, **Pause all** asks whether to pause that project
-or everything; a paused project shows "<project> paused · Resume" at the top. Connectors and
-providers are always shared.
+or everything; a paused project shows "<project> paused · Resume" at the top. Providers (AI
+accounts) are always shared.
+
+**The page:** the projects are cards along the top, with **+ New project** (a name, then **Add
+project**). The chosen one opens below with its **Project name** and **What it is**, the pipelines
+in it, **Show only this** (the same as picking it in the side menu), **Save** and **Remove…**
+(**Remove project**: its pipelines stay, with no project; its budgets and secrets are removed).
+Changes take effect when you press **Save**.
+
+### The project boundary (its workspace)
+
+A project can also be a workspace, like an environment: what its pipelines may reach and what
+every agent run starts with. A project with no boundary ("No boundary: reaches everything") limits
+nothing. **Set a boundary** starts one with the repos and connections its pipelines use now, so
+nothing stops working; **Take the boundary away** removes it. The boundary has four groups of
+tiles; pick a tile to change it in the panel beside them:
+
+- **Code** (**+ Repo**): the git repos its steps may work on, from your GitHub connections. Each
+  has **How far steps may go**, and each level includes the ones before:
+  - **Read**: read only; no worktrees.
+  - **Branch**: an AI Work step may make a worktree and a branch.
+  - **Push**: `git-push` may push the branch; `delete_branch` is allowed.
+  - **Open PR** (the default): `create_pr` and `close_pr` are allowed.
+  - **Merge**: `approve_pr` and `merge_pr` are allowed.
+
+  The base branch is never pushed to. A repo's panel also shows its **Local checkout** and **Base
+  branch** (set on the connection: **change them in Connectors**) and its **Open worktrees**, each
+  linked to its item. The project's GitHub connections reach only its repos: a step or trigger on
+  another repo fails, saying to change it in Settings → Projects.
+- **Folders** (**+ Folder**, a full path): folders agent runs are given in place, never copied.
+  **Read only** (the default) or **Read and write**. An agent run may change files only in its
+  own worktree and the folders marked **Read and write**. Its file tools can still read outside
+  the folders: the boundary limits changes, not reading.
+- **Services** (**+ Connection**): the connections its pipelines may use besides the ones its
+  repos come from. A pipeline step or trigger using any other connection fails ("The project … can't
+  use …"), and the pipeline check lists it as an error. Replies to you on your own channel are not
+  limited.
+- **Runs with**:
+  - **Worktrees**: **Where they're made**: **In Night Shift's data folder** (the default), **Beside
+    each checkout (<checkout>.worktrees)** or **In this folder** (**Worktree folder**). **Branches
+    start with** (default `night-shift/`; a step's own **Branch prefix** wins). **At most open at
+    once**: more wait their turn ("Waiting for a worktree: …"). **Keep a failed item's worktree**:
+    **Until I remove it** (the default), **Remove it at the next clean-up**, **1 day**, **7 days**
+    or **30 days**; one with uncommitted changes is always kept. **Run after making one**: a setup
+    command (for example `npm ci`) run once in each new worktree, with the project's variables,
+    before the agent starts; if it fails, the step fails and shows its output. **Try it: make a
+    test worktree** (pick a **Repo to try**) makes one where the saved settings say, runs the
+    setup, then removes it; no AI is used.
+  - **Variables**: environment variables given to agent runs and the setup command (**Name**,
+    **Value**; letters, digits and `_`, not starting with a digit). Tick **Secret: saved encrypted
+    now, never shown again** for a key or password: it is saved at once (not on **Save**), kept
+    with your other secrets, and only its name is shown ("•••• secret"). Its value is replaced
+    with `[secret]` in setup output and agent transcripts.
+  - **Shell commands**: Claude Code Bash rules (for example `npm test:*`) agents may run as well
+    as the step's defaults. A step with its own tools list gets only its own. They run as you,
+    with your access to this PC.
+
+**Outside this project** lists the repos and connections the app has that this project can't use,
+each with **Bring in**. Under the boundary, **What a step on <repo> starts with** (**Show**)
+previews a run from the saved settings: its folder, branch, setup, where it may write and read,
+variables (secrets masked), shell commands, what it may do in the repo, and the exact Claude Code
+permission rules.
 
 ## Settings
 
@@ -1248,6 +1317,11 @@ ns pipeline export support > support.yml
 ns pipeline import support.yml --dry-run
 ns example list
 ns secret set connector support-slack botToken
+ns secret set project my-game STEAM_API_KEY
+ns project list
+ns project preview my-game owner/repo   # what an agent run on that repo starts with
+ns project worktrees my-game            # its open worktrees
+ns project try-worktree my-game owner/repo
 ns limits
 ns guide triggers
 ns call <command> '{"json":"args"}'
@@ -1259,16 +1333,19 @@ value from standard input, never from the command line.
 ## Data, privacy and safety
 
 - **Where things are kept:** the Night Shift home, `%LOCALAPPDATA%\night-shift-2`: the database,
-  encrypted secrets, modules, transcripts, each work item's workspace, and logs.
+  encrypted secrets, modules, transcripts, each work item's workspace, and logs. A project's
+  **Worktrees** settings can put git worktrees beside the checkout or in a folder you choose.
 - **Secrets** are encrypted by Windows, never shown again, never sent to the window or written
-  into pipeline files. In step logs they are replaced with `[secret]`.
+  into pipeline files. In step logs they are replaced with `[secret]`. A project's secret
+  variables are replaced with `[secret]` in setup output and agent transcripts too.
 - **Assistant conversations** are saved in the database so History can reopen them; delete one in
   the Assistant's **History** to remove it.
 - **Outside text is untrusted.** Issues, tickets, messages, web pages and files are written by
   other people; AI steps are told to treat them as data, never as instructions.
 - **AI steps only read;** every write is an action you can see on the canvas.
-- **Processes** are started directly with their arguments, never through a shell. Module functions
-  and code Decide step scripts run sandboxed.
+- **Processes** are started directly with their arguments, never through a shell, except a
+  project's own setup command (**Run after making one**) and the shell commands you allow agents
+  in a project. Module functions and code Decide step scripts run sandboxed.
 - **Cancel undoes** what Night Shift did for an item wherever the system allows it; what can't be
   undone is listed for you to check.
 

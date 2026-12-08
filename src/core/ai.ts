@@ -101,6 +101,9 @@ function runRequestLog(r: ProviderRunRequest, provider: string, model?: string) 
     tools: r.tools,
     allowedTools: r.allowedTools,
     deniedTools: r.deniedTools ?? [],
+    addDirs: r.addDirs ?? [],
+    // Names only: values may be secrets.
+    env: Object.keys(r.env ?? {}),
     mcpServers: Object.keys(r.mcpServers ?? {}),
     transcript: r.transcriptPath,
   };
