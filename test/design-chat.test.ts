@@ -267,20 +267,21 @@ describe("design a pipeline", () => {
     await dz.idle();
     expect(fs.existsSync(path.join(dir, a.id))).toBe(true);
 
-    // A new chat replaces the old one and its folder.
+    // A new chat doesn't end the old one: an Assistant conversation can go back to its own.
     const b = await cmd("design.start");
-    expect(fs.existsSync(path.join(dir, a.id))).toBe(false);
-    await expect(cmd("design.show", { id: a.id })).rejects.toThrow(/gone/);
+    expect(fs.existsSync(path.join(dir, a.id))).toBe(true);
+    expect((await cmd("design.show", { id: a.id })).chat.id).toBe(a.id);
 
-    // One replaced while replying keeps its folder until the reply ends.
+    // Past 20 chats the oldest idle ones go, with their folders; one still replying stays.
     let release!: () => void;
     st.gate = new Promise((r) => (release = r));
     await cmd("design.say", { id: b.id, text: "go" });
-    await cmd("design.start");
-    expect(fs.existsSync(path.join(dir, b.id))).toBe(true);
+    for (let i = 0; i < 20; i++) await cmd("design.start");
+    await expect(cmd("design.show", { id: a.id })).rejects.toThrow(/gone/);
+    expect(fs.existsSync(path.join(dir, a.id))).toBe(false);
+    expect((await cmd("design.show", { id: b.id })).chat.replying).toBe(true);
     release();
     await dz.idle();
-    expect(fs.existsSync(path.join(dir, b.id))).toBe(false);
 
     // After a restart, leftover chat folders go; anything not named like a chat stays.
     const orphan = path.join(dir, "0b6a3c1e-1111-4222-8333-944455556666");
@@ -290,6 +291,51 @@ describe("design a pipeline", () => {
     new Designer({ engine: e, home, table: () => ({}), publish: () => {}, bridge: () => null });
     expect(fs.existsSync(orphan)).toBe(false);
     expect(fs.existsSync(path.join(dir, "notes"))).toBe(true);
+  });
+
+  it("picks up a conversation: the talk so far and the draft written earlier go with the first message", async () => {
+    const { dz, home, cmd } = setup();
+    // An earlier chat wrote the draft; then the app restarted.
+    const a = await cmd("design.start");
+    st.script = [{ tool: "write_draft", args: { id: "dz", yaml: stringifyYaml(goodDoc()) } }];
+    await cmd("design.say", { id: a.id, text: "go" });
+    await dz.idle();
+
+    const history = [
+      { who: "you", text: "I want docs written for my tickets" },
+      { who: "ai", text: "Night Shift can watch a ticket source. token ghp_abcdefghijklmnopqrstuvwxyz0123" },
+      { who: "note", text: "ignored" },
+    ];
+    const c = await cmd("design.start", { history, draft: "dz" });
+    // The draft is checked at once, so its card can show.
+    expect(c.draft).toMatchObject({ id: "dz", ok: true });
+    const edited = goodDoc();
+    edited.pipelines[0]!.name = "Edited";
+    st.script = [{ tool: "write_draft", args: { id: "dz", yaml: stringifyYaml(edited) } }];
+    await cmd("design.say", { id: c.id, text: "Call it Edited" });
+    await dz.idle();
+    const first = st.runs.at(-1)!;
+    expect(first.resume).toBe(false);
+    expect(first.prompt).toContain("Owner: I want docs written for my tickets");
+    expect(first.prompt).toContain("Assistant: Night Shift can watch a ticket source.");
+    expect(first.prompt).not.toContain("ghp_");
+    expect(first.prompt).not.toContain("ignored");
+    expect(first.prompt).toContain("dz.night-shift.yml");
+    expect(first.prompt).toContain("name: Docs");
+    expect(first.prompt.endsWith("The owner's message:\nCall it Edited")).toBe(true);
+    // It may rewrite the draft it was given.
+    expect(st.results.at(-1)).toMatchObject({ ok: true, value: { check: expect.stringMatching(/passed/) } });
+    expect(fs.readFileSync(path.join(home, "pipelines", "dz.night-shift.yml"), "utf8")).toContain("Edited");
+
+    // Later messages are just the message: the AI's session has the rest.
+    await cmd("design.say", { id: c.id, text: "thanks" });
+    await dz.idle();
+    expect(st.runs.at(-1)).toMatchObject({ resume: true, prompt: "thanks" });
+
+    // A draft that isn't there any more is left out; a bad id is refused.
+    const gone = await cmd("design.start", { draft: "nope" });
+    expect(gone.draft).toBeNull();
+    await expect(cmd("design.start", { draft: "../x" })).rejects.toThrow(/draft is a draft's id/);
   });
 
   it("won't overwrite a file it didn't write", async () => {

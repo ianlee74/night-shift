@@ -11,7 +11,13 @@ import { catalog } from "../skills/catalog.js";
 import { CommandFailure, dispatch, type CommandTable } from "./commands.js";
 
 /**
- * "Design a pipeline": the night-shift-pipeline skill's interview, run as a chat inside the app.
+ * Designing a pipeline: the night-shift-pipeline skill's interview, run inside an Assistant
+ * conversation (the Assistant's /design-pipeline, or Pipelines → Design a pipeline…). The
+ * conversation is the Assistant's and is saved in its History; this is the AI side of it.
+ *
+ * A chat can be started with the conversation so far (the owner's words and the Assistant's
+ * answers before designing began, or a whole design conversation reopened after a restart) and with
+ * the draft written earlier in it, so the AI picks up where it was.
  *
  * The AI gets no shell or file tools, only Night Shift's own: read the modules, templates, catalog
  * and what's already set up, and write one draft `<id>.night-shift.yml` into the home's `pipelines`
@@ -25,6 +31,11 @@ export const DESIGN_TASK = "default";
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_MESSAGE = 20_000;
 const MAX_YAML = 200_000;
+/** The conversation so far that a new chat is given: at most this many turns, each cut to this length. */
+const MAX_SEED_TURNS = 40;
+const MAX_SEED_CHARS = 4_000;
+/** Chats kept in memory; past this, the oldest that isn't replying goes (its conversation can start a new one). */
+const MAX_CHATS = 20;
 
 /** Values that look like a key or token, in a message or a file. */
 const SECRET_VALUE = /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(ant-)?[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
@@ -77,7 +88,7 @@ export function secretProblems(yaml: string): string[] {
 const IN_APP = `
 ## Running inside the Night Shift app
 
-You are in the app's "Design a pipeline" chat, not a terminal. The steps above still hold, with these differences:
+You are in the app's Assistant, designing a pipeline with the owner in their conversation, not in a terminal. The steps above still hold, with these differences:
 
 - You have no shell, files, \`ns\`, \`git\` or \`gh\`. Use your tools instead:
   - \`list_modules\` for \`ns call module.list\`: with no names it lists every connector type and function (name, step kind, what it's for); with \`names\` it gives those modules' exact settings (JSON Schema), tools and "what to watch" settings. Ask only for the modules you're using, a few at a time;
@@ -88,7 +99,7 @@ You are in the app's "Design a pipeline" chat, not a terminal. The steps above s
 - Never guess a module, setting or key name: look it up with \`list_modules\` (names) or \`read_catalog\` (parts) first.
 - Write Slack channels by name (\`#support\`), never by ID: Night Shift looks the name up in Slack. Don't ask the owner for channel IDs. When a Slack connector already exists, check the names with \`list_slack_channels\`; a channel Night Shift isn't in yet must be added to it (in Slack: \`/invite @the app's name\` in the channel), so list that under what must exist.
 - Save the file only with \`write_draft\` (an id and the whole YAML). It saves \`<id>.night-shift.yml\` in the pipelines folder of the Night Shift home and runs the dry-run import at once; it answers with the errors to fix or with what would be made. Fix every error and write it again until it passes. You can't save anywhere else.
-- You can't import, change settings, set secrets, or turn anything on. When the draft passes, tell the owner that the summary is under the chat and that they import it with the Import button. Never say it has been imported.
+- You can't import, change settings, set secrets, or turn anything on. When the draft passes, tell the owner that its summary is in the Draft card in the conversation and that they import it with that card's Import button. Never say it has been imported.
 - You can't create things in the owner's systems (labels, folders, channels), and apart from Slack channel names you can't check them. List what must exist instead.
 - Never ask for a secret's value, and don't repeat one if the owner pastes it. Secret names go under \`secrets:\`; the owner sets them in Settings after importing.
 `;
@@ -205,6 +216,16 @@ interface Chat {
   createdAt: number;
   /** The project the chat was started in: its AI calls are recorded for it. */
   project?: string;
+  /** Given to the AI with the first message: the conversation before this chat, and the draft it may rewrite. */
+  seed?: { history: { who: "you" | "ai"; text: string }[]; draft?: string };
+}
+
+export interface StartOptions {
+  project?: unknown;
+  /** The conversation so far, oldest first: [{who: "you" | "ai", text}]. */
+  history?: unknown;
+  /** The id of a draft written earlier in this conversation (<id>.night-shift.yml): the chat may rewrite it. */
+  draft?: unknown;
 }
 
 export interface DesignerDeps {
@@ -221,8 +242,6 @@ export interface DesignerDeps {
 export class Designer {
   private chats = new Map<string, Chat>();
   private running = new Set<Promise<unknown>>();
-  /** Chats replaced while replying: their folders go when the reply ends. */
-  private retiring = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly d: DesignerDeps) {
@@ -243,7 +262,7 @@ export class Designer {
     } catch {
       return;
     }
-    for (const name of names) if (CHAT_ID_RE.test(name) && !this.chats.has(name) && !this.retiring.has(name)) this.removeFolder(name);
+    for (const name of names) if (CHAT_ID_RE.test(name) && !this.chats.has(name)) this.removeFolder(name);
   }
 
   private removeFolder(id: string) {
@@ -263,31 +282,71 @@ export class Designer {
     while (this.running.size) await Promise.allSettled([...this.running]);
   }
 
-  start(project?: unknown) {
+  async start(o: StartOptions = {}) {
     const c: Chat = { id: randomUUID(), sessionId: randomUUID(), started: false, messages: [], draft: null, wrote: new Set(), imported: null, replying: null, createdAt: this.now() };
-    if (typeof project === "string" && this.d.engine.store.getConfig("project", project)) c.project = project;
-    // A new chat replaces the earlier ones (their drafts stay in the pipelines folder). One still replying keeps its folder until the reply ends.
-    for (const [id, old] of this.chats) {
-      this.chats.delete(id);
-      if (old.replying) this.retiring.add(id);
-      else this.removeFolder(id);
+    if (typeof o.project === "string" && this.d.engine.store.getConfig("project", o.project)) c.project = o.project;
+    const history = (Array.isArray(o.history) ? o.history : [])
+      .filter((h): h is { who: "you" | "ai"; text: string } => !!h && typeof h === "object" && ((h as { who?: unknown }).who === "you" || (h as { who?: unknown }).who === "ai") && typeof (h as { text?: unknown }).text === "string" && !!(h as { text: string }).text.trim())
+      .slice(-MAX_SEED_TURNS)
+      .map((h) => ({ who: h.who, text: scrubSecrets(h.text.length > MAX_SEED_CHARS ? `${h.text.slice(0, MAX_SEED_CHARS)}…` : h.text) }));
+    let draft: string | undefined;
+    if (o.draft !== undefined && o.draft !== null) {
+      if (typeof o.draft !== "string" || !ID_RE.test(o.draft)) throw new CommandFailure("bad_args", "draft is a draft's id: lower-case letters, digits and dashes.");
+      const file = this.draftPath(o.draft);
+      // A draft that's gone (moved or deleted) is just left out.
+      if (fs.existsSync(file)) {
+        draft = o.draft;
+        c.wrote.add(file);
+      }
     }
+    if (history.length || draft) c.seed = { history, ...(draft ? { draft } : {}) };
     this.chats.set(c.id, c);
+    // Earlier chats stay, so a conversation can go back to its own; past MAX_CHATS the oldest idle ones go.
+    for (const [id, old] of this.chats) {
+      if (this.chats.size <= MAX_CHATS) break;
+      if (old.replying || id === c.id) continue;
+      this.chats.delete(id);
+      this.removeFolder(id);
+    }
     this.sweep();
+    if (draft) await this.check(c, draft, this.draftPath(draft));
     this.changed(c);
     return this.view(c);
+  }
+
+  /** The first message of a chat that was started with the conversation so far, or a draft. */
+  private seeded(c: Chat, msg: string): string {
+    const s = c.seed;
+    if (!s) return msg;
+    const parts: string[] = [];
+    if (s.history.length) {
+      const close = (t: string) => t.replace(/<\/conversation/gi, "<\\/conversation");
+      parts.push(`Earlier in this conversation, before you joined it (for context: the owner's words, and answers from the app's Assistant or from you before the app restarted):\n<conversation>\n${s.history.map((h) => `${h.who === "you" ? "Owner" : "Assistant"}: ${close(h.text)}`).join("\n\n")}\n</conversation>`);
+    }
+    if (s.draft) {
+      let yaml = "";
+      try {
+        yaml = fs.readFileSync(this.draftPath(s.draft), "utf8");
+      } catch {
+        // gone since; the AI just writes a new one
+      }
+      if (yaml && yaml.length <= MAX_YAML && !looksSecret(yaml))
+        parts.push(`The draft written earlier in this conversation is ${s.draft}.night-shift.yml; you may rewrite it with write_draft (same id). As it is now:\n\`\`\`yaml\n${yaml.trimEnd()}\n\`\`\``);
+    }
+    parts.push(`The owner's message:\n${msg}`);
+    return parts.join("\n\n");
   }
 
   /** A chat, or the newest one; null when there's none yet. */
   show(id?: string) {
     const c = id ? this.chats.get(id) : [...this.chats.values()].at(-1);
-    if (id && !c) throw new CommandFailure("bad_args", "That chat is gone (chats last until Night Shift restarts; drafts stay in the pipelines folder).");
+    if (id && !c) throw new CommandFailure("not_found", "That chat is gone (chats last until Night Shift restarts; drafts stay in the pipelines folder).");
     return { chat: c ? this.view(c) : null, providers: this.d.engine.store.listConfig("provider").length, folder: this.folder };
   }
 
   private chat(id: unknown) {
     const c = typeof id === "string" ? this.chats.get(id) : undefined;
-    if (!c) throw new CommandFailure("bad_args", "That chat is gone; start a new one.");
+    if (!c) throw new CommandFailure("not_found", "That chat is gone; start a new one.");
     return c;
   }
 
@@ -327,7 +386,7 @@ export class Designer {
       .run(
         {},
         {
-          prompt: msg,
+          prompt: c.started ? msg : this.seeded(c, msg),
           cwd,
           system: DESIGN_SYSTEM,
           sessionId: c.sessionId,
@@ -357,8 +416,6 @@ export class Designer {
       .finally(() => {
         e.bridges.revoke(token);
         c.replying = null;
-        // Replaced while it was replying: it's done now, so it goes too.
-        if (this.retiring.delete(c.id)) this.removeFolder(c.id);
         this.changed(c);
       });
     this.running.add(reply);
@@ -449,7 +506,7 @@ export class Designer {
     c.wrote.add(file);
     return this.check(c, a.id, file).then((d) =>
       d.ok
-        ? { saved: file, check: "passed (dry run; nothing imported)", wouldMake: d.summary, next: "Tell the owner the summary is under the chat and that the Import button imports it." }
+        ? { saved: file, check: "passed (dry run; nothing imported)", wouldMake: d.summary, next: "Tell the owner the summary is in the Draft card in the conversation and that its Import button imports it." }
         : { saved: file, check: "failed", error: d.error, next: "Fix it and call write_draft again." },
     );
   }
@@ -510,7 +567,7 @@ export class Designer {
     const c = this.chat(id);
     if (c.replying) throw new CommandFailure("busy", "It's still answering; wait for the reply or stop it");
     if (!c.draft) throw new CommandFailure("bad_args", "There's no draft to import yet.");
-    if (c.imported) throw new CommandFailure("bad_args", "This draft is already imported.");
+    if (c.imported) throw new CommandFailure("bad_args", "This draft is already imported. To change that pipeline, edit it on its canvas, or ask for a draft with a new id.");
     const seen = c.draft.ok ? c.draft.hash : undefined;
     const d = await this.check(c, c.draft.id, c.draft.path);
     if (!d.ok) throw new CommandFailure("failed", `The draft doesn't pass its check: ${d.error}`);
@@ -528,13 +585,20 @@ export class Designer {
   }
 }
 
+const SECRET_VALUES = new RegExp(SECRET_VALUE.source, "g");
+const scrubSecrets = (s: string) => s.replace(SECRET_VALUES, "[secret]");
+
 const CHAT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** The chat's commands. Only these change anything, and import runs only when you call it. */
 export function designCommands(dz: Designer): CommandTable {
   return {
-    "design.start": { access: "write", summary: "Starts a new 'Design a pipeline' chat. project=<id>: its AI calls are recorded for that project.", run: (a: { project?: unknown }) => dz.start(a?.project) },
+    "design.start": {
+      access: "write",
+      summary: "Starts a pipeline design chat (the AI side of an Assistant conversation that is designing a pipeline): {project?, history?: [{who, text}], draft?}. project: its AI calls are recorded for that project. history: the conversation so far, given to the AI with the first message. draft: the id of a draft written earlier in the conversation, which it may rewrite.",
+      run: (a: StartOptions) => dz.start(a ?? {}),
+    },
     "design.show": { access: "read", summary: "A design chat (the newest when no id): messages, the checked draft, and whether a provider is set up.", run: (a: { id?: string }) => dz.show(a.id) },
     "design.say": { access: "write", summary: "Sends your message to the design chat; the reply streams on design.event.", run: (a: { id: string; text: string }) => dz.say(a.id, a.text) },
     "design.stop": { access: "write", summary: "Stops the design chat's reply.", run: (a: { id: string }) => ({ stopped: dz.stop(a.id) }) },
