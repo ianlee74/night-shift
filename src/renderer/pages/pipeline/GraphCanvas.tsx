@@ -63,6 +63,8 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   const all = boxes(pipeline);
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; x: number; y: number } | null>(null);
   const [wire, setWire] = useState<{ from: string; output: string; x1: number; y1: number; x2: number; y2: number } | null>(null);
+  // Panning: dragging the empty canvas (or with the middle button anywhere) scrolls it.
+  const [pan, setPan] = useState<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const at = (b: Box) => (drag?.id === b.id ? { ...b, x: drag.x, y: drag.y } : b);
   const shown = all.map(at);
@@ -95,8 +97,23 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
     setWire({ from: b.id, output, x1: b.x + W, y1: portY(b, i), x2: p.x, y2: p.y });
     (e.target as Element).setPointerCapture(e.pointerId);
   };
+  const startPan = (e: RPointerEvent) => {
+    const bg = e.target === e.currentTarget || e.target === ref.current?.firstElementChild;
+    if (!((e.button === 0 && bg) || e.button === 1)) return;
+    e.preventDefault();
+    const el = ref.current!;
+    setPan({ x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false });
+    el.setPointerCapture(e.pointerId);
+  };
   const move = (e: RPointerEvent) => {
-    if (drag) {
+    if (pan) {
+      const dx = e.clientX - pan.x;
+      const dy = e.clientY - pan.y;
+      if (!pan.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      ref.current!.scrollLeft = pan.left - dx;
+      ref.current!.scrollTop = pan.top - dy;
+      if (!pan.moved) setPan({ ...pan, moved: true });
+    } else if (drag) {
       const p = point(e);
       setDrag({ ...drag, x: Math.round((p.x - drag.dx) / 10) * 10, y: Math.round((p.y - drag.dy) / 10) * 10 });
     } else if (wire) {
@@ -105,7 +122,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
     }
   };
   const end = (e: RPointerEvent) => {
-    if (drag) {
+    if (pan) {
+      // A click on the empty canvas (no drag) clears the selection.
+      if (!pan.moved && e.button === 0) onSelect(null);
+      setPan(null);
+    } else if (drag) {
       const b = all.find((x) => x.id === drag.id)!;
       if (drag.x !== b.x || drag.y !== b.y) onMove?.(drag.id, drag.x, drag.y);
       setDrag(null);
@@ -128,8 +149,8 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   const selEdge = sel?.kind === "edge" ? edgeKey(sel.edge) : null;
 
   return (
-    <div className={cls("gc", mode)} ref={ref} onPointerMove={move} onPointerUp={end} onPointerDown={(e) => e.target === e.currentTarget && onSelect(null)} data-testid="graph-canvas">
-      <div className="gc-inner" style={{ width, height }} onPointerDown={(e) => e.target === e.currentTarget && onSelect(null)}>
+    <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => setPan(null)} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} data-testid="graph-canvas">
+      <div className="gc-inner" style={{ width, height }}>
         <svg className="gc-wires" width={width} height={height} aria-hidden="true">
           <defs>
             <marker id="gc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
