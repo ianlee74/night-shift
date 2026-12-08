@@ -23,7 +23,7 @@ interface Workspace {
   repos: { connector: string; repo: string; access: Access; path?: string; defaultBranch?: string }[];
   folders: { path: string; write: boolean }[];
   connectors: string[];
-  worktrees: { where: "data" | "beside" | "folder"; folder?: string; branchPrefix?: string; setup?: string; max?: number; keepFailedDays?: number };
+  worktrees: { where: "data" | "beside" | "folder"; folder?: string; branchPrefix?: string; setup?: string; max?: number; keepFailedDays?: number; required?: boolean };
   env: Record<string, string>;
   shell: string[];
 }
@@ -107,6 +107,12 @@ export function seedWorkspace(pipelines: { steps?: { connector?: string; tool?: 
 }
 
 const short = (repo: string) => repo.slice(repo.indexOf("/") + 1);
+/** Every connection in a workspace, once: the ones its repos come from, then the others. */
+const services = (ws: Workspace) => [...new Set([...ws.repos.map((r) => r.connector), ...ws.connectors])];
+type NewRepo = { connector: string; repo: string; path?: string; defaultBranch?: string };
+/** A repo added to a workspace: "Open PR" access, with the checkout Night Shift knows. */
+const withRepo = (ws: Workspace, r: NewRepo): Workspace["repos"] =>
+  ws.repos.some((x) => repoKey(x) === repoKey(r)) ? ws.repos : [...ws.repos, { connector: r.connector, repo: r.repo, access: "pr", ...(r.path ? { path: r.path } : {}), ...(r.defaultBranch ? { defaultBranch: r.defaultBranch } : {}) }];
 const repoKey = (r: { connector: string; repo: string }) => `${r.connector}\n${r.repo.toLowerCase()}`;
 /** A colour for a project's mark, from its id. */
 const hue = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
@@ -168,7 +174,7 @@ function ProjectCards(props: { projects: Project[]; pipelines: { project?: strin
               <span className="grow" />
               <span className={cls("small", paused ? "pj-warn" : "pj-ok")}>{paused ? "paused" : "running"}</span>
             </span>
-            <span className="small dim">{ws ? `${ws.repos.length} repo${ws.repos.length === 1 ? "" : "s"} · ${ws.folders.length} folder${ws.folders.length === 1 ? "" : "s"} · ${ws.connectors.length} other connection${ws.connectors.length === 1 ? "" : "s"}` : "No boundary: reaches everything"}</span>
+            <span className="small dim">{ws ? `${ws.repos.length} repo${ws.repos.length === 1 ? "" : "s"} · ${ws.folders.length} folder${ws.folders.length === 1 ? "" : "s"} · ${services(ws).length} connection${services(ws).length === 1 ? "" : "s"}` : "No boundary: reaches everything"}</span>
             <span className="small mono dim">
               {pls} pipeline{pls === 1 ? "" : "s"}
             </span>
@@ -381,11 +387,10 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Wo
   const [text, setText] = useState("");
   const on = (p: Pick) => JSON.stringify(p) === JSON.stringify(props.pick);
   const github = connectors.filter((c) => c.type === "github");
-  const viaRepos = [...new Set(ws.repos.map((r) => r.connector))];
-  const outsideConnectors = connectors.filter((c) => !ws.connectors.includes(c.id) && !viaRepos.includes(c.id));
-  const bringRepo = (r: { connector: string; repo: string; path?: string; defaultBranch?: string }) => {
-    if (ws.repos.some((x) => repoKey(x) === repoKey(r))) return props.onPick({ kind: "repo", key: repoKey(r) });
-    props.set({ repos: [...ws.repos, { connector: r.connector, repo: r.repo, access: "pr", ...(r.path ? { path: r.path } : {}), ...(r.defaultBranch ? { defaultBranch: r.defaultBranch } : {}) }] });
+  const inProject = services(ws);
+  const outsideConnectors = connectors.filter((c) => !inProject.includes(c.id));
+  const bringRepo = (r: NewRepo) => {
+    props.set({ repos: withRepo(ws, r) });
     props.onPick({ kind: "repo", key: repoKey(r) });
   };
   const bringConnector = (id: string) => {
@@ -502,18 +507,18 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Wo
             </div>
           )}
           <div className="pj-tiles">
-            {viaRepos.map((id) => (
-              <button key={id} className={cls("pj-tile", on({ kind: "connector", id }) && "on")} aria-pressed={on({ kind: "connector", id })} onClick={() => props.onPick({ kind: "connector", id })}>
-                <span>{connectors.find((c) => c.id === id)?.name ?? id}</span>
-                <span className="small dim">its repos above only</span>
-              </button>
-            ))}
-            {ws.connectors.map((id) => (
-              <button key={id} className={cls("pj-tile", on({ kind: "connector", id }) && "on")} aria-pressed={on({ kind: "connector", id })} onClick={() => props.onPick({ kind: "connector", id })}>
-                <span>{connectors.find((c) => c.id === id)?.name ?? id}</span>
-                <span className="small dim">{connectors.find((c) => c.id === id)?.type ?? "missing"}</span>
-              </button>
-            ))}
+            {inProject.map((id) => {
+              const c = connectors.find((x) => x.id === id);
+              const n = ws.repos.filter((r) => r.connector === id).length;
+              return (
+                <button key={id} className={cls("pj-tile", on({ kind: "connector", id }) && "on")} aria-pressed={on({ kind: "connector", id })} onClick={() => props.onPick({ kind: "connector", id })} data-testid={`service-${id}`}>
+                  <span>{c?.name ?? id}</span>
+                  <span className={cls("small", c?.type === "github" && !n ? "pj-warn" : "dim")}>
+                    {!c ? "missing" : c.type === "github" ? (n ? `${n} repo${n === 1 ? "" : "s"} · only these` : "no repos yet: pick them") : c.type}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -529,6 +534,7 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Wo
                 {ws.worktrees.branchPrefix ?? "night-shift/"} · {ws.worktrees.where === "folder" ? ws.worktrees.folder : ws.worktrees.where === "beside" ? "beside each checkout" : "data folder"}
               </span>
               <span className="small dim">{ws.worktrees.setup ? `setup: ${ws.worktrees.setup}` : "no setup command"}</span>
+              {ws.worktrees.required && <span className="small dim">every agent run gets one</span>}
             </button>
             <button className={cls("pj-tile", on({ kind: "variables" }) && "on")} aria-pressed={on({ kind: "variables" })} onClick={() => props.onPick({ kind: "variables" })}>
               <span>Variables</span>
@@ -662,6 +668,7 @@ function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Wo
   }
   if (pick.kind === "connector") {
     const c = props.byId(pick.id);
+    if (c?.type === "github") return <GitHubRepos key={c.id} p={props.p} c={c} ws={ws} set={set} onPick={props.onPick} />;
     const viaRepo = ws.repos.some((r) => r.connector === pick.id);
     return (
       <div className="pj-panel">
@@ -690,6 +697,99 @@ function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Wo
   return <Worktrees p={props.p} ws={ws} set={set} />;
 }
 
+/** A GitHub connection in a project: tick the repos its pipelines may use. */
+function GitHubRepos(props: { p: Project; c: Connector; ws: Workspace; set(w: Partial<Workspace>): void; onPick(p: Pick): void }) {
+  const { c, ws, set } = props;
+  const choices = useCall<RepoChoices>("project.repo-choices", { connector: c.id }, CONFIG);
+  const [filter, setFilter] = useState("");
+  // Repos unticked here stay listed, so a typed one can be ticked again.
+  const [dropped, setDropped] = useState<string[]>([]);
+  const conn = choices.data?.connections.find((x) => x.connector === c.id);
+  const mine = ws.repos.filter((r) => r.connector === c.id);
+  const ticked = (repo: string) => mine.some((r) => r.repo.toLowerCase() === repo.toLowerCase());
+  const q = filter.trim().toLowerCase();
+  // The project's own first (also ones typed in or not listed), then the rest the account can reach.
+  const rows = useMemo(
+    () => [
+      ...mine.map((r) => ({ repo: r.repo, private: conn?.repos.find((x) => x.repo.toLowerCase() === r.repo.toLowerCase())?.private, path: r.path })),
+      ...dropped.filter((d) => !ticked(d) && !conn?.repos.some((x) => x.repo.toLowerCase() === d.toLowerCase())).map((repo) => ({ repo, private: undefined, path: undefined })),
+      ...(conn?.repos ?? []).filter((r) => !ticked(r.repo)),
+    ],
+    [ws.repos, conn, dropped],
+  );
+  const shown = rows.filter((r) => !q || r.repo.toLowerCase().includes(q));
+  const LIMIT = 60;
+  const typed = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(filter.trim()) && !rows.some((r) => r.repo.toLowerCase() === q);
+  const tick = (repo: string, yes: boolean) => {
+    if (yes) {
+      const hit = conn?.repos.find((x) => x.repo.toLowerCase() === repo.toLowerCase());
+      const known = choices.data?.known[repo.toLowerCase()];
+      set({ repos: withRepo(ws, { connector: c.id, repo: hit?.repo ?? repo, path: hit?.path ?? known?.path, defaultBranch: known?.defaultBranch }) });
+    } else {
+      setDropped((d) => [...d, repo]);
+      const repos = ws.repos.filter((r) => !(r.connector === c.id && r.repo.toLowerCase() === repo.toLowerCase()));
+      // The connection stays in the project when its last repo goes.
+      set({ repos, ...(repos.some((r) => r.connector === c.id) || ws.connectors.includes(c.id) ? {} : { connectors: [...ws.connectors, c.id] }) });
+    }
+  };
+  return (
+    <div className="pj-panel">
+      <div>
+        <span className="mono small dim">connection in {props.p.name}</span>
+        <h2 className="pj-panel-title">{c.name}</h2>
+        <span className="small dim">github</span>
+      </div>
+      <p className="small dim">
+        Tick the repos this project's pipelines may use. They reach only these, each as far as its access says (pick its tile under Code to change that, its local checkout or its base
+        branch). {mine.length ? "" : "With none ticked, every step and trigger on this connection fails."}
+      </p>
+      <h3 className="pj-sub">
+        Repos in {props.p.name} ({mine.length})
+      </h3>
+      <input className="mono" aria-label="Filter repos" placeholder="Filter, or type any owner/name" value={filter} onChange={(e) => setFilter(e.target.value)} data-testid="gh-repo-filter" />
+      {typed && (
+        <button className="link small" style={{ alignSelf: "start" }} onClick={() => (tick(filter.trim(), true), setFilter(""))}>
+          + Add {filter.trim()}
+        </button>
+      )}
+      <ul className="pj-checks" aria-label="Repos">
+        {shown.slice(0, LIMIT).map((r) => (
+          <li key={r.repo}>
+            <label className="toggle">
+              <input type="checkbox" checked={ticked(r.repo)} onChange={(e) => tick(r.repo, e.target.checked)} data-testid={`gh-repo-${r.repo}`} />
+              <span className="mono">{r.repo}</span>
+              <span className="small dim">
+                {r.private === undefined ? "" : r.private ? "private" : "public"}
+                {r.path ? ` · ${r.path}` : ""}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <span className="small dim">
+        {choices.loading && !choices.data
+          ? "Asking GitHub which repos the account can reach…"
+          : conn?.error
+            ? `Couldn't list the account's repos (${conn.error}). You can still type owner/name.`
+            : shown.length > LIMIT
+              ? `${shown.length - LIMIT} more: filter to find them.`
+              : !shown.length
+                ? "No repos match."
+                : `${(conn?.repos ?? []).filter((r) => !ticked(r.repo)).length} more this account can reach.`}
+      </span>
+      <div className="row">
+        <button
+          className="danger"
+          onClick={() => (set({ repos: ws.repos.filter((r) => r.connector !== c.id), connectors: ws.connectors.filter((x) => x !== c.id) }), props.onPick({ kind: "worktrees" }))}
+        >
+          Take out of project
+        </button>
+      </div>
+      {mine.length > 0 && <span className="small dim">Taking it out takes its repos out too.</span>}
+    </div>
+  );
+}
+
 function Worktrees(props: { p: Project; ws: Workspace; set(w: Partial<Workspace>): void }) {
   const wt = props.ws.worktrees;
   const put = (w: Partial<Workspace["worktrees"]>) => props.set({ worktrees: { ...wt, ...w } });
@@ -702,6 +802,17 @@ function Worktrees(props: { p: Project; ws: Workspace; set(w: Partial<Workspace>
         <h2 className="pj-panel-title">Worktrees</h2>
         <span className="small dim">Each item's AI Work step gets its own copy of the repo to work in.</span>
       </div>
+      <label className="toggle">
+        <input type="checkbox" checked={!!wt.required} onChange={(e) => put({ required: e.target.checked || undefined })} data-testid="worktree-required" />
+        <span>Every agent run works in a worktree</span>
+      </label>
+      <span className="small dim">
+        {wt.required
+          ? props.ws.repos.length
+            ? `An AI Work agent step without a git workspace of its own still gets one: of the item's repo (its repo field), else ${props.ws.repos[0]!.repo}. An item's steps share it, on one branch.`
+            : "Add a repo under Code first: agent steps fail without one."
+          : "Off: only AI Work steps with a git workspace get a worktree; other agent runs get an empty folder."}
+      </span>
       <fieldset className="pj-radios">
         <legend className="small dim">Where they're made</legend>
         {(
