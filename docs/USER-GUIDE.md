@@ -253,8 +253,8 @@ card. Click a pipeline to open its canvas.
 
   Examples name their connections by id (`slack`, `github`). Make those in Settings → Connectors,
   or change the steps after it's made.
-- **Design a pipeline…:** opens the Assistant, ready for you to say what you want (the same as
-  typing `/design-pipeline` there). See [Designing a pipeline with the
+- **Design a pipeline…:** opens the Assistant in a new conversation, ready for you to say what
+  you want (the conversation you had open stays in History). See [Designing a pipeline with the
   Assistant](#designing-a-pipeline-with-the-assistant).
 - **Start empty…:** a **Name**, then **Make it**. Lay it out on the canvas.
 - **Import a file…:** paste a pipeline file, **Check it**, then **Import, stopped**. The result
@@ -1095,16 +1095,27 @@ set up first.
 
 ### Designing a pipeline with the Assistant
 
-**Design a pipeline…** (Pipelines) or `/design-pipeline` turns the conversation that's open into a
-pipeline design; a line under the Assistant's header says "Designing a pipeline". Type what you want
-Night Shift to do, e.g. "Watch issues labelled needs-docs in my repo and write the docs" (or put it
-right after the command: `/design-pipeline watch my support channel…`). The designer is told what
-was said earlier in the conversation, so you can talk an idea through with the Assistant first and
-then start designing.
+There are three ways to start:
+
+- **Design a pipeline…** (Pipelines) opens the Assistant in a new conversation, designing. The
+  conversation you had open stays in History (if it's still empty, it's used instead).
+- Just say so in the conversation you're having: once you tell the Assistant you want a new
+  pipeline made ("ok, let's make that a pipeline"), it summarizes what you've talked about into a
+  brief and starts the designer with it, in the same conversation. A note shows the brief. You
+  don't need to type a command. That message makes two AI calls: the Assistant's answer, then the
+  designer's first reply. If you've moved to another conversation before the answer comes, the
+  note goes in the one you asked in, with a **Design it** button that starts the designer there.
+- `/design-pipeline` turns the conversation that's open into a pipeline design. You can put what
+  you want right after it: `/design-pipeline watch my support channel…`.
+
+A line under the Assistant's header then says "Designing a pipeline". Type what you want Night
+Shift to do, e.g. "Watch issues labelled needs-docs in my repo and write the docs". The designer is
+told what was said earlier in the conversation, so you can talk an idea through with the Assistant
+first and then start designing.
 
 The designer asks about one topic at a time, then writes a draft pipeline file to the `pipelines`
 folder in the data folder and checks it with a dry run. While it works, a line says what it's doing;
-**Stop** (next to **Send**) stops its reply. Each message you send is one AI call, routed like the
+**Stop** (next to **Send**) stops its reply. Each message you send to the designer is one AI call, routed like the
 Assistant's (task kind `default`).
 
 The **Draft** card in the conversation shows what the draft would make (its pipelines and steps,

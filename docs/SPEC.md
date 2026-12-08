@@ -567,8 +567,11 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   a page to open, text to run, a command, or a change for a pipeline's editor) and the AI history; `assistant.sessions`,
   `assistant.session`, `assistant.session-archive` and `assistant.session-delete` back History.
 - **Designing a pipeline** is a mode of an Assistant conversation, started by `/design-pipeline`
-  (a skill of kind `design`) or Pipelines → Design a pipeline… (`designInAssistant` in `lib.ts`,
-  which the shell and the panel listen for). A `design` entry (`on: true|false`) marks where it
+  (a skill of kind `design`) in the open conversation; by Pipelines → Design a pipeline…
+  (`designInAssistant` in `lib.ts`, which the shell and the panel listen for) in a new one, unless
+  nothing's been typed in the open one; or by `assistant.ask` returning a `design` brief (its
+  schema's `design` field, filled when the owner asks for a new pipeline to be made), which turns
+  the conversation the answer landed in into a design and sends the brief as its first message. A `design` entry (`on: true|false`) marks where it
   starts and stops; while on, plain text goes to the host's design chat (`src/host/designer.ts`)
   instead of `assistant.ask`. That chat is the night-shift-pipeline skill run as an agent with only
   Night Shift's own tools over the MCP bridge (read modules, examples and the catalog; write one
