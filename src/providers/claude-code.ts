@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defineProvider, type Capability, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
-import { ANTHROPIC_PRICES_COPY, byVersionDesc, readAnthropicPrices, type ClaudePrice } from "./price-pages.js";
+import { ANTHROPIC_PRICES_COPY, byVersionDesc, claudeIdOf, readAnthropicPrices, withClaudePrices, type ClaudePrice } from "./price-pages.js";
 
 /**
  * Claude Code as an AI provider: `ask` is `claude -p` with a JSON schema, and `run` is a Claude Code
@@ -17,25 +17,66 @@ import { ANTHROPIC_PRICES_COPY, byVersionDesc, readAnthropicPrices, type ClaudeP
  * - Programs are spawned with argument arrays, never a shell.
  */
 
-const FAMILIES = ["opus", "sonnet", "haiku"];
+/** One row of Claude Code's own model list (the Agent SDK's `supportedModels()`). */
+export interface ClaudeCodeModel {
+  /** What `--model` takes: an alias (`opus`, `fable`), `default`, or a full model id. */
+  value: string;
+  /** The model id an alias points at now (`claude-fable-5-2`); the id itself for a full id. */
+  resolvedModel?: string;
+  /** e.g. "Fable 5.2". */
+  displayName: string;
+}
 
 /**
- * Claude Code's model list: an alias per family (`opus`, `sonnet`, `haiku`), pointing at the
- * family's highest version on the price page (what Claude Code's alias picks), then each family's
- * versions, newest first. Claude Code accepts either.
+ * Night Shift's list from Claude Code's: each alias (`fable` → claude-fable-5-2, titled "Claude
+ * Fable (newest)"), then the versions, including those the aliases point at. `default` is left
+ * out (an empty model setting already means Claude Code's default). Prices come from Anthropic's
+ * price page; an alias has its version's.
  */
-export function claudeCodeModels(rows: ClaudePrice[], from: "vendor" | "built-in"): ModelInfo[] {
+export function claudeCodeModels(listed: ClaudeCodeModel[], prices: ClaudePrice[], from: "vendor" | "built-in"): ModelInfo[] {
   const caps: Capability[] = ["agent", "ask", "vision"];
+  const titleOf = (n: string) => (/^claude/i.test(n) ? n : `Claude ${n}`);
   const aliases: ModelInfo[] = [];
-  const versions: ModelInfo[] = [];
-  for (const family of FAMILIES) {
-    const vs = rows.filter((r) => r.family === family).sort(byVersionDesc);
-    const top = vs[0];
-    aliases.push({ id: family, title: `Claude ${family[0]!.toUpperCase()}${family.slice(1)} (newest)`, capabilities: caps, family, ...(top ? { aliasOf: top.id, price: top.price, priceFrom: from } : {}) });
-    for (const v of vs) versions.push({ id: v.id, title: v.name, capabilities: caps, family, price: v.price, priceFrom: from });
+  const versions = new Map<string, ModelInfo>();
+  for (const m of listed) {
+    if (m.value === "default") continue;
+    const name = titleOf(m.displayName);
+    const family = claudeIdOf(name)?.family;
+    const fam = family ? { family } : {};
+    const target = m.resolvedModel && m.resolvedModel !== m.value ? m.resolvedModel : undefined;
+    if (!target) {
+      if (!versions.has(m.value)) versions.set(m.value, { id: m.value, title: name, capabilities: caps, ...fam });
+      continue;
+    }
+    const label = family ? `${family[0]!.toUpperCase()}${family.slice(1)}` : m.value;
+    aliases.push({ id: m.value, title: `Claude ${label} (newest)`, capabilities: caps, aliasOf: target, ...fam });
+    if (!versions.has(target)) versions.set(target, { id: target, title: name, capabilities: caps, ...fam });
   }
-  return [...aliases, ...versions];
+  const priced = withClaudePrices([...versions.values()], prices, from);
+  const byId = new Map(priced.map((v) => [v.id, v]));
+  const sortKey = (v: ModelInfo) => claudeIdOf(v.title ?? "")?.version ?? [];
+  priced.sort((a, b) => (a.family ?? "").localeCompare(b.family ?? "") || byVersionDesc({ version: sortKey(a) }, { version: sortKey(b) }));
+  const pricedAliases = aliases.map((a) => {
+    const v = byId.get(a.aliasOf!);
+    return { ...a, ...(v?.family && !a.family ? { family: v.family } : {}), ...(v?.price ? { price: v.price, priceFrom: v.priceFrom } : {}) };
+  });
+  return [...pricedAliases, ...priced];
 }
+
+/** The Agent SDK's `query`, as used here to ask Claude Code for its models; swappable in tests. */
+type ModelsQuery = (p: { prompt: AsyncIterable<never>; options: Record<string, unknown> }) => { supportedModels(): Promise<ClaudeCodeModel[]>; close?(): void };
+const sdkQuery = async () => (await import("@anthropic-ai/claude-agent-sdk")).query as unknown as ModelsQuery;
+let loadModelsQuery: () => Promise<ModelsQuery> = sdkQuery;
+export function setModelsQuery(q: ModelsQuery | null): void {
+  loadModelsQuery = q ? async () => q : sdkQuery;
+}
+
+/** A prompt stream that sends nothing until stopped: Claude Code starts and answers, but no turn is run. */
+async function* idle(signal: AbortSignal): AsyncGenerator<never> {
+  await new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
+}
+
+const LIST_TIMEOUT_MS = 60_000;
 
 export const DEFAULT_RUN_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"];
 const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch"]);
@@ -232,11 +273,47 @@ export default defineProvider({
         return finish(first);
       },
 
+      // Claude Code also takes full model ids it doesn't list, so the list isn't every id it accepts.
       modelsComplete: false,
-      /** Its family aliases (Claude Code resolves them itself) and each family's versions, priced from Anthropic's price page. */
+      /**
+       * The models Claude Code itself offers this sign-in (as its /model picker does), asked of the
+       * configured program with this instance's account; no prompt is sent. Priced from Anthropic's
+       * price page.
+       */
       async listModels() {
+        const e = await env();
+        const stop = new AbortController();
+        let failed: Error | undefined;
+        const q = (await loadModelsQuery())({
+          prompt: idle(stop.signal),
+          options: {
+            cwd: neutralDir(),
+            env: e,
+            settingSources: [],
+            abortController: stop,
+            spawnClaudeCodeProcess: (o: { args: string[]; cwd?: string; env: NodeJS.ProcessEnv; signal?: AbortSignal }) => {
+              const child = spawn(file!, [...pre, ...o.args], { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+              child.once("error", (err) => (failed = (err as NodeJS.ErrnoException).code === "ENOENT" ? notFound() : err));
+              return child;
+            },
+          },
+        });
+        let timer: NodeJS.Timeout | undefined;
+        let listed: ClaudeCodeModel[];
+        try {
+          listed = await Promise.race([
+            q.supportedModels(),
+            new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`Claude Code didn't list its models within ${LIST_TIMEOUT_MS / 1000} seconds`)), LIST_TIMEOUT_MS))),
+          ]);
+        } catch (err) {
+          throw failed ?? classify((err as Error).message) ?? err;
+        } finally {
+          clearTimeout(timer);
+          stop.abort();
+          q.close?.();
+        }
         const read = await readAnthropicPrices(ctx.log);
-        return claudeCodeModels(read ?? ANTHROPIC_PRICES_COPY, read ? "vendor" : "built-in");
+        return claudeCodeModels(listed, read ?? ANTHROPIC_PRICES_COPY, read ? "vendor" : "built-in");
       },
 
       async status() {
