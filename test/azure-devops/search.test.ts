@@ -100,3 +100,58 @@ describe("the code-host contract", () => {
     }
   });
 });
+
+describe("the same calls on both hosts", () => {
+  it("give results with the same fields (Azure DevOps may add its own)", async () => {
+    const { FakeGitHub } = await import("../github/fakes.js");
+    const { setGitHubFactoryForTests } = await import("../../src/github/client.js");
+    const { setAzureDevOpsFetchForTests } = await import("../../src/azure-devops/client.js");
+    const { FakeAzureDevOps } = await import("./fake.js");
+    const gh = new FakeGitHub("bot");
+    setGitHubFactoryForTests(() => gh.asGitHub());
+    const az = new FakeAzureDevOps();
+    setAzureDevOpsFetchForTests(az.fetch);
+    try {
+      const host = async (m: typeof github | typeof ado, config: Record<string, unknown>, repo: string, secrets: Record<string, string> = {}) =>
+        (await m.create({
+          id: m.type,
+          name: m.title,
+          config: m.forPipeline!((m.configSchema!(z as never) as z.ZodType).parse(config), { repos: [{ repo, access: "merge" }], project: "P" }),
+          secret: async (n) => secrets[n],
+          log: () => {},
+          z: z as never,
+        })) as ConnectorImpl;
+      const g = await host(github, {}, "o/app");
+      const a = await host(ado, { organization: "org" }, "Game/App", { token: "pat" });
+      gh.addIssue("o/app", 1);
+      gh.addPR({ repo: "o/app", number: 2 });
+      az.addItem(1);
+      az.addPR(2, { head: "a".repeat(40) });
+
+      // The same pipeline steps, only the refs differ: each host's own forms.
+      const calls: [string, Record<string, unknown>, Record<string, unknown>][] = [
+        ["get_issue", { ref: "o/app#1" }, { ref: "Game#1" }],
+        ["get_pr", { ref: "o/app#2" }, { ref: "Game/App!2" }],
+        ["list_prs", {}, {}],
+        ["list_issues", {}, {}],
+        ["comment", { ref: "o/app#1", body: "hi" }, { ref: "Game#1", body: "hi" }],
+        ["create_issue", { title: "T", body: "B" }, { title: "T", body: "B" }],
+        ["create_pr", { head: "x", title: "T", body: "B" }, { head: "x", title: "T", body: "B" }],
+        ["merge_pr", { ref: "o/app#2" }, { ref: "Game/App!2" }],
+        ["repos", {}, {}],
+        ["repo_info", {}, {}],
+        ["viewer", {}, {}],
+      ];
+      const keys = (v: unknown): string[] => Object.keys((Array.isArray(v) ? v[0] : v) ?? {}).sort();
+      for (const [tool, gin, ain] of calls) {
+        const gk = keys(await g.call(tool, gin));
+        const ak = keys(await a.call(tool, ain));
+        expect(gk.length, tool).toBeGreaterThan(0);
+        expect(gk.filter((k) => !ak.includes(k)), `${tool}: fields GitHub has and Azure DevOps lacks`).toEqual([]);
+      }
+    } finally {
+      setGitHubFactoryForTests(null);
+      setAzureDevOpsFetchForTests(null);
+    }
+  });
+});

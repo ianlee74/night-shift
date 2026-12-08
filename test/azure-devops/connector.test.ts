@@ -130,7 +130,9 @@ describe("Azure DevOps connector tools", () => {
     const r = (await impl.call("create_issue", { repo: "app", title: "Crash", body: "It crashes", labels: ["backlog"] })) as { ref: string };
     const w = f.items.at(-1)!;
     expect(r.ref).toBe(`Game#${w.id}`);
-    expect(w).toMatchObject({ type: "Bug", title: "Crash", description: "It crashes", tags: ["backlog"] });
+    // A Bug's body is its Repro Steps: that's what its form shows.
+    expect(w).toMatchObject({ type: "Bug", title: "Crash", repro: "It crashes", description: "", tags: ["backlog"] });
+    expect(await impl.call("get_issue", { ref: r.ref })).toMatchObject({ body: "It crashes" });
     f.addItem(8, { description: "<p>Old <b>rich</b> body</p>" });
     const u = (await impl.call("update_issue", { ref: "Game#8", body: "New body" })) as { undo: { input: { body: string } } };
     expect(f.items.find((x) => x.id === 8)!.description).toBe("New body");
@@ -264,5 +266,36 @@ describe("Azure DevOps helpers", () => {
     expect(checksOf([{ status: "approved" }, { status: "notApplicable" }])).toEqual({ checks: "SUCCESS", blocked: false });
     expect(checksOf([{ status: "queued", configuration: { isBlocking: false } }])).toEqual({ checks: "PENDING", blocked: false });
     expect(checksOf([{ status: "rejected" }])).toEqual({ checks: "FAILURE", blocked: true });
+  });
+});
+
+describe("Azure DevOps merging never guesses", () => {
+  it("refuses when the branch policies can't be read, and throws when completion is rejected", async () => {
+    const { impl } = await connector();
+    f.addPR(1, { head: "h1" });
+    const real = f.fetch;
+    setAzureDevOpsFetchForTests(async (input, init) => (String(input).includes("/policy/evaluations") ? new Response(JSON.stringify({ message: "denied" }), { status: 403 }) : real(input, init)));
+    const strict = await connector();
+    await expect(strict.impl.call("merge_pr", { ref: `${A}!1` })).rejects.toThrow(/couldn't read its branch policies/);
+    // Reading a PR still works without them.
+    expect(await strict.impl.call("get_pr", { ref: `${A}!1` })).toMatchObject({ checks: null });
+
+    setAzureDevOpsFetchForTests(async (input, init) => {
+      const res = await real(input, init);
+      if ((init?.method ?? "GET") === "PATCH") {
+        const p = f.prs.find((x) => x.id === 1)!;
+        p.status = "active";
+        p.mergeStatus = "rejectedByPolicy";
+        return new Response(JSON.stringify({ ...(await res.json()), status: "active", mergeStatus: "rejectedByPolicy" }), { status: 200 });
+      }
+      return res;
+    });
+    const rejected = await connector();
+    await expect(rejected.impl.call("merge_pr", { ref: `${A}!1` })).rejects.toThrow(/merge status is rejectedByPolicy/);
+    void impl;
+  });
+
+  it("puts back a rich-text body as it was", () => {
+    expect(textToHtml("<p>a</p><ul><li>b</li></ul>")).toBe("<p>a</p><ul><li>b</li></ul>");
   });
 });
