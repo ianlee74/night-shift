@@ -17,7 +17,7 @@ import { defineProvider, type AskRequest } from "../src/sdk/index.js";
  * commands only, makes one AI call through the engine's AI layer, and reports what was recorded.
  */
 
-const st = { asks: [] as AskRequest[], answer: "Two items failed.", changes: undefined as unknown };
+const st = { asks: [] as AskRequest[], answer: "Two items failed.", changes: undefined as unknown, design: undefined as unknown };
 const provider = defineProvider({
   kind: "provider",
   type: "as-ai",
@@ -25,7 +25,7 @@ const provider = defineProvider({
   create: () => ({
     ask: async (req) => {
       st.asks.push(req);
-      return { value: { answer: st.answer, ...(st.changes !== undefined ? { changes: st.changes } : {}) }, model: "as-model-1", usage: { inputTokens: 1200, outputTokens: 80, costUsd: 0.0042, costSource: "vendor" as const } };
+      return { value: { answer: st.answer, ...(st.changes !== undefined ? { changes: st.changes } : {}), design: st.design ?? "" }, model: "as-model-1", usage: { inputTokens: 1200, outputTokens: 80, costUsd: 0.0042, costSource: "vendor" as const } };
     },
   }),
 });
@@ -42,6 +42,7 @@ afterEach(() => {
 function setup({ withProvider = true } = {}) {
   st.asks = [];
   st.changes = undefined;
+  st.design = undefined;
   const logged: string[] = [];
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-assistant-"));
   dirs.push(home);
@@ -198,6 +199,21 @@ describe("assistant.ask", () => {
     // The call's provider, model, tokens and cost go to the host log (the panel doesn't keep a total).
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatch(/^assistant: question · ai\/as-model-1 · \d+ in \/ \d+ out · \$0\.0042 \(\w[\w-]*\) · \d+ms · call #\d+$/);
+  });
+
+  it("hands a new pipeline to the designer with a brief, instead of pointing to /design-pipeline", async () => {
+    const { run } = setup();
+    st.design = "  Watch #support in Slack; draft a reply to each question; ask me before sending.  ";
+    const r = await run("assistant.ask", { text: "Great, make me that pipeline", history: [{ who: "you", text: "I want help with support questions" }] });
+    expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    expect(r.result.design).toBe("Watch #support in Slack; draft a reply to each question; ask me before sending.");
+    const req = st.asks.at(-1)!;
+    expect(JSON.stringify(req.jsonSchema)).toContain('"design"');
+    expect(req.system).toMatch(/don't tell them to type \/design-pipeline/);
+    // Nothing asked for: no brief.
+    st.design = "";
+    const q = await run("assistant.ask", { text: "what is a trigger?" });
+    expect(q.result).not.toHaveProperty("design");
   });
 
   it("keeps attached data from closing its own tag", () => {

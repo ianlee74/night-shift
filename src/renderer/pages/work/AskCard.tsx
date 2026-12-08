@@ -65,7 +65,7 @@ export function AskCard({ id, v, onDone, plain }: { id: number; v: AskCardData; 
             title="Continues the AI work session in a window of its own. Night Shift won't run it until you close that window."
             onClick={() => void act.run(() => call("ask.open-session", { id }), "Opened. Close that window when you're done.").then(onDone)}
           >
-            Open in Claude Code
+            Open in {v.sessionApp ?? "Claude Code"}
           </button>
         )}
       </div>

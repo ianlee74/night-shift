@@ -69,7 +69,7 @@ export function App() {
     [],
   );
 
-  // Pipelines → Design a pipeline… opens the Assistant (which starts designing).
+  // Pipelines → Design a pipeline… opens the Assistant (which starts a new conversation, designing).
   useEffect(() => onDesignInAssistant(() => setPalette(true)), []);
 
   useEffect(() => {

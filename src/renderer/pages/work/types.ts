@@ -71,6 +71,8 @@ export interface AskCardData {
   previewRunning: boolean;
   dir: string | null;
   session: string | null;
+  /** The app the session opens in ("Claude Code", "Codex"). */
+  sessionApp?: string;
   held: boolean;
   /** A reply to your chat message is coming. */
   chatting?: boolean;
