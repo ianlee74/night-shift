@@ -43,6 +43,7 @@ export const notes = {
   secretWhen: {},                     // e.g. { apiKey: { auth: "key" } }: shown only while auth is "key"
   changedItems: "ignore",             // default for items that change after intake: ignore | new | append
   wholeResults: false,                // true: each poll returns every match (a search), with `complete`
+  hideable: false,                    // true: the instance has hide(link), for a trigger's hidePrevious
   configSchema: (z) => z.object({ dir: z.string().min(1) }),
   intakeQuery: (z) => z.object({ pattern: z.string().default("*.txt") }),  // what a trigger watches
   create(ctx) {                       // ctx: {id, name, config, secret, log, z, changed?}

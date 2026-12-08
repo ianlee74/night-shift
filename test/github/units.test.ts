@@ -112,6 +112,32 @@ describe("GitHub client limits", () => {
     expect(capped.complete).toBe(false);
   });
 
+  it("marks minimized comments, and minimizes one by its node id", async () => {
+    const posted: { url: string; body: unknown }[] = [];
+    const { gh } = client((url, init) => {
+      if (url.includes("/graphql")) {
+        const body = JSON.parse(String(init.body)) as { query: string; variables: unknown };
+        posted.push({ url, body: body.variables });
+        if (body.query.includes("minimizeComment")) return json({ data: { minimizeComment: { minimizedComment: { isMinimized: true } } } });
+        return json({ data: { repository: { issueOrPullRequest: { comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ databaseId: 1, isMinimized: true }, { databaseId: 2, isMinimized: false }] } } } } });
+      }
+      if (url.includes("/issues/comments/7")) return json({ id: 7, node_id: "IC_seven" });
+      if (url.includes("/issues/comments/8")) return json({ message: "Not Found" }, 404);
+      return json([
+        { id: 1, body: "old", created_at: "a", updated_at: "a", user: { login: "bot[bot]" } },
+        { id: 2, body: "new", created_at: "b", updated_at: "b", user: { login: "me" } },
+      ]);
+    });
+    const g = await gh;
+    expect((await g.listComments("o/r", 3)).map((c) => [c.id, c.user, c.minimized])).toEqual([
+      [1, "bot[bot]", true],
+      [2, "me", false],
+    ]);
+    expect(await g.minimizeComment("o/r", 7)).toBe(true);
+    expect(posted.at(-1)!.body).toEqual({ id: "IC_seven" });
+    expect(await g.minimizeComment("o/r", 8)).toBe(false);
+  });
+
   it("pauses a bucket on a secondary rate limit and fails fast until it lifts", async () => {
     let n = 0;
     const { gh, seen, clock } = client((url) => {

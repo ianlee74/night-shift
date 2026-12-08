@@ -22,6 +22,8 @@ export interface InspectorCtx {
   codeHost?(type: string): boolean;
   /** Whether a connector type's checks return every match, so its triggers can notice items leaving and coming back. */
   wholeResults?(type: string): boolean;
+  /** Whether a connector type can hide what an earlier run posted (GitHub: minimize its comments). */
+  hideable?(type: string): boolean;
   edit: boolean;
   /** The draft has unsaved changes. */
   dirty?: boolean;
@@ -797,6 +799,11 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                   <option value="new">Run it again as a new item</option>
                   <option value="ignore">Ignore it</option>
                 </select>
+              </Field>
+            )}
+            {conn && ctx.hideable?.(conn.type) && (
+              <Field label="On a rerun, hide what the last run posted" help="When an item runs again (it came back, or Run again), the comments the last run posted on it are first hidden as outdated. They stay in the thread, collapsed.">
+                <input type="checkbox" checked={!!t.hidePrevious} onChange={(e) => set({ hidePrevious: e.target.checked || undefined })} data-testid="hide-previous" />
               </Field>
             )}
           </>

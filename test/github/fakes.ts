@@ -260,6 +260,18 @@ export class FakeGitHub {
         self.writes.push(`close-pr ${repo}#${n}`);
         self.pr(repo, n)!.state = "CLOSED";
       },
+      async minimizeComment(repo, id) {
+        for (const [k, list] of self.comments) {
+          if (!k.startsWith(`${repo}#`)) continue;
+          const c = list.find((x) => x.id === id);
+          if (c) {
+            self.writes.push(`minimize-comment ${id}`);
+            c.minimized = true;
+            return true;
+          }
+        }
+        return false;
+      },
       async deleteComment(repo, id) {
         self.writes.push(`delete-comment ${id}`);
         for (const [k, list] of self.comments) if (k.startsWith(`${repo}#`)) self.comments.set(k, list.filter((c) => c.id !== id));
