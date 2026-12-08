@@ -78,6 +78,8 @@ export function normaliseConfig(raw: any): AzureDevOpsConfig {
 
 interface WorkItem {
   id: number;
+  /** The raw fields, to tell where its body lives. */
+  fields: Record<string, unknown>;
   project: string;
   type: string;
   title: string;
@@ -102,6 +104,12 @@ interface PR extends PrFacts {
   url: string;
 }
 
+const REPRO = "Microsoft.VSTS.TCM.ReproSteps";
+/** Where a work item's body lives: a Bug shows Repro Steps on its form (Agile, Scrum, CMMI), not Description. */
+export const bodyField = (type: string, fields: Record<string, unknown>) => (type.toLowerCase() === "bug" || (REPRO in fields && !("System.Description" in fields)) ? REPRO : "System.Description");
+/** Merge statuses that mean a completion won't happen. */
+const FAILED_MERGE = ["rejectedByPolicy", "conflicts", "failure"];
+
 const identity = (v: any): string => (v && typeof v === "object" ? (v.uniqueName ?? v.displayName ?? "") : typeof v === "string" ? (/<([^>]+)>/.exec(v)?.[1] ?? v) : "");
 const branchOf = (ref: string | undefined) => (ref ?? "").replace(/^refs\/heads\//, "");
 const enc = encodeURIComponent;
@@ -125,7 +133,8 @@ export function htmlToText(html: string): string {
 
 /** Text as Azure DevOps rich text: escaped, with its line breaks. Text that already is HTML is kept. */
 export function textToHtml(text: string): string {
-  if (/^\s*<([a-z][a-z0-9]*)[\s>][\s\S]*<\/\1>\s*$/i.test(text)) return text;
+  // Rich text already (e.g. an undo putting back an old body like <p>…</p><ul>…</ul>): starts with a tag and ends with a closing one.
+  if (/^\s*<[a-z][a-z0-9]*[\s>/]/i.test(text) && /<\/[a-z][a-z0-9]*>\s*$/i.test(text)) return text;
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -261,7 +270,7 @@ export default defineConnector({
     };
     const req = async <T = any>(method: string, path: string, body?: unknown, o?: { contentType?: string; version?: string; allow404?: boolean }) => (await ado()).request<T>(method, path, body, o);
     const viewer = () => {
-      me ??= req("GET", "/_apis/connectionData", undefined, { version: "7.1-preview" }).then((j: any) => {
+      me ??= req("GET", "/_apis/connectionData", undefined, { version: "7.1-preview.1" }).then((j: any) => {
         const u = j?.authenticatedUser ?? {};
         return { id: String(u.id ?? ""), login: String(u.properties?.Account?.$value ?? u.providerDisplayName ?? "") };
       });
@@ -312,10 +321,11 @@ export default defineConnector({
       const project = String(f["System.TeamProject"] ?? "");
       return {
         id: j.id,
+        fields: f,
         project,
         type: String(f["System.WorkItemType"] ?? ""),
         title: String(f["System.Title"] ?? ""),
-        html: String(f["System.Description"] ?? f["Microsoft.VSTS.TCM.ReproSteps"] ?? ""),
+        html: String((bodyField(String(f["System.WorkItemType"] ?? ""), f) === REPRO ? f[REPRO] : f["System.Description"]) ?? f["System.Description"] ?? f[REPRO] ?? ""),
         status: String(f["System.State"] ?? ""),
         tags: String(f["System.Tags"] ?? "")
           .split(";")
@@ -416,13 +426,19 @@ export default defineConnector({
       const r = await req("GET", `${repoPath(repo)}/pullrequests?${q}`);
       return ((r?.value ?? []) as any[]).map((j) => readPR(j, repo));
     };
-    const prChecks = async (p: PR) => {
+    /** Branch policies as checks. Reading them fails quietly (no checks) unless `strict`: the merge gate never guesses. */
+    const prChecks = async (p: PR, strict = false) => {
       if (!p.projectId || p.state !== "OPEN") return { checks: null, blocked: false };
-      const r = await req("GET", `/${enc(p.project)}/_apis/policy/evaluations?artifactId=${enc(`vstfs:///CodeReview/CodeReviewId/${p.projectId}/${p.number}`)}`, undefined, { version: "7.1-preview.1" }).catch(() => null);
+      const read = req("GET", `/${enc(p.project)}/_apis/policy/evaluations?artifactId=${enc(`vstfs:///CodeReview/CodeReviewId/${p.projectId}/${p.number}`)}`, undefined, { version: "7.1-preview.1" });
+      const r = strict
+        ? await read.catch((e) => {
+            throw new Error(`Can't merge ${prRefOf(p.repo, p.number)}: couldn't read its branch policies (${(e as Error).message}). The token needs Code (status).`);
+          })
+        : await read.catch(() => null);
       return checksOf((r?.value ?? []) as any[]);
     };
-    const prSummary = async (p: PR, withChecks = true): Promise<PRSummary> => {
-      const c = withChecks ? await prChecks(p) : { checks: null, blocked: false };
+    const prSummary = async (p: PR, withChecks = true, strict = false): Promise<PRSummary> => {
+      const c = withChecks ? await prChecks(p, strict) : { checks: null, blocked: false };
       const mergeable = p.mergeStatus === "conflicts" ? "CONFLICTING" : p.mergeStatus === "succeeded" ? "MERGEABLE" : "UNKNOWN";
       const mergeState =
         p.state !== "OPEN" ? p.state : p.draft ? "DRAFT" : mergeable === "CONFLICTING" ? "DIRTY" : c.blocked || p.reviewDecision === "CHANGES_REQUESTED" ? "BLOCKED" : mergeable === "MERGEABLE" ? "CLEAN" : "UNKNOWN";
@@ -522,7 +538,7 @@ export default defineConnector({
       const r = repoOf(repo);
       const base = await defaultBranch(r);
       const p = await getPR(r.repo, number);
-      const s = await prSummary(p);
+      const s = await prSummary(p, true, true);
       const fails: string[] = [];
       if (p.state !== "OPEN") fails.push(p.state === "MERGED" ? "already merged" : "closed");
       else {
@@ -546,7 +562,9 @@ export default defineConnector({
       for (let i = 0; i < 5 && done.state === "OPEN"; i++) {
         await new Promise((res) => setTimeout(res, 1000));
         done = await getPR(r.repo, number);
+        if (done.state === "OPEN" && FAILED_MERGE.includes(done.mergeStatus)) break;
       }
+      if (done.state === "OPEN" && FAILED_MERGE.includes(done.mergeStatus)) throw new Error(`Azure DevOps didn't merge ${prRefOf(r.repo, number)}: its merge status is ${done.mergeStatus}`);
       const raw = await req("GET", `${repoPath(r.repo)}/pullrequests/${number}`).catch(() => null);
       return { ref: prRefOf(r.repo, number), url: p.url, title: p.title, merged: done.state === "MERGED", ...(done.state === "OPEN" ? { pending: true } : {}), sha: raw?.lastMergeCommit?.commitId ?? null };
     }
@@ -589,7 +607,7 @@ export default defineConnector({
           }
           case "list_labels": {
             const r = repoOf(a.repo);
-            const j = await req("GET", `/${enc(projectOf(r.repo))}/_apis/wit/tags`, undefined, { version: "7.1-preview.1" });
+            const j = await req("GET", `/${enc(projectOf(r.repo))}/_apis/wit/tags`);
             return ((Array.isArray(j) ? j : (j?.value ?? [])) as any[]).map((t) => ({ name: String(t.name), color: "", description: "" }));
           }
           case "viewer":
@@ -722,7 +740,7 @@ export default defineConnector({
             const before = await getWI(wiId(a.ref));
             const w = await patchWI(before.id, [
               ...(a.title !== undefined ? [{ op: "add", path: "/fields/System.Title", value: a.title }] : []),
-              ...(a.body !== undefined ? [{ op: "add", path: "/fields/System.Description", value: textToHtml(a.body) }] : []),
+              ...(a.body !== undefined ? [{ op: "add", path: `/fields/${bodyField(before.type, before.fields)}`, value: textToHtml(a.body) }] : []),
             ]);
             const ref = wiRef(before);
             const back = { ref, ...(a.title !== undefined ? { title: before.title } : {}), ...(a.body !== undefined ? { body: before.html } : {}) };
@@ -754,7 +772,7 @@ export default defineConnector({
             const project = projectOf(r.repo);
             const ops = [
               { op: "add", path: "/fields/System.Title", value: a.title },
-              { op: "add", path: "/fields/System.Description", value: textToHtml(a.body ?? "") },
+              { op: "add", path: `/fields/${bodyField(cfg.workItemType, {})}`, value: textToHtml(a.body ?? "") },
               ...(a.labels?.length ? [{ op: "add", path: "/fields/System.Tags", value: (a.labels as string[]).join("; ") }] : []),
             ];
             const w = readWI(await req("POST", `/${enc(project)}/_apis/wit/workitems/$${enc(cfg.workItemType)}`, ops, { contentType: "application/json-patch+json" }));

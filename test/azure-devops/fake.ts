@@ -11,6 +11,8 @@ export interface FakeWI {
   type: string;
   title: string;
   description: string;
+  /** A Bug's Repro Steps. */
+  repro?: string;
   state: string;
   tags: string[];
   assignedTo?: string;
@@ -117,6 +119,7 @@ export class FakeAzureDevOps {
         "System.WorkItemType": w.type,
         "System.Title": w.title,
         "System.Description": w.description,
+        ...(w.repro !== undefined ? { "Microsoft.VSTS.TCM.ReproSteps": w.repro } : {}),
         "System.State": w.state,
         "System.Tags": w.tags.join("; "),
         ...(w.assignedTo ? { "System.AssignedTo": { uniqueName: w.assignedTo, displayName: w.assignedTo } } : {}),
@@ -195,6 +198,7 @@ export class FakeAzureDevOps {
       const v = o.value;
       if (field === "System.Title") w.title = v;
       else if (field === "System.Description") w.description = v;
+      else if (field === "Microsoft.VSTS.TCM.ReproSteps") w.repro = v;
       else if (field === "System.State") w.state = v;
       else if (field === "System.Tags")
         w.tags = String(v)

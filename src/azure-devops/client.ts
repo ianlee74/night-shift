@@ -76,7 +76,11 @@ export async function azToken(): Promise<{ token: string; expires: number }> {
   const args = ["account", "get-access-token", "--resource", ADO_RESOURCE, "--query", "{t:accessToken,e:expires_on}", "-o", "json"];
   // On Windows az is az.cmd, which Node won't start without a shell: go through cmd.exe (the arguments are fixed, never user text).
   const r = process.platform === "win32" ? await run("cmd.exe", ["/d", "/s", "/c", "az", ...args], { timeoutMs: 30_000 }) : await run("az", args, { timeoutMs: 30_000 });
-  if (r.code !== 0) throw new AzureDevOpsError("The Azure CLI isn't signed in. Run `az login` (install it from https://aka.ms/azcli if it's missing).", 401);
+  if (r.code !== 0) {
+    const said = r.stderr.trim().split(/?
+/)[0]?.replace(/^ERROR:\s*/, "").slice(0, 200);
+    throw new AzureDevOpsError(`The Azure CLI gave no token${said ? ` (${said})` : ""}. Run \`az login\` (install it from https://aka.ms/azcli if it's missing).`, 401);
+  }
   try {
     const j = JSON.parse(r.stdout) as { t: string; e?: number };
     if (!j.t) throw new Error();
@@ -117,7 +121,7 @@ export function createAzureDevOps(o: AdoClientOptions): AzureDevOps {
         const r = await f(`https://login.microsoftonline.com/${encodeURIComponent(app.tenantId)}/oauth2/v2.0/token`, {
           method: "POST",
           headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ grant_type: "client_credentials", client_id: app.clientId, client_secret: app.clientSecret, scope: `${ADO_RESOURCE}/.default` }).toString(),
+          body: new URLSearchParams({ grant_type: "client_credentials", client_id: app.clientId, client_secret: app.clientSecret, scope: "https://app.vssps.visualstudio.com/.default" }).toString(),
         });
         const j = (await r.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error_description?: string };
         if (!r.ok || !j.access_token) throw new AzureDevOpsError(`Microsoft Entra refused the service principal: ${(j.error_description ?? `HTTP ${r.status}`).split("\n")[0]}`, 401);
