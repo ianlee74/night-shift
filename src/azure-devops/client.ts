@@ -77,8 +77,7 @@ export async function azToken(): Promise<{ token: string; expires: number }> {
   // On Windows az is az.cmd, which Node won't start without a shell: go through cmd.exe (the arguments are fixed, never user text).
   const r = process.platform === "win32" ? await run("cmd.exe", ["/d", "/s", "/c", "az", ...args], { timeoutMs: 30_000 }) : await run("az", args, { timeoutMs: 30_000 });
   if (r.code !== 0) {
-    const said = r.stderr.trim().split(/?
-/)[0]?.replace(/^ERROR:\s*/, "").slice(0, 200);
+    const said = r.stderr.trim().split(/\r?\n/)[0]?.replace(/^ERROR:\s*/, "").slice(0, 200);
     throw new AzureDevOpsError(`The Azure CLI gave no token${said ? ` (${said})` : ""}. Run \`az login\` (install it from https://aka.ms/azcli if it's missing).`, 401);
   }
   try {
