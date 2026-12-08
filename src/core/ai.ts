@@ -5,6 +5,7 @@ import { z, type ZodType } from "zod";
 import { BudgetBook, fmtUsd, periodStart, type BudgetState } from "./budgets.js";
 import type { AskResult, Capability, ImageRequest, ImageResult, ModelInfo, ModelPref, Price, ProviderError, ProviderImpl, ProviderRunRequest, ProviderStatus, RunEvent, RunResult, SchemaFactory, Usage } from "../sdk/index.js";
 import type { ProviderConfig } from "./config.js";
+import { switchBackOf, migrateChains, type ChainStep } from "./chains.js";
 import { secretName, type Secrets } from "./gateway.js";
 import type { Registry } from "./modules.js";
 import type { Store } from "./store.js";
@@ -13,11 +14,14 @@ import type { Store } from "./store.js";
  * The only path to an AI. Picks the provider instance (the worker's, else the default), checks
  * structured answers against the module's schema, and records every call's tokens, cost and time.
  *
- * Model routing: each call has a task kind (understand, build, quick, decide, image, ...). The
- * candidates, in order, are the owner's override on the worker or pipeline; else the module's own
- * preference followed by the app-wide ranked list for the task (or the `default` list, or the
- * default provider). The first candidate that's available and able (not paused or signed out, has
- * the needed call, still lists the model) is used, and the call records which one and why.
+ * Model routing: each call has a task kind, its job (understand, build, quick, decide, image, ...).
+ * The candidates, in order, are the owner's override on the step or pipeline; else the module's own
+ * preference followed by the job's chain (or the `default` chain, or the default provider). The
+ * first candidate that's available and able (not paused or signed out, has the needed call, still
+ * lists the model) is used, and the call records which one and why. A step reached because earlier
+ * ones were held (limit, budget, sign-in) stands in for the first held one: the call is marked as
+ * failover for it, and the step's daily cap applies. An override that's held falls back to the
+ * job's chain the same way.
  *
  * When a provider reports a usage limit, the provider instance is paused (persisted) until the
  * reset time, and calls fail fast until then. A sign-in problem holds calls until a status check
@@ -56,6 +60,8 @@ export class ProviderBlocked extends Error {
 interface Skip {
   text: string;
   block?: ProviderBlocked;
+  /** The provider that was held. */
+  provider?: string;
 }
 
 interface Picked {
@@ -118,10 +124,12 @@ export interface CallMeta {
   stepRun?: number;
 }
 
-/** One ranked model choice. No model: the provider's own default. `newest:<prefix>` follows releases. */
-export interface Choice {
-  provider: string;
-  model?: string;
+/** One step of a job's chain (see chains.ts). */
+export type Choice = ChainStep;
+
+/** A candidate: a chain step, or (`fallback`) one of the job's steps after an override, used only while the override is held. */
+interface Cand extends ChainStep {
+  fallback?: boolean;
 }
 
 /** Who asks, for routing: the owner's overrides and the module's preference. */
@@ -131,6 +139,8 @@ export interface RouteReq {
   /** Owner overrides by task kind, from the worker, then the pipeline. */
   overrides?: (Record<string, Choice[]> | undefined)[];
   pref?: ModelPref | string;
+  /** Only the provider or overrides named: no falling back to the job's chain (a provider test). */
+  only?: boolean;
 }
 
 export const TASK_KINDS = ["default", "understand", "build", "quick", "deliver", "monitor", "summarize", "decide", "image"] as const;
@@ -313,7 +323,7 @@ export class AiGateway {
     const cfg = this.store.getConfig("provider", id);
     if (!cfg) throw new Error(`No AI provider "${id}"`);
     const impl = await this.instance(cfg);
-    if (!impl.signIn) throw new Error(`${cfg.name} signs in with a key: enter it in Settings → AI Providers`);
+    if (!impl.signIn) throw new Error(`${cfg.name} signs in with a key: enter it in Settings → AI → Accounts & models`);
     await impl.signIn();
     return (await this.checkStatus(true, id))[id];
   }
@@ -325,8 +335,9 @@ export class AiGateway {
       if (!p) throw new Error(`No AI provider "${preferred}"`);
       return p;
     }
-    const p = all.find((x) => x.isDefault) ?? (all.length === 1 ? all[0] : undefined);
-    if (!p) throw new Error(all.length ? "No default AI provider is set" : "No AI provider is set up");
+    const first = this.routing().default?.[0]?.provider;
+    const p = all.find((x) => x.id === first) ?? all.find((x) => x.isDefault) ?? (all.length === 1 ? all[0] : undefined);
+    if (!p) throw new Error(all.length ? "Most work has no account: choose one in Settings → AI" : "No AI provider is set up");
     return p;
   }
 
@@ -374,6 +385,44 @@ export class AiGateway {
     return this.store.setting<Record<string, Choice[]>>("models.routing", {});
   }
 
+  /**
+   * Folds the providers' old failover lists into the job chains (and, once, fills in models the
+   * providers' own default-model settings picked). Run at start and after a provider is saved.
+   */
+  migrateChains() {
+    const providers = this.store.listConfig("provider");
+    const fill = !this.store.setting<boolean>("models.chains", false);
+    if (!fill && !providers.some((p) => p.failover.length)) return;
+    const r = migrateChains({ routing: this.routing(), providers, tasks: TASK_KINDS, fillModels: fill });
+    if (r.changed) this.store.setSetting("models.routing", r.routing);
+    for (const p of providers) if (p.failover.length) this.store.putConfig("provider", { ...p, failover: [] });
+    this.store.setSetting("models.chains", true);
+  }
+
+  /** A job's own chain, else the default chain, else the default provider (empty: turned off or nothing set up). */
+  chain(task: string): Choice[] {
+    if (this.isOff(task)) return [];
+    const routing = this.routing();
+    const app = routing[task] ?? routing.default ?? [];
+    if (app.length) return app;
+    const all = this.store.listConfig("provider");
+    const d = all.find((x) => x.isDefault) ?? (all.length === 1 ? all[0] : undefined);
+    return d ? [{ provider: d.id }] : [];
+  }
+
+  /** Takes a removed provider's steps out of every chain (a job left with none goes back to the default). */
+  dropProvider(id: string) {
+    const r = this.routing();
+    for (const [task, list] of Object.entries(r)) {
+      if (!list.length) continue;
+      const kept = list.filter((c) => c.provider !== id);
+      if (kept.length) r[task] = kept;
+      else delete r[task];
+    }
+    this.store.setSetting("models.routing", r);
+    this.store.setSetting("models.hidden", this.hidden().filter((k) => !k.startsWith(`${id}/`)));
+  }
+
   /** Sets a task kind's ranked choices; none clears them (back to the default); `off` turns the task off. */
   setRouting(task: string, choices: Choice[], off = false) {
     const r = this.routing();
@@ -407,6 +456,18 @@ export class AiGateway {
     this.store.setSetting("models.prices", p);
   }
 
+  /** Models the owner turned off ("provider/model"): not offered in any list, nor picked by capability or `newest:`. */
+  hidden(): string[] {
+    return this.store.setting<string[]>("models.hidden", []);
+  }
+
+  setOffered(provider: string, model: string, offered: boolean) {
+    const key = `${provider}/${model}`;
+    const h = this.hidden().filter((x) => x !== key);
+    if (!offered) h.push(key);
+    this.store.setSetting("models.hidden", h);
+  }
+
   private cached(id: string): { at: number; models: ModelInfo[]; partial?: boolean } | null {
     return this.store.setting<{ at: number; models: ModelInfo[]; partial?: boolean } | null>(`models.cache.${id}`, null);
   }
@@ -430,7 +491,8 @@ export class AiGateway {
     }
     const tags = this.tags();
     const prices = this.prices();
-    return c.models.map((m) => ({ ...m, capabilities: tags[`${id}/${m.id}`] ?? m.capabilities, price: prices[`${id}/${m.id}`] ?? m.price }));
+    const hidden = new Set(this.hidden());
+    return c.models.map((m) => ({ ...m, capabilities: tags[`${id}/${m.id}`] ?? m.capabilities, price: prices[`${id}/${m.id}`] ?? m.price, ...(hidden.has(`${id}/${m.id}`) ? { hidden: true } : {}) }));
   }
 
   /** Saved choices whose model the vendor no longer lists. */
@@ -451,7 +513,8 @@ export class AiGateway {
     const c = this.cached(ch.provider);
     if (ch.model.startsWith("newest:")) {
       const prefix = ch.model.slice(7);
-      const hit = (c?.models ?? []).filter((m) => m.id.startsWith(prefix)).sort((a, b) => String(b.released ?? "").localeCompare(String(a.released ?? "")) || b.id.localeCompare(a.id))[0];
+      const hidden = new Set(this.hidden());
+      const hit = (c?.models ?? []).filter((m) => m.id.startsWith(prefix) && !hidden.has(`${ch.provider}/${m.id}`)).sort((a, b) => String(b.released ?? "").localeCompare(String(a.released ?? "")) || b.id.localeCompare(a.id))[0];
       return hit ? { model: hit.id } : { skip: `no model of ${prefix} is listed` };
     }
     if (c && !c.partial && c.models.length && !c.models.some((m) => m.id === ch.model)) return { skip: `${ch.model} is no longer listed` };
@@ -465,33 +528,35 @@ export class AiGateway {
   }
 
   /** The ranked candidates for a call, before availability checks. */
-  candidates(task: string, r: RouteReq = {}): Choice[] {
+  candidates(task: string, r: RouteReq = {}): Cand[] {
     const providers = new Set(this.store.listConfig("provider").map((p) => p.id));
+    // An override (a step's provider or model) falls back to the job's other accounts while it's held.
+    const withFallback = (explicit: Choice[]): Cand[] => {
+      if (r.only) return explicit;
+      const named = new Set(explicit.map((c) => c.provider));
+      return [...explicit, ...this.chain(task).filter((c) => !named.has(c.provider)).map((c) => ({ ...c, fallback: true }))];
+    };
     for (const o of r.overrides ?? []) {
       const list = o?.[task] ?? o?.default;
-      if (list?.length) return list;
+      if (list?.length) return withFallback(list);
     }
     // An empty app-wide list means the owner turned this task off.
     if (this.isOff(task)) return [];
     const pref = typeof r.pref === "string" ? { model: r.pref } : r.pref;
-    if (r.provider) return [{ provider: r.provider, ...(pref?.model && (!pref.provider || pref.provider === r.provider) ? { model: pref.model } : {}) }];
-    const routing = this.routing();
-    let app = routing[task] ?? routing.default ?? [];
-    if (!app.length) {
-      const d = this.store.listConfig("provider").find((x) => x.isDefault) ?? (providers.size === 1 ? this.store.listConfig("provider")[0] : undefined);
-      if (d) app = [{ provider: d.id }];
-    }
+    if (r.provider) return withFallback([{ provider: r.provider, ...(pref?.model && (!pref.provider || pref.provider === r.provider) ? { model: pref.model } : {}) }]);
+    const app = this.chain(task);
     const mod: Choice[] = [];
     for (const p of [...(pref?.prefer ?? []), ...(pref && (pref.provider || pref.model) ? [{ provider: pref.provider, model: pref.model }] : [])]) {
       const provider = p.provider ?? app[0]?.provider;
       if (provider && providers.has(provider)) mod.push({ provider, ...(p.model ? { model: p.model } : {}) });
     }
     // A module asking for a capability gets a model from the providers you listed, in your order;
-    // Night Shift never reaches for a provider you didn't put in the list.
+    // Night Shift never reaches for a provider you didn't put in the list, nor a model you turned off.
     if (pref?.capability && !mod.length) {
+      const hidden = new Set(this.hidden());
       for (const pid of new Set(app.map((c) => c.provider))) {
         if (!providers.has(pid)) continue;
-        const hit = this.cached(pid)?.models.find((m) => (this.tags()[`${pid}/${m.id}`] ?? m.capabilities).includes(pref.capability!));
+        const hit = this.cached(pid)?.models.find((m) => !hidden.has(`${pid}/${m.id}`) && (this.tags()[`${pid}/${m.id}`] ?? m.capabilities).includes(pref.capability!));
         if (hit) mod.push({ provider: pid, model: hit.id });
       }
     }
@@ -499,26 +564,36 @@ export class AiGateway {
   }
 
   /**
-   * Picks the first available candidate able to make this kind of call. A candidate held by a usage
-   * limit or budget hands over to its failover list (and theirs, in turn) before the next one.
+   * Picks the first available candidate able to make this kind of call. A step reached because an
+   * earlier one was held stands in for it (marked as failover, within the step's daily cap).
    */
   private async route(kind: CallKind, task: string, r: RouteReq, meta: CallMeta, jsonSchema?: object): Promise<Picked & { reason: string }> {
     const scope = this.scopeBlocked(meta.pipeline, meta.project);
     if (scope) throw scope;
     const list = this.candidates(task, r);
     if (!list.length) {
-      if (this.isOff(task)) throw new Error(`"${task}" is turned off in Settings (Models)`);
+      if (this.isOff(task)) throw new Error(`"${task}" is turned off in Settings → AI`);
       const all = this.store.listConfig("provider");
-      throw new Error(all.length ? `No model is chosen for "${task}" and no default AI provider is set` : "No AI provider is set up");
+      throw new Error(all.length ? `No account is chosen for "${task}": choose one for Most work in Settings → AI` : "No AI provider is set up");
     }
     const skipped: Skip[] = [];
     const why = () => skipped.map((s) => s.text).join("; ");
-    const visited = new Set<string>();
     for (const ch of list) {
-      const got = (await this.tryChoice(kind, ch, skipped, jsonSchema)) ?? (await this.failover(kind, task, ch.provider, skipped, visited, jsonSchema));
+      // An override's fallbacks are for a limit or budget only: a sign-in problem waits for you.
+      if (ch.fallback && !skipped.some((s) => s.block && s.block.code !== "signed_out")) continue;
+      const heldBy = skipped.find((s) => s.block && s.provider)?.provider;
+      if (heldBy && heldBy !== ch.provider && ch.maxDailyUsd !== undefined) {
+        const spent = this.store.spend({ from: periodStart("day", this.clock()), provider: ch.provider, failoverFrom: heldBy }).usd;
+        if (spent >= ch.maxDailyUsd) {
+          skipped.push({ text: `failover to ${this.store.getConfig("provider", ch.provider)?.name ?? ch.provider} has used today's ${fmtUsd(ch.maxDailyUsd)}` });
+          continue;
+        }
+      }
+      const got = await this.tryChoice(kind, ch, skipped, jsonSchema);
       if (!got) continue;
+      const failoverFrom = heldBy && heldBy !== got.cfg.id ? heldBy : undefined;
       const label = `${got.cfg.name}${got.model ? ` / ${got.model}` : ""}`;
-      return { ...got, reason: got.failoverFrom ? `${label}, failing over because ${why()}` : skipped.length ? `${label}, because ${why()}` : `${label} (first choice)` };
+      return { ...got, ...(failoverFrom ? { failoverFrom } : {}), reason: failoverFrom ? `${label}, failing over because ${why()}` : skipped.length ? `${label}, because ${why()}` : `${label} (first choice)` };
     }
     // Held choices make the step wait (no retry is used up); the soonest one to clear sets when.
     const blocks = skipped.flatMap((s) => (s.block ? [s.block] : []));
@@ -539,7 +614,7 @@ export class AiGateway {
     }
     const held = this.blocked(cfg.id);
     if (held) {
-      skipped.push({ text: `${cfg.name} is ${held.code === "usage_limit" ? "paused" : held.code === "budget" ? "over its budget" : "signed out"}`, block: held });
+      skipped.push({ text: `${cfg.name} is ${held.code === "usage_limit" ? "paused" : held.code === "budget" ? "over its budget" : "signed out"}`, block: held, provider: cfg.id });
       return null;
     }
     const impl = await this.instance(cfg);
@@ -563,31 +638,16 @@ export class AiGateway {
     return { cfg, impl, model: m.model };
   }
 
-  /** A held provider's failover list, in order; a target that's held too follows its own list. */
-  private async failover(kind: CallKind, task: string, from: string, skipped: Skip[], visited: Set<string>, jsonSchema?: object): Promise<Picked | null> {
-    const held = this.blocked(from);
-    if (!held || held.code === "signed_out" || visited.has(from)) return null;
-    visited.add(from);
-    const cfg = this.store.getConfig("provider", from);
-    for (const f of cfg?.failover ?? []) {
-      if ((f.tasks.length && !f.tasks.includes(task)) || visited.has(f.to)) continue;
-      if (f.maxDailyUsd !== undefined) {
-        const spent = this.store.spend({ from: periodStart("day", this.clock()), provider: f.to, failoverFrom: from }).usd;
-        if (spent >= f.maxDailyUsd) {
-          skipped.push({ text: `failover to ${this.store.getConfig("provider", f.to)?.name ?? f.to} has used today's ${fmtUsd(f.maxDailyUsd)}` });
-          continue;
-        }
-      }
-      const got = (await this.tryChoice(kind, { provider: f.to, ...(f.model ? { model: f.model } : {}) }, skipped, jsonSchema)) ?? (await this.failover(kind, task, f.to, skipped, visited, jsonSchema));
-      // A chained call is marked with the provider it directly stood in for (that entry's cost guard counts it).
-      if (got) return got.failoverFrom ? got : { ...got, failoverFrom: from };
-    }
-    return null;
-  }
-
-  /** Providers that would stand in for this one now (for `ns limits`). */
+  /** Accounts that come after this one in some job's chain, so stand in for it (for `ns limits`). */
   failoverTargets(id: string): string[] {
-    return (this.store.getConfig("provider", id)?.failover ?? []).map((f) => this.store.getConfig("provider", f.to)?.name ?? f.to);
+    const out = new Set<string>();
+    for (const t of TASK_KINDS) {
+      const c = this.chain(t);
+      const i = c.findIndex((s) => s.provider === id);
+      if (i < 0) continue;
+      for (const s of c.slice(i + 1)) if (s.provider !== id) out.add(this.store.getConfig("provider", s.provider)?.name ?? s.provider);
+    }
+    return [...out];
   }
 
   /** Fills in cost from the owner's (or the provider's) price when the vendor didn't report one. */
@@ -616,7 +676,7 @@ export class AiGateway {
   }
 
   private toRoute(r: string | undefined | RouteReq): RouteReq {
-    return typeof r === "object" ? r : r ? { provider: r } : {};
+    return typeof r === "object" ? r : r ? { provider: r, only: true } : {};
   }
 
   async askFull(route: string | undefined | RouteReq, o: { prompt: string; schema: SchemaFactory | ZodType; system?: string }, meta: CallMeta): Promise<AskResult> {
@@ -689,12 +749,17 @@ export class AiGateway {
   async run(route: string | undefined | RouteReq, req: ProviderRunRequest, meta: CallMeta): Promise<RunResult> {
     const rr = this.toRoute(route);
     let routeReq: RouteReq = { ...rr, pref: rr.pref ?? req.model };
-    // A session moved to a failover stays there unless its entry says to switch back.
+    // A session moved to a stand-in stays there unless its step in the job's chain switches back.
     const owner = req.resume ? this.store.sessionOwner(req.sessionId) : null;
     let pinned = false;
     if (owner?.failoverFrom && !this.blocked(owner.provider)) {
-      const entry = this.store.getConfig("provider", owner.failoverFrom)?.failover.find((f) => f.to === owner.provider);
-      if (entry && !entry.switchBack) ((routeReq = { provider: owner.provider }), (pinned = true));
+      const task = meta.task ?? "build";
+      const stay = this.candidates(task, rr).find((s) => s.provider === owner.provider);
+      // Kept on its stand-in: that step's account and model, nothing else.
+      if (!switchBackOf(stay ? [stay] : [], owner.provider)) {
+        routeReq = { overrides: [{ [task]: [{ provider: stay!.provider, ...(stay!.model ? { model: stay!.model } : {}) }] }], only: true };
+        pinned = true;
+      }
     }
     const picked = await this.route("run", meta.task ?? "build", routeReq, meta);
     const { cfg, impl, model, reason } = picked;

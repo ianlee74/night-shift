@@ -251,7 +251,7 @@ describe("model routing", () => {
     expect(e.ai.pausedUntil("tired")).toBeTruthy();
     await ask();
     expect(calls.at(-1)).toEqual({ provider: "chat", kind: "ask", model: "big" });
-    expect(lastCall().reason).toBe("Chat / big, because Tired is paused");
+    expect(lastCall().reason).toBe("Chat / big, failing over because Tired is paused");
   });
 
   it("owner overrides win; module preferences come before the app list", async () => {

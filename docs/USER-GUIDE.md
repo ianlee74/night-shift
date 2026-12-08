@@ -30,7 +30,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | **Step** | One thing done to an item: a Decide step, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
 | **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
-| **Provider** | An AI service: Claude Code, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI Providers |
+| **Provider** (account) | An AI service: Claude Code, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI → Accounts & models |
 | **Project** | An optional group of pipelines and budgets, so you can look at (and pause) one at a time. | Settings → Projects |
 
 Steps never talk to an AI themselves. Every AI call goes through Night Shift, which picks the
@@ -98,7 +98,7 @@ rights, and adds the `ns` command to your PATH (with tab completion in PowerShel
 
 With no providers and no pipelines, Home shows **Three things before the first shift**:
 
-1. **Choose an AI provider** → **Set up a provider** (Settings → AI Providers). Claude Code signed in
+1. **Choose an AI provider** → **Set up a provider** (Settings → AI → Accounts & models). Claude Code signed in
    on this computer, or an API key for Claude Code, the Anthropic API, OpenAI or TypeSafe.ai.
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
@@ -462,7 +462,7 @@ threshold, any choice of way. In a pipeline file it is `kind: decision`.
   picks one of the **Outputs**. Give it a short **Question** (`prompt`, e.g. `Is {title} a bug
   report?`); the outputs are its choices and the item's fields are its context. Its **Model** list
   shows decision makers (models tagged `decide`) and models that can answer such a question; `auto`
-  uses the `decide` task's list in Settings → **Models**. It is quick and cheap, but it only picks:
+  uses the **Decisions** job's chain in Settings → **AI**. It is quick and cheap, but it only picks:
   it gives no reason, writes no fields and reads no connections. It always picks an output, so it
   never brings the item to you to pick; if the call fails, the step takes its `error` output.
 - **Rules** (`rule`): a list of **Rules** (`{if, then}`); the first that holds picks its output,
@@ -597,8 +597,8 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
   runs as an agent with only those connections' read tools, so it costs an agent run rather than
   a single answer.
 - **Model** (`model`): a dropdown. **Auto (the app chooses)** (the default) lets Night Shift
-  choose (see [Models](#models)). Below it, grouped by AI provider, are every provider's models as
-  its vendor lists them (the same lists as Settings → **Models**), each provider headed by
+  choose: its job's chain (see [Jobs and their chains](#jobs-and-their-chains)). Below it, grouped by AI provider, are every provider's models as
+  its vendor lists them (the same lists as Settings → AI → **Accounts & models**, without the ones turned off), each provider headed by
   **"<provider>: its default model"**. An AI Work agent, or a step with **Connections it may read**,
   lists only models tagged `agent`. A value saved earlier that no provider lists any more stays
   in the list marked **(saved)**. In a pipeline file it's `auto`, a provider's id, or
@@ -842,59 +842,110 @@ Folder modules (Settings → **Modules**) can add more connector types.
 
 ## AI providers and models
 
-### Providers
+Settings → **AI** is the one place for the AI services and their models. It has three views of
+the same settings, picked at its top: **Plan**, **Per job** and **Accounts & models**. A model is
+chosen in one place only: a job's chain (Per job). Plan is a short version of the chains, and
+Accounts & models is the services themselves.
 
-Settings → **AI Providers**. **Add** opens a gallery; pick a provider, then its settings and key.
+An AI step whose **Model** is `auto` (the default) uses its job's chain. A step that names a
+provider or model uses that one first (see [AI steps](#ai-steps-prompts-grants-and-models)).
+
+### Jobs and their chains
+
+Each kind of AI work is a **job** (in a pipeline file and the `ns` commands, a task kind):
+
+- **Most work** (`default`): the Assistant, the pipeline designer, and every job set to **Same as
+  most work**.
+- **Building** (`build`): AI Work steps, text and agent. Agent runs only offer models tagged
+  `agent`.
+- **Reading new items** (`understand`): AI Decide steps (method AI) and module functions'
+  questions to the AI.
+- **Decisions** (`decide`): the decision maker's yes/no and pick-one questions (AI Decision Maker
+  steps, module functions). **Try a question** asks it one (a question, choices and context).
+- **Summaries** (`summarize`): summaries, such as handing a session over to another account.
+- **Images** (`image`): making images; pick a model that can (every model is listed).
+- **Quick answers** (`quick`), **Delivering** (`deliver`) and **Monitoring** (`monitor`): no
+  built-in step uses them yet; they're under "more kinds of work".
+
+A job's **chain** is an ordered list of steps, each an account and one of its models:
+
+- **Step 1** is used whenever it's available.
+- **A later step** is used when the ones before it are skipped: missing, paused at a usage limit,
+  over a provider budget, signed out, unable to do the call (an agent run on an account without
+  them), or naming a model the account no longer lists. When an earlier step was held (a limit, a
+  budget or sign-in), the later one **stands in** for it:
+  - **Only while today's spend on it, standing in, is under** a daily cap in dollars (blank: no cap).
+    The cap counts everything that account has done today standing in for that same account, in
+    every job, so two jobs with the same fallback share it;
+  - the call is recorded as failover ("Beta, failing over because Alpha is paused"), and Spend can
+    split usage by failover;
+  - **Switch back** (on by default): an agent run moved there goes back once the earlier account is
+    free again (the same session where the two share a sign-in folder, otherwise a new session given
+    a summary of the old one). Off, it stays there until it ends.
+- After the last step, the work waits until a limit resets (no retry is used up).
+
+**Per job** shows each job's chain. **Edit** changes it: pick each step's account and model, add a
+fallback, reorder (↑ ↓) or remove (✕) steps, then **Save**. **Use Most work's chain** goes back to
+the Most work chain, and **Turn off** turns a job off (nothing does it; a call fails saying so).
+
+A step's own provider or model (an override) is tried first; while it's held by a usage limit or a
+budget, its job's other accounts stand in for it, in their order. A sign-in problem on an override
+waits for you to sign in instead. `newest:<prefix>` as a model follows the newest listed model with
+that prefix. Use only accounts you are entitled to use under the vendor's terms.
+
+From the command line, `ns call models.routing` shows every job's chain, and `ns call
+models.set-routing '{"task":"build","choices":[{"provider":"claude-code","model":"opus"},{"provider":"anthropic","model":"claude-opus-5-5","maxDailyUsd":5}]}'`
+sets one (`"choices":[]` goes back to Most work's chain; `"off":true` turns the job off).
+
+### Plan
+
+**Plan** reads the chains as a few sentences you can change in place:
+
+- "Use … for **most work**": Most work's first step.
+- "For **building**, use …" (and the other jobs): a job's first step, **the same as most work**, or
+  for images **nothing (off)**. A job that used Most work's chain gets its own, keeping Most work's
+  later steps.
+- "When … can't be used (a usage limit, a budget or sign-in), switch to … while it costs under $… a
+  day, then switch back / stay there": Most work's second step. The cap and switch-back you set
+  here apply to that account's later steps in every job's chain. With no second step, Plan says work
+  waits, and you add one in Per job.
+
+A job whose later steps aren't just that fallback shows "then N more steps (Per job)".
+
+### Accounts & models
+
+**Add account…** opens a gallery; pick a service, then its settings and key:
 
 - `claude-code` (Claude Code): uses your Claude Code subscription sign-in on this computer, or an
-  API key. Agent runs and structured answers. When it needs signing in, its work is held (never
-  failed) and Home shows **Sign in**, which opens Claude Code's own sign-in. A usage limit pauses it
-  until the reset.
+  API key. Agent runs and structured answers. When it needs signing in, Home shows **Sign in**,
+  which opens Claude Code's own sign-in; meanwhile its jobs move to the next step of their chains,
+  or wait (never fail). A usage limit pauses it until the reset.
 - `anthropic` (Anthropic API): by API key; structured answers and agent runs.
 - `openai` (OpenAI): by API key; structured answers and image generation; no agent runs.
 - `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
 
-Each provider's page has **Default provider**, its **Secrets**, **Status** (sign-in, **Test (asks
-one question)**, clearing a usage-limit pause) and **When it hits a limit**.
+The list shows each account with what holds it (**Paused: usage limit**, **Over its budget**,
+**Signed out**) or what it has cost today. An account's page has:
 
-A provider's own model settings (**Default model**; Claude Code's **Model for questions**; OpenAI's
-**Default image model**) are used when Settings → **Models** doesn't pick a model for the job.
-They are dropdowns of the models it lists (the same lists as Settings → **Models**); you can't type
-a model in. A model saved earlier that it no longer lists stays in the list marked **(saved)**.
-While you add a new provider the dropdowns are locked: save it first, then pick its models.
+- **Check sign-in**, **Test (asks one question)** (asks only this account) and **Clear usage-limit
+  pause**;
+- **Models**, from its vendor (**Refresh from** it): **Offer** (off: not offered in any model list,
+  nor picked by a module's capability request or `newest:`; a chain that names it still uses it),
+  what each **Can do** (`agent`, `ask`, `decide`, `vision`, `image-generation`, `long-context`,
+  `fast`, `cheap`), its **Price** per million tokens (per image for images; none: its calls record
+  "cost unknown"), and **Used by** (the jobs whose chains name it). **Edit** corrects what it can
+  do (**Use the vendor's tags** undoes that) or its price;
+- **Settings** (**Id**, **Name** and the service's own settings) and **Secrets**.
 
-**When it hits a limit** (failover): an ordered list of providers to try when this one is over its
-usage limit or a provider budget, before pausing until it resets. Each entry can name a model
-(**Model**: a dropdown of that provider's listed models, locked when it lists none; **Its own
-routing** uses its usual choice), a daily spend cap for the failover, the kinds of work it covers, and whether to switch back when the
-original resets. An agent run that moves to another provider continues: the same session where the
-two share a sign-in folder, otherwise a new session given a summary of the old one. A sign-in
-problem never fails over. Use only accounts you are entitled to use.
+A service's own default-model settings (**Default model**; Claude Code's **Model for questions**;
+OpenAI's **Default image model**) show only when it lists no models; a chain step that names no
+model uses them. **Remove…** takes the account's steps out of every chain; a job left with none
+uses Most work's chain again.
 
-### Models
-
-Settings → **Models**. An AI step's **Model** set to `auto` uses these lists.
-
-- **Choices by task:** a ranked list per task kind. The first available choice is used; the next
-  is the fallback. The task kinds:
-  - `default`: every task without its own list, and the Assistant and the pipeline designer;
-  - `understand`: AI Decide steps (method AI), and module functions' questions to the AI;
-  - `build`: AI Work steps, text and agent (agent runs need a model tagged `agent`);
-  - `decide`: the decision maker's pick-one and yes/no questions (AI Decision Maker steps,
-    module functions, **Test the decision maker**);
-  - `summarize`: summaries, such as handing a session over to another provider;
-  - `quick`, `deliver`, `monitor` and `image`: listed for model choices, but no built-in step
-    uses them now (`image` is for making images; pick a model that can).
-- **Test the decision maker:** a question, choices and context, answered by the `decide` route.
-- **Models by provider:** each provider's models (**Refresh from vendors**), what each can do
-  (`agent`, `ask`, `decide`, `vision`, `image-generation`, `long-context`, `fast`, `cheap`; tick to
-  correct) and its price per million tokens. A model with no price records its calls as "cost
-  unknown".
-
-A choice is skipped when its provider is missing, paused, signed out or over a budget, can't do
-the call, or the model is no longer listed. The reason is recorded with each call ("Claude Code /
-sonnet, because OpenAI is over its usage limit"). `newest:<prefix>` as a model follows the newest
-listed model with that prefix. A step's own `provider/model` is tried first.
+Earlier versions had a **When it hits a limit** list on each provider and a separate Models tab.
+Those lists are moved into the job chains (each entry right after its provider's step, with its
+model, daily cap and switch-back), and a chain step that named no model gets the one the provider's
+default-model settings picked. A provider file with such a list (an import) is moved the same way.
 
 ## Spend and budgets
 
@@ -908,7 +959,7 @@ listed model with that prefix. A step's own `provider/model` is tried first.
   model**, task, work item, step, tokens, cost, time and result, with an agent run's transcript.
 
 Where a cost comes from: **from the vendor** (billed), **from the price list** (tokens × your price
-on the Models tab), **API-equivalent** (what a subscription's usage would cost at API prices; not
+in Settings → AI → Accounts & models), **API-equivalent** (what a subscription's usage would cost at API prices; not
 billed), or **cost unknown**.
 
 ### Budgets
@@ -936,8 +987,8 @@ providers are always shared.
 
 ## Settings
 
-Settings has the tabs **Connectors**, **AI Providers**, **Models**, **Budgets**, **Projects**,
-**Modules** and **App**. The first five are described in their own chapters above.
+Settings has the tabs **Connectors**, **AI**, **Budgets**, **Projects**, **Modules** and **App**.
+The first four are described in their own chapters above.
 
 ### Modules
 
@@ -1137,7 +1188,7 @@ value from standard input, never from the command line.
 - **Needs you:** an Ask me, a failed step, a decision or an approval waiting for you.
 - **Output:** a named way out of a step; every step also has `error` and `needs you`.
 - **Steps at once:** the machine's limit on steps running at the same time.
-- **Task kind:** what an AI call is for (`understand`, `build`, …); models are chosen per task
-  kind.
+- **Task kind:** what an AI call is for (`understand`, `build`, …), called a **job** in Settings →
+  AI; each job has a chain of account/model steps.
 - **Test item:** an item you type in; it runs while stopped and stops before every action.
 - **Visits:** how many times a run reached a step, for ending loops.

@@ -720,9 +720,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         return note(`Opened Help at "${h.text}".`);
       }
       case "settings": {
-        const tab = rest ? SETTINGS_TABS.find((t) => t.startsWith(rest.toLowerCase())) : undefined;
+        // The old AI Providers and Models tabs are views of the AI tab now (Settings maps them).
+        const old = /^providers?$/i.test(rest) ? "providers" : /^models?$/i.test(rest) ? "models" : undefined;
+        const tab = old ? "ai" : rest ? SETTINGS_TABS.find((t) => t.startsWith(rest.toLowerCase())) : undefined;
         if (rest && !tab) return note(`Settings has no "${rest}" tab. Its tabs: ${SETTINGS_TABS.join(", ")}.`, "bad");
-        go("settings", tab ? { tab } : undefined);
+        go("settings", old ? { tab: old } : tab ? { tab } : undefined);
         return note(tab ? `Opened Settings: ${tab}.` : "Opened Settings.");
       }
       case "open":
@@ -932,7 +934,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
             </p>
           )}
           {entries.map((e) => (
-            <EntryView key={e.id} e={e} onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "providers" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
+            <EntryView key={e.id} e={e} onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "ai", view: "accounts" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
           ))}
           {pending && (
             <div className="as-confirm" data-testid="assistant-confirm" role="group" aria-label="Confirm the command">
@@ -1248,7 +1250,7 @@ function EntryView({ e, onAction, onType, onProviders, onCalls, onWork, onFolder
           <div>No AI provider is set up, so there is nothing to ask. Slash commands work without one.</div>
           <div className="row as-actions">
             <button className="link" onClick={onProviders}>
-              Settings → AI Providers
+              Settings → AI → Accounts & models
             </button>
           </div>
         </div>

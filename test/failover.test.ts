@@ -11,7 +11,7 @@ import { dispatch } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
 import { defineConnector, defineProvider, type IntakeItem, type ProviderRunRequest } from "../src/sdk/index.js";
 
-/** Provider failover: routing to a stand-in, guards, chains, and moving a session (resume or handoff). */
+/** Job chains standing in for a held account: routing to a stand-in, guards, and moving a session (resume or handoff). */
 
 interface Run {
   provider: string;
@@ -82,7 +82,7 @@ afterEach(() => {
   dbs = [];
 });
 
-function setup(o: { pin?: string; failover?: Record<string, object[]> } = {}) {
+function setup(o: { pin?: string; chains?: Record<string, object[]> } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-failover-"));
   dirs.push(dir);
   const db = new DatabaseSync(path.join(dir, "t.db"));
@@ -93,10 +93,11 @@ function setup(o: { pin?: string; failover?: Record<string, object[]> } = {}) {
   const e = new Engine({ db, home: dir, registry: r, secrets: new MemorySecrets(), clock: () => clock.now });
   const s = e.store;
   s.putConfig("connector", { id: "tickets", name: "Tickets", type: "f-tickets", config: {}, enabled: true });
-  const prov = (id: string, name: string, type = "f-ai") => s.putConfig("provider", { id, name, type, config: { name: id }, isDefault: id === "a", failover: o.failover?.[id] ?? [] });
+  const prov = (id: string, name: string, type = "f-ai") => s.putConfig("provider", { id, name, type, config: { name: id }, isDefault: id === "a" });
   prov("a", "Alpha");
   prov("b", "Beta");
   prov("c", "Gamma", "f-ask");
+  if (o.chains) s.setSetting("models.routing", o.chains);
   // One step per ticket: an agent build, or (useRun off) an AI triage. `pin` is the step's model setting.
   const step = st.useRun
     ? { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make the thing.", ...(o.pin ? { model: o.pin } : {}) }
@@ -128,9 +129,9 @@ function setup(o: { pin?: string; failover?: Record<string, object[]> } = {}) {
   return { e, s, clock, settle, pause, cmd, calls, br };
 }
 
-describe("failover routing", () => {
-  it("a pinned step's paused provider fails over to its list, and the call is marked", async () => {
-    const { s, settle, pause, calls, cmd } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+describe("standing in for a held account", () => {
+  it("a pinned step's paused provider falls back to the job's chain, and the call is marked", async () => {
+    const { s, settle, pause, calls, cmd } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "b" }] } });
     pause("a");
     st.tickets = [one()];
     await settle();
@@ -146,7 +147,7 @@ describe("failover routing", () => {
     expect(u.breakdown.map((b: any) => b.key)).toContain("failover for a");
   });
 
-  it("no failover list: the step waits without a retry", async () => {
+  it("no other step: the step waits without a retry", async () => {
     const { s, settle, pause, br } = setup({ pin: "a" });
     pause("a");
     st.tickets = [one()];
@@ -158,7 +159,7 @@ describe("failover routing", () => {
   });
 
   it("a two-provider cycle ends in a hold", async () => {
-    const { s, settle, pause, br } = setup({ pin: "a", failover: { a: [{ to: "b" }], b: [{ to: "a" }] } });
+    const { s, settle, pause, br } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "b" }] } });
     pause("a");
     pause("b", 7_200_000);
     st.tickets = [one()];
@@ -169,20 +170,20 @@ describe("failover routing", () => {
     expect(br(w.id).reason).toMatch(/Alpha is paused; Beta is paused/);
   });
 
-  it("chains: a held target follows its own list", async () => {
+  it("several held steps: the next free one stands in for the first", async () => {
     st.useRun = false;
-    const { s, settle, pause, calls } = setup({ pin: "a", failover: { a: [{ to: "b" }], b: [{ to: "c" }] } });
+    const { s, settle, pause, calls } = setup({ pin: "a", chains: { understand: [{ provider: "a" }, { provider: "b" }, { provider: "c" }] } });
     pause("a");
     pause("b");
     st.tickets = [one()];
     await settle();
     const w = s.listWork()[0]!;
     expect(w.stage).toBe("done");
-    expect(calls(w.id).find((c) => c.task === "understand")).toMatchObject({ provider: "c", failover_from: "b" });
+    expect(calls(w.id).find((c) => c.task === "understand")).toMatchObject({ provider: "c", failover_from: "a" });
   });
 
   it("a target that can't do agent runs is skipped and the step holds", async () => {
-    const { s, settle, pause, br } = setup({ pin: "a", failover: { a: [{ to: "c" }] } });
+    const { s, settle, pause, br } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "c" }] } });
     pause("a");
     st.tickets = [one()];
     await settle();
@@ -192,8 +193,8 @@ describe("failover routing", () => {
     expect(br(w.id).reason).toMatch(/Gamma can't do agent runs/);
   });
 
-  it("task kinds limit an entry", async () => {
-    const { s, settle, pause } = setup({ pin: "a", failover: { a: [{ to: "b", tasks: ["understand"] }] } });
+  it("another job's chain doesn't apply", async () => {
+    const { s, settle, pause } = setup({ pin: "a", chains: { understand: [{ provider: "a" }, { provider: "b" }] } });
     pause("a");
     st.tickets = [one()];
     await settle();
@@ -202,7 +203,7 @@ describe("failover routing", () => {
   });
 
   it("the daily cost guard stops failing over once today's failover spend reaches it", async () => {
-    const { s, settle, pause, clock, br } = setup({ pin: "a", failover: { a: [{ to: "b", maxDailyUsd: 1.5 }] } });
+    const { s, settle, pause, clock, br } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "b", maxDailyUsd: 1.5 }] } });
     pause("a");
     st.tickets = [one("T1")];
     await settle();
@@ -221,7 +222,7 @@ describe("failover routing", () => {
   });
 
   it("a plain error from the stand-in uses a retry and keeps its message", async () => {
-    const { s, settle, pause, br } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+    const { s, settle, pause, br } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "b" }] } });
     pause("a");
     st.fail.b = "boom";
     st.tickets = [one()];
@@ -232,7 +233,7 @@ describe("failover routing", () => {
   });
 
   it("a plain error isn't mistaken for a hold while the step's provider is over budget", async () => {
-    const { e, s, settle, br } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+    const { e, s, settle, br } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "b" }] } });
     s.recordAi({ kind: "ask", provider: "a", durationMs: 1, ok: true, usage: { costUsd: 5, costSource: "vendor" } });
     e.ai.budgets.set([{ id: "alpha", scope: "provider", target: "a", period: "day", limitUsd: 5 }]);
     st.fail.b = "boom";
@@ -246,7 +247,7 @@ describe("failover routing", () => {
 
 describe("sessions on failover", () => {
   it("a limit mid-run: retried soon on the stand-in, as a new session with a handoff", async () => {
-    const { s, settle, clock, br } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+    const { s, settle, clock, br } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "b" }] } });
     st.fail.a = "usage_limit";
     st.tickets = [one()];
     await settle();
@@ -271,7 +272,7 @@ describe("sessions on failover", () => {
   });
 
   it("the same session scope resumes the same session", async () => {
-    const { s, settle, clock } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+    const { s, settle, clock } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "b" }] } });
     st.scope = { a: "shared", b: "shared" };
     st.fail.a = "usage_limit";
     st.tickets = [one()];
@@ -288,7 +289,7 @@ describe("sessions on failover", () => {
   it("switchBack: a session on the stand-in goes back once the original is free; off, it stays", async () => {
     for (const switchBack of [true, false]) {
       st = { tickets: [], runs: [], asks: [], fail: {}, scope: {}, cost: 1, useRun: true };
-      const { s, settle, clock, pause } = setup({ pin: "a", failover: { a: [{ to: "b", switchBack }] } });
+      const { s, settle, clock, pause } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "b", switchBack }] } });
       st.fail.a = "usage_limit";
       st.tickets = [one()];
       await settle();
@@ -320,7 +321,7 @@ describe("sessions on failover", () => {
   });
 
   it("a handoff that fails before its session starts is handed off again, not resumed", async () => {
-    const { settle, clock } = setup({ pin: "a", failover: { a: [{ to: "b" }] } });
+    const { settle, clock } = setup({ pin: "a", chains: { build: [{ provider: "a" }, { provider: "b" }] } });
     st.fail.a = "usage_limit";
     st.tickets = [one()];
     await settle();

@@ -4,17 +4,16 @@ import type { AppStatus } from "../../shared/protocol";
 import { Err, Field, Tabs, Toggle } from "../components";
 import { call, useAction, useCall, useNav } from "../lib";
 import { getTheme, setTheme, type Theme } from "../theme";
+import { AiTab } from "./settings/Ai";
 import { BudgetsTab } from "./settings/Budgets";
 import { ConnectorsTab } from "./settings/Connectors";
-import { ModelsTab } from "./settings/Models";
 import { ModulesTab } from "./settings/Modules";
 import { OwnerCard } from "./settings/Owner";
 import { ProjectsTab } from "./settings/Projects";
-import { ProvidersTab } from "./settings/Providers";
 import "./settings/settings.css";
 
 /**
- * Settings: the generic things pipelines use (connectors, providers, models, budgets, projects,
+ * Settings: the generic things pipelines use (connectors, AI accounts and models, budgets, projects,
  * modules) and the app itself (you, theme, starting, pause, steps at once, retention). Everything about one
  * pipeline is on its canvas.
  */
@@ -25,7 +24,10 @@ type Tab = (typeof TABS)[number]["id"];
 export function Settings({ status }: { status: AppStatus | null }) {
   const nav = useNav();
   // Old links to the Notifications tab land where its settings moved to.
-  const asked = nav.params.tab === "notifications" || nav.params.tab === "owner" ? "app" : nav.params.tab;
+  // The AI Providers and Models tabs became the AI tab's Accounts & models and Per job views.
+  const old = nav.params.tab;
+  const asked = old === "notifications" || old === "owner" ? "app" : old === "providers" || old === "models" ? "ai" : old;
+  const view = old === "providers" ? "accounts" : old === "models" ? "jobs" : nav.params.view;
   const first = TABS.some((t) => t.id === asked) ? (asked as Tab) : "connectors";
   const [tab, setTab] = useState<Tab>(first);
   // An id from a link applies to the tab it was opened with only.
@@ -34,8 +36,7 @@ export function Settings({ status }: { status: AppStatus | null }) {
     <div className="stack">
       <Tabs tabs={TABS} value={tab} onChange={(v) => setTab(v as Tab)} />
       {tab === "connectors" && <ConnectorsTab initial={id} add={nav.params.add} />}
-      {tab === "providers" && <ProvidersTab initial={id} />}
-      {tab === "models" && <ModelsTab />}
+      {tab === "ai" && <AiTab view={tab === first ? view : undefined} initial={id} />}
       {tab === "budgets" && <BudgetsTab />}
       {tab === "projects" && <ProjectsTab />}
       {tab === "modules" && <ModulesTab />}

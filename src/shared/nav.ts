@@ -50,8 +50,7 @@ export const sectionOf = (page: PageId) => SECTIONS.find((s) => s.views.some((v)
 /** Settings' tabs, in order. `/settings <tab>` and `/open` use the same list. */
 export const SETTINGS_TABS = [
   { id: "connectors", label: "Connectors" },
-  { id: "providers", label: "AI Providers" },
-  { id: "models", label: "Models" },
+  { id: "ai", label: "AI" },
   { id: "budgets", label: "Budgets" },
   { id: "projects", label: "Projects" },
   { id: "modules", label: "Modules" },

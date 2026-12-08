@@ -561,7 +561,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
       if (problem) throw new CommandFailure("refused", problem);
     }
 
-    if (!e.store.listConfig("provider").length) throw new CommandFailure("no_provider", "No AI provider is set up. Add one in Settings → AI Providers, then ask again.");
+    if (!e.store.listConfig("provider").length) throw new CommandFailure("no_provider", "No AI provider is set up. Add one in Settings → AI → Accounts & models, then ask again.");
     if (asking) throw new CommandFailure("busy", "The AI is still answering the last question.");
     asking = true;
     try {

@@ -141,7 +141,7 @@ export default defineProvider({
       model: z
         .string()
         .optional()
-        .describe("A model to fall back on when Settings → Models doesn't pick one for the job. Leave empty to rely on Settings → Models alone.")
+        .describe("Used only by a job step that names no model (Settings → AI picks a model for each job).")
         .meta({ title: "Default model", suggest: "model" }),
       maxTokens: z
         .number({ error: "Enter a number" })

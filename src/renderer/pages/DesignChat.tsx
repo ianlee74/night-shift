@@ -75,14 +75,14 @@ export function DesignChat({ onBack, onOpen }: { onBack(): void; onOpen(id: stri
           )}
         </div>
         <p className="dim small">
-          Say what you want Night Shift to do. The AI asks about one topic at a time, then writes a draft pipeline file to <code>{shown.data.folder}</code> and checks it. It uses your provider and model settings (Settings → Models, "default"), can't import anything or change
+          Say what you want Night Shift to do. The AI asks about one topic at a time, then writes a draft pipeline file to <code>{shown.data.folder}</code> and checks it. It uses your provider and model settings (Settings → AI, Most work), can't import anything or change
           settings, and never needs a password or key: you set secrets after importing. Don't paste them here.
         </p>
         {noProvider && (
           <div className="row" role="alert">
             <span className="badge amber">No AI provider is set up</span>
             <span className="small">The designer talks through your own AI provider.</span>
-            <button className="link" onClick={() => nav.go("settings", { tab: "providers" })}>
+            <button className="link" onClick={() => nav.go("settings", { tab: "ai", view: "accounts" })}>
               Add a provider
             </button>
           </div>
@@ -175,7 +175,7 @@ function Conversation({ chat, disabled }: { chat: Chat; disabled: boolean }) {
       </div>
       <Err error={act.error} />
       {noProvider && (
-        <button className="link" onClick={() => nav.go("settings", { tab: "providers" })}>
+        <button className="link" onClick={() => nav.go("settings", { tab: "ai", view: "accounts" })}>
           Add a provider
         </button>
       )}
@@ -258,7 +258,7 @@ function DraftCard({ chat, onOpen }: { chat: Chat; onOpen(id: string): void }) {
               </button>
             ))}
             {imported.secrets.length > 0 && (
-              <button onClick={() => nav.go("settings", { tab: imported.secrets[0]!.scope === "provider" ? "providers" : "connectors", id: imported.secrets[0]!.id })}>Set secrets…</button>
+              <button onClick={() => nav.go("settings", { tab: imported.secrets[0]!.scope === "provider" ? "ai" : "connectors", id: imported.secrets[0]!.id })}>Set secrets…</button>
             )}
           </div>
         </div>
