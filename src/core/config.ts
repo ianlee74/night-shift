@@ -52,6 +52,10 @@ export const ProjectWorkspace = z.object({
       setup: z.string().optional().describe("A command run in each new worktree before the agent starts."),
       max: z.number().int().positive().optional().describe("At most this many open at once; more wait."),
       keepFailedDays: z.number().int().min(0).optional().describe("A failed item's worktree is removed after this many days. Unset: kept until removed."),
+      required: z
+        .boolean()
+        .optional()
+        .describe("Every agent AI Work step works in a git worktree, even one without a git workspace of its own: the item's repo (its repo field) or else the project's first repo. An item's steps share it."),
     })
     .default({ where: "data" }),
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).default({}).describe("Environment variables for agent runs and the setup command. Secrets are kept apart."),

@@ -22,7 +22,8 @@ Repos, labels and prompts are all config.
   without a boundary whose pipelines use the connection gets one (the repos, at `merge` where a
   pipeline merges or approves on it, else `pr`, plus the other connections its pipelines use);
   pipelines in no project go into a new project `<connection> repos`. Known checkouts are kept in
-  the `github.checkouts` setting, for the Projects page's **+ Repo**. Then `repos` is dropped from
+  the `github.checkouts` setting, for the Projects page's **+ Repo** and a GitHub connection's
+  repo checklist (**Repos in <project>**). Then `repos` is dropped from
   the connection.
 - **Sign-in** (`token`), never logged:
   - `gh` (default): the GitHub CLI's sign-in on this PC; work shows as you.
