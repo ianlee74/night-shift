@@ -159,6 +159,24 @@ describe("Codex provider", () => {
     expect(process.env.CODEX_API_KEY).toBeUndefined();
   });
 
+  it("a run whose folder is read only works in its scratch folder, the only one its sandbox writes", async () => {
+    const t = await setup();
+    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "ns-cx-co-"));
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ns-cx-sc-"));
+    try {
+      await t.engine.ai.run(
+        undefined,
+        { prompt: "look", cwd: checkout, scratchDir: scratch, writeDirs: [scratch], sessionId: "00000000-0000-4000-8000-000000000001", resume: false, tools: ["Read", "Edit"], allowedTools: ["Read"], mcpServers: {}, transcriptPath: path.join(scratch, "t.jsonl"), dryRun: false, signal: new AbortController().signal, onEvent: () => {} },
+        { task: "build" },
+      );
+      const args = t.invocations().at(-1)!.args;
+      expect(args[args.indexOf("-C") + 1]).toBe(scratch);
+      expect(args[args.indexOf("-s") + 1]).toBe("workspace-write");
+    } finally {
+      for (const d of [checkout, scratch]) fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
   it("an agent build reads through the bridge, writes in the folder's sandbox, and keeps a transcript", async () => {
     const t = await setup();
     const id = t.item("CALL:vault__secret_word:{}");

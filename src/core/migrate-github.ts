@@ -38,7 +38,7 @@ function uses(p: Pipeline): { all: Set<string>; merges: Set<string> } {
     if (s.connector) all.add(s.connector);
     if (s.connector && (s.tool === "merge_pr" || s.tool === "approve_pr")) merges.add(s.connector);
     for (const g of s.grants ?? []) all.add(g.connector);
-    if (s.workspace?.type === "git" && s.workspace.connector) all.add(s.workspace.connector);
+    if ((s.workspace?.type === "git" || s.workspace?.type === "repo") && s.workspace.connector) all.add(s.workspace.connector);
   }
   return { all, merges };
 }

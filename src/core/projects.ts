@@ -100,6 +100,23 @@ export function runAccess(p: ProjectConfig | undefined, tools: string[], ownTool
   return { tools: [...new Set(all)], allowed: [...new Set(allowed)], addDirs: ws.folders.map((f) => f.path), writeDirs: edits ? ws.folders.filter((f) => f.write).map((f) => f.path) : [] };
 }
 
+const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+/**
+ * A run whose folder is read only (an owner's checkout): file changes only in `scratch`, a folder of
+ * its own outside the repo; the project's folders added read only, none of its shell commands.
+ */
+export function scratchAccess(p: ProjectConfig | undefined, tools: string[], scratch: string, platform: NodeJS.Platform = process.platform): RunAccess {
+  const edits = tools.some((t) => WRITE_TOOLS.has(t.replace(/\(.*$/, "")));
+  const base = runAccess(p, tools.filter((t) => !WRITE_TOOLS.has(t.replace(/\(.*$/, ""))), true, platform);
+  return {
+    tools: edits ? [...base.tools, "Edit", "Write"] : base.tools,
+    allowed: edits ? [...base.allowed, `Edit(${rulePath(scratch, platform)}/**)`] : base.allowed,
+    addDirs: [...base.addDirs, scratch],
+    writeDirs: edits ? [scratch] : [],
+  };
+}
+
 /** The project's variables plus its secrets (by name), for a run's environment. */
 export function runEnv(p: ProjectConfig | undefined, secrets: Record<string, string>): Record<string, string> {
   return p?.workspace ? { ...p.workspace.env, ...secrets } : {};

@@ -566,10 +566,30 @@ is `kind: build`. **Mode** (`mode`):
 - **Agent run in a workspace** (`agent`): an AI agent works in a **Workspace**:
   - **A folder of its own** (`{type: folder}`), with Read, Glob, Grep, Edit and Write;
   - **A git worktree of a repo** (`{type: git, connector, repo?, branchPrefix?}`): see
-    [Git workspaces](#git-workspaces-and-git-push).
+    [Git workspaces](#git-workspaces-and-git-push);
+  - **The repo's local checkout (read only)** (`{type: repo, connector, repo?}`): for steps that
+    only look at the code, such as research or triage. It works in the repo's **Local checkout**
+    from the pipeline's project (Settings → Projects), as it is, on whatever branch is checked out
+    there: no worktree, no branch, no commits, and it never comes to Needs you for making no
+    change. The **Code connection** and **Repo** work as for a git worktree (the step's **Repo**,
+    else the item's `data.repo`, else the project's first repo); the repo needs at least **Read**
+    access in the project.
+    - **Its scratch folder:** a folder of its own outside the repo (in Night Shift's data folder,
+      `workspaces/<item>/<step>`), for notes, scripts and anything else it makes while it
+      researches. Nothing in it is committed. Edit and Write reach only that folder, never the
+      checkout, even if its **Tools it may use** lists them; a chat with it on an Ask me step
+      follows the same rules. With Codex, the run works in the scratch folder and reads the
+      checkout by its path, since Codex's sandbox can't keep its own folder read only.
+    - **Default tools:** Read, Glob, Grep, Edit and Write (scratch folder only), and git status,
+      diff, log, show and blame. The project's shell commands aren't added. To run a script it
+      writes, list the command in its **Tools it may use** (for example `Bash(node:*)`); commands
+      you list run in the checkout, so list only ones that don't change it.
+    - **It writes** `result`, `session`, `workspace` (the checkout's folder), `repo` and `scratch`
+      (its scratch folder).
 
   When the pipeline's project has **Every agent run works in a worktree** on, every agent run gets
-  a git worktree whatever its **Workspace** says (see [Git workspaces](#git-workspaces-and-git-push)).
+  a git worktree whatever its **Workspace** says, except one that reads the repo's local checkout
+  (see [Git workspaces](#git-workspaces-and-git-push)).
 
   **Tools it may use** (`tools`) replaces the default tools, e.g. `Bash(npm test:*)`.
 
@@ -723,7 +743,9 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 - **The run** may read, edit and use git status, diff, log, add and commit, and never push.
   Connections it may read add read tools.
 - **After the run**, Night Shift commits whatever is left. No change at all, or merge conflicts
-  left in the worktree, come to Needs you. Otherwise the item gets `branch`, `base`, `repo`,
+  left in the worktree, come to Needs you. The no-change question quotes everything the run said;
+  answering it goes on as it is (no new run). Answering a conflicts question checks again, so
+  resolve them first. Otherwise the item gets `branch`, `base`, `repo`,
   `head`, `worktree`, `result` (the run's summary) and `session`.
 - **Rework** resumes the same session in the same worktree, with `{feedback}`.
 - **One worktree per item and repo:** a later agent step on the same repo works in the worktree an
@@ -1278,7 +1300,8 @@ tiles; pick a tile to change it in the panel beside them:
   **Take out of project** on a code connection takes its repos out too.
 - **Runs with**:
   - **Worktrees**: **Every agent run works in a worktree** (off by default): an AI Work agent step
-    without a git workspace of its own still gets a worktree, of the item's repo (its `repo` field)
+    without a git workspace of its own still gets a worktree (except one that reads the repo's local
+    checkout), of the item's repo (its `repo` field)
     or else the project's first repo. All such steps of one item share that worktree and its
     branch, a step that makes no change goes on, and `git-push` pushes it. It needs a repo under
     **Code** with at least **Branch** access; with no repos, the pipeline check says so. Off, only
