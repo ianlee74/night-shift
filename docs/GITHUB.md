@@ -114,8 +114,16 @@ works in a git worktree (`src/core/git-workspace.ts`):
 - **After the run**, Night Shift commits whatever is left. Merge conflicts still in the worktree,
   or no change at all, go to Needs you. Otherwise the item gets `branch`, `base`, `repo`, `head`,
   `worktree`, `result` (the run's summary) and `session`.
+- **No change:** the question quotes all the run said; answering it goes on as it is.
 - **Rework:** when the build is reached again (an Ask me's `changes` wired back to it), it resumes
   the same session in the same worktree, with your note as `{feedback}`.
+- **Read only:** `workspace: {type: repo, connector, repo?}` instead works in the project repo's
+  `path` itself, with no worktree, branch or commits, and never asks about making no change. It
+  gets a scratch folder outside the repo (`<home>/workspaces/<item>/<step>`, the run request's
+  `scratchDir`): Edit and Write reach only that (`scratchAccess` in `src/core/projects.ts`; a
+  chat with it from an Ask me too), and Codex works in it, reading the checkout by path. Default
+  tools add git status/diff/log/show/blame; the project's shell commands aren't added. The repo
+  needs `read` access or more.
 - **Clean-up:** the worktree is removed when the item is done or cancelled. One with uncommitted
   work is kept and noted on the timeline.
 - **Projects:** a project with a boundary (`workspace` in `src/core/config.ts`, rules in

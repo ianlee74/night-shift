@@ -38,7 +38,7 @@ export function pickRepo(all: RepoInfo[], repo?: string): RepoInfo {
   if (!r)
     throw new Error(
       !all.length
-        ? `A worktree needs the repo${repo ? ` ${repo}` : ""} in the pipeline's project, with its local checkout. Add it in Settings → Projects.`
+        ? `Working on code needs the repo${repo ? ` ${repo}` : ""} in the pipeline's project, with its local checkout. Add it in Settings → Projects.`
         : repo
           ? `${repo} isn't in the pipeline's project. Add it in Settings → Projects.`
           : "Say which repo to check out: the project has several",

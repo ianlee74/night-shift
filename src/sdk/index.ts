@@ -396,6 +396,12 @@ export interface ProviderRunRequest {
   addDirs?: string[];
   /** Of those, the ones the run may change (providers without per-path rules, such as Codex, use this). */
   writeDirs?: string[];
+  /**
+   * Set when `cwd` is read only (an owner's checkout): the run may write only in this folder.
+   * Claude Code gets per-path rules for it in `allowedTools`; providers without them (Codex) work
+   * in this folder instead, reading `cwd` by its path.
+   */
+  scratchDir?: string;
   /** Environment variables to add for the run (the project's variables and secrets). */
   env?: Record<string, string>;
   /** Secret values (from `env`) to replace with [secret] in the transcript and the run's events. */
