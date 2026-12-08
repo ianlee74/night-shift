@@ -146,7 +146,10 @@ export interface RouteReq {
   only?: boolean;
 }
 
-export const TASK_KINDS = ["default", "understand", "build", "quick", "deliver", "monitor", "summarize", "decide", "image"] as const;
+export const TASK_KINDS = ["default", "understand", "build", "quick", "deliver", "monitor", "summarize", "decide", "image", "advisor"] as const;
+
+/** Jobs that never use Most work's chain: with no chain of their own, nothing does them. */
+export const OPT_IN_TASKS: readonly string[] = ["advisor"];
 
 type CallKind = "ask" | "run" | "image";
 const DAY_MS = 24 * 3600_000;
@@ -416,7 +419,7 @@ export class AiGateway {
     const providers = this.store.listConfig("provider");
     const fill = !this.store.setting<boolean>("models.chains", false);
     if (!fill && !providers.some((p) => p.failover.length)) return;
-    const r = migrateChains({ routing: this.routing(), providers, tasks: TASK_KINDS, fillModels: fill });
+    const r = migrateChains({ routing: this.routing(), providers, tasks: TASK_KINDS.filter((t) => !OPT_IN_TASKS.includes(t)), fillModels: fill });
     if (r.changed) this.store.setSetting("models.routing", r.routing);
     for (const p of providers) if (p.failover.length) this.store.putConfig("provider", { ...p, failover: [] });
     this.store.setSetting("models.chains", true);
@@ -426,6 +429,7 @@ export class AiGateway {
   chain(task: string): Choice[] {
     if (this.isOff(task)) return [];
     const routing = this.routing();
+    if (OPT_IN_TASKS.includes(task)) return routing[task] ?? [];
     const app = routing[task] ?? routing.default ?? [];
     if (app.length) return app;
     const all = this.store.listConfig("provider");

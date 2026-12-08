@@ -20,6 +20,8 @@ export interface BridgeSession {
   workId: number;
   /** The work's pipeline: every call reaches only what it uses of a connector. */
   pipeline?: string;
+  /** Night Shift's own tools offered alongside the connectors' (e.g. ask_advisor). */
+  extra?: OwnTools["own"];
   /** Called after each tool call, for the work item's timeline. */
   onCall?(c: { connector: string; tool: string; access: Access; input: unknown; ok: boolean; error?: string }): void;
 }
@@ -91,6 +93,7 @@ export class Bridges {
       }
     }
     s.tools = map;
+    if (s.extra) out.push(...s.extra.list().filter((t) => !map.has(t.name)));
     return out;
   }
 
@@ -102,6 +105,7 @@ export class Bridges {
     }
     if (!s.tools) await this.list(token);
     const t = s.tools!.get(name);
+    if (!t && s.extra?.list().some((x) => x.name === name)) return s.extra.call(name, args);
     if (!t) throw new Error(`No tool "${name}" in this run`);
     try {
       const r = await this.gateway.call({ worker: s.worker, dryRun: s.dryRun, workId: s.workId, stepRun: s.stepRun, pipeline: s.pipeline }, t.connector, t.tool, args);
