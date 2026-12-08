@@ -1,4 +1,4 @@
-import type { Price } from "../sdk/index.js";
+import type { ModelInfo, Price } from "../sdk/index.js";
 
 /**
  * Model prices read from the vendors' published price pages, for the provider modules' model
@@ -252,3 +252,17 @@ export const TYPESAFE_MODELS_COPY: TypeSafeModels = {
   ],
   aliases: { "jev-latest": "jev-1.14.0", "jev-preview": "jev-1.14.0" },
 };
+
+/**
+ * Prices from Anthropic's price page on listed Claude models: matched by display name ("Claude
+ * Opus 5.5"), else by id without a date suffix (`claude-haiku-4-5-20251001` → `claude-haiku-4-5`).
+ */
+export function withClaudePrices(models: ModelInfo[], rows: ClaudePrice[], from: "vendor" | "built-in"): ModelInfo[] {
+  const byName = new Map(rows.map((r) => [r.name.toLowerCase(), r]));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return models.map((m) => {
+    const hit = (m.title && byName.get(m.title.toLowerCase())) || byId.get(m.id.replace(/-\d{8}$/, ""));
+    const family = (m.title && claudeIdOf(m.title)?.family) || hit?.family;
+    return { ...m, ...(family ? { family } : {}), ...(hit ? { price: hit.price, priceFrom: from } : {}) };
+  });
+}
