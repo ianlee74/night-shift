@@ -105,13 +105,13 @@ export function seedWorkspace(pipelines: { steps?: { connector?: string; tool?: 
       if (s.connector) used.add(s.connector);
       if (s.connector && (s.tool === "merge_pr" || s.tool === "approve_pr")) merges.add(s.connector);
       for (const g of s.grants ?? []) used.add(g.connector);
-      if (s.workspace?.type === "git" && s.workspace.connector) used.add(s.workspace.connector);
+      if ((s.workspace?.type === "git" || s.workspace?.type === "repo") && s.workspace.connector) used.add(s.workspace.connector);
     }
   }
   for (const p of pipelines)
     for (const s of p.steps ?? [])
-      if (s.workspace?.type === "git" && s.workspace.connector && s.workspace.repo && !repos.some((r) => r.connector === s.workspace!.connector && r.repo.toLowerCase() === s.workspace!.repo!.toLowerCase()))
-        repos.push({ connector: s.workspace.connector, repo: s.workspace.repo, access: merges.has(s.workspace.connector) ? "merge" : "pr", ...known[s.workspace.repo.toLowerCase()] });
+      if ((s.workspace?.type === "git" || s.workspace?.type === "repo") && s.workspace.connector && s.workspace.repo && !repos.some((r) => r.connector === s.workspace!.connector && r.repo.toLowerCase() === (s.workspace as { repo: string }).repo.toLowerCase()))
+        repos.push({ connector: s.workspace.connector, repo: s.workspace.repo, access: merges.has(s.workspace.connector) ? "merge" : s.workspace.type === "repo" ? "read" : "pr", ...known[s.workspace.repo.toLowerCase()] });
   return { repos, folders: [], connectors: [...used], worktrees: { where: "data" }, env: {}, shell: [] };
 }
 

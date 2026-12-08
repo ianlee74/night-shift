@@ -175,7 +175,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         need(s.mode, "a mode (text or agent)");
         need(s.prompt?.trim(), "a prompt");
         if (s.mode === "agent" && !s.workspace) warn(`"${s.name}" has no workspace; it works in an empty folder of its own.`, s.id);
-        if (s.workspace?.type === "git" && !ctx.connectors.has(s.workspace.connector)) err(`"${s.name}" uses connection "${s.workspace.connector}", which doesn't exist.`, s.id);
+        if ((s.workspace?.type === "git" || s.workspace?.type === "repo") && !ctx.connectors.has(s.workspace.connector)) err(`"${s.name}" uses connection "${s.workspace.connector}", which doesn't exist.`, s.id);
         break;
       case "action":
         if (s.function) {

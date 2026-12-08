@@ -318,7 +318,8 @@ export default defineProvider({
       const writes = !req.dryRun && tools.some((t) => !READ_ONLY_TOOLS.has(t));
       if (tools.some((t) => t === "WebSearch" || t === "WebFetch")) ctx.log("Codex runs don't get Claude Code's WebSearch/WebFetch; use a web-search connection with the Brave or Tavily backend");
       const model = req.model ?? cfg.model;
-      const args = common(req.cwd, writes ? "workspace-write" : "read-only", req.system, model);
+      // A read-only folder (an owner's checkout): the sandbox may write only in the scratch folder, so it works there.
+      const args = common(writes && req.scratchDir ? req.scratchDir : req.cwd, writes ? "workspace-write" : "read-only", req.system, model);
       // The project's read-and-write folders; Codex's sandbox reads everywhere already.
       if (writes) for (const d of req.writeDirs ?? []) args.push("--add-dir", d);
       for (const [name, s] of Object.entries(req.mcpServers)) {

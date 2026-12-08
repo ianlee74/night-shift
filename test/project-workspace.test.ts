@@ -144,6 +144,8 @@ const ai = defineProvider({
     ask: async () => ({ value: {} }),
     run: async (req) => {
       runs.push(req);
+      if (req.scratchDir) fs.writeFileSync(path.join(req.scratchDir, "notes.md"), "notes");
+      if (req.prompt.startsWith("Only read")) return { text: `Read it. ${"Found this. ".repeat(300)}The end.`, sessionId: req.sessionId };
       fs.appendFileSync(path.join(req.cwd, "fix.txt"), "fix\n");
       return { text: "Fixed it.", sessionId: req.sessionId };
     },
@@ -250,6 +252,56 @@ describe("a project's workspace in the engine", { timeout: 30_000 }, () => {
     // The open worktree is listed for the project, and the preview shows secrets by name only.
     expect((await t.call("project.worktrees", { id: "rr" })).map((w: any) => w.dir)).toEqual([run!.cwd]);
     expect((await t.call("project.preview", { id: "rr" })).env).toEqual(["MODE=test", "TOKEN=•••• (secret)"]);
+  });
+
+  it("asks once when a git step makes no change, with all it said, and goes on when answered", async () => {
+    const t = await setup();
+    // No setup command: its file would be a change.
+    await t.call("project.put", { config: { id: "rr", name: "Reckless Realms", workspace: t.workspace({ worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/" } }) } });
+    const p = t.s.getConfig("pipeline", "fix")!;
+    await t.call("pipeline.put", { config: { ...p, steps: p.steps.map((x: any) => (x.id === "build" ? { ...x, prompt: "Only read the code" } : x)) } });
+    const id = t.e.testItem("fix", undefined, { title: "Research" });
+    await t.settle();
+    const [need] = t.s.listNeeds({ open: true, workId: id });
+    expect(need!.question).toMatch(/^Build made no change\. It said: Read it\./);
+    expect(need!.question).toMatch(/The end\.$/);
+    await t.call("needs.answer", { id: need!.id, text: "fine" });
+    await t.settle();
+    expect(runs.length).toBe(1);
+    const open = t.s.listNeeds({ open: true, workId: id }).map((n) => n.question).join("\n");
+    expect(open).not.toMatch(/made no change/);
+    expect(t.s.timeline(id).map((e: any) => e.text)).toContain("Build → done");
+  });
+
+  it("reads the project's local checkout with no worktree, writes only in a scratch folder and asks nothing about changes", async () => {
+    const t = await setup();
+    // Even a project that requires worktrees makes none for a read-only step.
+    await t.call("project.put", { config: { id: "rr", name: "Reckless Realms", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "read", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/", required: true } }) } });
+    const p = t.s.getConfig("pipeline", "fix")!;
+    await t.call("pipeline.put", {
+      config: { ...p, steps: [{ ...p.steps[0], prompt: "Only read the code", workspace: { type: "repo", connector: "github" } }], edges: [{ from: "in", to: "build" }] },
+    });
+    const id = t.e.testItem("fix", undefined, { title: "Look" });
+    await t.settle();
+    expect(runs.length).toBe(1);
+    const run = runs[0]!;
+    expect(run.cwd).toBe(t.checkout);
+    // git commands that only look, and Edit/Write only in the scratch folder, outside the repo.
+    expect(run.tools).toEqual(expect.arrayContaining(["Read", "Grep", "Edit", "Write", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"]));
+    const scratch = run.scratchDir!;
+    expect(path.relative(t.checkout, scratch).startsWith("..")).toBe(true);
+    expect(run.allowedTools.filter((x) => x.startsWith("Edit") || x.startsWith("Write"))).toEqual([`Edit(${rulePath(scratch)}/**)`]);
+    expect(run.allowedTools.some((x) => x.includes("npm test"))).toBe(false);
+    expect(run.addDirs).toContain(scratch);
+    expect(run.writeDirs).toEqual([scratch]);
+    expect(fs.readFileSync(path.join(scratch, "notes.md"), "utf8")).toBe("notes");
+    expect(fs.readdirSync(path.join(t.home, "wt"))).toEqual([]);
+    expect(t.s.listNeeds({ open: true, workId: id })).toEqual([]);
+    expect(t.s.timeline(id).map((e: any) => e.text)).toContain("Build → done");
+    // Done and cleaned up: the checkout is still there, untouched.
+    expect(fs.existsSync(path.join(t.checkout, "README.md"))).toBe(true);
+    expect(git(t.checkout, "status", "--porcelain")).toBe("");
+    expect(git(t.checkout, "worktree", "list").split("\n").length).toBe(1);
   });
 
   it("holds a new worktree while the project has its most open", async () => {
