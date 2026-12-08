@@ -75,7 +75,8 @@ works in a git worktree (`src/core/git-workspace.ts`):
 - **The repo** is the step's `repo`, else the item's `data.repo` (an item from a GitHub trigger),
   else the connector's default repo, else its only one. Its `path` must be set on the connector.
 - **The worktree** is made from that local checkout on a branch of its own
-  (`<branchPrefix><item id>-<title>`, default prefix `night-shift/`). The checkout itself is never
+  (`<branchPrefix><item id>-<title>`; the prefix is the step's, else its project's, else
+  `night-shift/`). The checkout itself is never
   changed.
 - **The run** gets read, edit and git status/diff/log/add/commit by default, and is told to
   commit its work and never push. Read grants add connector tools, read only.
@@ -86,6 +87,14 @@ works in a git worktree (`src/core/git-workspace.ts`):
   the same session in the same worktree, with your note as `{feedback}`.
 - **Clean-up:** the worktree is removed when the item is done or cancelled. One with uncommitted
   work is kept and noted on the timeline.
+- **Projects:** a project with a boundary (`workspace` in `src/core/config.ts`, rules in
+  `src/core/projects.ts`) narrows the GitHub connector to its repos (`pipelineSchema` /
+  `forPipeline`) and gives each an access level, `read < branch < push < pr < merge`. A worktree
+  needs `branch`, `git-push` and `delete_branch` need `push`, `create_pr` and `close_pr` need
+  `pr`, `approve_pr` and `merge_pr` need `merge`. Its `worktrees` settings choose where the
+  worktree goes (`data`, `beside` the checkout, or a `folder`), the branch prefix, a setup
+  command run once in each new worktree, a cap on open worktrees, and how long a failed item's
+  worktree is kept.
 
 ## `git-push`
 

@@ -1,0 +1,173 @@
+import { spawn, execFile } from "node:child_process";
+import path from "node:path";
+import { REPO_ACCESS, type ProjectConfig, type RepoAccess } from "./config.js";
+
+/**
+ * What a project's workspace allows: the one place the engine, the gateway and the Projects page
+ * read it from, so what the page previews is what runs get. A project without a workspace limits
+ * nothing (every rule here then answers as Night Shift did before projects had workspaces).
+ */
+
+export const DEFAULT_BRANCH_PREFIX = "night-shift/";
+
+export const ACCESS_LABEL: Record<RepoAccess, string> = { read: "read", branch: "branch", push: "push", pr: "open PR", merge: "merge" };
+
+export const atLeast = (have: RepoAccess, need: RepoAccess) => REPO_ACCESS.indexOf(have) >= REPO_ACCESS.indexOf(need);
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** How far the project's steps may go in a repo: "merge" without a workspace, null when the repo isn't in it. */
+export function repoAccess(p: ProjectConfig | undefined, connector: string, repo: string): RepoAccess | null {
+  if (!p?.workspace) return "merge";
+  return p.workspace.repos.find((r) => r.connector === connector && same(r.repo, repo))?.access ?? null;
+}
+
+/** Throws, saying what to change, when the project doesn't let its steps do `what` (needing `need`) in a repo. */
+export function needAccess(p: ProjectConfig | undefined, connector: string, repo: string, need: RepoAccess, what: string) {
+  const have = repoAccess(p, connector, repo);
+  if (have && atLeast(have, need)) return;
+  const fix = "Change it in Settings → Projects.";
+  if (!have) throw new Error(`${repo} isn't in the project ${p!.name}, so its steps can't ${what}. ${fix}`);
+  throw new Error(`The project ${p!.name} lets its steps ${ACCESS_LABEL[have]} in ${repo}, and ${what} needs ${ACCESS_LABEL[need]}. ${fix}`);
+}
+
+/** Whether the project's pipelines may use a connection. */
+export function connectorAllowed(p: ProjectConfig | undefined, connector: string): boolean {
+  if (!p?.workspace) return true;
+  return p.workspace.connectors.includes(connector) || p.workspace.repos.some((r) => r.connector === connector);
+}
+
+export function notAllowedMessage(p: ProjectConfig, connectorName: string) {
+  return `The project ${p.name} can't use ${connectorName}. Add it to the project in Settings → Projects, or move the pipeline to another project.`;
+}
+
+/** What a project's pipelines use of a connection that can be narrowed (GitHub: its repos and their access). */
+export function connectorUse(p: ProjectConfig | undefined, connector: string): { repos: { repo: string; access: RepoAccess }[] } | undefined {
+  if (!p?.workspace) return undefined;
+  return { repos: p.workspace.repos.filter((r) => r.connector === connector).map((r) => ({ repo: r.repo, access: r.access })) };
+}
+
+export function branchPrefixOf(stepPrefix: string | undefined, p: ProjectConfig | undefined): string {
+  return stepPrefix ?? p?.workspace?.worktrees.branchPrefix ?? DEFAULT_BRANCH_PREFIX;
+}
+
+/** The folder an item's worktree goes in (the repo's own folder is made inside it). */
+export function worktreeRoot(p: ProjectConfig | undefined, home: string, checkout: string | null, workId: number | string, stepId: string): string {
+  const wt = p?.workspace?.worktrees;
+  const leaf = `${workId}-${stepId}`;
+  if (wt?.where === "folder" && wt.folder) return path.join(wt.folder, leaf);
+  if (wt?.where === "beside" && checkout) return path.join(path.dirname(path.resolve(checkout)), `${path.basename(path.resolve(checkout))}.worktrees`, leaf);
+  return path.join(home, "workspaces", String(workId), stepId);
+}
+
+/** A folder as a Claude Code permission rule path: forward slashes; absolute POSIX paths start with //. */
+export function rulePath(folder: string, platform: NodeJS.Platform = process.platform): string {
+  const abs = (platform === "win32" ? path.win32.resolve(folder) : path.posix.resolve(folder)).replace(/\\/g, "/").replace(/\/+$/, "");
+  return platform === "win32" ? abs : `/${abs}`;
+}
+
+export interface RunAccess {
+  tools: string[];
+  allowed: string[];
+  addDirs: string[];
+}
+
+/**
+ * The tools and permission rules of an agent run in a project. With a workspace, file changes are
+ * allowed only in the run's own folder and the folders marked read and write, the project's
+ * folders are added to the run, and its shell commands are added unless the step lists its own tools.
+ */
+export function runAccess(p: ProjectConfig | undefined, tools: string[], ownTools: boolean, platform: NodeJS.Platform = process.platform): RunAccess {
+  const ws = p?.workspace;
+  if (!ws) return { tools: [...tools], allowed: [...tools], addDirs: [] };
+  const shell = ownTools ? [] : ws.shell.map((s) => `Bash(${s})`);
+  const all = [...tools, ...shell];
+  const edits = all.some((t) => t === "Edit" || t === "Write");
+  const allowed = all.filter((t) => t !== "Edit" && t !== "Write");
+  if (edits) allowed.push("Edit(./**)", ...ws.folders.filter((f) => f.write).map((f) => `Edit(${rulePath(f.path, platform)}/**)`));
+  allowed.push(...ws.folders.map((f) => `Read(${rulePath(f.path, platform)}/**)`));
+  return { tools: [...new Set(all)], allowed: [...new Set(allowed)], addDirs: ws.folders.map((f) => f.path) };
+}
+
+/** The project's variables plus its secrets (by name), for a run's environment. */
+export function runEnv(p: ProjectConfig | undefined, secrets: Record<string, string>): Record<string, string> {
+  return p?.workspace ? { ...p.workspace.env, ...secrets } : {};
+}
+
+export interface SetupResult {
+  ok: boolean;
+  output: string;
+  ms: number;
+}
+
+/** Replaces each secret value in a text with [secret]. */
+export function hideSecrets(text: string, values: string[]): string {
+  return values.reduce((s, v) => (v.length >= 4 ? s.split(v).join("[secret]") : s), text);
+}
+
+/** Runs the project's setup command in a new worktree. Owner's text only; never item fields. Its output never shows `hide` (the project's secret values). */
+export function runSetup(
+  cmd: string,
+  cwd: string,
+  env: Record<string, string>,
+  opts: { signal?: AbortSignal; timeoutMs?: number; hide?: string[] } = {},
+): Promise<SetupResult> {
+  const { signal, timeoutMs = 20 * 60_000, hide = [] } = opts;
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const child = spawn(cmd, { cwd, env: { ...process.env, ...env }, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    const add = (b: Buffer) => {
+      out = (out + b.toString("utf8")).slice(-8000);
+    };
+    child.stdout.on("data", add);
+    child.stderr.on("data", add);
+    const kill = () => {
+      if (process.platform === "win32" && child.pid) execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
+      else child.kill();
+    };
+    const timer = setTimeout(() => {
+      out += `\n(stopped after ${Math.round(timeoutMs / 60_000)} minutes)`;
+      kill();
+    }, timeoutMs);
+    const onAbort = () => kill();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({ ok: false, output: hideSecrets(e.message, hide), ms: Date.now() - started });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve({ ok: code === 0 && !signal?.aborted, output: hideSecrets(out, hide).trim(), ms: Date.now() - started });
+    });
+  });
+}
+
+export interface PreviewRepo {
+  repo: string;
+  connector: string;
+  path: string | null;
+  defaultBranch: string;
+}
+
+/** What an agent step on one of the project's repos starts with: the Projects page's preview. */
+export function preview(p: ProjectConfig, home: string, repo: PreviewRepo | null, secretNames: string[]) {
+  const ws = p.workspace;
+  const access = repo ? repoAccess(p, repo.connector, repo.repo) : null;
+  const prefix = branchPrefixOf(undefined, p);
+  const root = worktreeRoot(p, home, repo?.path ?? null, "<item>", "<step>");
+  const folders = ws?.folders ?? [];
+  const tools = runAccess(p, ["Read", "Glob", "Grep", "Edit", "Write"], false);
+  return {
+    cwd: repo ? path.join(root, repo.repo.slice(repo.repo.indexOf("/") + 1)) : root,
+    branch: repo ? `${prefix}<item>-<title> from ${repo.defaultBranch}` : null,
+    setup: ws?.worktrees.setup ?? null,
+    write: ["the worktree", ...folders.filter((f) => f.write).map((f) => f.path)],
+    read: folders.filter((f) => !f.write).map((f) => f.path),
+    env: [...Object.keys(ws?.env ?? {}).map((k) => `${k}=${ws!.env[k]}`), ...secretNames.map((k) => `${k}=•••• (secret)`)],
+    shell: ws?.shell ?? [],
+    may: repo && access ? REPO_ACCESS.filter((l) => atLeast(access, l)).map((l) => ACCESS_LABEL[l]) : [],
+    allowed: tools.allowed,
+  };
+}

@@ -246,3 +246,340 @@ h3.set-group {
 .models-table td .mono .badge {
   margin-left: 6px;
 }
+
+/* ── Projects: cards, the boundary, the side panel and the step preview ── */
+.pj-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+}
+.pj-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: var(--text);
+  min-width: 0;
+}
+.pj-card:hover {
+  border-color: var(--dim);
+}
+.pj-card.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.pj-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pj-new {
+  border-style: dashed;
+  justify-content: center;
+  align-items: center;
+  color: var(--accent);
+}
+.pj-new-form .field {
+  margin-bottom: 4px;
+}
+.pj-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+.pj-ok {
+  color: var(--ok);
+}
+.pj-warn {
+  color: var(--warn-text);
+}
+.pj-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.pj-title {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.pj-name,
+.pj-desc {
+  background: transparent;
+  border-color: transparent;
+  padding: 2px 4px;
+}
+.pj-name {
+  font-size: 18px;
+  font-weight: 600;
+}
+.pj-desc {
+  color: var(--dim);
+}
+.pj-name:hover,
+.pj-desc:hover,
+.pj-name:focus,
+.pj-desc:focus {
+  border-color: var(--border);
+}
+.pj-open {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1.5px dashed var(--border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+.pj-open p {
+  margin: 0;
+}
+.pj-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 14px -18px -16px;
+  border-top: 1px solid var(--border);
+}
+.pj-main {
+  flex: 999 1 480px;
+  min-width: 0;
+  padding: 22px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: flex-start;
+}
+.pj-main > * {
+  align-self: stretch;
+}
+.pj-main > button.link {
+  align-self: flex-start;
+}
+.pj-side {
+  flex: 1 1 340px;
+  max-width: 440px;
+  min-width: 0;
+  box-sizing: border-box;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border-bottom-right-radius: 10px;
+}
+@media (max-width: 900px) {
+  .pj-side {
+    max-width: none;
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+}
+.pj-bound {
+  position: relative;
+  border: 1.5px dashed var(--accent);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.pj-bound-label,
+.pj-legend {
+  position: absolute;
+  top: -10px;
+  background: var(--panel);
+  padding: 0 8px;
+}
+.pj-bound-label {
+  left: 16px;
+  color: var(--accent);
+}
+.pj-legend {
+  right: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pj-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pj-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.pj-group-head h3,
+.pj-group > h3 {
+  margin: 0;
+}
+.pj-adder select,
+.pj-adder input {
+  min-width: 260px;
+}
+.pj-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.pj-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: stretch;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 11px 13px;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pj-tile:hover {
+  border-color: var(--dim);
+}
+.pj-tile.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.pj-tile-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pj-lvl {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.pj-lvl i {
+  display: block;
+  width: 14px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.pj-lvl i.f {
+  background: var(--ok);
+}
+.pj-lvl i.w {
+  background: var(--warn-text);
+}
+.pj-out {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--dim);
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pj-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pj-panel-title {
+  margin: 2px 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.pj-seg {
+  display: flex;
+  margin: 6px 0 4px;
+}
+.pj-seg button {
+  flex: 1 1 auto;
+  padding: 6px 8px;
+}
+.pj-sub {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pj-wts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pj-wts li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.pj-wts .pj-path {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.pj-radios {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pj-grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0 12px;
+  align-items: end;
+}
+.pj-try {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pj-preview {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pj-term {
+  margin: 0;
+  background: var(--side);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-family: var(--mono, "IBM Plex Mono", Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pj-term-grid > div {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
+}
+.pj-term-grid dt {
+  color: var(--dim);
+}
+.pj-term-grid dd {
+  margin: 0;
+  min-width: 0;
+}

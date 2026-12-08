@@ -1,16 +1,67 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Err, Field } from "../../components";
-import { call, useAction, useCall, useNav, useProject } from "../../lib";
+import { call, cls, since, useAction, useCall, useNav, useProject } from "../../lib";
 
 /**
- * Settings → Projects. A project groups pipelines, and can have its own budgets. The switcher at the top of the side menu shows one project everywhere.
+ * Settings → Projects. A project groups pipelines and can have its own budgets. With a workspace it
+ * is also an environment: a boundary of repos, folders and connections its pipelines may use, and
+ * what every agent run starts with. Cards pick the project; the boundary shows what it reaches; the
+ * side panel edits what's picked and previews what a step starts with.
  */
 
+type Access = "read" | "branch" | "push" | "pr" | "merge";
+const ACCESS: { id: Access; label: string }[] = [
+  { id: "read", label: "Read" },
+  { id: "branch", label: "Branch" },
+  { id: "push", label: "Push" },
+  { id: "pr", label: "Open PR" },
+  { id: "merge", label: "Merge" },
+];
+const ACCESS_SAYS: Record<Access, string> = { read: "read only", branch: "branch", push: "branch, push", pr: "branch, push, open PR", merge: "up to merge" };
+
+interface Workspace {
+  repos: { connector: string; repo: string; access: Access }[];
+  folders: { path: string; write: boolean }[];
+  connectors: string[];
+  worktrees: { where: "data" | "beside" | "folder"; folder?: string; branchPrefix?: string; setup?: string; max?: number; keepFailedDays?: number };
+  env: Record<string, string>;
+  shell: string[];
+}
 interface Project {
   id: string;
   name: string;
   description?: string;
+  workspace?: Workspace;
 }
+interface Connector {
+  id: string;
+  name: string;
+  type: string;
+  config?: { repos?: { repo: string; path?: string; defaultBranch?: string }[] };
+}
+interface Worktree {
+  workId: number;
+  step: string;
+  title: string;
+  stage: string;
+  since: number;
+  repo: string;
+  branch: string;
+  dir: string;
+}
+interface Preview {
+  repo: string | null;
+  cwd: string;
+  branch: string | null;
+  setup: string | null;
+  write: string[];
+  read: string[];
+  env: string[];
+  shell: string[];
+  may: string[];
+}
+
+type Pick = { kind: "repo"; key: string } | { kind: "folder"; i: number } | { kind: "connector"; id: string } | { kind: "variables" } | { kind: "shell" } | { kind: "worktrees" };
 
 const CONFIG = ["config.changed", "app.ready"];
 
@@ -27,139 +78,792 @@ export function slug(name: string, taken: string[]) {
   return id;
 }
 
+/** A workspace that keeps a project's pipelines working: the repos and connections they use now. */
+export function seedWorkspace(pipelines: { steps?: { connector?: string; tool?: string; grants?: { connector: string }[]; workspace?: { type: string; connector?: string; repo?: string } }[]; triggers?: { connector?: string }[] }[], connectors: Connector[]): Workspace {
+  const used = new Set<string>();
+  const repos: Workspace["repos"] = [];
+  // Merge where a pipeline approves or merges PRs on the connection, so nothing stops working.
+  const merges = new Set<string>();
+  const addRepo = (connector: string, repo: string) => {
+    if (!repos.some((r) => r.connector === connector && r.repo.toLowerCase() === repo.toLowerCase())) repos.push({ connector, repo, access: merges.has(connector) ? "merge" : "pr" });
+  };
+  for (const p of pipelines) {
+    for (const t of p.triggers ?? []) if (t.connector) used.add(t.connector);
+    for (const s of p.steps ?? []) {
+      if (s.connector) used.add(s.connector);
+      if (s.connector && (s.tool === "merge_pr" || s.tool === "approve_pr")) merges.add(s.connector);
+      for (const g of s.grants ?? []) used.add(g.connector);
+      if (s.workspace?.type === "git" && s.workspace.connector) used.add(s.workspace.connector);
+    }
+  }
+  for (const id of used) {
+    const c = connectors.find((x) => x.id === id);
+    if (c?.type === "github") for (const r of c.config?.repos ?? []) addRepo(id, r.repo);
+  }
+  return {
+    repos,
+    folders: [],
+    connectors: [...used].filter((id) => connectors.find((x) => x.id === id)?.type !== "github"),
+    worktrees: { where: "data" },
+    env: {},
+    shell: [],
+  };
+}
+
+const short = (repo: string) => repo.slice(repo.indexOf("/") + 1);
+const repoKey = (r: { connector: string; repo: string }) => `${r.connector}\n${r.repo.toLowerCase()}`;
+/** A colour for a project's mark, from its id. */
+const hue = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+
 export function ProjectsTab() {
   const nav = useNav();
-  const scope = useProject();
   const projects = useCall<Project[]>("project.list", {}, CONFIG);
-  const pipelines = useCall<{ id: string; name: string; project?: string }[]>("pipeline.list", {}, CONFIG);
-  const budgets = useCall<{ budgets?: { scope: string; target?: string }[] } | { scope: string; target?: string }[]>("budgets.list", {}, CONFIG);
-  const act = useAction();
-  const [name, setName] = useState("");
-  const [removing, setRemoving] = useState<string | null>(null);
+  const pipelines = useCall<{ id: string; name: string; project?: string; steps?: never[]; triggers?: never[] }[]>("pipeline.list", {}, CONFIG);
+  const connectors = useCall<Connector[]>("connector.list", {}, CONFIG);
+  const status = useCall<{ pausedProjects?: string[] }>("app.status", {}, ["app.status", "app.ready"]);
   const list = projects.data ?? [];
-  const budgetList = Array.isArray(budgets.data) ? budgets.data : (budgets.data?.budgets ?? []);
-
-  const add = () =>
-    void act
-      .run(() => call<Project>("project.put", { config: { id: slug(name, list.map((p) => p.id)), name: name.trim() } }))
-      .then((made) => {
-        if (made) setName("");
-      });
+  const [picked, setPicked] = useState<string | null>(nav.params.id ?? null);
+  const current = list.find((p) => p.id === picked) ?? list[0];
 
   return (
     <div className="stack" data-testid="projects">
-      <section className="card">
-        <h2>Projects</h2>
-        <p className="dim">
-          A project groups pipelines, and can have its own budgets. Pick a project at the top of the side menu and Home, Work, Pipelines and Spend show only that
-          project. Connectors and providers are shared by every project.
-        </p>
-        <Err error={projects.error ?? act.error} />
-        {list.length === 0 && <p className="quiet dim">No projects yet. Everything is shown together until you add one.</p>}
-        {list.map((p) => {
-          const pls = (pipelines.data ?? []).filter((x) => x.project === p.id);
-          const bs = budgetList.filter((b) => b.scope === "project" && b.target === p.id);
-          return (
-            <ProjectRow
-              key={p.id}
-              p={p}
-              counts={`${pls.length} pipeline${pls.length === 1 ? "" : "s"} · ${bs.length} budget${bs.length === 1 ? "" : "s"}`}
-              showing={scope.id === p.id}
-              removing={removing === p.id}
-              busy={act.busy}
-              onShow={() => scope.set(scope.id === p.id ? null : p.id)}
-              onSave={(patch) => void act.run(() => call("project.put", { config: { ...p, ...patch } }))}
-              onAskRemove={() => setRemoving(removing === p.id ? null : p.id)}
-              onRemove={() =>
-                void act
-                  .run(() => call("project.remove", { id: p.id }))
-                  .then(() => {
-                    setRemoving(null);
-                    if (scope.id === p.id) scope.set(null);
-                  })
-              }
-            />
-          );
-        })}
+      <Err error={projects.error} />
+      <ProjectCards
+        projects={list}
+        pipelines={pipelines.data ?? []}
+        paused={status.data?.pausedProjects ?? []}
+        current={current?.id}
+        onPick={setPicked}
+        onMade={(id) => setPicked(id)}
+      />
+      {current ? (
+        <ProjectEditor key={current.id} p={current} pipelines={(pipelines.data ?? []).filter((x) => x.project === current.id)} connectors={connectors.data ?? []} onRemoved={() => setPicked(null)} />
+      ) : (
+        <p className="quiet dim">No projects yet. Everything is shown together until you add one.</p>
+      )}
+    </div>
+  );
+}
+
+function ProjectCards(props: { projects: Project[]; pipelines: { project?: string }[]; paused: string[]; current?: string; onPick(id: string): void; onMade(id: string): void }) {
+  const act = useAction();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const add = () =>
+    void act
+      .run(() => call<Project>("project.put", { config: { id: slug(name, props.projects.map((p) => p.id)), name: name.trim() } }))
+      .then((made) => {
+        if (!made) return;
+        setName("");
+        setAdding(false);
+        props.onMade(made.id);
+      });
+  return (
+    <div className="pj-cards" role="group" aria-label="Projects">
+      {props.projects.map((p) => {
+        const ws = p.workspace;
+        const pls = props.pipelines.filter((x) => x.project === p.id).length;
+        const paused = props.paused.includes(p.id);
+        return (
+          <button key={p.id} className={cls("pj-card", props.current === p.id && "on")} aria-pressed={props.current === p.id} onClick={() => props.onPick(p.id)} data-testid={`project-${p.id}`}>
+            <span className="pj-card-head">
+              <span className="pj-dot" style={{ background: `hsl(${hue(p.id)} 70% 68%)` }} aria-hidden="true" />
+              <b>{p.name}</b>
+              <span className="grow" />
+              <span className={cls("small", paused ? "pj-warn" : "pj-ok")}>{paused ? "paused" : "running"}</span>
+            </span>
+            <span className="small dim">{ws ? `${ws.repos.length} repo${ws.repos.length === 1 ? "" : "s"} · ${ws.folders.length} folder${ws.folders.length === 1 ? "" : "s"} · ${ws.connectors.length} other connection${ws.connectors.length === 1 ? "" : "s"}` : "No boundary: reaches everything"}</span>
+            <span className="small mono dim">
+              {pls} pipeline{pls === 1 ? "" : "s"}
+            </span>
+          </button>
+        );
+      })}
+      {adding ? (
         <form
-          className="row proj-add"
+          className="pj-card pj-new-form"
           onSubmit={(e) => {
             e.preventDefault();
             if (name.trim()) add();
           }}
         >
           <Field label="New project">
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Website" data-testid="project-name" />
+            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Website" data-testid="project-name" />
           </Field>
-          <button className="primary" disabled={!name.trim() || act.busy} data-testid="project-add">
-            Add project
-          </button>
-        </form>
-      </section>
-      <section className="card">
-        <h2>Putting things in a project</h2>
-        <ul className="proj-how dim">
-          <li>
-            A pipeline: open it in{" "}
-            <button className="link" onClick={() => nav.go("pipelines")}>
-              Pipelines
-            </button>{" "}
-            and choose its project (with nothing selected on the canvas, in Edit). New pipelines join the project you are showing.
-          </li>
-          <li>
-            A budget for a project:{" "}
-            <button className="link" onClick={() => nav.go("settings", { tab: "budgets" })}>
-              Budgets
+          <div className="row">
+            <button className="primary" disabled={!name.trim() || act.busy} data-testid="project-add">
+              Add project
             </button>
-            . It counts every pipeline in the project.
-          </li>
-        </ul>
-      </section>
+            <button type="button" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+          </div>
+          <Err error={act.error} />
+        </form>
+      ) : (
+        <button className="pj-card pj-new" onClick={() => setAdding(true)} data-testid="project-new">
+          + New project
+        </button>
+      )}
     </div>
   );
 }
 
-function ProjectRow(props: {
-  p: Project;
-  counts: string;
-  showing: boolean;
-  removing: boolean;
-  busy: boolean;
-  onShow(): void;
-  onSave(patch: Partial<Project>): void;
-  onAskRemove(): void;
-  onRemove(): void;
-}) {
+function ProjectEditor(props: { p: Project; pipelines: { id: string; name: string; steps?: never[]; triggers?: never[] }[]; connectors: Connector[]; onRemoved(): void }) {
   const { p } = props;
-  const [name, setName] = useState(p.name);
-  const [description, setDescription] = useState(p.description ?? "");
-  const dirty = name.trim() !== p.name || description.trim() !== (p.description ?? "");
+  const nav = useNav();
+  const scope = useProject();
+  const act = useAction();
+  const [draft, setDraft] = useState<Project>(p);
+  const [pick, setPick] = useState<Pick>(p.workspace?.repos[0] ? { kind: "repo", key: repoKey(p.workspace.repos[0]) } : { kind: "worktrees" });
+  const [removing, setRemoving] = useState(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(p);
+  const ws = draft.workspace;
+  const worktrees = useCall<Worktree[]>("project.worktrees", { id: p.id }, ["work.changed", "branch.changed", ...CONFIG]);
+  const byId = (id: string) => props.connectors.find((c) => c.id === id);
+  const set = (w: Partial<Workspace>) => setDraft((d) => ({ ...d, workspace: { ...d.workspace!, ...w } }));
+
+  const save = () => void act.run(() => call("project.put", { config: draft }), "Saved.");
+
   return (
-    <div className="proj-row" data-testid={`project-${p.id}`}>
-      <div className="row">
-        <input aria-label="Project name" value={name} onChange={(e) => setName(e.target.value)} className="proj-name" />
-        <input aria-label="What it is" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What it is (optional)" className="grow" />
-        <button disabled={!dirty || !name.trim() || props.busy} onClick={() => props.onSave({ name: name.trim(), description: description.trim() || undefined })}>
-          Save
-        </button>
-        <button onClick={props.onShow} aria-pressed={props.showing} data-testid={`project-show-${p.id}`}>
-          {props.showing ? "Showing · show all" : "Show only this"}
-        </button>
-        <button className="danger" onClick={props.onAskRemove}>
-          Remove…
-        </button>
+    <section className="card pj-editor" aria-label={p.name}>
+      <div className="pj-head">
+        <div className="pj-title">
+          <input aria-label="Project name" className="pj-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          <input aria-label="What it is" className="pj-desc" value={draft.description ?? ""} placeholder="What it is (optional)" onChange={(e) => setDraft({ ...draft, description: e.target.value || undefined })} />
+          <span className="small dim">
+            <span className="mono">{p.id}</span> · {props.pipelines.length ? props.pipelines.map((x, i) => (
+              <span key={x.id}>
+                {i ? ", " : ""}
+                <button className="link" onClick={() => nav.go("pipelines", { id: x.id })}>
+                  {x.name}
+                </button>
+              </span>
+            )) : "no pipelines yet"}
+          </span>
+        </div>
+        <div className="row">
+          <button onClick={() => scope.set(scope.id === p.id ? null : p.id)} aria-pressed={scope.id === p.id} data-testid={`project-show-${p.id}`}>
+            {scope.id === p.id ? "Showing · show all" : "Show only this"}
+          </button>
+          <button className="primary" disabled={!dirty || !draft.name.trim() || act.busy} onClick={save} data-testid="project-save">
+            Save
+          </button>
+          <button className="danger" onClick={() => setRemoving(!removing)}>
+            Remove…
+          </button>
+        </div>
       </div>
-      <div className="small dim">
-        <span className="mono">{p.id}</span> · {props.counts}
-      </div>
-      {props.removing && (
+      <Err error={act.error} />
+      {act.done && !dirty && <p className="small pj-ok">{act.done}</p>}
+      {removing && (
         <div className="proj-confirm" role="alert">
-          <span>Remove {p.name}? Its pipelines stay, with no project. Its budgets are removed.</span>
-          <button className="danger" disabled={props.busy} onClick={props.onRemove} data-testid={`project-remove-${p.id}`}>
+          <span>Remove {p.name}? Its pipelines stay, with no project. Its budgets and secrets are removed.</span>
+          <button className="danger" disabled={act.busy} onClick={() => void act.run(() => call("project.remove", { id: p.id })).then(() => (scope.id === p.id && scope.set(null), props.onRemoved()))} data-testid={`project-remove-${p.id}`}>
             Remove project
           </button>
-          <button onClick={props.onAskRemove}>Keep it</button>
+          <button onClick={() => setRemoving(false)}>Keep it</button>
         </div>
+      )}
+
+      {!ws ? (
+        <div className="pj-open">
+          <p>
+            <b>{p.name} has no boundary.</b> Its pipelines can use every connection, repo and folder, as before. Give it one to say which repos, folders and connections they may use, how far
+            they may go in each repo, and what every agent run starts with.
+          </p>
+          <button className="primary" onClick={() => setDraft({ ...draft, workspace: seedWorkspace(props.pipelines, props.connectors) })} data-testid="project-boundary">
+            Set a boundary
+          </button>
+          <span className="small dim">It starts with the repos and connections its pipelines use now, so nothing stops working. Save to apply it.</span>
+        </div>
+      ) : (
+        <div className="pj-body">
+          <div className="pj-main">
+            <Boundary ws={ws} connectors={props.connectors} worktrees={worktrees.data ?? []} pick={pick} onPick={setPick} set={set} />
+            <button className="link small" onClick={() => setDraft({ ...draft, workspace: undefined })}>
+              Take the boundary away
+            </button>
+          </div>
+          <aside className="pj-side" aria-label="Selected">
+            <Panel pick={pick} p={draft} ws={ws} set={set} byId={byId} worktrees={worktrees.data ?? []} onPick={setPick} />
+            <StepPreview p={p} repo={pick.kind === "repo" ? ws.repos.find((r) => repoKey(r) === pick.key)?.repo : undefined} dirty={dirty} />
+          </aside>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Level({ access }: { access: Access }) {
+  const n = ACCESS.findIndex((a) => a.id === access);
+  return (
+    <span className="pj-lvl" aria-hidden="true">
+      {ACCESS.map((a, i) => (
+        <i key={a.id} className={i === 0 ? "f" : i <= n ? "w" : ""} />
+      ))}
+    </span>
+  );
+}
+
+function Boundary(props: { ws: Workspace; connectors: Connector[]; worktrees: Worktree[]; pick: Pick; onPick(p: Pick): void; set(w: Partial<Workspace>): void }) {
+  const { ws, connectors } = props;
+  const [adding, setAdding] = useState<null | "repo" | "folder" | "connector">(null);
+  const [text, setText] = useState("");
+  const on = (p: Pick) => JSON.stringify(p) === JSON.stringify(props.pick);
+  const allRepos = connectors.filter((c) => c.type === "github").flatMap((c) => (c.config?.repos ?? []).map((r) => ({ connector: c.id, connectorName: c.name, repo: r.repo, path: r.path, base: r.defaultBranch })));
+  const repoInfo = (r: { connector: string; repo: string }) => allRepos.find((x) => repoKey(x) === repoKey(r));
+  const outsideRepos = allRepos.filter((r) => !ws.repos.some((x) => repoKey(x) === repoKey(r)));
+  const viaRepos = [...new Set(ws.repos.map((r) => r.connector))];
+  const outsideConnectors = connectors.filter((c) => c.type !== "github" && !ws.connectors.includes(c.id));
+  const bringRepo = (r: { connector: string; repo: string }) => {
+    props.set({ repos: [...ws.repos, { connector: r.connector, repo: r.repo, access: "pr" }] });
+    props.onPick({ kind: "repo", key: repoKey(r) });
+  };
+  const bringConnector = (id: string) => {
+    props.set({ connectors: [...ws.connectors, id] });
+    props.onPick({ kind: "connector", id });
+  };
+  const envCount = Object.keys(ws.env).length;
+
+  return (
+    <>
+      <div className="pj-bound" aria-label="Project boundary">
+        <span className="pj-bound-label mono small">project boundary</span>
+        <span className="pj-legend small dim">
+          <span className="pj-lvl" aria-hidden="true">
+            <i className="f" />
+          </span>
+          read
+          <span className="pj-lvl" aria-hidden="true">
+            <i className="w" />
+          </span>
+          write / push
+        </span>
+
+        <div className="pj-group">
+          <div className="pj-group-head">
+            <h3 className="cap">Code</h3>
+            <span className="small dim">git repos · steps work in worktrees</span>
+            <span className="grow" />
+            <button className="link" onClick={() => setAdding(adding === "repo" ? null : "repo")} disabled={!outsideRepos.length} title={outsideRepos.length ? undefined : "Every repo your GitHub connections have is in"}>
+              + Repo
+            </button>
+          </div>
+          {adding === "repo" && (
+            <div className="row pj-adder">
+              <select aria-label="Repo to add" defaultValue="" onChange={(e) => (e.target.value && bringRepo(outsideRepos.find((r) => repoKey(r) === e.target.value)!), setAdding(null))}>
+                <option value="">Pick a repo…</option>
+                {outsideRepos.map((r) => (
+                  <option key={repoKey(r)} value={repoKey(r)}>
+                    {r.repo} ({r.connectorName})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="pj-tiles">
+            {ws.repos.map((r) => {
+              const info = repoInfo(r);
+              const open = props.worktrees.filter((t) => t.repo.toLowerCase() === r.repo.toLowerCase()).length;
+              return (
+                <button key={repoKey(r)} className={cls("pj-tile", on({ kind: "repo", key: repoKey(r) }) && "on")} aria-pressed={on({ kind: "repo", key: repoKey(r) })} onClick={() => props.onPick({ kind: "repo", key: repoKey(r) })}>
+                  <span className="mono">{short(r.repo)}</span>
+                  <span className="small dim mono">{info?.path ? `${info.path} · ${info.base ?? "default branch"}` : "no local checkout set"}</span>
+                  <span className="small dim pj-tile-line">
+                    <Level access={r.access} />
+                    {ACCESS_SAYS[r.access]}
+                  </span>
+                  <span className={cls("small", open ? "pj-warn" : "dim")}>{open ? `${open} worktree${open === 1 ? "" : "s"} open` : "no worktrees open"}</span>
+                </button>
+              );
+            })}
+            {!ws.repos.length && <span className="small dim">No repos: its steps can't work on code.</span>}
+          </div>
+        </div>
+
+        <div className="pj-group">
+          <div className="pj-group-head">
+            <h3 className="cap">Folders</h3>
+            <span className="small dim">given to agent runs in place, never copied</span>
+            <span className="grow" />
+            <button className="link" onClick={() => setAdding(adding === "folder" ? null : "folder")}>
+              + Folder
+            </button>
+          </div>
+          {adding === "folder" && (
+            <form
+              className="row pj-adder"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!text.trim()) return;
+                props.set({ folders: [...ws.folders, { path: text.trim(), write: false }] });
+                props.onPick({ kind: "folder", i: ws.folders.length });
+                setText("");
+                setAdding(null);
+              }}
+            >
+              <input className="mono grow" autoFocus aria-label="Folder's full path" placeholder="e.g. D:\Art\my-game" value={text} onChange={(e) => setText(e.target.value)} />
+              <button className="primary">Add</button>
+            </form>
+          )}
+          <div className="pj-tiles">
+            {ws.folders.map((f, i) => (
+              <button key={`${f.path}-${i}`} className={cls("pj-tile", on({ kind: "folder", i }) && "on")} aria-pressed={on({ kind: "folder", i })} onClick={() => props.onPick({ kind: "folder", i })}>
+                <span className="mono">{f.path}</span>
+                <span className="small dim pj-tile-line">
+                  <span className="pj-lvl" aria-hidden="true">
+                    <i className="f" />
+                    <i className={f.write ? "w" : ""} />
+                  </span>
+                  {f.write ? "read and write" : "read only"}
+                </span>
+              </button>
+            ))}
+            {!ws.folders.length && <span className="small dim">No folders.</span>}
+          </div>
+        </div>
+
+        <div className="pj-group">
+          <div className="pj-group-head">
+            <h3 className="cap">Services</h3>
+            <span className="small dim">connections its pipelines may use</span>
+            <span className="grow" />
+            <button className="link" onClick={() => setAdding(adding === "connector" ? null : "connector")} disabled={!outsideConnectors.length}>
+              + Connection
+            </button>
+          </div>
+          {adding === "connector" && (
+            <div className="row pj-adder">
+              <select aria-label="Connection to add" defaultValue="" onChange={(e) => (e.target.value && bringConnector(e.target.value), setAdding(null))}>
+                <option value="">Pick a connection…</option>
+                {outsideConnectors.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="pj-tiles">
+            {viaRepos.map((id) => (
+              <button key={id} className={cls("pj-tile", on({ kind: "connector", id }) && "on")} aria-pressed={on({ kind: "connector", id })} onClick={() => props.onPick({ kind: "connector", id })}>
+                <span>{connectors.find((c) => c.id === id)?.name ?? id}</span>
+                <span className="small dim">its repos above only</span>
+              </button>
+            ))}
+            {ws.connectors.map((id) => (
+              <button key={id} className={cls("pj-tile", on({ kind: "connector", id }) && "on")} aria-pressed={on({ kind: "connector", id })} onClick={() => props.onPick({ kind: "connector", id })}>
+                <span>{connectors.find((c) => c.id === id)?.name ?? id}</span>
+                <span className="small dim">{connectors.find((c) => c.id === id)?.type ?? "missing"}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="pj-group">
+          <div className="pj-group-head">
+            <h3 className="cap">Runs with</h3>
+            <span className="small dim">what every agent run starts with</span>
+          </div>
+          <div className="pj-tiles">
+            <button className={cls("pj-tile", on({ kind: "worktrees" }) && "on")} aria-pressed={on({ kind: "worktrees" })} onClick={() => props.onPick({ kind: "worktrees" })}>
+              <span>Worktrees</span>
+              <span className="small dim mono">
+                {ws.worktrees.branchPrefix ?? "night-shift/"} · {ws.worktrees.where === "folder" ? ws.worktrees.folder : ws.worktrees.where === "beside" ? "beside each checkout" : "data folder"}
+              </span>
+              <span className="small dim">{ws.worktrees.setup ? `setup: ${ws.worktrees.setup}` : "no setup command"}</span>
+            </button>
+            <button className={cls("pj-tile", on({ kind: "variables" }) && "on")} aria-pressed={on({ kind: "variables" })} onClick={() => props.onPick({ kind: "variables" })}>
+              <span>Variables</span>
+              <span className="small dim mono">{envCount ? Object.keys(ws.env).join(" · ") : "none"}</span>
+              <span className="small dim">secrets kept apart</span>
+            </button>
+            <button className={cls("pj-tile", on({ kind: "shell" }) && "on")} aria-pressed={on({ kind: "shell" })} onClick={() => props.onPick({ kind: "shell" })}>
+              <span>Shell commands</span>
+              <span className="small dim mono">{ws.shell.length ? ws.shell.join(" · ") : "none beyond the step's own"}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {(outsideRepos.length > 0 || outsideConnectors.length > 0) && (
+        <div className="pj-group">
+          <h3 className="cap">Outside this project</h3>
+          <div className="pj-tiles">
+            {outsideRepos.map((r) => (
+              <div key={repoKey(r)} className="pj-out">
+                <span className="mono">{r.repo}</span>
+                <span className="grow" />
+                <button className="link" onClick={() => bringRepo(r)}>
+                  Bring in
+                </button>
+              </div>
+            ))}
+            {outsideConnectors.map((c) => (
+              <div key={c.id} className="pj-out">
+                <span>{c.name}</span>
+                <span className="grow" />
+                <button className="link" onClick={() => bringConnector(c.id)}>
+                  Bring in
+                </button>
+              </div>
+            ))}
+          </div>
+          <span className="small dim">What the app has that this project's pipelines can't use. Other projects may.</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Workspace>): void; byId(id: string): Connector | undefined; worktrees: Worktree[]; onPick(p: Pick): void }) {
+  const { pick, ws, set } = props;
+  const nav = useNav();
+  if (pick.kind === "repo") {
+    const i = ws.repos.findIndex((r) => repoKey(r) === pick.key);
+    const r = ws.repos[i];
+    if (!r) return <p className="dim small">Pick something in the boundary.</p>;
+    const c = props.byId(r.connector);
+    const info = c?.config?.repos?.find((x) => x.repo.toLowerCase() === r.repo.toLowerCase());
+    const open = props.worktrees.filter((t) => t.repo.toLowerCase() === r.repo.toLowerCase());
+    return (
+      <div className="pj-panel">
+        <div>
+          <span className="mono small dim">repo in {props.p.name}</span>
+          <h2 className="mono pj-panel-title">{r.repo}</h2>
+          <span className="small dim">via {c?.name ?? r.connector}</span>
+        </div>
+        <div>
+          <span className="small dim">How far steps may go</span>
+          <div className="set-seg pj-seg" role="radiogroup" aria-label="How far steps may go">
+            {ACCESS.map((a) => (
+              <button key={a.id} role="radio" aria-checked={r.access === a.id} onClick={() => set({ repos: ws.repos.map((x, j) => (j === i ? { ...x, access: a.id } : x)) })}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+          <span className="small dim">Each includes the ones before. Read: no worktrees. The base branch is never pushed to.</span>
+        </div>
+        <dl className="set-kv">
+          <dt>Local checkout</dt>
+          <dd className="mono">{info?.path ?? "not set"}</dd>
+          <dt>Base branch</dt>
+          <dd className="mono">{info?.defaultBranch ?? "the repo's default"}</dd>
+        </dl>
+        <span className="small dim">
+          These belong to the connection and are shared by every project:{" "}
+          <button className="link" onClick={() => nav.go("settings", { tab: "connectors", id: r.connector })}>
+            change them in Connectors
+          </button>
+          .
+        </span>
+        <div>
+          <h3 className="pj-sub">Open worktrees</h3>
+          {open.length ? (
+            <ul className="pj-wts">
+              {open.map((t) => (
+                <li key={`${t.workId}-${t.step}`}>
+                  <span className="mono">{t.branch}</span>
+                  <span className={cls("small", t.stage === "failed" ? "bad" : t.stage === "needs_you" ? "pj-warn" : "pj-ok")}>{t.stage.replace("_", " ")}</span>
+                  <span className="small dim">
+                    <button className="link" onClick={() => nav.go("work", { id: String(t.workId) })}>
+                      {t.title}
+                    </button>{" "}
+                    · {since(t.since)} ago
+                  </span>
+                  <span className="small dim mono pj-path">{t.dir}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="small dim">None open.</p>
+          )}
+        </div>
+        <div className="row">
+          <button className="danger" onClick={() => (set({ repos: ws.repos.filter((_, j) => j !== i) }), props.onPick({ kind: "worktrees" }))}>
+            Take out of project
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (pick.kind === "folder") {
+    const f = ws.folders[pick.i];
+    if (!f) return <p className="dim small">Pick something in the boundary.</p>;
+    return (
+      <div className="pj-panel">
+        <div>
+          <span className="mono small dim">folder in {props.p.name}</span>
+          <h2 className="mono pj-panel-title">{f.path}</h2>
+        </div>
+        <div className="set-seg" role="radiogroup" aria-label="Access">
+          <button role="radio" aria-checked={!f.write} onClick={() => set({ folders: ws.folders.map((x, j) => (j === pick.i ? { ...x, write: false } : x)) })}>
+            Read only
+          </button>
+          <button role="radio" aria-checked={f.write} onClick={() => set({ folders: ws.folders.map((x, j) => (j === pick.i ? { ...x, write: true } : x)) })}>
+            Read and write
+          </button>
+        </div>
+        <span className="small dim">Agent runs are given it. Read only: their file tools can't change it.</span>
+        <div className="row">
+          <button className="danger" onClick={() => (set({ folders: ws.folders.filter((_, j) => j !== pick.i) }), props.onPick({ kind: "worktrees" }))}>
+            Take out of project
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (pick.kind === "connector") {
+    const c = props.byId(pick.id);
+    const viaRepo = ws.repos.some((r) => r.connector === pick.id);
+    return (
+      <div className="pj-panel">
+        <div>
+          <span className="mono small dim">connection in {props.p.name}</span>
+          <h2 className="pj-panel-title">{c?.name ?? pick.id}</h2>
+          <span className="small dim">{c?.type ?? "This connection doesn't exist any more."}</span>
+        </div>
+        <p className="small dim">
+          {viaRepo
+            ? "In because of its repos. Its pipelines reach only the repos in this project, each as far as its access says."
+            : "Its pipelines may use it: triggers, steps and AI tools. A pipeline that uses a connection outside its project can't start, and says why."}
+        </p>
+        {!viaRepo && (
+          <div className="row">
+            <button className="danger" onClick={() => (set({ connectors: ws.connectors.filter((x) => x !== pick.id) }), props.onPick({ kind: "worktrees" }))}>
+              Take out of project
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  if (pick.kind === "variables") return <Variables p={props.p} ws={ws} set={set} />;
+  if (pick.kind === "shell") return <Shell ws={ws} set={set} />;
+  return <Worktrees p={props.p} ws={ws} set={set} />;
+}
+
+function Worktrees(props: { p: Project; ws: Workspace; set(w: Partial<Workspace>): void }) {
+  const wt = props.ws.worktrees;
+  const put = (w: Partial<Workspace["worktrees"]>) => props.set({ worktrees: { ...wt, ...w } });
+  const tryIt = useAction();
+  const [repo, setRepo] = useState(props.ws.repos[0]?.repo ?? "");
+  return (
+    <div className="pj-panel">
+      <div>
+        <span className="mono small dim">every repo in {props.p.name}</span>
+        <h2 className="pj-panel-title">Worktrees</h2>
+        <span className="small dim">Each item's AI Work step gets its own copy of the repo to work in.</span>
+      </div>
+      <fieldset className="pj-radios">
+        <legend className="small dim">Where they're made</legend>
+        {(
+          [
+            ["data", "In Night Shift's data folder"],
+            ["beside", "Beside each checkout (<checkout>.worktrees)"],
+            ["folder", "In this folder"],
+          ] as const
+        ).map(([v, label]) => (
+          <label key={v} className="toggle">
+            <input type="radio" name={`wt-${props.p.id}`} checked={wt.where === v} onChange={() => put({ where: v })} />
+            <span>{label}</span>
+          </label>
+        ))}
+        {wt.where === "folder" && <input className="mono" aria-label="Worktree folder" placeholder="e.g. D:\worktrees\my-game" value={wt.folder ?? ""} onChange={(e) => put({ folder: e.target.value || undefined })} />}
+      </fieldset>
+      <div className="pj-grid2">
+        <Field label="Branches start with" help="A step's own prefix wins.">
+          <input className="mono" value={wt.branchPrefix ?? ""} placeholder="night-shift/" onChange={(e) => put({ branchPrefix: e.target.value || undefined })} />
+        </Field>
+        <Field label="At most open at once" help="More wait their turn.">
+          <input className="mono" inputMode="numeric" value={wt.max ?? ""} placeholder="no limit" onChange={(e) => put({ max: Number(e.target.value) > 0 ? Math.floor(Number(e.target.value)) : undefined })} />
+        </Field>
+      </div>
+      <Field label="Keep a failed item's worktree" help="One with uncommitted changes is always kept.">
+        <select value={wt.keepFailedDays ?? ""} onChange={(e) => put({ keepFailedDays: e.target.value === "" ? undefined : Number(e.target.value) })}>
+          <option value="">Until I remove it</option>
+          <option value="0">Remove it at the next clean-up</option>
+          <option value="1">1 day</option>
+          <option value="7">7 days</option>
+          <option value="30">30 days</option>
+        </select>
+      </Field>
+      <Field label="Run after making one" help="Runs in the new worktree, with the project's variables, before the agent starts. If it fails, the step fails and says why.">
+        <textarea className="mono" rows={2} value={wt.setup ?? ""} placeholder="e.g. npm ci" onChange={(e) => put({ setup: e.target.value || undefined })} />
+      </Field>
+      {props.ws.repos.length > 0 && (
+        <div className="pj-try">
+          <div className="row">
+            <select aria-label="Repo to try" value={repo} onChange={(e) => setRepo(e.target.value)}>
+              {props.ws.repos.map((r) => (
+                <option key={repoKey(r)} value={r.repo}>
+                  {r.repo}
+                </option>
+              ))}
+            </select>
+            <button disabled={tryIt.busy || !repo} onClick={() => void tryIt.run(() => call<{ ok: boolean; output: string; ms: number }>("project.try-worktree", { id: props.p.id, repo }), (r) => `${r.ok ? "It worked" : "The setup failed"} (${Math.round(r.ms / 1000)}s).${r.output ? `\n${r.output.slice(-800)}` : ""}`)}>
+              {tryIt.busy ? "Trying…" : "Try it: make a test worktree"}
+            </button>
+          </div>
+          <span className="small dim">Uses the saved settings: makes one where they go, runs the setup, then removes it. No AI is used.</span>
+          <Err error={tryIt.error} />
+          {tryIt.done && <pre className="pj-term">{tryIt.done}</pre>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Variables(props: { p: Project; ws: Workspace; set(w: Partial<Workspace>): void }) {
+  const env = props.ws.env;
+  const secrets = useCall<string[]>("secret.list", { scope: "project", id: props.p.id }, CONFIG);
+  const act = useAction();
+  const [key, setKey] = useState("");
+  const [value, setValue] = useState("");
+  const [secret, setSecret] = useState(false);
+  const prefix = `project:${props.p.id}:`;
+  const ok = /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
+  const add = () => {
+    if (secret) void act.run(() => call("secret.set", { scope: "project", id: props.p.id, name: key, value })).then(() => (setKey(""), setValue("")));
+    else {
+      props.set({ env: { ...env, [key]: value } });
+      setKey("");
+      setValue("");
+    }
+  };
+  return (
+    <div className="pj-panel">
+      <div>
+        <span className="mono small dim">for agent runs and the setup command</span>
+        <h2 className="pj-panel-title">Variables</h2>
+      </div>
+      <ul className="set-rows">
+        {Object.entries(env).map(([k, v]) => (
+          <li key={k}>
+            <span className="mono">{k}</span>
+            <span className="mono dim grow">{v}</span>
+            <button className="link" aria-label={`Remove ${k}`} onClick={() => props.set({ env: Object.fromEntries(Object.entries(env).filter(([x]) => x !== k)) })}>
+              Remove
+            </button>
+          </li>
+        ))}
+        {(secrets.data ?? []).map((n) => {
+          const name = n.slice(prefix.length);
+          return (
+            <li key={n}>
+              <span className="mono">{name}</span>
+              <span className="mono dim grow">•••• secret</span>
+              <button className="link" aria-label={`Remove secret ${name}`} onClick={() => void act.run(() => call("secret.delete", { scope: "project", id: props.p.id, name }))}>
+                Remove
+              </button>
+            </li>
+          );
+        })}
+        {!Object.keys(env).length && !secrets.data?.length && <li className="dim small">None yet.</li>}
+      </ul>
+      <form
+        className="pj-grid2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok) add();
+        }}
+      >
+        <Field label="Name">
+          <input className="mono" value={key} onChange={(e) => setKey(e.target.value)} placeholder="NODE_ENV" />
+        </Field>
+        <Field label="Value">
+          <input className="mono" type={secret ? "password" : "text"} value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
+        </Field>
+        <label className="toggle">
+          <input type="checkbox" checked={secret} onChange={(e) => setSecret(e.target.checked)} />
+          <span>Secret: saved encrypted now, never shown again</span>
+        </label>
+        <button disabled={!ok || act.busy}>{secret ? "Save secret" : "Add"}</button>
+      </form>
+      {key && !ok && <span className="small bad">Letters, digits and _, not starting with a digit.</span>}
+      <Err error={act.error ?? secrets.error} />
+    </div>
+  );
+}
+
+function Shell(props: { ws: Workspace; set(w: Partial<Workspace>): void }) {
+  const [text, setText] = useState("");
+  return (
+    <div className="pj-panel">
+      <div>
+        <span className="mono small dim">Claude Code Bash rules</span>
+        <h2 className="pj-panel-title">Shell commands</h2>
+        <span className="small dim">Agents may run these as well as the step's defaults. A step with its own tools list gets only its own. They run as you, with your access to this PC.</span>
+      </div>
+      <ul className="set-rows">
+        {props.ws.shell.map((s) => (
+          <li key={s}>
+            <span className="mono grow">{s}</span>
+            <button className="link" aria-label={`Remove ${s}`} onClick={() => props.set({ shell: props.ws.shell.filter((x) => x !== s) })}>
+              Remove
+            </button>
+          </li>
+        ))}
+        {!props.ws.shell.length && <li className="dim small">None.</li>}
+      </ul>
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const v = text.trim().replace(/^Bash\((.*)\)$/, "$1");
+          if (v && !props.ws.shell.includes(v)) props.set({ shell: [...props.ws.shell, v] });
+          setText("");
+        }}
+      >
+        <input className="mono grow" aria-label="Shell command" placeholder="npm test:*" value={text} onChange={(e) => setText(e.target.value)} />
+        <button>Add</button>
+      </form>
+    </div>
+  );
+}
+
+function StepPreview(props: { p: Project; repo?: string; dirty: boolean }) {
+  const v = useCall<Preview>("project.preview", { id: props.p.id, ...(props.repo ? { repo: props.repo } : {}) }, CONFIG);
+  const lines = useMemo(() => {
+    const d = v.data;
+    if (!d) return [] as [string, string][];
+    const out: [string, string][] = [["cwd", d.cwd]];
+    if (d.branch) out.push(["branch", d.branch]);
+    out.push(["setup", d.setup ?? "none"]);
+    d.write.forEach((x, i) => out.push([i ? "" : "write", x]));
+    d.read.forEach((x, i) => out.push([i ? "" : "read", x]));
+    out.push(["env", d.env.length ? d.env.join("  ") : "none"]);
+    out.push(["shell", d.shell.length ? d.shell.join("  ") : "the step's defaults"]);
+    if (d.repo) out.push(["may", `${d.may.join(", ")} · never push the base branch`]);
+    return out;
+  }, [v.data]);
+  const [shown, setShown] = useState(true);
+  useEffect(() => setShown(true), [props.repo]);
+  if (!v.data) return <Err error={v.error} />;
+  return (
+    <div className="pj-preview">
+      <div className="row">
+        <h3 className="pj-sub">What a step {v.data?.repo ? `on ${short(v.data.repo)} ` : ""}starts with</h3>
+        <span className="grow" />
+        <button className="link small" onClick={() => setShown(!shown)} aria-expanded={shown}>
+          {shown ? "Hide" : "Show"}
+        </button>
+      </div>
+      {shown && (
+        <>
+          <dl className="pj-term pj-term-grid" data-testid="project-preview">
+            {lines.map(([k, val], i) => (
+              <div key={i}>
+                <dt>{k}</dt>
+                <dd>{val}</dd>
+              </div>
+            ))}
+          </dl>
+          <span className="small dim">
+            {props.dirty ? "Shows the saved settings: save to see your changes here. " : ""}Agents can read files outside these folders; they change files only where it says write.
+          </span>
+        </>
       )}
     </div>
   );
