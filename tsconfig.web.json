@@ -11,5 +11,5 @@
     "types": [],
     "noEmit": true
   },
-  "include": ["src/renderer", "src/shared/protocol.ts", "src/shared/flow.ts", "src/shared/ui.ts", "src/shared/form.ts", "src/shared/nav.ts", "src/shared/markdown.ts"]
+  "include": ["src/renderer", "src/shared/protocol.ts", "src/shared/flow.ts", "src/shared/ui.ts", "src/shared/form.ts", "src/shared/nav.ts", "src/shared/markdown.ts", "src/shared/github-search.ts"]
 }

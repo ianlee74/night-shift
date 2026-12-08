@@ -563,8 +563,8 @@ export class Designer {
     return this.check(c, c.draft.id, c.draft.path);
   }
 
-  /** You clicked Import: the draft as it is on disk now is imported, with automation off. */
-  async import(id: unknown) {
+  /** You clicked Import: the draft as it is on disk now is imported, with automation off, into `project` (default: the chat's). */
+  async import(id: unknown, project?: unknown) {
     const c = this.chat(id);
     if (c.replying) throw new CommandFailure("busy", "It's still answering; wait for the reply or stop it");
     if (!c.draft) throw new CommandFailure("bad_args", "There's no draft to import yet.");
@@ -576,7 +576,8 @@ export class Designer {
     if (!seen || d.hash !== seen) throw new CommandFailure("changed", "The draft changed since you reviewed it. Look over the new summary, then click Import again.");
     const yaml = fs.readFileSync(d.path, "utf8");
     if (sha(yaml) !== seen) throw new CommandFailure("changed", "The draft changed while importing. Look over the new summary, then click Import again.");
-    const r = await dispatch(this.d.table(), "pipeline.import", { yaml, dryRun: false }, { origin: "ui" });
+    const into = typeof project === "string" && project ? project : c.project;
+    const r = await dispatch(this.d.table(), "pipeline.import", { yaml, dryRun: false, ...(into ? { project: into } : {}) }, { origin: "ui" });
     if (!r.ok) throw new CommandFailure(r.error.code, r.error.message);
     const out = r.result as { pipelines: { id: string; name: string }[] };
     c.imported = { pipelines: out.pipelines.map((p) => p.id), secrets: d.summary!.secrets };
@@ -604,6 +605,6 @@ export function designCommands(dz: Designer): CommandTable {
     "design.say": { access: "write", summary: "Sends your message to the design chat; the reply streams on design.event.", run: (a: { id: string; text: string }) => dz.say(a.id, a.text) },
     "design.stop": { access: "write", summary: "Stops the design chat's reply.", run: (a: { id: string }) => ({ stopped: dz.stop(a.id) }) },
     "design.check": { access: "read", summary: "Checks the chat's draft file again with a dry-run import.", run: (a: { id: string }) => dz.recheck(a.id) },
-    "design.import": { access: "write", summary: "Imports the chat's checked draft (automation off).", run: (a: { id: string }) => dz.import(a.id) },
+    "design.import": { access: "write", summary: "Imports the chat's checked draft (automation off) into a project: {id, project?} (default: the project the chat was started in).", run: (a: { id: string; project?: string }) => dz.import(a.id, a.project) },
   };
 }

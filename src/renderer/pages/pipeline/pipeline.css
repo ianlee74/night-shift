@@ -562,3 +562,193 @@ button.pf-row:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
 }
+
+/* ───────────── trigger search designer (GitHubSearch.tsx) ───────────── */
+.gs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+.gs-head {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.gs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gs-sentence {
+  margin: 0;
+  font-size: 15px;
+  line-height: 2;
+}
+.gs-fill {
+  background: transparent;
+  border: none;
+  border-bottom: 1.5px dashed var(--accent);
+  border-radius: 0;
+  padding: 0 2px;
+  font: inherit;
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+.gs-fill:hover:not(:disabled),
+.gs-fill.on {
+  background: var(--raised);
+  border-bottom-style: solid;
+}
+.gs-fill:disabled {
+  cursor: default;
+  border-bottom-color: var(--border);
+}
+.gs-editor {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.gs-ed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gs-ed-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.gs-not {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.gs-seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  align-self: start;
+}
+.gs-seg button {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+  padding: 5px 12px;
+}
+.gs-seg button + button {
+  border-left: 1px solid var(--border);
+}
+.gs-seg button[aria-checked="true"] {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+.gs-add {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  position: relative;
+}
+.gs-menu {
+  flex-basis: 100%;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 6px;
+  max-height: 340px;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 10px;
+}
+.gs-menu-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dim);
+  text-transform: uppercase;
+  padding: 6px 6px 2px;
+}
+.gs-menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  font-size: 13px;
+}
+.gs-menu-item:hover {
+  background: var(--raised);
+}
+.gs-query,
+.gs-matches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gs-term {
+  border: 1px solid var(--border);
+  background: var(--raised);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  word-break: break-word;
+}
+.gs-match {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+}
+.gs-match-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-labels,
+.gs-chips {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.gs-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 7px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.gs-x {
+  background: transparent;
+  border: none;
+  padding: 0 0 0 2px;
+  color: var(--dim);
+  line-height: 1;
+}
+.gs-fields dl {
+  margin: 6px 0;
+}
+.gs-fields dt {
+  font-size: 12px;
+  margin-top: 4px;
+}
+.gs-fields dd {
+  margin: 0 0 0 12px;
+}

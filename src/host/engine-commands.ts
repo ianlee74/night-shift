@@ -13,7 +13,6 @@ import { PipelineConfig, stepHash, type PresetConfig, type Step } from "../core/
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import type { WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
-import { pickRepo, type RepoInfo } from "../core/git-workspace.js";
 import { preview as projectPreview, runSetup, worktreeRoot } from "../core/projects.js";
 import { run } from "../github/exec.js";
 import { addWorktree, removeWorktree } from "../github/worktrees.js";
@@ -109,11 +108,15 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       check(m.configSchema, v.config, m.title);
       for (const f of v.failover) if (!s.getConfig("provider", f.to)) throw bad(`Failover names provider "${f.to}", which doesn't exist.`);
     } else if (kind === "project" && v.workspace) {
+      const seen = new Set<string>();
       for (const r of v.workspace.repos) {
         const c = s.getConfig("connector", r.connector);
         if (!c) throw bad(`The repo ${r.repo} names connection "${r.connector}", which doesn't exist.`);
-        const repos = ((c.config as { repos?: { repo: string }[] })?.repos ?? []).map((x) => x.repo.toLowerCase());
-        if (!repos.includes(r.repo.toLowerCase())) throw bad(`${r.repo} isn't one of ${c.name}'s repos. Add it to the connection first.`);
+        if (c.type !== "github") throw bad(`The repo ${r.repo} names ${c.name}, which isn't a GitHub connection.`);
+        const key = `${r.connector}:${r.repo.toLowerCase()}`;
+        if (seen.has(key)) throw bad(`${r.repo} is in the project twice.`);
+        seen.add(key);
+        if (r.path && !path.isAbsolute(r.path)) throw bad(`${r.path} isn't a full path.`);
       }
       for (const c of v.workspace.connectors) if (!s.getConfig("connector", c)) throw bad(`Connection "${c}" doesn't exist.`);
       if (v.workspace.worktrees.where === "folder" && !v.workspace.worktrees.folder?.trim()) throw bad("Say which folder worktrees go in.");
@@ -125,12 +128,21 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     return v;
   };
 
+  /** Every pipeline belongs to a project: saving, importing and starting one needs it. */
+  const needProject = (p: { id: string; name?: string; project?: string }) => {
+    if (!p.project) {
+      const any = s.listConfig("project").length > 0;
+      throw bad(`${p.name ?? p.id} needs a project: every pipeline belongs to one. ${any ? "Pick one" : "Make one in Settings → Projects first"}.`);
+    }
+  };
+
   /** A pipeline's problems (errors and warnings), from the graph checker. */
   const problemsOf = (p: PipelineConfig) => e.check(p);
 
   /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
   const putPipeline = async (raw: unknown) => {
     const v = validate("pipeline", raw) as PipelineConfig;
+    needProject(v);
     const problems = problemsOf(v);
     const errors = problems.filter((x) => x.level === "error");
     const saved = errors.length && v.running ? { ...v, running: false } : v;
@@ -181,13 +193,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           e.ai.dropProvider(id);
         }
         if (kind === "project") {
-          // Its pipelines stay, with no project; its budgets go.
-          s.tx(() => {
-            for (const p of s.listConfig("pipeline")) if (p.project === id) s.putConfig("pipeline", { ...p, project: undefined });
-          });
+          // Every pipeline belongs to a project, so one with pipelines stays until they're moved or deleted. Its budgets go with it.
+          const mine = s.listConfig("pipeline").filter((p) => p.project === id);
+          if (mine.length) throw bad(`Move or delete its pipelines first: ${mine.map((p) => p.name).join(", ")}.`);
           e.ai.budgets.set(e.ai.budgets.list().filter((b) => !(b.scope === "project" && b.target === id)));
           e.setProjectPaused(id, false);
-          for (const p of s.listConfig("pipeline")) if (p.project === id) await e.gateway.resetPipeline(p.id);
           for (const n of await e.secrets.list()) if (n.startsWith(secretName("project", id, ""))) await e.secrets.delete(n);
         }
         return { removed: s.deleteConfig(kind, id) };
@@ -207,7 +217,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const moduleTypes = () => {
     const r = e.registry;
     return [
-      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), pipelineSchema: schemaOf(m.pipelineSchema) })),
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), itemData: m.itemData ?? null, pipelineSchema: schemaOf(m.pipelineSchema) })),
       ...[...r.functions.values()].map((m) => ({ kind: "function" as const, name: m.name, title: m.title, description: m.description, step: m.step, outputs: m.outputs, writes: m.writes ?? {}, secrets: [] as string[], secretHelp: {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
@@ -232,12 +242,28 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: async (a: { id: string; repo?: string }) => {
         const p = s.getConfig("project", resolve("project", a.id))!;
         const entry = a.repo ? p.workspace?.repos.find((r) => r.repo.toLowerCase() === a.repo!.toLowerCase()) : p.workspace?.repos[0];
-        const conf = entry ? ((s.getConfig("connector", entry.connector)?.config as { repos?: { repo: string; path?: string; defaultBranch?: string }[] })?.repos ?? []).find((r) => r.repo.toLowerCase() === entry.repo.toLowerCase()) : undefined;
         const secrets = (await e.secrets.list()).filter((n) => n.startsWith(secretName("project", p.id, ""))).map((n) => n.slice(secretName("project", p.id, "").length));
         return {
           repo: entry?.repo ?? null,
-          ...projectPreview(p, d.home, entry ? { repo: entry.repo, connector: entry.connector, path: conf?.path ?? null, defaultBranch: conf?.defaultBranch ?? "the default branch" } : null, secrets),
+          ...projectPreview(p, d.home, entry ? { repo: entry.repo, connector: entry.connector, path: entry.path ?? null, defaultBranch: entry.defaultBranch ?? "the default branch" } : null, secrets),
         };
+      },
+    },
+    "project.repo-choices": {
+      access: "read",
+      summary: "The repos each GitHub connection's account can reach, to add to a project, with the local checkout Night Shift knows for each ({connector?}).",
+      run: async (a: { connector?: string }) => {
+        const known = s.setting<Record<string, { path?: string; defaultBranch?: string }>>("github.checkouts", {});
+        const out = [];
+        for (const c of s.listConfig("connector").filter((x) => x.type === "github" && x.enabled && (!a.connector || x.id === a.connector))) {
+          try {
+            const repos = (await e.gateway.callAsOwner(c.id, "account_repos", {})) as { repo: string; private: boolean; defaultBranch: string }[];
+            out.push({ connector: c.id, name: c.name, repos: repos.map((r) => ({ ...r, ...known[r.repo.toLowerCase()] })) });
+          } catch (err) {
+            out.push({ connector: c.id, name: c.name, repos: [], error: (err as Error).message });
+          }
+        }
+        return { connections: out, known };
       },
     },
     "project.worktrees": {
@@ -252,8 +278,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const p = s.getConfig("project", resolve("project", a.id))!;
         const entry = p.workspace?.repos.find((r) => r.repo.toLowerCase() === String(a.repo ?? "").toLowerCase());
         if (!entry) throw bad(`${a.repo} isn't one of ${p.name}'s repos.`);
-        const info = pickRepo((await e.gateway.callAsOwner(entry.connector, "repos", {})) as RepoInfo[], entry.repo);
-        if (!info.path) throw bad(`Set where ${info.repo} is checked out on this computer, in the ${s.getConfig("connector", entry.connector)?.name ?? entry.connector} connection's repos.`);
+        if (!entry.path) throw bad(`Set where ${entry.repo} is checked out on this computer: its local checkout, on the repo in ${p.name}.`);
+        const info = { repo: entry.repo, path: entry.path, defaultBranch: entry.defaultBranch ?? ((await e.gateway.callAsOwner(entry.connector, "repo_info", { repo: entry.repo })) as { defaultBranch: string }).defaultBranch };
         const dir = path.join(worktreeRoot(p, d.home, info.path, "try", String(Date.now())), "repo");
         const started = Date.now();
         await addWorktree({ checkout: info.path, dir, defaultBranch: info.defaultBranch });
@@ -690,6 +716,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       summary: "Starts a pipeline: its triggers are watched and its items run. A pipeline with errors doesn't start.",
       run: (a: { id: string }) => {
         const id = resolve("pipeline", a.id);
+        needProject(s.getConfig("pipeline", id)!);
         try {
           e.setRunning(id, true);
         } catch (err) {
@@ -741,8 +768,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.import": {
       access: "write",
-      summary: "Imports a pipeline file (nightShift: 2). Pipelines arrive stopped; connections already here are kept as they are. dryRun checks it and saves nothing.",
-      run: (a: { yaml: string; dryRun?: boolean }) => {
+      summary:
+        "Imports a pipeline file (nightShift: 2): {yaml, project?, dryRun?}. Pipelines arrive stopped, in `project` (or the project the file names, when it's here; every pipeline needs one, a dry run doesn't). Connections already here are kept as they are. dryRun checks it and saves nothing.",
+      run: (a: { yaml: string; dryRun?: boolean; project?: string }) => {
         if (typeof a.yaml !== "string" || !a.yaml.trim()) throw bad("The file's YAML is needed.");
         let doc: any;
         try {
@@ -752,7 +780,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         }
         if (!doc || doc.nightShift !== 2) throw bad(doc?.nightShift === 1 ? "This is a Night Shift pipeline file from before pipelines were graphs; it can't be imported. Make the pipeline again on the canvas." : "Not a Night Shift pipeline file (no `nightShift: 2`).");
         const arr = (v: unknown) => (Array.isArray(v) ? v : []);
-        const pipelines = arr(doc.pipelines).map((p: any) => validate("pipeline", { ...p, running: false }) as PipelineConfig);
+        const into = a.project ? resolve("project", a.project) : undefined;
+        const pipelines = arr(doc.pipelines).map((p: any) => validate("pipeline", { ...p, ...(into ? { project: into } : {}), running: false }) as PipelineConfig);
+        if (!a.dryRun) for (const p of pipelines) needProject(p);
         const taken = pipelines.filter((p) => s.getConfig("pipeline", p.id)).map((p) => p.id);
         if (taken.length) throw bad(`Already exists: pipeline ${taken.join(", ")}. Change the ids in the file, or remove the existing ones.`);
         const newConnectors = arr(doc.connectors).filter((c: any) => c?.id && !s.getConfig("connector", c.id)).map((c: any) => validate("connector", c));
@@ -871,6 +901,30 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: async (a: { id: string }) => {
         const impl = await e.gateway.instance(resolve("connector", a.id));
         return impl.status ? await impl.status() : { ok: true, detail: "This connector has no status check; it started." };
+      },
+    },
+    "connector.read": {
+      access: "read",
+      summary: "Calls one of a connection's read tools, as a pipeline would (with its project's limits when one is named): {id, tool, input?, pipeline?}. Write tools are refused.",
+      run: async (a: { id: string; tool: string; input?: unknown; pipeline?: string }) => {
+        const id = resolve("connector", a.id);
+        const pipeline = a.pipeline && s.getConfig("pipeline", a.pipeline) ? a.pipeline : undefined;
+        const t = await e.gateway.tool(id, a.tool, pipeline);
+        if (t.access !== "read") throw bad(`${a.tool} writes; only read tools can be called here.`);
+        return e.gateway.callAsOwner(id, a.tool, a.input ?? {}, undefined, pipeline);
+      },
+    },
+    "trigger.preview": {
+      access: "read",
+      summary: "What a connection trigger would take in now, without taking anything: {connector, query, pipeline?} gives {count, items} (the first few). Uses the pipeline's project limits when it's saved.",
+      run: async (a: { connector: string; query?: unknown; pipeline?: string; limit?: number }) => {
+        const id = resolve("connector", a.connector);
+        const pipeline = a.pipeline && s.getConfig("pipeline", a.pipeline) ? a.pipeline : undefined;
+        const impl = await e.gateway.instance(id, pipeline);
+        if (!impl.intake) throw bad("This connection can't be watched.");
+        const r = await impl.intake.poll(a.query ?? {}, null);
+        const items = r.items.slice(0, Math.min(a.limit ?? 8, 50)).map((i) => ({ ref: i.ref, title: i.title, url: i.url ?? null, data: i.data ?? null }));
+        return { count: r.items.length, items };
       },
     },
     "connector.test-message": {

@@ -7,16 +7,29 @@ Repos, labels and prompts are all config.
 
 ## Connector (`github`)
 
-- **Scope:** one repo, or a project of several repos, set in the connector's `repos`. Each entry
-  is `{repo, short?, default?, path?, defaultBranch?}`. `path` is this machine's checkout, which
-  agent builds make worktrees from. Settings from older versions (label queues, claims, `order`)
-  are dropped when the connector loads.
+- **Scope:** a connection is one GitHub account (its sign-in, merge method and API address); it
+  lists no repos. Repos belong to projects: a project's `workspace.repos` entry is
+  `{connector, repo, access, path?, defaultBranch?}`, where `path` is this machine's checkout that
+  agent builds make worktrees from. For a pipeline in a project with a boundary the gateway makes
+  the connector with those repos (`pipelineSchema` / `forPipeline`): tools reach only them, a
+  missing `repo` means the first one, and short names work. Outside one, tools take any
+  `owner/name` the account can see, and the tools that need a project access level
+  (`delete_branch`, `create_pr`, `close_pr`, `approve_pr`, `merge_pr`) are refused; git
+  workspaces need a project repo with a `path`. Settings from older versions (label queues,
+  claims, `order`) are dropped when the connector loads.
+- **Moving old repo lists** (`src/core/migrate-github.ts`, at engine start): a connection's old
+  `repos` fill in `path` and `defaultBranch` on projects that already have those repos; a project
+  without a boundary whose pipelines use the connection gets one (the repos, at `merge` where a
+  pipeline merges or approves on it, else `pr`, plus the other connections its pipelines use);
+  pipelines in no project go into a new project `<connection> repos`. Known checkouts are kept in
+  the `github.checkouts` setting, for the Projects page's **+ Repo**. Then `repos` is dropped from
+  the connection.
 - **Sign-in** (`token`), never logged:
   - `gh` (default): the GitHub CLI's sign-in on this PC; work shows as you.
   - `secret`: a personal access token in the connector's `token` secret (fine-grained is best).
   - `app`: a GitHub App, so work shows as its own bot (`<slug>[bot]`) and reaches only the repos
     and permissions it's installed with. Set `appId` and paste the app's private key (.pem) as the
-    `appKey` secret. The installation is found from the connector's repos (or the app's only
+    `appKey` secret. The installation is found from the project's repos (or the app's only
     installation); set `installationId` when it's installed on several accounts. Night Shift signs
     a short JWT with the key, trades it for an installation token (an hour long, renewed five
     minutes before it runs out or when GitHub refuses it) and uses that for every call
@@ -36,23 +49,36 @@ Repos, labels and prompts are all config.
   - rate-limit cooldowns;
   - conditional GETs with ETags;
   - spaced-out writes.
-- **Triggers** (`kind: connector`, `query`):
-  - `{label}`: open issues with that label;
-  - `{search}`: open issues matching those search qualifiers (e.g. `label:bug -label:wontfix`);
-  - `repos` limits either to some repos.
-
-  Issues come in oldest first. Items carry `data` with `repo`, `number`, `labels` and `author`.
+- **Triggers** (`kind: connector`, `query: {search}`): a GitHub issue search
+  (`src/shared/github-search.ts`). Open issues unless it says otherwise: `is:issue` and `is:open`
+  are added when it picks no kind (`is:pr`, `type:`) or state (`is:closed`, `state:`,
+  `is:merged`…). `@today` and `@today-Nd` / `@today-Nw` become dates each check; `type:any`
+  (issues and PRs) and `state:any` (open and closed) drop the defaults. The trigger panel builds
+  the search as a sentence (`src/renderer/pages/pipeline/GitHubSearch.tsx`, model in
+  `src/shared/github-search.ts`: `parseSearch` / `writeSearch` round-trip every condition and keep
+  what they can't show as text). The query's `search` field is marked `widget: "github-search"`.
+  `trigger.preview` runs the trigger's poll once without taking anything (Matches now), and
+  `connector.read` calls a read tool (the label list comes from `list_labels`). A search naming
+  no `repo:`, `org:` or `user:` runs once per project repo; in a project with no repos it must name one. In
+  a project, a `repo:` outside it is an error and results from other repos are dropped. Old
+  triggers' `{label, repos}` are read as `label:"…"` in those repos. Results come in oldest first
+  (at most 300 a search). Items carry `data` with `kind` (`issue` or `pr`), `repo`, `number`,
+  `labels`, `assignees`, `author` and `state` (the module's `itemData` describes them; the trigger
+  panel and the rule editor list them). They are a snapshot from when the item was taken in, so a
+  rule can sort on `data.labels contains '…'` instead of one trigger per label.
   A trigger still saved with the old `queue` or `prs: "maintenance"` stops with an error saying
   what to use instead; to follow PRs, use a monitor on `get_pr` or a schedule on `list_prs`.
 - **Reply to source:** the connector is replyable. `reply-to-source` on an item from GitHub posts a
   comment on its issue or PR; cancelling the item deletes the comment.
 - **Tools:**
-  - Read: `repos`, `viewer`, `co_author`, `get_issue`, `list_comments`, `list_issues`, `search_issues`,
+  - Read: `repos` (the project's), `account_repos` (every repo the account can reach), `repo_info`,
+    `list_labels`, `viewer`, `co_author`, `get_issue`, `list_comments`, `list_issues`, `search_issues`,
     `get_pr`, `find_pr`, `list_prs`, `pr_reviews`, `read_file`.
-  - Write: `comment`, `add_labels`, `remove_label`, `assign`, `unassign`, `close_issue`,
+  - Write: `comment`, `add_labels`, `remove_label`, `update_issue` (title and/or body; cancelling the
+    item puts the old ones back), `assign`, `unassign`, `close_issue`,
     `reopen_issue`, `create_issue`, `create_pr`, `approve_pr`, `merge_pr`, `close_pr`,
     `delete_comment`, `delete_branch`.
-  - Tools reach only the configured repos. `merge_pr` merges only when GitHub allows it (checks
+  - Tools reach only the project's repos (in a project without a boundary, any repo, as above). `merge_pr` merges only when GitHub allows it (checks
     and reviews as the repo requires), the PR isn't a draft and targets the default branch, then
     deletes its branch; GitHub closes the issues it fixes. `delete_branch` never deletes the
     default branch.
@@ -73,7 +99,7 @@ A build step with `mode: agent` and `workspace: {type: git, connector, repo?, br
 works in a git worktree (`src/core/git-workspace.ts`):
 
 - **The repo** is the step's `repo`, else the item's `data.repo` (an item from a GitHub trigger),
-  else the connector's default repo, else its only one. Its `path` must be set on the connector.
+  else the project's first repo. It must be one of the project's repos, with its `path` set.
 - **The worktree** is made from that local checkout on a branch of its own
   (`<branchPrefix><item id>-<title>`; the prefix is the step's, else its project's, else
   `night-shift/`). The checkout itself is never

@@ -22,16 +22,20 @@ beforeEach(() => {
 });
 afterEach(() => setGitHubFactoryForTests(null));
 
-async function connector(config: Record<string, unknown> = {}, secrets: Record<string, string> = {}) {
+/**
+ * A connector as a pipeline in a project sees it: the project's repos (A first), each allowed up to
+ * merge. With `open`, as a pipeline outside any project sees it: only the account.
+ */
+async function connector(config: Record<string, unknown> = {}, secrets: Record<string, string> = {}, o: { open?: boolean; access?: string } = {}) {
   const logs: string[] = [];
-  const raw = { repos: [{ repo: A, default: true }, { repo: B }], ...config };
-  const parsed = (github.configSchema!(z as never) as z.ZodType).parse(raw);
+  const whole = (github.configSchema!(z as never) as z.ZodType).parse(config);
+  const parsed = o.open ? whole : github.forPipeline!(whole, { repos: [{ repo: A, access: o.access ?? "merge" }, { repo: B, access: o.access ?? "merge" }], project: "Game" });
   const impl = (await github.create({ id: "gh", name: "GitHub", config: parsed, secret: async (n) => secrets[n], log: (m) => logs.push(m), z: z as never })) as ConnectorImpl;
   return { impl, logs, poll: async (q: unknown) => (await impl.intake!.poll(q, null)).items as IntakeItem[] };
 }
 
 describe("GitHub connector intake", () => {
-  it("lists open issues with a label across repos, oldest first, skipping PRs", async () => {
+  it("takes open issues matching a search in the project's repos, oldest first, skipping PRs", async () => {
     const { poll } = await connector();
     f.addIssue(A, 3, { labels: ["bug"] });
     f.addIssue(A, 1, { labels: ["bug"] });
@@ -39,40 +43,68 @@ describe("GitHub connector intake", () => {
     f.addIssue(A, 4, { labels: ["bug"], state: "closed" });
     f.addIssue(A, 5, { labels: ["question"] });
     f.addIssue(A, 6, { labels: ["bug"], isPR: true }); // a PR's issue view
-    f.addPR({ repo: A, number: 7, labels: ["bug"] });
+    f.addIssue("o/elsewhere", 8, { labels: ["bug"] });
 
-    const items = await poll({ label: "bug" });
+    const items = await poll({ search: "label:bug" });
     expect(items.map((i) => i.ref)).toEqual([`${A}#1`, `${A}#3`, `${B}#2`]);
     expect(items[0]).toMatchObject({
       title: "Issue 1",
       body: "Body of 1",
       url: `https://github.com/${A}/issues/1`,
-      data: { kind: "issue", repo: A, number: 1, labels: ["bug"], author: "reporter" },
+      data: { kind: "issue", repo: A, number: 1, labels: ["bug"], author: "reporter", state: "open" },
     });
     expect(items[0]!.version).toBeUndefined();
-    expect((await poll({ label: "bug", repos: ["lib"] })).map((i) => i.ref)).toEqual([`${B}#2`]);
+    expect(f.searches).toEqual([`repo:${A} is:issue is:open label:bug`, `repo:${B} is:issue is:open label:bug`]);
     expect(f.writes).toEqual([]); // intake never writes
   });
 
-  it("lists open issues matching a search", async () => {
+  it("takes pull requests or closed issues when the search says so", async () => {
     const { poll } = await connector();
     f.addIssue(A, 1, { labels: ["bug"] });
-    f.addIssue(A, 2, { labels: ["bug", "wontfix"] });
-    f.addIssue(B, 3, { labels: ["bug"] });
-    f.addIssue(B, 4);
-    expect((await poll({ search: "label:bug -label:wontfix" })).map((i) => i.ref)).toEqual([`${A}#1`, `${B}#3`]);
-    expect(f.calls).toContain("searchIssues");
+    f.addIssue(A, 2, { labels: ["bug"], isPR: true });
+    f.addIssue(A, 3, { labels: ["bug"], state: "closed" });
+    expect((await poll({ search: "is:pr label:bug" })).map((i) => [i.ref, (i.data as { kind: string }).kind])).toEqual([[`${A}#2`, "pr"]]);
+    expect((await poll({ search: "is:closed label:bug" })).map((i) => i.ref)).toEqual([`${A}#3`]);
   });
 
-  it("says queues and PR maintenance were removed, and refuses a query with nothing to watch", async () => {
+  it("a search naming repos looks only there, and never outside the project", async () => {
     const { poll } = await connector();
+    f.addIssue(A, 1, { labels: ["bug"] });
+    f.addIssue(B, 2, { labels: ["bug"] });
+    f.addIssue("o/elsewhere", 3, { labels: ["bug"] });
+    expect((await poll({ search: `repo:${B} label:bug` })).map((i) => i.ref)).toEqual([`${B}#2`]);
+    await expect(poll({ search: "repo:o/elsewhere label:bug" })).rejects.toThrow(/isn't in the project Game/);
+    // An org search is narrowed to the project's repos.
+    expect((await poll({ search: "org:o label:bug" })).map((i) => i.ref)).toEqual([`${A}#1`, `${B}#2`]);
+  });
+
+  it("outside a project, searches what the search names, and asks where to look when it names nothing", async () => {
+    const { poll } = await connector({}, {}, { open: true });
+    f.addIssue(A, 1, { labels: ["bug"] });
+    f.addIssue("p/other", 2, { labels: ["bug"] });
+    expect((await poll({ search: "user:p label:bug" })).map((i) => i.ref)).toEqual(["p/other#2"]);
+    await expect(poll({ search: "label:bug" })).rejects.toThrow(/Say where to look/);
+  });
+
+  it("fills in relative dates each check", async () => {
+    const { poll } = await connector();
+    await poll({ search: "updated:>=@today-7d" });
+    expect(f.searches[0]).toMatch(new RegExp(`^repo:${A} is:issue is:open updated:>=\\d{4}-\\d{2}-\\d{2}$`));
+  });
+
+  it("reads old triggers that watched a label in some repos, says queues were removed, and refuses an empty one", async () => {
+    const { poll } = await connector();
+    f.addIssue(A, 1, { labels: ["help wanted"] });
+    f.addIssue(B, 2, { labels: ["help wanted"] });
+    expect((await poll({ label: "help wanted", repos: ["lib"] })).map((i) => i.ref)).toEqual([`${B}#2`]);
+    expect(f.searches.at(-1)).toBe(`repo:${B} is:issue is:open label:"help wanted"`);
     await expect(poll({ queue: "triage" })).rejects.toThrow(/no longer have queues/);
     await expect(poll({ prs: "maintenance" })).rejects.toThrow(/no longer have queues or "prs: maintenance"/);
-    await expect(poll({})).rejects.toThrow(/needs a label or a search/);
-    await expect(poll({ label: "bug", repos: ["x/y"] })).rejects.toThrow(/isn't one of this connection's repos/);
+    await expect(poll({})).rejects.toThrow(/needs a search/);
+    await expect(poll({ label: "bug", repos: ["x/y"] })).rejects.toThrow(/isn't in the project Game/);
   });
 
-  it("still works from an old stored config with claim and label settings", async () => {
+  it("still works from an old stored config with repos, claim and label settings", async () => {
     const old = {
       repos: [{ repo: A, default: true, labels: { needs_triage: "bug" }, queues: { triage: "no:label" } }, { repo: B }],
       claimJob: "triage",
@@ -82,17 +114,11 @@ describe("GitHub connector intake", () => {
       instance: "bot@test",
       order: [`${B}#2`],
     };
-    expect(normaliseConfig(old)).toEqual({
-      repos: [
-        { repo: A, short: "app", default: true },
-        { repo: B, short: "lib", default: false },
-      ],
-      token: "gh",
-      mergeMethod: "merge",
-    });
+    // The connection keeps only the account; its old repos are moved to projects at start.
+    expect((github.configSchema!(z as never) as z.ZodType).parse(old)).toEqual({ token: "gh", mergeMethod: "merge" });
     const { impl, poll } = await connector(old);
     f.addIssue(A, 1, { labels: ["ai-ready"] });
-    expect((await poll({ label: "ai-ready" })).map((i) => i.ref)).toEqual([`${A}#1`]);
+    expect((await poll({ search: "label:ai-ready" })).map((i) => i.ref)).toEqual([`${A}#1`]);
     expect(await impl.status!()).toMatchObject({ ok: true });
     expect("claim" in impl).toBe(false);
   });
@@ -112,11 +138,12 @@ describe("GitHub connector tools", () => {
     f.perms.set("player", "read");
     f.comment(A, 1, "Me too", "player");
     expect(((await impl.call("list_comments", { ref: `${A}#1`, access: true })) as { canWrite: boolean }[]).map((c) => c.canWrite)).toEqual([true, false]);
-    await expect(impl.call("get_issue", { ref: "x/y#1" })).rejects.toThrow(/isn't an issue or PR in this connection's repos/);
+    await expect(impl.call("get_issue", { ref: "x/y#1" })).rejects.toThrow(/isn't an issue or PR in the project's repos/);
     expect(await impl.call("repos", {})).toEqual([
       { repo: A, short: "app", default: true, path: null, defaultBranch: "main" },
       { repo: B, short: "lib", default: false, path: null, defaultBranch: "main" },
     ]);
+    expect(await impl.call("account_repos", {})).toEqual([{ repo: A, private: false, defaultBranch: "main" }]);
     f.files.set(`${A}@main:README.md`, "hello");
     expect(await impl.call("read_file", { path: "README.md" })).toEqual({ path: "README.md", exists: true, content: "hello" });
   });
@@ -131,6 +158,18 @@ describe("GitHub connector tools", () => {
     await impl.call("close_issue", { ref: `${A}#1`, reason: "not_planned" });
     expect(f.writes).toEqual([`comment ${A}#1`, `label+ ${A}#1 ai-ready`, `label- ${A}#1 needs-triage`, `close ${A}#1`]);
     expect(f.issues.get(`${A}#1`)).toMatchObject({ state: "closed", labels: ["ai-ready"] });
+  });
+
+  it("rewrites an issue's body or title, and says how to put the old ones back", async () => {
+    f.addIssue(A, 7, { title: "Crash", body: "it crashes" });
+    const { impl } = await connector();
+    const r = (await impl.call("update_issue", { ref: "app#7", body: "## Request\nIt crashes on save." })) as any;
+    expect(r).toMatchObject({ ref: `${A}#7`, title: "Crash", undo: { tool: "update_issue", input: { ref: `${A}#7`, body: "it crashes" }, summary: `Put back ${A}#7's old body` } });
+    expect(r.undo.input).not.toHaveProperty("title");
+    expect(f.writes).toContain(`update ${A}#7 body`);
+    expect(((await impl.call("get_issue", { ref: `${A}#7` })) as any).body).toBe("## Request\nIt crashes on save.");
+    await impl.call("update_issue", r.undo.input);
+    expect(((await impl.call("get_issue", { ref: `${A}#7` })) as any).body).toBe("it crashes");
   });
 
   it("opens a PR, or returns the one already open from the branch", async () => {
@@ -172,6 +211,26 @@ describe("GitHub connector tools", () => {
   });
 });
 
+describe("GitHub connector outside a project", () => {
+  it("reads any repo by owner/name, and keeps branches and pull requests to a project's repos", async () => {
+    const { impl } = await connector({}, {}, { open: true });
+    f.addIssue("p/other", 1, { title: "Elsewhere" });
+    expect(await impl.call("get_issue", { ref: "p/other#1" })).toMatchObject({ title: "Elsewhere" });
+    expect(await impl.call("repos", {})).toEqual([]);
+    await expect(impl.call("list_issues", {})).rejects.toThrow(/Say which repo, as owner\/name/);
+    await expect(impl.call("get_issue", { ref: "app#1" })).rejects.toThrow(/use owner\/name#number/);
+    await expect(impl.call("create_pr", { repo: "p/other", head: "x", title: "X", body: "" })).rejects.toThrow(/works only in a project's repos/);
+    f.addPR({ repo: A, number: 9 });
+    await expect(impl.call("merge_pr", { ref: `${A}#9` })).rejects.toThrow(/works only in a project's repos/);
+    expect(f.writes).toEqual([]);
+  });
+
+  it("in a project, keeps to the access each repo has", async () => {
+    const { impl } = await connector({}, {}, { access: "push" });
+    await expect(impl.call("create_pr", { head: "x", title: "X", body: "" })).rejects.toThrow(/lets its steps push in o\/app, and create_pr needs open PR/);
+  });
+});
+
 describe("GitHub connector status and token", () => {
   it("reports the login, and a rate-limit pause", async () => {
     const { impl } = await connector();
@@ -201,6 +260,9 @@ describe("GitHub connector status and token", () => {
     const { impl, logs } = await connector({ token: "app", appId: "123" }, { appKey: "PEM-SECRET" });
     expect(await impl.status!()).toMatchObject({ ok: true });
     expect(factoryCalls.at(-1)).toEqual({ apiBase: undefined, app: { appId: "123", privateKey: "PEM-SECRET", installationId: undefined, repos: [A, B] } });
+    // Outside a project the app finds its installation by itself.
+    await (await connector({ token: "app", appId: "123" }, { appKey: "PEM-SECRET" }, { open: true })).impl.status!();
+    expect(factoryCalls.at(-1)!.app!.repos).toEqual([]);
     expect(logs.join("\n")).not.toContain("PEM-SECRET");
     expect(await impl.call("co_author", {})).toBeNull();
     f.app = "night-bot";

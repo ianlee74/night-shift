@@ -18,6 +18,8 @@ export type JsonSchema = {
   options?: Record<string, string>;
   /** Values the form offers while typing, from `.meta({ suggest })`: "model" (the configured providers' models; in a provider's own settings, a dropdown of only that provider's listed models, locked until the provider is saved), "kind" (kinds of work and results in use) or "slackChannel" (the channels a Slack connector's bot can see, offered by name and saved by ID). Free text is still allowed. */
   suggest?: string;
+  /** From `.meta({ widget })`: a field drawn by its own editor instead of a plain input, e.g. "github-search" (the trigger search designer). */
+  widget?: string;
   /**
    * From `.meta({ showWhen })`: the field is shown only while other settings have these values,
    * e.g. `{ token: "app" }` or `{ token: ["secret", "app"] }`. A setting not set counts as its default.

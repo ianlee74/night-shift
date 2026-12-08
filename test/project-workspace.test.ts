@@ -184,11 +184,11 @@ async function setup() {
       await e.idle();
     }
   };
-  await call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: { repos: [{ repo: "org/app", default: true, path: checkout, defaultBranch: "main" }] }, enabled: true } });
+  await call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: {}, enabled: true } });
   await call("connector.put", { config: { id: "chat", name: "Chat", type: "chat", config: {}, enabled: true } });
   await call("provider.put", { config: { id: "ai", name: "AI", type: "fake-ai", config: {}, isDefault: true } });
   const workspace = (over: Record<string, unknown> = {}) => ({
-    repos: [{ connector: "github", repo: "org/app", access: "branch" }],
+    repos: [{ connector: "github", repo: "org/app", access: "branch", path: checkout, defaultBranch: "main" }],
     folders: [{ path: path.join(home, "art") }, { path: path.join(home, "notes"), write: true }],
     worktrees: { where: "folder", folder: path.join(home, "wt"), branchPrefix: "ns/", setup: `node -e "require('fs').writeFileSync('setup.txt', process.env.MODE + ':' + process.env.TOKEN)"` },
     env: { MODE: "test" },
@@ -278,9 +278,12 @@ describe("a project's workspace in the engine", { timeout: 30_000 }, () => {
     expect(t.s.listWork().filter((w) => w.pipeline === "watch").length).toBe(1);
   });
 
-  it("won't add a repo its connection doesn't have", async () => {
+  it("won't add a repo from a connection that isn't GitHub, the same repo twice, or a checkout that isn't a full path", async () => {
     const t = await setup();
-    await expect(t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "github", repo: "org/nope" }] } } })).rejects.toThrow(/org\/nope isn't one of GitHub's repos/);
+    await expect(t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "chat", repo: "org/nope" }] } } })).rejects.toThrow(/isn't a GitHub connection/);
+    await expect(t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "github", repo: "org/a" }, { connector: "github", repo: "ORG/a" }] } } })).rejects.toThrow(/in the project twice/);
+    await expect(t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "github", repo: "org/a", path: "rel/dir" }] } } })).rejects.toThrow(/isn't a full path/);
+    await t.call("project.put", { config: { id: "x", name: "X", workspace: { repos: [{ connector: "github", repo: "org/any-repo-the-account-reaches" }] } } });
   });
 
   it("tries a worktree: made where the project's go, setup run, then removed", async () => {
@@ -290,5 +293,41 @@ describe("a project's workspace in the engine", { timeout: 30_000 }, () => {
     expect(r.dir.startsWith(path.join(t.home, "wt"))).toBe(true);
     expect(fs.existsSync(r.dir)).toBe(false);
     expect(git(t.checkout, "worktree", "list")).not.toContain("wt");
+  });
+});
+
+describe("moving a GitHub connection's old repo list to projects", () => {
+  it("fills in checkouts, gives boundary-less projects one, puts loose pipelines in a project, and empties the connection", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-mig-"));
+    dirs.push(home);
+    const db = new DatabaseSync(path.join(home, "night-shift.db"));
+    dbs.push(db);
+    const reg = new Registry();
+    for (const m of [github, ai, chat]) reg.register(m);
+    const first = new Engine({ db, home, registry: reg, secrets: new MemorySecrets() });
+    const s = first.store;
+    s.putConfig("connector", { id: "gh", name: "GitHub", type: "github", enabled: true, config: { token: "gh", repos: [{ repo: "org/lib" }, { repo: "org/app", path: "/code/app", defaultBranch: "dev", default: true }] } });
+    s.putConfig("connector", { id: "chat", name: "Chat", type: "chat", enabled: true, config: {} });
+    s.putConfig("project", { id: "has", name: "Has", workspace: { repos: [{ connector: "gh", repo: "org/app", access: "push" }], folders: [], connectors: [], worktrees: { where: "data" }, env: {}, shell: [] } });
+    s.putConfig("project", { id: "bare", name: "Bare" });
+    const pipe = (id: string, project?: string) =>
+      s.putConfig("pipeline", PipelineConfig.parse({ id, name: id, ...(project ? { project } : {}), triggers: [{ id: "in", kind: "connector", connector: "gh", query: { search: "label:bug" } }], steps: [{ id: "m", name: "Merge", kind: "action", connector: "gh", tool: "merge_pr" }, { id: "say", name: "Say", kind: "action", connector: "chat", tool: "send" }], edges: [{ from: "in", to: "m" }] }) as never);
+    pipe("in-bare", "bare");
+    pipe("loose");
+
+    new Engine({ db, home, registry: reg, secrets: new MemorySecrets() });
+    expect(s.getConfig("connector", "gh")!.config).toEqual({ token: "gh" });
+    expect(s.getConfig("project", "has")!.workspace!.repos).toEqual([{ connector: "gh", repo: "org/app", access: "push", path: "/code/app", defaultBranch: "dev" }]);
+    expect(s.getConfig("project", "bare")!.workspace).toMatchObject({
+      repos: [
+        { connector: "gh", repo: "org/app", access: "merge", path: "/code/app", defaultBranch: "dev" },
+        { connector: "gh", repo: "org/lib", access: "merge" },
+      ],
+      connectors: ["chat"],
+    });
+    expect(s.getConfig("pipeline", "loose")!.project).toBe("gh-repos");
+    expect(s.getConfig("project", "gh-repos")).toMatchObject({ name: "GitHub repos", workspace: { repos: [{ repo: "org/app" }, { repo: "org/lib" }] } });
+    expect(s.getConfig("pipeline", "in-bare")!.project).toBe("bare");
+    expect(s.setting("github.checkouts", {})).toEqual({ "org/app": { path: "/code/app", defaultBranch: "dev" } });
   });
 });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Err, Loading } from "../../components";
 import { call, copy, download, useAction, useCall, useProject } from "../../lib";
-import { putInProject } from "./parts";
+import { projectFor, type ProjectChoice } from "./parts";
 import "./pipeline.css";
 
 /** A pipeline as a file: the YAML that `pipeline.export` writes, and importing one (`pipeline.import`). */
@@ -43,30 +43,19 @@ export function ExportView({ id, dirty }: { id: string; dirty: boolean }) {
 }
 
 /**
- * Paste or choose a pipeline file, check it, then import it. Everything it makes arrives stopped,
- * and in the project chosen in the switcher when there is one.
+ * Paste or choose a pipeline file, check it, then import it into the project chosen for it. Everything
+ * it makes arrives stopped.
  */
-export function ImportBox({ onMade }: { onMade?(id: string): void }) {
+export function ImportBox({ into, onMade }: { into: ProjectChoice; onMade?(id: string): void }) {
   const [yaml, setYaml] = useState("");
   const [checked, setChecked] = useState<Imported | null>(null);
   const [made, setMade] = useState<Imported | null>(null);
   const act = useAction();
-  const project = useProject();
-  // Where the import ended up: the chosen project's name, or why it couldn't be put there.
-  const [placed, setPlaced] = useState<{ name: string; error?: string } | null>(null);
-  const edit = (v: string) => (setYaml(v), setChecked(null), setMade(null), setPlaced(null), act.setError(null));
-  // The import command takes no project, so what it made is put in the chosen one right after.
+  const scope = useProject();
+  const where = "id" in into ? (scope.projects.find((p) => p.id === into.id)?.name ?? into.id) : into.name;
+  const edit = (v: string) => (setYaml(v), setChecked(null), setMade(null), act.setError(null));
   const run = async () => {
-    const r = await call<Imported>("pipeline.import", { yaml, dryRun: false });
-    if (project.id && project.name) {
-      try {
-        await putInProject(project.id, { pipelines: r.pipelines.map((x) => x.id) });
-        setPlaced({ name: project.name });
-      } catch (err) {
-        setPlaced({ name: project.name, error: (err as Error).message });
-      }
-    }
-    // Shown only now, so "Open" can't be pressed before the project is saved.
+    const r = await call<Imported>("pipeline.import", { yaml, dryRun: false, project: await projectFor(into) });
     setMade(r);
     return r;
   };
@@ -75,7 +64,7 @@ export function ImportBox({ onMade }: { onMade?(id: string): void }) {
     <div className="pl-file" data-testid="pipeline-import">
       <p className="dim" style={{ marginTop: 0 }}>
         Paste a pipeline file here or choose one. It is checked first; the pipeline arrives stopped, so look it over on its canvas, then Start.
-        {project.name && <span data-testid="import-project"> It will be added to {project.name}.</span>}
+        <span data-testid="import-project"> It goes in {where}.</span>
       </p>
       <div className="row" style={{ marginBottom: 8 }}>
         <label className="pl-note" htmlFor="pl-import-file">
@@ -100,19 +89,14 @@ export function ImportBox({ onMade }: { onMade?(id: string): void }) {
       )}
       {checked && !made && (
         <p className="ok-text small" data-testid="import-checked">
-          It would make{project.name ? ` in ${project.name}` : ""}: {names(checked)}.
+          It would make in {where}: {names(checked)}.
         </p>
       )}
       {made && (
         <div data-testid="import-made">
           <p className="ok-text small">
-            Imported, stopped{placed && !placed.error ? `, in ${placed.name}` : ""}: {names(made)}.
+            Imported, stopped, in {where}: {names(made)}.
           </p>
-          {placed?.error && (
-            <p className="bad small">
-              It couldn't all be added to {placed.name} ({placed.error}). Add it in Settings → Projects.
-            </p>
-          )}
           {made.secrets.length > 0 && <p className="small">Set these secrets in Settings before you start it: {made.secrets.map((s) => `${s.id} ${s.name}`).join(", ")}.</p>}
           {onMade && made.pipelines[0] && (
             <button className="primary" onClick={() => onMade(made.pipelines[0]!.id)}>

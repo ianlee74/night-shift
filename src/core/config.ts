@@ -28,12 +28,17 @@ export const ProjectWorkspace = z.object({
     .array(
       z.object({
         connector: id.describe("The GitHub connection the repo comes from."),
-        repo: z.string().min(3).describe("owner/name, one of that connection's repos."),
+        repo: z
+          .string()
+          .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "Write it as owner/name, e.g. octocat/hello-world")
+          .describe("owner/name, a repo that connection's account can reach."),
         access: z.enum(REPO_ACCESS).default("pr").describe("How far steps may go: read, branch (a worktree and local commits), push, pr (open pull requests) or merge."),
+        path: z.string().optional().describe("Where the repo is checked out on this computer. Worktrees are made from it; without it, steps can't work on the code."),
+        defaultBranch: z.string().optional().describe("The branch work starts from and pull requests go to. Left empty, the repo's default branch on GitHub."),
       }),
     )
     .default([])
-    .describe("Git repos its steps may use. A GitHub connection reaches only these."),
+    .describe("Git repos its steps may use. A GitHub connection reaches only these. The first is used when a step names no repo."),
   folders: z
     .array(z.object({ path: z.string().min(1), write: z.boolean().default(false).describe("Agents may change files here.") }))
     .default([])

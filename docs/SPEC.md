@@ -12,10 +12,10 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | Thing | What it is | Config |
 |---|---|---|
 | **Connector** | How Night Shift reaches one system: a folder, a Freshdesk helpdesk, a Slack workspace, a GitHub repo or project, an MCP server, a web search backend, a webhook. | `{id, name, type, config, enabled}` plus secrets |
-| **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project?, running, triggers[], steps[], edges[], retries}` |
+| **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project, running, triggers[], steps[], edges[], retries}` (`project` is required when saving, importing or starting; older ones are moved into "My pipelines" at start, see `migrate-projects.ts`) |
 | **Preset** | A configured step saved in the library. Placing one copies it. | `{id, name, description?, step}` |
 | **Provider** | An AI backend instance: Claude Code, Codex, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
-| **Project** | Groups pipelines, so the app can show (and pause) one project at a time, with its own budgets. An optional workspace is its boundary: the repos (with an access level), folders and connections its pipelines may use, and what agent runs start with. | `{id, name, description?, workspace?: {repos[{connector, repo, access}], folders[{path, write}], connectors[], worktrees{where, folder?, branchPrefix?, setup?, max?, keepFailedDays?}, env, shell[]}}` |
+| **Project** | Groups pipelines (every pipeline is in one; a project with pipelines can't be removed), so the app can show (and pause) one project at a time, with its own budgets. An optional workspace is its boundary: the repos (with an access level), folders and connections its pipelines may use, and what agent runs start with. | `{id, name, description?, workspace?: {repos[{connector, repo, access, path?, defaultBranch?}], folders[{path, write}], connectors[], worktrees{where, folder?, branchPrefix?, setup?, max?, keepFailedDays?}, env, shell[]}}` |
 | **Work item** | One unit of work, stored in SQLite with its fields, branches, step runs, timeline, needs and AI calls. | |
 
 Connector types and providers declare the **secrets** an instance needs (`secrets: ["apiKey"]`)
@@ -480,7 +480,7 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. |
 | `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags. Replyable. |
 | `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`). Replyable and reactable (React to source reacts to the request the item was taken in for, `data.requestTs`; the bot's own reactions never trigger). |
-| `github` | connector | One or more repos; open issues by label or search as intake; issue and PR tools. Replyable. See [GITHUB.md](GITHUB.md). |
+| `github` | connector | One GitHub account (repos come from the pipeline's project); issues and PRs matching a search as intake; issue and PR tools. Replyable. See [GITHUB.md](GITHUB.md). |
 | `claude-code`, `codex`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
 | `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
@@ -532,7 +532,7 @@ The GitHub connector, git workspaces, `git-push` and the examples are described 
   - Exit codes: 0 OK, 1 error, 2 not allowed, 3 not running.
   - `ns pipeline export <id> > p.yml` writes a pipeline file (`nightShift: 2`): the pipeline, the
     connectors and presets it uses, and secret names but never values. `ns pipeline import p.yml
-    [--dry-run]` checks it against the file's own connectors and those already here, makes what's
+    --project <id> [--dry-run]` (into that project, or the one the file names) checks it against the file's own connectors and those already here, makes what's
     missing (existing connectors are kept as they are), stops the pipelines, and prints the
     secrets to set. A `nightShift: 1` file is refused.
   - `ns pipeline test <id> "title"`, `ns pipeline start|stop|check <id>`, `ns overview`,
@@ -591,7 +591,8 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   shows its fields, branches, step runs and timeline, and the Ask me card.
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, items per line,
   time and cost per step) and **Edit** (add steps, draw lines, Auto-arrange, an inspector per step; Save
-  checks the graph). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
+  checks the graph). A GitHub trigger's search is built as a sentence (the search designer), with
+  **Matches now** from `trigger.preview` and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
   opens the Assistant in design mode (below).
 - **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) and AI calls (`runs.list`).
 - **Settings:** connectors, providers, models, budgets, projects, modules, app (You, theme,

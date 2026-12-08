@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Field, JsonField, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../../components";
 import { money, ms, useCall } from "../../lib";
+import { GitHubSearch } from "./GitHubSearch";
 import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Tool, type Trigger } from "./types";
 
 /**
@@ -15,6 +16,8 @@ export interface InspectorCtx {
   connectors: Connector[];
   functions: FunctionInfo[];
   querySchema(type: string): JsonSchema | null;
+  /** What a connector type's items carry in `data`, field → description (from the module's itemData). */
+  itemData?(type: string): Record<string, string> | null;
   edit: boolean;
   live: Live | null;
   setEdges(edges: Edge[]): void;
@@ -103,6 +106,34 @@ function Rules({ value, onChange }: { value: Rule[]; onChange(v: Rule[]): void }
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * What a rule can read about an item: its own fields, and the `data` its triggers' connections
+ * bring (e.g. a GitHub issue's labels), so one trigger can take everything in and a rule sorts it.
+ */
+function ItemFields({ ctx }: { ctx: InspectorCtx }) {
+  const types = [...new Set(ctx.pipeline.triggers.flatMap((t) => (t.kind === "connector" ? (ctx.connectors.find((c) => c.id === t.connector)?.type ?? []) : [])))];
+  const data = Object.assign({}, ...types.map((ty) => ctx.itemData?.(ty) ?? {})) as Record<string, string>;
+  return (
+    <details className="pc-more small" data-testid="item-fields">
+      <summary>Fields a rule can use</summary>
+      <p className="dim" style={{ margin: "4px 0" }}>
+        <span className="mono">title</span>, <span className="mono">body</span>, <span className="mono">url</span>, <span className="mono">ref</span>, <span className="mono">source</span> (the trigger's id), and fields earlier steps wrote by name.
+        {Object.keys(data).length > 0 && " From this pipeline's triggers:"}
+      </p>
+      {Object.entries(data).map(([k, v]) => (
+        <div key={k}>
+          <span className="mono">data.{k}</span> <span className="dim">{v}</span>
+        </div>
+      ))}
+      {"labels" in data && (
+        <p className="dim" style={{ margin: "4px 0" }}>
+          E.g. <span className="mono">data.labels contains 'confirm-intent'</span>
+        </p>
+      )}
+    </details>
   );
 }
 
@@ -377,6 +408,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 <Field label="Rules" help="The first rule that holds picks the output.">
                   <Rules value={s.rules ?? []} onChange={(rules) => set({ rules })} />
                 </Field>
+                <ItemFields ctx={ctx} />
                 <Field label="Otherwise">
                   <input value={s.else ?? ""} onChange={(e) => set({ else: e.target.value || undefined })} placeholder="output when no rule holds" />
                 </Field>
@@ -607,6 +639,21 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
   const conn = ctx.connectors.find((c) => c.id === t.connector);
   const qs = conn ? ctx.querySchema(conn.type) : null;
   const att = (ctx.live?.attention ?? []).filter((a) => a.key.includes(`:${t.id}`));
+  // A connector whose query has a search designer (GitHub) gets it in place of the plain form.
+  const searchKey = Object.entries(qs?.properties ?? {}).find(([, p]) => p.widget === "github-search")?.[0] ?? null;
+  // Older triggers named one `label` and a `repos` list beside the search: they fold into the
+  // search, and the old `queue`/`prs` switches (no longer read) go, the first time it's edited.
+  const searchOf = (query: unknown) => {
+    const x = (query ?? {}) as Record<string, unknown>;
+    let s = typeof x[searchKey ?? "search"] === "string" ? (x[searchKey ?? "search"] as string) : "";
+    if (Array.isArray(x.repos) && x.repos.length && !/(^|\s)(repo|org|user):/.test(s)) s = `${x.repos.map((r) => `repo:${r}`).join(" ")} ${s}`;
+    if (typeof x.label === "string" && x.label && !s.includes("label:")) s = `${s} label:${/[\s,]/.test(x.label) ? `"${x.label}"` : x.label}`;
+    return s.trim();
+  };
+  const withoutLegacy = (query: unknown) => {
+    const { label: _l, repos: _r, queue: _q, prs: _p, ...rest } = (query ?? {}) as Record<string, unknown>;
+    return rest;
+  };
   return (
     <div data-testid="trigger-inspector">
       <h3>
@@ -623,30 +670,48 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
         </button>
       </div>
       <fieldset disabled={!ctx.edit} style={{ border: 0, padding: 0, margin: 0 }}>
-        <Field label="Name">
-          <input value={t.name ?? ""} onChange={(e) => set({ name: e.target.value || undefined })} />
-        </Field>
-        <Field label="Id" help="Renaming it moves its lines with it.">
-          <IdInput value={t.id} onRename={onRename} />
-        </Field>
         <Field label="Kind">
           <select value={t.kind} onChange={(e) => set({ kind: e.target.value as Trigger["kind"] })}>
             <option value="connector">Watch a connection</option>
             <option value="schedule">On a schedule</option>
           </select>
         </Field>
+        {t.kind === "connector" && (
+          <Field label="Watch">
+            <ConnectorSelect value={t.connector} connectors={ctx.connectors} onChange={(connector) => set({ connector, query: undefined })} />
+          </Field>
+        )}
+      </fieldset>
+      {/* Outside the fieldset, so Matches now can be checked in Live too; the designer itself is read-only there. */}
+      {t.kind === "connector" && conn && searchKey && (
+        <GitHubSearch
+          key={`${t.id}:${t.connector}`}
+          value={searchOf(t.query)}
+          onChange={(search) => set({ query: { ...withoutLegacy(t.query), [searchKey]: search } })}
+          connector={conn.id}
+          pipeline={ctx.pipeline.id}
+          edit={ctx.edit}
+          itemData={ctx.itemData?.(conn.type) ?? null}
+        />
+      )}
+      <fieldset disabled={!ctx.edit} style={{ border: 0, padding: 0, margin: 0 }}>
         {t.kind === "connector" ? (
           <>
-            <Field label="Connection">
-              <ConnectorSelect value={t.connector} connectors={ctx.connectors} onChange={(connector) => set({ connector, query: undefined })} />
-            </Field>
-            {conn && (
-              <Field label="What to watch">
+            {conn && !searchKey && (
+              <Field label="Take in">
                 {qs?.properties && Object.keys(qs.properties).length ? <SchemaForm schema={qs} value={t.query ?? {}} onChange={(query) => set({ query })} /> : <JsonField value={t.query ?? {}} onChange={(query) => set({ query })} rows={3} label="Query" />}
               </Field>
             )}
-            <Field label="Check every (seconds)">
-              <input type="number" min={5} value={t.intervalSec ?? 300} onChange={(e) => set({ intervalSec: Number(e.target.value) })} />
+            <Field label="Check every">
+              <select value={String(t.intervalSec ?? 300)} onChange={(e) => set({ intervalSec: Number(e.target.value) })}>
+                {[...new Set([60, 120, 300, 600, 900, 1800, 3600, t.intervalSec ?? 300])]
+                  .sort((x, y) => x - y)
+                  .map((n) => (
+                    <option key={n} value={n}>
+                      {n < 60 ? `${n} seconds` : n < 3600 ? `${n / 60} minute${n === 60 ? "" : "s"}` : `${n / 3600} hour${n === 3600 ? "" : "s"}`}
+                    </option>
+                  ))}
+              </select>
             </Field>
             <Field label="When an item it took changes">
               <select value={t.changedItems ?? ""} onChange={(e) => set({ changedItems: (e.target.value || undefined) as Trigger["changedItems"] })}>
@@ -715,6 +780,15 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
             )}
           </>
         )}
+        <details className="pc-more" style={{ marginTop: 10 }}>
+          <summary className="small">Name and id</summary>
+          <Field label="Name">
+            <input value={t.name ?? ""} onChange={(e) => set({ name: e.target.value || undefined })} />
+          </Field>
+          <Field label="Id" help="Renaming it moves its lines with it.">
+            <IdInput value={t.id} onRename={onRename} />
+          </Field>
+        </details>
       </fieldset>
       <h3 style={{ marginTop: 14 }}>Where it goes</h3>
       <Wiring from={t.id} outs={[""]} ctx={ctx} />

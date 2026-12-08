@@ -51,7 +51,7 @@ Usage: ns <command> [--json]
   pipeline check-now <id>
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
-  pipeline import <p.yml> [--dry-run] (pipelines arrive stopped)
+  pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
   project worktrees <id>              Its items' open git worktrees
   project preview <id> [repo]         What an agent step in it starts with (secrets by name only)
   project try-worktree <id> <repo>    Makes a test worktree, runs the setup, removes it (no AI)
@@ -296,7 +296,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
     if (a === "pipeline" && b === "import")
       return {
         cmd: "pipeline.import",
-        args: { yaml: fs.readFileSync(need(c, "file"), "utf8"), dryRun: !!flags["dry-run"] },
+        args: { yaml: fs.readFileSync(need(c, "file"), "utf8"), dryRun: !!flags["dry-run"], ...(str(flags.project) ? { project: str(flags.project) } : {}) },
         text: (r) =>
           [
             `${r.dryRun ? "Would import" : "Imported"} ${r.pipelines.length} pipeline(s) and ${r.connectors.length} connector(s); pipelines arrive stopped.`,

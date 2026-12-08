@@ -118,8 +118,12 @@ export interface GitHub {
   fileText(repo: string, path: string, ref: string): Promise<string | null>;
 
   listIssues(repo: string, opts: { label?: string; state?: "open" | "closed" | "all" }): Promise<Issue[]>;
-  /** Issues matching a search query in one repo, oldest first (at most 300). */
-  searchIssues(query: string, repo: string): Promise<Issue[]>;
+  /** Issues and pull requests (isPR) matching a search query, oldest first (at most 300). With repo, the query is in that repo. */
+  searchIssues(query: string, repo?: string): Promise<Issue[]>;
+  /** A repo's labels. */
+  listLabels(repo: string): Promise<{ name: string; color: string; description: string }[]>;
+  /** The repos the signed-in account can reach (a GitHub App: its installation's repos). */
+  accountRepos(): Promise<{ repo: string; private: boolean; defaultBranch: string }[]>;
   getIssue(repo: string, n: number): Promise<Issue>;
   listComments(repo: string, n: number): Promise<Comment[]>;
   postComment(repo: string, n: number, body: string): Promise<Comment>;
@@ -129,6 +133,7 @@ export interface GitHub {
   removeAssignees(repo: string, n: number, logins: string[]): Promise<void>;
   closeIssue(repo: string, n: number, reason: "completed" | "not_planned"): Promise<void>;
   reopenIssue(repo: string, n: number): Promise<void>;
+  updateIssue(repo: string, n: number, o: { title?: string; body?: string }): Promise<Issue>;
   closePR(repo: string, n: number): Promise<void>;
   deleteComment(repo: string, id: number): Promise<void>;
   permission(repo: string, login: string): Promise<Permission>;
@@ -277,6 +282,13 @@ interface RestIssue {
   body?: string | null;
   user?: { login: string } | null;
   pull_request?: unknown;
+  /** Search results: https://api.github.com/repos/owner/name */
+  repository_url?: string;
+}
+
+function repoFromUrl(u: string | undefined): string | null {
+  const m = u?.match(/\/repos\/([^/]+\/[^/]+)$/);
+  return m ? m[1]! : null;
 }
 
 function toIssue(repo: string, i: RestIssue): Issue {
@@ -494,10 +506,26 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
           "GET",
           `/search/issues?per_page=100&page=${page}&sort=created&order=asc&q=${encodeURIComponent(query)}`,
         );
-        out.push(...r.items.filter((i) => !i.pull_request).map((i) => toIssue(repo, i)));
+        out.push(...r.items.map((i) => toIssue(repo ?? repoFromUrl(i.repository_url) ?? "", i)));
         if (r.items.length < 100) break;
       }
       return out;
+    },
+    async listLabels(repo) {
+      return (await paged<{ name: string; color: string; description: string | null }>(`/repos/${repo}/labels`, 5)).map((l) => ({ name: l.name, color: l.color, description: l.description ?? "" }));
+    },
+    async accountRepos() {
+      type R = { full_name: string; private: boolean; default_branch: string };
+      const all: R[] = [];
+      if (opts.auth?.login) {
+        // A GitHub App reaches its installation's repos.
+        for (let page = 1; page <= 10; page++) {
+          const r = await json<{ repositories: R[] }>("GET", `/installation/repositories?per_page=100&page=${page}`);
+          all.push(...r.repositories);
+          if (r.repositories.length < 100) break;
+        }
+      } else all.push(...(await paged<R>("/user/repos?sort=full_name&affiliation=owner,collaborator,organization_member", 10)));
+      return all.map((r) => ({ repo: r.full_name, private: r.private, defaultBranch: r.default_branch })).sort((a, b) => a.repo.localeCompare(b.repo));
     },
     async getIssue(repo, n) {
       return toIssue(repo, await json<RestIssue>("GET", `/repos/${repo}/issues/${n}`));
@@ -541,6 +569,9 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     },
     async reopenIssue(repo, n) {
       await json("PATCH", `/repos/${repo}/issues/${n}`, { state: "open" });
+    },
+    async updateIssue(repo, n, o) {
+      return toIssue(repo, await json<RestIssue>("PATCH", `/repos/${repo}/issues/${n}`, { ...(o.title !== undefined ? { title: o.title } : {}), ...(o.body !== undefined ? { body: o.body } : {}) }));
     },
     async closePR(repo, n) {
       await json("PATCH", `/repos/${repo}/pulls/${n}`, { state: "closed" });
