@@ -25,6 +25,8 @@ export interface GitWorkspace {
   dir: string;
   checkout: string;
   pushed?: boolean;
+  /** The project's setup command has run in it. */
+  setup?: boolean;
 }
 
 export function pickRepo(all: RepoInfo[], repo?: string): RepoInfo {

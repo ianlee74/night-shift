@@ -10,7 +10,9 @@ import { AiGateway, ProviderBlocked, type CallMeta, type RouteReq } from "./ai.j
 import { BRIDGE_SERVER, Bridges } from "./bridge.js";
 import { runSandboxed } from "./sandbox.js";
 import { commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, prepareGitWorkspace, pushBranch, removeGitWorkspace, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
-import { Gateway, type Grantee, type Secrets } from "./gateway.js";
+import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
+import type { ProjectConfig } from "./config.js";
+import { branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, runAccess, runEnv, runSetup, worktreeRoot } from "./projects.js";
 import { ERROR, NEEDS_YOU, outputsOf, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { pruneTranscripts, retentionDays } from "./retention.js";
@@ -63,7 +65,7 @@ const FORCE = 1;
 /** What a step comes back with. */
 type StepOut =
   | { kind: "output"; output: string; fields?: Record<string, unknown>; result?: unknown; note?: string }
-  | { kind: "wait"; sec: number; result?: unknown }
+  | { kind: "wait"; sec: number; result?: unknown; reason?: string }
   | { kind: "needs"; type: NeedsType; question: string; choices?: string[]; actions?: ProposedAction[]; result?: unknown };
 
 /** Whose question it is: an Ask me step, an AI that couldn't decide, an error, a module function, a returning schedule key. */
@@ -109,7 +111,23 @@ export class Engine {
     this.runs = new Runs(this.store, this.clock);
     this.store.onMove = (id, stage, from) => this.publish("work.changed", { id, stage, from });
     this.store.onConfig = (kind, id) => this.publish("config.changed", { kind, id });
-    this.gateway = new Gateway(d.registry, (id) => this.store.getConfig("connector", id), d.secrets, this.log, (id) => this.woken.add(id));
+    this.gateway = new Gateway(
+      d.registry,
+      (id) => this.store.getConfig("connector", id),
+      d.secrets,
+      this.log,
+      (id) => this.woken.add(id),
+      (pipeline, connector) => {
+        const p = this.projectOf(pipeline);
+        const use = connectorUse(p, connector);
+        return use && { ...use, project: p!.name };
+      },
+    );
+    // A pipeline in a project with a workspace uses only the project's connections.
+    this.gateway.refuse = (pipeline, connector) => {
+      const p = this.projectOf(pipeline);
+      return p && !connectorAllowed(p, connector) ? notAllowedMessage(p, this.store.getConfig("connector", connector)?.name ?? connector) : null;
+    };
     this.gateway.onCall = (c) => {
       try {
         this.runs.logTool({ ...c, input: scrub(c.input), result: scrub(c.result) });
@@ -200,7 +218,18 @@ export class Engine {
       const t = this.d.registry.connectors.get(c.type);
       ctx.connectors.set(c.id, { type: c.type, replyable: !!t?.replyable, reactable: !!t?.reactable, trigger: !!t?.intakeQuery || c.type === "folder" || c.type === "mcp" || c.type === "script" });
     }
-    return checkPipeline(p, ctx);
+    const problems = checkPipeline(p, ctx);
+    // A pipeline in a project with a workspace may use only the project's connections.
+    const project = p.project ? this.store.getConfig("project", p.project) : undefined;
+    if (project?.workspace) {
+      const used = new Set(
+        [...p.triggers.map((t) => t.connector), ...p.steps.flatMap((st) => [st.connector, ...st.grants.map((g) => g.connector), st.workspace?.type === "git" ? st.workspace.connector : undefined])].filter(
+          (x): x is string => !!x,
+        ),
+      );
+      for (const c of used) if (!connectorAllowed(project, c)) problems.push({ level: "error", message: notAllowedMessage(project, this.store.getConfig("connector", c)?.name ?? c) });
+    }
+    return problems;
   }
 
   /** Starts or stops a pipeline. A pipeline with errors doesn't start. */
@@ -217,6 +246,51 @@ export class Engine {
     const p = this.store.getConfig("pipeline", id);
     if (!p) throw new Error(`No pipeline "${id}"`);
     return p;
+  }
+
+  /** Worktrees being made right now, by project (for its "at most open"). */
+  private makingWorktrees = new Map<string, Set<string>>();
+
+  /** The project a pipeline belongs to, if any. */
+  projectOf(pipeline: string): ProjectConfig | undefined {
+    const pid = this.store.getConfig("pipeline", pipeline)?.project;
+    return pid ? this.store.getConfig("project", pid) : undefined;
+  }
+
+  /** A project's variables and secrets, for a run's environment. */
+  /** A project's run environment (variables and secrets), and the secret values to keep out of output. */
+  async projectEnv(p: ProjectConfig | undefined): Promise<{ env: Record<string, string>; hide: string[] }> {
+    if (!p?.workspace) return { env: {}, hide: [] };
+    const prefix = secretName("project", p.id, "");
+    const secrets: Record<string, string> = {};
+    for (const n of await this.d.secrets.list()) {
+      if (!n.startsWith(prefix)) continue;
+      const v = await this.d.secrets.get(n);
+      if (v !== undefined) secrets[n.slice(prefix.length)] = v;
+    }
+    return { env: runEnv(p, secrets), hide: Object.values(secrets) };
+  }
+
+  /** The git worktrees items have open (not yet cleaned up), newest first; one project's with `project`. */
+  openWorktrees(project?: string) {
+    const rows = this.d.db
+      .prepare("SELECT s.work_id AS id, s.worker AS step, s.value AS value FROM item_state s JOIN work w ON w.id = s.work_id WHERE s.key = 'ws' AND COALESCE(w.cleaned, 0) = 0 ORDER BY s.work_id DESC")
+      .all() as { id: number; step: string; value: string }[];
+    const out: { workId: number; step: string; title: string; stage: string; since: number; pipeline: string; repo: string; branch: string; dir: string; pushed: boolean }[] = [];
+    for (const r of rows) {
+      const w = this.store.work(r.id);
+      if (!w) continue;
+      if (project !== undefined && this.store.getConfig("pipeline", w.pipeline)?.project !== project) continue;
+      let ws: GitWorkspace;
+      try {
+        ws = JSON.parse(r.value) as GitWorkspace;
+      } catch {
+        continue;
+      }
+      if (!fs.existsSync(ws.dir)) continue;
+      out.push({ workId: w.id, step: r.step, title: w.title, stage: w.stage, since: w.stage_since, pipeline: w.pipeline, repo: ws.repo, branch: ws.branch, dir: ws.dir, pushed: !!ws.pushed });
+    }
+    return out;
   }
 
   /** The graph an item runs on: the version it started with. */
@@ -303,6 +377,7 @@ export class Engine {
       const busy = new Set([...this.running.values()].map((r) => r.workId));
       const t = pruneTranscripts(this.store, this.d.home, this.clock(), retentionDays(this.store), (id) => busy.has(id));
       const l = this.runs.pruneLogs(this.logDays);
+      this.pruneFailedWorktrees(busy);
       if (t.removed || l.ai || l.tools || l.steps) this.log(`retention: removed ${t.removed} transcript folder(s), ${l.ai} AI log(s), ${l.tools} tool log(s), ${l.steps} step log(s)`);
       return { transcripts: t, logs: l };
     } catch (e) {
@@ -310,6 +385,19 @@ export class Engine {
       return null;
     }
   }
+  /** Removes failed items' worktrees once their project's "keep failed ones" days have passed (never forcing). */
+  private pruneFailedWorktrees(busy: Set<number>) {
+    const now = this.clock();
+    const seen = new Set<number>();
+    for (const t of this.openWorktrees()) {
+      if (t.stage !== "failed" || busy.has(t.workId) || seen.has(t.workId)) continue;
+      const days = this.projectOf(t.pipeline)?.workspace?.worktrees.keepFailedDays;
+      if (days === undefined || t.since > now - days * 86_400_000) continue;
+      seen.add(t.workId);
+      this.track(this.cleanup(t.workId).catch((e) => this.log(`cleanup ${t.workId}: ${(e as Error).message}`)));
+    }
+  }
+
   /** Kept for the settings screen's "clean up now". */
   pruneTranscripts() {
     return this.prune()?.transcripts ?? { removed: 0, bytes: 0 };
@@ -571,7 +659,9 @@ ${shape}`,
   private async agentBuild(w: WorkRow, b: BranchRow, step: Step, sr: number, signal: AbortSignal): Promise<StepOut> {
     const env = this.env(w);
     const st = this.state(w.id, step.id);
-    const root = path.join(this.d.home, "workspaces", String(w.id), step.id);
+    const project = this.projectOf(w.pipeline);
+    const runEnvVars = await this.projectEnv(project);
+    let root = path.join(this.d.home, "workspaces", String(w.id), step.id);
     let ws: GitWorkspace | undefined;
     let cwd = root;
     if (step.workspace?.type === "git") {
@@ -580,10 +670,37 @@ ${shape}`,
         const all = (await this.gateway.callAsOwner(step.workspace.connector, "repos", {}, w.id, w.pipeline, sr)) as RepoInfo[];
         const repo = step.workspace.repo ?? (this.itemFields(w).data as { repo?: string } | undefined)?.repo;
         const info = pickRepo(all, repo);
-        const branch = ws?.branch ?? branchName(step.workspace.branchPrefix, w.id, w.title);
-        ws = await prepareGitWorkspace({ info, root, branch, existing: !!ws?.pushed });
-        st.set("ws", ws);
+        needAccess(project, step.workspace.connector, info.repo, "branch", "work in a worktree of it");
+        // A project's cap: a new worktree waits while that many are open.
+        const max = project?.workspace?.worktrees.max;
+        const slot = `${w.id}:${step.id}`;
+        let making: Set<string> | undefined;
+        if (max && !ws) {
+          making = this.makingWorktrees.get(project!.id) ?? new Set();
+          const open = this.openWorktrees(project!.id).filter((x) => x.workId !== w.id).length + making.size;
+          if (open >= max) return { kind: "wait", sec: 60, reason: `Waiting for a worktree: ${open} are open in ${project!.name}, its most at once.` };
+          // Held until it's saved, so steps starting together count each other.
+          making.add(slot);
+          this.makingWorktrees.set(project!.id, making);
+        }
+        try {
+          root = worktreeRoot(project, this.d.home, info.path, w.id, step.id);
+          const branch = ws?.branch ?? branchName(branchPrefixOf(step.workspace.branchPrefix, project), w.id, w.title);
+          ws = await prepareGitWorkspace({ info, root, branch, existing: !!ws?.pushed });
+          st.set("ws", ws);
+        } finally {
+          making?.delete(slot);
+        }
         this.store.event(w.id, "log", `${step.name}: made a worktree for ${ws.branch} at ${ws.dir}`);
+      }
+      const setup = project?.workspace?.worktrees.setup?.trim();
+      if (setup && !ws.setup) {
+        this.store.event(w.id, "log", `${step.name}: running the project's setup in ${ws.dir}`);
+        const r = await runSetup(setup, ws.dir, runEnvVars.env, { signal, hide: runEnvVars.hide });
+        if (!r.ok) throw new Error(`The project's setup command failed in ${ws.dir}: ${r.output.slice(-600) || "no output"}`);
+        ws = { ...ws, setup: true };
+        st.set("ws", ws);
+        this.store.event(w.id, "log", `${step.name}: setup done in ${Math.round(r.ms / 1000)}s`);
       }
       cwd = ws.dir;
     } else fs.mkdirSync(root, { recursive: true });
@@ -604,7 +721,7 @@ ${shape}`,
     // An answer to this build's own question (conflicts, no change) goes straight back to the check.
     const answered = this.store.answers(w.id, `branch:${b.id}` as Stage).length > 0;
     const last = st.get<{ text: string; sessionId?: string }>("last");
-    const r = answered && last ? { text: last.text, sessionId: last.sessionId, toolCalls: [] as ToolCall[] } : await this.aiRun(w, step, sr, signal, { prompt, system, cwd, rework, tools: step.tools ?? (ws ? GIT_BUILD_TOOLS : undefined) });
+    const r = answered && last ? { text: last.text, sessionId: last.sessionId, toolCalls: [] as ToolCall[] } : await this.aiRun(w, step, sr, signal, { prompt, system, cwd, rework, tools: step.tools ?? (ws ? GIT_BUILD_TOOLS : undefined), project, env: runEnvVars.env, hide: runEnvVars.hide });
     st.set("last", { text: r.text, sessionId: r.sessionId });
     this.store.consumeAnswers(w.id, `branch:${b.id}` as Stage);
     const fields: Record<string, unknown> = { result: r.text.trim(), session: r.sessionId ?? null, workspace: cwd };
@@ -624,7 +741,13 @@ ${shape}`,
    * restart or an error resumes that session; a rework (the step reached again) resumes it with the
    * owner's notes. Read grants reach the run through the MCP bridge, with a token that ends with it.
    */
-  private async aiRun(w: WorkRow, step: Step, sr: number, signal: AbortSignal, o: { prompt: string; system: string; cwd: string; rework: boolean; tools?: string[]; fresh?: boolean }) {
+  private async aiRun(
+    w: WorkRow,
+    step: Step,
+    sr: number,
+    signal: AbortSignal,
+    o: { prompt: string; system: string; cwd: string; rework: boolean; tools?: string[]; fresh?: boolean; project?: ProjectConfig; env?: Record<string, string>; hide?: string[] },
+  ) {
     const st = this.state(w.id, step.id);
     const key = "ai.run";
     const rec = st.get<{ sessionId: string; status: "running" | "failed" | "done"; cwd: string }>(key);
@@ -643,8 +766,10 @@ ${shape}`,
     const wanted = [...new Set(grantee.grants.map((g) => g.connector))];
     const launcher = wanted.length ? this.d.bridge?.() : null;
     if (wanted.length && !launcher) throw new Error("Connections can't be used in this run: the MCP bridge isn't available");
-    const tools = [...(o.tools ?? DEFAULT_RUN_TOOLS)];
-    const allowed = [...tools];
+    // A project's workspace: file changes only in the run's folder and its read-and-write folders, its folders added, its shell commands allowed.
+    const acc = runAccess(o.project, o.tools ?? DEFAULT_RUN_TOOLS, !!step.tools);
+    const tools = acc.tools;
+    const allowed = acc.allowed;
     const denied: string[] = [];
     const notes: string[] = [];
     for (const c of wanted) {
@@ -684,6 +809,10 @@ ${shape}`,
           tools,
           allowedTools: [...new Set(allowed)],
           ...(denied.length ? { deniedTools: [...new Set(denied)] } : {}),
+          ...(acc.addDirs.length ? { addDirs: acc.addDirs } : {}),
+          ...(acc.writeDirs.length ? { writeDirs: acc.writeDirs } : {}),
+          ...(o.env && Object.keys(o.env).length ? { env: o.env } : {}),
+          ...(o.hide?.length ? { hide: o.hide } : {}),
           mcpServers,
           transcriptPath,
           dryRun: false,
@@ -813,6 +942,7 @@ ${shape}`,
     const ws = builds.map((s) => ({ s, ws: this.state(w.id, s.id).get<GitWorkspace>("ws") })).find((x) => x.ws)?.ws;
     const conn = builds.find((s) => this.state(w.id, s.id).get("ws"))?.workspace as { connector: string } | undefined;
     if (!ws || !conn) throw new Error("There's no git branch to push: an AI Work step with a git workspace has to run first");
+    needAccess(this.projectOf(w.pipeline), conn.connector, ws.repo, "push", "push a branch");
     this.runs.noteInput(sr, { push: { repo: ws.repo, branch: ws.branch, dir: ws.dir } });
     // Signed in as a GitHub App: commits stay yours, crediting the app's bot as co-author.
     const co = (await this.gateway.callAsOwner(conn.connector, "co_author", {}, w.id, w.pipeline, sr).catch(() => null)) as CoAuthor | null;
@@ -1034,7 +1164,7 @@ ${shape}`,
     if (out.kind === "wait") {
       this.store.tx(() => {
         this.runs.endStep(sr, { status: "waiting", result: out.result });
-        this.runs.setBranch(branchId, { status: "ready", token: null, attempts: 0, not_before: this.clock() + out.sec * 1000, reason: `Checks again in ${fmtDelay(out.sec)}.` });
+        this.runs.setBranch(branchId, { status: "ready", token: null, attempts: 0, not_before: this.clock() + out.sec * 1000, reason: out.reason ?? `Checks again in ${fmtDelay(out.sec)}.` });
       });
       return;
     }
@@ -1100,7 +1230,8 @@ ${shape}`,
     if (!n) return;
     const vars: Record<string, unknown> = { question, title: w.title, id: w.id, pipeline: this.store.getConfig("pipeline", w.pipeline)?.name ?? w.pipeline, url: w.origin_url ?? "" };
     const input = fillValue(n.input ?? {}, (p) => vars[p[0]!]);
-    this.track(this.gateway.callAsOwner(n.connector, n.tool, input, w.id, w.pipeline).catch((e) => this.store.event(w.id, "error", `Couldn't tell you about the question: ${(e as Error).message}`)));
+    // The owner's own channel: not limited by the item's project.
+    this.track(this.gateway.callAsOwner(n.connector, n.tool, input, w.id).catch((e) => this.store.event(w.id, "error", `Couldn't tell you about the question: ${(e as Error).message}`)));
   }
 
   private failed(branchId: number, token: string | null, sr: number | null, step: Step, g: PipelineConfig, e: Error) {

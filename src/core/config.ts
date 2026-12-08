@@ -15,14 +15,55 @@ const id = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "lowercase letters, digits and dashes");
 
+/** How far a project's steps may go in one of its repos. Each level includes the ones before it. */
+export const REPO_ACCESS = ["read", "branch", "push", "pr", "merge"] as const;
+export type RepoAccess = (typeof REPO_ACCESS)[number];
+
+/**
+ * A project's workspace: the boundary its pipelines work inside. Without one, a project only
+ * groups pipelines and every connector, repo and folder is reachable as before.
+ */
+export const ProjectWorkspace = z.object({
+  repos: z
+    .array(
+      z.object({
+        connector: id.describe("The GitHub connection the repo comes from."),
+        repo: z.string().min(3).describe("owner/name, one of that connection's repos."),
+        access: z.enum(REPO_ACCESS).default("pr").describe("How far steps may go: read, branch (a worktree and local commits), push, pr (open pull requests) or merge."),
+      }),
+    )
+    .default([])
+    .describe("Git repos its steps may use. A GitHub connection reaches only these."),
+  folders: z
+    .array(z.object({ path: z.string().min(1), write: z.boolean().default(false).describe("Agents may change files here.") }))
+    .default([])
+    .describe("Folders agent runs are given, read only or read and write."),
+  connectors: z.array(id).default([]).describe("Other connections its pipelines may use (a repo's connection is always allowed)."),
+  worktrees: z
+    .object({
+      where: z.enum(["data", "beside", "folder"]).default("data").describe("data: Night Shift's data folder; beside: next to each checkout; folder: the folder below."),
+      folder: z.string().optional(),
+      branchPrefix: z.string().optional().describe("Branch names start with this, unless the step sets its own. Default night-shift/."),
+      setup: z.string().optional().describe("A command run in each new worktree before the agent starts."),
+      max: z.number().int().positive().optional().describe("At most this many open at once; more wait."),
+      keepFailedDays: z.number().int().min(0).optional().describe("A failed item's worktree is removed after this many days. Unset: kept until removed."),
+    })
+    .default({ where: "data" }),
+  env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).default({}).describe("Environment variables for agent runs and the setup command. Secrets are kept apart."),
+  shell: z.array(z.string().min(1)).default([]).describe("Shell commands agents may run, as Claude Code Bash rules, e.g. npm test:*."),
+});
+export type ProjectWorkspace = z.infer<typeof ProjectWorkspace>;
+
 /**
  * A project groups pipelines and workers (and has its own budgets and notices), so the app can
- * show one project at a time. Connectors and providers are shared by every project.
+ * show one project at a time. With a workspace it is also an environment: the repos, folders and
+ * connections its pipelines may use, and what each agent run starts with.
  */
 export const ProjectConfig = z.object({
   id: id.describe("Short id for the project."),
   name: z.string().min(1).describe("The name shown in the app."),
   description: z.string().optional().describe("What the project is, in a line."),
+  workspace: ProjectWorkspace.optional().describe("The project's boundary and environment. Leave out to reach everything, as before."),
 });
 export type ProjectConfig = z.infer<typeof ProjectConfig>;
 

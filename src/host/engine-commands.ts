@@ -13,6 +13,10 @@ import { PipelineConfig, stepHash, type PresetConfig, type Step } from "../core/
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import type { WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
+import { pickRepo, type RepoInfo } from "../core/git-workspace.js";
+import { preview as projectPreview, runSetup, worktreeRoot } from "../core/projects.js";
+import { run } from "../github/exec.js";
+import { addWorktree, removeWorktree } from "../github/worktrees.js";
 import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
@@ -104,6 +108,16 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       if (!m) throw bad(`Provider type "${v.type}" isn't installed.`);
       check(m.configSchema, v.config, m.title);
       for (const f of v.failover) if (!s.getConfig("provider", f.to)) throw bad(`Failover names provider "${f.to}", which doesn't exist.`);
+    } else if (kind === "project" && v.workspace) {
+      for (const r of v.workspace.repos) {
+        const c = s.getConfig("connector", r.connector);
+        if (!c) throw bad(`The repo ${r.repo} names connection "${r.connector}", which doesn't exist.`);
+        const repos = ((c.config as { repos?: { repo: string }[] })?.repos ?? []).map((x) => x.repo.toLowerCase());
+        if (!repos.includes(r.repo.toLowerCase())) throw bad(`${r.repo} isn't one of ${c.name}'s repos. Add it to the connection first.`);
+      }
+      for (const c of v.workspace.connectors) if (!s.getConfig("connector", c)) throw bad(`Connection "${c}" doesn't exist.`);
+      if (v.workspace.worktrees.where === "folder" && !v.workspace.worktrees.folder?.trim()) throw bad("Say which folder worktrees go in.");
+      for (const f of v.workspace.folders) if (!path.isAbsolute(f.path)) throw bad(`${f.path} isn't a full path.`);
     } else if (kind === "pipeline") {
       if (v.project && !s.getConfig("project", v.project)) throw bad(`Project "${v.project}" doesn't exist.`);
       void planned;
@@ -145,6 +159,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const v = validate(kind, a.config);
         s.putConfig(kind, v);
         if (kind === "connector") await e.gateway.reset(v.id);
+        // Its pipelines' connections are made again with what the project now allows.
+        if (kind === "project") for (const p of s.listConfig("pipeline")) if (p.project === v.id) await e.gateway.resetPipeline(p.id);
         if (kind === "provider") {
           e.ai.reset(v.id);
           // An old-style failover list (an import) goes into the job chains.
@@ -171,6 +187,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           });
           e.ai.budgets.set(e.ai.budgets.list().filter((b) => !(b.scope === "project" && b.target === id)));
           e.setProjectPaused(id, false);
+          for (const p of s.listConfig("pipeline")) if (p.project === id) await e.gateway.resetPipeline(p.id);
+          for (const n of await e.secrets.list()) if (n.startsWith(secretName("project", id, ""))) await e.secrets.delete(n);
         }
         return { removed: s.deleteConfig(kind, id) };
       },
@@ -196,7 +214,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   };
 
   const secretScope = (scope: unknown) => {
-    if (scope !== "connector" && scope !== "provider") throw bad("Scope is connector or provider.");
+    if (scope !== "connector" && scope !== "provider" && scope !== "project") throw bad("Scope is connector, provider or project.");
     return scope;
   };
 
@@ -206,6 +224,52 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     ...configCommands("connector"),
     ...configCommands("provider"),
     ...configCommands("project"),
+
+    // ── a project's workspace ──
+    "project.preview": {
+      access: "read",
+      summary: "What an agent step in a project starts with: its folder, branch, setup, folders, variables (secret values hidden), shell commands and what it may do in a repo ({id, repo?}).",
+      run: async (a: { id: string; repo?: string }) => {
+        const p = s.getConfig("project", resolve("project", a.id))!;
+        const entry = a.repo ? p.workspace?.repos.find((r) => r.repo.toLowerCase() === a.repo!.toLowerCase()) : p.workspace?.repos[0];
+        const conf = entry ? ((s.getConfig("connector", entry.connector)?.config as { repos?: { repo: string; path?: string; defaultBranch?: string }[] })?.repos ?? []).find((r) => r.repo.toLowerCase() === entry.repo.toLowerCase()) : undefined;
+        const secrets = (await e.secrets.list()).filter((n) => n.startsWith(secretName("project", p.id, ""))).map((n) => n.slice(secretName("project", p.id, "").length));
+        return {
+          repo: entry?.repo ?? null,
+          ...projectPreview(p, d.home, entry ? { repo: entry.repo, connector: entry.connector, path: conf?.path ?? null, defaultBranch: conf?.defaultBranch ?? "the default branch" } : null, secrets),
+        };
+      },
+    },
+    "project.worktrees": {
+      access: "read",
+      summary: "The git worktrees a project's items have open ({id}), newest first.",
+      run: (a: { id: string }) => e.openWorktrees(resolve("project", a.id)),
+    },
+    "project.try-worktree": {
+      access: "write",
+      summary: "Makes a test worktree of one of a project's repos where its worktrees go, runs the setup command in it, then removes it. No AI is used ({id, repo}).",
+      run: async (a: { id: string; repo: string }) => {
+        const p = s.getConfig("project", resolve("project", a.id))!;
+        const entry = p.workspace?.repos.find((r) => r.repo.toLowerCase() === String(a.repo ?? "").toLowerCase());
+        if (!entry) throw bad(`${a.repo} isn't one of ${p.name}'s repos.`);
+        const info = pickRepo((await e.gateway.callAsOwner(entry.connector, "repos", {})) as RepoInfo[], entry.repo);
+        if (!info.path) throw bad(`Set where ${info.repo} is checked out on this computer, in the ${s.getConfig("connector", entry.connector)?.name ?? entry.connector} connection's repos.`);
+        const dir = path.join(worktreeRoot(p, d.home, info.path, "try", String(Date.now())), "repo");
+        const started = Date.now();
+        await addWorktree({ checkout: info.path, dir, defaultBranch: info.defaultBranch });
+        try {
+          const setup = p.workspace?.worktrees.setup?.trim();
+          const pe = await e.projectEnv(p);
+          const r = setup ? await runSetup(setup, dir, pe.env, { hide: pe.hide }) : { ok: true, output: "", ms: 0 };
+          return { ok: r.ok, dir, setup: setup ?? null, output: r.output, ms: Date.now() - started };
+        } finally {
+          // A test worktree holds nobody's work: it goes even with files the setup made.
+          await run("git", ["-C", info.path, "worktree", "remove", "--force", dir], { timeoutMs: 120_000 });
+          await removeWorktree(info.path, dir);
+          fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+        }
+      },
+    },
 
     // ── providers ──
     "provider.status": {
