@@ -8,7 +8,7 @@ import { BRIDGE_SERVER } from "../src/core/bridge.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { JOBS, withFirst } from "../src/shared/plan.js";
-import { defineConnector, defineProvider, type AskRequest, type RunRequest } from "../src/sdk/index.js";
+import { defineConnector, defineProvider, type AskRequest, type ProviderRunRequest } from "../src/sdk/index.js";
 
 /**
  * The Advisor job: opt-in (no chain of its own, no advisor), and agent runs get an ask_advisor tool
@@ -16,7 +16,7 @@ import { defineConnector, defineProvider, type AskRequest, type RunRequest } fro
  */
 
 let engine: Engine;
-let runs: RunRequest[] = [];
+let runs: ProviderRunRequest[] = [];
 let asked: { provider: string; req: AskRequest }[] = [];
 /** What the fake agent does during its run, with its bridge token. */
 let during: ((token: string | undefined) => Promise<void>) | null = null;
