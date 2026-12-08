@@ -216,6 +216,13 @@ export class Runs {
   triggerState(pipeline: string, trigger: string) {
     return (this.db.prepare("SELECT cursor, last_poll FROM trigger_state WHERE pipeline = ? AND trigger = ?").get(pipeline, trigger) as { cursor: string | null; last_poll: number | null } | undefined) ?? { cursor: null, last_poll: null };
   }
+  /** What the trigger's search was (a hash) when it last marked items as left; null before the first time. */
+  triggerScope(pipeline: string, trigger: string): string | null {
+    return (this.db.prepare("SELECT scope FROM trigger_state WHERE pipeline = ? AND trigger = ?").get(pipeline, trigger) as { scope: string | null } | undefined)?.scope ?? null;
+  }
+  setTriggerScope(pipeline: string, trigger: string, scope: string) {
+    this.db.prepare("INSERT INTO trigger_state (pipeline, trigger, scope) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET scope = excluded.scope").run(pipeline, trigger, scope);
+  }
   setTriggerState(pipeline: string, trigger: string, cursor: string | null, lastPoll: number) {
     this.db
       .prepare("INSERT INTO trigger_state (pipeline, trigger, cursor, last_poll) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET cursor = excluded.cursor, last_poll = excluded.last_poll")

@@ -97,6 +97,21 @@ describe("GitHub client limits", () => {
     expect(most).toBe(1);
   });
 
+  it("says a search is complete only when every match came back and GitHub didn't time out", async () => {
+    const item = (n: number) => ({ number: n, title: "A", state: "open", created_at: "2026-01-01", closed_at: null, labels: [], assignees: [], html_url: "u" });
+    const page = (n: number, total: number, extra: Record<string, unknown> = {}) => json({ total_count: total, items: Array.from({ length: n }, (_, i) => item(i + 1)), ...extra });
+    let reply = () => page(2, 2);
+    const { gh } = client(() => reply());
+    const g = await gh;
+    expect((await g.searchIssues("x", "o/r")).complete).toBe(true);
+    reply = () => page(2, 2, { incomplete_results: true });
+    expect((await g.searchIssues("x", "o/r")).complete).toBe(false);
+    reply = () => page(100, 450);
+    const capped = await g.searchIssues("x", "o/r");
+    expect(capped).toHaveLength(300);
+    expect(capped.complete).toBe(false);
+  });
+
   it("pauses a bucket on a secondary rate limit and fails fast until it lifts", async () => {
     let n = 0;
     const { gh, seen, clock } = client((url) => {

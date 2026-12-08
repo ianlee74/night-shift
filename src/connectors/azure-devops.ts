@@ -173,6 +173,7 @@ export default defineConnector({
   },
   secretWhen: { token: { token: "secret" }, clientSecret: { token: "app" } },
   changedItems: "ignore",
+  wholeResults: true,
   itemData: {
     kind: "issue (a work item) or pr.",
     repo: "The repo, project/repo. For a work item: the project's repo the search looked in.",
@@ -486,7 +487,7 @@ export default defineConnector({
 
     // ───────────── intake ─────────────
 
-    async function pollSearch(search: string, extraWiql: string | undefined, repos: RepoEntry[]): Promise<IntakeItem[]> {
+    async function pollSearch(search: string, extraWiql: string | undefined, repos: RepoEntry[]): Promise<{ items: IntakeItem[]; complete: boolean }> {
       const plan = planSearch(search);
       let where: RepoEntry[];
       if (plan.repos.length) {
@@ -499,6 +500,8 @@ export default defineConnector({
       else throw new Error("Say where to look: add a repo (repo:project/repo) to the trigger's search, or add repos to the pipeline's project.");
 
       const items: IntakeItem[] = [];
+      // A query or listing that returned its whole $top of 300 may have been cut off.
+      let complete = true;
       if (plan.kind !== "pr") {
         const byProject = new Map<string, RepoEntry>();
         for (const r of where) if (!byProject.has(projectOf(r.repo).toLowerCase())) byProject.set(projectOf(r.repo).toLowerCase(), r);
@@ -506,6 +509,7 @@ export default defineConnector({
           const project = projectOf(r.repo);
           const closed = await closedStates(project);
           const ids = await queryIds(project, wiqlFor(plan, project, closed, extraWiql));
+          if (ids.length >= 300) complete = false;
           const found = (await getWIs(ids)).filter((w) => plan.wiMatches(w)).sort((a, b) => a.created_at.localeCompare(b.created_at));
           for (const w of found) {
             items.push({
@@ -520,8 +524,12 @@ export default defineConnector({
       }
       if (plan.kind !== "issue") {
         const who = (await viewer().catch(() => ({ login: "" }))).login;
+        // Without the signed-in login, @me conditions match nothing: some matches may be missing.
+        if (!who) complete = false;
         for (const r of where) {
-          const prs = (await listPRs(r.repo, prStatus(plan.state))).filter((p) => (plan.state === "closed" ? p.state !== "OPEN" : true) && plan.prMatches(p, who));
+          const listed = await listPRs(r.repo, prStatus(plan.state));
+          if (listed.length >= 300) complete = false;
+          const prs = listed.filter((p) => (plan.state === "closed" ? p.state !== "OPEN" : true) && plan.prMatches(p, who));
           for (const p of prs.sort((a, b) => a.created_at.localeCompare(b.created_at))) {
             items.push({
               ref: prRefOf(p.repo, p.number),
@@ -533,7 +541,7 @@ export default defineConnector({
           }
         }
       }
-      return items;
+      return { items, complete };
     }
 
     // ───────────── tools ─────────────
@@ -831,7 +839,7 @@ export default defineConnector({
           const q = (query ?? {}) as AzureDevOpsQuery;
           const search = q.search?.trim();
           if (!search && !q.wiql?.trim()) throw new Error("An Azure DevOps trigger needs a search");
-          return { items: await pollSearch(search || "is:issue", q.wiql, cfg.repos), cursor: null };
+          return { ...(await pollSearch(search || "is:issue", q.wiql, cfg.repos)), cursor: null };
         },
       },
 

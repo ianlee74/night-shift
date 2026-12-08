@@ -123,9 +123,9 @@ function List({ onOpen }: { onOpen(id: string): void }) {
 // ───────────────────────── canvas ─────────────────────────
 
 function useModules() {
-  const mods = useCall<{ types: { kind: string; name: string; querySchema?: JsonSchema | null; itemData?: Record<string, string> | null; codeHost?: { repoHint: string } | null }[] }>("module.list", {}, []);
+  const mods = useCall<{ types: { kind: string; name: string; querySchema?: JsonSchema | null; itemData?: Record<string, string> | null; codeHost?: { repoHint: string } | null; wholeResults?: boolean }[] }>("module.list", {}, []);
   const find = (type: string) => mods.data?.types.find((t) => t.kind === "connector" && t.name === type);
-  return { querySchema: (type: string) => find(type)?.querySchema ?? null, itemData: (type: string) => find(type)?.itemData ?? null, codeHost: (type: string) => !!find(type)?.codeHost };
+  return { querySchema: (type: string) => find(type)?.querySchema ?? null, itemData: (type: string) => find(type)?.itemData ?? null, codeHost: (type: string) => !!find(type)?.codeHost, wholeResults: (type: string) => !!find(type)?.wholeResults };
 }
 
 function Canvas({ id, onBack }: { id: string; onBack(): void }) {
@@ -134,7 +134,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const connectors = useCall<Connector[]>("connector.list", {}, ["config.changed"]);
   const functions = useCall<FunctionInfo[]>("function.list", {}, ["config.changed"]);
   const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
-  const { querySchema, itemData, codeHost } = useModules();
+  const { querySchema, itemData, codeHost, wholeResults } = useModules();
   const nav = useNav();
   const [mode, setMode] = useState<"live" | "edit">(nav.params.mode === "edit" ? "edit" : "live");
   const [draft, setDraft] = useState<Pipeline | null>(null);
@@ -206,7 +206,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
     act
       .run(() => call<{ problems: Problem[]; stopped: boolean }>("pipeline.put", { config: p }), (r) => (r.stopped ? "Saved. It has problems to fix, so it was stopped." : "Saved."))
       .then((r) => r && (setDraft(null), setFromAssistant(false), void saved.reload(), void live.reload()));
-  const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, itemData, codeHost, edit: mode === "edit", dirty, live: live.data, setEdges };
+  const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, itemData, codeHost, wholeResults, edit: mode === "edit", dirty, live: live.data, setEdges };
   const step = sel?.kind === "step" ? p.steps.find((s) => s.id === sel.id) : undefined;
   const trigger = sel?.kind === "trigger" ? p.triggers.find((t) => t.id === sel.id) : undefined;
   const errors = problems.filter((x) => x.level === "error");

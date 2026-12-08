@@ -76,6 +76,20 @@ but doesn't start.
   `changedItems`, or the connector type's default, decides: `ignore` (the folder connector's
   default), `new` (a new item), or `append` (Freshdesk and Slack: the change is added to the open
   item's timeline).
+- **Re-entry (`whenBack`):** a connector type with `wholeResults` (GitHub, Azure DevOps) returns
+  every match on each poll and sets `complete` on the poll result when nothing was cut off (GitHub:
+  no per-repo search hit 300 or returned `incomplete_results`; Azure DevOps: no WIQL query or PR
+  listing returned its `$top` of 300, and the signed-in login was read for `@me`). `seen` rows record the `trigger` that took the item. After a
+  complete poll, `store.noteMissing` counts the trigger's seen items that weren't returned
+  (`missing`), but only those whose item has ended (a running item may take itself out of the
+  search and back); after `LEFT_AFTER` (2) polls in a row they get `left_at`. A failed or incomplete
+  poll marks nothing. When the trigger's scope (a hash of its connection, query and the project's
+  repos for the connection, in `trigger_state.scope`) changes, `forgetLeft` clears `missing` and
+  `left_at` for it before the poll's items are taken, and that poll marks nothing. When the trigger
+  that took a left item finds it again (`engine.cameBack`): if its item is still open, an `origin`
+  event is added and the row is marked back (no rerun later); else under `whenBack: new` (the
+  default for `wholeResults` types) a new item is made from the item as polled now, `seen` points
+  at it, and both timelines name each other; under `ignore` the row is just marked back.
 - **Answered at the source:** a connector may mark an item `answered` (Slack: the bot has posted in
   the thread since its latest request). Such an item never starts new work, in any pipeline, and
   under `new` it isn't a new item; under `append` or `ignore` the change is handled as usual. It
