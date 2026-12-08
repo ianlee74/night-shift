@@ -3,11 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { withClaudePrices } from "../src/providers/anthropic.js";
-import { claudeCodeModels } from "../src/providers/claude-code.js";
+import claudeCode, { claudeCodeModels, setModelsQuery, type ClaudeCodeModel } from "../src/providers/claude-code.js";
 import {
   ANTHROPIC_PRICES_COPY,
   ANTHROPIC_PRICES_URL,
@@ -19,7 +20,21 @@ import {
   TYPESAFE_MODELS_URL,
 } from "../src/providers/price-pages.js";
 import { withTypeSafeVersions } from "../src/providers/typesafe.js";
-import { defineProvider, type ModelInfo } from "../src/sdk/index.js";
+import { defineProvider, type ModelInfo, type ProviderImpl } from "../src/sdk/index.js";
+
+/** What Claude Code's `supportedModels()` gave on a subscription sign-in (December 2026). */
+const CLAUDE_CODE_LIST: ClaudeCodeModel[] = [
+  { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)" },
+  { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5" },
+  { value: "fable", resolvedModel: "claude-fable-5-2", displayName: "Fable 5.2" },
+  { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet 5.5" },
+  { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku 5.5" },
+  { value: "claude-fable-5-1", resolvedModel: "claude-fable-5-1", displayName: "Fable 5.1" },
+  { value: "claude-haiku-4-5-20251001", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5" },
+  { value: "claude-opus-5", resolvedModel: "claude-opus-5", displayName: "Opus 5" },
+  { value: "claude-fable-5", resolvedModel: "claude-fable-5", displayName: "Fable 5" },
+  { value: "claude-opus-4-8", resolvedModel: "claude-opus-4-8", displayName: "Opus 4.8" },
+];
 
 /** Model prices from the vendors' price pages, versions under aliases, and pricing calls by the version that ran. */
 
@@ -63,16 +78,41 @@ describe("Anthropic's price page", () => {
     expect(logs.join("\n")).toMatch(/no price table[\s\S]*offline/);
   });
 
-  it("gives Claude Code an alias per family, pointing at the newest version, then the versions", () => {
-    const ms = claudeCodeModels(parseAnthropicPrices(page("anthropic.md")), "vendor");
-    expect(ms.slice(0, 3).map((m) => [m.id, m.aliasOf])).toEqual([
-      ["opus", "claude-opus-5-5"],
-      ["sonnet", "claude-sonnet-5-5"],
-      ["haiku", "claude-haiku-5-5"],
+  it("lists the models Claude Code itself offers, aliases first, priced from the price page", () => {
+    const ms = claudeCodeModels(CLAUDE_CODE_LIST, parseAnthropicPrices(page("anthropic.md")), "vendor");
+    expect(ms.filter((m) => m.aliasOf).map((m) => [m.id, m.aliasOf, m.title])).toEqual([
+      ["opus", "claude-opus-5-5", "Claude Opus (newest)"],
+      ["fable", "claude-fable-5-2", "Claude Fable (newest)"],
+      ["sonnet", "claude-sonnet-5-5", "Claude Sonnet (newest)"],
+      ["haiku", "claude-haiku-5-5", "Claude Haiku (newest)"],
     ]);
-    expect(ms[0]).toMatchObject({ family: "opus", priceFrom: "vendor", price: { input: 4, output: 20 } });
-    expect(ms.filter((m) => m.family === "opus" && !m.aliasOf).map((m) => m.id)).toEqual(["claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5"]);
-    expect(ms.some((m) => m.family === "fable")).toBe(false);
+    expect(ms.some((m) => m.id === "default")).toBe(false);
+    expect(ms[1]).toMatchObject({ family: "fable", priceFrom: "vendor", price: { input: 8, output: 40 } });
+    expect(ms.filter((m) => m.family === "fable" && !m.aliasOf).map((m) => m.id)).toEqual(["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5"]);
+    expect(ms.filter((m) => m.family === "opus" && !m.aliasOf).map((m) => m.id)).toEqual(["claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"]);
+    expect(ms.find((m) => m.id === "claude-haiku-4-5-20251001")).toMatchObject({ family: "haiku", title: "Claude Haiku 4.5", price: { input: 1, output: 5 } });
+  });
+
+  it("asks the configured Claude Code program for its models, sending no prompt", async () => {
+    let seen: Record<string, unknown> | undefined;
+    let sent = 0;
+    setModelsQuery(({ prompt, options }) => {
+      seen = options;
+      void (async () => {
+        for await (const _ of prompt) sent++;
+      })();
+      return { supportedModels: async () => CLAUDE_CODE_LIST };
+    });
+    try {
+      const p = (await claudeCode.create({ id: "cc", name: "CC", config: claudeCode.configSchema!(z).parse({}), secret: async () => undefined, log: () => {}, z } as any)) as ProviderImpl;
+      const ms = await p.listModels!();
+      expect(ms.find((m) => m.id === "fable")).toMatchObject({ aliasOf: "claude-fable-5-2" });
+      expect(seen).toMatchObject({ settingSources: [] });
+      expect(typeof seen!.spawnClaudeCodeProcess).toBe("function");
+      expect(sent).toBe(0);
+    } finally {
+      setModelsQuery(null);
+    }
   });
 
   it("prices the API's models by display name, else by id without its date", () => {
@@ -245,7 +285,7 @@ describe("pricing calls", () => {
 
   it("follows newest: among a family's versions", async () => {
     const { e, ask } = setup();
-    state.models = claudeCodeModels(parseAnthropicPrices(page("anthropic.md")), "vendor");
+    state.models = claudeCodeModels(CLAUDE_CODE_LIST, parseAnthropicPrices(page("anthropic.md")), "vendor");
     await e.ai.models("p", true);
     e.ai.setRouting("understand", [{ provider: "p", model: "newest:claude-opus" }]);
     state.answer = "claude-opus-5-5";

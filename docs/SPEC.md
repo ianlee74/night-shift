@@ -253,8 +253,10 @@ for a day per provider (`models.list --refresh`).
   between providers for 10 minutes (a failure for 1); `NIGHT_SHIFT_NO_PRICE_PAGES=1` turns reading
   them off (the end-to-end smoke test).
 - An alias carries `aliasOf` (the version it points to now) and `family`; its versions are listed
-  too, with the same `family`. Claude Code lists `opus`, `sonnet` and `haiku` pointing at the
-  family's highest version on the price page, then each family's non-retired versions. TypeSafe
+  too, with the same `family`. Claude Code's list is the one Claude Code itself gives the
+  instance's sign-in (the Agent SDK's `supportedModels()`, asked of the configured program with no
+  prompt): each alias (`opus`, `fable`, …) pointing at the version Claude Code resolves it to, then
+  the versions, priced from the price page. No model names are built in. TypeSafe
   lists its API's names (the aliases) with the models page's alias table, then the page's versions.
 
 - **Task kinds ("jobs" in Settings → AI):** `default` (Most work), `understand` (AI Decide steps,
@@ -316,8 +318,9 @@ for a day per provider (`models.list --refresh`).
     `claude auth login` in its own window with the instance's config folder; once the provider
     reports signed in, the held work goes on. In API-key mode there is no sign-in window: the row
     says to enter the key in Settings → AI → Accounts & models.
-  - Its model list is the family aliases (opus, sonnet, haiku), marked partial, so explicit ids
-    still work.
+  - Its model list is what Claude Code offers the sign-in (its aliases and versions, `default`
+    left out), marked partial, so explicit ids it doesn't list still work. If Claude Code can't be
+    asked (not installed, signed out, no answer in 60 seconds) the earlier list is kept.
 - **Codex** (`codex`): OpenAI's Codex CLI.
   - `ask` is `codex exec --json --ephemeral --output-schema <file>` in a neutral folder and the
     read-only sandbox; the answer is the last `agent_message`. Codex's structured output is always
