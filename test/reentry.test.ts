@@ -297,6 +297,25 @@ describe("re-entry", () => {
     expect(t.s.work(nid)!.stage).toBe("needs_you");
   });
 
+  it("Run again works on a done item, and hides what it posted", async () => {
+    const t = setup({
+      steps: [{ id: "say", name: "Say", kind: "action", function: "reply-to-source", input: { text: "Report" } }] as never,
+      edges: [{ from: "in", to: "say" }],
+      triggers: [{ id: "in", kind: "connector", connector: "gh", query: { search: "x" }, intervalSec: 60, hidePrevious: true }] as never,
+    });
+    st.found = [issue(1)];
+    await t.check();
+    const a = t.items()[0]!;
+    expect(a.stage).toBe("done");
+    const nid = t.e.runAgain(a.id);
+    await t.check();
+    expect(st.log[1]).toBe("hide o/r#1#comment-1");
+    expect(st.log[2]).toMatch(/^reply o\/r#1#comment-3/);
+    expect(t.s.work(nid)!.stage).toBe("done");
+    expect(t.s.work(a.id)!.stage).toBe("done");
+    expect(t.s.timeline(nid).some((x) => x.text.includes(`Run again from #${a.id}`))).toBe(true);
+  });
+
   it("what a cancelled run undid isn't hidden when it runs again", async () => {
     const t = setup({
       steps: [
