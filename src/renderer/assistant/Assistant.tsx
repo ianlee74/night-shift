@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { cls, fingerprint, offerChange, onDesignInAssistant, PAGES, pipelineEditor, useNav, useProject, when, type PageId, type Params, type Viewing } from "../lib";
+import { cls, fingerprint, offerChange, onAskInAssistant, onDesignInAssistant, PAGES, pipelineEditor, useCall, useNav, useProject, when, type AskAbout, type PageId, type Params, type Viewing } from "../lib";
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
@@ -612,7 +612,10 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     }
     const drafts = s.entries.filter((x): x is Extract<Entry, { kind: "draft" }> => x.kind === "draft");
     const last = drafts.at(-1);
-    const c = await exec<DesignChat>("design.start", { project: project.id ?? undefined, history: s.history, draft: last && !last.imported ? last.draft.id : undefined });
+    // A draft whose import was deleted since can be imported again, so the new chat takes it up.
+    const have = last?.imported ? new Set((await pipelines().catch(() => [] as Named[])).map((p) => p.id)) : null;
+    const open = last && (!last.imported || !last.imported.pipelines.some((id) => have!.has(id)));
+    const c = await exec<DesignChat>("design.start", { project: project.id ?? undefined, history: s.history, draft: open ? last.draft.id : undefined });
     s.chat = c.id;
     // Kept on the conversation's latest design marker, so reopening it from History goes back to this chat.
     change(s, (xs) => {
@@ -1061,6 +1064,32 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     setHidden(false);
     void submit(value);
   };
+
+  // Pipelines → Copy a pipeline…: a new conversation, asked once that pipeline's canvas is open (so the
+  // answer sees it in the editor and can offer changes to it). Dropped if the canvas doesn't open soon.
+  const [askAbout, setAskAbout] = useState<(AskAbout & { until: number }) | null>(null);
+  useEffect(
+    () =>
+      onAskInAssistant((a) => {
+        show(newSession());
+        setAskAbout({ ...a, until: Date.now() + 30_000 });
+      }),
+    [show],
+  );
+  // Runs after every render, so what it sends with is current. The canvas loads its pipeline without
+  // re-rendering this, so it looks again until the pipeline is there.
+  useEffect(() => {
+    if (!askAbout) return;
+    const t = setInterval(() => {
+      if (Date.now() > askAbout.until) return setAskAbout(null);
+      const ed = pipelineEditor();
+      if (viewing?.pipeline !== askAbout.pipeline || ed?.pipeline !== askAbout.pipeline || !ed.current()) return;
+      clearInterval(t);
+      setAskAbout(null);
+      void submit(askAbout.text);
+    }, 100);
+    return () => clearInterval(t);
+  });
 
   // The box grows with what's typed, up to MAX_INPUT_PX, then scrolls.
   useLayoutEffect(() => {
@@ -1625,6 +1654,9 @@ function DraftCard({ e, busy, projectName, onDraft }: { e: Extract<Entry, { kind
   // Every pipeline belongs to a project: the one being looked at, or one picked here.
   const into = useProjectChoice();
   const s = d.summary;
+  // Imported counts only while what it made is still here: once deleted, the draft can be imported again.
+  const list = useCall<{ id: string }[]>(e.imported ? "pipeline.list" : null, {}, ["config.changed"]);
+  const imported = e.imported && !(list.data && !e.imported.pipelines.some((id) => list.data!.some((p) => p.id === id))) ? e.imported : null;
   return (
     <div className="as-entry as-draft" data-testid="assistant-draft">
       <div className="as-meta">draft · checked with a dry run · nothing imported yet</div>
@@ -1644,12 +1676,12 @@ function DraftCard({ e, busy, projectName, onDraft }: { e: Extract<Entry, { kind
             {s.presets.length > 0 && <p>New presets: {s.presets.join(", ")}.</p>}
             {s.secrets.length > 0 && <p>Secrets to set after importing: {s.secrets.map((x) => `${x.name} (${x.scope} ${x.id})`).join(", ")}.</p>}
             <p>It arrives stopped{projectName ? `, in ${projectName}` : ""}.</p>
-            {!projectName && !e.imported && <ProjectChoiceField c={into} />}
+            {!projectName && !imported && <ProjectChoiceField c={into} />}
           </div>
         )}
-        {e.imported ? (
+        {imported ? (
           <div className="small ok-text" data-testid="assistant-draft-imported">
-            Imported{e.imported.project ? ` into ${e.imported.project}` : ""}, stopped: {e.imported.pipelines.join(", ")}.
+            Imported{imported.project ? ` into ${imported.project}` : ""}, stopped: {imported.pipelines.join(", ")}.
           </div>
         ) : (
           <div className="row as-actions">

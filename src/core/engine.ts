@@ -15,7 +15,8 @@ import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
 import type { ProjectConfig } from "./config.js";
 import { migrateGitHubRepos } from "./migrate-github.js";
 import { migrateLoosePipelines } from "./migrate-projects.js";
-import { branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, runAccess, runEnv, scratchAccess, runSetup, worktreeRoot } from "./projects.js";
+import { reposIn } from "../shared/github-search.js";
+import { branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, repoAccess, runAccess, runEnv, scratchAccess, runSetup, worktreeRoot } from "./projects.js";
 import { ERROR, NEEDS_YOU, outputsOf, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { pruneTranscripts, retentionDays } from "./retention.js";
@@ -252,6 +253,19 @@ export class Engine {
         ),
       );
       for (const c of used) if (!connectorAllowed(project, c)) problems.push({ level: "error", message: notAllowedMessage(project, this.store.getConfig("connector", c)?.name ?? c) });
+      // Repos named outside the project: a step would work in the project's own repo instead (pickRepo); a GitHub search takes nothing from them.
+      for (const st of p.steps) {
+        const ws = st.workspace?.type === "git" || st.workspace?.type === "repo" ? st.workspace : undefined;
+        if (ws?.repo && connectorAllowed(project, ws.connector) && !repoAccess(project, ws.connector, ws.repo))
+          problems.push({ level: "error", at: st.id, message: `${st.name} works in ${ws.repo}, which isn't in the project ${project.name}. Pick one of its repos, or add it in Settings → Projects.` });
+      }
+      for (const t of p.triggers) {
+        const search = t.kind === "connector" && t.connector && this.store.getConfig("connector", t.connector)?.type === "github" ? (t.query as { search?: unknown } | undefined)?.search : undefined;
+        if (typeof search !== "string") continue;
+        const outside = reposIn(search).filter((r) => !repoAccess(project, t.connector!, r));
+        if (outside.length)
+          problems.push({ level: "warning", at: t.id, message: `Its search names ${outside.join(", ")}, which ${outside.length === 1 ? "isn't" : "aren't"} in the project ${project.name}, so it takes nothing from ${outside.length === 1 ? "it" : "them"}. Change the search, or add the repo in Settings → Projects.` });
+      }
       if (project.workspace.worktrees.required && !project.workspace.repos.length && p.steps.some((st) => st.kind === "build" && st.mode === "agent"))
         problems.push({ level: "error", message: `${project.name} requires a worktree for every agent run, and has no repos. Add one in Settings → Projects → Code.` });
     }

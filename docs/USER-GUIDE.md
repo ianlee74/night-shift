@@ -272,6 +272,21 @@ limits are set later in Settings → Projects.
 - **Start empty…:** a **Name**, then **Make it**. Lay it out on the canvas.
 - **Import a file…:** paste a pipeline file, **Check it**, then **Import, stopped**. The result
   lists what it made and the secrets to set.
+- **Copy a pipeline…:** pick **Pipeline to copy** (any pipeline, from any project, listed by
+  project), optionally a **Name**, then **Copy it**. The copy goes in the project chosen above, with
+  a new id. It has the same triggers, steps, lines and connections, but none of the source's items
+  or history, and the source is left as it was. Left empty, the name stays the same, or becomes
+  **Copy of …** when the copy stays in the same project; an id that's taken gets `-2`, `-3`….
+  The copy arrives Stopped and opens on its canvas in **Edit**.
+  - Copied into **another** project, the Assistant also opens in a new conversation and asks for
+    a review of the copy. It looks for settings that only fitted the project it came from:
+    connections, repos in trigger searches and step workspaces, folders and channels. It is told
+    the new project's repos and connections, and offers the changes as buttons that put them in
+    the editor unsaved (see [Making changes to a pipeline](#making-changes-to-a-pipeline)).
+    Then go on talking it through to customize the copy. Without an AI provider, the copy is still
+    made and opened.
+  - The pipeline check marks what doesn't fit the new project (see [The project
+    boundary](#the-project-boundary-its-workspace)), and a pipeline with errors can't be started.
 
 A pipeline moves to another project with its **Project** field on the canvas (with nothing
 selected). Pipelines made before every pipeline had a project were put into **My pipelines** (a
@@ -1135,7 +1150,8 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
 - **Export:** the canvas's **File…**, or `ns pipeline export <id> > p.yml`. **Import:** Pipelines →
   **Import a file…**, or `ns pipeline import p.yml --dry-run` to check, then `ns pipeline import p.yml
   --project <id>`. A file's pipelines go into that project (or the one the file names, if it's
-  here); importing needs one.
+  here); importing needs one. To copy a pipeline that's already here, use Pipelines → **Copy a
+  pipeline…** or `ns pipeline copy <id> --project <id> [--name "…"]` instead.
 - **Presets** are configured steps saved for reuse. They can be carried in a file and managed with
   `ns preset`; placing them from a library on the canvas isn't in the app yet.
 
@@ -1437,7 +1453,10 @@ tiles; pick a tile to change it in the panel beside them:
   code), its **Base branch** (empty: the repo's default branch on its host), **Make it the repo steps
   use when they name none** (the first repo is that one) and its **Open worktrees**, each linked
   to its item. The project's code connections reach only its repos: a step or trigger on another
-  repo fails, saying to change it in Settings → Projects.
+  repo fails, saying to change it in Settings → Projects. The pipeline check reports it first: a
+  step whose git workspace names a repo outside the project is an **error** (the pipeline can't be
+  started), and a GitHub trigger whose search names one (`repo:`) gets a **warning**, since it
+  takes nothing from that repo.
 - **Folders** (**+ Folder**, a full path): folders agent runs are given in place, never copied.
   **Read only** (the default) or **Read and write**. An agent run may change files only in its
   own worktree and the folders marked **Read and write**. Its file tools can still read outside
@@ -1637,8 +1656,9 @@ new connectors and presets, the secrets to set) and whether it passes its check.
 checks the file again (e.g. after you edited it by hand). **Import** makes it, Stopped, in the
 project you are looking at (with all projects shown, the card asks for **Project** first); a line then offers **Open** for each pipeline and **Set secrets…**. If
 the file changed since the card was shown, Import shows the new check instead and you click it
-again. A draft can be imported once; to change that pipeline afterwards, edit it on its
-canvas (or ask the designer for a new draft with another id). The designer can't import or change settings on its own, and never needs a password or key:
+again. A draft can be imported once while what it made is still here; to change that pipeline
+afterwards, edit it on its canvas (or ask the designer for a new draft with another id). If you
+delete the pipeline it made, the card shows **Import** again and the draft can be imported again. The designer can't import or change settings on its own, and never needs a password or key:
 don't paste secrets into the conversation (one that looks like a key or token is refused).
 
 Slash commands still work while designing. **Stop designing** goes back to asking the Assistant
@@ -1736,6 +1756,7 @@ ns pipeline start support
 ns pipeline export support > support.yml
 ns pipeline import support.yml --dry-run
 ns pipeline import support.yml --project my-game
+ns pipeline copy support --project my-other-game --name "Support (other game)"   # a stopped copy with a new id
 ns example list
 ns secret set connector support-slack botToken
 ns secret set project my-game STEAM_API_KEY
