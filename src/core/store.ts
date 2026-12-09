@@ -180,6 +180,11 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX seen_trigger ON seen (pipeline, connector, trigger);
   ALTER TABLE trigger_state ADD COLUMN scope TEXT;
   `,
+  // 11: whether an item counts toward its pipeline's "Most items at once" (maxItems).
+  `
+  ALTER TABLE work ADD COLUMN slot INTEGER NOT NULL DEFAULT 0;
+  UPDATE work SET slot = 1 WHERE stage = 'running' AND EXISTS (SELECT 1 FROM step_runs r WHERE r.work_id = work.id);
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -289,6 +294,8 @@ export interface WorkRow {
   not_before: number | null;
   reason: string | null;
   force: number;
+  /** 1 while it counts toward its pipeline's `maxItems`: from a step starting until it waits only on the owner, or ends. */
+  slot: number;
   cleaned: number;
   created_at: number;
   updated_at: number;
@@ -518,6 +525,16 @@ export class Store {
   }
   leases() {
     return this.db.prepare("SELECT * FROM leases").all() as { work_id: number; token: string; stage: Stage; worker: string }[];
+  }
+
+  /** How many of a pipeline's items are being worked on (test items aside). */
+  itemsInProgress(pipeline: string): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM work WHERE pipeline = ? AND slot = 1 AND origin_ref NOT LIKE 'test-%'").get(pipeline) as { n: number }).n;
+  }
+  /** Items with a branch ready to run that haven't run any step yet. */
+  unstarted(): Set<number> {
+    const rows = this.db.prepare("SELECT DISTINCT b.work_id AS id FROM branches b WHERE b.status = 'ready' AND NOT EXISTS (SELECT 1 FROM step_runs r WHERE r.work_id = b.work_id)").all() as { id: number }[];
+    return new Set(rows.map((r) => r.id));
   }
 
   // ── needs you ──

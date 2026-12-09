@@ -144,7 +144,8 @@ Settings hold only things that are generic across projects and pipelines:
 - **Connections:** accounts and credentials, each with a guided setup.
 - **AI providers and models:** providers, the model list, and what Auto prefers.
 - **Budgets.**
-- **Machine limits:** how many steps run at once.
+- **Machine limits:** how many steps run at once. (How many items a pipeline works on at once is the
+  pipeline's own `maxItems`.)
 - **Modules:** installed functions, connector types and step kinds.
 - **Step presets:** the library of saved steps.
 
