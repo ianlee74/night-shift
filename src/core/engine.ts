@@ -5,7 +5,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z, type ZodType } from "zod";
 import { DEFAULT_RUN_TOOLS } from "../providers/claude-code.js";
-import type { Answer, FunctionCtx, FunctionModule, FunctionResult, IntakeItem, Link, McpServer, ProposedAction, RunEvent, ToolCall, UndoCall } from "../sdk/index.js";
+import type { Answer, FunctionCtx, FunctionModule, FunctionResult, IntakeItem, Link, McpServer, ProposedAction, RunEvent, RunSkill, ToolCall, UndoCall } from "../sdk/index.js";
 import { AiGateway, ProviderBlocked, type CallMeta, type RouteReq } from "./ai.js";
 import { BRIDGE_SERVER, Bridges, type OwnTools } from "./bridge.js";
 import type { BridgeTool } from "../bridge/mcp.js";
@@ -22,6 +22,7 @@ import { pruneTranscripts, retentionDays } from "./retention.js";
 import { fillTemplate, fillValue, pick, testRule, type RuleEnv } from "./rules.js";
 import { Runs, type BranchRow } from "./runs.js";
 import { FINAL, scrub, Store, type NeedsRow, type Stage, type WorkRow } from "./store.js";
+import { PluginCache } from "./plugins.js";
 import { BUILT_IN_FUNCTIONS, checkPipeline, normalize, reach, type CheckContext } from "./validate.js";
 
 /**
@@ -93,6 +94,8 @@ export class Engine {
   readonly gateway: Gateway;
   readonly ai: AiGateway;
   readonly bridges: Bridges;
+  /** Night Shift's own plugin cache: marketplaces, installed plugins and their skills. */
+  readonly plugins: PluginCache;
   readonly machineId: string;
   /** Problems that aren't tied to one item (a failing trigger, a missing module). */
   readonly attention = new Map<string, { at: number; text: string }>();
@@ -159,6 +162,7 @@ export class Engine {
     migrateLoosePipelines(this.store, this.log);
     this.ai.onSignedOut = (id, text) => this.publish("provider.signed-out", { id, name: this.store.getConfig("provider", id)?.name ?? id, text });
     this.bridges = new Bridges(this.gateway);
+    this.plugins = new PluginCache(d.home, this.store);
     this.machineId = this.store.setting<string | null>("machineId", null) ?? this.newMachineId();
   }
 
@@ -227,7 +231,7 @@ export class Engine {
     }
     const functions = new Map<string, { kind: string; outputs: string[] }>();
     for (const [name, f] of this.d.registry.functions) functions.set(name, { kind: f.step, outputs: f.outputs });
-    return { connectors, functions };
+    return { connectors, functions, missingSkills: (picks) => this.plugins.resolve(picks).missing };
   }
 
   /** Checks a pipeline; `extra` are connections about to be made with it (an import's own). */
@@ -815,6 +819,8 @@ ${shape}`,
     signal: AbortSignal,
     o: { prompt: string; system: string; cwd: string; rework: boolean; tools?: string[]; scratch?: string; fresh?: boolean; project?: ProjectConfig; env?: Record<string, string>; hide?: string[] },
   ) {
+    // Before anything is saved: a missing skill fails the step without leaving a session behind.
+    const skills = this.stepSkills(step);
     const st = this.state(w.id, step.id);
     const key = "ai.run";
     const rec = st.get<{ sessionId: string; status: "running" | "failed" | "done"; cwd: string }>(key);
@@ -885,6 +891,7 @@ ${shape}`,
           ...(o.scratch ? { scratchDir: o.scratch } : {}),
           ...(o.env && Object.keys(o.env).length ? { env: o.env } : {}),
           ...(o.hide?.length ? { hide: o.hide } : {}),
+          ...(skills.length ? { skills } : {}),
           mcpServers,
           transcriptPath,
           dryRun: false,
@@ -2129,6 +2136,17 @@ ${shape}`,
     return this.openAsk(id);
   }
 
+  /**
+   * The plugin skills an agent step may use, staged for its run (see plugins.ts). A pick that's no
+   * longer installed fails the step rather than running without it.
+   */
+  private stepSkills(step: Step): RunSkill[] {
+    if (!step.skills?.length || step.kind !== "build" || step.mode !== "agent") return [];
+    const { skills, missing } = this.plugins.resolve(step.skills);
+    if (missing.length) throw new Error(`"${step.name}" uses skills that aren't installed (Settings → Plugins): ${missing.join(", ")}`);
+    return this.plugins.stage(skills);
+  }
+
   /** Sends a message into the build's own session while an Ask me waits. The reply streams on `run.event`. */
   askChat(id: number, text: string) {
     const msg = text?.trim();
@@ -2137,6 +2155,7 @@ ${shape}`,
     const s = this.buildSession(id);
     if (!s) throw new Error("This work has no AI session to talk to");
     const w = this.mustWork(id);
+    const skills = this.stepSkills(s.step);
     const ac = new AbortController();
     this.chatting.set(id, ac);
     this.store.event(id, "verify", `You asked: ${msg}`);
@@ -2149,7 +2168,7 @@ ${shape}`,
     const reply = this.ai
       .run(
         this.routeOf(s.step, "build"),
-        { prompt: msg, cwd: s.cwd, sessionId: s.session, resume: true, tools, allowedTools, ...(acc ? { addDirs: acc.addDirs, writeDirs: acc.writeDirs, scratchDir: scratch } : {}), mcpServers: {}, transcriptPath: path.join(this.d.home, "transcripts", String(id), `${s.session}.jsonl`), dryRun: false, signal: ac.signal, onEvent: (e) => this.publish("run.event", { workId: id, sessionId: s.session, chat: true, ...e }) },
+        { prompt: msg, cwd: s.cwd, sessionId: s.session, resume: true, tools, allowedTools, ...(acc ? { addDirs: acc.addDirs, writeDirs: acc.writeDirs, scratchDir: scratch } : {}), ...(skills.length ? { skills } : {}), mcpServers: {}, transcriptPath: path.join(this.d.home, "transcripts", String(id), `${s.session}.jsonl`), dryRun: false, signal: ac.signal, onEvent: (e) => this.publish("run.event", { workId: id, sessionId: s.session, chat: true, ...e }) },
         { pipeline: w.pipeline, worker: s.step.id, stage: "ask", workId: id, task: "build" },
       )
       .then((r) => void this.store.event(id, "verify", `Reply: ${r.text.trim().slice(0, 4000) || "(no text)"}`))

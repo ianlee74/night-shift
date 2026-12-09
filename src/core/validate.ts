@@ -18,6 +18,8 @@ export interface CheckContext {
   connectors: Map<string, { type: string; replyable: boolean; reactable?: boolean; trigger: boolean }>;
   /** Module functions installed, by "module/function", with their step kind and outputs. */
   functions: Map<string, { kind: string; outputs: string[] }>;
+  /** The picks in a step's `skills` that no installed plugin has. Left out: skills aren't checked. */
+  missingSkills?(picks: string[]): string[];
 }
 
 /** Built-in action functions. */
@@ -179,6 +181,11 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         break;
       case "build":
         if (s.tools && s.mode !== "agent") warn(`"${s.name}" lists tools, but only AI Work agents use them.`, s.id);
+        if (s.skills?.length && s.mode !== "agent") warn(`"${s.name}" lists skills, but only AI Work agents use them.`, s.id);
+        if (s.skills?.length && s.mode === "agent" && ctx.missingSkills) {
+          const missing = ctx.missingSkills(s.skills);
+          if (missing.length) err(`"${s.name}" uses skills that aren't installed (Settings → Plugins): ${missing.join(", ")}.`, s.id);
+        }
         need(s.mode, "a mode (text or agent)");
         need(s.prompt?.trim(), "a prompt");
         if (s.mode === "agent" && !s.workspace) warn(`"${s.name}" has no workspace; it works in an empty folder of its own.`, s.id);

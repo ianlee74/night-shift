@@ -9,6 +9,8 @@ A Windows desktop work coordinator (Electron).
   step's output to the next step.
 - Night Shift owns the queue, the AI providers and model choice, cost records, and you in the
   loop: Ask me steps, failed steps and approvals come to you.
+- **Plugins:** Night Shift keeps its own copy of Claude Code plugin marketplaces (Settings →
+  Plugins, `ns plugin`), and agent steps pick the plugin skills they may use.
 
 AI steps only read; every write (a reply, a comment, a push, a pull request) is an action step you
 can see on the canvas.

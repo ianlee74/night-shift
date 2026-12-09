@@ -69,6 +69,10 @@ Usage: ns <command> [--json]
   secret set <scope> <id> <name>  Reads the value from stdin (never from the command line)
   secret list [scope] [id] | secret delete <scope> <id> <name>
   module list | module trust <name> [hash]
+  plugin list                    Plugin marketplaces, installed plugins and their skills
+  plugin marketplace add <source>   A GitHub repo (owner/name), git address (#ref optional) or folder
+  plugin marketplace update [name] | plugin marketplace remove <name>
+  plugin install <plugin@marketplace> | plugin uninstall <plugin@marketplace>
 
   completion powershell          Prints the tab completion script
   completion install|uninstall [--documents DIR]   Adds it to (or removes it from) your PowerShell
@@ -267,6 +271,31 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             ),
         };
       if (b === "trust") return { cmd: "module.trust", args: { name: need(c, "name"), hash: rest[0] }, text: (r) => (r?.loaded ? `Trusted and loaded ${r.name}.` : `Trusted ${c}. ${r?.error ?? ""}`) };
+      break;
+    case "plugin":
+      if (b === "list" || !b)
+        return {
+          cmd: "plugin.list",
+          text: (r) =>
+            [
+              `Marketplaces (${r.dir}):`,
+              table(r.marketplaces.map((m: any) => ({ name: m.name, source: m.source.repo ?? m.source.url ?? m.source.path, plugins: m.plugins.length, commit: (m.commit ?? "").slice(0, 12), error: m.error ?? "" })), ["name", "source", "plugins", "commit", "error"]),
+              "",
+              "Installed plugins:",
+              table(r.installed.map((p: any) => ({ id: p.id, version: p.version ?? "", commit: (p.commit ?? "").slice(0, 12) })), ["id", "version", "commit"]),
+              "",
+              "Skills:",
+              table(r.skills.map((s: any) => ({ name: s.name, id: s.id, description: s.description.length > 80 ? s.description.slice(0, 77) + "..." : s.description })), ["name", "id", "description"]),
+              ...r.errors.map((x: any) => `  ${x.plugin}: ${x.error}`),
+            ].join("\n"),
+        };
+      if (b === "marketplace" && c === "add") return { cmd: "plugin.marketplace-add", args: { source: need(rest[0], "source") }, text: (r) => `Added marketplace ${r.name}.` };
+      if (b === "marketplace" && c === "update")
+        return { cmd: "plugin.marketplace-update", args: { name: rest[0] }, text: (r: any[]) => r.map((x) => `Updated ${x.marketplace}${x.commit ? ` to ${x.commit.slice(0, 12)}` : ""}${x.plugins.length ? `; reinstalled ${x.plugins.join(", ")}` : ""}.`).join("\n") || "No marketplaces." };
+      if (b === "marketplace" && c === "remove")
+        return { cmd: "plugin.marketplace-remove", args: { name: need(rest[0], "name") }, text: (r) => (r.removed ? `Removed${r.plugins.length ? `, with ${r.plugins.join(", ")}` : ""}.` : "Nothing to remove.") };
+      if (b === "install") return { cmd: "plugin.install", args: { id: need(c, "plugin@marketplace") }, text: (r) => `Installed ${r.id}: ${r.skills.length ? r.skills.join(", ") : "no skills"}.` };
+      if (b === "uninstall") return { cmd: "plugin.uninstall", args: { id: need(c, "plugin@marketplace") }, text: (r) => (r.removed ? "Uninstalled." : "Nothing to uninstall.") };
       break;
   }
   if (a && CONFIG.includes(a)) {

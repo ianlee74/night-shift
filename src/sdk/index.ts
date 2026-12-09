@@ -413,6 +413,19 @@ export interface McpServer {
   env?: Record<string, string>;
 }
 
+/** A plugin skill a run may use, in a staged copy of its plugin that holds only the run's skills. */
+export interface RunSkill {
+  /** `plugin@marketplace:skill`. */
+  id: string;
+  /** What the AI calls it: `plugin:skill`. */
+  name: string;
+  description: string;
+  /** The skill's folder (its SKILL.md and files). */
+  dir: string;
+  /** The staged plugin's folder (a Claude Code plugin: `.claude-plugin/plugin.json`, `skills/`). */
+  pluginDir: string;
+}
+
 /** What Night Shift hands a provider for an agent run. */
 export interface ProviderRunRequest {
   prompt: string;
@@ -443,6 +456,11 @@ export interface ProviderRunRequest {
   /** Secret values (from `env`) to replace with [secret] in the transcript and the run's events. */
   hide?: string[];
   mcpServers: Record<string, McpServer>;
+  /**
+   * Plugin skills the run may use (the step's `skills`), from Night Shift's plugin cache. Only
+   * providers with `loadsSkills` are given any.
+   */
+  skills?: RunSkill[];
   /** Where to append the raw transcript. */
   transcriptPath: string;
   dryRun: boolean;
@@ -538,6 +556,8 @@ export interface ProviderImpl {
   /** False when this provider can't answer a schema of this shape (e.g. a classifier given free text). */
   canAsk?(jsonSchema: object): boolean;
   run?(req: ProviderRunRequest): Promise<RunResult>;
+  /** True when `run` loads the plugin skills in `req.skills`; runs that need skills go only to such providers. */
+  loadsSkills?: boolean;
   generateImage?(req: ImageRequest): Promise<ImageResult>;
   /**
    * The vendor's current models, asked at run time (Refresh asks again). The core never holds a
