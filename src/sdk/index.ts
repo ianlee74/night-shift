@@ -124,6 +124,12 @@ export interface ConnectorImpl {
      * triggers' check interval or countdown. Polls still run at the interval as a catch-up.
      */
     live?(): boolean;
+    /**
+     * Whether what a check returns might not be returned again (it was heard live). Night Shift then
+     * takes all of it, even when the pipeline has no space for it (its Most items at once); otherwise
+     * it leaves what there's no space for, to be found again later. Left out: the same as `live`.
+     */
+    onePass?(): boolean;
   };
   /**
    * Replies to an item this connector's intake made (Reply to source): in the Slack thread, as a

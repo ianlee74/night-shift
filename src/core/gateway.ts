@@ -131,6 +131,23 @@ ${pipeline}` : id);
     }
   }
 
+  /** Whether the connector's instance, as this pipeline uses it, has been made (so {@link onePassIntake} can tell). */
+  isMade(id: string, pipeline?: string): boolean {
+    const use = pipeline ? this.useFor(id, pipeline) : undefined;
+    return this.made.has(use !== undefined ? `${id}\n${pipeline}` : id);
+  }
+
+  /** Whether what the connector's intake returns might not come back in a later check (see `intake.onePass`). */
+  onePassIntake(id: string, pipeline?: string): boolean {
+    const use = pipeline ? this.useFor(id, pipeline) : undefined;
+    const intake = this.made.get(use !== undefined ? `${id}\n${pipeline}` : id)?.intake;
+    try {
+      return !!(intake?.onePass ? intake.onePass() : intake?.live?.());
+    } catch {
+      return false;
+    }
+  }
+
   /** What the pipeline uses of this connector, when the connector's type takes such a setting and one is set. */
   private useFor(id: string, pipeline: string): unknown {
     const c = this.getConnector(id);

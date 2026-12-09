@@ -20,6 +20,12 @@ describe("trigger countdown text", () => {
     expect(countdown(live, { ...on, paused: true })?.text).toBe("paused");
     expect(countdown({ ...live, live: false }, on)?.text).toBe("next check 2:05");
   });
+  it("says when it's waiting for its pipeline to have space", () => {
+    const held = { last: 0, next: 1_000_000, checking: false, held: true };
+    expect(countdown(held, on)).toEqual({ text: "waiting for space", tone: "warn" });
+    expect(countdown({ ...held, checking: true }, on)?.text).toBe("checking…");
+    expect(countdown(held, { ...on, running: false })?.text).toBe("stopped");
+  });
   it("formats spans", () => {
     expect(span(59)).toBe("0:59");
     expect(span(3725)).toBe("1:02:05");
