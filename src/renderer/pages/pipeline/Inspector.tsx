@@ -35,6 +35,25 @@ export interface InspectorCtx {
 
 // ───────────── small editors ─────────────
 
+/** A step's repo: picked from its project's repos, or typed when the project has no boundary to list them. */
+function RepoInput({ value, connector, project, onChange }: { value?: string; connector: string; project?: string; onChange(repo: string | undefined): void }) {
+  const p = useCall<{ workspace?: { repos: { connector: string; repo: string }[] } }>(project ? "project.show" : null, { id: project }, ["config.changed"]);
+  if (!p.data?.workspace) return <input className="mono" value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)} data-testid="step-repo" />;
+  const repos = p.data.workspace.repos.filter((r) => r.connector === connector).map((r) => r.repo);
+  const known = value ? repos.find((r) => r.toLowerCase() === value.toLowerCase()) : undefined;
+  return (
+    <select className="mono" value={known ?? value ?? ""} onChange={(e) => onChange(e.target.value || undefined)} data-testid="step-repo">
+      <option value="">The item's repo, else the project's first</option>
+      {value && !known && <option value={value}>{value} (not in this project)</option>}
+      {repos.map((r) => (
+        <option key={r} value={r}>
+          {r}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** An agent build, or an AI step with connections to read, runs as an agent: it needs an agent model. */
 const needsAgent = (s: Step) => (s.kind === "build" && s.mode === "agent") || (s.grants ?? []).length > 0;
 
@@ -514,8 +533,8 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     <Field label="Code connection" help="A GitHub or Azure DevOps connection. The step reads the repo's Local checkout from the pipeline's project, as it is, with no worktree. It may not change files there; it writes only in a scratch folder of its own, outside the repo.">
                       <ConnectorSelect value={s.workspace.connector} connectors={ctx.connectors.filter((c) => isCodeHost(ctx, c.type))} onChange={(v) => set({ workspace: { ...(s.workspace as { type: "repo"; connector: string }), connector: v ?? "" } })} />
                     </Field>
-                    <Field label="Repo" help="owner/name (GitHub) or project/repo (Azure DevOps); empty uses the item's repo, else the project's first.">
-                      <input className="mono" value={s.workspace.repo ?? ""} onChange={(e) => set({ workspace: { ...(s.workspace as { type: "repo"; connector: string }), repo: e.target.value || undefined } })} />
+                    <Field label="Repo" help="One of the project's repos (owner/name on GitHub, project/repo on Azure DevOps); empty uses the item's repo, else the project's first.">
+                      <RepoInput value={s.workspace.repo} connector={s.workspace.connector} project={ctx.pipeline.project} onChange={(repo) => set({ workspace: { ...(s.workspace as { type: "repo"; connector: string }), repo } })} />
                     </Field>
                   </>
                 )}
@@ -524,8 +543,8 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     <Field label="Code connection" help="A GitHub or Azure DevOps connection: the repo comes from the pipeline's project.">
                       <ConnectorSelect value={s.workspace.connector} connectors={ctx.connectors.filter((c) => isCodeHost(ctx, c.type))} onChange={(v) => set({ workspace: { ...(s.workspace as object), type: "git", connector: v ?? "" } })} />
                     </Field>
-                    <Field label="Repo" help="owner/name (GitHub) or project/repo (Azure DevOps); empty uses the item's repo, else the project's first.">
-                      <input className="mono" value={s.workspace.repo ?? ""} onChange={(e) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), repo: e.target.value || undefined } })} />
+                    <Field label="Repo" help="One of the project's repos (owner/name on GitHub, project/repo on Azure DevOps); empty uses the item's repo, else the project's first.">
+                      <RepoInput value={s.workspace.repo} connector={s.workspace.connector} project={ctx.pipeline.project} onChange={(repo) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), repo } })} />
                     </Field>
                     <Field label="Branch prefix">
                       <input className="mono" value={s.workspace.branchPrefix ?? "night-shift/"} onChange={(e) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), branchPrefix: e.target.value } })} />
