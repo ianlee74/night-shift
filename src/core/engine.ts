@@ -24,7 +24,7 @@ import { fillTemplate, fillValue, pick, testRule, type RuleEnv } from "./rules.j
 import { Runs, type BranchRow } from "./runs.js";
 import { FINAL, scrub, Store, type NeedsRow, type Stage, type WorkRow } from "./store.js";
 import { PluginCache } from "./plugins.js";
-import { BUILT_IN_FUNCTIONS, checkPipeline, normalize, reach, type CheckContext } from "./validate.js";
+import { BUILT_IN_FUNCTIONS, checkPipeline, dropUnusedWorkspaces, normalize, reach, type CheckContext } from "./validate.js";
 
 /**
  * The graph engine. A pipeline is triggers, steps and lines (see docs/PIPELINE-GRAPHS.md). An
@@ -236,7 +236,8 @@ export class Engine {
   }
 
   /** Checks a pipeline; `extra` are connections about to be made with it (an import's own). */
-  check(p: PipelineConfig, extra: { id: string; type: string }[] = []) {
+  check(raw: PipelineConfig, extra: { id: string; type: string }[] = []) {
+    const p = dropUnusedWorkspaces(raw);
     const ctx = this.checkContext();
     for (const c of extra) {
       if (ctx.connectors.has(c.id)) continue;

@@ -285,6 +285,9 @@ limits are set later in Settings → Projects.
     the editor unsaved (see [Making changes to a pipeline](#making-changes-to-a-pipeline)).
     Then go on talking it through to customize the copy. Without an AI provider, the copy is still
     made and opened.
+  - An agent step's **Repo** that isn't in the new project becomes that project's repo when it has
+    just one on the same connection. With several, the step keeps the old one, marked **(not in
+    this project)**, and the copy can't be started until you pick another.
   - The pipeline check marks what doesn't fit the new project (see [The project
     boundary](#the-project-boundary-its-workspace)), and a pipeline with errors can't be started.
 
@@ -858,7 +861,9 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 - **The repo** is the step's **Repo**, else the item's `data.repo` (from a GitHub or Azure DevOps trigger), else
   the first repo of the pipeline's project. It must be one of the project's repos, with its
   **Local checkout** set (Settings → Projects): the worktree is made from that checkout, which is
-  never changed. A project with no repos can't make worktrees.
+  never changed. **Repo** lists the project's repos to pick from (with no boundary on the project,
+  you type it). Only an agent run has a workspace: saving a step set to **One AI answer** drops
+  the one it had. A project with no repos can't make worktrees.
 - **The branch** is `<Branch prefix><item id>-<title>`: the step's **Branch prefix**, else the
   project's **Branches start with**, else `night-shift/`.
 - **The project's boundary**, if it has one, applies (see
