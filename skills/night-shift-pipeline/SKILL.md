@@ -32,7 +32,7 @@ Prefer the running app; it knows about extra modules and what's already set up.
    - `ns example list` (and `ns call example.list --json` for their YAML) → whole example pipelines to start from.
    - `ns connector list --json`, `ns pipeline list --json`, `ns preset list --json` → what already exists. A new pipeline may use an existing connector by its id instead of making a new one.
    - `ns connector tools <id>` → a connector's tools and whether each reads or writes (for `action`, `monitor` and schedule-trigger steps).
-3. If the app isn't running, read [reference/catalog.md](reference/catalog.md): the file's shape (Pipeline, Trigger, Step, Edge), every built-in connector type with its settings and tools, the functions, and the examples with their full files. Search it for what you're discussing rather than loading it all.
+3. If the app isn't running, read [reference/catalog.md](reference/catalog.md): the file's shape (Pipeline, Trigger, Step, Edge), every built-in connector type with its settings (and its tools, for the types whose tools are the same for every connection: GitHub, Azure DevOps), the functions, and the examples with their full files. Search it for what you're discussing rather than loading it all.
 
 Use only types, tools and settings you found here. If the owner needs something no module offers, say so; suggest the MCP connector (any MCP server) or a module from the modules folder, and don't fake it.
 

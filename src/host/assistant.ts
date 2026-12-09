@@ -147,8 +147,8 @@ Rules:
  * when the owner clicks, puts it in the editor as unsaved changes. Nothing is saved by the AI.
  */
 const EDIT_RULES = `
-The owner has a pipeline open in its editor. Its current config (with any unsaved changes) is attached as <data command="editor.pipeline">, with the connections (connector.list) and functions (function.list) it can use.
-- When the owner asks how to change, fix or extend this pipeline (or asks you to do it), answer briefly as usual, and also put the change in "changes": one entry per alternative worth offering (usually one, at most three). Each is a short button label saying what it does (e.g. "Add a Slack reply after Triage") and the whole pipeline after the change, as YAML: the same shape as editor.pipeline (id, name, triggers, steps, edges, retries…), not a pipeline file. Keep the id. Keep every step, trigger and line you aren't changing exactly as it is, including x and y. Give new steps and triggers x and y that place them beside the boxes they connect to. Use only the step kinds, settings, connections and functions the reference and the data describe; a connection that doesn't exist yet can't be used.
+The owner has a pipeline open in its editor. Its current config (with any unsaved changes) is attached as <data command="editor.pipeline">, with the connections (connector.list), each connection's tools (connector.tools, by connection id) and the functions (function.list) it can use.
+- When the owner asks how to change, fix or extend this pipeline (or asks you to do it), answer briefly as usual, and also put the change in "changes": one entry per alternative worth offering (usually one, at most three). Each is a short button label saying what it does (e.g. "Add a Slack reply after Triage") and the whole pipeline after the change, as YAML: the same shape as editor.pipeline (id, name, triggers, steps, edges, retries…), not a pipeline file. Keep the id. Keep every step, trigger and line you aren't changing exactly as it is, including x and y. Give new steps and triggers x and y that place them beside the boxes they connect to. Use only the step kinds, settings, connections, tools and functions the reference and the data describe; a connection that doesn't exist yet can't be used.
 - The owner sees a button for each change; clicking it puts it in the editor unsaved, to Save or Discard. So in the answer, say what the change does, not how to click through it, and don't paste the YAML into the answer.
 - Leave "changes" empty when the question isn't asking for a change to this pipeline, or when the change needs something only the owner can do first (a new connection, a secret); then say what that is.`;
 
@@ -299,6 +299,23 @@ export function attachProblem(table: CommandTable, cmd: unknown): string | null 
   if (c.access !== "read") return `"${cmd}" changes things, so it can't be attached. Only read commands can; the AI can't change anything.`;
   if (NEVER_ATTACH.has(cmd)) return `"${cmd}" calls an AI itself, so it can't be attached.`;
   return null;
+}
+
+/**
+ * Every connection's tools, by connection id: name, whether it reads or writes, and what it does
+ * (inputs left out to keep it short). A connection whose tools can't be listed (a missing secret, a
+ * server that won't start) gets the reason instead.
+ */
+export async function connectionTools(table: CommandTable): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  const list = await dispatch(table, "connector.list", {}, { origin: "ui" });
+  if (!list.ok || !Array.isArray(list.result)) return out;
+  for (const c of list.result as { id?: unknown }[]) {
+    if (typeof c?.id !== "string") continue;
+    const r = await dispatch(table, "connector.tools", { id: c.id }, { origin: "ui" });
+    out[c.id] = r.ok ? (r.result as { name: string; access: string; description: string }[]).map((t) => ({ name: t.name, access: t.access, description: t.description })) : { error: r.error.message };
+  }
+  return out;
 }
 
 /** Fills in what a few read commands can't run without. */
@@ -590,14 +607,17 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
         // What the editor holds, and what a change to it can use. Not run as commands the owner
         // chose, so they don't count against MAX_ATTACH.
         data.unshift({ cmd: "editor.pipeline", json: editor.json, truncated: false });
-        for (const cmd of ["connector.list", "function.list"]) {
-          const r = await dispatch(table, cmd, {}, { origin: "ui" });
-          if (!r.ok) continue;
-          let json = JSON.stringify(r.result ?? null);
+        const add = (cmd: string, result: unknown) => {
+          let json = JSON.stringify(result ?? null);
           const truncated = json.length > MAX_ATTACH_CHARS;
           if (truncated) json = `${json.slice(0, MAX_ATTACH_CHARS)}… (cut: the rest was too long to attach)`;
           data.push({ cmd, json, truncated });
+        };
+        for (const cmd of ["connector.list", "function.list"]) {
+          const r = await dispatch(table, cmd, {}, { origin: "ui" });
+          if (r.ok) add(cmd, r.result);
         }
+        add("connector.tools", await connectionTools(table));
       }
 
       const history = (Array.isArray(a.history) ? a.history : [])

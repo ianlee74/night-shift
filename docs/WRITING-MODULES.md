@@ -117,13 +117,18 @@ connector like this (its README still describes the old notification settings).
   panel and the rule editor list it, so people can sort items with a rule instead of a trigger per value.
 - **Push:** if the system can tell you when something changes (a file watcher, a socket), call
   `ctx.changed()` and Night Shift polls soon. `poll` stays the source of truth.
+- **`toolList()`** (optional) returns the type's tools when they're the same for every connection.
+  `module.list` then carries them, the catalog lists them and the pipeline designer can use them
+  before a connection is set up. Leave it out when the tools depend on the settings; a
+  connection's own list (`ns connector tools <id>`) always counts.
 - **Reply to source:** set `replyable: true` on the type and add `reply(origin, text)` to the
   instance. The built-in `reply-to-source` action then answers there (the Slack thread, a comment
   on the issue, the ticket). Return `{ref, url?, undo?}` for what the reply made.
 - **Code hosts:** a connector that hosts git repos (the built-in `github` and `azure-devops`) sets
   `codeHost: {repoHint, repoPattern, issueNoun}` on the type and offers exactly the code-host tools
   (`codeHostTools()` in `src/codehost/tools.ts`), with `pipelineSchema: codeHostPipelineSchema` and
-  `forPipeline: codeHostForPipeline`. Its repos can then be a project's repos, git workspaces can
+  `forPipeline: codeHostForPipeline`, and `toolList: () => codeHostTools(words)` so the catalog and
+  the pipeline designer can name its tools before a connection exists. Its repos can then be a project's repos, git workspaces can
   check them out, and pipelines move between hosts by changing the connection. A test
   (`test/azure-devops/search.test.ts`, "the code-host contract") checks the built-in ones match.
 - **React to source:** set `reactable: true` on the type and add `react(origin, emoji, {remove?})`

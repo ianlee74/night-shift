@@ -397,6 +397,8 @@ describe("changes to the pipeline in the editor", () => {
     expect(ask.prompt).toContain("Inbox (draft)");
     expect(ask.prompt).toContain('<data command="connector.list">');
     expect(ask.prompt).toContain('<data command="function.list">');
+    expect(ask.prompt).toContain('<data command="connector.tools">');
+    expect(ask.system).toContain("each connection's tools (connector.tools");
     expect(ask.prompt).toContain("<catalog>");
     expect(ask.system).toContain("open in its editor");
     expect(JSON.stringify(ask.jsonSchema)).toContain("changes");

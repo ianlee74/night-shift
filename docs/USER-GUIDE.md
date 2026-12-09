@@ -1066,7 +1066,9 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
 
 Every connector type's exact settings are in the catalog the designer uses
 (`skills/night-shift-pipeline/reference/catalog.md` in the source), and the Assistant is given the
-relevant parts of it when you ask about a pipeline.
+relevant parts of it when you ask about a pipeline. The catalog also lists the tools of the types
+whose tools are the same for every connection (GitHub, Azure DevOps). Any connection's own tools
+are listed by `ns connector tools <id>`.
 
 ### When a pipeline doesn't do what you expect
 
@@ -1477,7 +1479,9 @@ instead. On any other page, the AI is told which page you're on. **Sent with** l
 
 With a pipeline open on its canvas, ask the Assistant to change it ("add a step that replies to the
 source when Triage says yes", "retry three times instead of two"). The AI is given the pipeline as
-it is in the editor, including changes you haven't saved, plus your connections and functions.
+it is in the editor, including changes you haven't saved, plus your connections, each connection's
+tools (what it can read and write) and your functions. A connection whose tools can't be listed
+(say its secret isn't set) is sent with the reason instead.
 Under its answer it shows a button for each change it offers (usually one, at most three), named
 for what it does. Clicking one puts that change on the canvas in **Edit** mode, opening the
 pipeline if you've moved away. It is **not saved**: a line above the canvas says so. Check it, then
@@ -1510,6 +1514,12 @@ A line under the Assistant's header then says "Designing a pipeline". Type what 
 Shift to do, e.g. "Watch issues labelled needs-docs in my repo and write the docs". The designer is
 told what was said earlier in the conversation, so you can talk an idea through with the Assistant
 first and then start designing.
+
+The designer can look up what's installed and set up: every connector type and function with its
+settings, the tools of each connection you have (and of GitHub and Azure DevOps before you have
+one), your projects with their repos, and your connections, presets and pipelines. It can't see a
+connection's tools until that connection exists; it then says which tools to check once it's set
+up.
 
 The designer asks about one topic at a time, then writes a draft pipeline file to the `pipelines`
 folder in the data folder and checks it with a dry run. While it works, a line says what it's doing;

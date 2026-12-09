@@ -147,6 +147,8 @@ Take in (a connector trigger's `query`). Checking it uses no AI:
 
 When a taken item changes, by default: `ignore`.
 
+Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.
+
 ### `github`: GitHub
 
 A GitHub account: issues matching a search as intake, and issue and pull request tools in the repos it can reach.
@@ -170,6 +172,93 @@ When a taken item changes, by default: `ignore`.
 A trigger's `hidePrevious: true` hides what the last run posted on the source item (minimized as outdated) when an item runs again.
 
 Each check returns every match, so a trigger notices when an item it took leaves its search and comes back: `whenBack` (`new`, the default, runs it again as a new item; `ignore`).
+
+Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input` is the fields under each):
+- `repos` (reads): Lists the project's repos on this connection: owner/name, short name, default branch and local checkout path. Empty when the project has no repos.
+- `repo_info` (reads): Reads a repo's settings on GitHub: default branch and whether it's private.
+  - `repo` (Repo; text)
+- `list_labels` (reads): Lists the labels issues can have in a repo: name, color and description.
+  - `repo` (Repo; text)
+- `account_repos` (reads): Lists the repos the signed-in account can reach on GitHub: owner/name, private, default branch.
+- `viewer` (reads): The GitHub login the connector works as.
+- `co_author` (reads): Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null.
+- `get_issue` (reads): Reads an issue: title, body, labels, assignees, state.
+  - `ref` (Ref; text; required)
+- `list_comments` (reads): Lists an issue's or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.
+  - `ref` (Ref; text; required)
+  - `access` (Access; true or false)
+- `list_issues` (reads): Lists issues in a repo, optionally with a label.
+  - `repo` (Repo; text)
+  - `label` (Label; text)
+  - `state` (State; one of `"open"` (open), `"closed"` (closed), `"all"` (all); default `"open"`)
+- `search_issues` (reads): Searches open issues in a repo with the trigger search's qualifiers (e.g. 'label:bug crash').
+  - `repo` (Repo; text)
+  - `query` (Query; text; required)
+- `get_pr` (reads): Reads a pull request: branch, base, mergeability, checks, review decision.
+  - `ref` (Ref; text; required)
+- `find_pr` (reads): Finds the open pull request from a branch of the repo.
+  - `repo` (Repo; text)
+  - `branch` (Branch; text; required)
+- `list_prs` (reads): Lists open pull requests in a repo.
+  - `repo` (Repo; text)
+- `pr_reviews` (reads): Lists a pull request's reviews, oldest first.
+  - `ref` (Ref; text; required)
+- `read_file` (reads): Reads a text file from a repo at a branch or commit (default: the default branch).
+  - `repo` (Repo; text)
+  - `path` (Path; text; required)
+  - `ref` (Ref; text)
+- `comment` (writes): Posts a comment on an issue or PR.
+  - `ref` (Ref; text; required)
+  - `body` (Body; text (can be long); required)
+- `add_labels` (writes): Adds labels to an issue or PR.
+  - `ref` (Ref; text; required)
+  - `labels` (Labels; list of string; required)
+- `remove_label` (writes): Removes a label from an issue or PR (no error when it isn't there).
+  - `ref` (Ref; text; required)
+  - `label` (Label; text; required)
+- `assign` (writes): Assigns people to an issue or PR (default: the connector's own login).
+  - `ref` (Ref; text; required)
+  - `logins` (Logins; list of string)
+- `unassign` (writes): Removes people from an issue or PR (default: the connector's own login).
+  - `ref` (Ref; text; required)
+  - `logins` (Logins; list of string)
+- `close_issue` (writes): Closes an issue as completed or not planned.
+  - `ref` (Ref; text; required)
+  - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`)
+- `create_issue` (writes): Opens an issue.
+  - `repo` (Repo; text)
+  - `title` (Title; text; required)
+  - `body` (Body; text (can be long); required)
+  - `labels` (Labels; list of string)
+- `create_pr` (writes): Opens a pull request from a pushed branch (or returns the one already open from it).
+  - `repo` (Repo; text)
+  - `head` (Head; text; required)
+  - `base` (Base; text)
+  - `title` (Title; text; required)
+  - `body` (Body; text (can be long); required)
+  - `draft` (Draft; true or false; default `false`)
+- `approve_pr` (writes): Approves a pull request with a review.
+  - `ref` (Ref; text; required)
+  - `body` (Body; text (can be long))
+- `merge_pr` (writes): Merges a pull request when GitHub says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch. With sha, only if the head is still that commit.
+  - `ref` (Ref; text; required)
+  - `sha` (Sha; text)
+  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+- `close_pr` (writes): Closes a pull request without merging, with an optional comment.
+  - `ref` (Ref; text; required)
+  - `comment` (Comment; text)
+- `reopen_issue` (writes): Reopens a closed issue.
+  - `ref` (Ref; text; required)
+- `update_issue` (writes): Changes an issue's or PR's title or body (or both). Cancelling the item puts the old ones back.
+  - `ref` (Ref; text; required)
+  - `title` (Title; text)
+  - `body` (Body; text (can be long))
+- `delete_comment` (writes): Deletes a comment (by id) on an issue or PR.
+  - `ref` (Ref; text; required)
+  - `id` (Id; whole number; required)
+- `delete_branch` (writes): Deletes a branch in a configured repo. Never the default branch.
+  - `repo` (Repo; text)
+  - `branch` (Branch; text; required)
 
 ### `azure-devops`: Azure DevOps
 
@@ -196,6 +285,93 @@ When a taken item changes, by default: `ignore`.
 
 Each check returns every match, so a trigger notices when an item it took leaves its search and comes back: `whenBack` (`new`, the default, runs it again as a new item; `ignore`).
 
+Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input` is the fields under each):
+- `repos` (reads): Lists the project's repos on this connection: project/repo, short name, default branch and local checkout path. Empty when the project has no repos.
+- `repo_info` (reads): Reads a repo's settings on Azure DevOps: default branch and whether it's private.
+  - `repo` (Repo; text)
+- `list_labels` (reads): Lists the tags work items can have in a repo: name, color and description.
+  - `repo` (Repo; text)
+- `account_repos` (reads): Lists the repos the signed-in account can reach on Azure DevOps: project/repo, private, default branch.
+- `viewer` (reads): The Azure DevOps login the connector works as.
+- `co_author` (reads): Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null.
+- `get_issue` (reads): Reads an work item: title, body, tags, assignees, state.
+  - `ref` (Ref; text; required)
+- `list_comments` (reads): Lists an work item's or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.
+  - `ref` (Ref; text; required)
+  - `access` (Access; true or false)
+- `list_issues` (reads): Lists work items in a repo's project, optionally with a label.
+  - `repo` (Repo; text)
+  - `label` (Label; text)
+  - `state` (State; one of `"open"` (open), `"closed"` (closed), `"all"` (all); default `"open"`)
+- `search_issues` (reads): Searches open work items in a repo's project with the trigger search's qualifiers (e.g. 'label:bug crash').
+  - `repo` (Repo; text)
+  - `query` (Query; text; required)
+- `get_pr` (reads): Reads a pull request: branch, base, mergeability, checks, review decision.
+  - `ref` (Ref; text; required)
+- `find_pr` (reads): Finds the open pull request from a branch of the repo.
+  - `repo` (Repo; text)
+  - `branch` (Branch; text; required)
+- `list_prs` (reads): Lists open pull requests in a repo.
+  - `repo` (Repo; text)
+- `pr_reviews` (reads): Lists a pull request's reviews, oldest first.
+  - `ref` (Ref; text; required)
+- `read_file` (reads): Reads a text file from a repo at a branch or commit (default: the default branch).
+  - `repo` (Repo; text)
+  - `path` (Path; text; required)
+  - `ref` (Ref; text)
+- `comment` (writes): Posts a comment on an work item or PR.
+  - `ref` (Ref; text; required)
+  - `body` (Body; text (can be long); required)
+- `add_labels` (writes): Adds tags to an work item or PR.
+  - `ref` (Ref; text; required)
+  - `labels` (Labels; list of string; required)
+- `remove_label` (writes): Removes a label from an work item or PR (no error when it isn't there).
+  - `ref` (Ref; text; required)
+  - `label` (Label; text; required)
+- `assign` (writes): Assigns people to an work item or PR (default: the connector's own login).
+  - `ref` (Ref; text; required)
+  - `logins` (Logins; list of string)
+- `unassign` (writes): Removes people from an work item or PR (default: the connector's own login).
+  - `ref` (Ref; text; required)
+  - `logins` (Logins; list of string)
+- `close_issue` (writes): Closes an work item as completed or not planned.
+  - `ref` (Ref; text; required)
+  - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`)
+- `create_issue` (writes): Opens an work item.
+  - `repo` (Repo; text)
+  - `title` (Title; text; required)
+  - `body` (Body; text (can be long); required)
+  - `labels` (Labels; list of string)
+- `create_pr` (writes): Opens a pull request from a pushed branch (or returns the one already open from it).
+  - `repo` (Repo; text)
+  - `head` (Head; text; required)
+  - `base` (Base; text)
+  - `title` (Title; text; required)
+  - `body` (Body; text (can be long); required)
+  - `draft` (Draft; true or false; default `false`)
+- `approve_pr` (writes): Approves a pull request with a review.
+  - `ref` (Ref; text; required)
+  - `body` (Body; text (can be long))
+- `merge_pr` (writes): Merges a pull request when Azure DevOps says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch. With sha, only if the head is still that commit.
+  - `ref` (Ref; text; required)
+  - `sha` (Sha; text)
+  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+- `close_pr` (writes): Closes a pull request without merging, with an optional comment.
+  - `ref` (Ref; text; required)
+  - `comment` (Comment; text)
+- `reopen_issue` (writes): Reopens a closed work item.
+  - `ref` (Ref; text; required)
+- `update_issue` (writes): Changes an work item's or PR's title or body (or both). Cancelling the item puts the old ones back.
+  - `ref` (Ref; text; required)
+  - `title` (Title; text)
+  - `body` (Body; text (can be long))
+- `delete_comment` (writes): Deletes a comment (by id) on an work item or PR.
+  - `ref` (Ref; text; required)
+  - `id` (Id; whole number; required)
+- `delete_branch` (writes): Deletes a branch in a configured repo. Never the default branch.
+  - `repo` (Repo; text)
+  - `branch` (Branch; text; required)
+
 ### `mcp`: MCP server
 
 Any MCP server, by command (stdio) or URL (HTTP). Its tools become this connector's tools.
@@ -220,6 +396,8 @@ Settings (`config`):
 
 It can't be a trigger; steps use it through actions and grants.
 
+Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.
+
 ### `web-search`: Web search
 
 Search the web and read pages, with domain limits and a per-item search limit.
@@ -237,6 +415,8 @@ Settings (`config`):
 
 It can't be a trigger; steps use it through actions and grants.
 
+Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.
+
 ### `webhook`: Webhook
 
 Post messages to a Discord, Slack, Teams or other incoming webhook.
@@ -249,6 +429,8 @@ Settings (`config`):
 
 It can't be a trigger; steps use it through actions and grants.
 
+Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.
+
 ### `discord`: Discord
 
 Post notices to a Discord channel through its webhook.
@@ -259,6 +441,8 @@ Settings (`config`):
 - `username` (Post as; text): Optional. The name shown on Night Shift's posts in the channel. Left empty, the webhook's own name is used.
 
 It can't be a trigger; steps use it through actions and grants.
+
+Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.
 
 ### `email`: Email (SMTP)
 
@@ -278,6 +462,8 @@ Settings (`config`):
 
 It can't be a trigger; steps use it through actions and grants.
 
+Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.
+
 ### `freshdesk`: Freshdesk
 
 A Freshdesk helpdesk: tickets in, notes and replies out.
@@ -296,6 +482,8 @@ Take in (a connector trigger's `query`). Checking it uses no AI:
 Items from it can be answered with the `reply-to-source` action.
 
 When a taken item changes, by default: `append`.
+
+Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.
 
 ### `slack`: Slack
 
@@ -322,6 +510,8 @@ Items from it can get an emoji reaction with the `react-to-source` action.
 
 When a taken item changes, by default: `append`.
 
+Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.
+
 ### `script`: Script
 
 Runs a program or script of yours on each check and takes in the work items it prints. No AI is used.
@@ -340,6 +530,8 @@ Take in (a connector trigger's `query`). Checking it uses no AI:
 - `args` (Extra arguments; list of string): Words added after the connector's own Arguments for this pipeline, e.g. a queue name, so one script can feed several pipelines. Leave it empty to add none.
 
 When a taken item changes, by default: `ignore`.
+
+Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.
 
 ## Functions
 
