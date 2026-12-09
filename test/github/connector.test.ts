@@ -182,8 +182,8 @@ describe("GitHub connector tools", () => {
     expect(f.issues.get(`${A}#1`)).toMatchObject({ state: "closed", labels: ["ai-ready"] });
   });
 
-  it("sets an issue's type in an organization's repo, and says how to put the old one back", async () => {
-    f.issueTypes.set(A.split("/")[0]!, [
+  it("sets an issue's type in a repo that has types, and says how to put the old one back", async () => {
+    f.issueTypes.set(A, [
       { name: "Task", description: "A piece of work" },
       { name: "Bug", description: "Something broken" },
       { name: "Feature", description: "A new ability" },
@@ -204,7 +204,7 @@ describe("GitHub connector tools", () => {
     expect(await impl.call("get_issue", { ref: c.ref })).toMatchObject({ type: "Bug" });
   });
 
-  it("a user's repo has no issue types, and a pull request takes none", async () => {
+  it("a repo without issue types lists none, and a pull request takes none", async () => {
     f.addPR({ repo: A, number: 4 });
     f.addIssue(A, 4, { isPR: true });
     const { impl } = await connector();
