@@ -326,7 +326,8 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   loop back go round the boxes. It changes only where the boxes are, in the draft: **Discard**
   undoes it, **Save** keeps it.
 - **Draw a line** by dragging from an output's dot onto a step. Select a line to see it or
-  delete it.
+  delete it: press **Delete** (or **Backspace**) while it is selected, or use **Delete line** in
+  the inspector. **Discard** brings it back.
 - **Edit a step** in the inspector on the right: its settings by kind (below), **Fields it
   writes**, **Connections it may read** and **Model** for AI steps, **Pause before this step**,
   and **Where it goes** (which step each output leads to). **Edit as JSON** shows the whole step;

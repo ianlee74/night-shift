@@ -169,6 +169,23 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const problems = (draft ? checked : live.data?.problems) ?? [];
   const flagged = useMemo(() => new Set(problems.filter((x) => x.level === "error" && x.at).map((x) => x.at!)), [problems]);
 
+  // Delete / Backspace removes the selected line (Edit mode, not while typing or in a dialog).
+  useEffect(() => {
+    if (mode !== "edit" || sel?.kind !== "edge" || modal || !p) return;
+    const edge = sel.edge;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== "Delete" && ev.key !== "Backspace") return;
+      if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const t = ev.target as HTMLElement | null;
+      if (t?.closest("input, textarea, select, [contenteditable], [role=dialog], dialog, .modal")) return;
+      ev.preventDefault();
+      setDraft({ ...structuredClone(p), edges: p.edges.filter((e) => !(e.from === edge.from && e.to === edge.to && (e.output ?? "") === (edge.output ?? ""))) });
+      setSel(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mode, sel, modal, p]);
+
   if (saved.error) return <Err error={saved.error} />;
   if (!p) return <Loading />;
   const update = (fn: (x: Pipeline) => Pipeline) => setDraft(fn(structuredClone(p)));
