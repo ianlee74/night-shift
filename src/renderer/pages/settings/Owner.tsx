@@ -15,6 +15,7 @@ interface Owner {
 interface NotifySettings {
   enabled: boolean;
   quiet: { from: string; to: string } | null;
+  flash: boolean;
 }
 
 const VARS = "{question}, {title}, {id}, {pipeline}, {url}";
@@ -126,6 +127,7 @@ function DesktopNotices() {
       ) : (
         <div className="row">
           <Toggle on={d.enabled} disabled={act.busy} onChange={(v) => set({ enabled: v })} label="Show a Windows notification" />
+          <Toggle on={d.flash} disabled={act.busy} onChange={(v) => set({ flash: v })} label="Flash the taskbar button" />
           <Toggle on={!!d.quiet} disabled={act.busy || !d.enabled} onChange={(v) => set({ quiet: v ? { from: "22:00", to: "07:00" } : null })} label="Quiet hours" />
           {d.quiet && (
             <>
@@ -141,7 +143,7 @@ function DesktopNotices() {
           )}
         </div>
       )}
-      <p className="dim small">Shown when something needs you, a provider needs a sign-in, or a step fails. During quiet hours they are held and arrive as one when the hours end.</p>
+      <p className="dim small">The taskbar button flashes while something needs you and the window is in the background. Notifications are shown when something needs you, a provider needs a sign-in, or a step fails. During quiet hours they are held and arrive as one when the hours end.</p>
       <Err error={s.error ?? act.error} />
     </div>
   );

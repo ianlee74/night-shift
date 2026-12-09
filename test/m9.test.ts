@@ -103,3 +103,22 @@ describe("window state", () => {
     expect(loadWindowState(file, screen)).toEqual({ width: 1280, height: 820 });
   });
 });
+
+describe("notifier attention", () => {
+  it("reports open needs and the flash setting only when they change", () => {
+    const f = fakeStore();
+    const got: { count: number; flash: boolean }[] = [];
+    const n = new Notifier(f.store, () => {}, () => 0, (a) => got.push(a));
+    n.refreshAttention();
+    n.refreshAttention();
+    f.needs.push({ id: 1, work_id: 1, question: "ok?" });
+    n.onTopic("needs.changed", {});
+    n.setSettings({ flash: false });
+    expect(got).toEqual([
+      { count: 0, flash: true },
+      { count: 1, flash: true },
+      { count: 1, flash: false },
+    ]);
+    n.stop();
+  });
+});
