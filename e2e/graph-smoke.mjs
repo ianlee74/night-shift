@@ -182,6 +182,12 @@ try {
     assert.ok(renamed.edges.some((e) => e.from === "kind" && e.output === "other" && e.to === "pause"), "the renamed step keeps its line");
     assert.ok(!renamed.edges.some((e) => e.to === "wait" || e.from === "wait"), "no line points at the old id");
 
+    // A trigger shows Name and Id first, without opening anything.
+    await page.getByTestId("node-inbox").click();
+    await page.getByTestId("trigger-name").waitFor();
+    await page.getByTestId("id-input").waitFor();
+    assert.equal(await page.getByTestId("trigger-name").inputValue(), "New notes");
+
     // A test item from the canvas stops before the action; its Work page lets it go on.
     await page.getByTestId("mode-live").click();
     await page.getByTestId("open-test").click();
