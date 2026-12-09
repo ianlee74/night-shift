@@ -20,6 +20,7 @@ import { branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedM
 import { ERROR, NEEDS_YOU, outputsOf, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { pruneTranscripts, retentionDays } from "./retention.js";
+import { pruneWorkspaceFolders, removeEmptyDirs, removeIfEmpty } from "./workspace-folders.js";
 import { fillTemplate, fillValue, pick, testRule, type RuleEnv } from "./rules.js";
 import { Runs, type BranchRow } from "./runs.js";
 import { FINAL, scrub, Store, type NeedsRow, type Stage, type WorkRow } from "./store.js";
@@ -119,6 +120,7 @@ export class Engine {
   private readonly held = new Set<number>();
   /** Chats into a build's session, by item. */
   private readonly chatting = new Map<number, AbortController>();
+  private readonly undoing = new Set<number>();
   private readonly graphs = new Map<string, PipelineConfig>();
 
   constructor(private readonly d: EngineDeps) {
@@ -419,6 +421,8 @@ export class Engine {
       const t = pruneTranscripts(this.store, this.d.home, this.clock(), retentionDays(this.store), (id) => busy.has(id));
       const l = this.runs.pruneLogs(this.logDays);
       this.pruneFailedWorktrees(busy);
+      const f = pruneWorkspaceFolders(this.store, this.d.home, (id) => busy.has(id) || this.chatting.has(id) || this.undoing.has(id));
+      if (f.removed) this.log(`retention: removed ${f.removed} empty workspace folder(s)`);
       if (t.removed || l.ai || l.tools || l.steps) this.log(`retention: removed ${t.removed} transcript folder(s), ${l.ai} AI log(s), ${l.tools} tool log(s), ${l.steps} step log(s)`);
       return { transcripts: t, logs: l };
     } catch (e) {
@@ -1529,14 +1533,28 @@ ${shape}`,
   private async cleanup(id: number) {
     const w = this.store.work(id);
     const g = w && this.graphOf(w);
-    if (!g) return;
+    if (!g) {
+      this.removeItemFolders(id);
+      return;
+    }
     for (const s of g.steps) {
       const ws = this.state(id, s.id).get<GitWorkspace>("ws");
       if (!ws) continue;
       const r = await removeGitWorkspace(ws);
       this.store.event(id, "log", r.removed ? `Removed the worktree ${ws.dir}` : `Kept the worktree ${ws.dir}: ${r.why}`);
+      if (r.removed) removeIfEmpty(path.dirname(ws.dir));
     }
+    this.removeItemFolders(id);
     this.store.update(id, { cleaned: 1 });
+  }
+
+  /** Removes the empty folders under `workspaces/<id>` (never one holding a file or a kept worktree). */
+  private removeItemFolders(id: number) {
+    try {
+      removeEmptyDirs(path.join(this.d.home, "workspaces", String(id)));
+    } catch (e) {
+      this.log(`folders ${id}: ${(e as Error).message}`);
+    }
   }
 
   // ───────────────────────── triggers ─────────────────────────
@@ -2051,6 +2069,7 @@ ${shape}`,
     this.track(
       settled(steps)
         .then(() => this.undoAll(id))
+        .then(() => this.removeItemFolders(id))
         .then(() => {
           if (!o.again) return;
           try {
@@ -2081,6 +2100,15 @@ ${shape}`,
   }
 
   private async undoAll(id: number, linksOnly = false) {
+    this.undoing.add(id);
+    try {
+      await this.undoAllNow(id, linksOnly);
+    } finally {
+      this.undoing.delete(id);
+    }
+  }
+
+  private async undoAllNow(id: number, linksOnly: boolean) {
     const w = this.store.work(id)!;
     if (!linksOnly) {
       const g = this.graphOf(w);
