@@ -40,6 +40,8 @@ export interface Step {
   mode?: "text" | "agent";
   workspace?: { type: "folder" } | { type: "git"; connector: string; repo?: string; branchPrefix?: string } | { type: "repo"; connector: string; repo?: string };
   tools?: string[];
+  /** Agent AI Work: plugin skills it may use (plugin@marketplace:skill, plugin@marketplace, or all). */
+  skills?: string[];
   function?: string;
   connector?: string;
   tool?: string;

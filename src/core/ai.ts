@@ -102,6 +102,7 @@ function runRequestLog(r: ProviderRunRequest, provider: string, model?: string) 
     allowedTools: r.allowedTools,
     deniedTools: r.deniedTools ?? [],
     addDirs: r.addDirs ?? [],
+    skills: (r.skills ?? []).map((s) => s.id),
     // Names only: values may be secrets.
     env: Object.keys(r.env ?? {}),
     mcpServers: Object.keys(r.mcpServers ?? {}),
@@ -623,7 +624,7 @@ export class AiGateway {
    * Picks the first available candidate able to make this kind of call. A step reached because an
    * earlier one was held stands in for it (marked as failover, within the step's daily cap).
    */
-  private async route(kind: CallKind, task: string, r: RouteReq, meta: CallMeta, jsonSchema?: object): Promise<Picked & { reason: string }> {
+  private async route(kind: CallKind, task: string, r: RouteReq, meta: CallMeta, jsonSchema?: object, skills = false): Promise<Picked & { reason: string }> {
     const scope = this.scopeBlocked(meta.pipeline, meta.project);
     if (scope) throw scope;
     const list = this.candidates(task, r);
@@ -645,7 +646,7 @@ export class AiGateway {
           continue;
         }
       }
-      const got = await this.tryChoice(kind, ch, skipped, jsonSchema);
+      const got = await this.tryChoice(kind, ch, skipped, jsonSchema, skills);
       if (!got) continue;
       const failoverFrom = heldBy && heldBy !== got.cfg.id ? heldBy : undefined;
       const label = `${got.cfg.name}${got.model ? ` / ${got.model}` : ""}`;
@@ -662,7 +663,7 @@ export class AiGateway {
   }
 
   /** One candidate, or why not (added to `skipped`). */
-  private async tryChoice(kind: CallKind, ch: Choice, skipped: Skip[], jsonSchema?: object): Promise<Picked | null> {
+  private async tryChoice(kind: CallKind, ch: Choice, skipped: Skip[], jsonSchema?: object, skills = false): Promise<Picked | null> {
     const cfg = this.store.getConfig("provider", ch.provider);
     if (!cfg) {
       skipped.push({ text: `${ch.provider} isn't set up` });
@@ -676,6 +677,10 @@ export class AiGateway {
     const impl = await this.instance(cfg);
     if (kind === "run" && !impl.run) {
       skipped.push({ text: `${cfg.name} can't do agent runs` });
+      return null;
+    }
+    if (kind === "run" && skills && !impl.loadsSkills) {
+      skipped.push({ text: `${cfg.name} can't use plugin skills` });
       return null;
     }
     if (kind === "image" && !impl.generateImage) {
@@ -825,7 +830,7 @@ export class AiGateway {
         pinned = true;
       }
     }
-    const picked = await this.route("run", meta.task ?? "build", routeReq, meta);
+    const picked = await this.route("run", meta.task ?? "build", routeReq, meta, undefined, !!req.skills?.length);
     const { cfg, impl, model, reason } = picked;
     // A session kept on its stand-in is still failover work (and stays there next time).
     const failoverFrom = picked.failoverFrom ?? (pinned && cfg.id === owner!.provider ? owner!.failoverFrom! : undefined);

@@ -15,6 +15,9 @@ import { ANTHROPIC_PRICES_COPY, byVersionDesc, claudeIdOf, readAnthropicPrices, 
  * - A separate `configDir` (CLAUDE_CONFIG_DIR) is another account's sign-in.
  * - Nothing prompts: `dontAsk` mode denies anything not on the run's allow list.
  * - Programs are spawned with argument arrays, never a shell.
+ * - A run with plugin skills gets each staged plugin with `--plugin-dir` and the Skill tool, and
+ *   reads only project and local settings, so plugins and skills installed in the account's own
+ *   Claude Code aren't loaded with them.
  */
 
 /** One row of Claude Code's own model list (the Agent SDK's `supportedModels()`). */
@@ -79,7 +82,34 @@ async function* idle(signal: AbortSignal): AsyncGenerator<never> {
 const LIST_TIMEOUT_MS = 60_000;
 
 export const DEFAULT_RUN_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"];
-const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch"]);
+const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Skill"]);
+
+/**
+ * The start of a run's `claude -p` arguments: the session, folders, permissions, tools and, for a
+ * run with plugin skills, the staged plugins. Dry runs keep only read-only tools.
+ */
+export function runArgs(req: Pick<ProviderRunRequest, "sessionId" | "addDirs" | "tools" | "allowedTools" | "deniedTools" | "dryRun" | "skills">, resume: boolean): string[] {
+  const base = (t: string) => t.replace(/\(.*$/, "");
+  const skills = req.skills ?? [];
+  const asked = skills.length ? [...req.tools, "Skill"] : req.tools;
+  const askedAllowed = skills.length ? [...req.allowedTools, "Skill"] : req.allowedTools;
+  const tools = req.dryRun ? asked.filter((t) => READ_ONLY_TOOLS.has(base(t))) : asked;
+  const allowed = req.dryRun ? askedAllowed.filter((t) => !/^[A-Z]/.test(t) || READ_ONLY_TOOLS.has(base(t))) : askedAllowed;
+  const args = ["-p", "--output-format", "stream-json", "--verbose"];
+  if (resume) args.push("--resume", req.sessionId);
+  else args.push("--session-id", req.sessionId);
+  if (req.addDirs?.length) args.push("--add-dir", ...req.addDirs);
+  if (skills.length) {
+    // Only the staged plugins: the account's own plugins and personal skills come from its user settings.
+    args.push("--setting-sources", "project,local");
+    for (const d of new Set(skills.map((s) => s.pluginDir))) args.push("--plugin-dir", d);
+  }
+  args.push("--permission-mode", "dontAsk", "--permission-prompts", "none");
+  args.push("--tools", [...new Set(tools.map(base))].join(","));
+  if (allowed.length) args.push("--allowedTools", [...new Set(allowed)].join(","));
+  if (req.deniedTools?.length) args.push("--disallowedTools", req.deniedTools.join(","));
+  return args;
+}
 
 interface Cfg {
   command?: string[];
@@ -208,6 +238,7 @@ export default defineProvider({
     return {
       sessionScope: () => `claude-code:${cfg.configDir ? path.resolve(cfg.configDir).toLowerCase() : "default"}`,
       eventsOf,
+      loadsSkills: true,
       /**
        * Continues a session by hand: `claude --resume <id>` in a console window of its own, in the
        * work's folder, with this instance's account. The same session, not a fork.
@@ -343,16 +374,7 @@ export default defineProvider({
     }
 
     function runOnce(req: ProviderRunRequest, e: NodeJS.ProcessEnv, resume: boolean): Promise<RunOutcome> {
-      const tools = req.dryRun ? req.tools.filter((t) => READ_ONLY_TOOLS.has(t.replace(/\(.*$/, ""))) : req.tools;
-      const allowed = req.dryRun ? req.allowedTools.filter((t) => !/^[A-Z]/.test(t) || READ_ONLY_TOOLS.has(t.replace(/\(.*$/, ""))) : req.allowedTools;
-      const args = ["-p", "--output-format", "stream-json", "--verbose"];
-      if (resume) args.push("--resume", req.sessionId);
-      else args.push("--session-id", req.sessionId);
-      if (req.addDirs?.length) args.push("--add-dir", ...req.addDirs);
-      args.push("--permission-mode", "dontAsk", "--permission-prompts", "none");
-      args.push("--tools", [...new Set(tools.map((t) => t.replace(/\(.*$/, "")))].join(","));
-      if (allowed.length) args.push("--allowedTools", allowed.join(","));
-      if (req.deniedTools?.length) args.push("--disallowedTools", req.deniedTools.join(","));
+      const args = runArgs(req, resume);
       let mcpFile: string | null = null;
       if (Object.keys(req.mcpServers).length) {
         mcpFile = path.join(path.dirname(req.transcriptPath), `mcp-${req.sessionId}-${process.pid}-${Date.now()}.json`);

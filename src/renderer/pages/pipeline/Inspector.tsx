@@ -95,6 +95,47 @@ function List({ value, onChange, placeholder, testid }: { value: string[]; onCha
   );
 }
 
+interface SkillInfo {
+  id: string;
+  name: string;
+  description: string;
+}
+
+/** An agent step's plugin skills: every installed skill, or the ones ticked. */
+function SkillPicker({ value, onChange }: { value: string[]; onChange(v: string[]): void }) {
+  const list = useCall<{ skills: SkillInfo[] }>("plugin.list");
+  const skills = list.data?.skills ?? [];
+  const all = value.includes("all");
+  // Picks the list doesn't show as a skill (a whole plugin, or one no longer installed) stay as written.
+  const other = value.filter((v) => v !== "all" && !skills.some((k) => k.id === v));
+  return (
+    <div className="pc-rows" data-testid="skill-picker">
+      <Toggle on={all} label="Every installed skill" onChange={(on) => onChange(on ? ["all"] : [])} />
+      {!all && (
+        <>
+          {list.error && <span className="bad small">{list.error}</span>}
+          {list.data && !skills.length && <span className="dim small">No plugin skills installed. Add a marketplace and install plugins in Settings → Plugins.</span>}
+          {skills.map((k) => (
+            <label key={k.id} className="toggle" title={k.description}>
+              <input type="checkbox" style={{ flexShrink: 0 }} checked={value.includes(k.id)} onChange={(e) => onChange(e.target.checked ? [...value, k.id] : value.filter((v) => v !== k.id))} />
+              <span className="mono">{k.name}</span>
+              {k.description && <span className="dim small"> {k.description.length > 90 ? `${k.description.slice(0, 87)}...` : k.description}</span>}
+            </label>
+          ))}
+          {other.map((v) => (
+            <div className="pc-row" key={v}>
+              <span className="mono">{v}</span>
+              <button className="ghost" aria-label="Remove" onClick={() => onChange(value.filter((x) => x !== v))}>
+                ×
+              </button>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
 function Rules({ value, onChange }: { value: Rule[]; onChange(v: Rule[]): void }) {
   return (
     <div className="pc-rows">
@@ -494,6 +535,14 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 <Field label="Tools it may use" help="Empty for the defaults (file tools; in a git worktree also git status, diff, add and commit, never push; reading a local checkout: also git diff, log and show; Edit and Write reach only its scratch folder, outside the repo).">
                   <List value={s.tools ?? []} onChange={(tools) => set({ tools: tools.length ? tools : undefined })} placeholder="Bash(npm test:*)" />
                 </Field>
+                {s.mode === "agent" && (
+                  // A div, not a Field (a label): a click on the label or help mustn't tick a skill.
+                  <div className="field">
+                    <span className="field-label">Skills it may use</span>
+                    <SkillPicker value={s.skills ?? []} onChange={(skills) => set({ skills: skills.length ? skills : undefined })} />
+                    <span className="field-help dim">Plugin skills from Settings → Plugins. Only the ones picked are loaded, and only Claude Code accounts can use them. A skill still uses only the tools above.</span>
+                  </div>
+                )}
               </>
             )}
 

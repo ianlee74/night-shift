@@ -502,6 +502,29 @@ also gets the one its provider's Default model / Model for questions / Default i
   (web search's `WebSearch`/`WebFetch` with domain rules).
 - **Tools:** an agent build gets its step's `tools`, else Read/Glob/Grep/Edit/Write in its folder;
   in a git worktree, those plus git status/diff/log/add/commit (no push).
+- **Plugin skills** (`src/core/plugins.ts`): Night Shift keeps its own plugin cache in
+  `<home>/plugins/`, independent of any AI program's installed plugins:
+  - `marketplaces/<name>/`: a cloned marketplace repo (a folder marketplace is read in place).
+    Settings `plugins.marketplaces` and `plugins.installed` record them (source, commit).
+  - `sources/<marketplace>/<plugin>/`: a plugin with a git source of its own (`github`, `url`,
+    `git-subdir`), cloned at the marketplace's `sha` when it pins one. Other source types (npm,
+    command) aren't fetched. Relative sources must stay inside the marketplace.
+  - A plugin's skills: `skills/*/SKILL.md`, plus the `skills` paths its marketplace entry or
+    `plugin.json` lists (a skill folder or a folder of them); named by SKILL.md's `name`.
+  - A step's `skills` (`plugin@marketplace:skill`, `plugin@marketplace`, `all`; unambiguous
+    `plugin:skill` and `plugin`) are resolved when the pipeline is checked (missing ones are an
+    error) and again when the step runs (missing ones fail it). Each run gets `staged/<hash>/<plugin>/`:
+    a copy of the plugin with only the picked skills under `skills/`, its other files (scripts),
+    and a `plugin.json` of just name and version; hooks, `.mcp.json`, `.lsp.json`, agents,
+    commands, output styles, monitors and `settings.json` are left out. The hash covers the
+    plugin's files and the picks, so a copy is reused until either changes.
+  - The run request carries `skills` (`RunSkill`: id, name, description, skill folder, staged
+    plugin folder). Routing gives a run with skills only to providers with `loadsSkills`; others
+    are skipped ("can't use plugin skills"). Claude Code adds `Skill` to the tools and the allow
+    list, `--plugin-dir` for each staged plugin and `--setting-sources project,local`, so the
+    account's user-level plugins and personal skills aren't loaded. Claude Code's bundled skills
+    can't be listed ahead of time, so they stay available. Ask-me chats resume with the same
+    skills.
 - **Project workspace:** in a project with a `workspace`, a run also gets `--add-dir` for each
   folder, `Read(<folder>/**)` rules, and edit rules only for its own folder and the folders marked
   `write` (bare `Edit`/`Write` are replaced with path rules); the project's `shell` rules unless

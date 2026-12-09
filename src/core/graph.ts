@@ -110,6 +110,10 @@ export const Step = z
       ])
       .optional(),
     tools: z.array(z.string()).optional().describe("AI Work agents: the tools it may use."),
+    skills: z
+      .array(z.string().min(1))
+      .optional()
+      .describe("AI Work agents: plugin skills it may use, from Settings → Plugins: plugin@marketplace:skill, plugin@marketplace (all its skills), or all."),
     /** Agent builds: the step whose session a rework continues (defaults to this step). */
 
     // ── action / monitor ──
