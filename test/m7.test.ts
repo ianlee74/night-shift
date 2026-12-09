@@ -320,6 +320,27 @@ describe("Slack connector", () => {
     expect((await c.intake!.poll({ channels: ["C1"] }, null)).items).toHaveLength(2);
   });
 
+  it("with notMentioned, takes what the mentions pipeline leaves", async () => {
+    const sl = fakeSlack();
+    const t = Math.floor(Date.now() / 1000);
+    const chat = sl.say("C1", { ts: `${t - 50}.000100`, user: "U1", text: "the build is red again" });
+    const ask = sl.say("C1", { ts: `${t - 40}.000100`, user: "U1", text: "<@UBOT> how do I reset my password?" });
+    // A plain reply in a thread that started with a mention stays with the mentions side.
+    sl.say("C1", { ts: `${t - 30}.000100`, user: "U2", thread_ts: ask.ts, text: "me too" });
+    // An @mention part way down a plain thread is the mentions side's; the plain thread stays here.
+    const late = sl.say("C1", { ts: `${t - 20}.000100`, user: "U2", thread_ts: chat.ts, text: "<@UBOT> can you look?" });
+    const c = await open(slack, { baseUrl: await sl.url, socketMode: false }, { botToken: "xoxb-1" });
+    const rest = (await c.intake!.poll({ channels: ["C1"], notMentioned: true }, null)).items;
+    expect(rest.map((i) => [i.ref, i.body])).toEqual([[`C1:${chat.ts}`, "the build is red again"]]);
+    const asked = (await c.intake!.poll({ channels: ["C1"], mentions: true }, null)).items;
+    expect(asked.map((i) => i.ref)).toContain(`C1:${ask.ts}`);
+    expect(asked.map((i) => i.body)).not.toContain(chat.text);
+    // The plain thread's own item never takes the @mention reply as its request.
+    expect(rest[0]!.body).not.toBe(late.text);
+    // Both together: every message, as with neither.
+    expect((await c.intake!.poll({ channels: ["C1"], mentions: true, notMentioned: true }, null)).items).toHaveLength(2);
+  });
+
   it("takes channels by name, looking up their IDs, and says when a name isn't found", async () => {
     const sl = fakeSlack();
     const q = sl.say("C1", { ts: recent(), user: "U1", text: "help please" });

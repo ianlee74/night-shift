@@ -455,7 +455,7 @@ reconnecting, the trigger is checked on its interval like any other and both are
 | `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. Oldest first, at most 300 a check. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none). | ignore |
 | `azure-devops` | `search`: the same search language as `github` (see [Code hosts](#code-hosts-github-and-azure-devops)), such as `label:bug wit:Bug -label:wontfix`, turned into a WIQL query for work items and filters for pull requests. Open work items unless it says otherwise (`is:pr`, `is:closed`, `is:merged`, `state:any`, `type:any`). With no `repo:` (`project/repo`) it looks in the Azure DevOps projects of the pipeline's project's repos. Optional `wiql`: a WIQL condition added to the work item search, such as `[Microsoft.VSTS.Common.Priority] <= 2`. Oldest first, at most 300 work items a project. Items carry what GitHub's do, plus `type` and `status`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
-| `slack` | `channels`, `mentions` (only @mentions of the bot), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
+| `slack` | `channels`, `mentions` (only @mentions of the bot), `notMentioned` (only messages that don't @mention it), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
 | `script` | `args`: extra arguments for this pipeline, so one script can feed several pipelines. | ignore |
 
 `mcp`, `web-search`, `webhook`, `discord` and `email` can't be triggers; steps use them.
@@ -576,10 +576,11 @@ collapsed as outdated.
 **Slack threads are answered once.** Night Shift reads each thread and only starts work when someone
 other than the bot has asked since the bot last posted there. The bot's own replies never count as
 a change. A request is the thread's first message, or a later message that would start work on its
-own (an @mention of the bot, when the trigger is set to mentions). Other replies, like "thanks", are
+own (an @mention of the bot, when the trigger is set to mentions; a reply without one, when it's
+set to not mentioned). Other replies, like "thanks", are
 a change to the thread under `append` but never a new request, even with `new`. (Watching
-channels or DMs without mentions or an emoji, every message is a request, so with `new` the bot
-answers "thanks" too.) Because this comes
+channels or DMs without mentions, not mentioned or an emoji, every message is a request, so with
+`new` the bot answers "thanks" too.) Because this comes
 from the thread itself, stopping and starting the pipeline, restarting Night Shift, or a second
 pipeline on the same bot won't reply again. One exception: a thread started by the trigger emoji
 (`reaction`) isn't checked this way, because a reaction has no time to compare with.
@@ -1024,13 +1025,25 @@ a text AI Work step that drafts an answer (with **Connections it may read** on a
 connector) → **Reply to source** with `{result}`; for `other`, Reply to source with a fixed "Sorry"
 text.
 
+#### One pipeline for @mentions, another for everything else
+
+Give both pipelines a Slack trigger on the same connector and **Channels**. In the first, turn on
+**When the bot is mentioned** (`mentions: true`); in the second, **When the bot isn't mentioned**
+(`notMentioned: true`). A message counts as not mentioned when neither it nor its thread's first
+message @mentions the bot, so a thread that starts with a mention stays with the first pipeline,
+replies and all. An @mention part way down a plain thread is the first pipeline's request (heard
+through **Live updates**; history checks only see mentions in a thread's first message), while the
+second keeps answering that thread's other replies. Turning on both in one trigger takes every
+message, as turning on neither does. Direct messages aren't channel messages: they start work only
+with **Direct messages**.
+
 #### Follow-up questions in a thread
 
 Someone posts what they're doing; Night Shift replies with questions, and keeps asking in the
 thread until it has what it needs.
 
-- Slack trigger with **Channels** set and neither **When the bot is mentioned** nor **When this
-  emoji is added**, so every post in those channels starts work, and **When an item it took
+- Slack trigger with **Channels** set and none of **When the bot is mentioned**, **When the bot
+  isn't mentioned** or **When this emoji is added**, so every post in those channels starts work, and **When an item it took
   changes** set to **Start a new item** (`changedItems: new`), so each answer in the thread is a new item.
 - → an AI Decide step, "Given `data.conversation`, is anything still unanswered?", with outputs
   `ask` and `complete`.

@@ -511,8 +511,9 @@ Settings (`config`):
 - `notifyChannel` (Default notices channel; text): Optional. An action that calls send can name its own channel; this one is used when it doesn't, and by Send test message.
 
 Take in (a connector trigger's `query`). Checking it uses no AI:
-- `channels` (Channels; list of string): Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.
+- `channels` (Channels; list of string): Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions, not mentioned or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.
 - `mentions` (When the bot is mentioned; true or false): Start work only from messages that @mention the bot (plus any other triggers set here), instead of from every message in the channels.
+- `notMentioned` (When the bot isn't mentioned; true or false): Start work from messages in the channels that don't @mention the bot, in threads whose first message doesn't either. Pair it with another pipeline set to When the bot is mentioned: that one takes the mentions, this one everything else.
 - `reaction` (When this emoji is added; text): Start work when someone adds this emoji to a message, by its Slack name without colons, e.g. robot_face. When set, messages are no longer taken in just for being in the channels.
 - `dms` (Direct messages; true or false): Also start work from direct messages to the bot.
 - `allowedUsers` (Only these people; list of string): Only these people can start work, by member ID. Leave it empty to let anyone.
