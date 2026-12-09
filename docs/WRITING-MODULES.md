@@ -42,6 +42,7 @@ export const notes = {
   secretHelp: {},                     // e.g. { apiKey: "From Example → Settings → API keys." }
   secretWhen: {},                     // e.g. { apiKey: { auth: "key" } }: shown only while auth is "key"
   changedItems: "ignore",             // default for items that change after intake: ignore | new | append
+  wholeResults: false,                // true: each poll returns every match (a search), with `complete`
   configSchema: (z) => z.object({ dir: z.string().min(1) }),
   intakeQuery: (z) => z.object({ pattern: z.string().default("*.txt") }),  // what a trigger watches
   create(ctx) {                       // ctx: {id, name, config, secret, log, z, changed?}
@@ -105,6 +106,10 @@ connector like this (its README still describes the old notification settings).
   in the thread since the latest request). Night Shift never starts new work from it, in any
   pipeline; a change still reaches the item that took it under `append`.
 - **`cursor`** is yours: a timestamp or a page token. Night Shift saves it between polls.
+- **`complete`** (on the poll result), for a type with `wholeResults`: true only when the items are
+  every match right now (no page limit hit, no partial search). Night Shift then counts the items
+  it took that are missing, and a trigger can run one again when it comes back (`whenBack`). Leave
+  it out when unsure: nothing is then taken as gone.
 - **`intakeQuery`** is what a connector trigger's `query` looks like, drawn as a form (**Take in**).
 - **`itemData`** (on the type) describes what your items carry in `data`, field → one line, e.g.
   `{ labels: "Its labels when it was taken in, a list: data.labels contains 'bug'." }`. The trigger

@@ -47,6 +47,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `query` (Query; any value): (no description)
 - `intervalSec` (Interval sec; whole number, at least 5; default `300`): (no description)
 - `changedItems` (Changed items; one of `"ignore"` (ignore), `"new"` (new), `"append"` (append)): (no description)
+- `whenBack` (When back; one of `"new"` (new), `"ignore"` (ignore)): GitHub and Azure DevOps: an item it took that leaves its search and comes back. new (the default): run it again as a new item; ignore.
 - `everySec` (Every sec; whole number, at least 60): (no description)
 - `at` (At; list of string; default `[]`): (no description)
 - `days` (Days; any of `"mon"` (mon), `"tue"` (tue), `"wed"` (wed), `"thu"` (thu), `"fri"` (fri), `"sat"` (sat), `"sun"` (sun); default `[]`): (no description)
@@ -165,6 +166,8 @@ Items from it can be answered with the `reply-to-source` action.
 
 When a taken item changes, by default: `ignore`.
 
+Each check returns every match, so a trigger notices when an item it took leaves its search and comes back: `whenBack` (`new`, the default, runs it again as a new item; `ignore`).
+
 ### `azure-devops`: Azure DevOps
 
 An Azure DevOps organization: work items and pull requests matching a search as intake, and work item, pull request and repo tools in the projects it can reach.
@@ -187,6 +190,8 @@ Take in (a connector trigger's `query`). Checking it uses no AI:
 Items from it can be answered with the `reply-to-source` action.
 
 When a taken item changes, by default: `ignore`.
+
+Each check returns every match, so a trigger notices when an item it took leaves its search and comes back: `whenBack` (`new`, the default, runs it again as a new item; `ignore`).
 
 ### `mcp`: MCP server
 

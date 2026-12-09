@@ -92,6 +92,7 @@ export default defineConnector({
   // Each sign-in uses only its own secret and settings; the others are hidden while it's chosen.
   secretWhen: { token: { token: "secret" }, appKey: { token: "app" } },
   changedItems: "ignore",
+  wholeResults: true,
   itemData: {
     kind: "issue or pr.",
     repo: "The repo, owner/name.",
@@ -246,7 +247,7 @@ export default defineConnector({
      * A search that names no repo, org or user looks in the project's repos. In a project, only
      * the project's repos are taken, whatever the search names.
      */
-    async function pollSearch(search: string, repos: RepoEntry[]): Promise<IntakeItem[]> {
+    async function pollSearch(search: string, repos: RepoEntry[]): Promise<{ items: IntakeItem[]; complete: boolean }> {
       const g = await gh();
       const q = triggerQuery(search);
       let runs: { query: string; repo?: string }[];
@@ -260,8 +261,10 @@ export default defineConnector({
       const allowed = (repo: string) => !scoped || cfg.repos.some((x) => x.repo.toLowerCase() === repo.toLowerCase());
       const items: IntakeItem[] = [];
       const seen = new Set<string>();
+      let complete = true;
       for (const run of runs) {
         const found = await g.searchIssues(run.query, run.repo);
+        if (!found.complete) complete = false;
         for (const issue of found.sort((a, b) => a.created_at.localeCompare(b.created_at))) {
           const ref = refOf(issue.repo, issue.number);
           if (seen.has(ref) || !allowed(issue.repo)) continue;
@@ -275,7 +278,7 @@ export default defineConnector({
           });
         }
       }
-      return items;
+      return { items, complete };
     }
 
     // ───────────── tools ─────────────
@@ -474,7 +477,7 @@ export default defineConnector({
           const search = [q.search?.trim(), q.label ? `label:"${q.label}"` : ""].filter(Boolean).join(" ");
           if (!search) throw new Error("A GitHub trigger needs a search");
           const repos = q.repos?.length ? q.repos.map(repoOf) : cfg.repos;
-          return { items: await pollSearch(search, repos), cursor: null };
+          return { ...(await pollSearch(search, repos)), cursor: null };
         },
       },
 

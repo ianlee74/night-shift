@@ -64,6 +64,9 @@ export interface Issue {
   isPR?: boolean;
 }
 
+/** A search's issues, and whether they are every match. */
+export type SearchResult = Issue[] & { complete: boolean };
+
 export interface Comment {
   id: number;
   body: string;
@@ -118,8 +121,12 @@ export interface GitHub {
   fileText(repo: string, path: string, ref: string): Promise<string | null>;
 
   listIssues(repo: string, opts: { label?: string; state?: "open" | "closed" | "all" }): Promise<Issue[]>;
-  /** Issues and pull requests (isPR) matching a search query, oldest first (at most 300). With repo, the query is in that repo. */
-  searchIssues(query: string, repo?: string): Promise<Issue[]>;
+  /**
+   * Issues and pull requests (isPR) matching a search query, oldest first (at most 300). With repo,
+   * the query is in that repo. `complete` is false when more matched than were returned (the 300
+   * cap) or GitHub says the search timed out with partial results.
+   */
+  searchIssues(query: string, repo?: string): Promise<SearchResult>;
   /** A repo's labels. */
   listLabels(repo: string): Promise<{ name: string; color: string; description: string }[]>;
   /** The repos the signed-in account can reach (a GitHub App: its installation's repos). */
@@ -501,15 +508,19 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     },
     async searchIssues(query, repo) {
       const out: Issue[] = [];
+      let total = 0;
+      let partial = false;
       for (let page = 1; page <= 3; page++) {
-        const r = await json<{ items: RestIssue[] }>(
+        const r = await json<{ items: RestIssue[]; total_count?: number; incomplete_results?: boolean }>(
           "GET",
           `/search/issues?per_page=100&page=${page}&sort=created&order=asc&q=${encodeURIComponent(query)}`,
         );
         out.push(...r.items.map((i) => toIssue(repo ?? repoFromUrl(i.repository_url) ?? "", i)));
+        total = Math.max(total, r.total_count ?? 0);
+        if (r.incomplete_results) partial = true;
         if (r.items.length < 100) break;
       }
-      return out;
+      return Object.assign(out, { complete: !partial && out.length >= total && out.length < 300 });
     },
     async listLabels(repo) {
       return (await paged<{ name: string; color: string; description: string | null }>(`/repos/${repo}/labels`, 5)).map((l) => ({ name: l.name, color: l.color, description: l.description ?? "" }));

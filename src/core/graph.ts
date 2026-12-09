@@ -161,6 +161,15 @@ export const Trigger = z
     query: z.unknown().optional(),
     intervalSec: z.number().int().min(5).default(300),
     changedItems: z.enum(["ignore", "new", "append"]).optional(),
+    /**
+     * Connections whose intake returns every match (GitHub, Azure DevOps): what happens when an item
+     * this trigger took leaves its search and later comes back. "new" (the default there) runs it
+     * again as a new item.
+     */
+    whenBack: z
+      .enum(["new", "ignore"])
+      .optional()
+      .describe("GitHub and Azure DevOps: an item it took that leaves its search and comes back. new (the default): run it again as a new item; ignore."),
     /** Schedules: every N seconds, or at these times ("08:00") on these days. */
     everySec: z.number().int().min(60).optional(),
     at: z.array(z.string().regex(/^\d{2}:\d{2}$/)).default([]),

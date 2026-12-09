@@ -133,6 +133,7 @@ export function catalog(): string {
     if (m.replyable) push("Items from it can be answered with the `reply-to-source` action.", "");
     if (m.reactable) push("Items from it can get an emoji reaction with the `react-to-source` action.", "");
     if (m.changedItems) push(`When a taken item changes, by default: \`${m.changedItems}\`.`, "");
+    if (m.wholeResults) push("Each check returns every match, so a trigger notices when an item it took leaves its search and comes back: `whenBack` (`new`, the default, runs it again as a new item; `ignore`).", "");
   }
 
   push("## Functions", "", "Built in:", "");
