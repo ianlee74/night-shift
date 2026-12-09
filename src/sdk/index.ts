@@ -214,6 +214,12 @@ export interface ConnectorType {
    * on any other code host by changing only the connection.
    */
   codeHost?: CodeHostInfo;
+  /**
+   * Its tools, when they're the same for every connection of this type (the code hosts'). Lets the
+   * catalog and the pipeline designer name them before a connection is set up; a connection's own
+   * list (`connector.tools`) is still the one that counts.
+   */
+  toolList?(): ToolDef[];
   create(ctx: ConnectorInstanceCtx): ConnectorImpl | Promise<ConnectorImpl>;
 }
 

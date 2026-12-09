@@ -670,7 +670,8 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   With a pipeline's canvas open, the canvas registers itself (`useEditorHandle` in `lib.ts`) and a
   plain question sends `editor: {pipeline, config}`, the config as it is in the editor (unsaved
   changes included), in place of `pipeline.show`. The host then attaches it as `editor.pipeline`
-  with `connector.list` and `function.list`, always sends the catalog, adds the editing rules to
+  with `connector.list`, `function.list` and `connector.tools` (each connection's tools by id:
+  name, access, description; the error for one that can't be listed), always sends the catalog, adds the editing rules to
   the system prompt and asks for `changes: [{label, pipeline}]` (the whole pipeline as YAML) next
   to the answer. Each change is read with the editor's id and running state, positions filled in
   (`placeNew`), checked against `PipelineConfig` and the graph checker, and returned with its
@@ -691,7 +692,9 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   the conversation the answer landed in into a design and sends the brief as its first message. A `design` entry (`on: true|false`) marks where it
   starts and stops; while on, plain text goes to the host's design chat (`src/host/designer.ts`)
   instead of `assistant.ask`. That chat is the night-shift-pipeline skill run as an agent with only
-  Night Shift's own tools over the MCP bridge (read modules, examples and the catalog; write one
+  Night Shift's own tools over the MCP bridge (read modules, examples and the catalog; list an
+  existing connection's tools (`list_tools`, i.e. `connector.tools`) and the projects (with their
+  repos), connectors, presets and pipelines set up (`list_existing`); write one
   draft file into `<home>/pipelines`, checked at once with a dry-run `pipeline.import`). The panel
   calls `design.start` lazily with `{project, history, draft}` (the conversation so far, and the
   id of a draft written earlier in it, which the new chat may rewrite); the history and the
