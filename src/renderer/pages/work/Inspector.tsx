@@ -192,6 +192,14 @@ export function Inspector({
           {hold.startable ? " Start now runs its next step anyway." : ""}
         </p>
       )}
+      {/* Held back by its pipeline's "Most items at once" (the engine's note on the branch). */}
+      {!final &&
+        !hold &&
+        [...new Set(liveBranches.filter((b) => b.status === "ready" && b.reason?.startsWith("Waiting its turn")).map((b) => b.reason!))].map((reason) => (
+          <p key={reason} className="warn-box wk-hold" data-testid="work-turn">
+            {reason} Start now runs it anyway.
+          </p>
+        ))}
       {w.reason && !hold && !liveBranches.some((b) => b.status === "paused" && b.reason === w.reason) && <p className={w.stage === "failed" ? "bad-box" : "warn-box"}>{w.reason}</p>}
       {w.reason && hold && !/^Automation is off/.test(w.reason) && <p className="dim small">{w.reason}</p>}
       {w.outcome && <p className="dim">Outcome: {w.outcome}</p>}

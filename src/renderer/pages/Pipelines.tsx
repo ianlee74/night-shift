@@ -492,6 +492,18 @@ function PipelineInfo({ p, edit, onChange }: { p: Pipeline; edit: boolean; onCha
           <textarea value={p.description ?? ""} onChange={(e) => onChange({ description: e.target.value || undefined })} style={{ minHeight: 60 }} />
         </Field>
         <ProjectPick value={p.project} onChange={(project) => onChange({ project })} />
+        <Field label="Most items at once" help="More wait their turn, oldest first. Items waiting on you don't count. Left empty: no limit.">
+          <input
+            type="number"
+            className="mono"
+            min={1}
+            step={1}
+            value={p.maxItems ?? ""}
+            placeholder="No limit"
+            onChange={(e) => onChange({ maxItems: e.target.value ? Math.max(1, Math.floor(Number(e.target.value))) : undefined })}
+            data-testid="max-items"
+          />
+        </Field>
         <Field label="Retries (seconds before each)" help="A failing step tries again after these delays, then takes its error output.">
           <input
             className="mono"

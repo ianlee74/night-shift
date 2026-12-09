@@ -54,7 +54,7 @@ Every work item is in one stage. The app shows these names:
 
 | Stage | Shown as | Meaning |
 |---|---|---|
-| `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, the pause, the machine's limit, a provider or budget hold) or waiting on a monitor or a Wait step. |
+| `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, the pause, the machine's limit, its pipeline's **Most items at once**, a provider or budget hold) or waiting on a monitor or a Wait step. |
 | `needs_you` | Needs you | An Ask me, a failed step, a decision or an approval is waiting for you. |
 | `done` | Done | Every branch has ended. |
 | `failed` | Failed | Every branch has ended and at least one was stopped: you pressed **Stop branch** on a failed step or a question. **Retry** starts the stopped branches again. |
@@ -176,13 +176,15 @@ screen opened on its filter.
 
 The header shows its id, where it came from, its title, the **path** it took through the pipeline,
 its stage and pipeline, and where each live branch is ("at implement (running)"). When it is held,
-a box says why (pipeline stopped, everything paused, project paused). A branch paused before a step
+a box says why (pipeline stopped, everything paused, project paused, or waiting its turn under its
+pipeline's **Most items at once**). A branch paused before a step
 shows **Let it go on**.
 
 **Actions:**
 
 - **Retry:** runs a failed item's stopped branches again, or a step now instead of waiting for the next retry.
-- **Start now:** runs its next step now, even while its pipeline is stopped. The global pause, a
+- **Start now:** runs its next step now, even while its pipeline is stopped or already working on
+  its **Most items at once**. The global pause, a
   paused project and the machine's limit still hold it.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
@@ -354,7 +356,8 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   and **Where it goes** (which step each output leads to). **Edit as JSON** shows the whole step;
   **Delete step** removes it with its lines.
 - **Rename** a step or trigger by changing its **Id**: its lines and an Ask me step's chat step follow. `visits('old-id')` and `source == 'old-id'` in rules do not, so fix them by hand. Ids must be unique. Renaming a saved trigger restarts its check timer and keys, and items it made earlier can't **Run again**.
-- The pipeline's own settings (with nothing selected): **Name**, **Description**, **Project** and
+- The pipeline's own settings (with nothing selected): **Name**, **Description**, **Project**,
+  **Most items at once** (see [How many items at once](#how-many-items-at-once)) and
   **Retries (seconds before each)**.
 
 Edits to a running pipeline go live at once for new items. Items already running finish on the
@@ -399,6 +402,7 @@ pipelines:
     description: Slack questions answered, bugs filed.   # optional
     project: website          # optional
     running: false            # Start/Stop
+    maxItems: 3               # Most items at once; leave out for no limit
     retries: [60, 600]        # seconds before each retry of a failing step
     triggers: [...]           # what makes items
     steps: [...]              # what is done to them
@@ -821,6 +825,25 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
   `visits('implement') < 3` → `again`, otherwise → `visit limit exceeded`, drawn to an Ask me.
   There are no built-in loop caps; you design the limit.
 
+### How many items at once
+
+**Most items at once** (`maxItems`, with nothing selected on the canvas) is the most items one
+pipeline works on at the same time. Left empty, there is no limit. Triggers still take everything
+in; items over the limit wait before their first step, oldest first, and their page says
+"Waiting its turn".
+
+- **What counts:** an item from when its first step starts until it ends, including while it is in a
+  Wait step, between a monitor's checks, or between retries. Side-by-side branches count as one item.
+- **What doesn't:** an item that can't go on until you act: an Ask me, a question, an approval, a
+  failed step in Needs you, or a pause before a step. Its place goes to the next item. (An item with
+  another branch still going counts.) Once you answer, it goes on when there is a free place, ahead
+  of items that haven't started.
+- **Start now** skips the wait, so it can take the pipeline over its limit; that item counts.
+  Test items neither wait nor count.
+- A change to it takes effect at once. Lowering it stops nothing that is under way.
+
+To limit steps across all pipelines, use **Steps at once** (Settings → App).
+
 ### Errors, questions and restarts
 
 - **Retries:** a failing step waits and runs again: the step's `retries` if set, else the
@@ -1179,7 +1202,8 @@ are listed by `ns connector tools <id>`.
   shows its problem on the canvas and Home. `/check <pipeline>` checks its triggers now.
 - **Start is greyed out:** the pipeline has problems; open it and read the list under the canvas.
 - **Items sit at a step:** select the step in Live. They may be paused before it (**Let N paused
-  items go on**), waiting for a free slot (Settings → App → **Steps at once**), held by the pause, a
+  items go on**), waiting for a free slot (Settings → App → **Steps at once**), waiting their turn (the
+  pipeline's **Most items at once**), held by the pause, a
   paused project, a provider or a budget, or a monitor or Wait still waiting.
 - **The AI picks the wrong output:** sharpen the Decide step's prompt (say what belongs in each output),
   and try it with a test item.
@@ -1817,6 +1841,7 @@ value from standard input, never from the command line.
 - **Grant:** an AI step's read access to a connection (**Connections it may read**).
 - **Key:** what makes a schedule trigger's items unique, e.g. `{ref}`.
 - **Line (edge):** joins an output to the next step.
+- **Most items at once:** the most items a pipeline works on at the same time; items waiting on you don't count.
 - **Needs you:** an Ask me, a failed step, a decision or an approval waiting for you.
 - **Output:** a named way out of a step; every step also has `error` and `needs you`.
 - **Steps at once:** the machine's limit on steps running at the same time.

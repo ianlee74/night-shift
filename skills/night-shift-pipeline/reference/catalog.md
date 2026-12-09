@@ -37,6 +37,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `description` (Description; text (can be long)): (no description)
 - `project` (Project; text): The project it belongs to. Every pipeline has one; left out of a file, the import says which (ns pipeline import --project).
 - `running` (Running; true or false; default `false`): (no description)
+- `maxItems` (Max items; whole number, at least 1): Most items worked on at once; more wait their turn. Items waiting on you don't count. Left out: no limit.
 - `retries` (Retries; list of integer; default `[60,600]`): (no description)
 
 ### Trigger
