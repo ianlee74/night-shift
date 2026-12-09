@@ -614,6 +614,7 @@ export default defineConnector({
         throw new Error(`${ctx.name} has no tool "${tool}"`);
       },
       intake: {
+        live: () => socketState === "connected",
         async poll(q, cursor) {
           const wanted = (q ?? {}) as SlackQuery;
           // Named channels (#builds) become IDs, which is what messages and events carry.

@@ -71,6 +71,8 @@ export interface Principal {
 
 export class Gateway {
   private live = new Map<string, Promise<ConnectorImpl>>();
+  /** The instances already made, by the same keys, for questions that can't wait (`liveIntake`). */
+  private made = new Map<string, ConnectorImpl>();
 
   constructor(
     private readonly registry: Registry,
@@ -103,11 +105,30 @@ export class Gateway {
     const key = use !== undefined ? `${id}\n${pipeline}` : id;
     let p = this.live.get(key);
     if (!p) {
-      p = this.create(id, use);
-      this.live.set(key, p);
-      p.catch(() => this.live.delete(key));
+      const made = this.create(id, use);
+      p = made;
+      this.live.set(key, made);
+      made.then(
+        (i) => this.live.get(key) === made && this.made.set(key, i),
+        () => this.live.delete(key),
+      );
     }
     return p;
+  }
+
+  /**
+   * Whether the connector's intake, as this pipeline uses it, hears about new work live right now
+   * (see `intake.live`). False until its instance has been made, e.g. before the first check.
+   */
+  liveIntake(id: string, pipeline?: string): boolean {
+    const use = pipeline ? this.useFor(id, pipeline) : undefined;
+    const i = this.made.get(use !== undefined ? `${id}
+${pipeline}` : id);
+    try {
+      return !!i?.intake?.live?.();
+    } catch {
+      return false;
+    }
   }
 
   /** What the pipeline uses of this connector, when the connector's type takes such a setting and one is set. */
@@ -152,7 +173,10 @@ export class Gateway {
 
   private async drop(which: (key: string) => boolean) {
     const gone = [...this.live.entries()].filter(([key]) => which(key));
-    for (const [key] of gone) this.live.delete(key);
+    for (const [key] of gone) {
+      this.live.delete(key);
+      this.made.delete(key);
+    }
     await Promise.all(gone.map(([, p]) => p.then((i) => i.close?.()).catch(() => {})));
   }
 

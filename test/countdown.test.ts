@@ -12,6 +12,14 @@ describe("trigger countdown text", () => {
     expect(countdown({ last: null, next: null, checking: false }, on)).toBe(null);
     expect(countdown(undefined, on)).toBe(null);
   });
+  it("shows no countdown for a connection that hears about new work live", () => {
+    const live = { last: 0, next: 1_000_000 + 125_000, checking: false, live: true };
+    expect(countdown(live, on)).toBe(null);
+    expect(countdown({ ...live, next: 1_000_000 }, on)).toBe(null);
+    expect(countdown({ ...live, checking: true }, on)?.text).toBe("checking…");
+    expect(countdown(live, { ...on, paused: true })?.text).toBe("paused");
+    expect(countdown({ ...live, live: false }, on)?.text).toBe("next check 2:05");
+  });
   it("formats spans", () => {
     expect(span(59)).toBe("0:59");
     expect(span(3725)).toBe("1:02:05");

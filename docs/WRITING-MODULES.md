@@ -116,7 +116,10 @@ connector like this (its README still describes the old notification settings).
   `{ labels: "Its labels when it was taken in, a list: data.labels contains 'bug'." }`. The trigger
   panel and the rule editor list it, so people can sort items with a rule instead of a trigger per value.
 - **Push:** if the system can tell you when something changes (a file watcher, a socket), call
-  `ctx.changed()` and Night Shift polls soon. `poll` stays the source of truth.
+  `ctx.changed()` and Night Shift polls soon. `poll` stays the source of truth. Add
+  `intake.live()`, true while those notices are actually arriving (the socket is connected, the
+  watcher is running): the app then hides the trigger's **Check every** and countdown, while
+  polls still run at the interval as a catch-up.
 - **`toolList()`** (optional) returns the type's tools when they're the same for every connection.
   `module.list` then carries them, the catalog lists them and the pipeline designer can use them
   before a connection is set up. Leave it out when the tools depend on the settings; a
