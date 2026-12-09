@@ -1434,6 +1434,9 @@ module, built in or not. Writing modules is described in `docs/WRITING-MODULES.m
   - **Windows notifications:** **Show a Windows notification** when something needs you, a
     provider needs a sign-in, or a step fails. Clicking one opens the app on that page. Several
     within a minute arrive as one. **Quiet hours** hold them until the hours end.
+    **Flash the taskbar button** (on by default) makes the taskbar button flash while something
+    is waiting in Needs you and the window is in the background. It stops when you open the
+    window, and it ignores quiet hours and the notification setting.
 - **Theme:** Dark, Light or Follow Windows.
 - **Global pause:** **Pause all work** / **Resume all**.
 - **Starting and updates:** **Start Night Shift when I sign in to this PC** (it starts minimized

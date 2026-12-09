@@ -49,8 +49,8 @@ export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier;
     },
     "notify.set": {
       access: "write",
-      summary: 'Changes notification settings, e.g. {"enabled": true, "quiet": {"from": "22:00", "to": "07:00"}} (quiet null clears).',
-      run: (a: { enabled?: boolean; quiet?: { from: string; to: string } | null }) => d.notifier.setSettings(a ?? {}),
+      summary: 'Changes notification settings, e.g. {"enabled": true, "flash": true, "quiet": {"from": "22:00", "to": "07:00"}} (quiet null clears).',
+      run: (a: { enabled?: boolean; quiet?: { from: string; to: string } | null; flash?: boolean }) => d.notifier.setSettings(a ?? {}),
     },
     "update.settings": {
       access: "read",

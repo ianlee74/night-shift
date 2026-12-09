@@ -40,7 +40,9 @@ export type HostMessage =
   | { type: "secret"; id: number; op: SecretOp; name?: string; value?: string }
   | { type: "desktop"; id: number; op: DesktopOp; args?: unknown }
   /** A desktop notification; clicking it opens `page`. */
-  | { type: "notify"; title: string; body: string; page: string };
+  | { type: "notify"; title: string; body: string; page: string }
+  /** How many needs are open, and whether to flash the taskbar button for them. */
+  | { type: "attention"; count: number; flash: boolean };
 
 export interface PipeRequest {
   id: number;

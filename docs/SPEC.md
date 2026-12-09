@@ -553,7 +553,12 @@ ids.
     notifications. Clicking one opens the app on that page.
   - The first notice is sent at once; the rest within a minute are combined into one.
   - Quiet hours hold notices until they end.
-  - Settings: `notify.settings` / `notify.set`.
+  - Settings: `notify.settings` / `notify.set` (`enabled`, `quiet`, `flash`).
+  - Taskbar flash: the notifier posts `attention` (open needs count, `flash` setting) to main when
+    either changes. `src/main/attention.ts` flashes the taskbar button while needs are open, the
+    window is unfocused and it has been shown once (a hidden start waits); focus or zero needs
+    stops it. It ignores quiet hours and `notify.enabled`. Main sets the AppUserModelID
+    (`com.ianlee74.night-shift`, or the exe path in a dev run) so notifications show.
 - **The owner** (Settings → App → You, `owner.get` / `owner.set`): a name, and optionally a
   connector tool that each Ask me question is sent through (a Slack DM, an email). Its `input` may
   use `{question}`, `{title}`, `{id}`, `{pipeline}` and `{url}`. A failure is noted on the item and
