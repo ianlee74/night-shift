@@ -95,6 +95,13 @@ const TRIGGER_FIELDS = (t: Trigger) => ({ ...ITEM_FIELDS, ...t.writes, ...Object
 export function writesOf(s: Step): string[] {
   const out = new Set<string>([...Object.keys(s.writes), ...Object.keys(s.save)]);
   if (s.kind === "build" && !Object.keys(s.writes).length) out.add("result");
+  // fields the engine writes when the step runs
+  if (s.kind === "build" && s.mode === "agent") {
+    for (const f of ["result", "session", "workspace"]) out.add(f);
+    if (s.workspace?.type === "repo") for (const f of ["repo", "scratch"]) out.add(f);
+    if (s.workspace?.type === "git") for (const f of ["branch", "base", "repo", "head", "worktree"]) out.add(f);
+  }
+  if (s.kind === "action" && s.function === "git-push") for (const f of ["branch", "head", "repo", "base"]) out.add(f);
   return [...out];
 }
 
