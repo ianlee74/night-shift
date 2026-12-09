@@ -46,6 +46,8 @@ but doesn't start.
   connector not in it (`refuse`, a `GrantError`; `check()` lists it as an error), and narrows
   connectors that support it (GitHub: `pipelineSchema`/`forPipeline`) to the project's repos and
   access levels. Telling the owner isn't project-limited. Rules live in `src/core/projects.ts`.
+  `check()` also reports a step whose git or repo workspace names a repo outside the workspace (an
+  error) and a GitHub trigger whose search names one with `repo:` (a warning: it takes nothing from it).
 
 ## 2. Pipelines and runs
 
@@ -617,6 +619,9 @@ ids.
     --project <id> [--dry-run]` (into that project, or the one the file names) checks it against the file's own connectors and those already here, makes what's
     missing (existing connectors are kept as they are), stops the pipelines, and prints the
     secrets to set. A `nightShift: 1` file is refused.
+  - `ns pipeline copy <id> --project <id> [--name "…"]` (`pipeline.copy`) saves a copy of a
+    pipeline in a project: a fresh id from the name (taken ids get `-2`, `-3`…), stopped, the same
+    graph and connections; it returns the copy's problems in that project.
   - `ns pipeline test <id> "title"`, `ns pipeline start|stop|check <id>`, `ns overview`,
     `ns work step <run id>`, `ns work release <branch id>`.
   - Ask me: `ns ask list`, `ns answer <id> --choice C` (or `ns answer <id> "text"`),
@@ -685,7 +690,10 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   time and cost per step) and **Edit** (add steps, draw lines, Auto-arrange, an inspector per step; Save
   checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
   **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
-  opens the Assistant in design mode (below).
+  opens the Assistant in design mode (below). **Copy a pipeline…** calls `pipeline.copy`, opens the
+  copy in Edit and, when it went to another project, asks the Assistant (`askInAssistant`: a new
+  conversation, sent once that canvas is open so the editor's pipeline is attached) to review it
+  for the new project.
 - **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) and AI calls (`runs.list`).
 - **Settings:** connectors, providers, models, budgets, projects, modules, app (You, theme,
   global pause, steps at once, starting and updates, retention).
@@ -734,7 +742,9 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   reply and any notes as entries and the turns to the conversation's AI history. The draft shows
   as a `draft` entry (moved under the reply that checked it); its Import calls `design.import`
   only when the check on the card is the chat's latest, and the import itself refuses a file
-  changed since that check. Chats live in memory, at most 20 (the oldest idle ones go, with their
+  changed since that check. A chat imports its draft once while what it made exists: the
+  `imported` mark (in `design.show` too) counts only while one of its pipelines is still saved, so
+  after they're deleted the draft imports again, and the card shows Import again. Chats live in memory, at most 20 (the oldest idle ones go, with their
   folders under `<home>/designer`; folders left from a previous run go at start). The chat's id
   is kept on the `design` entry, so a conversation reopened from History goes back to its chat
   when it's still running and starts a new, seeded one when it isn't.

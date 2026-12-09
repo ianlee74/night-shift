@@ -154,6 +154,25 @@ export function onDesignInAssistant(f: () => void): () => void {
   return () => window.removeEventListener(DESIGN_EVENT, f);
 }
 
+/**
+ * Asks the Assistant something about a pipeline, in a new conversation: once that pipeline's canvas
+ * is open, the question is sent as if typed there (so the answer can offer changes to it). Used by
+ * Pipelines → Copy a pipeline… to have a copy into another project reviewed.
+ */
+export interface AskAbout {
+  pipeline: string;
+  text: string;
+}
+const ASK_EVENT = "ns:ask-about-pipeline";
+export function askInAssistant(a: AskAbout) {
+  window.dispatchEvent(new CustomEvent<AskAbout>(ASK_EVENT, { detail: a }));
+}
+export function onAskInAssistant(f: (a: AskAbout) => void): () => void {
+  const h = (e: Event) => f((e as CustomEvent<AskAbout>).detail);
+  window.addEventListener(ASK_EVENT, h);
+  return () => window.removeEventListener(ASK_EVENT, h);
+}
+
 /** The canvas registers itself while it's open, and takes a change left for it. */
 export function useEditorHandle(h: PipelineEditor) {
   const ref = useRef(h);
