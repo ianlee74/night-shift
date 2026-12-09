@@ -531,6 +531,14 @@ export class Store {
   itemsInProgress(pipeline: string): number {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM work WHERE pipeline = ? AND slot = 1 AND origin_ref NOT LIKE 'test-%'").get(pipeline) as { n: number }).n;
   }
+  /** How many of a pipeline's items could go on but are waiting for a place (test items aside). */
+  itemsWaiting(pipeline: string): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS n FROM work w WHERE w.pipeline = ? AND w.slot = 0 AND w.origin_ref NOT LIKE 'test-%' AND EXISTS (SELECT 1 FROM branches b WHERE b.work_id = w.id AND b.status = 'ready')")
+        .get(pipeline) as { n: number }
+    ).n;
+  }
   /** Items with a branch ready to run that haven't run any step yet. */
   unstarted(): Set<number> {
     const rows = this.db.prepare("SELECT DISTINCT b.work_id AS id FROM branches b WHERE b.status = 'ready' AND NOT EXISTS (SELECT 1 FROM step_runs r WHERE r.work_id = b.work_id)").all() as { id: number }[];

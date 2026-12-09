@@ -120,6 +120,9 @@ connector like this (its README still describes the old notification settings).
   `intake.live()`, true while those notices are actually arriving (the socket is connected, the
   watcher is running): the app then hides the trigger's **Check every** and countdown, while
   polls still run at the interval as a catch-up.
+- **What isn't taken:** when a pipeline has no space for more work (its Most items at once), Night
+  Shift leaves what a poll returned and polls later with the same cursor, so return it again then.
+  If you can't (it was heard only once), say so with `intake.onePass()`; left out, it's the same as `live()`.
 - **`toolList()`** (optional) returns the type's tools when they're the same for every connection.
   `module.list` then carries them, the catalog lists them and the pipeline designer can use them
   before a connection is set up. Leave it out when the tools depend on the settings; a

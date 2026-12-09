@@ -119,6 +119,8 @@ export interface TriggerTimes {
   checking: boolean;
   /** Its connection hears about new work live (Slack's Socket Mode, a watched folder): no interval or countdown is shown. */
   live?: boolean;
+  /** Not checked until the pipeline has space for more work (its Most items at once). */
+  held?: boolean;
   /** The connection the saved trigger watches. */
   connector?: string;
 }

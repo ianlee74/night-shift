@@ -631,6 +631,8 @@ export default defineConnector({
       },
       intake: {
         live: () => socketState === "connected",
+        // Mentions outside the watched channels are heard once, over the socket.
+        onePass: () => !!ws || buffer.length > 0,
         async poll(q, cursor) {
           const wanted = (q ?? {}) as SlackQuery;
           // Named channels (#builds) become IDs, which is what messages and events carry.
