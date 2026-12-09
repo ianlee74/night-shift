@@ -27,7 +27,7 @@ Usage: ns <command> [--json]
   work show <id>
   work retry|cancel|start-now|undo-again <id>
   work cancel <id> --again       Cancels and undoes it, then runs it again with the pipeline as it is now
-  work run-again <id>            Runs a cancelled or failed item again as a new item
+  work run-again <id>            Runs a done, cancelled or failed item again as a new item
   work transcript <id> [--full] [--session S]   The item's AI runs: steps, or every line
   needs list [--all]
   approve <id>...                Runs each approval's actions once
