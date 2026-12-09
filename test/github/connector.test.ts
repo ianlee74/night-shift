@@ -182,6 +182,36 @@ describe("GitHub connector tools", () => {
     expect(f.issues.get(`${A}#1`)).toMatchObject({ state: "closed", labels: ["ai-ready"] });
   });
 
+  it("sets an issue's type in an organization's repo, and says how to put the old one back", async () => {
+    f.issueTypes.set(A.split("/")[0]!, [
+      { name: "Task", description: "A piece of work" },
+      { name: "Bug", description: "Something broken" },
+      { name: "Feature", description: "A new ability" },
+    ]);
+    f.addIssue(A, 3);
+    const { impl } = await connector();
+    expect(((await impl.call("list_issue_types", {})) as { name: string }[]).map((t) => t.name)).toEqual(["Task", "Bug", "Feature"]);
+    expect(await impl.call("get_issue", { ref: `${A}#3` })).toMatchObject({ type: null });
+    const r = (await impl.call("set_issue_type", { ref: `${A}#3`, type: "Bug" })) as any;
+    expect(r).toMatchObject({ ref: `${A}#3`, type: "Bug", previous: null, undo: { tool: "set_issue_type", input: { ref: `${A}#3`, type: null }, summary: `Clear ${A}#3's type` } });
+    expect(await impl.call("get_issue", { ref: `${A}#3` })).toMatchObject({ type: "Bug" });
+    expect(((await impl.call("set_issue_type", { ref: `${A}#3`, type: "Feature" })) as any).undo.input).toEqual({ ref: `${A}#3`, type: "Bug" });
+    await impl.call("set_issue_type", r.undo.input);
+    expect(f.issues.get(`${A}#3`)!.type).toBeNull();
+    expect(f.writes).toEqual([`type ${A}#3 Bug`, `type ${A}#3 Feature`, `type ${A}#3 null`]);
+    await expect(impl.call("set_issue_type", { ref: `${A}#3`, type: "Epic" })).rejects.toThrow(/422/);
+    const c = (await impl.call("create_issue", { title: "Crash", body: "b", type: "Bug" })) as { ref: string };
+    expect(await impl.call("get_issue", { ref: c.ref })).toMatchObject({ type: "Bug" });
+  });
+
+  it("a user's repo has no issue types, and a pull request takes none", async () => {
+    f.addPR({ repo: A, number: 4 });
+    f.addIssue(A, 4, { isPR: true });
+    const { impl } = await connector();
+    expect(await impl.call("list_issue_types", {})).toEqual([]);
+    await expect(impl.call("set_issue_type", { ref: `${A}#4`, type: "Bug" })).rejects.toThrow(/pull request/);
+  });
+
   it("rewrites an issue's body or title, and says how to put the old ones back", async () => {
     f.addIssue(A, 7, { title: "Crash", body: "it crashes" });
     const { impl } = await connector();
