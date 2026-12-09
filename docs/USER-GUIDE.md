@@ -328,11 +328,11 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
 - **Draw a line** by dragging from an output's dot onto a step. Select a line to see it or
   delete it: press **Delete** (or **Backspace**) while it is selected, or use **Delete line** in
   the inspector. **Discard** brings it back.
-- **Edit a step** in the inspector on the right: its settings by kind (below), **Fields it
+- **Edit a step or trigger** in the inspector on the right: **Name** and **Id** first, then its settings by kind (below), **Fields it
   writes**, **Connections it may read** and **Model** for AI steps, **Pause before this step**,
   and **Where it goes** (which step each output leads to). **Edit as JSON** shows the whole step;
   **Delete step** removes it with its lines.
-- **Rename** a step or trigger by changing its **Id**: its lines follow.
+- **Rename** a step or trigger by changing its **Id**: its lines and an Ask me step's chat step follow. `visits('old-id')` and `source == 'old-id'` in rules do not, so fix them by hand. Ids must be unique. Renaming a saved trigger restarts its check timer and keys, and items it made earlier can't **Run again**.
 - The pipeline's own settings (with nothing selected): **Name**, **Description**, **Project** and
   **Retries (seconds before each)**.
 
@@ -431,8 +431,8 @@ ones. Draw a line from the trigger to the first step.
 
 `kind: connector` (**Watch a connection**): **Watch** (`connector`), **Take in** (`query`, that
 connector's own filters) and **Check every** (`intervalSec`: 1, 2, 5, 10, 15 or 30 minutes or an
-hour; default 5 minutes; a file can set any number of seconds, at least 5). The trigger's **Name**
-and **Id** are under **Name and id**. Watching never uses AI, so make the filter as narrow as the
+hour; default 5 minutes; a file can set any number of seconds, at least 5). The trigger's **Name** (optional; the canvas shows
+its **Id** when it's empty) and **Id** come first in its inspector, as on every step. Watching never uses AI, so make the filter as narrow as the
 source allows.
 
 | Connector | Take in (`query`) | Changed item default |

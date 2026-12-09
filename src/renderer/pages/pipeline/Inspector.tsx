@@ -732,6 +732,12 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
       {check.error && <p className="bad small">{check.error}</p>}
       {check.done && <p className="ok-text small">{check.done}</p>}
       <fieldset disabled={!ctx.edit} style={{ border: 0, padding: 0, margin: 0 }}>
+        <Field label="Name">
+          <input value={t.name ?? ""} placeholder={t.id} onChange={(e) => set({ name: e.target.value || undefined })} data-testid="trigger-name" />
+        </Field>
+        <Field label="Id" help="Items' source field and rules like source == '…' use it; renaming it moves its lines with it.">
+          <IdInput value={t.id} onRename={onRename} />
+        </Field>
         <Field label="Kind">
           <select value={t.kind} onChange={(e) => set({ kind: e.target.value as Trigger["kind"] })}>
             <option value="connector">Watch a connection</option>
@@ -865,15 +871,6 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
             )}
           </>
         )}
-        <details className="pc-more" style={{ marginTop: 10 }}>
-          <summary className="small">Name and id</summary>
-          <Field label="Name">
-            <input value={t.name ?? ""} onChange={(e) => set({ name: e.target.value || undefined })} />
-          </Field>
-          <Field label="Id" help="Renaming it moves its lines with it.">
-            <IdInput value={t.id} onRename={onRename} />
-          </Field>
-        </details>
       </fieldset>
       <h3 style={{ marginTop: 14 }}>Where it goes</h3>
       <Wiring from={t.id} outs={[""]} ctx={ctx} />
