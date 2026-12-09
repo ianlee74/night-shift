@@ -1079,9 +1079,9 @@ describe("trigger countdown and Check now", () => {
   it("shows each trigger's next check, a full interval after the last", async () => {
     const t = setup(SLACK);
     const start = t.clock.now;
-    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: null, next: start, checking: false, live: false, connector: "slack" });
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: null, next: start, checking: false, live: false, held: false, connector: "slack" });
     await t.settle(1);
-    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: start, next: start + 60_000, checking: false, live: false, connector: "slack" });
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: start, next: start + 60_000, checking: false, live: false, held: false, connector: "slack" });
   });
 
   it("says when the connection hears about new work live, so the app shows no countdown", async () => {
@@ -1134,6 +1134,8 @@ describe("trigger countdown and Check now", () => {
 });
 
 describe("most items at once (maxItems)", () => {
+  // Live unless a test says otherwise: everything is taken in, so items wait for a place.
+  beforeEach(() => void (st.live = true));
   /** Ask me, then a long wait: an item is either waiting on the owner or being worked on. */
   const ASK: Pick<PipelineConfig, "steps" | "edges"> = {
     steps: [
@@ -1250,6 +1252,83 @@ describe("most items at once (maxItems)", () => {
     t.e.cancel(work(t, "1").id);
     await t.settle();
     expect(started(t).filter((r) => !r.startsWith("test-"))).toEqual(["1", "2"]);
+  });
+
+  it("a polling trigger takes only what there's space for, and isn't checked while full", async () => {
+    st.live = false;
+    st.msgs = ["1", "2", "3", "4"].map((r) => msg(r, "x"));
+    const t = setup({ ...WAIT, maxItems: 2 });
+    const refs = () => t.s.listWork({ limit: 50 }).map((w) => w.origin_ref).sort();
+    const held = () => t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in!.held;
+    await t.settle();
+    expect(refs()).toEqual(["1", "2"]);
+    expect(held()).toBe(true);
+    await expect(t.e.checkTrigger("p", "in")).rejects.toThrow("Most items at once (2)");
+    // While they wait, someone else does 3: it no longer matches, so it's never taken in.
+    st.msgs = st.msgs.filter((m) => m.ref !== "3");
+    t.clock.now += 31_000; // less than the interval
+    t.e.cancel(work(t, "1").id);
+    expect(held()).toBe(false);
+    await t.settle();
+    expect(refs()).toEqual(["1", "2", "4"]);
+    expect(started(t)).toEqual(["1", "2", "4"]);
+    // Nothing was left this time, so the next check is a whole interval later.
+    t.e.cancel(work(t, "2").id);
+    st.msgs.push(msg("5", "x"));
+    t.clock.now += 31_000;
+    await t.settle();
+    expect(refs()).not.toContain("5");
+    t.clock.now += 31_000;
+    await t.settle();
+    expect(refs()).toContain("5");
+  });
+
+  it("a schedule takes only what there's space for, then the rest, each once", async () => {
+    st.rows = [1, 2, 3].map((number) => ({ number, title: `row ${number}`, age: 1 }));
+    const t = setup({
+      steps: WAIT.steps,
+      edges: [{ from: "s", to: "hold" }],
+      triggers: [{ id: "s", kind: "schedule", everySec: 86_400, connector: "repo", tool: "list_old", items: "items", key: "{number}", repeat: { mode: "cooldown", cooldownMin: 1 } }] as never,
+      maxItems: 1,
+    });
+    const refs = () => t.s.listWork({ limit: 50 }).map((w) => w.origin_ref).sort();
+    await t.settle();
+    expect(refs()).toEqual(["1"]);
+    // Each takes 10 minutes, longer than the cooldown: the next one is taken, not the first again.
+    for (const want of [["1", "2"], ["1", "2", "3"], ["1", "2", "3"]]) {
+      t.clock.now += 601_000;
+      await t.settle(); // it ends, then the rest are looked at again
+      await t.settle();
+      expect(refs()).toEqual(want);
+    }
+  });
+
+  it("an item waiting on you leaves space, so polling goes on", async () => {
+    st.live = false;
+    st.msgs = [msg("1", "x")];
+    const t = setup({ ...ASK, maxItems: 1 });
+    await t.settle();
+    st.msgs.push(msg("2", "x"));
+    t.clock.now += 61_000;
+    await t.settle();
+    expect(work(t, "2").stage).toBe("needs_you");
+  });
+
+  it("a schedule that reads is held while full; one that just makes an item isn't", async () => {
+    for (const tool of ["list_old", undefined]) {
+      st.rows = [{ number: 1, title: "one", age: 1 }];
+      const t = setup({
+        steps: WAIT.steps,
+        edges: [{ from: "s", to: "hold" }],
+        triggers: [{ id: "s", kind: "schedule", everySec: 60, ...(tool ? { connector: "repo", tool, items: "items", key: "{number}" } : {}) }] as never,
+        maxItems: 1,
+      });
+      await t.settle();
+      st.rows.push({ number: 2, title: "two", age: 1 });
+      t.clock.now += 61_000;
+      await t.settle();
+      expect(t.s.listWork({ limit: 50 })).toHaveLength(tool ? 1 : 2);
+    }
   });
 
   it("holds its place over a restart", async () => {

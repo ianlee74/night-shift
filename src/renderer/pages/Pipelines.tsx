@@ -492,7 +492,7 @@ function PipelineInfo({ p, edit, onChange }: { p: Pipeline; edit: boolean; onCha
           <textarea value={p.description ?? ""} onChange={(e) => onChange({ description: e.target.value || undefined })} style={{ minHeight: 60 }} />
         </Field>
         <ProjectPick value={p.project} onChange={(project) => onChange({ project })} />
-        <Field label="Most items at once" help="More wait their turn, oldest first. Items waiting on you don't count. Left empty: no limit.">
+        <Field label="Most items at once" help="Triggers take in more when there's space. Items waiting on you don't count. Left empty: no limit.">
           <input
             type="number"
             className="mono"

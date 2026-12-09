@@ -313,7 +313,8 @@ writing the same field) keep the pipeline from starting; warnings (a step nothin
 
 Above each saved trigger, in Live and Edit, a countdown shows how long until it next checks for
 work: **next check 4:05** (or **1:02:05**, or **2d 3h** for a schedule days away), **checking…**
-while it checks, **checking soon** when it is due, **stopped** while the pipeline is stopped and
+while it checks, **checking soon** when it is due, **waiting for space** while its pipeline is working on its **Most
+items at once**, **stopped** while the pipeline is stopped and
 **paused** while Night Shift or the pipeline's project is paused. Hover it for when it last
 checked. A connection trigger and a schedule with **Every (seconds)** count down a full interval
 from their last check; a schedule with **At times** counts down to its next time. It follows the
@@ -370,7 +371,7 @@ once, a real check that takes items in, and starts its countdown again from that
 next check is a full interval later. A schedule fires: it makes its item (or reads its tool) now;
 one with **At times** still fires at its next time too. It runs the saved trigger, so it waits
 while the draft has unsaved changes, and only works while the pipeline is running and Night Shift
-isn't paused. It says what it took in (**Took in 2 new items.**, **Nothing new.**). A trigger that
+isn't paused, with space for more work under its **Most items at once**. It says what it took in (**Took in 2 new items.**, **Nothing new.**). A trigger that
 is already checking isn't checked twice. On a GitHub trigger each check is a search, counted
 against GitHub's limit of about 30 a minute.
 
@@ -828,9 +829,8 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
 ### How many items at once
 
 **Most items at once** (`maxItems`, with nothing selected on the canvas) is the most items one
-pipeline works on at the same time. Left empty, there is no limit. Triggers still take everything
-in; items over the limit wait before their first step, oldest first, and their page says
-"Waiting its turn".
+pipeline works on at the same time. Left empty, there is no limit. Items
+taken in beyond it wait before their next step, oldest first, and their page says "Waiting its turn".
 
 - **What counts:** an item from when its first step starts until it ends, including while it is in a
   Wait step, between a monitor's checks, or between retries. Side-by-side branches count as one item.
@@ -838,6 +838,16 @@ in; items over the limit wait before their first step, oldest first, and their p
   failed step in Needs you, or a pause before a step. Its place goes to the next item. (An item with
   another branch still going counts.) Once you answer, it goes on when there is a free place, ahead
   of items that haven't started.
+- **Triggers take only what there's space for.** Anything more stays at the source, not yet an item,
+  and is found again once there is space, so work someone else has done or taken by then (it no
+  longer matches the trigger) is never started. While the items under way plus those waiting a place
+  reach the limit, the trigger isn't checked and the canvas shows **waiting for space** above it.
+  Once there's space, a trigger that left work behind is checked again within half a minute or so.
+- **Some triggers still take everything in,** and what's over the limit waits: Slack with **Live
+  updates** connected (a mention is heard only once), a schedule with no read tool, and a schedule
+  with a read tool but no **Key**. Those items aren't checked again before they start.
+- Slack without live updates only looks back its connection's **Look back (hours)**, and a script
+  connection must print its items every time: what either doesn't return again is missed.
 - **Start now** skips the wait, so it can take the pipeline over its limit; that item counts.
   Test items neither wait nor count.
 - A change to it takes effect at once. Lowering it stops nothing that is under way.
