@@ -224,7 +224,7 @@ export function Inspector({
             Undo again
           </button>
         )}
-        {(w.stage === "cancelled" || w.stage === "failed") && (
+        {(w.stage === "done" || w.stage === "cancelled" || w.stage === "failed") && (
           <button
             disabled={act.busy || w.running}
             onClick={() => void act.run(() => call<{ id: number }>("work.run-again", { id }), (r) => `Running again as #${r.id}.`).then(reload)}

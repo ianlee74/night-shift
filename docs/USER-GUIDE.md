@@ -192,7 +192,7 @@ shows **Let it go on**.
   **When an item comes back**), so the dialog offers two ways out: **Cancel and undo** leaves it
   at that (ignore it), and **Cancel and run again** undoes it and then starts it over as a new item
   (see **Run again**).
-- **Run again:** on a cancelled or failed item. Starts it over as a new item from the same source
+- **Run again:** on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
   is kept; both items' timelines name the other, and later changes at the source go to the new one.
@@ -1615,7 +1615,7 @@ ns work show 42
 ns work step 310                 # one step run in full
 ns work release 77               # let a paused branch go on
 ns work cancel 42 --again        # cancel, undo, then run it again with the pipeline as it is now
-ns work run-again 42             # start a cancelled or failed item over as a new item
+ns work run-again 42             # start a done, cancelled or failed item over as a new item
 ns needs list
 ns ask list
 ns answer 18 --choice approved

@@ -513,7 +513,7 @@ describe("graph engine", () => {
     expect(items).toHaveLength(3);
     expect(t.s.work(again)!.stage).toBe("cancelled");
     expect(st.closed).toEqual(["#1", "#2"]);
-    expect(() => t.e.runAgain(items.find((x) => x.stage === "needs_you")!.id)).toThrow(/only a cancelled or failed/);
+    expect(() => t.e.runAgain(items.find((x) => x.stage === "needs_you")!.id)).toThrow(/only a done, cancelled or failed/);
   });
 
   it("pins a run to its graph version: edits go live for new items only", async () => {

@@ -1940,13 +1940,13 @@ ${shape}`,
   }
 
   /**
-   * A cancelled or failed item starts over as a new item: the same source, title, body and data, run
+   * A finished item (done, cancelled or failed) starts over as a new item: the same source, title, body and data, run
    * from its trigger by the pipeline as it is now (not the version the old run was pinned to). The
    * old item is kept as it is; later changes at the source go to the new one.
    */
   runAgain(id: number): number {
     const w = this.mustWork(id);
-    if (w.stage !== "cancelled" && w.stage !== "failed") throw new Error(`#${id} is ${w.stage}; only a cancelled or failed item can be run again`);
+    if (!FINAL.has(w.stage)) throw new Error(`#${id} is ${w.stage}; only a done, cancelled or failed item can be run again`);
     if (w.graph_version === null || !w.trigger) throw new Error(`#${id} was made by the old pipeline engine and can't be run again`);
     const p = this.mustPipeline(w.pipeline);
     const t = p.triggers.find((x) => x.id === w.trigger);
