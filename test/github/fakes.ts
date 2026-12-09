@@ -1,4 +1,4 @@
-import type { Comment, GitHub, Issue, Permission, PullRequest, Review } from "../../src/github/client.js";
+import { GitHubError, type Comment, type GitHub, type Issue, type Permission, type PullRequest, type Review } from "../../src/github/client.js";
 
 /**
  * In-memory GitHub for tests, adapted from Night Shift 1's (legacy/test/fakes.ts). Only what the
@@ -26,6 +26,8 @@ export class FakeGitHub {
   searches: string[] = [];
   /** Searches say they were cut off (the 300 cap or a timed-out search). */
   searchIncomplete = false;
+  /** Each owner's issue types (an organization's); an owner not here has none. */
+  issueTypes = new Map<string, { name: string; description: string }[]>();
   /** Every call made through asGitHub(), by method name. */
   calls: string[] = [];
 
@@ -156,6 +158,16 @@ export class FakeGitHub {
         const names = new Set([...self.issues.values()].filter((i) => i.repo === repo).flatMap((i) => i.labels));
         return [...names].sort().map((name) => ({ name, color: "ededed", description: "" }));
       },
+      async listIssueTypes(owner) {
+        return structuredClone(self.issueTypes.get(owner) ?? []);
+      },
+      async setIssueType(repo, n, type) {
+        const i = self.issue(repo, n);
+        if (type !== null && !(self.issueTypes.get(repo.split("/")[0]!) ?? []).some((t) => t.name === type)) throw new GitHubError(`GitHub 422 for PATCH /repos/${repo}/issues/${n}`, 422);
+        self.writes.push(`type ${repo}#${n} ${type}`);
+        i.type = type;
+        return structuredClone(i);
+      },
       async accountRepos() {
         return [...new Set([...self.issues.values()].map((i) => i.repo))].sort().map((repo) => ({ repo, private: false, defaultBranch: "main" }));
       },
@@ -227,7 +239,7 @@ export class FakeGitHub {
       },
       async createIssue(repo, o) {
         self.writes.push(`issue ${repo} ${o.title}`);
-        return structuredClone(self.addIssue(repo, self.nextNumber++, { title: o.title, body: o.body, labels: o.labels ?? [], author: self.login }));
+        return structuredClone(self.addIssue(repo, self.nextNumber++, { title: o.title, body: o.body, labels: o.labels ?? [], author: self.login, type: o.type ?? null }));
       },
       async listReviews(repo, n) {
         return structuredClone(self.reviews.get(`${repo}#${n}`) ?? []);

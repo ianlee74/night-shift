@@ -627,6 +627,11 @@ export default defineConnector({
             const j = await req("GET", `/${enc(projectOf(r.repo))}/_apis/wit/tags`);
             return ((Array.isArray(j) ? j : (j?.value ?? [])) as any[]).map((t) => ({ name: String(t.name), color: "", description: "" }));
           }
+          case "list_issue_types": {
+            const r = repoOf(a.repo);
+            const j = await req("GET", `/${enc(projectOf(r.repo))}/_apis/wit/workitemtypes`);
+            return ((j?.value ?? []) as any[]).filter((t) => !t.isDisabled).map((t) => ({ name: String(t.name), description: String(t.description ?? "") }));
+          }
           case "viewer":
             return { login: (await viewer()).login };
           case "get_issue": {
@@ -720,6 +725,13 @@ export default defineConnector({
             if (had) await patchWI(w.id, [{ op: "add", path: "/fields/System.Tags", value: w.tags.filter((x) => x.toLowerCase() !== a.label.toLowerCase()).join("; ") }]);
             return { ref: wiRef(w), removed: had ? a.label : null };
           }
+          case "set_issue_type": {
+            if (a.type === null) throw new Error("Every Azure DevOps work item has a type: give one (list_issue_types lists them)");
+            const before = await getWI(wiId(a.ref));
+            const ref = wiRef(before);
+            const w = before.type.toLowerCase() === String(a.type).toLowerCase() ? before : await patchWI(before.id, [{ op: "add", path: "/fields/System.WorkItemType", value: a.type }]);
+            return { ref, url: w.url || before.url, type: w.type || a.type, previous: before.type, undo: { tool: "set_issue_type", input: { ref, type: before.type }, summary: `Put back ${ref}'s type ${before.type}` } };
+          }
           case "assign":
           case "unassign": {
             if (isPR(a.ref)) throw new Error("Azure DevOps pull requests have reviewers, not assignees: assign the work item instead");
@@ -793,12 +805,13 @@ export default defineConnector({
           case "create_issue": {
             const r = repoOf(a.repo);
             const project = projectOf(r.repo);
+            const type: string = a.type ?? cfg.workItemType;
             const ops = [
               { op: "add", path: "/fields/System.Title", value: a.title },
-              { op: "add", path: `/fields/${bodyField(cfg.workItemType, {})}`, value: textToHtml(a.body ?? "") },
+              { op: "add", path: `/fields/${bodyField(type, {})}`, value: textToHtml(a.body ?? "") },
               ...(a.labels?.length ? [{ op: "add", path: "/fields/System.Tags", value: (a.labels as string[]).join("; ") }] : []),
             ];
-            const w = readWI(await req("POST", `/${enc(project)}/_apis/wit/workitems/$${enc(cfg.workItemType)}`, ops, { contentType: "application/json-patch+json" }));
+            const w = readWI(await req("POST", `/${enc(project)}/_apis/wit/workitems/$${enc(type)}`, ops, { contentType: "application/json-patch+json" }));
             return { ref: wiRef({ project: w.project || project, id: w.id }), url: w.url, title: w.title || a.title };
           }
           case "create_pr": {
