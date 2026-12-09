@@ -958,7 +958,7 @@ results and item data keep working.
 | Labels | labels | tags (pull requests: labels) |
 | Assignees | several | one per work item; pull requests have reviewers, so `assign` refuses them |
 | Closing | completed or not planned | the type's first Completed state; not planned uses a Removed state when the type has one |
-| Issue types | the organization's issue types (Task, Bug, Feature by default); a repo owned by a user has none, and `type: null` clears one | the project's work item types (Bug, Task, User Story…); every work item has one |
+| Issue types | the repo's issue types (Task, Bug, Feature by default; names, not labels such as `enhancement`); `type: null` clears one | the project's work item types (Bug, Task, User Story…); every work item has one |
 
 Results use GitHub's values on both: a pull request's `state` is `OPEN`, `MERGED` or `CLOSED`,
 `mergeable` is `MERGEABLE`, `CONFLICTING` or `UNKNOWN`, `checks` is `SUCCESS`, `FAILURE` or
@@ -971,9 +971,10 @@ project.
 To set an issue's type, add an action step with the `set_issue_type` tool and an input such as
 `input: {ref: "{ref}", type: Bug}`. `list_issue_types` lists the names the repo accepts, and
 `get_issue` gives an issue's `type`. `create_issue` takes an optional `type` too (on Azure DevOps it
-wins over **New work item type**). Cancelling the item puts the old type back. On GitHub, issue
-types belong to organizations: in a repo owned by a person, `list_issue_types` is empty and
-`set_issue_type` fails, so use labels there.
+wins over **New work item type**). Cancelling the item puts the old type back. A type is not a
+label: on GitHub the defaults are Task, Bug and Feature, so `enhancement` fails unless the
+repo has a type by that name. When a type is refused, the error names the types the repo accepts
+(or says it has none, in which case use labels).
 
 ### Which repos a code host reaches
 

@@ -331,7 +331,7 @@ export default defineConnector({
           case "list_labels":
             return g.listLabels(repoOf(a.repo).repo);
           case "list_issue_types":
-            return g.listIssueTypes(repoOf(a.repo).repo.split("/")[0]!);
+            return g.listIssueTypes(repoOf(a.repo).repo);
           case "repo_info": {
             const r = repoOf(a.repo);
             const info = await g.repo(r.repo);
