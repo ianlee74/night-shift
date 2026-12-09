@@ -153,6 +153,20 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     return { pipeline: saved, problems, stopped: saved.running !== v.running };
   };
 
+  /** A pipeline id made from a name that no pipeline has yet: name, name-2, name-3… */
+  const freePipelineId = (name: string) => {
+    const base =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 56)
+        .replace(/-+$/, "") || "pipeline";
+    let id = base;
+    for (let n = 2; s.getConfig("pipeline", id); n++) id = `${base}-${n}`;
+    return id;
+  };
+
   /** The connections a pipeline uses: its triggers', its steps', their grants' and workspaces'. */
   const connectorsOf = (p: PipelineConfig) =>
     new Set(
@@ -790,6 +804,21 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const presets = [...new Set(p.steps.map((st) => st.preset?.id).filter((x): x is string => !!x))].map((id) => s.getConfig("preset", id)).filter((x) => !!x);
         const doc = { nightShift: 2, connectors, presets, pipelines: [{ ...p, running: false }], secrets };
         return { yaml: stringifyYaml(doc), secrets };
+      },
+    },
+    "pipeline.copy": {
+      access: "write",
+      summary:
+        "Copies a pipeline into a project (its own or another): {id, project, name?}. The copy gets a new id and arrives stopped, with the same steps, triggers, lines and connections; its problems in the new project are returned.",
+      run: async (a: { id: string; project: string; name?: string }) => {
+        const from = s.getConfig("pipeline", resolve("pipeline", a.id))!;
+        if (!a.project) throw bad("Which project does the copy go in?");
+        const project = resolve("project", a.project);
+        // A pipeline's name is at most 80 characters.
+        const name = ((typeof a.name === "string" && a.name.trim()) || (project === from.project ? `Copy of ${from.name}` : from.name)).slice(0, 80).trim();
+        const id = freePipelineId(name);
+        const r = await putPipeline({ ...from, id, name, project, running: false });
+        return { id, name, project, from: from.id, problems: r.problems };
       },
     },
     "pipeline.import": {

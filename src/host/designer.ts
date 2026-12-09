@@ -358,8 +358,15 @@ export class Designer {
     return c;
   }
 
+  /** The pipelines this chat's last import made that still exist. */
+  private stillImported(c: Chat): string[] {
+    return (c.imported?.pipelines ?? []).filter((id) => !!this.d.engine.store.getConfig("pipeline", id));
+  }
+
   private view(c: Chat) {
-    return { id: c.id, messages: c.messages, replying: !!c.replying, draft: c.draft, imported: c.imported, createdAt: c.createdAt };
+    // What was imported counts only while it's still here: deleted, the draft can be imported again.
+    const imported = c.imported && this.stillImported(c).length ? c.imported : null;
+    return { id: c.id, messages: c.messages, replying: !!c.replying, draft: c.draft, imported, createdAt: c.createdAt };
   }
 
   private changed(c: Chat) {
@@ -590,7 +597,10 @@ export class Designer {
     const c = this.chat(id);
     if (c.replying) throw new CommandFailure("busy", "It's still answering; wait for the reply or stop it");
     if (!c.draft) throw new CommandFailure("bad_args", "There's no draft to import yet.");
-    if (c.imported) throw new CommandFailure("bad_args", "This draft is already imported. To change that pipeline, edit it on its canvas, or ask for a draft with a new id.");
+    // Once imported, the draft imports again only when what it made is gone (deleted since).
+    const still = this.stillImported(c);
+    if (still.length) throw new CommandFailure("bad_args", `This draft is already imported as ${still.join(", ")}. To change it, edit it on its canvas, or delete it first; or ask for a draft with a new id.`);
+    c.imported = null;
     const seen = c.draft.ok ? c.draft.hash : undefined;
     const d = await this.check(c, c.draft.id, c.draft.path);
     if (!d.ok) throw new CommandFailure("failed", `The draft doesn't pass its check: ${d.error}`);
