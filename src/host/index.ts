@@ -72,7 +72,8 @@ async function main() {
   const reloadModules = () => registry.loadFolder(modulesDir, (n, h) => engine.store.trusted(n, h), log);
   await reloadModules();
   engine.recover();
-  notifier = new Notifier(engine.store, (n) => post({ type: "notify", ...n }));
+  notifier = new Notifier(engine.store, (n) => post({ type: "notify", ...n }), Date.now, (a) => post({ type: "attention", ...a }));
+  notifier.refreshAttention();
   const desktop = new DesktopBridge(post);
 
   const status = (): AppStatus => ({
