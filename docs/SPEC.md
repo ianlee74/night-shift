@@ -12,7 +12,7 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | Thing | What it is | Config |
 |---|---|---|
 | **Connector** | How Night Shift reaches one system: a folder, a Freshdesk helpdesk, a Slack workspace, a GitHub account, an Azure DevOps organization, an MCP server, a web search backend, a webhook. | `{id, name, type, config, enabled}` plus secrets |
-| **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project, running, triggers[], steps[], edges[], retries}` (`project` is required when saving, importing or starting; older ones are moved into "My pipelines" at start, see `migrate-projects.ts`) |
+| **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project, running, maxItems?, triggers[], steps[], edges[], retries}` (`project` is required when saving, importing or starting; older ones are moved into "My pipelines" at start, see `migrate-projects.ts`) |
 | **Preset** | A configured step saved in the library. Placing one copies it. | `{id, name, description?, step}` |
 | **Provider** | An AI backend instance: Claude Code, Codex, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
 | **Project** | Groups pipelines (every pipeline is in one; a project with pipelines can't be removed), so the app can show (and pause) one project at a time, with its own budgets. An optional workspace is its boundary: the repos (with an access level), folders and connections its pipelines may use, and what agent runs start with. | `{id, name, description?, workspace?: {repos[{connector, repo, access, path?, defaultBranch?}], folders[{path, write}], connectors[], worktrees{where, folder?, branchPrefix?, setup?, max?, keepFailedDays?, required?}, env, shell[]}}` |
@@ -151,6 +151,11 @@ question) always comes to Needs you; only a function or script that returns the 
   - The global pause, a paused project, or a stopped pipeline stops new steps. **Start now** on an
     item (and a test item) runs while its pipeline is stopped; the global pause, a paused project
     and the cap still hold it.
+  - A pipeline's `maxItems` (Most items at once) holds an item's branches before they start while that
+    many of its items are being worked on. An item counts while `work.slot` is 1: set when a step
+    starts, cleared when no branch is ready or running (it waits only on the owner) and when it
+    ends. Items that have run a step go before new ones. Read from the live pipeline, not the pinned
+    graph. Forced items (Start now, test items) skip it; test items don't count.
 - **Branches:** an output wired to several steps starts a branch for each. The item is done when
   every branch has ended. Cycles are allowed; each step counts its **visits**, and a rule reads them
   (`visits('implement') < 3`) to end a loop.

@@ -462,7 +462,13 @@ export class Engine {
       this.lastPrune = now;
       this.prune();
     }
-    for (const b of this.runs.dueBranches(now)) {
+    let due = this.runs.dueBranches(now);
+    // With a "Most items at once", an item already under way (say, you just answered it) gets a free place before a new one.
+    if (this.store.listConfig("pipeline").some((p) => p.maxItems)) {
+      const fresh = this.store.unstarted();
+      due = [...due.filter((b) => !fresh.has(b.work_id)), ...due.filter((b) => fresh.has(b.work_id))];
+    }
+    for (const b of due) {
       if (this.running.has(b.id)) continue;
       try {
         if (this.dispatch(b) === "full") break;
@@ -497,6 +503,8 @@ export class Engine {
       });
       return this.settle(w.id);
     }
+    if (p?.maxItems && !w.slot && !forced && this.store.itemsInProgress(p.id) >= p.maxItems)
+      return this.note(b, `Waiting its turn: ${p.name} works on at most ${p.maxItems} ${p.maxItems === 1 ? "item" : "items"} at once.`);
     this.start(w, b, step, g);
   }
 
@@ -514,6 +522,7 @@ export class Engine {
       this.runs.setBranch(b.id, { status: "running", token, reason: null });
       sr = this.runs.startStep({ workId: w.id, branchId: b.id, pipeline: w.pipeline, step: step.id, kind: step.kind, attempt, version: w.graph_version, input: { fields: this.itemFields(w) } });
       if (w.stage !== "running" && w.stage !== "needs_you") this.store.move(w.id, "running", { reason: null });
+      if (!w.slot) this.store.update(w.id, { slot: 1 });
     });
     const abort = new AbortController();
     this.running.set(b.id, { workId: w.id, token, abort });
@@ -1497,6 +1506,8 @@ ${shape}`,
       this.finish(workId, failed ? "failed" : "done", last ? `${last.step} → ${last.output}` : null, failed ? "A branch was stopped." : undefined);
       return;
     }
+    // Nothing can go on until the owner acts: its place (maxItems) goes to another item.
+    if (w.slot && !live.some((b) => b.status === "ready" || b.status === "running")) this.store.update(workId, { slot: 0 });
     const stage: Stage = live.some((b) => b.status === "needs_you") ? "needs_you" : "running";
     const reason = live.find((b) => b.status === "paused")?.reason ?? null;
     if (w.stage !== stage) this.store.move(workId, stage, { reason });
@@ -1507,7 +1518,7 @@ ${shape}`,
     this.store.tx(() => {
       this.store.withdrawNeeds(id);
       for (const b of this.runs.liveBranches(id)) this.runs.setBranch(b.id, { status: "cancelled", token: null });
-      this.store.move(id, stage, { outcome, reason: stage === "failed" ? (note ?? outcome) : null, not_before: null }, note ?? (stage === "done" ? `Done: ${outcome ?? ""}` : stage === "cancelled" ? "Cancelled." : "Failed."));
+      this.store.move(id, stage, { outcome, reason: stage === "failed" ? (note ?? outcome) : null, not_before: null, slot: 0 }, note ?? (stage === "done" ? `Done: ${outcome ?? ""}` : stage === "cancelled" ? "Cancelled." : "Failed."));
     });
     this.stopPreview(id);
     this.publish("needs.changed", { workId: id });

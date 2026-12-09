@@ -98,6 +98,8 @@ export interface Pipeline {
   description?: string;
   project?: string;
   running: boolean;
+  /** Most items worked on at once; left out: no limit. */
+  maxItems?: number;
   triggers: Trigger[];
   steps: Step[];
   edges: Edge[];
