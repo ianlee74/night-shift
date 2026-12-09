@@ -241,6 +241,7 @@ export default defineConnector({
       },
 
       intake: {
+        live: () => watcher !== null,
         async poll(query) {
           const q = (query ?? {}) as FolderQuery;
           if (!fs.existsSync(root)) throw new Error(`${root} doesn't exist`);

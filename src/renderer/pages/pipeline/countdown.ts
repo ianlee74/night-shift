@@ -6,7 +6,8 @@ export function countdown(t: TriggerTimes | undefined, o: { running: boolean; pa
   if (!o.running) return { text: "stopped", tone: "" };
   if (o.paused) return { text: "paused", tone: "warn" };
   if (t.checking) return { text: "checking…", tone: "on" };
-  if (t.next === null) return null;
+  // A live connection hears about new work as it happens: its catch-up checks aren't worth a countdown.
+  if (t.next === null || t.live) return null;
   const left = Math.ceil((t.next - o.now) / 1000);
   if (left <= 0) return { text: "checking soon", tone: "on" };
   return { text: `next check ${span(left)}`, tone: "" };

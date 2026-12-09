@@ -675,6 +675,9 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
   const check = useAction();
   // Check now runs the saved trigger, so only one that's saved, unchanged and able to take work in.
   const saved = !!ctx.live?.triggers?.[t.id];
+  // Its connection hears about new work live (Slack's Socket Mode, a watched folder): no interval to set.
+  const times = ctx.live?.triggers?.[t.id];
+  const live = t.kind === "connector" && !!times?.live && times.connector === t.connector;
   const checkBlock = !saved
     ? "Save the pipeline first."
     : ctx.dirty
@@ -720,7 +723,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
             )
           }
           disabled={check.busy || !!checkBlock}
-          title={checkBlock ?? "Check for work now; the countdown starts again from now"}
+          title={checkBlock ?? (live ? "Check for work now, in case anything was missed" : "Check for work now; the countdown starts again from now")}
           data-testid="check-now"
         >
           {check.busy ? "Checking…" : "Check now"}
@@ -780,17 +783,19 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                 {qs?.properties && Object.keys(qs.properties).length ? <SchemaForm schema={qs} value={t.query ?? {}} onChange={(query) => set({ query })} /> : <JsonField value={t.query ?? {}} onChange={(query) => set({ query })} rows={3} label="Query" />}
               </Field>
             )}
-            <Field label="Check every">
-              <select value={String(t.intervalSec ?? 300)} onChange={(e) => set({ intervalSec: Number(e.target.value) })}>
-                {[...new Set([60, 120, 300, 600, 900, 1800, 3600, t.intervalSec ?? 300])]
-                  .sort((x, y) => x - y)
-                  .map((n) => (
-                    <option key={n} value={n}>
-                      {n < 60 ? `${n} seconds` : n < 3600 ? `${n / 60} minute${n === 60 ? "" : "s"}` : `${n / 3600} hour${n === 3600 ? "" : "s"}`}
-                    </option>
-                  ))}
-              </select>
-            </Field>
+            {!live && (
+              <Field label="Check every">
+                <select value={String(t.intervalSec ?? 300)} onChange={(e) => set({ intervalSec: Number(e.target.value) })}>
+                  {[...new Set([60, 120, 300, 600, 900, 1800, 3600, t.intervalSec ?? 300])]
+                    .sort((x, y) => x - y)
+                    .map((n) => (
+                      <option key={n} value={n}>
+                        {n < 60 ? `${n} seconds` : n < 3600 ? `${n / 60} minute${n === 60 ? "" : "s"}` : `${n / 3600} hour${n === 3600 ? "" : "s"}`}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+            )}
             <Field label="When an item it took changes">
               <select value={t.changedItems ?? ""} onChange={(e) => set({ changedItems: (e.target.value || undefined) as Trigger["changedItems"] })}>
                 <option value="">The connection's default</option>

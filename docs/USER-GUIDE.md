@@ -298,6 +298,9 @@ while it checks, **checking soon** when it is due, **stopped** while the pipelin
 checked. A connection trigger and a schedule with **Every (seconds)** count down a full interval
 from their last check; a schedule with **At times** counts down to its next time. It follows the
 saved trigger, so a trigger you have just added or changed shows its new countdown once saved.
+A trigger whose connection hears about new work the moment it happens (Slack with **Live
+updates** connected, a folder with **Watch for changes** on) shows no countdown, only
+**checking…**, **stopped** or **paused**: see [Watching a connection](#watching-a-connection).
 
 When a pipeline is bigger than the window, drag an empty part of the canvas to move around it
 (or drag with the middle mouse button anywhere on it); the scroll bars and mouse wheel work too.
@@ -437,6 +440,14 @@ connector's own filters) and **Check every** (`intervalSec`: 1, 2, 5, 10, 15 or 
 hour; default 5 minutes; a file can set any number of seconds, at least 5). The trigger's **Name** (optional; the canvas shows
 its **Id** when it's empty) and **Id** come first in its inspector, as on every step. Watching never uses AI, so make the filter as narrow as the
 source allows.
+
+Some connections hear about new work the moment it happens: Slack while **Live updates** (Socket
+Mode) is connected, and a folder with **Watch for changes** on while its watch is running. For a
+saved trigger on one of those, the inspector leaves out **Check every** and the canvas shows no
+countdown, since new work is taken in within seconds. Night Shift still makes a quiet catch-up
+check at the saved interval (5 minutes unless set otherwise, e.g. in the pipeline file), in case
+something was missed. Until the connection is first used, or while live updates are off or
+reconnecting, the trigger is checked on its interval like any other and both are shown.
 
 | Connector | Take in (`query`) | Changed item default |
 |---|---|---|
