@@ -23,7 +23,9 @@ import { retryAfter } from "./http.js";
  *   Socket Mode events are buffered and the engine is told to poll soon; polls also read recent
  *   channel history, so nothing depends on the socket alone.
  *   A query says what starts work: every message in `channels`, messages that @mention the bot
- *   (`mentions`), messages that get a `reaction`, and `dms`. `allowedUsers` limits who can start it.
+ *   (`mentions`), messages in `channels` that don't (`notMentioned`: neither the message nor its
+ *   thread's first message mentions the bot), messages that get a `reaction`, and `dms`.
+ *   `allowedUsers` limits who can start it.
  * - Slack text is written by anyone in the channel: runs are told it is untrusted.
  * - 429s and `ratelimited` are retried after `Retry-After`.
  */
@@ -38,6 +40,7 @@ interface Cfg {
 export interface SlackQuery {
   channels?: string[];
   mentions?: boolean;
+  notMentioned?: boolean;
   reaction?: string;
   dms?: boolean;
   allowedUsers?: string[];
@@ -195,13 +198,18 @@ export default defineConnector({
               .meta({ suggest: "slackChannel" }),
           )
           .optional()
-          .describe("Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.")
+          .describe("Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions, not mentioned or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.")
           .meta({ title: "Channels" }),
         mentions: z
           .boolean()
           .optional()
           .describe("Start work only from messages that @mention the bot (plus any other triggers set here), instead of from every message in the channels.")
           .meta({ title: "When the bot is mentioned" }),
+        notMentioned: z
+          .boolean()
+          .optional()
+          .describe("Start work from messages in the channels that don't @mention the bot, in threads whose first message doesn't either. Pair it with another pipeline set to When the bot is mentioned: that one takes the mentions, this one everything else.")
+          .meta({ title: "When the bot isn't mentioned" }),
         reaction: z
           .string()
           .optional()
@@ -266,8 +274,13 @@ export default defineConnector({
     const ownMessage = (m: Msg) => !!me && (m.user === me.userId || (!!me.botId && m.bot_id === me.botId));
     const isNoise = (m: Msg) => !!m.subtype && m.subtype !== "thread_broadcast" && m.subtype !== "file_share";
 
-    /** Whether a thread's first message starts work under the query. */
-    function qualifies(q: SlackQuery, channel: string, root: Msg, reactor?: string): boolean {
+    const mentionsMe = (m?: Msg) => !!me && !!m && (m.text ?? "").includes(`<@${me.userId}>`);
+
+    /**
+     * Whether a message starts work under the query: a thread's first message, or a reply on its
+     * own (then `thread` is the thread's first message, for `notMentioned`).
+     */
+    function qualifies(q: SlackQuery, channel: string, root: Msg, reactor?: string, thread?: Msg): boolean {
       if (isNoise(root) || ownMessage(root)) return false;
       // The bot's own reactions (React to source) never start work.
       const allowed = (u?: string) => (!me || u !== me.userId) && (!q.allowedUsers?.length || (!!u && q.allowedUsers.includes(u)));
@@ -276,8 +289,11 @@ export default defineConnector({
       if (!allowed(root.user)) return false;
       const isDm = channel.startsWith("D");
       if (q.dms && isDm) return true;
-      if (q.mentions && me && (root.text ?? "").includes(`<@${me.userId}>`)) return true;
-      const everything = !q.mentions && !q.reaction;
+      if (q.mentions && mentionsMe(root)) return true;
+      const watched = !isDm && !!q.channels?.includes(channel);
+      // A thread that started with a mention belongs to the mentions side, replies and all.
+      if (q.notMentioned && watched && me && !mentionsMe(root) && !mentionsMe(thread)) return true;
+      const everything = !q.mentions && !q.notMentioned && !q.reaction;
       return everything && !!q.channels?.includes(channel);
     }
 
@@ -312,7 +328,7 @@ export default defineConnector({
       if (!root) return undefined;
       const rootStarts = qualifies(q, channel, root, reactor);
       // A reply starts work itself when it would on its own (an @mention part way down a thread).
-      const requests = msgs.filter((m, i) => (i === 0 ? rootStarts : !isNoise(m) && !ownMessage(m) && qualifies(q, channel, m)));
+      const requests = msgs.filter((m, i) => (i === 0 ? rootStarts : !isNoise(m) && !ownMessage(m) && qualifies(q, channel, m, undefined, root)));
       const request = requests.at(-1);
       if (!request) return undefined;
       const people = msgs.filter((m) => !isNoise(m) && !ownMessage(m));
@@ -424,7 +440,7 @@ export default defineConnector({
       if (!root) return;
       // A reply joins its thread's item when the thread itself started work, or when the reply
       // itself would (an @mention part way down a thread starts work on the whole thread).
-      if (qualifies(query, m.channel, root) || (thread !== m.ts && qualifies(query, m.channel, m))) push({ channel: m.channel, ts: root.ts });
+      if (qualifies(query, m.channel, root) || (thread !== m.ts && qualifies(query, m.channel, m, undefined, root))) push({ channel: m.channel, ts: root.ts });
     }
 
     function push(t: { channel: string; ts: string; reactor?: string }) {
