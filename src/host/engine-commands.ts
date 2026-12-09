@@ -20,7 +20,7 @@ import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
 import { EXAMPLES } from "../core/examples.js";
-import type { Capability, Price } from "../sdk/index.js";
+import type { Capability, Price, ToolDef } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
 import { runsList, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
@@ -216,10 +216,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       return null;
     }
   };
+  /** A tool as the app and the AI see it: name, reads or writes, what it does, its input's JSON Schema. */
+  const toolInfo = (t: ToolDef) => ({ name: t.name, access: t.access, description: t.description, input: t.inputSchema ?? schemaOf(t.input) });
   const moduleTypes = () => {
     const r = e.registry;
     return [
-      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), itemData: m.itemData ?? null, pipelineSchema: schemaOf(m.pipelineSchema), codeHost: m.codeHost ?? null, wholeResults: !!m.wholeResults, hideable: !!m.hideable })),
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), itemData: m.itemData ?? null, pipelineSchema: schemaOf(m.pipelineSchema), codeHost: m.codeHost ?? null, wholeResults: !!m.wholeResults, hideable: !!m.hideable, tools: m.toolList ? m.toolList().map(toolInfo) : null })),
       ...[...r.functions.values()].map((m) => ({ kind: "function" as const, name: m.name, title: m.title, description: m.description, step: m.step, outputs: m.outputs, writes: m.writes ?? {}, secrets: [] as string[], secretHelp: {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
@@ -981,7 +983,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "Lists a connector's tools and whether each reads or writes.",
       run: async (a: { id: string }) =>
-        (await (await e.gateway.instance(resolve("connector", a.id))).tools()).map((t) => ({ name: t.name, access: t.access, description: t.description, input: t.inputSchema ?? schemaOf(t.input) })),
+        (await (await e.gateway.instance(resolve("connector", a.id))).tools()).map(toolInfo),
     },
 
     // ── secrets: names only ever leave the engine ──

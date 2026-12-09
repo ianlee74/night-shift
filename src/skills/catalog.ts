@@ -135,6 +135,12 @@ export function catalog(): string {
     if (m.changedItems) push(`When a taken item changes, by default: \`${m.changedItems}\`.`, "");
     if (m.hideable) push("A trigger's `hidePrevious: true` hides what the last run posted on the source item (minimized as outdated) when an item runs again.", "");
     if (m.wholeResults) push("Each check returns every match, so a trigger notices when an item it took leaves its search and comes back: `whenBack` (`new`, the default, runs it again as a new item; `ignore`).", "");
+    const tools = m.toolList?.() ?? [];
+    if (tools.length) {
+      push("Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input` is the fields under each):");
+      for (const t of tools) push(`- \`${t.name}\` (${t.access === "write" ? "writes" : "reads"}): ${one(t.description)}`, ...fields(toSchema(t.input), 1).map((l) => l.replace(/: \(no description\)$/, "")));
+      push("");
+    } else push("Its tools depend on the connection's settings: list them with `ns connector tools <id>` once it's set up.", "");
   }
 
   push("## Functions", "", "Built in:", "");

@@ -35,7 +35,7 @@ const tickets = defineConnector({
   secrets: ["apiKey"],
   configSchema: (z) => z.object({ project: z.string() }),
   intakeQuery: (z) => z.object({}),
-  create: () => ({ tools: () => [], call: async () => ({}), intake: { poll: async () => ({ items: [], cursor: null }) } }),
+  create: () => ({ tools: () => [{ name: "get_ticket", access: "read", description: "Reads a ticket." }], call: async () => ({}), intake: { poll: async () => ({ items: [], cursor: null }) } }),
 });
 const provider = defineProvider({
   kind: "provider",
@@ -151,6 +151,32 @@ describe("design a pipeline", () => {
     expect(mods.types).toHaveLength(1);
     expect(mods.types[0]).toMatchObject({ name: "dz-tickets", schema: expect.any(Object) });
     expect(mods.unknown).toEqual(["nope"]);
+  });
+
+  it("lets the AI see connection tools, code-host tools before a connection, and projects", async () => {
+    const { parts } = (await import("../src/host/designer.js")).catalogParts();
+    expect(parts.get("github")).toContain("- `create_pr` (writes)");
+    expect(parts.get("azure-devops")).toContain("- `get_issue` (reads)");
+
+    const { e, cmd, dz } = setup();
+    e.registry.register((await import("../src/connectors/github.js")).default);
+    const github = ((await cmd("module.list")).types as { name: string; tools: { name: string; access: string }[] | null }[]).find((t) => t.name === "github");
+    expect(github?.tools?.map((t) => t.name)).toContain("merge_pr");
+    const c = await cmd("design.start");
+    st.script = [
+      { tool: "list_tools", args: { connector: "dz-src" } },
+      { tool: "list_tools", args: { connector: "nope" } },
+      { tool: "list_modules", args: { names: ["dz-tickets"] } },
+      { tool: "list_existing" },
+    ];
+    await cmd("design.say", { id: c.id, text: "hi" });
+    await dz.idle();
+    const [tools, missing, mods, existing] = st.results.map((r) => r.value) as any[];
+    expect(tools).toEqual([{ name: "get_ticket", access: "read", description: "Reads a ticket.", input: null }]);
+    expect(missing.error).toMatch(/Couldn't list nope's tools/);
+    expect(mods.tools).toMatch(/dz-tickets depend on the connection: use list_tools/);
+    expect(existing.projects).toEqual([{ id: "docs-work", name: "Docs work", repos: [] }]);
+    expect(existing.connectors).toEqual([{ id: "dz-src", name: "Source", type: "dz-tickets" }]);
   });
 
   it("says so when no AI provider is set up", async () => {

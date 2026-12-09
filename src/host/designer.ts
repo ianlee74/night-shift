@@ -92,12 +92,13 @@ const IN_APP = `
 You are in the app's Assistant, designing a pipeline with the owner in their conversation, not in a terminal. The steps above still hold, with these differences:
 
 - You have no shell, files, \`ns\`, \`git\` or \`gh\`. Use your tools instead:
-  - \`list_modules\` for \`ns call module.list\`: with no names it lists every connector type and function (name, step kind, what it's for); with \`names\` it gives those modules' exact settings (JSON Schema), tools and "what to watch" settings. Ask only for the modules you're using, a few at a time;
+  - \`list_modules\` for \`ns call module.list\`: with no names it lists every connector type and function (name, step kind, what it's for); with \`names\` it gives those modules' exact settings (JSON Schema), "what to watch" settings and, for types whose tools are the same for every connection (GitHub, Azure DevOps), their tools. Ask only for the modules you're using, a few at a time;
+  - \`list_tools\` for \`ns connector tools <id>\`: an existing connection's tools (name, reads or writes, what it does, its input), for \`action\`, \`monitor\` and schedule-trigger steps;
   - \`list_templates\` for \`ns call example.list\`: example pipeline files to start from;
   - \`read_catalog\` for reference/catalog.md, in parts: with no parts it gives the pipeline file's shape and the list of parts; with \`parts\` (module or example names) it gives those sections;
-  - \`list_existing\` for the connectors, presets and pipelines already set up;
+  - \`list_existing\` for the projects (with their repos and the connection each comes from), connectors, presets and pipelines already set up;
   - \`list_slack_channels\` for the channels an existing Slack connector can see, by name, and whether Night Shift is in each.
-- Never guess a module, setting or key name: look it up with \`list_modules\` (names) or \`read_catalog\` (parts) first.
+- Never guess a module, setting, tool or key name: look it up with \`list_modules\` (names), \`list_tools\` or \`read_catalog\` (parts) first. A tool of a type whose tools \`list_modules\` doesn't give needs a connection of that type: use \`list_tools\` on one that exists, or say the tool must be checked once the connection is set up.
 - Write Slack channels by name (\`#support\`), never by ID: Night Shift looks the name up in Slack. Don't ask the owner for channel IDs. When a Slack connector already exists, check the names with \`list_slack_channels\`; a channel Night Shift isn't in yet must be added to it (in Slack: \`/invite @the app's name\` in the channel), so list that under what must exist.
 - Save the file only with \`write_draft\` (an id and the whole YAML). It saves \`<id>.night-shift.yml\` in the pipelines folder of the Night Shift home and runs the dry-run import at once; it answers with the errors to fix or with what would be made. Fix every error and write it again until it passes. You can't save anywhere else.
 - You can't import, change settings, set secrets, or turn anything on. When the draft passes, tell the owner that its summary is in the Draft card in the conversation and that they import it with that card's Import button. Never say it has been imported.
@@ -116,6 +117,7 @@ interface ModuleInfo {
   role?: string;
   secrets?: string[];
   querySchema?: unknown;
+  tools?: unknown[] | null;
 }
 
 const firstSentence = (s?: string) => (s ? (s.match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] ?? s).slice(0, 300) : undefined);
@@ -150,7 +152,7 @@ const TOOLS: BridgeTool[] = [
   {
     name: "list_modules",
     description:
-      "Without names: every connector type and function installed (kind, name, title, step kind, what it's for, secrets). With names: those modules' exact settings (JSON Schema), tools, connectors' 'what to watch' settings (querySchema) and secret help. Ask for the few you need.",
+      "Without names: every connector type and function installed (kind, name, title, step kind, what it's for, secrets). With names: those modules' exact settings (JSON Schema), connectors' 'what to watch' settings (querySchema), secret help and, where a type's tools are the same for every connection (GitHub, Azure DevOps), its tools. Ask for the few you need.",
     inputSchema: { type: "object", properties: { names: { type: "array", items: { type: "string" }, description: "Module names (connector types or functions), e.g. [\"slack\", \"github\"]." } } },
   },
   { name: "list_templates", description: "Example pipeline files to start from.", inputSchema: { type: "object", properties: {} } },
@@ -160,7 +162,12 @@ const TOOLS: BridgeTool[] = [
       "The reference catalog, in parts. Without parts: the pipeline file's shape and the names of the other parts. With parts: those sections, by module or example name (each module's settings and tools in plain words; each example's exact file).",
     inputSchema: { type: "object", properties: { parts: { type: "array", items: { type: "string" }, description: "Module or example names, e.g. [\"slack\", \"ask-the-bot\"]." } } },
   },
-  { name: "list_existing", description: "The connectors, presets and pipelines already set up (ids, names, types). A file may refer to these by id; new ids must not clash with them.", inputSchema: { type: "object", properties: {} } },
+  {
+    name: "list_tools",
+    description: "An existing connection's tools: name, whether it reads or writes, what it does and its input (JSON Schema). For action, monitor and schedule-trigger steps. Give the connection's id (from list_existing).",
+    inputSchema: { type: "object", properties: { connector: { type: "string", description: "A connection's id." } }, required: ["connector"] },
+  },
+  { name: "list_existing", description: "The projects (with their repos: owner/name or project/repo, the connection each comes from, and how far steps may go), connectors, presets and pipelines already set up (ids, names, types). A file may refer to these by id; new ids must not clash with them.", inputSchema: { type: "object", properties: {} } },
   {
     name: "list_slack_channels",
     description: "The channels each Slack connector already set up can see, by name: whether each is private and whether Night Shift is in it (it can only read channels it's in). Give a connector id, or none for every Slack connector.",
@@ -451,15 +458,30 @@ export class Designer {
         }
         const found = types.filter((x) => names.includes(x.name));
         const missing = names.filter((n) => !types.some((x) => x.name === n));
-        return { types: found, ...(missing.length ? { unknown: missing, known: types.map((x) => x.name) } : {}) };
+        const toolsLater = found.filter((x) => x.kind === "connector" && !x.tools).map((x) => x.name);
+        return {
+          types: found,
+          ...(toolsLater.length ? { tools: `The tools of ${toolsLater.join(", ")} depend on the connection: use list_tools with an existing connection's id.` } : {}),
+          ...(missing.length ? { unknown: missing, known: types.map((x) => x.name) } : {}),
+        };
       }
       case "list_templates":
         return run("example.list");
       case "read_catalog":
         return catalogPart((args as { parts?: unknown } | null)?.parts);
+      case "list_tools": {
+        const id = (args as { connector?: unknown } | null)?.connector;
+        if (typeof id !== "string" || !id) throw new Error("Give a connection's id (list_existing lists them).");
+        try {
+          return await run("connector.tools", { id });
+        } catch (err) {
+          return { error: `Couldn't list ${id}'s tools: ${(err as Error).message}` };
+        }
+      }
       case "list_existing": {
         const s = this.d.engine.store;
         return {
+          projects: s.listConfig("project").map((x) => ({ id: x.id, name: x.name, repos: (x.workspace?.repos ?? []).map((r) => ({ repo: r.repo, connector: r.connector, access: r.access })) })),
           connectors: s.listConfig("connector").map((x) => ({ id: x.id, name: x.name, type: x.type })),
           presets: s.listConfig("preset").map((x) => ({ id: x.id, name: x.name })),
           pipelines: s.listConfig("pipeline").map((x) => ({ id: x.id, name: x.name })),
