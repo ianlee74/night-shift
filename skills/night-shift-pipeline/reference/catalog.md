@@ -93,6 +93,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `mode` (Mode; one of `"text"` (text), `"agent"` (agent)): AI Work: one AI answer, or an agent run in a workspace.
 - `workspace` (Workspace; any value): (no description)
 - `tools` (Tools; list of string): AI Work agents: the tools it may use.
+- `skills` (Skills; list of string): AI Work agents: plugin skills it may use, from Settings → Plugins: plugin@marketplace:skill, plugin@marketplace (all its skills), or all.
 - `function` (Function; text): (no description)
 - `connector` (Connector; text): (no description)
 - `tool` (Tool; text): (no description)

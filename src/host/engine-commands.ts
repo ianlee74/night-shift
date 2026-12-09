@@ -1047,6 +1047,66 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       },
     },
 
+    // ── plugins (Night Shift's own plugin cache; see core/plugins.ts) ──
+    "plugin.list": {
+      access: "read",
+      summary: "Plugin marketplaces with the plugins each lists, what's installed, and the installed plugins' skills.",
+      run: () => {
+        const { skills, errors } = e.plugins.skills();
+        return {
+          dir: e.plugins.dir,
+          marketplaces: e.plugins.catalog().map((c) => ({ ...c.marketplace, plugins: c.plugins, ...(c.error ? { error: c.error } : {}) })),
+          installed: e.plugins.installed(),
+          skills: skills.map((x) => ({ ...x, dir: undefined })),
+          errors,
+        };
+      },
+    },
+    "plugin.marketplace-add": {
+      access: "write",
+      summary: "Adds a plugin marketplace: a GitHub repo (owner/name), a git address (add #ref for a branch or tag) or a folder on this computer.",
+      run: async (a: { source: string }) => {
+        if (!a?.source) throw bad("Give the marketplace's GitHub repo, git address or folder.");
+        try {
+          return await e.plugins.addMarketplace(a.source);
+        } catch (err) {
+          throw bad((err as Error).message);
+        }
+      },
+    },
+    "plugin.marketplace-update": {
+      access: "write",
+      summary: "Fetches a marketplace again (every one when no name is given) and reinstalls its installed plugins at the versions it now lists.",
+      run: async (a: { name?: string } = {}) => {
+        try {
+          return await e.plugins.update(a.name || undefined);
+        } catch (err) {
+          throw bad((err as Error).message);
+        }
+      },
+    },
+    "plugin.marketplace-remove": {
+      access: "write",
+      summary: "Removes a marketplace and uninstalls the plugins installed from it.",
+      run: (a: { name: string }) => e.plugins.removeMarketplace(a.name),
+    },
+    "plugin.install": {
+      access: "write",
+      summary: "Installs a plugin (plugin@marketplace) so agent steps can use its skills.",
+      run: async (a: { id: string }) => {
+        try {
+          return await e.plugins.install(a.id);
+        } catch (err) {
+          throw bad((err as Error).message);
+        }
+      },
+    },
+    "plugin.uninstall": {
+      access: "write",
+      summary: "Uninstalls a plugin (plugin@marketplace). Steps that use its skills fail their check until it's back.",
+      run: (a: { id: string }) => e.plugins.uninstall(a.id),
+    },
+
     // ── templates and presets ──
     "slack.manifest": {
       access: "read",

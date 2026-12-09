@@ -682,6 +682,25 @@ is `kind: build`. **Mode** (`mode`):
 
   **Tools it may use** (`tools`) replaces the default tools, e.g. `Bash(npm test:*)`.
 
+  **Skills it may use** (`skills`): plugin skills the agent may use, from the plugins installed
+  in Settings → **Plugins** (see [Plugins](#plugins)). Tick the skills it needs, or **Every
+  installed skill** for a general-purpose step. In a pipeline file each entry is
+  `plugin@marketplace:skill` (one skill), `plugin@marketplace` (all of a plugin's skills) or
+  `all`; `plugin:skill` and `plugin` also work when only one marketplace has a plugin of that
+  name. With none, the step gets no plugin skills.
+  - Only the skills picked are loaded: each run gets a copy of the plugin holding just those
+    skills, without the plugin's hooks, MCP servers, LSP servers, agents, commands or settings.
+  - A skill uses only the tools the step allows. If its instructions run `npm` or a script, list
+    that command in **Tools it may use**.
+  - Only **Claude Code** accounts can use skills so far. A step with skills runs only on a job
+    chain entry that is a Claude Code account (others are skipped, "can't use plugin skills").
+  - The run doesn't load the plugins and personal skills installed in your own Claude Code; it
+    reads only the repo's own Claude Code settings (project and local), so a repo's CLAUDE.md and
+    `.claude/skills` still apply. Claude Code's built-in skills stay available too.
+  - A pick that isn't installed (or was uninstalled) is an error when the pipeline is checked,
+    and the step fails if it is reached.
+  - Chatting with the session on an Ask me step gets the same skills.
+
   **Asking the advisor:** when the **Advisor** job has a chain (see
   [Jobs and their chains](#jobs-and-their-chains)), every agent run also gets an `ask_advisor`
   tool: AI Work agent runs, and AI Decide steps or one-answer AI Work steps with **Connections it
@@ -1253,7 +1272,8 @@ A job whose later steps aren't just that fallback shows "then N more steps (Per 
 - `claude-code` (Claude Code): uses your Claude Code subscription sign-in on this computer, or an
   API key. Agent runs and structured answers. When it needs signing in, Home shows **Sign in**,
   which opens Claude Code's own sign-in; meanwhile its jobs move to the next step of their chains,
-  or wait (never fail). A usage limit pauses it until the reset.
+  or wait (never fail). A usage limit pauses it until the reset. The only account type that can
+  use plugin skills (an agent step's **Skills it may use**).
 - `codex` (Codex (OpenAI)): runs OpenAI's Codex program on this computer, signed in with your
   ChatGPT plan (Plus, Pro, Business or Enterprise) or an OpenAI API key (**Sign-in method**:
   **ChatGPT subscription** or **OpenAI API key**). It needs Codex on this computer: the Codex
@@ -1279,7 +1299,9 @@ A job whose later steps aren't just that fallback shows "then N more steps (Per 
     connections and never stop to ask. The sign-in is kept in the account folder's `auth.json`.
   - A `web-search` connection's provider-native backend (Claude Code's own web tools) does
     nothing on Codex; use its Brave or Tavily backend for Codex runs.
-- `anthropic` (Anthropic API): by API key; structured answers and agent runs.
+  - No plugin skills yet: a step with **Skills it may use** skips Codex.
+- `anthropic` (Anthropic API): by API key; structured answers and agent runs (no plugin skills
+  yet).
 - `openai` (OpenAI): by API key; structured answers and image generation; no agent runs.
 - `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
 
@@ -1454,7 +1476,8 @@ permission rules.
 
 ## Settings
 
-Settings has the tabs **Connectors**, **AI**, **Budgets**, **Projects**, **Modules** and **App**.
+Settings has the tabs **Connectors**, **AI**, **Budgets**, **Projects**, **Modules**, **Plugins**
+and **App**.
 The first four are described in their own chapters above.
 
 ### Modules
@@ -1465,6 +1488,30 @@ needs trusting again (`ns module trust <name>`). The list shows each module's st
 **Provides**, and what it **May reach** (see
 [Functions from modules](#functions-from-modules-and-their-permissions)). **Installed** lists every
 module, built in or not. Writing modules is described in `docs/WRITING-MODULES.md` in the source.
+
+### Plugins
+
+Night Shift keeps its own copy of Claude Code plugins (in the `plugins` folder of the Night Shift
+home), so agent steps can use their skills whatever is installed in your own Claude Code. Agent
+steps pick the skills they may use under **Skills it may use** (see
+[AI Work](#ai-work-making-something-with-ai)).
+
+- **Add a marketplace:** a Claude Code plugin marketplace (a repo or folder with
+  `.claude-plugin/marketplace.json`): a GitHub repo (`owner/name`), a git address (add `#branch`
+  for a branch or tag), or a folder on this computer. A repo is cloned; a folder is read where it
+  is, so changes to it show at once. `ns plugin marketplace add <source>`.
+- **Install** a plugin to make its skills available (`ns plugin install plugin@marketplace`).
+  **Show all plugins** lists every plugin the marketplace has; by default only the installed ones
+  show, each with its skills. Night Shift can fetch plugins kept in the marketplace itself and
+  plugins in a git repo of their own (fetched at the commit the marketplace pins); other sources
+  say "Can't fetch a … source yet". A plugin's skills are the folders with a `SKILL.md` in its
+  `skills` folder, plus any skill paths its marketplace entry or `plugin.json` lists.
+- **Update** fetches the marketplace again and reinstalls its installed plugins at what it now
+  lists (`ns plugin marketplace update [name]`). Nothing changes until you update.
+- **Uninstall** and **Remove** (a marketplace, with its installed plugins) take them away. Steps
+  that use their skills then fail their check.
+- A skill is instructions and scripts the AI may follow and run, within the step's tools. Only add
+  marketplaces you trust.
 
 ### App
 
@@ -1683,6 +1730,9 @@ ns project preview my-game owner/repo   # what an agent run on that repo starts 
 ns project worktrees my-game            # its open worktrees
 ns project try-worktree my-game owner/repo
 ns worktree-folder D:/worktrees         # the app's default worktree folder (--clear: the data folder)
+ns plugin marketplace add anthropics/claude-plugins-official
+ns plugin install sdlc@my-marketplace   # its skills, for agent steps' Skills it may use
+ns plugin list                          # marketplaces, installed plugins and their skills
 ns limits
 ns guide triggers
 ns call <command> '{"json":"args"}'
@@ -1694,7 +1744,7 @@ value from standard input, never from the command line.
 ## Data, privacy and safety
 
 - **Where things are kept:** the Night Shift home, `%LOCALAPPDATA%\night-shift-2`: the database,
-  encrypted secrets, modules, transcripts, each work item's workspace, and logs. A project's
+  encrypted secrets, modules, plugins, transcripts, each work item's workspace, and logs. A project's
   **Worktrees** settings can put git worktrees beside the checkout or in a folder you choose.
 - **Secrets** are encrypted by Windows, never shown again, never sent to the window or written
   into pipeline files. In step logs they are replaced with `[secret]`. A project's secret

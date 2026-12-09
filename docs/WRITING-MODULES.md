@@ -313,6 +313,10 @@ export const myProvider = {
 - **Optional methods:**
   - `run`: agent runs. The provider gets an MCP config and must keep to the allowed and denied tool
     rules.
+  - `loadsSkills: true`, with `run`: the provider loads plugin skills. A run whose step picks
+    skills goes only to such providers, and its request carries `skills`: for each, `name`
+    (`plugin:skill`), `description`, `dir` (the skill's folder, with its `SKILL.md`) and
+    `pluginDir` (a staged Claude Code plugin holding only the run's skills). Load only those.
   - `generateImage`.
   - `openSession({sessionId, cwd})`: opens a run's session for the owner to continue by hand
     (Claude Code: `claude --resume`; Codex: `codex resume`), resolving when they close it. Used by

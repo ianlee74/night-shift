@@ -54,5 +54,6 @@ export const SETTINGS_TABS = [
   { id: "budgets", label: "Budgets" },
   { id: "projects", label: "Projects" },
   { id: "modules", label: "Modules" },
+  { id: "plugins", label: "Plugins" },
   { id: "app", label: "App" },
 ] as const;

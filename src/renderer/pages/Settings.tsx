@@ -9,12 +9,13 @@ import { BudgetsTab } from "./settings/Budgets";
 import { ConnectorsTab } from "./settings/Connectors";
 import { ModulesTab } from "./settings/Modules";
 import { OwnerCard } from "./settings/Owner";
+import { PluginsTab } from "./settings/Plugins";
 import { ProjectsTab } from "./settings/Projects";
 import "./settings/settings.css";
 
 /**
  * Settings: the generic things pipelines use (connectors, AI accounts and models, budgets, projects,
- * modules) and the app itself (you, theme, starting, pause, steps at once, worktree folder, retention). Everything about one
+ * modules, plugins) and the app itself (you, theme, starting, pause, steps at once, worktree folder, retention). Everything about one
  * pipeline is on its canvas.
  */
 
@@ -40,6 +41,7 @@ export function Settings({ status }: { status: AppStatus | null }) {
       {tab === "budgets" && <BudgetsTab />}
       {tab === "projects" && <ProjectsTab />}
       {tab === "modules" && <ModulesTab />}
+      {tab === "plugins" && <PluginsTab />}
       {tab === "app" && <AppTab status={status} />}
     </div>
   );
