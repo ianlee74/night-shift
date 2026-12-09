@@ -93,6 +93,7 @@ export default defineConnector({
   secretWhen: { token: { token: "secret" }, appKey: { token: "app" } },
   changedItems: "ignore",
   wholeResults: true,
+  hideable: true,
   itemData: {
     kind: "issue or pr.",
     repo: "The repo, owner/name.",
@@ -341,6 +342,8 @@ export default defineConnector({
             const writers = new Map<string, boolean>();
             const out = [];
             for (const c of await g.listComments(repo, number)) {
+              // Hidden in the thread (e.g. a last run's report, minimized as outdated): not read.
+              if (c.minimized) continue;
               if (a.access && !writers.has(c.user)) writers.set(c.user, WRITE.has(await g.permission(repo, c.user).catch(() => "none" as const)));
               out.push({
                 id: c.id,
@@ -465,6 +468,14 @@ export default defineConnector({
       async reply(this: { call(tool: string, input: unknown): Promise<unknown> }, origin: { ref: string }, text: string) {
         const r = (await this.call("comment", { ref: origin.ref, body: text })) as { id: number; ref: string; url: string };
         return { ref: `${r.ref}#comment-${r.id}`, url: r.url, undo: { tool: "delete_comment", input: { ref: r.ref, id: r.id }, summary: `Delete the reply on ${r.ref}` } };
+      },
+
+      /** Hides a comment an earlier run posted (a reply or a `comment`), minimized as outdated. */
+      async hide(link) {
+        const m = /^(.+)#comment-(\d+)$/.exec(link.ref);
+        if (!m) return false;
+        const { repo } = refIn(m[1]);
+        return (await gh()).minimizeComment(repo, Number(m[2]));
       },
 
       intake: {

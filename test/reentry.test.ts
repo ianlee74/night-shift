@@ -14,9 +14,9 @@ import { defineConnector, type IntakeItem } from "../src/sdk/index.js";
  * back runs again as a new item. A fake search connector that returns every match on each check.
  */
 
-let st: { found: IntakeItem[]; complete: boolean; fail: boolean };
+let st: { found: IntakeItem[]; complete: boolean; fail: boolean; log: string[]; hideFails: boolean };
 beforeEach(() => {
-  st = { found: [], complete: true, fail: false };
+  st = { found: [], complete: true, fail: false, log: [], hideFails: false };
 });
 
 const search = defineConnector({
@@ -24,10 +24,25 @@ const search = defineConnector({
   type: "fake-search",
   title: "Fake search",
   wholeResults: true,
+  replyable: true,
+  hideable: true,
   intakeQuery: (z) => z.object({ search: z.string().optional() }),
   create: () => ({
-    tools: () => [],
-    call: async () => ({}),
+    tools: () => [{ name: "delete_comment", access: "write", description: "Deletes a comment", input: (z) => z.object({ ref: z.string() }) }],
+    call: async (tool, input: any) => {
+      if (tool === "delete_comment") st.log.push(`delete ${input.ref}`);
+      return {};
+    },
+    reply: async (origin, text) => {
+      const ref = `${origin.ref}#comment-${st.log.length + 1}`;
+      st.log.push(`reply ${ref} ${text}`);
+      return { ref, undo: { tool: "delete_comment", input: { ref } } };
+    },
+    hide: async (link) => {
+      if (st.hideFails) throw new Error("GitHub is down");
+      st.log.push(`hide ${link.ref}`);
+      return true;
+    },
     intake: {
       poll: async () => {
         if (st.fail) throw new Error("search is down");
@@ -55,6 +70,7 @@ afterEach(() => {
   dbs = [];
 });
 
+const REPLY = { steps: [{ id: "say", name: "Say", kind: "action", function: "reply-to-source", input: { text: "Report on {title}" } }] as never, edges: [{ from: "in", to: "say" }] };
 const HOLD = { steps: [{ id: "hold", name: "Hold", kind: "ask", question: "?", outputs: ["ok"] }] as never, edges: [{ from: "in", to: "hold" }] };
 const DONE = { steps: [] as never, edges: [] };
 
@@ -226,5 +242,77 @@ describe("re-entry", () => {
     await t.check();
     expect(t.items()).toHaveLength(1);
     expect(t.s.seen("p", "feed", "o/r#1")!.left_at).toBeNull();
+  });
+
+  const hiding = (hidePrevious: boolean) => ({ ...REPLY, triggers: [{ id: "in", kind: "connector", connector: "gh", query: { search: "label:triage" }, intervalSec: 60, ...(hidePrevious ? { hidePrevious } : {}) }] as never });
+  const leaveAndComeBack = async (t: ReturnType<typeof setup>) => {
+    st.found = [issue(1)];
+    await t.check();
+    st.found = [];
+    await t.check();
+    await t.check();
+    st.found = [issue(1)];
+    await t.check();
+  };
+
+  it("hidePrevious: a rerun first hides what the last run posted on the item, then runs", async () => {
+    const t = setup(hiding(true));
+    await leaveAndComeBack(t);
+    expect(st.log).toEqual(["reply o/r#1#comment-1 Report on Issue 1", "hide o/r#1#comment-1", "reply o/r#1#comment-3 Report on Issue 1"]);
+    const [a, b] = t.items();
+    expect(t.s.timeline(b!.id).some((x) => x.text.includes(`Hid 1 post #${a!.id} made`))).toBe(true);
+    expect(t.e.runs.toolCalls({ workId: b!.id }).map((c) => (c as { tool: string }).tool)).toContain("hide");
+  });
+
+  it("without hidePrevious nothing is hidden; a hide that fails is noted and the run goes on", async () => {
+    let t = setup(hiding(false));
+    await leaveAndComeBack(t);
+    expect(st.log.filter((l) => l.startsWith("hide"))).toEqual([]);
+    st.log = [];
+    t = setup(hiding(true));
+    st.hideFails = true;
+    await leaveAndComeBack(t);
+    const b = t.items()[1]!;
+    expect(b.stage).toBe("done");
+    expect(t.s.timeline(b.id).some((x) => x.kind === "error" && x.text.includes("Couldn't hide"))).toBe(true);
+  });
+
+  it("Run again hides what the failed run posted, too", async () => {
+    const t = setup({
+      steps: [
+        { id: "say", name: "Say", kind: "action", function: "reply-to-source", input: { text: "Report" } },
+        { id: "hold", name: "Hold", kind: "ask", question: "?", outputs: ["ok"] },
+      ] as never,
+      edges: [{ from: "in", to: "say" }, { from: "say", to: "hold" }],
+      triggers: [{ id: "in", kind: "connector", connector: "gh", query: { search: "x" }, intervalSec: 60, hidePrevious: true }] as never,
+    });
+    st.found = [issue(1)];
+    await t.check();
+    const a = t.items()[0]!;
+    t.s.move(a.id, "failed", { reason: "x" });
+    const nid = t.e.runAgain(a.id);
+    await t.check();
+    expect(st.log[1]).toBe("hide o/r#1#comment-1");
+    expect(st.log[2]).toMatch(/^reply o\/r#1#comment-3/);
+    expect(t.s.work(nid)!.stage).toBe("needs_you");
+  });
+
+  it("what a cancelled run undid isn't hidden when it runs again", async () => {
+    const t = setup({
+      steps: [
+        { id: "say", name: "Say", kind: "action", function: "reply-to-source", input: { text: "Report" } },
+        { id: "hold", name: "Hold", kind: "ask", question: "?", outputs: ["ok"] },
+      ] as never,
+      edges: [{ from: "in", to: "say" }, { from: "say", to: "hold" }],
+      triggers: [{ id: "in", kind: "connector", connector: "gh", query: { search: "x" }, intervalSec: 60, hidePrevious: true }] as never,
+    });
+    st.found = [issue(1)];
+    await t.check();
+    t.e.cancel(t.items()[0]!.id, { again: true });
+    await t.check();
+    await t.check();
+    expect(st.log).toContain("delete o/r#1#comment-1");
+    expect(st.log.filter((l) => l.startsWith("hide"))).toEqual([]);
+    expect(t.items()).toHaveLength(2);
   });
 });

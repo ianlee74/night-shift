@@ -170,6 +170,8 @@ export const Trigger = z
       .enum(["new", "ignore"])
       .optional()
       .describe("GitHub and Azure DevOps: an item it took that leaves its search and comes back. new (the default): run it again as a new item; ignore."),
+    /** On a rerun (it came back, or Run again), hide what the last item posted on the source item first. */
+    hidePrevious: z.boolean().optional().describe("GitHub: when an item runs again, first hide the comments the last run posted on it (minimized as outdated)."),
     /** Schedules: every N seconds, or at these times ("08:00") on these days. */
     everySec: z.number().int().min(60).optional(),
     at: z.array(z.string().regex(/^\d{2}:\d{2}$/)).default([]),
