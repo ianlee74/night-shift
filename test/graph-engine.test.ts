@@ -1132,3 +1132,142 @@ describe("trigger countdown and Check now", () => {
     expect(nextCheck(sched({}), null, now)).toBe(null);
   });
 });
+
+describe("most items at once (maxItems)", () => {
+  /** Ask me, then a long wait: an item is either waiting on the owner or being worked on. */
+  const ASK: Pick<PipelineConfig, "steps" | "edges"> = {
+    steps: [
+      { id: "ask", name: "Ask", kind: "ask", question: "Go on?", outputs: ["yes"] },
+      { id: "hold", name: "Hold", kind: "wait", waitSec: 600 },
+    ] as never,
+    edges: [
+      { from: "in", to: "ask" },
+      { from: "ask", output: "yes", to: "hold" },
+    ],
+  };
+  const WAIT: Pick<PipelineConfig, "steps" | "edges"> = {
+    steps: [{ id: "hold", name: "Hold", kind: "wait", waitSec: 600 }] as never,
+    edges: [{ from: "in", to: "hold" }],
+  };
+  const work = (t: ReturnType<typeof setup>, ref: string) => t.s.listWork({ limit: 50 }).find((w) => w.origin_ref === ref)!;
+  const started = (t: ReturnType<typeof setup>, step = "hold") =>
+    t.s
+      .listWork({ limit: 50 })
+      .filter((w) => t.e.runs.stepRuns(w.id).some((r) => r.step === step))
+      .map((w) => w.origin_ref)
+      .sort();
+  const reason = (t: ReturnType<typeof setup>, ref: string) => t.e.runs.liveBranches(work(t, ref).id)[0]?.reason;
+
+  it("works on that many, oldest first; the rest wait, saying why", async () => {
+    const t = setup({ ...WAIT, maxItems: 2 });
+    st.msgs = ["1", "2", "3", "4"].map((r) => msg(r, "x"));
+    await t.settle();
+    expect(started(t)).toEqual(["1", "2"]);
+    expect(reason(t, "3")).toBe("Waiting its turn: Test works on at most 2 items at once.");
+    t.e.cancel(work(t, "1").id);
+    await t.settle();
+    expect(started(t)).toEqual(["1", "2", "3"]);
+    t.clock.now += 601_000;
+    await t.settle();
+    expect(work(t, "2").stage).toBe("done");
+    expect(started(t)).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("an item waiting on an Ask me doesn't count; answered, it waits for a place, ahead of new items", async () => {
+    const t = setup({ ...ASK, maxItems: 1 });
+    st.msgs = [msg("1", "x"), msg("2", "x")];
+    await t.settle();
+    const ask = (ref: string) => t.s.listNeeds({ workId: work(t, ref).id, open: true })[0]!.id;
+    // Both get as far as their question: the first, waiting on you, doesn't hold up the second.
+    expect([work(t, "1").stage, work(t, "2").stage]).toEqual(["needs_you", "needs_you"]);
+    t.e.answer(ask("2"), { choice: "yes" });
+    await t.settle();
+    expect(started(t)).toEqual(["2"]);
+    // The place is taken: a new item, then an answer to the older one, both wait.
+    t.clock.now += 61_000;
+    st.msgs.push(msg("3", "x"));
+    await t.settle();
+    t.e.answer(ask("1"), { choice: "yes" });
+    await t.settle();
+    expect(started(t)).toEqual(["2"]);
+    expect(started(t, "ask")).toEqual(["1", "2"]);
+    // 2 finishes: the answered one goes on before the new one.
+    t.clock.now += 600_000;
+    await t.settle();
+    expect(work(t, "2").stage).toBe("done");
+    expect(started(t)).toEqual(["1", "2"]);
+    expect(started(t, "ask")).toEqual(["1", "2"]);
+  });
+
+  it("a failed step waiting in Needs you, and a pause before a step, don't count", async () => {
+    const bad = setup({ steps: [{ id: "bad", name: "Bad", kind: "wait", until: "not a time" }] as never, edges: [{ from: "in", to: "bad" }], maxItems: 1 });
+    st.msgs = [msg("1", "x"), msg("2", "x")];
+    await bad.settle();
+    expect(started(bad, "bad")).toEqual(["1", "2"]);
+
+    const steps = [{ id: "a", name: "A", kind: "decision", method: "rule", rules: [], else: "ok" }, { id: "hold", name: "Hold", kind: "wait", waitSec: 600, pauseBefore: true }];
+    const t = setup({ steps: steps as never, edges: [{ from: "in", to: "a" }, { from: "a", output: "ok", to: "hold" }], maxItems: 1 });
+    await t.settle();
+    expect(started(t, "a")).toEqual(["1", "2"]);
+    t.e.release({ pipeline: "p", step: "hold" });
+    await t.settle();
+    expect(started(t)).toEqual(["1"]);
+  });
+
+  it("an item with one branch on you and another going still counts; its branches are one item", async () => {
+    const t = setup({ steps: [...ASK.steps], edges: [{ from: "in", to: "ask" }, { from: "in", to: "hold" }], maxItems: 1 });
+    st.msgs = [msg("1", "x"), msg("2", "x")];
+    await t.settle();
+    expect(started(t)).toEqual(["1"]);
+    expect(started(t, "ask")).toEqual(["1"]);
+    expect(work(t, "1").stage).toBe("needs_you");
+  });
+
+  it("other pipelines go on; a new limit applies to waiting items at once", async () => {
+    const t = setup({ ...WAIT, maxItems: 1 });
+    const p = t.s.getConfig("pipeline", "p")!;
+    t.s.putConfig("pipeline", { ...p, id: "q", name: "Other", maxItems: undefined });
+    st.msgs = ["1", "2", "3"].map((r) => msg(r, "x"));
+    await t.settle();
+    const n = (pipeline: string) => t.s.listWork({ pipeline, limit: 50 }).filter((w) => t.e.runs.stepRuns(w.id).length).length;
+    expect([n("p"), n("q")]).toEqual([1, 3]);
+    const version = t.s.listWork({ pipeline: "p", limit: 1 })[0]!.graph_version;
+    t.s.putConfig("pipeline", { ...p, maxItems: undefined });
+    await t.settle();
+    expect(n("p")).toBe(3);
+    expect(t.e.runs.versionOf(t.s.getConfig("pipeline", "p")!)).toBe(version);
+  });
+
+  it("Start now skips the wait and counts; a test item neither waits nor counts", async () => {
+    const t = setup({ ...WAIT, maxItems: 1 });
+    t.e.testItem("p", undefined, { title: "try" });
+    st.msgs = ["1", "2", "3"].map((r) => msg(r, "x"));
+    await t.settle();
+    expect(started(t).filter((r) => !r.startsWith("test-"))).toEqual(["1"]);
+    expect(started(t)).toHaveLength(2);
+    t.e.startNow(work(t, "2").id);
+    await t.settle();
+    t.e.cancel(work(t, "1").id);
+    await t.settle();
+    expect(started(t).filter((r) => !r.startsWith("test-"))).toEqual(["1", "2"]);
+  });
+
+  it("holds its place over a restart", async () => {
+    const t = setup({ ...WAIT, maxItems: 1 });
+    st.msgs = [msg("1", "x"), msg("2", "x")];
+    await t.settle();
+    const e2 = t.reopen();
+    e2.recover();
+    for (let i = 0; i < 5; i++) {
+      e2.tick();
+      await e2.idle();
+    }
+    expect(started(t)).toEqual(["1"]);
+    t.clock.now += 601_000;
+    for (let i = 0; i < 5; i++) {
+      e2.tick();
+      await e2.idle();
+    }
+    expect(started(t)).toEqual(["1", "2"]);
+  });
+});
