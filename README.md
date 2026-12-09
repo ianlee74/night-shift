@@ -65,10 +65,33 @@ npm run typecheck
 npm test
 npm run e2e        # build, then drive the app with Playwright: a file runs through a pipeline, the canvas is edited
 npm run ns -- status   # the CLI against the running dev app
-npm run dist       # the Windows installer, into dist/ (never published from here)
+npm run dist       # the Windows installer, into dist/ (never published; releases come from a pushed tag)
 ```
 
-Node 22.13 or later is required.
+Node 22.13 or later is required. CI (`.github/workflows/ci.yml`) runs typecheck and tests on
+Windows for every PR and push to `main`.
+
+### Releasing
+
+A release is built and published by `.github/workflows/release.yml` when the owner pushes a
+`vX.Y.Z` tag. Nothing else publishes.
+
+1. Set the version: `npm version X.Y.Z --no-git-tag-version`. Commit `package.json` and
+   `package-lock.json` ("Release X.Y.Z") through a PR and merge it.
+2. Tag the merge commit and push the tag: `git tag vX.Y.Z <commit>`, then
+   `git push origin vX.Y.Z`.
+3. Watch Actions → Release. The release appears at
+   https://github.com/ianlee74/night-shift/releases with `Night-Shift-Setup-X.Y.Z.exe`, its
+   `.blockmap` and `latest.yml`. The workflow fails if the tag doesn't match `package.json`.
+4. If it fails before publishing: fix the problem, delete the tag
+   (`git push --delete origin vX.Y.Z`, then `git tag -d vX.Y.Z`) and tag again. If it fails after
+   the release was created: re-run it within 2 hours; later, delete the release and the tag and
+   tag again.
+5. A version with a `-` (for example `2.1.0-beta.1`) is published as a GitHub pre-release.
+
+Installed copies with **Update automatically** on download and install a published release
+without asking. Copies on a prerelease version (such as `2.0.0-dev.0`) also take pre-releases.
+The installer is unsigned, so Windows SmartScreen warns when it runs.
 
 ### "Error: Electron uninstall"
 

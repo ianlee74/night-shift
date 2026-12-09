@@ -693,7 +693,11 @@ settings and the disk the transcripts use; CLI: `ns retention [days] [--logs day
   - Bundled skills go in `resources\skills`.
 - The updater checks the GitHub release feed (`ianlee74/night-shift`). It downloads in the
   background and installs only when nothing is running. Setting: `update.auto`.
-- Nothing is published from the build; `--publish never` is in the scripts.
+- Local scripts use `--publish never`. `.github/workflows/release.yml` publishes on a pushed `v*`
+  tag after checking it against `package.json`. A `-` in the version makes a pre-release
+  (`EP_PRE_RELEASE`). Assets: the installer (`Night-Shift-Setup-<version>.exe`), its `.blockmap`
+  and `latest.yml`. The workflow then checks that the release has them. The installer is unsigned.
+- CI: `.github/workflows/ci.yml` runs typecheck and tests on Windows for PRs and `main`.
 
 ## 9. UI
 

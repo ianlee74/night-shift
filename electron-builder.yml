@@ -1,5 +1,7 @@
-# Windows installer: per-user NSIS, no admin rights. `npm run dist` builds it into dist/.
-# Nothing is published from here; releases go up only when the owner says so.
+# Windows installer: per-user NSIS, no admin rights. `npm run dist` builds it into dist/ and
+# never publishes. Releases are published only by .github/workflows/release.yml when the owner
+# pushes a vX.Y.Z tag matching package.json; installed apps then auto-update from them
+# (src/main/updater.ts).
 appId: com.ianlee74.night-shift
 productName: Night Shift
 executableName: Night Shift
