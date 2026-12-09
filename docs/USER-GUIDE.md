@@ -403,7 +403,10 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
 - **From a Slack trigger:** `title` is the thread's first line; `body` is the request: the
   thread's first message, or the later message that asked again (an @mention part way down the
   thread). `data` holds `channel`, `threadTs`, `user` (who asked), `requestTs`, `threadText` (the
-  thread's first message), `latestTs` and `latestText` (the latest message not from the bot).
+  thread's first message), `latestTs` and `latestText` (the latest message not from the bot). A
+  thread with replies also has `conversation`: its messages so far, oldest first (the latest 50),
+  each `{ts, from, bot, text}`, where `from` is the member ID or `bot` for Night Shift's own
+  messages. AI steps see it, so a follow-up is answered knowing what was already asked and said.
 - **Written by steps:** each AI step declares the fields it writes (**Fields it writes**,
   `writes`) with a type: `text`, `number`, `boolean`, `url`, `list`, `object`, `any`, or a list of
   choices (`{enum: [low, medium, high, critical]}`). The AI answers in exactly that shape. A text
@@ -990,6 +993,25 @@ Slack trigger (`mentions: true`) → AI Decide step with outputs `question`, `ot
 a text AI Work step that drafts an answer (with **Connections it may read** on a knowledge base `mcp`
 connector) → **Reply to source** with `{result}`; for `other`, Reply to source with a fixed "Sorry"
 text.
+
+#### Follow-up questions in a thread
+
+Someone posts what they're doing; Night Shift replies with questions, and keeps asking in the
+thread until it has what it needs.
+
+- Slack trigger with **Channels** set and neither **When the bot is mentioned** nor **When this
+  emoji is added**, so every post in those channels starts work, and **When an item it took
+  changes** set to **Start a new item** (`changedItems: new`), so each answer in the thread is a new item.
+- → an AI Decide step, "Given `data.conversation`, is anything still unanswered?", with outputs
+  `ask` and `complete`.
+- `ask` → a text AI Work step that writes the next questions from `{body}` (the latest answer) and
+  `data.conversation` → **Reply to source** with `{result}`.
+- `complete` → whatever comes next (a summary reply, an issue, a note), or nothing.
+
+Each answer runs the pipeline again on the same thread; once the bot stops replying, the thread
+stays quiet until someone posts in it again. Every reply from anyone counts as an answer, so in a
+busy channel set **Only these people**, or answer in a dedicated channel. Without **Live updates**,
+a thread whose first post is older than **Look back (hours)** is no longer read.
 
 #### Different kinds of work, different paths
 

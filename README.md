@@ -66,6 +66,25 @@ npm run ns -- status   # the CLI against the running dev app
 npm run dist       # the Windows installer, into dist/ (never published from here)
 ```
 
+Node 22.13 or later is required.
+
+### "Error: Electron uninstall"
+
+If `npm run dev` or `npm run app` stops with `Error: Electron uninstall`, the `electron` package is
+installed but the Electron program itself was never downloaded. npm downloads it in the package's
+install script, which doesn't run again once `node_modules/electron` exists, so running
+`npm install` a second time doesn't fix it. To download it, run:
+
+```powershell
+node node_modules/electron/install.js
+```
+
+Afterwards, `node_modules/electron/path.txt` should exist. If the download fails:
+- check that `npm config get ignore-scripts` prints `false`;
+- a network or certificate error usually means a proxy, firewall or antivirus is blocking the
+  download from GitHub. Set `HTTPS_PROXY` (with `ELECTRON_GET_USE_PROXY=1`), or point
+  `ELECTRON_MIRROR` at a mirror you can reach, then run the command again.
+
 Data lives in one of these folders:
 - `%LOCALAPPDATA%\night-shift-2`;
 - `night-shift-2-dev` for unpackaged runs;
