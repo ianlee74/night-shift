@@ -133,6 +133,20 @@ describe("GitHub connector intake", () => {
 });
 
 describe("GitHub connector tools", () => {
+  it("hides a comment a run posted (minimized as outdated), and doesn't read hidden comments", async () => {
+    const { impl } = await connector();
+    f.addIssue(A, 1);
+    const old = (await impl.reply!({ ref: `${A}#1` }, "Old report")) as { ref: string };
+    f.comment(A, 1, "A person's note", "player");
+    expect(await impl.hide!({ ref: old.ref })).toBe(true);
+    expect(f.writes).toContain(`minimize-comment ${old.ref.split("#comment-")[1]}`);
+    expect(((await impl.call("list_comments", { ref: `${A}#1` })) as { body: string }[]).map((c) => c.body)).toEqual(["A person's note"]);
+    // Not a comment, or gone: nothing to hide.
+    expect(await impl.hide!({ ref: `${A}@night-shift/1` })).toBe(false);
+    expect(await impl.hide!({ ref: `${A}#1#comment-999999` })).toBe(false);
+    await expect(impl.hide!({ ref: "x/y#1#comment-5" })).rejects.toThrow(/isn't an issue or PR in the project's repos/);
+  });
+
   it("reads issues and comments as they are", async () => {
     const { impl } = await connector();
     f.addIssue(A, 1, { title: "Crash", labels: ["bug"] });

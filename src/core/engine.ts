@@ -105,6 +105,8 @@ export class Engine {
   private lastPrune = 0;
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly polling = new Set<string>();
+  /** Items run again whose last run's posts are being hidden: their steps wait until that's done. */
+  private readonly hiding = new Set<number>();
   private readonly approving = new Set<number>();
   /** Connectors whose intake said it has something new; polled on the next tick. */
   private readonly woken = new Set<string>();
@@ -459,6 +461,7 @@ export class Engine {
     if (!p && !forced) return this.note(b, `Pipeline "${w.pipeline}" no longer exists.`);
     if (p && !p.running && !forced) return this.note(b, `${p.name} is stopped; start it, or use Start now on this item.`);
     if (this.onHold(p)) return;
+    if (this.hiding.has(w.id)) return;
     if (this.running.size >= this.machineCap()) return "full";
     const g = this.graphOf(w);
     const step = g?.steps.find((s) => s.id === b.step);
@@ -1645,8 +1648,50 @@ ${shape}`,
       if (prev) {
         this.store.event(prev.id, "note", `It left the trigger's search and came back: run again as #${id}.`);
         this.store.event(id, "note", `Run again from #${prev.id}: it left the trigger's search and came back.`);
+        this.hidePrevious(p, t, prev.id, id);
       } else this.store.event(id, "note", "It left the trigger's search and came back.");
     });
+  }
+
+  /**
+   * With the trigger's `hidePrevious`: an item run again first hides what the previous item posted
+   * on the same source item (on GitHub, its comments, minimized as outdated), from the links it
+   * recorded; what was undone is skipped. The new item's steps wait until that's done. What can't be
+   * hidden is noted on the new item; it never stops the run.
+   */
+  private hidePrevious(p: PipelineConfig, t: Trigger, prevId: number, id: number) {
+    if (!t.hidePrevious) return;
+    const prev = this.store.work(prevId);
+    if (!prev) return;
+    const links = (JSON.parse(prev.links || "[]") as Link[]).filter((l) => l.created && !l.undone && l.connector === prev.origin_connector && l.ref.startsWith(`${prev.origin_ref}#`));
+    if (!links.length) return;
+    this.hiding.add(id);
+    const hide = async () => {
+      const impl = await this.gateway.instance(prev.origin_connector, p.id);
+      if (!impl.hide) return;
+      let hidden = 0;
+      for (const l of links) {
+        const started = Date.now();
+        try {
+          const ok = await impl.hide({ ref: l.ref, url: l.url, role: l.role });
+          this.runs.logTool({ workId: id, connector: prev.origin_connector, tool: "hide", access: "write", input: { ref: l.ref }, result: { hidden: ok }, ok: true, ms: Date.now() - started });
+          if (ok) hidden++;
+        } catch (e) {
+          this.runs.logTool({ workId: id, connector: prev.origin_connector, tool: "hide", access: "write", input: { ref: l.ref }, ok: false, error: (e as Error).message, ms: Date.now() - started });
+          this.store.event(id, "error", `Couldn't hide ${l.role ?? "a post"} ${l.ref} from #${prevId}: ${(e as Error).message}`);
+        }
+      }
+      if (hidden) {
+        const what = `${hidden} ${hidden === 1 ? "post" : "posts"}`;
+        this.store.event(id, "note", `Hid ${what} #${prevId} made on ${prev.origin_ref}, as outdated.`);
+        this.store.event(prevId, "note", `${what} it made on ${prev.origin_ref} hidden as outdated: run again as #${id}.`);
+      }
+    };
+    this.track(
+      hide()
+        .catch((e) => this.store.event(id, "error", `Couldn't hide what #${prevId} posted: ${(e as Error).message}`))
+        .finally(() => this.hiding.delete(id)),
+    );
   }
 
   private newItem(p: PipelineConfig, t: Trigger, o: { connector: string; ref: string; url?: string; title: string; body?: string; data?: unknown; fields: Record<string, unknown>; force?: boolean; hold?: boolean }): number {
@@ -1922,6 +1967,7 @@ ${shape}`,
       }
       this.store.event(id, "note", `Run again as #${nid}.`);
       this.store.event(nid, "note", `Run again from #${id}.`);
+      if (t.kind === "connector") this.hidePrevious(p, t, id, nid);
       return nid;
     });
   }

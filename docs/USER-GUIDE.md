@@ -196,6 +196,8 @@ shows **Let it go on**.
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
   is kept; both items' timelines name the other, and later changes at the source go to the new one.
+  If its trigger has **On a rerun, hide what the last run posted**, the old item's comments on the
+  issue are hidden first.
   **Retry**, by contrast, carries on the same run with the pipeline version it started with.
 - **Undo again:** on a cancelled item whose undo steps failed.
 
@@ -537,6 +539,24 @@ pipeline searching `is:open` runs an issue again when it is closed and later reo
   starts: the open item's timeline notes that it came back.
 - Only the trigger that took an item notices it leaving. Other connections (Slack, Freshdesk, a
   folder) only see what's new, so they don't have this setting.
+
+**On a rerun, hide what the last run posted** (`hidePrevious`, GitHub triggers, off by default):
+when an item runs again, because it came back or you pressed **Run again**, Night Shift first hides
+the comments the previous item posted on that issue or pull request (its **Reply to source**
+replies and `comment` actions, from the links it recorded for Undo). GitHub shows them collapsed
+as **Outdated**; they stay in the thread and anyone can expand them. Nothing is deleted, and what
+the comments say or which step posted them doesn't matter. Comments that were already undone (a
+cancelled run) are skipped. The new item's steps start once the hiding is done; a comment that
+can't be hidden is noted on the new item's timeline and the run goes on.
+
+Hidden (minimized) comments are never read by Night Shift: `list_comments`, and so every step that
+reads an issue's comments, leaves them out, whoever hid them. So a new analysis isn't swayed by an
+old report.
+
+For example, a triage pipeline that comments its report and removes `needs triage` when it
+finishes: turn on **On a rerun, hide what the last run posted**, and to redo a triage, add the
+label back. Two checks later the issue is triaged again from scratch, and the old report is
+collapsed as outdated.
 
 **Slack threads are answered once.** Night Shift reads each thread and only starts work when someone
 other than the bot has asked since the bot last posted there. The bot's own replies never count as
@@ -908,7 +928,7 @@ Results use GitHub's values on both: a pull request's `state` is `OPEN`, `MERGED
 `mergeable` is `MERGEABLE`, `CONFLICTING` or `UNKNOWN`, `checks` is `SUCCESS`, `FAILURE` or
 `PENDING` (Azure DevOps: from its branch policies), and `reviewDecision` is `APPROVED`,
 `CHANGES_REQUESTED` or `REVIEW_REQUIRED` (Azure DevOps: from reviewer votes). An issue's `state` is
-`open` or `closed`. With Azure DevOps, `list_comments` gives `canWrite` as unknown (`null`),
+`open` or `closed`. On GitHub, `list_comments` leaves out hidden (minimized) comments. With Azure DevOps, `list_comments` gives `canWrite` as unknown (`null`),
 `list_labels` lists the project's tags, and `list_issues` and `search_issues` look in the repo's
 project.
 

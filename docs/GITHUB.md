@@ -77,6 +77,11 @@ workspaces, `git-push`, following PRs and the examples works with an Azure DevOp
   what to use instead; to follow PRs, use a monitor on `get_pr` or a schedule on `list_prs`.
 - **Reply to source:** the connector is replyable. `reply-to-source` on an item from GitHub posts a
   comment on its issue or PR; cancelling the item deletes the comment.
+- **Hiding:** the type is `hideable`. A trigger with `hidePrevious` hides the previous item's
+  comments on the issue when it runs again (`hide`: `GET /repos/{repo}/issues/comments/{id}` for
+  the `node_id`, then GraphQL `minimizeComment` with `OUTDATED`; a deleted comment is skipped).
+  `list_comments` leaves out minimized comments (`listComments` asks GraphQL which are
+  `isMinimized`).
 - **Tools:**
   - Read: `repos` (the project's), `account_repos` (every repo the account can reach), `repo_info`,
     `list_labels`, `viewer`, `co_author`, `get_issue`, `list_comments`, `list_issues`, `search_issues`,
