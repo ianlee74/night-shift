@@ -105,6 +105,7 @@ export default defineConnector({
     assignees: "Who it's assigned to, a list of logins.",
     author: "Who opened it.",
     state: "open or closed.",
+    type: "An issue's type (Bug, Task, Feature…), or null with none (pull requests and a user's repos have none).",
   },
   // A pipeline in a project with a workspace reaches only the project's repos, each as far as the project allows.
   pipelineSchema: codeHostPipelineSchema,
@@ -279,7 +280,7 @@ export default defineConnector({
             url: issue.url,
             title: issue.title,
             body: issue.body ?? "",
-            data: { kind: issue.isPR ? "pr" : "issue", repo: issue.repo, number: issue.number, labels: issue.labels, assignees: issue.assignees, author: issue.author, state: issue.state },
+            data: { kind: issue.isPR ? "pr" : "issue", repo: issue.repo, number: issue.number, labels: issue.labels, assignees: issue.assignees, author: issue.author, state: issue.state, ...(issue.isPR ? {} : { type: issue.type ?? null }) },
           });
         }
       }
@@ -329,6 +330,8 @@ export default defineConnector({
             return g.accountRepos();
           case "list_labels":
             return g.listLabels(repoOf(a.repo).repo);
+          case "list_issue_types":
+            return g.listIssueTypes(repoOf(a.repo).repo.split("/")[0]!);
           case "repo_info": {
             const r = repoOf(a.repo);
             const info = await g.repo(r.repo);
@@ -339,7 +342,7 @@ export default defineConnector({
           case "get_issue": {
             const { repo, number } = refIn(a.ref);
             const i = await g.getIssue(repo, number);
-            return { ...issueSummary(i), body: i.body ?? "", isPR: !!i.isPR };
+            return { ...issueSummary(i), body: i.body ?? "", isPR: !!i.isPR, ...(i.isPR ? {} : { type: i.type ?? null }) };
           }
           case "list_comments": {
             const { repo, number } = refIn(a.ref);
@@ -401,6 +404,15 @@ export default defineConnector({
             if (i.labels.includes(a.label)) await g.removeLabel(repo, number, a.label);
             return { ref: refOf(repo, number), removed: i.labels.includes(a.label) ? a.label : null };
           }
+          case "set_issue_type": {
+            const { repo, number } = refIn(a.ref);
+            const before = await g.getIssue(repo, number);
+            const ref = refOf(repo, number);
+            if (before.isPR) throw new Error(`${ref} is a pull request: only issues have types`);
+            const was = before.type ?? null;
+            const i = await g.setIssueType(repo, number, a.type);
+            return { ref, url: i.url, type: i.type ?? a.type, previous: was, undo: { tool: "set_issue_type", input: { ref, type: was }, summary: was ? `Put back ${ref}'s type ${was}` : `Clear ${ref}'s type` } };
+          }
           case "assign":
           case "unassign": {
             const { repo, number } = refIn(a.ref);
@@ -446,7 +458,7 @@ export default defineConnector({
           }
           case "create_issue": {
             const r = repoOf(a.repo);
-            const i = await g.createIssue(r.repo, { title: a.title, body: a.body ?? "", labels: a.labels });
+            const i = await g.createIssue(r.repo, { title: a.title, body: a.body ?? "", labels: a.labels, type: a.type });
             return { ref: refOf(r.repo, i.number), url: i.url, title: i.title };
           }
           case "create_pr": {

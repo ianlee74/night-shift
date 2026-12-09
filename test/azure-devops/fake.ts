@@ -200,6 +200,7 @@ export class FakeAzureDevOps {
       else if (field === "System.Description") w.description = v;
       else if (field === "Microsoft.VSTS.TCM.ReproSteps") w.repro = v;
       else if (field === "System.State") w.state = v;
+      else if (field === "System.WorkItemType") w.type = v;
       else if (field === "System.Tags")
         w.tags = String(v)
           .split(";")

@@ -438,7 +438,7 @@ source allows.
 | Connector | Take in (`query`) | Changed item default |
 |---|---|---|
 | `folder` | `include` / `exclude` file patterns (on top of the connector's own). With **Watch for changes** on, new files are noticed at once. | ignore |
-| `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. Oldest first, at most 300 a check. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author` and `state`. | ignore |
+| `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. Oldest first, at most 300 a check. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none). | ignore |
 | `azure-devops` | `search`: the same search language as `github` (see [Code hosts](#code-hosts-github-and-azure-devops)), such as `label:bug wit:Bug -label:wontfix`, turned into a WIQL query for work items and filters for pull requests. Open work items unless it says otherwise (`is:pr`, `is:closed`, `is:merged`, `state:any`, `type:any`). With no `repo:` (`project/repo`) it looks in the Azure DevOps projects of the pipeline's project's repos. Optional `wiql`: a WIQL condition added to the work item search, such as `[Microsoft.VSTS.Common.Priority] <= 2`. Oldest first, at most 300 work items a project. Items carry what GitHub's do, plus `type` and `status`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
 | `slack` | `channels`, `mentions` (only @mentions of the bot), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
@@ -924,6 +924,7 @@ results and item data keep working.
 | Labels | labels | tags (pull requests: labels) |
 | Assignees | several | one per work item; pull requests have reviewers, so `assign` refuses them |
 | Closing | completed or not planned | the type's first Completed state; not planned uses a Removed state when the type has one |
+| Issue types | the organization's issue types (Task, Bug, Feature by default); a repo owned by a user has none, and `type: null` clears one | the project's work item types (Bug, Task, User Story…); every work item has one |
 
 Results use GitHub's values on both: a pull request's `state` is `OPEN`, `MERGED` or `CLOSED`,
 `mergeable` is `MERGEABLE`, `CONFLICTING` or `UNKNOWN`, `checks` is `SUCCESS`, `FAILURE` or
@@ -932,6 +933,13 @@ Results use GitHub's values on both: a pull request's `state` is `OPEN`, `MERGED
 `open` or `closed`. On GitHub, `list_comments` leaves out hidden (minimized) comments. With Azure DevOps, `list_comments` gives `canWrite` as unknown (`null`),
 `list_labels` lists the project's tags, and `list_issues` and `search_issues` look in the repo's
 project.
+
+To set an issue's type, add an action step with the `set_issue_type` tool and an input such as
+`input: {ref: "{ref}", type: Bug}`. `list_issue_types` lists the names the repo accepts, and
+`get_issue` gives an issue's `type`. `create_issue` takes an optional `type` too (on Azure DevOps it
+wins over **New work item type**). Cancelling the item puts the old type back. On GitHub, issue
+types belong to organizations: in a repo owned by a person, `list_issue_types` is empty and
+`set_issue_type` fails, so use labels there.
 
 ### Which repos a code host reaches
 
@@ -1104,7 +1112,7 @@ tool and whether it reads or writes).
 | Type | What it does |
 |---|---|
 | `folder` | Files in a folder (or a shared drive). New files become work. Tools list, read, write, append, move, copy, rename and delete inside it; every write keeps the earlier file so a cancel can restore it. |
-| `github` | A GitHub account: issues and pull requests matching a search as a trigger (in the project's repos, or where the search says); read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`, `list_labels`, `repo_info`, `account_repos`…) and write tools (`comment`, `add_labels`, `remove_label`, `update_issue`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
+| `github` | A GitHub account: issues and pull requests matching a search as a trigger (in the project's repos, or where the search says); read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`, `list_labels`, `list_issue_types`, `repo_info`, `account_repos`…) and write tools (`comment`, `add_labels`, `remove_label`, `update_issue`, `set_issue_type`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
 | `freshdesk` | Freshdesk tickets in; notes, replies, status, priority and tags out. Can be replied to. |
 | `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to, and reacted to with **React to source**. |
 | `mcp` | Any MCP server, by program or web address. Its tools become the connector's tools. Mark which are read-only; every other tool counts as a write. |

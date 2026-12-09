@@ -90,10 +90,16 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     { name: "repos", access: "read", description: `Lists the project's repos on this connection: ${w.repo}, short name, default branch and local checkout path. Empty when the project has no repos.` },
     { name: "repo_info", access: "read", description: `Reads a repo's settings on ${host}: default branch and whether it's private.`, input: (z) => z.object({ repo: z.string().optional() }) },
     { name: "list_labels", access: "read", description: `Lists the ${labels} ${issue}s can have in a repo: name, color and description.`, input: (z) => z.object({ repo: z.string().optional() }) },
+    {
+      name: "list_issue_types",
+      access: "read",
+      description: `Lists the types an ${issue} can have in a repo (Bug, Task, Feature…): name and description. Empty when the repo has none.`,
+      input: (z) => z.object({ repo: z.string().optional() }),
+    },
     { name: "account_repos", access: "read", description: `Lists the repos the signed-in account can reach on ${host}: ${w.repo}, private, default branch.` },
     { name: "viewer", access: "read", description: `The ${host} login the connector works as.` },
     { name: "co_author", access: "read", description: "Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null." },
-    { name: "get_issue", access: "read", description: `Reads an ${issue}: title, body, ${labels}, assignees, state.`, input: (z) => z.object({ ref: z.string().min(3) }) },
+    { name: "get_issue", access: "read", description: `Reads an ${issue}: title, body, type, ${labels}, assignees, state.`, input: (z) => z.object({ ref: z.string().min(3) }) },
     {
       name: "list_comments",
       access: "read",
@@ -133,6 +139,12 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     { name: "add_labels", access: "write", description: `Adds ${labels} to an ${issue} or PR.`, input: (z) => z.object({ ref: z.string().min(3), labels: z.array(z.string().min(1)).min(1) }) },
     { name: "remove_label", access: "write", description: `Removes a label from an ${issue} or PR (no error when it isn't there).`, input: (z) => z.object({ ref: z.string().min(3), label: z.string().min(1) }) },
     {
+      name: "set_issue_type",
+      access: "write",
+      description: `Sets an ${issue}'s type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where ${host} allows. Cancelling the item puts the old type back.`,
+      input: (z) => z.object({ ref: z.string().min(3), type: z.string().min(1).nullable() }),
+    },
+    {
       name: "assign",
       access: "write",
       description: `Assigns people to an ${issue} or PR (default: the connector's own login).`,
@@ -153,8 +165,8 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "create_issue",
       access: "write",
-      description: `Opens an ${issue}.`,
-      input: (z) => z.object({ repo: z.string().optional(), title: z.string().min(1).max(256), body: z.string().max(60_000), labels: z.array(z.string()).optional() }),
+      description: `Opens an ${issue}, optionally of a type (Bug, Task, Feature…).`,
+      input: (z) => z.object({ repo: z.string().optional(), title: z.string().min(1).max(256), body: z.string().max(60_000), labels: z.array(z.string()).optional(), type: z.string().min(1).optional() }),
       creates: {},
       undo: { tool: "close_issue", input: { ref: "{ref}", reason: "not_planned" }, summary: `Close ${issue}` },
     },

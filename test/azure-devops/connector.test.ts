@@ -135,6 +135,21 @@ describe("Azure DevOps connector tools", () => {
     await expect(impl.call("comment", { ref: "Other#9", body: "hi" })).rejects.toThrow(/in Other, which none of the project Game's repos are in/);
   });
 
+  it("lists work item types, sets one and puts the old one back", async () => {
+    const { impl } = await connector();
+    expect(((await impl.call("list_issue_types", {})) as { name: string }[]).map((t) => t.name)).toEqual(expect.arrayContaining(["Issue", "Bug"]));
+    f.addItem(9, { type: "Issue" });
+    const r = (await impl.call("set_issue_type", { ref: "Game#9", type: "Bug" })) as any;
+    expect(r).toMatchObject({ ref: "Game#9", type: "Bug", previous: "Issue", undo: { tool: "set_issue_type", input: { ref: "Game#9", type: "Issue" } } });
+    expect(f.items.find((w) => w.id === 9)!.type).toBe("Bug");
+    await impl.call("set_issue_type", r.undo.input);
+    expect(f.items.find((w) => w.id === 9)!.type).toBe("Issue");
+    await expect(impl.call("set_issue_type", { ref: "Game#9", type: null })).rejects.toThrow(/has a type/);
+    const c = (await impl.call("create_issue", { repo: "app", title: "Crash", body: "It crashes", type: "Bug" })) as { ref: string };
+    expect(f.items.at(-1)).toMatchObject({ type: "Bug", repro: "It crashes" });
+    expect(c.ref).toBe(`Game#${f.items.at(-1)!.id}`);
+  });
+
   it("creates a work item of the configured type and puts an edited one back", async () => {
     const { impl } = await connector({ workItemType: "Bug" });
     const r = (await impl.call("create_issue", { repo: "app", title: "Crash", body: "It crashes", labels: ["backlog"] })) as { ref: string };

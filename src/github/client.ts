@@ -62,6 +62,8 @@ export interface Issue {
   author?: string;
   /** The number is a pull request (the issues API lists both). */
   isPR?: boolean;
+  /** The issue's type (Bug, Task, Feature…), or null with none. Only organizations' repos have types. */
+  type?: string | null;
 }
 
 /** A search's issues, and whether they are every match. */
@@ -131,6 +133,10 @@ export interface GitHub {
   searchIssues(query: string, repo?: string): Promise<SearchResult>;
   /** A repo's labels. */
   listLabels(repo: string): Promise<{ name: string; color: string; description: string }[]>;
+  /** The issue types an organization's repos can use (enabled ones). Empty for a user's repos, which have none. */
+  listIssueTypes(owner: string): Promise<{ name: string; description: string }[]>;
+  /** Sets an issue's type by name, or clears it with null. */
+  setIssueType(repo: string, n: number, type: string | null): Promise<Issue>;
   /** The repos the signed-in account can reach (a GitHub App: its installation's repos). */
   accountRepos(): Promise<{ repo: string; private: boolean; defaultBranch: string }[]>;
   getIssue(repo: string, n: number): Promise<Issue>;
@@ -158,7 +164,7 @@ export interface GitHub {
     opts: { method: "merge" | "squash" | "rebase"; subject: string; sha: string },
   ): Promise<{ sha: string }>;
   deleteBranch(repo: string, branch: string): Promise<void>;
-  createIssue(repo: string, o: { title: string; body: string; labels?: string[] }): Promise<Issue>;
+  createIssue(repo: string, o: { title: string; body: string; labels?: string[]; type?: string }): Promise<Issue>;
   createPR(repo: string, o: { head: string; base: string; title: string; body: string; draft?: boolean }): Promise<{ number: number; url: string }>;
   /** The open PR from a branch of the same repo, or null. */
   findPR(repo: string, head: string): Promise<PullRequest | null>;
@@ -296,6 +302,7 @@ interface RestIssue {
   pull_request?: unknown;
   /** Search results: https://api.github.com/repos/owner/name */
   repository_url?: string;
+  type?: { name: string } | null;
 }
 
 function repoFromUrl(u: string | undefined): string | null {
@@ -317,6 +324,7 @@ function toIssue(repo: string, i: RestIssue): Issue {
     body: i.body ?? "",
     author: i.user?.login ?? "ghost",
     ...(i.pull_request ? { isPR: true } : {}),
+    type: i.type?.name ?? null,
   };
 }
 
@@ -530,6 +538,23 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     async listLabels(repo) {
       return (await paged<{ name: string; color: string; description: string | null }>(`/repos/${repo}/labels`, 5)).map((l) => ({ name: l.name, color: l.color, description: l.description ?? "" }));
     },
+    async listIssueTypes(owner) {
+      const res = await request("GET", `/orgs/${encodeURIComponent(owner)}/issue-types`);
+      // A user (not an organization) has no issue types.
+      if (res.status === 404) return [];
+      if (!res.ok) throw new GitHubError(`GitHub ${res.status} listing ${owner}'s issue types`, res.status);
+      const all = (await res.json()) as { name: string; description: string | null; is_enabled?: boolean }[];
+      return all.filter((t) => t.is_enabled !== false).map((t) => ({ name: t.name, description: t.description ?? "" }));
+    },
+    async setIssueType(repo, n, type) {
+      try {
+        return toIssue(repo, await json<RestIssue>("PATCH", `/repos/${repo}/issues/${n}`, { type }));
+      } catch (e) {
+        if (e instanceof GitHubError && e.status === 422 && type !== null)
+          throw new GitHubError(`${e.message}. Issue types belong to organizations: ${repo.split("/")[0]} must be one, with a "${type}" type (list_issue_types lists them)`, 422);
+        throw e;
+      }
+    },
     async accountRepos() {
       type R = { full_name: string; private: boolean; default_branch: string };
       const all: R[] = [];
@@ -684,7 +709,7 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       return { sha: r.sha };
     },
     async createIssue(repo, o) {
-      return toIssue(repo, await json<RestIssue>("POST", `/repos/${repo}/issues`, { title: o.title, body: o.body, ...(o.labels?.length ? { labels: o.labels } : {}) }));
+      return toIssue(repo, await json<RestIssue>("POST", `/repos/${repo}/issues`, { title: o.title, body: o.body, ...(o.labels?.length ? { labels: o.labels } : {}), ...(o.type ? { type: o.type } : {}) }));
     },
     async createPR(repo, o) {
       const pr = await json<{ number: number; html_url: string }>("POST", `/repos/${repo}/pulls`, {
