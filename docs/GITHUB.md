@@ -137,7 +137,8 @@ works in a git worktree (`src/core/git-workspace.ts`):
   tools add git status/diff/log/show/blame; the project's shell commands aren't added. The repo
   needs `read` access or more.
 - **Clean-up:** the worktree is removed when the item is done or cancelled. One with uncommitted
-  work is kept and noted on the timeline.
+  work is kept and noted on the timeline. The item's empty folders are removed too (including the
+  emptied `<item>-<step>` folder); folders holding files stay.
 - **Projects:** a project with a boundary (`workspace` in `src/core/config.ts`, rules in
   `src/core/projects.ts`) narrows the GitHub connector to its repos (`pipelineSchema` /
   `forPipeline`) and gives each an access level, `read < branch < push < pr < merge`. A worktree
