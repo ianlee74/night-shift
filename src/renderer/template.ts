@@ -1,0 +1,34 @@
+/** Helpers for `{field}` placeholders in text boxes (pure; the same name rule as core/rules.ts). */
+
+const NAME = /^[A-Za-z0-9_.]*$/;
+
+/** The unclosed `{` before the caret (skipping `{{`), and what's typed after it. */
+export function openToken(value: string, caret: number): { start: number; query: string } | null {
+  const before = value.slice(0, caret);
+  const at = before.lastIndexOf("{");
+  if (at < 0) return null;
+  const query = before.slice(at + 1);
+  if (!NAME.test(query)) return null;
+  // a run of braces: "{{" is a literal brace, so an odd run opens a placeholder
+  let run = 0;
+  for (let i = at; i >= 0 && before[i] === "{"; i--) run++;
+  if (run % 2 === 0) return null;
+  return { start: at, query };
+}
+
+/** Puts `{name}` at the caret, replacing an open `{fragment` before it. */
+export function insertField(value: string, caret: number, name: string): { value: string; caret: number } {
+  const tok = openToken(value, caret);
+  const start = tok ? tok.start : caret;
+  const ins = `{${name}}`;
+  return { value: value.slice(0, start) + ins + value.slice(caret), caret: start + ins.length };
+}
+
+const TPL = /\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\}/g;
+
+/** The top-level field names a text reads (same as core `templateRefs`). */
+export function refsIn(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(TPL)) if (m[1]) out.add(m[1].split(".")[0]!);
+  return [...out];
+}
