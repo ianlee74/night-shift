@@ -63,8 +63,11 @@ but doesn't start.
 - `save` copies fields from what the trigger found onto the item.
 - **Next check and Check now:** each trigger's `last_poll` (`trigger_state`) gives its next check
   (`nextCheck` in `core/engine.ts`: a full `intervalSec`/`everySec` after the last, or the next
-  `at` slot). `pipeline.live` returns it per trigger (`triggers: {last, next, checking}`, plus
-  `running` and `paused`) for the canvas countdown, and the engine publishes `trigger.checked`
+  `at` slot). `pipeline.live` returns it per trigger (`triggers: {last, next, checking, live,
+  connector}`, plus `running` and `paused`) for the canvas countdown; `live` is the connector
+  instance's `intake.live()` (`Gateway.liveIntake`: Slack's socket connected, a folder watched),
+  and then the canvas shows no countdown and the inspector no **Check every**, though the engine
+  still polls on `intervalSec` as a catch-up, and the engine publishes `trigger.checked`
   when a check starts and ends (`app.paused` when Night Shift or a project is paused or resumed).
   `trigger.check-now {pipeline, trigger}` (`engine.checkTrigger`) checks one trigger at once and
   saves `last_poll`, so its countdown starts again; it refuses while the pipeline is stopped or

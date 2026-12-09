@@ -113,6 +113,10 @@ export interface TriggerTimes {
   last: number | null;
   next: number | null;
   checking: boolean;
+  /** Its connection hears about new work live (Slack's Socket Mode, a watched folder): no interval or countdown is shown. */
+  live?: boolean;
+  /** The connection the saved trigger watches. */
+  connector?: string;
 }
 
 export interface Live {

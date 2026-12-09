@@ -1538,13 +1538,17 @@ ${shape}`,
     return { started: true, error: this.attention.get(`trigger:${p.id}:${triggerId}`)?.text ?? null };
   }
 
-  /** For the canvas: each trigger's last and next check, and whether it's checking now. */
+  /**
+   * For the canvas: each trigger's last and next check, whether it's checking now, and whether its
+   * connection hears about new work live (then the app shows no interval or countdown for it).
+   */
   triggerTimes(p: PipelineConfig) {
     const now = this.clock();
-    const out: Record<string, { last: number | null; next: number | null; checking: boolean }> = {};
+    const out: Record<string, { last: number | null; next: number | null; checking: boolean; live: boolean; connector?: string }> = {};
     for (const t of p.triggers) {
       const last = this.runs.triggerState(p.id, t.id).last_poll;
-      out[t.id] = { last, next: nextCheck(t, last, now), checking: this.polling.has(`${p.id}:${t.id}`) };
+      const live = t.kind === "connector" && !!t.connector && this.gateway.liveIntake(t.connector, p.id);
+      out[t.id] = { last, next: nextCheck(t, last, now), checking: this.polling.has(`${p.id}:${t.id}`), live, ...(t.connector ? { connector: t.connector } : {}) };
     }
     return out;
   }

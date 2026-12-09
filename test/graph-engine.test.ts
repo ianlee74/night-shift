@@ -15,6 +15,7 @@ import { defineConnector, defineFunction, defineProvider, type AskRequest, type 
  */
 
 let st: {
+  live?: boolean;
   msgs: IntakeItem[];
   replies: { ref: string; text: string }[];
   issues: { ref: string; title: string }[];
@@ -29,7 +30,7 @@ let st: {
 };
 beforeEach(() => {
   makerFails = 0;
-  st = { msgs: [], replies: [], issues: [], closed: [], prState: "open", ai: () => ({ output: "other", reason: "?" }), failBuild: 0, runs: [], blockOnce: false, rows: [], gate: null };
+  st = { live: false, msgs: [], replies: [], issues: [], closed: [], prState: "open", ai: () => ({ output: "other", reason: "?" }), failBuild: 0, runs: [], blockOnce: false, rows: [], gate: null };
 });
 
 const slack = defineConnector({
@@ -41,7 +42,7 @@ const slack = defineConnector({
   create: () => ({
     tools: () => [{ name: "post", access: "write", description: "Posts", input: (z) => z.object({ text: z.string() }) }],
     call: async () => ({ ok: true }),
-    intake: { poll: async () => ({ items: st.msgs, cursor: null }) },
+    intake: { poll: async () => ({ items: st.msgs, cursor: null }), live: () => !!st.live },
     reply: async (origin, text) => {
       const ref = `reply-${st.replies.length + 1}`;
       st.replies.push({ ref: origin.ref, text });
@@ -1023,9 +1024,20 @@ describe("trigger countdown and Check now", () => {
   it("shows each trigger's next check, a full interval after the last", async () => {
     const t = setup(SLACK);
     const start = t.clock.now;
-    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: null, next: start, checking: false });
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: null, next: start, checking: false, live: false, connector: "slack" });
     await t.settle(1);
-    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: start, next: start + 60_000, checking: false });
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in).toEqual({ last: start, next: start + 60_000, checking: false, live: false, connector: "slack" });
+  });
+
+  it("says when the connection hears about new work live, so the app shows no countdown", async () => {
+    const t = setup(SLACK);
+    st.live = true;
+    // Not known before the connection is first used.
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in!.live).toBe(false);
+    await t.settle(1);
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in!.live).toBe(true);
+    st.live = false;
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p")!).in!.live).toBe(false);
   });
 
   it("Check now takes work in at once and starts the countdown again", async () => {
