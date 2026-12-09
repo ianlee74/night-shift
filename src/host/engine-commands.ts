@@ -10,7 +10,7 @@ import { eventsOf as codexEventsOf } from "../providers/codex.js";
 const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item)\./.test(j.type) ? codexEventsOf(j) : claudeEventsOf(j));
 import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
-import { PipelineConfig, stepHash, type PresetConfig, type Step } from "../core/graph.js";
+import { PipelineConfig, graphHash, stepHash, type PresetConfig, type Step } from "../core/graph.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import type { WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
@@ -784,6 +784,41 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           running: p.running,
           paused: e.isOnHold(p),
         };
+      },
+    },
+    "pipeline.analysis-data": {
+      access: "read",
+      summary: "Figures for every run of the pipeline as it is saved now (its current version: every run of a graph identical to it, positions aside): items, and per step time, cost, retries, errors, outputs taken, AI models and tokens, tools. Test items are counted apart. Reads only.",
+      run: (a: { id: string }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
+        const data = e.runs.versionAnalysis(p.id, graphHash(p));
+        const steps = Object.fromEntries(
+          Object.entries(data.steps).map(([id, st]) => {
+            const def = p.steps.find((x) => x.id === id);
+            const { waitMsAvg, ...rest } = st;
+            return [id, { kind: def?.kind ?? null, model: def && (def.kind === "decision" || def.kind === "build") ? def.model : null, ...rest, ...(def?.kind === "ask" ? { waitMsAvg } : {}) }];
+          }),
+        );
+        return { pipeline: { id: p.id, name: p.name, project: p.project ?? null, running: p.running, maxItems: p.maxItems ?? null, retries: p.retries ?? null }, ...data, steps };
+      },
+    },
+    "models.prices": {
+      access: "read",
+      summary: "A compact price list: per provider, each model's dollars per million tokens (input, output, cache read and write). At most 40 models a provider.",
+      run: async () => {
+        const out: Record<string, unknown> = {};
+        for (const p of s.listConfig("provider")) {
+          try {
+            const models = (await e.ai.models(p.id, false)).slice(0, 40);
+            out[p.id] = {
+              name: p.name,
+              models: models.map((m) => ({ id: m.id, ...(m.aliasOf ? { aliasOf: m.aliasOf } : {}), input: m.price?.input ?? null, output: m.price?.output ?? null, cacheRead: m.price?.cacheRead ?? null, cacheWrite: m.price?.cacheWrite ?? null, priceFrom: m.priceFrom ?? null })),
+            };
+          } catch (err) {
+            out[p.id] = { name: p.name, error: (err as Error).message };
+          }
+        }
+        return out;
       },
     },
     "pipeline.overview": {

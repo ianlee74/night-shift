@@ -14,6 +14,19 @@ export interface SlashCommand {
   group: "Go to" | "Look" | "Do" | "Assistant";
 }
 
+/** The part of `pipeline.analysis-data` the check before /ai-analysis needs. */
+export interface AnalysisData {
+  since: number | null;
+  items: { finished: number };
+}
+
+/** Whether there is anything to analyse: at least one item has finished on this version. No AI call otherwise. */
+export function analysisReady(d: AnalysisData): { ok: true } | { ok: false; reason: string } {
+  if (d.items.finished > 0) return { ok: true };
+  const when = d.since ? ` (it changed on ${new Date(d.since).toLocaleDateString()})` : "";
+  return { ok: false, reason: `No item has finished on this version of the pipeline yet${when}, so there is nothing to analyse. Run some items, or a test item, then try again.` };
+}
+
 export const COMMANDS: SlashCommand[] = [
   { name: "home", usage: "/home", summary: "Opens Home.", group: "Go to" },
   {

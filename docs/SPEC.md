@@ -740,6 +740,15 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   (schema 8) through `assistant.session-save`, with the panel's entries (their buttons are data:
   a page to open, text to run, a command, or a change for a pipeline's editor) and the AI history; `assistant.sessions`,
   `assistant.session`, `assistant.session-archive` and `assistant.session-delete` back History.
+- **AI Analysis** is the built-in skill `/ai-analysis` (the canvas's **AI Analysis** button calls
+  `askInAssistant({pipeline, text: "/ai-analysis"})`). The renderer first runs the read command
+  `pipeline.analysis-data` (`Runs.versionAnalysis(pipeline, graphHash(saved))`: pure SQL over all
+  `graph_versions` rows with that hash, so A→B→A counts both A's; test items, `origin_ref` `test-…`,
+  are counted apart; Ask me waits come from the gap between a `needs_you` step run and the next on
+  the same branch). With nothing finished it stops, with no AI call. Otherwise one `assistant.ask`
+  carries `pipeline.analysis-data`, `models.prices` (compact price list, async) and `models.routing`,
+  plus `editor`, so one combined change is offered; when the editor config can't be sent
+  (too large, secret-shaped) the answer has `changesOff` instead.
 - **Designing a pipeline** is a mode of an Assistant conversation, started by `/design-pipeline`
   (a skill of kind `design`) in the open conversation; by Pipelines → Design a pipeline…
   (`designInAssistant` in `lib.ts`, which the shell and the panel listen for) in a new one, unless
