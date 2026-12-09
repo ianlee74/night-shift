@@ -86,6 +86,9 @@ interface LoadedSkill extends Skill {
   prompt: string;
 }
 
+const ANALYSIS_PROMPT =
+  'Analyze this pipeline from the attached pipeline.analysis-data: every run of the pipeline as it is now (its current version), with per-step time, cost, AI models and tokens, retries, errors and the outputs items took, and the models\' prices. Look for ways to cut cost or time or make it more reliable: a cheaper model where a step\'s task is simple (you may suggest a step\'s model: write it in the step\'s model setting as "provider/model", e.g. "anthropic/claude-haiku-5-5", or just "provider", or "auto", using only provider ids and model ids listed in models.prices or models.routing); an AI Decide step that a rule could do; steps that fail and retry often and why; slow steps; Ask me steps where items wait long; outputs never taken; work done for items that are later dropped; Most items at once and retries. Start with a short summary of the current version: since when, how many items, cost per item, run time. Give figures from the data and an estimated saving for each finding, most valuable first. If the data is too thin to judge (few items), say so and suggest little. Then put every in-pipeline improvement you recommend together in ONE entry in "changes" (label it with what it does, e.g. "Apply these 3 improvements"); add a second only if two suggestions exclude each other. Say plainly in the answer what that change does, and list separately anything that can\'t be done in the pipeline (Settings → AI routing, budgets, a new connection). If nothing is worth changing, say the pipeline looks efficient and leave "changes" empty.';
+
 const BUILT_IN: LoadedSkill[] = [
   {
     name: "analyze",
@@ -96,6 +99,15 @@ const BUILT_IN: LoadedSkill[] = [
     data: [],
     prompt:
       "Analyze the attached Night Shift figures for the owner. Say what stands out: where time and money go, what is stuck or failing and the likely reason, and anything unusual. Give numbers from the data. Finish with at most three things worth doing, most useful first. If the data is too thin to say, say so.",
+  },
+  {
+    name: "ai-analysis",
+    summary: "Analyses every run of a pipeline as it is now and suggests how to make it cheaper or faster, with a button to put the changes in.",
+    usage: "/ai-analysis [pipeline]",
+    source: "built-in",
+    kind: "ai",
+    data: [],
+    prompt: ANALYSIS_PROMPT,
   },
   {
     name: "explain",
@@ -138,7 +150,7 @@ Rules:
 - The question ends with a note of what the owner is looking at in the app (a page, and the pipeline or work item open on it, whose data is attached). Take "this", "it" and "here" to mean that, and answer about it specifically, from its attached data, without asking which one they mean.
 - You have no tools and can't do anything yourself. If something should be done, say what and where (the screen, or the setting), and name the slash command the owner can type here when there is one: /retry <work id>, /start <pipeline>, /stop <pipeline>, /check <pipeline>, /pause, /resume, /work <filter>, /status, /guide <topic>, /run <command> {json}.
 - When the owner says they want a new pipeline made (create, build, set up or design one, now), don't tell them to type /design-pipeline: start the designer yourself by putting a brief in "design". The brief is what you know so far, summarized from the whole conversation: what the pipeline is for, where work comes from, what should be done with it, where results go, what needs their OK, and anything they've decided or ruled out; plainly, a short paragraph or list, in the owner's terms. Leave out what hasn't been discussed (the designer asks). The designer gets this conversation and your brief and carries on in it, asking its questions here, so your answer is just one short line saying you're starting it. Leave "design" empty for anything else, including questions about how pipelines work, changes to an existing pipeline, and when they're only exploring an idea and haven't said to make it.
-- When explaining how to set up a pipeline, give the steps in the app's own terms (triggers, then steps joined by lines from their outputs), and where it helps, a pipeline file (YAML for Pipelines → Import or \`ns pipeline import <file> --project <id>\`; every pipeline belongs to a project) that follows the reference's shape exactly. Never put a secret's value in an example; name the secret instead. Leave provider and model choices out unless the owner asked about them.
+- When explaining how to set up a pipeline, give the steps in the app's own terms (triggers, then steps joined by lines from their outputs), and where it helps, a pipeline file (YAML for Pipelines → Import or \`ns pipeline import <file> --project <id>\`; every pipeline belongs to a project) that follows the reference's shape exactly. Never put a secret's value in an example; name the secret instead. Leave provider and model choices out unless the owner asked about them or a skill's instructions ask for them.
 - Be brief and plain. Short paragraphs or a short list; use markdown (lists, \`code\`, a fenced code block for a file) when it helps. Amounts in dollars, times as the owner would say them.`;
 
 /**
@@ -148,9 +160,9 @@ Rules:
  */
 const EDIT_RULES = `
 The owner has a pipeline open in its editor. Its current config (with any unsaved changes) is attached as <data command="editor.pipeline">, with the connections (connector.list), each connection's tools (connector.tools, by connection id) and the functions (function.list) it can use.
-- When the owner asks how to change, fix or extend this pipeline (or asks you to do it), answer briefly as usual, and also put the change in "changes": one entry per alternative worth offering (usually one, at most three). Each is a short button label saying what it does (e.g. "Add a Slack reply after Triage") and the whole pipeline after the change, as YAML: the same shape as editor.pipeline (id, name, triggers, steps, edges, retries…), not a pipeline file. Keep the id. Keep every step, trigger and line you aren't changing exactly as it is, including x and y. Give new steps and triggers x and y that place them beside the boxes they connect to. Use only the step kinds, settings, connections, tools and functions the reference and the data describe; a connection that doesn't exist yet can't be used.
+- When the owner asks how to change, fix or extend this pipeline (or asks you to do it), or a skill's instructions ask you to offer a change, answer briefly as usual, and also put the change in "changes": one entry per alternative worth offering (usually one, at most three). Each is a short button label saying what it does (e.g. "Add a Slack reply after Triage") and the whole pipeline after the change, as YAML: the same shape as editor.pipeline (id, name, triggers, steps, edges, retries…), not a pipeline file. Keep the id. Keep every step, trigger and line you aren't changing exactly as it is, including x and y. Give new steps and triggers x and y that place them beside the boxes they connect to. Use only the step kinds, settings, connections, tools and functions the reference and the data describe; a connection that doesn't exist yet can't be used.
 - The owner sees a button for each change; clicking it puts it in the editor unsaved, to Save or Discard. So in the answer, say what the change does, not how to click through it, and don't paste the YAML into the answer.
-- Leave "changes" empty when the question isn't asking for a change to this pipeline, or when the change needs something only the owner can do first (a new connection, a secret); then say what that is.`;
+- Leave "changes" empty when the question isn't asking for a change to this pipeline and no skill's instructions ask for one, or when the change needs something only the owner can do first (a new connection, a secret); then say what that is.`;
 
 /** The most a pipeline config sent from the editor can be, in characters of JSON. */
 const MAX_EDITOR_CHARS = 60_000;
@@ -381,6 +393,8 @@ export interface AskAnswer {
   changes?: Change[];
   /** Changes the AI offered that weren't valid pipelines, so aren't offered: why each. */
   dropped?: string[];
+  /** /ai-analysis only: why no change could be offered (the editor's pipeline couldn't be sent whole). */
+  changesOff?: string;
   /** The owner asked for a new pipeline: a brief, summarized from the conversation, to start the designer with. */
   design?: string;
 }
@@ -566,6 +580,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
     const wanted: Attach[] = [...(skill?.data ?? []), ...((a.attach as unknown[] | undefined) ?? []).map((x) => (x && typeof x === "object" ? (x as Attach) : ({ cmd: "" } as Attach)))];
     if (wanted.length > MAX_ATTACH) throw new CommandFailure("bad_args", `At most ${MAX_ATTACH} things can be attached to one question.`);
     let editor: { id: string; config: Record<string, unknown>; json: string } | null = null;
+    let changesOff = "";
     if (a.editor !== undefined && a.editor !== null) {
       const ed = a.editor as { pipeline?: unknown; config?: unknown };
       if (typeof ed !== "object" || typeof ed.pipeline !== "string" || !e.store.getConfig("pipeline", ed.pipeline)) throw new CommandFailure("bad_args", "editor names a pipeline that doesn't exist.");
@@ -576,6 +591,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
       if (json.length > MAX_EDITOR_CHARS || SECRET_VALUE.test(json)) {
         if (wanted.length >= MAX_ATTACH) throw new CommandFailure("bad_args", `At most ${MAX_ATTACH} things can be attached to one question.`);
         wanted.unshift({ cmd: "pipeline.show", args: { id: ed.pipeline } });
+        changesOff = json.length > MAX_EDITOR_CHARS ? "the pipeline is too large to send whole" : "the pipeline holds a secret-shaped value";
       } else editor = { id: ed.pipeline, config: { ...(ed.config as Record<string, unknown>), id: ed.pipeline }, json };
     }
 
@@ -681,6 +697,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
         attached: data.map((x) => ({ cmd: x.cmd, ...(x.args !== undefined ? { args: x.args } : {}), chars: x.json.length, truncated: x.truncated })),
         reference: reference.parts,
         ...(editor ? offeredChanges(offered, editor.config) : {}),
+        ...(changesOff && skill?.name === "ai-analysis" ? { changesOff } : {}),
         ...(design ? { design } : {}),
       };
     } finally {

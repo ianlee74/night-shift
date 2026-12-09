@@ -4,7 +4,7 @@ import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
 import { ProjectChoiceField, projectFor, useProjectChoice, type ProjectChoice } from "../pages/pipeline/parts";
-import { analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type Named, type SlashCommand } from "./slash";
+import { analysisReady, analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type AnalysisData, type Named, type SlashCommand } from "./slash";
 import "./assistant.css";
 
 /**
@@ -93,6 +93,7 @@ interface Answer {
   changes?: { label: string; config: unknown; problems: { level: string; message: string }[] }[];
   /** Changes the AI offered that weren't valid, with why. */
   dropped?: string[];
+  changesOff?: string;
   /** The pipeline the changes are for, and its fingerprint when asked (set here, not by the host). */
   editing?: { pipeline: string; base: string };
   /** The owner asked for a new pipeline: the brief the designer is started with. */
@@ -878,6 +879,38 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     }
     if (s.problem) return note(`/${s.name} can't run: ${s.problem}`, "bad", s.file ? [{ label: "Open the skills folder", exec: "assistant.open-skills" }] : undefined);
     if ((await loadSkills().catch(() => skills))?.providers === 0) return void add({ kind: "no-provider" });
+    if (s.name === "ai-analysis") {
+      let id = viewing?.pipeline ?? "";
+      let name = id;
+      if (rest.trim() || !id) {
+        const p = await onePipeline(rest.trim(), "/ai-analysis <pipeline>");
+        if (!p) return;
+        id = p.id;
+        name = p.name;
+      }
+      const ed = pipelineEditor();
+      if (!ed || ed.pipeline !== id || !ed.current()) {
+        // Not the open canvas: open it, and run this again once its editor is there.
+        if (ed?.dirty()) return note("Another pipeline is open with unsaved changes. Save or discard them first, then run /ai-analysis again.", "bad");
+        go("pipelines", { id });
+        setAskAbout({ pipeline: id, text: "/ai-analysis", until: Date.now() + 30_000 });
+        return;
+      }
+      if (ed.dirty()) return note("Save or discard your changes first: the analysis is of the saved pipeline.", "bad");
+      const d = await exec<AnalysisData>("pipeline.analysis-data", { id });
+      const ready = analysisReady(d);
+      if (!ready.ok) return note(ready.reason, "bad");
+      await handOff(
+        await askAi({
+          text: "",
+          skill: s.name,
+          attach: [{ cmd: "pipeline.analysis-data", args: { id } }, { cmd: "models.prices" }, { cmd: "models.routing" }],
+          context: `The owner is looking at the pipeline "${name}" (id ${id}) on its canvas. It is open in the editor; its config there is attached as editor.pipeline. The attached pipeline.analysis-data covers only this version of it.${await projectContext().then((c) => (c ? ` ${c}` : ""))}`,
+          editor: { pipeline: id, config: ed.current() },
+        }),
+      );
+      return;
+    }
     const now = Date.now();
     const tz = -new Date().getTimezoneOffset();
     let attach: Attach[] = [];
@@ -1635,7 +1668,8 @@ function EntryView({
               <div className="small dim">Puts the change in the editor, unsaved: Save keeps it, Discard drops it.</div>
             </div>
           ) : null}
-          {a.dropped?.length ? <div className="small dim as-wrap">The AI also suggested a change that isn't a valid pipeline, so it isn't offered ({a.dropped.join("; ")}).</div> : null}
+          {a.changesOff ? <div className="small dim as-wrap">No change could be offered: {a.changesOff}. Make the suggested edits by hand.</div> : null}
+          {a.dropped?.length ?<div className="small dim as-wrap">The AI also suggested a change that isn't a valid pipeline, so it isn't offered ({a.dropped.join("; ")}).</div> : null}
           <div className="small dim as-wrap">
             Sent with: <span className="mono">{[...a.attached.map((x) => `${x.cmd}${x.truncated ? " (cut short)" : ""}`), ...(a.reference ?? [])].join(", ") || "nothing"}</span> ·{" "}
             <button className="link small" onClick={onCalls}>
