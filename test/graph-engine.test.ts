@@ -23,14 +23,16 @@ let st: {
   prState: string;
   ai: (req: AskRequest) => unknown;
   failBuild: number;
-  runs: { prompt: string; resume: boolean; sessionId: string; tools: string[] }[];
+  /** What the next agent runs reply, in order; then "built (n)". */
+  said: string[];
+  runs: { prompt: string; system?: string; resume: boolean; sessionId: string; tools: string[] }[];
   blockOnce: boolean;
   rows: { number: number; title: string; age: number }[];
   gate: Promise<void> | null;
 };
 beforeEach(() => {
   makerFails = 0;
-  st = { live: false, msgs: [], replies: [], issues: [], closed: [], prState: "open", ai: () => ({ output: "other", reason: "?" }), failBuild: 0, runs: [], blockOnce: false, rows: [], gate: null };
+  st = { live: false, msgs: [], replies: [], issues: [], closed: [], prState: "open", ai: () => ({ output: "other", reason: "?" }), failBuild: 0, said: [], runs: [], blockOnce: false, rows: [], gate: null };
 });
 
 const slack = defineConnector({
@@ -88,8 +90,8 @@ const ai = defineProvider({
   title: "Fake AI",
   create: () => ({
     run: async (req) => {
-      st.runs.push({ prompt: req.prompt, resume: req.resume, sessionId: req.sessionId, tools: req.tools });
-      return { text: `built (${st.runs.length})`, sessionId: req.sessionId, usage: { costUsd: 0.05, costSource: "vendor" } };
+      st.runs.push({ prompt: req.prompt, system: req.system, resume: req.resume, sessionId: req.sessionId, tools: req.tools });
+      return { text: st.said.shift() ?? `built (${st.runs.length})`, sessionId: req.sessionId, usage: { costUsd: 0.05, costSource: "vendor" } };
     },
     ask: async (req) => {
       if (st.blockOnce) {
@@ -726,6 +728,59 @@ describe("graph engine", () => {
     expect(t.item().stage).toBe("done");
     const build = t.e.runs.stepRuns(t.item().id).find((r) => r.step === "build")!;
     expect(build.cost_usd).toBeCloseTo(0.05);
+  });
+
+  describe("an agent step's fields", () => {
+    const writes = { intent: "text", type: { enum: ["Bug", "Feature"] } };
+    const agent = (o: object = {}) => {
+      const t = setup({
+        steps: [
+          { id: "research", name: "Research", kind: "build", mode: "agent", prompt: "Look at {title}", writes, ...o },
+          { id: "file", name: "File", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{type}: {intent}" } },
+        ] as never,
+        edges: [{ from: "in", to: "research" }, { from: "research", output: "done", to: "file" }],
+      });
+      st.msgs = [msg("1", "x", "a widget")];
+      return t;
+    };
+
+    it("come from the JSON its reply ends with", async () => {
+      const t = agent();
+      const intent = "Fix `if (x) {` in **main**\n```js\nfoo(\"}\")\n```";
+      st.said = ["Read the code.\n\n```json\n" + JSON.stringify({ intent, type: "Bug" }) + "\n```"];
+      await t.settle();
+      expect(t.e.itemFields(t.item())).toMatchObject({ intent, type: "Bug", result: "Read the code." });
+      expect(st.issues.map((i) => i.title)).toEqual([`Bug: ${intent}`]);
+      expect(st.runs).toHaveLength(1);
+      expect(st.runs[0]!.system).toContain("these fields: intent, type");
+      expect(t.item().stage).toBe("done");
+    });
+
+    it("are asked for once more, in the same session, when the reply lacks them", async () => {
+      const t = agent({ outputs: ["skip"] });
+      st.said = ["**type:** Bug\n\nThe report.\nOUTPUT: skip", '{"intent":"do it","type":"Bug"}'];
+      await t.settle();
+      expect(st.runs).toHaveLength(2);
+      expect(st.runs[1]).toMatchObject({ resume: true, sessionId: st.runs[0]!.sessionId });
+      expect(t.e.itemFields(t.item())).toMatchObject({ intent: "do it", type: "Bug" });
+      // The output the first reply picked still holds: "skip" isn't wired, so nothing was filed.
+      expect(st.issues).toEqual([]);
+      expect(t.item().stage).toBe("done");
+    });
+
+    it("fail the step when they're still missing, and a retry resumes the session", async () => {
+      const t = agent();
+      st.said = ["No fields.", '{"intent":"x","type":"Chore"}'];
+      await t.settle();
+      expect(t.item().stage).toBe("needs_you");
+      const n = t.s.listNeeds({ open: true })[0]!;
+      expect(n.question).toContain("didn't give the fields it writes (intent, type)");
+      st.said = ['{"intent":"x","type":"Feature"}'];
+      t.e.answer(n.id, { choice: "Retry" });
+      await t.settle();
+      expect(st.runs[2]).toMatchObject({ resume: true, sessionId: st.runs[0]!.sessionId });
+      expect(st.issues.map((i) => i.title)).toEqual(["Feature: x"]);
+    });
   });
 
   it("runs a code triage script sandboxed: it answers from the fields it reads, and can't write files", async () => {

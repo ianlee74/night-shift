@@ -427,11 +427,11 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   messages. AI steps see it, so a follow-up is answered knowing what was already asked and said.
 - **Written by steps:** each AI step declares the fields it writes (**Fields it writes**,
   `writes`) with a type: `text`, `number`, `boolean`, `url`, `list`, `object`, `any`, or a list of
-  choices (`{enum: [low, medium, high, critical]}`). The AI answers in exactly that shape. A text
+  choices (`{enum: [low, medium, high, critical]}`). The AI answers in exactly that shape. An
   AI Work step without `writes` puts its answer in `result`. Actions and schedule triggers keep fields
   from their result with `save` (**Save from the result**: field name → where in the result).
-  AI Work agents in a git worktree write `branch`, `base`, `repo`, `head`, `worktree`, `result` and
-  `session`; `git-push` writes `branch`, `head`, `repo` and `base`.
+  An AI Work agent also writes `result`, `session` and `workspace`; in a git worktree it writes
+  `branch`, `base`, `repo`, `head` and `worktree` too; `git-push` writes `branch`, `head`, `repo` and `base`.
 - **Templates:** `{field}` and `{field.sub}` fill in a field, e.g. `{title}`, `{data.repo}`. A
   value that is only `{field}` keeps the field's type (a list stays a list).
 - **Outside text is untrusted.** AI prompts get the item's fields in a block marked as data from
@@ -695,6 +695,12 @@ is `kind: build`. **Mode** (`mode`):
   When the pipeline's project has **Every agent run works in a worktree** on, every agent run gets
   a git worktree whatever its **Workspace** says, except one that reads the repo's local checkout
   (see [Git workspaces](#git-workspaces-and-git-push)).
+
+  **Fields it writes** (`writes`): the agent is told to end its reply with these fields, so the
+  prompt needs only to say what goes in each. `result` is then the rest of its reply. If the fields
+  are missing or the wrong shape, the same session is asked for them once more (its cost counts
+  like any run); if that fails too, the step fails and is retried. Fields Night Shift fills in
+  itself (such as `session`, or a worktree's `branch`) aren't asked for.
 
   **Tools it may use** (`tools`) replaces the default tools, e.g. `Bash(npm test:*)`.
 
