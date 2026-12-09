@@ -44,6 +44,10 @@ live organization in CI; the REST paths and bodies follow Microsoft's api-versio
 - **Open and closed:** a state in the Completed or Removed category of any type in the project
   (`workitemtypes`) is closed. `close_issue` sets the type's first Completed state (`not_planned`:
   Removed, if the type has one); `reopen_issue` the first Proposed (else InProgress) state.
+- **Types:** `list_issue_types` lists the project's enabled `workitemtypes`. `set_issue_type`
+  patches `System.WorkItemType` (Azure DevOps' Change type), returning `previous` and an `undo`;
+  `type: null` is refused, since every work item has a type. `create_issue` takes an optional
+  `type` instead of the `workItemType` setting.
 - **Comments:** work items through `wit/workItems/{id}/comments` (7.1-preview.4). Pull requests
   through threads; a comment's id is `thread × 1000 + comment`, so `delete_comment` finds both.
 - **Pull requests:** `status` active/completed/abandoned → `OPEN`/`MERGED`/`CLOSED`;

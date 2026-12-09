@@ -112,6 +112,32 @@ describe("GitHub client limits", () => {
     expect(capped.complete).toBe(false);
   });
 
+  it("lists an organization's enabled issue types (none for a user) and sets one by name", async () => {
+    const { gh, seen } = client((url, init) => {
+      if (url.includes("/orgs/acme/issue-types"))
+        return json([
+          { id: 1, name: "Task", description: "Work", is_enabled: true },
+          { id: 2, name: "Bug", description: null, is_enabled: true },
+          { id: 3, name: "Old", description: "", is_enabled: false },
+        ]);
+      if (url.includes("/orgs/")) return json({ message: "Not Found" }, 404);
+      if (url.includes("/repos/me/r/")) return json({ message: "Validation Failed" }, 422);
+      const type = (JSON.parse(String(init.body)) as { type: string | null }).type;
+      return json({ number: 5, title: "A", state: "open", created_at: "x", closed_at: null, labels: [], assignees: [], html_url: "u", type: type ? { id: 2, name: type } : null });
+    });
+    const g = await gh;
+    expect(await g.listIssueTypes("acme")).toEqual([
+      { name: "Task", description: "Work" },
+      { name: "Bug", description: "" },
+    ]);
+    expect(await g.listIssueTypes("me")).toEqual([]);
+    expect((await g.setIssueType("acme/r", 5, "Bug")).type).toBe("Bug");
+    expect(seen.at(-1)!.init.method).toBe("PATCH");
+    expect(JSON.parse(String(seen.at(-1)!.init.body))).toEqual({ type: "Bug" });
+    expect((await g.setIssueType("acme/r", 5, null)).type).toBeNull();
+    await expect(g.setIssueType("me/r", 5, "Bug")).rejects.toThrow(/belong to organizations: me must be one/);
+  });
+
   it("marks minimized comments, and minimizes one by its node id", async () => {
     const posted: { url: string; body: unknown }[] = [];
     const { gh } = client((url, init) => {

@@ -70,7 +70,7 @@ workspaces, `git-push`, following PRs and the examples works with an Azure DevOp
   (at most 300 a search). A poll says it is `complete` only when no search was cut off (300
   matches, or GitHub's `incomplete_results`); the type has `wholeResults`, so a trigger can run an
   issue again when it leaves its search and comes back (`whenBack`, see SPEC). Items carry `data` with `kind` (`issue` or `pr`), `repo`, `number`,
-  `labels`, `assignees`, `author` and `state` (the module's `itemData` describes them; the trigger
+  `labels`, `assignees`, `author`, `state` and, for an issue, `type` (the module's `itemData` describes them; the trigger
   panel and the rule editor list them). They are a snapshot from when the item was taken in, so a
   rule can sort on `data.labels contains '…'` instead of one trigger per label.
   A trigger still saved with the old `queue` or `prs: "maintenance"` stops with an error saying
@@ -84,16 +84,21 @@ workspaces, `git-push`, following PRs and the examples works with an Azure DevOp
   `isMinimized`).
 - **Tools:**
   - Read: `repos` (the project's), `account_repos` (every repo the account can reach), `repo_info`,
-    `list_labels`, `viewer`, `co_author`, `get_issue`, `list_comments`, `list_issues`, `search_issues`,
+    `list_labels`, `list_issue_types`, `viewer`, `co_author`, `get_issue` (with the issue's `type`), `list_comments`, `list_issues`, `search_issues`,
     `get_pr`, `find_pr`, `list_prs`, `pr_reviews`, `read_file`.
   - Write: `comment`, `add_labels`, `remove_label`, `update_issue` (title and/or body; cancelling the
-    item puts the old ones back), `assign`, `unassign`, `close_issue`,
-    `reopen_issue`, `create_issue`, `create_pr`, `approve_pr`, `merge_pr`, `close_pr`,
+    item puts the old ones back), `set_issue_type`, `assign`, `unassign`, `close_issue`,
+    `reopen_issue`, `create_issue` (optional `type`), `create_pr`, `approve_pr`, `merge_pr`, `close_pr`,
     `delete_comment`, `delete_branch`.
   - Tools reach only the project's repos (in a project without a boundary, any repo, as above). `merge_pr` merges only when GitHub allows it (checks
     and reviews as the repo requires), the PR isn't a draft and targets the default branch, then
     deletes its branch; GitHub closes the issues it fixes. `delete_branch` never deletes the
     default branch.
+  - Issue types: `list_issue_types` reads `GET /orgs/{owner}/issue-types` (enabled types only; a
+    404, a user's repo, gives `[]`). `set_issue_type` sends `PATCH /repos/{repo}/issues/{n}` with
+    `{type: "Bug"}` by name, or `{type: null}` to clear it, and refuses a pull request; it returns
+    `previous` and an `undo` that puts the old type back. GitHub's 422 (no such type, or a repo
+    outside an organization) comes back saying types belong to organizations.
 - **Who can use which tools:** AI steps (Decide, AI Work) get read grants only, so they can
   research issues, PRs and files but never write. Every write is an action step:
   `connector: github`, `tool`, `input`.

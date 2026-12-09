@@ -179,10 +179,12 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `repo` (Repo; text)
 - `list_labels` (reads): Lists the labels issues can have in a repo: name, color and description.
   - `repo` (Repo; text)
+- `list_issue_types` (reads): Lists the types an issue can have in a repo (Bug, Task, Feature…): name and description. Empty when the repo has none.
+  - `repo` (Repo; text)
 - `account_repos` (reads): Lists the repos the signed-in account can reach on GitHub: owner/name, private, default branch.
 - `viewer` (reads): The GitHub login the connector works as.
 - `co_author` (reads): Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null.
-- `get_issue` (reads): Reads an issue: title, body, labels, assignees, state.
+- `get_issue` (reads): Reads an issue: title, body, type, labels, assignees, state.
   - `ref` (Ref; text; required)
 - `list_comments` (reads): Lists an issue's or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.
   - `ref` (Ref; text; required)
@@ -216,6 +218,9 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `remove_label` (writes): Removes a label from an issue or PR (no error when it isn't there).
   - `ref` (Ref; text; required)
   - `label` (Label; text; required)
+- `set_issue_type` (writes): Sets an issue's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where GitHub allows. Cancelling the item puts the old type back.
+  - `ref` (Ref; text; required)
+  - `type` (Type; text; required)
 - `assign` (writes): Assigns people to an issue or PR (default: the connector's own login).
   - `ref` (Ref; text; required)
   - `logins` (Logins; list of string)
@@ -225,11 +230,12 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `close_issue` (writes): Closes an issue as completed or not planned.
   - `ref` (Ref; text; required)
   - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`)
-- `create_issue` (writes): Opens an issue.
+- `create_issue` (writes): Opens an issue, optionally of a type (Bug, Task, Feature…).
   - `repo` (Repo; text)
   - `title` (Title; text; required)
   - `body` (Body; text (can be long); required)
   - `labels` (Labels; list of string)
+  - `type` (Type; text)
 - `create_pr` (writes): Opens a pull request from a pushed branch (or returns the one already open from it).
   - `repo` (Repo; text)
   - `head` (Head; text; required)
@@ -291,10 +297,12 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `repo` (Repo; text)
 - `list_labels` (reads): Lists the tags work items can have in a repo: name, color and description.
   - `repo` (Repo; text)
+- `list_issue_types` (reads): Lists the types an work item can have in a repo (Bug, Task, Feature…): name and description. Empty when the repo has none.
+  - `repo` (Repo; text)
 - `account_repos` (reads): Lists the repos the signed-in account can reach on Azure DevOps: project/repo, private, default branch.
 - `viewer` (reads): The Azure DevOps login the connector works as.
 - `co_author` (reads): Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null.
-- `get_issue` (reads): Reads an work item: title, body, tags, assignees, state.
+- `get_issue` (reads): Reads an work item: title, body, type, tags, assignees, state.
   - `ref` (Ref; text; required)
 - `list_comments` (reads): Lists an work item's or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.
   - `ref` (Ref; text; required)
@@ -328,6 +336,9 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `remove_label` (writes): Removes a label from an work item or PR (no error when it isn't there).
   - `ref` (Ref; text; required)
   - `label` (Label; text; required)
+- `set_issue_type` (writes): Sets an work item's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where Azure DevOps allows. Cancelling the item puts the old type back.
+  - `ref` (Ref; text; required)
+  - `type` (Type; text; required)
 - `assign` (writes): Assigns people to an work item or PR (default: the connector's own login).
   - `ref` (Ref; text; required)
   - `logins` (Logins; list of string)
@@ -337,11 +348,12 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `close_issue` (writes): Closes an work item as completed or not planned.
   - `ref` (Ref; text; required)
   - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`)
-- `create_issue` (writes): Opens an work item.
+- `create_issue` (writes): Opens an work item, optionally of a type (Bug, Task, Feature…).
   - `repo` (Repo; text)
   - `title` (Title; text; required)
   - `body` (Body; text (can be long); required)
   - `labels` (Labels; list of string)
+  - `type` (Type; text)
 - `create_pr` (writes): Opens a pull request from a pushed branch (or returns the one already open from it).
   - `repo` (Repo; text)
   - `head` (Head; text; required)
