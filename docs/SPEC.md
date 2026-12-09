@@ -668,6 +668,12 @@ in the app's default worktree folder: the `worktrees.defaultFolder` setting (Set
 set. The worktree's folder is saved with the item, so changing a setting only moves new ones and
 clean-up always finds the old ones.
 
+When an item is done or cancelled, `cleanup` removes its worktrees, then the emptied
+`dirname(ws.dir)` (`<item>-<step>`), then every empty folder under `<home>/workspaces/<id>`
+(`src/core/workspace-folders.ts`; `rmdir` only, never recursive, links are not followed). A
+cancel repeats the pass after undo. `prune()` also sweeps `<home>/workspaces/<id>` of done,
+cancelled or unknown items that aren't busy, undoing or chatting; failed items are skipped.
+
 ### Data retention
 
 Cost, timing, the run's path and timeline records are kept forever. Settings → App shows both
