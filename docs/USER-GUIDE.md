@@ -914,7 +914,10 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   worktree this way may end with no change and goes on (it doesn't come to Needs you). With no
   repos in the project, the pipeline check reports an error and such steps fail.
 - **Clean-up:** the worktree is removed when the item is done or cancelled; one with uncommitted
-  work is kept and noted on the timeline. A failed item's worktree is kept until you remove it,
+  work is kept and noted on the timeline. The item's empty folders go too (its folder in the data
+  folder's `workspaces`, and the emptied `<item>-<step>` folder in a project's worktree folder);
+  a folder that holds files, such as a scratch folder with notes in it, is kept. Night Shift also
+  sweeps up empty folders of earlier items now and then (and on Settings → App "clean up now"). A failed item's worktree is kept until you remove it,
   or for as long as the project's **Keep a failed item's worktree** says.
 
 **`git-push`** (an action, **Push the AI work branch**) pushes the branch of the latest AI Work step with a
