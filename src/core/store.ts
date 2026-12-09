@@ -33,7 +33,7 @@ export const verifyOf = (w: { verify: string | null }): VerifyState | null => (w
 
 export const FINAL: ReadonlySet<string> = new Set(["done", "failed", "cancelled"]);
 
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   // 1: the core.
   `
   CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -169,7 +169,21 @@ const MIGRATIONS: string[] = [
   UPDATE graph_versions SET data = replace(data, '"kind":"triage"', '"kind":"decision"');
   UPDATE step_runs SET kind = 'decision' WHERE kind = 'triage';
   `,
+  // 10: re-entry. Which trigger took each seen item, how many complete polls in a row it has been
+  // missing from, and whether it has left the trigger's search; and what each trigger's search was
+  // when it last marked items as left.
+  `
+  ALTER TABLE seen ADD COLUMN trigger TEXT;
+  ALTER TABLE seen ADD COLUMN missing INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE seen ADD COLUMN left_at INTEGER;
+  UPDATE seen SET trigger = (SELECT w.trigger FROM work w WHERE w.id = seen.work_id) WHERE work_id IS NOT NULL AND work_id > 0;
+  CREATE INDEX seen_trigger ON seen (pipeline, connector, trigger);
+  ALTER TABLE trigger_state ADD COLUMN scope TEXT;
+  `,
 ];
+
+/** Complete polls in a row an item must be missing from before it counts as having left the search. */
+export const LEFT_AFTER = 2;
 
 /** One saved version of a worker's prompt. `source` is "app" or "file:<path>". */
 export interface PromptVersion {
@@ -559,14 +573,60 @@ export class Store {
 
   // ── intake bookkeeping ──
   seen(pipeline: string, connector: string, ref: string) {
-    return this.db.prepare("SELECT version, work_id FROM seen WHERE pipeline = ? AND connector = ? AND ref = ?").get(pipeline, connector, ref) as
-      | { version: string | null; work_id: number | null }
+    return this.db.prepare("SELECT version, work_id, trigger, left_at FROM seen WHERE pipeline = ? AND connector = ? AND ref = ?").get(pipeline, connector, ref) as
+      | { version: string | null; work_id: number | null; trigger: string | null; left_at: number | null }
       | undefined;
   }
-  markSeen(pipeline: string, connector: string, ref: string, version: string | null, workId: number) {
+  /**
+   * Marks an item as taken (by `trigger`, when a trigger made an item from it). It is in the search
+   * now, so it hasn't left. Leaving out `trigger` keeps the one already recorded.
+   */
+  markSeen(pipeline: string, connector: string, ref: string, version: string | null, workId: number, trigger?: string) {
     this.db
-      .prepare("INSERT INTO seen (pipeline, connector, ref, version, work_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET version = excluded.version, work_id = excluded.work_id")
-      .run(pipeline, connector, ref, version, workId);
+      .prepare(
+        "INSERT INTO seen (pipeline, connector, ref, version, work_id, trigger, missing, left_at) VALUES (?, ?, ?, ?, ?, ?, 0, NULL) ON CONFLICT DO UPDATE SET version = excluded.version, work_id = excluded.work_id, trigger = COALESCE(excluded.trigger, seen.trigger), missing = 0, left_at = NULL",
+      )
+      .run(pipeline, connector, ref, version, workId, trigger ?? null);
+  }
+  /** An item that left and came back, and isn't run again: it's in the search again. */
+  markBack(pipeline: string, connector: string, ref: string) {
+    this.db.prepare("UPDATE seen SET missing = 0, left_at = NULL WHERE pipeline = ? AND connector = ? AND ref = ?").run(pipeline, connector, ref);
+  }
+  /**
+   * After a complete poll of a trigger: the items it took that the poll didn't return are missing
+   * once more (and have left after {@link LEFT_AFTER} polls in a row); those it did return aren't.
+   * Only items whose item has ended count: one still running may take itself out of the search
+   * (removing its own label) and put itself back, and mustn't start itself again.
+   * Returns the refs that left with this poll.
+   */
+  noteMissing(pipeline: string, connector: string, trigger: string, present: Set<string>): string[] {
+    const rows = this.db
+      .prepare("SELECT s.ref, s.missing, s.left_at, w.stage FROM seen s LEFT JOIN work w ON w.id = s.work_id WHERE s.pipeline = ? AND s.connector = ? AND s.trigger = ?")
+      .all(pipeline, connector, trigger) as { ref: string; missing: number; left_at: number | null; stage: Stage | null }[];
+    const set = this.db.prepare("UPDATE seen SET missing = ?, left_at = ? WHERE pipeline = ? AND connector = ? AND ref = ?");
+    const left: string[] = [];
+    this.tx(() => {
+      for (const r of rows) {
+        if (r.stage && !FINAL.has(r.stage)) {
+          if (r.missing) set.run(0, r.left_at, pipeline, connector, r.ref);
+          continue;
+        }
+        if (present.has(r.ref)) {
+          if (r.missing && r.left_at === null) set.run(0, null, pipeline, connector, r.ref);
+          continue;
+        }
+        if (r.left_at !== null) continue;
+        const missing = r.missing + 1;
+        const leftNow = missing >= LEFT_AFTER;
+        set.run(missing, leftNow ? this.now() : null, pipeline, connector, r.ref);
+        if (leftNow) left.push(r.ref);
+      }
+    });
+    return left;
+  }
+  /** A trigger's search changed: nothing it took counts as missing or gone under the old one. */
+  forgetLeft(pipeline: string, trigger: string) {
+    this.db.prepare("UPDATE seen SET missing = 0, left_at = NULL WHERE pipeline = ? AND trigger = ?").run(pipeline, trigger);
   }
   intakeState(pipeline: string, idx: number) {
     return (this.db.prepare("SELECT cursor, last_poll FROM intake_state WHERE pipeline = ? AND idx = ?").get(pipeline, idx) as { cursor: string | null; last_poll: number | null } | undefined) ?? {

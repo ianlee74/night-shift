@@ -24,6 +24,8 @@ export class FakeGitHub {
   prDefaults: Partial<PullRequest> = {};
   /** Every search query sent. */
   searches: string[] = [];
+  /** Searches say they were cut off (the 300 cap or a timed-out search). */
+  searchIncomplete = false;
   /** Every call made through asGitHub(), by method name. */
   calls: string[] = [];
 
@@ -126,7 +128,7 @@ export class FakeGitHub {
         const terms = query.match(/-?[a-z]+:(?:"[^"]*"|\S+)/g) ?? [];
         const repos = terms.filter((t) => t.startsWith("repo:")).map((t) => t.slice(5).toLowerCase());
         const orgs = terms.filter((t) => t.startsWith("org:") || t.startsWith("user:")).map((t) => t.slice(t.indexOf(":") + 1).toLowerCase());
-        return [...self.issues.values()]
+        const found = [...self.issues.values()]
           .filter((i) => {
             if (repo && i.repo !== repo) return false;
             if (repos.length && !repos.includes(i.repo.toLowerCase())) return false;
@@ -148,6 +150,7 @@ export class FakeGitHub {
             return true;
           })
           .map((i) => structuredClone(i));
+        return Object.assign(found, { complete: !self.searchIncomplete });
       },
       async listLabels(repo) {
         const names = new Set([...self.issues.values()].filter((i) => i.repo === repo).flatMap((i) => i.labels));

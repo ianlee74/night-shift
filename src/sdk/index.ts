@@ -83,6 +83,18 @@ export interface IntakeItem {
   data?: unknown;
 }
 
+/** What one poll found. */
+export interface PollResult {
+  items: IntakeItem[];
+  cursor: string | null;
+  /**
+   * The items are every item matching the query right now (nothing cut off by a page limit, no
+   * partial search). Only then may Night Shift take an item that is missing as having left the
+   * search (see `ConnectorType.wholeResults`). Leave it out when unsure.
+   */
+  complete?: boolean;
+}
+
 export interface ConnectorStatus {
   ok: boolean;
   /** e.g. "signed in as x", "rate limited until 14:05", "can't reach the folder". */
@@ -105,7 +117,7 @@ export interface ConnectorImpl {
    */
   instructions?: string;
   intake?: {
-    poll(query: unknown, cursor: string | null): Promise<{ items: IntakeItem[]; cursor: string | null }>;
+    poll(query: unknown, cursor: string | null): Promise<PollResult>;
   };
   /**
    * Replies to an item this connector's intake made (Reply to source): in the Slack thread, as a
@@ -170,6 +182,12 @@ export interface ConnectorType {
   reactable?: boolean;
   /** What happens by default when an item already taken in changes. Pipelines can override. */
   changedItems?: ChangedItems;
+  /**
+   * Its intake returns every matching item on each poll (a search, not a stream of new things), and
+   * says so with `complete`. Night Shift can then tell when an item leaves a trigger's search and
+   * comes back, and run it again (the trigger's `whenBack`).
+   */
+  wholeResults?: boolean;
   /**
    * What one pipeline uses of this connector (for GitHub: which repos), drawn as a form on the
    * pipeline. The connector itself is only the connection; a pipeline that sets this gets its own
