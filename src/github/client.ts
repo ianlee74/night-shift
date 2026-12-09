@@ -133,8 +133,8 @@ export interface GitHub {
   searchIssues(query: string, repo?: string): Promise<SearchResult>;
   /** A repo's labels. */
   listLabels(repo: string): Promise<{ name: string; color: string; description: string }[]>;
-  /** The issue types an organization's repos can use (enabled ones). Empty for a user's repos, which have none. */
-  listIssueTypes(owner: string): Promise<{ name: string; description: string }[]>;
+  /** The issue types a repo accepts (enabled ones). Empty when GitHub gives the repo none. */
+  listIssueTypes(repo: string): Promise<{ name: string; description: string }[]>;
   /** Sets an issue's type by name, or clears it with null. */
   setIssueType(repo: string, n: number, type: string | null): Promise<Issue>;
   /** The repos the signed-in account can reach (a GitHub App: its installation's repos). */
@@ -538,11 +538,11 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     async listLabels(repo) {
       return (await paged<{ name: string; color: string; description: string | null }>(`/repos/${repo}/labels`, 5)).map((l) => ({ name: l.name, color: l.color, description: l.description ?? "" }));
     },
-    async listIssueTypes(owner) {
-      const res = await request("GET", `/orgs/${encodeURIComponent(owner)}/issue-types`);
-      // A user (not an organization) has no issue types.
+    async listIssueTypes(repo) {
+      // Per repo, so it works for a user's repos as well as an organization's.
+      const res = await request("GET", `/repos/${repo}/issue-types`);
       if (res.status === 404) return [];
-      if (!res.ok) throw new GitHubError(`GitHub ${res.status} listing ${owner}'s issue types`, res.status);
+      if (!res.ok) throw new GitHubError(`GitHub ${res.status} listing ${repo}'s issue types`, res.status);
       const all = (await res.json()) as { name: string; description: string | null; is_enabled?: boolean }[];
       return all.filter((t) => t.is_enabled !== false).map((t) => ({ name: t.name, description: t.description ?? "" }));
     },
@@ -550,8 +550,11 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       try {
         return toIssue(repo, await json<RestIssue>("PATCH", `/repos/${repo}/issues/${n}`, { type }));
       } catch (e) {
-        if (e instanceof GitHubError && e.status === 422 && type !== null)
-          throw new GitHubError(`${e.message}. Issue types belong to organizations: ${repo.split("/")[0]} must be one, with a "${type}" type (list_issue_types lists them)`, 422);
+        if (e instanceof GitHubError && e.status === 422 && type !== null) {
+          const names = await gh.listIssueTypes(repo).then((ts) => ts.map((t) => t.name), () => null);
+          const known = names === null ? "list_issue_types lists the ones it accepts" : names.length ? `it accepts ${names.join(", ")}` : "it has no issue types, so use labels";
+          throw new GitHubError(`${e.message}. ${repo} has no "${type}" issue type: ${known}`, 422);
+        }
         throw e;
       }
     },

@@ -94,11 +94,11 @@ workspaces, `git-push`, following PRs and the examples works with an Azure DevOp
     and reviews as the repo requires), the PR isn't a draft and targets the default branch, then
     deletes its branch; GitHub closes the issues it fixes. `delete_branch` never deletes the
     default branch.
-  - Issue types: `list_issue_types` reads `GET /orgs/{owner}/issue-types` (enabled types only; a
-    404, a user's repo, gives `[]`). `set_issue_type` sends `PATCH /repos/{repo}/issues/{n}` with
-    `{type: "Bug"}` by name, or `{type: null}` to clear it, and refuses a pull request; it returns
-    `previous` and an `undo` that puts the old type back. GitHub's 422 (no such type, or a repo
-    outside an organization) comes back saying types belong to organizations.
+  - Issue types: `list_issue_types` reads `GET /repos/{repo}/issue-types` (enabled types only; a
+    404 gives `[]`), which works for a user's repos as well as an organization's. `set_issue_type`
+    sends `PATCH /repos/{repo}/issues/{n}` with `{type: "Bug"}` by name, or `{type: null}` to clear
+    it, and refuses a pull request; it returns `previous` and an `undo` that puts the old type back.
+    GitHub's 422 (no such type) comes back naming the types the repo accepts, or saying it has none.
 - **Who can use which tools:** AI steps (Decide, AI Work) get read grants only, so they can
   research issues, PRs and files but never write. Every write is an action step:
   `connector: github`, `tool`, `input`.
