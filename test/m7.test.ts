@@ -563,6 +563,38 @@ describe("A Slack punchline pipeline", () => {
       }
     });
 
+  it("asks follow-up questions: every post in a watched channel, and each answer in the thread, is a new item that carries the conversation", async () => {
+    const t = await setup("new");
+    const e = t.engine();
+    e.store.putConfig("pipeline", {
+      id: "jokes",
+      name: "Interview",
+      running: true,
+      retries: [],
+      triggers: [{ id: "slack", kind: "connector", connector: "slack", intervalSec: 60, changedItems: "new", query: { channels: ["C1"] } }],
+      steps: [{ id: "ask", name: "Ask", kind: "action", function: "reply-to-source", input: { text: "What else about: {body}?" } }],
+      edges: [{ from: "slack", to: "ask" }],
+    } as never);
+    const q = t.sl.say("C1", { ts: recent(), user: "U1", text: "I'm moving the build to arm64" });
+    await t.settle(6);
+    expect(t.replies(q.ts)).toBe(1);
+    // The person answers in the thread: a new item, whose body is the answer and whose conversation has the bot's question.
+    t.sl.say("C1", { user: "U1", thread_ts: q.ts, text: "Only the release job" });
+    await t.settle(6);
+    expect(t.replies(q.ts)).toBe(2);
+    const items = e.store.listWork({ pipeline: "jokes" });
+    expect(items).toHaveLength(2);
+    const second = items.find((w) => w.description === "Only the release job")!;
+    expect(JSON.parse(second.origin_data!).conversation.map((m: any) => [m.from, m.bot, m.text])).toEqual([
+      ["U1", false, "I'm moving the build to arm64"],
+      ["bot", true, "What else about: I'm moving the build to arm64?"],
+      ["U1", false, "Only the release job"],
+    ]);
+    // No more answers: no more questions.
+    await t.settle(6);
+    expect(t.replies(q.ts)).toBe(2);
+  });
+
   it("reacts to the message that asked: :eyes: on pickup, swapped for a check mark when done, each undoable", async () => {
     const t = await setup("append");
     const e = t.engine();

@@ -17,7 +17,9 @@ import { retryAfter } from "./http.js";
  *   (A thread started by a trigger reaction isn't marked: a reaction carries no time.)
  * - Body: the request, i.e. the latest message that starts work (the first message, or a later
  *   @mention), so a new item from a follow-up answers that, not the first message again. `data`
- *   keeps the first message as `threadText`, and `user` is whoever asked.
+ *   keeps the first message as `threadText`, `user` is whoever asked, and a thread with replies
+ *   adds `conversation` (its messages so far, the bot's marked), so a follow-up can be answered in
+ *   context: the bot asks, a person answers, and the answer is a new request.
  *   Socket Mode events are buffered and the engine is told to poll soon; polls also read recent
  *   channel history, so nothing depends on the socket alone.
  *   A query says what starts work: every message in `channels`, messages that @mention the bot
@@ -318,7 +320,19 @@ export default defineConnector({
       // A trigger reaction has no time, so a thread started by one is never taken as answered.
       const byReaction = request === root && !!q.reaction && (reactor !== undefined || !!root.reactions?.some((r) => r.name === q.reaction));
       const answered = !byReaction && msgs.some((m) => ownMessage(m) && after(m.ts, request.ts));
-      return item(channel, root, latest.ts, latest === root ? undefined : latest.text, answered, request);
+      const it = item(channel, root, latest.ts, latest === root ? undefined : latest.text, answered, request);
+      // A thread with replies carries the conversation so far, so a step answering a follow-up
+      // sees what the bot already asked and what people said (the bot's own messages included).
+      if (msgs.length > 1) (it.data as Record<string, unknown>).conversation = conversation(msgs);
+      return it;
+    }
+
+    /** The thread's messages as `{ts, from, bot, text}`, oldest first: the latest 50, each cut to 4000 characters. */
+    function conversation(msgs: Msg[]) {
+      return msgs
+        .filter((m) => !isNoise(m))
+        .slice(-50)
+        .map((m) => ({ ts: m.ts, from: ownMessage(m) ? "bot" : (m.user ?? m.bot_id ?? null), bot: ownMessage(m), text: (m.text ?? "").slice(0, 4000) }));
     }
 
     async function rootOf(channel: string, ts: string): Promise<Msg | undefined> {
