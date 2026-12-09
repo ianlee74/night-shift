@@ -26,7 +26,7 @@ export class FakeGitHub {
   searches: string[] = [];
   /** Searches say they were cut off (the 300 cap or a timed-out search). */
   searchIncomplete = false;
-  /** Each owner's issue types (an organization's); an owner not here has none. */
+  /** Each repo's issue types; a repo not here has none. */
   issueTypes = new Map<string, { name: string; description: string }[]>();
   /** Every call made through asGitHub(), by method name. */
   calls: string[] = [];
@@ -158,12 +158,12 @@ export class FakeGitHub {
         const names = new Set([...self.issues.values()].filter((i) => i.repo === repo).flatMap((i) => i.labels));
         return [...names].sort().map((name) => ({ name, color: "ededed", description: "" }));
       },
-      async listIssueTypes(owner) {
-        return structuredClone(self.issueTypes.get(owner) ?? []);
+      async listIssueTypes(repo) {
+        return structuredClone(self.issueTypes.get(repo) ?? []);
       },
       async setIssueType(repo, n, type) {
         const i = self.issue(repo, n);
-        if (type !== null && !(self.issueTypes.get(repo.split("/")[0]!) ?? []).some((t) => t.name === type)) throw new GitHubError(`GitHub 422 for PATCH /repos/${repo}/issues/${n}`, 422);
+        if (type !== null && !(self.issueTypes.get(repo) ?? []).some((t) => t.name === type)) throw new GitHubError(`GitHub 422 for PATCH /repos/${repo}/issues/${n}`, 422);
         self.writes.push(`type ${repo}#${n} ${type}`);
         i.type = type;
         return structuredClone(i);
