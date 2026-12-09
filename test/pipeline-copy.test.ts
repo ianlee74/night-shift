@@ -74,8 +74,31 @@ describe("copying a pipeline", () => {
     expect((await run("pipeline.copy", { id: "triage", project: "web" })).id).toBe("copy-of-triage-2");
   });
 
+  const twoRepos = (s: Engine["store"]) =>
+    s.putConfig("project", ProjectConfig.parse({ id: "api", name: "API", workspace: { repos: ["org/api", "org/api2"].map((repo) => ({ connector: "gh", repo, access: "push" })) } }));
+
+  it("into a project with one repo: its steps move to that repo", async () => {
+    const { s, run } = setup();
+    const r = await run("pipeline.copy", { id: "triage", project: "api" });
+    expect(s.getConfig("pipeline", r.id)!.steps[0]!.workspace).toMatchObject({ type: "git", connector: "gh", repo: "org/api" });
+    expect(r.problems.filter((x: any) => x.level === "error")).toEqual([]);
+    expect(s.getConfig("pipeline", "triage")!.steps[0]!.workspace).toMatchObject({ repo: "org/web" });
+  });
+
+  it("drops the workspace a One AI answer step kept, which nothing uses or shows", async () => {
+    const { e, s, run } = setup();
+    twoRepos(s);
+    const steps = [{ id: "fix", name: "Fix", kind: "build", mode: "text", prompt: "Sum it up", workspace: { type: "git", connector: "gone", repo: "org/web" } }];
+    s.putConfig("pipeline", triage({ steps })); // saved before workspaces were dropped
+    expect(e.check(triage({ steps, project: "api" })).filter((x) => x.level === "error")).toEqual([]);
+    const r = await run("pipeline.copy", { id: "triage", project: "api" });
+    expect(s.getConfig("pipeline", r.id)!.steps[0]!.workspace).toBeUndefined();
+    expect(r.problems.filter((x: any) => x.level === "error")).toEqual([]);
+  });
+
   it("into another project: keeps its name, and says what doesn't fit there", async () => {
     const { s, run } = setup();
+    twoRepos(s); // several repos: which one is yours to pick
     const r = await run("pipeline.copy", { id: "triage", project: "api", name: "API triage" });
     expect(r).toMatchObject({ id: "api-triage", name: "API triage", project: "api" });
     expect(r.problems).toEqual(

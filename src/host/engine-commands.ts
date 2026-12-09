@@ -1,3 +1,4 @@
+import { dropUnusedWorkspaces } from "../core/validate.js";
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
@@ -126,6 +127,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     } else if (kind === "pipeline") {
       if (v.project && !s.getConfig("project", v.project)) throw bad(`Project "${v.project}" doesn't exist.`);
       void planned;
+      return dropUnusedWorkspaces(v as PipelineConfig) as typeof v;
     }
     return v;
   };
@@ -817,7 +819,17 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         // A pipeline's name is at most 80 characters.
         const name = ((typeof a.name === "string" && a.name.trim()) || (project === from.project ? `Copy of ${from.name}` : from.name)).slice(0, 80).trim();
         const id = freePipelineId(name);
-        const r = await putPipeline({ ...from, id, name, project, running: false });
+        // In another project, a step whose repo isn't there moves to that project's repo when it has
+        // just one. With several, it's kept: the check reports it until you pick one.
+        const repos = project === from.project ? undefined : s.getConfig("project", project)?.workspace?.repos;
+        const steps = from.steps.map((st) => {
+          const ws = st.workspace;
+          if (!repos || (ws?.type !== "git" && ws?.type !== "repo") || !ws.repo) return st;
+          const there = repos.filter((x) => x.connector === ws.connector);
+          if (there.length !== 1 || there[0]!.repo.toLowerCase() === ws.repo.toLowerCase()) return st;
+          return { ...st, workspace: { ...ws, repo: there[0]!.repo } };
+        });
+        const r = await putPipeline({ ...from, steps, id, name, project, running: false });
         return { id, name, project, from: from.id, problems: r.problems };
       },
     },

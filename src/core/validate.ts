@@ -41,6 +41,23 @@ export function normalize(p: PipelineConfig): PipelineConfig {
   return { ...p, edges };
 }
 
+/**
+ * Leaves out the workspace of a step that isn't an agent run. Only agents work in one, and the
+ * canvas hides its fields in the other mode, so one kept from before would be a setting nobody sees.
+ */
+export function dropUnusedWorkspaces(p: PipelineConfig): PipelineConfig {
+  const unused = (s: Step) => !!s.workspace && !(s.kind === "build" && s.mode === "agent");
+  if (!p.steps.some(unused)) return p;
+  return {
+    ...p,
+    steps: p.steps.map((s) => {
+      if (!unused(s)) return s;
+      const { workspace: _, ...rest } = s;
+      return rest;
+    }),
+  };
+}
+
 /** Steps reachable from `start` (included), not going through `stopAt` steps (they're included). */
 export function reach(p: PipelineConfig, start: string[], stopAt: (s: Step) => boolean = () => false): Set<string> {
   const steps = new Map(p.steps.map((s) => [s.id, s]));
