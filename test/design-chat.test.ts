@@ -238,6 +238,15 @@ describe("design a pipeline", () => {
     expect(imp.pipelines).toEqual(["dz"]);
     expect(e.store.getConfig("pipeline", "dz")!.running).toBe(false);
     expect(e.store.getConfig("connector", "dz-src")).toBeTruthy();
+    await expect(cmd("design.import", { id: c.id })).rejects.toThrow(/already imported as dz/);
+    expect((await cmd("design.show", { id: c.id })).chat.imported).toMatchObject({ pipelines: ["dz"] });
+
+    // Deleted, the draft imports again in the same chat (#78).
+    await cmd("pipeline.remove", { id: "dz" });
+    expect((await cmd("design.show", { id: c.id })).chat.imported).toBeNull();
+    const again = await cmd("design.import", { id: c.id, project: "docs-work" });
+    expect(again.pipelines).toEqual(["dz"]);
+    expect(e.store.getConfig("pipeline", "dz")).toBeTruthy();
     await expect(cmd("design.import", { id: c.id })).rejects.toThrow(/already imported/);
   });
 

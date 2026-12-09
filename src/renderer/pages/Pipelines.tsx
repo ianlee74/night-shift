@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Err, Field, Loading, Modal, type JsonSchema, type ModelsByProvider } from "../components";
-import { call, designInAssistant, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
+import { askInAssistant, call, designInAssistant, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
 import { PipelineRows } from "./home/PipelineRows";
 import { ExportView, ImportBox } from "./pipeline/FileTab";
 import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
 import { autoArrange } from "./pipeline/layout";
 import { EdgeInspector, StepInspector, TriggerInspector, type InspectorCtx } from "./pipeline/Inspector";
-import { ProjectChoiceField, projectFor, useProjectChoice } from "./pipeline/parts";
+import { ProjectChoiceField, projectFor, useProjectChoice, type ProjectChoice } from "./pipeline/parts";
 import { freshId, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Problem, type Step, type StepKind, type Trigger } from "./pipeline/types";
 import "./pipeline/graph.css";
 
@@ -37,7 +37,7 @@ interface Example {
 function List({ onOpen }: { onOpen(id: string): void }) {
   const into = useProjectChoice();
   const examples = useCall<Example[]>("example.list", {}, []);
-  const [making, setMaking] = useState<"empty" | "import" | null>(null);
+  const [making, setMaking] = useState<"empty" | "import" | "copy" | null>(null);
   const [name, setName] = useState("");
   const act = useAction();
   const makeEmpty = async () => {
@@ -81,6 +81,9 @@ function List({ onOpen }: { onOpen(id: string): void }) {
           <button onClick={() => setMaking("import")} disabled={!ready}>
             Import a file…
           </button>
+          <button onClick={() => setMaking("copy")} disabled={!ready} data-testid="new-copy" title="A copy of a pipeline from any project, in this one. It arrives stopped and opens in Edit">
+            Copy a pipeline…
+          </button>
         </div>
         <Err error={act.error} />
         <h3>Start from an example</h3>
@@ -111,11 +114,96 @@ function List({ onOpen }: { onOpen(id: string): void }) {
           <Err error={act.error} />
         </Modal>
       )}
+      {making === "copy" && (
+        <Modal title="Copy a pipeline" onClose={() => setMaking(null)}>
+          <CopyBox into={into.choice!} projects={into.projects} onClose={() => setMaking(null)} />
+        </Modal>
+      )}
       {making === "import" && (
         <Modal title="Import a pipeline file" onClose={() => setMaking(null)} wide>
           <ImportBox into={into.choice!} onMade={(id) => (setMaking(null), onOpen(id))} />
         </Modal>
       )}
+    </div>
+  );
+}
+
+/**
+ * Copy a pipeline…: any pipeline, from any project, copied into the project picked on the card. The
+ * copy arrives stopped and opens in Edit; a copy into another project is also reviewed by the
+ * Assistant, in a new conversation, for what only fitted the project it came from.
+ */
+function CopyBox({ into, projects, onClose }: { into: ProjectChoice; projects: { id: string; name: string }[]; onClose(): void }) {
+  const nav = useNav();
+  const all = useCall<Pipeline[]>("pipeline.list", {}, ["config.changed"]);
+  const [from, setFrom] = useState("");
+  const [name, setName] = useState("");
+  const act = useAction();
+  const source = all.data?.find((p) => p.id === from);
+  const projectName = (id?: string) => projects.find((x) => x.id === id)?.name ?? id ?? "no project";
+  const groups = useMemo(() => {
+    const by = new Map<string, Pipeline[]>();
+    for (const p of [...(all.data ?? [])].sort((a, b) => a.name.localeCompare(b.name))) by.set(p.project ?? "", [...(by.get(p.project ?? "") ?? []), p]);
+    return [...by.entries()].sort(([a], [b]) => projectName(a).localeCompare(projectName(b)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all.data, projects]);
+  const make = async () => {
+    const project = await projectFor(into);
+    const r = await call<{ id: string; name: string; problems: Problem[] }>("pipeline.copy", { id: from, project, ...(name.trim() ? { name: name.trim() } : {}) });
+    onClose();
+    nav.go("pipelines", { id: r.id, mode: "edit" });
+    if (source && source.project !== project) {
+      const target = await call<{ name: string; workspace?: { repos: { connector: string; repo: string }[]; connectors: string[] } }>("project.show", { id: project }).catch(() => null);
+      const repos = target?.workspace ? target.workspace.repos.map((x) => `${x.repo} (${x.connector})`).join(", ") || "none" : "any (the project doesn't limit them)";
+      const conns = target?.workspace ? [...new Set([...target.workspace.connectors, ...target.workspace.repos.map((x) => x.connector)])].join(", ") || "none" : "any (the project doesn't limit them)";
+      askInAssistant({
+        pipeline: r.id,
+        text:
+          `I copied the pipeline "${source.name}" (${source.id}) from the project ${projectName(source.project)} into the project ${target?.name ?? project}, as "${r.name}" (${r.id}). It's open in the editor and stopped. ` +
+          `Review it for settings that only fitted ${projectName(source.project)}: connections, repos in trigger searches and step workspaces, folders, channels and anything else that names that project's things. ` +
+          `${target?.name ?? project} can use these repos: ${repos}; and these connections: ${conns}. ` +
+          `Say what has to change for it to work in ${target?.name ?? project} and offer the change; if nothing does, say so. Then ask me what else I'd like to change.`,
+      });
+    }
+  };
+  return (
+    <div className="stack">
+      <Field label="Pipeline to copy" help="Any pipeline, from any project. Its steps, triggers, lines and connections are copied; its items and history aren't.">
+        <select
+          value={from}
+          onChange={(e) => {
+            setFrom(e.target.value);
+            setName("");
+          }}
+          data-testid="copy-from"
+        >
+          <option value="" disabled>
+            Pick a pipeline
+          </option>
+          {groups.map(([project, ps]) => (
+            <optgroup key={project} label={projectName(project || undefined)}>
+              {ps.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </Field>
+      <Field label="Name" help="Left empty: the same name, or Copy of … when it stays in the same project.">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={source?.name ?? ""} data-testid="copy-name" />
+      </Field>
+      <p className="small dim">
+        The copy arrives stopped and opens in Edit. Copied into another project, the Assistant opens in a new conversation and reviews it for settings that only fitted the project it came from.
+      </p>
+      <div className="row">
+        <span className="grow" />
+        <button className="primary" disabled={act.busy || !from} onClick={() => void act.run(make)} data-testid="copy-make">
+          Copy it
+        </button>
+      </div>
+      <Err error={act.error} />
     </div>
   );
 }

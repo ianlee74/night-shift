@@ -52,6 +52,7 @@ Usage: ns <command> [--json]
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
+  pipeline copy <id> --project <id> [--name "…"]  A copy with a new id, in that project; arrives stopped
   project worktrees <id>              Its items' open git worktrees
   project preview <id> [repo]         What an agent step in it starts with (secrets by name only)
   project try-worktree <id> <repo>    Makes a test worktree, runs the setup, removes it (no AI)
@@ -331,6 +332,12 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
     if (a === "pipeline" && b === "test")
       return { cmd: "pipeline.test-item", args: { id: need(c, "id"), title: need(rest[0], '"title"'), body: str(flags.body), trigger: str(flags.trigger) }, text: (r) => `Test item #${r.id} started. It stops before every action: ns work show ${r.id}` };
     if (a === "pipeline" && b === "export") return { cmd: "pipeline.export", args: { id: need(c, "id") }, text: (r) => r.yaml };
+    if (a === "pipeline" && b === "copy")
+      return {
+        cmd: "pipeline.copy",
+        args: { id: need(c, "id"), project: need(str(flags.project), "--project <id>"), ...(str(flags.name) ? { name: str(flags.name) } : {}) },
+        text: (r) => [`Copied to ${r.id} (${r.name}) in ${r.project}; it's stopped.`, ...r.problems.map((x: any) => `  ${x.level}: ${x.at ? `${x.at}: ` : ""}${x.message}`)].join("\n"),
+      };
     if (a === "pipeline" && b === "import")
       return {
         cmd: "pipeline.import",
