@@ -358,6 +358,14 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
         <button onClick={() => setModal("test")} disabled={!p.triggers.length} title="Run a test item from a trigger; it stops before every action" data-testid="open-test">
           Test item…
         </button>
+        <button
+          onClick={() => askInAssistant({ pipeline: id, text: "/ai-analysis" })}
+          disabled={dirty}
+          title={dirty ? "Save or discard your changes first: the analysis is of the saved pipeline" : "Opens the Assistant in a new conversation to analyse this pipeline's runs and suggest cheaper or faster settings (one AI call)"}
+          data-testid="ai-analysis"
+        >
+          AI Analysis
+        </button>
         <button onClick={() => setModal("file")}>File…</button>
         <button className="ghost" onClick={() => setModal("delete")}>
           Delete…

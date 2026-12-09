@@ -1,7 +1,26 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Link } from "../sdk/index.js";
 import { graphHash, type PipelineConfig } from "./graph.js";
-import type { Store, WorkRow } from "./store.js";
+import { scrub, type Store, type WorkRow } from "./store.js";
+
+/** One step's figures in `Runs.versionAnalysis`. */
+export interface VersionStep {
+  runs: number;
+  retried: number;
+  status: Record<string, number>;
+  avgMs: number;
+  p90Ms: number;
+  avgUsd: number;
+  p90Usd: number;
+  totalUsd: number;
+  shareOfCost: number;
+  outputs: Record<string, number>;
+  errors: { text: string; n: number }[];
+  ai: { provider: string; model: string | null; calls: number; failed: number; failovers: number; inTok: number; outTok: number; cacheRead: number; cacheWrite: number; usd: number; avgMs: number }[];
+  tools: { connector: string; tool: string; calls: number; failed: number; avgMs: number }[];
+  /** Ask me steps: the average time from asking to the answer, over answered branches. */
+  waitMsAvg: number;
+}
 
 /**
  * Bookkeeping for graph runs: graph versions, an item's branches, step runs and the full logs
@@ -306,6 +325,136 @@ export class Runs {
     const starts = (this.db.prepare("SELECT created_at AS at FROM work WHERE pipeline = ? AND graph_version IS NOT NULL AND created_at >= ?").all(pipeline, hour) as { at: number }[]).map((r) => r.at);
     const ends = (this.db.prepare("SELECT updated_at AS at, stage FROM work WHERE pipeline = ? AND graph_version IS NOT NULL AND stage IN ('done','failed','cancelled') AND updated_at >= ?").all(pipeline, hour) as { at: number; stage: string }[]).map((r) => ({ at: r.at, stage: r.stage }));
     return { inFlight, needsYou, today, avgUsd, avgMs, finished: finished.length, starts, ends };
+  }
+
+  // ── analysis of the current version ──
+
+  /**
+   * Figures for every run of the graph with this hash (all `graph_versions` rows that carry it, so
+   * A→B→A counts both A's). Read only: it never saves a version. Test items (`test-…` refs) are
+   * counted apart and left out of every other figure. Costs and times are kept forever, so there is
+   * no time limit.
+   */
+  versionAnalysis(pipeline: string, hash: string) {
+    const versions = this.db.prepare("SELECT version, at FROM graph_versions WHERE pipeline = ? AND hash = ? ORDER BY version").all(pipeline, hash) as { version: number; at: number }[];
+    const p90 = (xs: number[]) => {
+      const s = [...xs].sort((a, b) => a - b);
+      return s[Math.min(s.length - 1, Math.ceil(s.length * 0.9) - 1)] ?? 0;
+    };
+    const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+    const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+    const items = { total: 0, test: 0, finished: 0, done: 0, failed: 0, cancelled: 0, running: 0, needsYou: 0, avgUsd: 0, p90Usd: 0, totalUsd: 0, avgRunMs: 0, p90RunMs: 0, avgWallMs: 0 };
+    const steps: Record<string, VersionStep> = {};
+    const triggers: Record<string, { items: number }> = {};
+    const out = { versions, since: versions[0]?.at ?? null, items, steps, triggers };
+    if (!versions.length) return out;
+    const vs = versions.map((v) => Number(v.version)).join(",");
+    const real = "w.pipeline = ? AND w.graph_version IN (" + vs + ") AND w.origin_ref NOT LIKE 'test-%'";
+
+    items.test = Number((this.db.prepare("SELECT COUNT(*) AS n FROM work w WHERE w.pipeline = ? AND w.graph_version IN (" + vs + ") AND w.origin_ref LIKE 'test-%'").get(pipeline) as { n: number }).n);
+    const works = this.db.prepare("SELECT w.id, w.stage, w.trigger, w.created_at, w.updated_at FROM work w WHERE " + real).all(pipeline) as { id: number; stage: string; trigger: string | null; created_at: number; updated_at: number }[];
+    items.total = works.length;
+    for (const w of works) {
+      if (w.trigger) (triggers[w.trigger] ??= { items: 0 }).items++;
+      if (w.stage === "done") items.done++;
+      else if (w.stage === "failed") items.failed++;
+      else if (w.stage === "cancelled") items.cancelled++;
+      else if (w.stage === "needs_you") items.needsYou++;
+      else if (w.stage === "running") items.running++;
+    }
+    items.finished = items.done + items.failed;
+
+    const runs = this.db
+      .prepare(
+        `SELECT r.id, r.work_id, r.branch_id, r.step, r.attempt, r.status, r.started_at, r.ended_at, r.error,
+           COALESCE(r.cost_usd, (SELECT SUM(c.cost_usd) FROM ai_calls c WHERE c.step_run = r.id), 0) AS cost
+         FROM step_runs r JOIN work w ON w.id = r.work_id
+         WHERE r.pipeline = ? AND r.graph_version IN (${vs}) AND ${real} ORDER BY r.started_at, r.id`,
+      )
+      .all(pipeline, pipeline) as { id: number; work_id: number; branch_id: number | null; step: string; attempt: number; status: string; started_at: number; ended_at: number | null; error: string | null; cost: number }[];
+
+    const finishedIds = new Set(works.filter((w) => w.stage === "done" || w.stage === "failed").map((w) => w.id));
+    const perItem = new Map<number, { usd: number; ms: number }>();
+    const by = new Map<string, { ms: number[]; usd: number[]; errors: Map<string, number>; waits: number[] }>();
+    const last = new Map<string, typeof runs[number]>();
+    for (const r of runs) {
+      const s = (steps[r.step] ??= { runs: 0, retried: 0, status: { ok: 0, error: 0, needs_you: 0, stopped: 0, waiting: 0 }, avgMs: 0, p90Ms: 0, avgUsd: 0, p90Usd: 0, totalUsd: 0, shareOfCost: 0, outputs: {}, errors: [], ai: [], tools: [], waitMsAvg: 0 });
+      const b = by.get(r.step) ?? { ms: [], usd: [], errors: new Map(), waits: [] };
+      by.set(r.step, b);
+      s.runs++;
+      if (r.attempt > 1) s.retried++;
+      s.status[r.status] = (s.status[r.status] ?? 0) + 1;
+      const ms = r.ended_at != null ? Math.max(0, r.ended_at - r.started_at) : null;
+      if (ms != null && (r.status === "ok" || r.status === "error")) b.ms.push(ms);
+      b.usd.push(Number(r.cost));
+      if (r.error) {
+        const text = r.error.split("\n")[0]!.slice(0, 200);
+        b.errors.set(text, (b.errors.get(text) ?? 0) + 1);
+      }
+      // Ask me: answering starts a new step run on the same branch; the wait is the gap from the waiting row.
+      if (r.branch_id != null) {
+        const key = `${r.branch_id}:${r.step}`;
+        const prev = last.get(key);
+        if (prev && prev.status === "needs_you") b.waits.push(r.started_at - prev.started_at);
+        last.set(key, r);
+      }
+      if (finishedIds.has(r.work_id)) {
+        const it = perItem.get(r.work_id) ?? { usd: 0, ms: 0 };
+        it.usd += Number(r.cost);
+        it.ms += ms ?? 0;
+        perItem.set(r.work_id, it);
+      }
+    }
+    const total = sum(runs.map((r) => Number(r.cost)));
+    for (const [step, b] of by) {
+      const s = steps[step]!;
+      s.avgMs = avg(b.ms);
+      s.p90Ms = p90(b.ms);
+      s.avgUsd = avg(b.usd);
+      s.p90Usd = p90(b.usd);
+      s.totalUsd = sum(b.usd);
+      s.shareOfCost = total > 0 ? s.totalUsd / total : 0;
+      s.errors = [...b.errors].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([text, n]) => ({ text: String(scrub(text)), n }));
+      s.waitMsAvg = avg(b.waits);
+    }
+    items.totalUsd = total;
+    const costs = [...perItem.values()].map((x) => x.usd);
+    const times = [...perItem.values()].map((x) => x.ms);
+    items.avgUsd = avg(costs);
+    items.p90Usd = p90(costs);
+    items.avgRunMs = avg(times);
+    items.p90RunMs = p90(times);
+    items.avgWallMs = avg(works.filter((w) => finishedIds.has(w.id)).map((w) => Math.max(0, w.updated_at - w.created_at)));
+
+    for (const r of this.db.prepare("SELECT b.via, COUNT(*) AS n FROM branches b JOIN work w ON w.id = b.work_id WHERE " + real + " AND b.via IS NOT NULL GROUP BY b.via").all(pipeline) as { via: string; n: number }[]) {
+      const i = r.via.indexOf(":");
+      if (i < 0) continue;
+      const s = steps[r.via.slice(0, i)];
+      if (s) s.outputs[r.via.slice(i + 1)] = r.n;
+    }
+
+    const scope = `r.pipeline = ? AND r.graph_version IN (${vs}) AND ${real}`;
+    for (const r of this.db
+      .prepare(
+        `SELECT r.step, c.provider, c.model, COUNT(*) AS calls, SUM(CASE WHEN c.ok = 0 THEN 1 ELSE 0 END) AS failed, SUM(CASE WHEN c.failover_from IS NOT NULL THEN 1 ELSE 0 END) AS failovers,
+           COALESCE(SUM(c.input_tokens), 0) AS inTok, COALESCE(SUM(c.output_tokens), 0) AS outTok, COALESCE(SUM(c.cache_read), 0) AS cacheRead, COALESCE(SUM(c.cache_write), 0) AS cacheWrite,
+           COALESCE(SUM(c.cost_usd), 0) AS usd, COALESCE(AVG(c.duration_ms), 0) AS avgMs
+         FROM ai_calls c JOIN step_runs r ON r.id = c.step_run JOIN work w ON w.id = r.work_id WHERE ${scope} GROUP BY r.step, c.provider, c.model ORDER BY usd DESC`,
+      )
+      .all(pipeline, pipeline) as { step: string; provider: string; model: string | null; calls: number; failed: number; failovers: number; inTok: number; outTok: number; cacheRead: number; cacheWrite: number; usd: number; avgMs: number }[]) {
+      const s = steps[r.step];
+      if (s && s.ai.length < 5) s.ai.push({ provider: r.provider, model: r.model, calls: r.calls, failed: r.failed, failovers: r.failovers, inTok: r.inTok, outTok: r.outTok, cacheRead: r.cacheRead, cacheWrite: r.cacheWrite, usd: r.usd, avgMs: r.avgMs });
+    }
+    for (const r of this.db
+      .prepare(
+        `SELECT r.step, t.connector, t.tool, COUNT(*) AS calls, SUM(CASE WHEN t.ok = 0 THEN 1 ELSE 0 END) AS failed, COALESCE(AVG(t.duration_ms), 0) AS avgMs
+         FROM tool_calls t JOIN step_runs r ON r.id = t.step_run JOIN work w ON w.id = r.work_id WHERE ${scope} GROUP BY r.step, t.connector, t.tool ORDER BY calls DESC`,
+      )
+      .all(pipeline, pipeline) as { step: string; connector: string; tool: string; calls: number; failed: number; avgMs: number }[]) {
+      const s = steps[r.step];
+      if (s && s.tools.length < 5) s.tools.push({ connector: r.connector, tool: r.tool, calls: r.calls, failed: r.failed, avgMs: r.avgMs });
+    }
+    return out;
   }
 
   // ── retention of the full logs ──

@@ -300,7 +300,9 @@ project with no boundary, so they reach what they did before); rename it or move
 ### The canvas
 
 The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
-**Start**/**Stop** (Live), **Save** and **Discard** (Edit), **Test item…**, **File…** and
+**Start**/**Stop** (Live), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
+(asks the Assistant to analyse the pipeline's runs and suggest improvements; see
+[AI Analysis](#ai-analysis)), **File…** and
 **Delete…** (the pipeline goes; its items and their history stay in Work).
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
@@ -1668,6 +1670,39 @@ isn't a valid pipeline isn't offered; a line under the answer says why. The AI c
 connections that already exist; when a change needs a new one or a secret, it tells you what to
 set up first.
 
+### AI Analysis
+
+**AI Analysis** on a pipeline's canvas (or `/ai-analysis [pipeline]` in the Assistant) opens a new
+conversation and has the AI look at how the pipeline has run, then suggest ways to make it cheaper,
+faster or more reliable. It is one AI call, recorded and costed in Spend like any Assistant
+question, so budgets apply. The button is off while the editor has unsaved changes, because the
+analysis is of the saved pipeline.
+
+**What it looks at.** Every run of the pipeline's **current version**: runs of a graph identical to
+the saved one (moving boxes doesn't make a new version; editing steps, triggers, lines or retries
+does, and changing back to an earlier graph counts those earlier runs again). For that version it
+sends, per step: how often it ran, time and cost (average and slowest tenth), retries, the most
+common errors, which output items took, the AI models used with their tokens and cost, the tools
+called, and for Ask me steps how long items waited. Test items are counted apart and left out of
+the figures. It also sends the models' prices and your routing, so it can suggest a cheaper model.
+
+**The answer** gives a short summary of the version, findings with figures and an estimated saving,
+most valuable first, and anything that can't be done in the pipeline itself (routing in Settings →
+AI, budgets, a new connection) as steps for you. It ends with **one** button that applies all its
+suggested pipeline changes together. Click it: the change goes on the canvas in **Edit** mode,
+**not saved**. Check it (a model it names is a suggestion: check that it exists before you Save),
+then **Save** or **Discard**. The usual guards apply: a change that is stale or would leave errors
+says so.
+
+**When there is no button.** The AI found nothing worth changing (the answer says the pipeline
+looks efficient); a suggested change wasn't a valid pipeline (a line under the answer says why); or
+the pipeline is too large to send whole, or holds something shaped like a secret, so no change could
+be offered and you make the edits by hand.
+
+**When nothing is analysed.** If no item has finished on this version yet, the Assistant says so
+and makes no AI call: run some items, or a test item, and try again. A few items give noisy
+figures, and the AI is told to say so.
+
 ### Designing a pipeline with the Assistant
 
 There are three ways to start:
@@ -1755,6 +1790,9 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 
 - `/analyze [pipeline | work id | spend]`: looks at the figures and says what stands out. With
   nothing after it, it looks at the pipeline or work item you have open (or everything, if none).
+- `/ai-analysis [pipeline]`: analyses every run of a pipeline as it is now and suggests cheaper or
+  faster settings, with a button to put them in the editor (see [AI Analysis](#ai-analysis)).
+  `/analyze <pipeline>` is the quick look across all versions, with no button.
 - `/explain [work id]`: explains why a work item ended up where it is. Without an id, it explains
   the item you have open in Work.
 - `/design-pipeline [what you want]`: designs a pipeline with you in this conversation (see
