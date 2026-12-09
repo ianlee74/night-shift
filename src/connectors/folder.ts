@@ -242,6 +242,8 @@ export default defineConnector({
 
       intake: {
         live: () => watcher !== null,
+        // Every check reads the whole folder.
+        onePass: () => false,
         async poll(query) {
           const q = (query ?? {}) as FolderQuery;
           if (!fs.existsSync(root)) throw new Error(`${root} doesn't exist`);

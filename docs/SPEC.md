@@ -156,6 +156,12 @@ question) always comes to Needs you; only a function or script that returns the 
     starts, cleared when no branch is ready or running (it waits only on the owner) and when it
     ends. Items that have run a step go before new ones. Read from the live pipeline, not the pinned
     graph. Forced items (Start now, test items) skip it; test items don't count.
+    Triggers take in only what there's space for (`hasSpace`): the rest isn't marked seen and the
+    cursor stays, so a later check finds it if it still matches. A trigger that left some
+    (setting `leftBehind`) is checked again after 30 seconds. With no space, triggers aren't checked
+    (`heldByLimit`), except a connection's first check, which connects it. An intake whose results
+    may not come back (`intake.onePass`, e.g. Slack's socket), a schedule with no read tool, and one
+    with no key take everything.
 - **Branches:** an output wired to several steps starts a branch for each. The item is done when
   every branch has ended. Cycles are allowed; each step counts its **visits**, and a rule reads them
   (`visits('implement') < 3`) to end a loop.

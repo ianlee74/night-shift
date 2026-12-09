@@ -1570,8 +1570,15 @@ ${shape}`,
         continue;
       }
       const st = this.runs.triggerState(p.id, t.id);
-      if (!force && !wake && !isDue(t, st.last_poll, now)) {
+      // It left work at the source for want of space: look again before its interval is up, but not every tick.
+      const again = this.leftBehind[key] !== undefined && st.last_poll !== null && now >= st.last_poll + LEFT_AGAIN_MS;
+      if (!force && !wake && !again && !isDue(t, st.last_poll, now)) {
         if (st.last_poll === null && t.kind === "schedule" && !t.everySec) this.runs.setTriggerState(p.id, t.id, null, now);
+        continue;
+      }
+      // Its last check stays as it was, so it's due the moment there's space.
+      if (!force && this.heldByLimit(p, t)) {
+        if (wake) this.setLeft(key, this.leftBehind[key] ?? now);
         continue;
       }
       this.polling.add(key);
@@ -1606,10 +1613,41 @@ ${shape}`,
     if (!p.triggers.some((t) => t.id === triggerId)) throw new Error(`No trigger "${triggerId}" in pipeline "${p.id}"`);
     if (!p.running) throw new Error("The pipeline is stopped. Start it first.");
     if (this.onHold(p)) throw new Error("Night Shift or this pipeline's project is paused. Resume it first.");
+    if (this.heldByLimit(p, p.triggers.find((t) => t.id === triggerId)!)) throw new Error(`${p.name} is working on its Most items at once (${p.maxItems}). The trigger is checked when there's space.`);
     const started = this.pollDue(p, this.clock(), true, undefined, triggerId);
     if (!started.length) return { started: false, error: null };
     await Promise.allSettled(started);
     return { started: true, error: this.attention.get(`trigger:${p.id}:${triggerId}`)?.text ?? null };
+  }
+
+  /**
+   * Whether a polling trigger isn't checked for now, because its pipeline has all the work its "Most
+   * items at once" allows (under way or waiting a place). Not a connection that hears things only
+   * once (Slack's live updates), and not a schedule that only makes an item. A connection not used yet is checked once
+   * regardless: that is what connects it, and tells which kind it is.
+   */
+  private heldByLimit(p: PipelineConfig, t: Trigger): boolean {
+    if (!p.maxItems) return false;
+    if (t.kind === "schedule" ? !t.tool : !t.connector || !this.gateway.isMade(t.connector, p.id) || this.gateway.onePassIntake(t.connector, p.id)) return false;
+    return !this.hasSpace(p);
+  }
+
+  /** Whether the pipeline can take in another item and start it (its Most items at once). */
+  private hasSpace(p: PipelineConfig): boolean {
+    return !p.maxItems || this.store.itemsInProgress(p.id) + this.store.itemsWaiting(p.id) < p.maxItems;
+  }
+
+  /**
+   * Triggers ("pipeline:trigger") that left work at the source for want of space, and when the
+   * first check that did was: a schedule's later ones skip what it has taken since.
+   */
+  private get leftBehind(): Record<string, number> {
+    return this.store.setting<Record<string, number>>("leftBehind", {});
+  }
+  private setLeft(key: string, since: number | null) {
+    const { [key]: was, ...rest } = this.leftBehind;
+    if (since === null ? was === undefined : was === since) return;
+    this.store.setSetting("leftBehind", since === null ? rest : { ...rest, [key]: since });
   }
 
   /**
@@ -1618,11 +1656,11 @@ ${shape}`,
    */
   triggerTimes(p: PipelineConfig) {
     const now = this.clock();
-    const out: Record<string, { last: number | null; next: number | null; checking: boolean; live: boolean; connector?: string }> = {};
+    const out: Record<string, { last: number | null; next: number | null; checking: boolean; live: boolean; held: boolean; connector?: string }> = {};
     for (const t of p.triggers) {
       const last = this.runs.triggerState(p.id, t.id).last_poll;
       const live = t.kind === "connector" && !!t.connector && this.gateway.liveIntake(t.connector, p.id);
-      out[t.id] = { last, next: nextCheck(t, last, now), checking: this.polling.has(`${p.id}:${t.id}`), live, ...(t.connector ? { connector: t.connector } : {}) };
+      out[t.id] = { last, next: nextCheck(t, last, now), checking: this.polling.has(`${p.id}:${t.id}`), live, held: this.heldByLimit(p, t), ...(t.connector ? { connector: t.connector } : {}) };
     }
     return out;
   }
@@ -1635,11 +1673,20 @@ ${shape}`,
   private async pollConnector(p: PipelineConfig, t: Trigger, cursor: string | null, now: number) {
     const impl = await this.gateway.instance(t.connector!, p.id);
     if (!impl.intake) throw new Error(`connection "${t.connector}" has no intake`);
+    const once = () => this.gateway.onePassIntake(t.connector!, p.id);
+    const before = once();
     const r = await impl.intake.poll(t.query, cursor);
+    const all = before || once();
+    // The limit as it is now, not when the check started.
+    const limit = this.store.getConfig("pipeline", p.id) ?? p;
     const whole = this.sameScope(p, t);
-    for (const item of r.items) this.take(p, t, item);
+    let left = false;
+    for (const item of r.items) if (this.take(p, t, item, all || this.hasSpace(limit)) === "left") left = true;
+    const key = `${p.id}:${t.id}`;
+    this.setLeft(key, left ? (this.leftBehind[key] ?? now) : null);
     if (whole && r.complete === true) this.store.noteMissing(p.id, t.connector!, t.id, new Set(r.items.map((i) => i.ref)));
-    this.runs.setTriggerState(p.id, t.id, r.cursor, now);
+    // With some left, the next check starts where this one did, so it finds them again if they still match.
+    this.runs.setTriggerState(p.id, t.id, left ? cursor : r.cursor, now);
   }
 
   /**
@@ -1666,14 +1713,15 @@ ${shape}`,
     return false;
   }
 
-  private take(p: PipelineConfig, t: Trigger, item: IntakeItem) {
+  /** Takes in what a check found, if it's new. Without `space`, new work is "left" at the source for a later check. */
+  private take(p: PipelineConfig, t: Trigger, item: IntakeItem, space: boolean): "left" | void {
     const connector = t.connector!;
     const seenKey = `${p.id}`;
     // What this pipeline made itself (its own reply, its own issue) never comes back in as new work.
     if (this.runs.madeHere(p.id, connector, item.ref)) return this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, 0);
     const seen = this.store.seen(seenKey, connector, item.ref);
     // Only the trigger that took it notices it left; another trigger that finds it treats it as seen.
-    if (seen?.left_at != null && seen.trigger === t.id) return this.cameBack(p, t, item, seen.work_id ?? 0);
+    if (seen?.left_at != null && seen.trigger === t.id) return this.cameBack(p, t, item, seen.work_id ?? 0, space);
     // Answered at the source (the bot already replied in the thread): never new work. Nothing is
     // marked seen, so a later request in it is still new.
     if (item.answered && !seen) return;
@@ -1691,6 +1739,7 @@ ${shape}`,
         return;
       }
     }
+    if (!space) return "left";
     const fields: Record<string, unknown> = {};
     for (const [f, path_] of Object.entries(t.save)) fields[f] = pick(item, path_);
     this.store.tx(() => {
@@ -1705,7 +1754,7 @@ ${shape}`,
    * connections that return every match), it runs again as a new item made from the source as it is
    * now; the two items' timelines name each other.
    */
-  private cameBack(p: PipelineConfig, t: Trigger, item: IntakeItem, prevId: number) {
+  private cameBack(p: PipelineConfig, t: Trigger, item: IntakeItem, prevId: number, space: boolean): "left" | void {
     const connector = t.connector!;
     const prev = prevId ? this.store.work(prevId) : undefined;
     if (prev && !FINAL.has(prev.stage)) {
@@ -1718,6 +1767,7 @@ ${shape}`,
     const type = this.d.registry.connectors.get(this.store.getConfig("connector", connector)?.type ?? "");
     const rule = t.whenBack ?? (type?.wholeResults ? "new" : "ignore");
     if (rule === "ignore" || item.answered) return this.store.markBack(p.id, connector, item.ref);
+    if (!space) return "left";
     const fields: Record<string, unknown> = {};
     for (const [f, path_] of Object.entries(t.save)) fields[f] = pick(item, path_);
     this.store.tx(() => {
@@ -1800,6 +1850,11 @@ ${shape}`,
     if (def.access !== "read") throw new Error(`${t.tool} writes; a schedule may only read`);
     const result = await this.gateway.callAsOwner(t.connector, t.tool, fillValue(t.input ?? {}, () => undefined), undefined, p.id);
     const list = pick(result, t.items);
+    // Without a key, a later firing couldn't tell what was taken from what was left, so all of it is taken.
+    const lkey = `${p.id}:${t.id}`;
+    const since = this.leftBehind[lkey];
+    const limit = this.store.getConfig("pipeline", p.id) ?? p;
+    let left = false;
     if (!Array.isArray(list)) throw new Error(`${t.tool}'s result has no list at "${t.items || "(the result)"}"`);
     list.forEach((el, i) => {
       const f: Record<string, unknown> = el && typeof el === "object" ? (el as Record<string, unknown>) : { value: el };
@@ -1812,8 +1867,13 @@ ${shape}`,
         if (prev) {
           const pw = prev.work_id ? this.store.work(prev.work_id) : undefined;
           if (pw && !FINAL.has(pw.stage)) return;
+          if (since !== undefined && prev.fired_at >= since) return; // taken since the firing this one carries on from
           if (t.repeat.mode === "cooldown" && prev.fired_at + t.repeat.cooldownMin * 60_000 > now) return;
           if (t.repeat.mode === "needs-you") hold = true;
+        }
+        if (!hold && !this.hasSpace(limit)) {
+          left = true;
+          return;
         }
       }
       const title = t.title ? fillTemplate(t.title, walk) : String(f.title ?? key ?? `${t.name ?? t.id} ${i + 1}`);
@@ -1832,6 +1892,7 @@ ${shape}`,
         }
       });
     });
+    this.setLeft(lkey, left ? (since ?? now) : null);
   }
 
   /** Runs a test item through a pipeline from one of its triggers, even while the pipeline is stopped. */
@@ -2532,6 +2593,9 @@ export function isDue(t: Trigger, last: number | null, now: number): boolean {
   const slot = lastSlot(t, now);
   return slot !== null && slot > last;
 }
+
+/** How soon a trigger that left work at the source for want of space is checked again, once there is some. */
+const LEFT_AGAIN_MS = 30_000;
 
 function settled(steps: Promise<unknown>[]) {
   if (!steps.length) return Promise.resolve();
