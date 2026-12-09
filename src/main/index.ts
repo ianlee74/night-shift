@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { files, resolveHome } from "../shared/home.js";
 import type { CallResult, HostMessage, HostRequest } from "../shared/protocol.js";
+import { Attention } from "./attention.js";
 import { SecretFile } from "./secrets.js";
 import { startUpdater } from "./updater.js";
 import { loadWindowState, saveWindowState, type WindowState } from "./window-state.js";
@@ -37,6 +38,7 @@ const hidden = process.argv.includes("--hidden");
 /** Set once the owner has agreed to quit (or nothing was running). */
 let closeConfirmed = false;
 const notices = new Set<Notification>();
+const attention = new Attention((on) => win?.flashFrame(on), () => !!win?.isFocused());
 
 /** The login item carries --hidden so a start at logon opens minimized. */
 const LOGIN_ARGS = ["--hidden"];
@@ -130,6 +132,8 @@ function startHost() {
       host?.postMessage(desktopRequest(m));
     } else if (m.type === "notify") {
       notify(m);
+    } else if (m.type === "attention") {
+      attention.set(m.count, m.flash);
     } else if (m.type === "quit") {
       app.quit();
     } else if (m.type === "ready") {
@@ -186,8 +190,10 @@ function createWindow() {
       win?.showInactive();
       win?.minimize();
     } else win?.show();
+    attention.windowShown();
   });
   const w = win;
+  w.on("focus", () => attention.focused());
   const sendState = () => w.webContents.send("ns:topic", "window.state", windowState(w));
   for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen"] as const) w.on(ev as "maximize", sendState);
   w.on("close", (e) => {
@@ -253,6 +259,9 @@ async function confirmClose(w: BrowserWindow) {
   closeConfirmed = true;
   app.quit();
 }
+
+// Windows needs an identity to show notifications: the installed app's id, or this exe in a dev run.
+if (process.platform === "win32") app.setAppUserModelId(dev ? process.execPath : "com.ianlee74.night-shift");
 
 app.on("second-instance", () => showWindow());
 

@@ -17,6 +17,14 @@ export interface Notice {
 export interface NotifySettings {
   enabled: boolean;
   quiet: { from: string; to: string } | null;
+  /** Flash the taskbar button while something needs you. */
+  flash: boolean;
+}
+
+export interface Attention {
+  /** How many needs are open. */
+  count: number;
+  flash: boolean;
 }
 
 const BATCH_MS = 60_000;
@@ -44,16 +52,21 @@ export class Notifier {
     private readonly store: Store,
     private readonly send: (n: Notice) => void,
     private readonly clock: () => number = Date.now,
+    private readonly attend: (a: Attention) => void = () => {},
   ) {
     for (const n of store.listNeeds({ open: true })) this.seenNeeds.add(n.id);
   }
 
   settings(): NotifySettings {
-    return { enabled: this.store.setting("notify.enabled", true), quiet: this.store.setting<NotifySettings["quiet"]>("notify.quiet", null) };
+    return { enabled: this.store.setting("notify.enabled", true), quiet: this.store.setting<NotifySettings["quiet"]>("notify.quiet", null), flash: this.store.setting("notify.flash", true) };
   }
 
   setSettings(s: Partial<NotifySettings>) {
     if (s.enabled !== undefined) this.store.setSetting("notify.enabled", !!s.enabled);
+    if (s.flash !== undefined) {
+      this.store.setSetting("notify.flash", !!s.flash);
+      this.refreshAttention();
+    }
     if (s.quiet !== undefined) {
       if (s.quiet && !(/^\d{1,2}:\d{2}$/.test(s.quiet.from) && /^\d{1,2}:\d{2}$/.test(s.quiet.to))) throw new Error('Quiet hours are {"from":"HH:MM","to":"HH:MM"}');
       this.store.setSetting("notify.quiet", s.quiet);
@@ -61,9 +74,21 @@ export class Notifier {
     return this.settings();
   }
 
+  private lastAttention = "";
+
+  /** Tells the window how many needs are open, when that or the flash setting has changed. */
+  refreshAttention() {
+    const a: Attention = { count: this.store.listNeeds({ open: true }).length, flash: this.settings().flash };
+    const key = `${a.count}/${a.flash}`;
+    if (key === this.lastAttention) return;
+    this.lastAttention = key;
+    this.attend(a);
+  }
+
   /** Call on every published topic. */
   onTopic(topic: string, data: any) {
     if (topic === "needs.changed") {
+      this.refreshAttention();
       for (const n of this.store.listNeeds({ open: true })) {
         if (this.seenNeeds.has(n.id)) continue;
         this.seenNeeds.add(n.id);
