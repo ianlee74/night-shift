@@ -490,7 +490,7 @@ reconnecting, the trigger is checked on its interval like any other and both are
 | `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. Oldest first, at most 300 a check. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none). | ignore |
 | `azure-devops` | `search`: the same search language as `github` (see [Code hosts](#code-hosts-github-and-azure-devops)), such as `label:bug wit:Bug -label:wontfix`, turned into a WIQL query for work items and filters for pull requests. Open work items unless it says otherwise (`is:pr`, `is:closed`, `is:merged`, `state:any`, `type:any`). With no `repo:` (`project/repo`) it looks in the Azure DevOps projects of the pipeline's project's repos. Optional `wiql`: a WIQL condition added to the work item search, such as `[Microsoft.VSTS.Common.Priority] <= 2`. Oldest first, at most 300 work items a project. Items carry what GitHub's do, plus `type` and `status`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
-| `slack` | `channels` (**Channels** lists the channels the connection's bot can see: **Add** opens the list, the bot's own channels come first and typing narrows it. A pick is saved by the channel's id with its name shown under the box; a typed name still works. A channel marked "(invite the bot to read it)" needs `/invite @<app name>` in Slack before the trigger can read it. If the channels can't be listed, the inspector says why), `mentions` (only @mentions of the bot), `notMentioned` (only messages that don't @mention it), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
+| `slack` | `channels` (**Channels** lists the channels the connection's bot can see: **Add** opens the list, the bot's own channels come first and typing narrows it. A pick is saved by the channel's id with its name shown under the box; a typed name still works. A channel marked "(invite the bot to read it)" needs `/invite @<app name>` in Slack before the trigger can read it. A private channel is listed only once the bot is in it, or when the connection has a user token with `groups:read` (see [Connectors](#connectors)). If the channels can't be listed, the inspector says why), `mentions` (only @mentions of the bot), `notMentioned` (only messages that don't @mention it), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
 | `script` | `args`: extra arguments for this pipeline, so one script can feed several pipelines. | ignore |
 
 `mcp`, `web-search`, `webhook`, `discord` and `email` can't be triggers; steps use them.
@@ -1275,6 +1275,12 @@ channels and reply). It gives you a manifest to make the Slack app (**Copy manif
 Slack **Create New App → From a manifest**), asks for the bot token (and optionally an app-level
 token for live updates and a user token for message search), and lists the channels the bot is
 in. Invite the bot to a channel with `/invite @<app name>`.
+
+The channel lists show every public channel, but Slack only shows the bot the **private** channels
+it has been invited to. To see a private channel the bot isn't in yet, invite it, or add a user
+token with the `groups:read` scope (the search manifest includes it): the private channels you are
+in are then listed too, marked "(invite the bot to read it)". You can always type a channel's ID
+(e.g. `C0123ABCD`) instead. A trigger can only read a channel the bot is in.
 
 Folder modules (Settings → **Modules**) can add more connector types.
 
