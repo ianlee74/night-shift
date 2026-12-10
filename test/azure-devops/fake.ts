@@ -72,6 +72,10 @@ export class FakeAzureDevOps {
   readonly tags: Record<string, string[]> = { Game: ["bug", "backlog"] };
   me = { id: "me-id", account: "bot@example.com" };
   private nextId = 100;
+  /** Per project, the work item types its process has (unset: Issue and Bug). */
+  typesByProject: Record<string, { name: string; description?: string; isDisabled?: boolean; states?: { name: string; category: string }[] }[]> = {};
+  /** Projects whose work item types answer 403. */
+  failTypes = new Set<string>();
   /** Answers 429 with this Retry-After (seconds) to the next call. */
   throttle: number | null = null;
 
@@ -227,6 +231,8 @@ export class FakeAzureDevOps {
     const project = rest[0]!;
     const sub = rest.slice(1).join("/");
     if (sub === "_apis/wit/wiql") return { workItems: this.runWiql(body.query).slice(0, Number(q.$top ?? 20000)).map((id) => ({ id })) };
+    if (sub === "_apis/wit/workitemtypes" && this.failTypes.has(project)) throw { status: 403, message: "TF400813: not authorized" };
+    if (sub === "_apis/wit/workitemtypes" && this.typesByProject[project]) return { value: this.typesByProject[project]!.map((t) => ({ ...t, states: t.states ?? STATES[t.name] ?? [] })) };
     if (sub === "_apis/wit/workitemtypes") return { value: Object.entries(STATES).map(([name, states]) => ({ name, states })) };
     if ((m = /^_apis\/wit\/workitemtypes\/([^/]+)\/states$/.exec(sub))) return { value: STATES[m[1]!] ?? [] };
     if (sub === "_apis/wit/tags") return { value: (this.tags[project] ?? []).map((name) => ({ name })) };

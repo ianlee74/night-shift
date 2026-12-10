@@ -224,7 +224,7 @@ export default defineConnector({
         .string()
         .default("Issue")
         .describe("The work item type create_issue makes: Issue (Basic, Agile, CMMI), Bug, User Story, Product Backlog Item (Scrum)… It must exist in the project's process.")
-        .meta({ title: "New work item type" }),
+        .meta({ title: "New work item type", suggest: "adoWorkItemType" }),
       mergeMethod: z
         .enum(["merge", "squash", "rebase"])
         .default("merge")

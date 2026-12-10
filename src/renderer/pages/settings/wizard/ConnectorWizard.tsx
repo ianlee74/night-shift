@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Err, Field, SchemaForm } from "../../../components";
 import { unwrap } from "../../../../shared/form";
 import { call, cls, useNav } from "../../../lib";
-import { freeId, type ModuleType } from "../shared";
+import { AdoWorkItemTypes, freeId, type ModuleType } from "../shared";
 import { StepBody, StepRail, WizardNav, WizardShell } from "./Frame";
 import { GitHubAppSetup } from "./GitHubApp";
 import { ScriptSource, ScriptTest } from "./ScriptSource";
@@ -45,6 +45,8 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
   const [at, setAt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Bumped after each save, so the work item type list is read again (e.g. with a token fixed on step 2).
+  const [savedCount, setSavedCount] = useState(0);
   const step: StepDef | undefined = def.steps[at];
   const title = `${existing ? "Set up" : "Add"} ${type.title}`;
 
@@ -70,6 +72,7 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
     for (const [n, value] of waiting) await call("secret.set", { scope: "connector", id, name: n, value });
     if (waiting.length) setPending({});
     await loadSecrets();
+    setSavedCount((n) => n + 1);
   }
 
   const change = (v: unknown) => {
@@ -201,7 +204,10 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
               }}
             />
           ) : (
-            stepFields(step)
+            // Only the step that draws the work item type looks the types up.
+            <AdoWorkItemTypes connector={step.fields?.some((f) => fieldKey(f) === "workItemType") ? id : null} type={type.name} saved={saved} reload={savedCount}>
+              {stepFields(step)}
+            </AdoWorkItemTypes>
           )}
           {(step.secrets ?? [])
             .filter((f) => visible(f, config, schema) && !step.drawn?.includes(fieldKey(f)))

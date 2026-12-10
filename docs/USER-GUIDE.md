@@ -1008,7 +1008,10 @@ is one of:
   short-lived tokens itself.
 
 Its other settings: **New work item type** (`workItemType`, default `Issue`: what `create_issue`
-makes, which must exist in the project's process: Bug, User Story, Product Backlog Item…) and
+makes, which must exist in the project's process: Bug, User Story, Product Backlog Item…; it is
+picked from a list of the work item types in your organization's projects, the ones that have repos,
+looked up once the connector is saved; a type missing from some projects says which projects have it,
+**Type another…** lets you type any other, and if the lookup fails it is a plain text box) and
 **Merge method** (`merge`, `squash` or `rebase`). Pushing from a git workspace uses this PC's git
 credentials, as with GitHub; `co_author` is always empty, so `git-push` adds no co-author.
 
