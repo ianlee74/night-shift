@@ -19,7 +19,8 @@ describe("releaseTagProblem", () => {
       "Tag v2.0.1 doesn't match package.json version 2.0.0. Bump package.json and tag that commit.",
     ));
   it("rejects malformed tags", () => {
-    for (const [t, v] of [["2.0.0", "2.0.0"], ["v2.0", "2.0"], ["v02.0.0", "02.0.0"]]) {
+    const cases: [string, string][] = [["2.0.0", "2.0.0"], ["v2.0", "2.0"], ["v02.0.0", "02.0.0"]];
+    for (const [t, v] of cases) {
       expect(releaseTagProblem(t, v)).toBe("Release tags look like v1.2.3.");
     }
   });
@@ -51,7 +52,7 @@ describe("workflows", () => {
     expect(check).toBeLessThan(build);
     const always = s.filter((x) => x.run?.includes("--publish always"));
     expect(always).toHaveLength(1);
-    expect(always[0].if).toContain("== 'push'");
+    expect(always[0]!.if).toContain("== 'push'");
   });
 
   it("nothing else publishes", () => {

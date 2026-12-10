@@ -271,7 +271,7 @@ describe("assistant.skills", () => {
     const before = (await run("assistant.skills")).result;
     expect(before.folder).toBe(path.join(home, "skills"));
     expect(before.folderExists).toBe(false);
-    expect(before.skills.map((s: any) => s.name)).toEqual(["analyze", "explain", "design-pipeline", "script-connector"]);
+    expect(before.skills.map((s: any) => s.name)).toEqual(["analyze", "ai-analysis", "explain", "design-pipeline", "script-connector"]);
     expect(before.skills[0]).not.toHaveProperty("prompt");
 
     fs.mkdirSync(before.folder);
