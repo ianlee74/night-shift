@@ -166,7 +166,11 @@ export function runSandboxed(job: SandboxJob): Promise<unknown> {
     child.stdout?.on("data", (d) => job.note?.("log", { message: String(d).trim() }));
     child.stderr?.on("data", (d) => (err = (err + d).slice(-2000)));
     child.on("error", (e) => finish(() => reject(e)));
-    child.on("exit", (code) => finish(() => reject(new Error(`The function's process ended (exit ${code})${err.trim() ? `: ${err.trim().slice(-500)}` : ""}`))));
+    const ended = (code: number | null) => finish(() => reject(new Error(`The function's process ended (exit ${code})${err.trim() ? `: ${err.trim().slice(-500)}` : ""}`)));
+    // The runner sends its answer and then exits, and "exit" can come before that last message has
+    // been read (more often on a busy machine). Messages are all delivered before "disconnect", so
+    // wait for it: only an exit with no answer is a failure.
+    child.on("exit", (code) => (child.connected ? child.once("disconnect", () => ended(code)) : ended(code)));
     child.on("message", (m: any) => {
       if (m?.type === "done") return finish(() => resolve(m.result));
       if (m?.type === "fail") return finish(() => reject(new Error(m.message)));
