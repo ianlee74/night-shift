@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
-import { Field, JsonField, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../../components";
+import { useEffect, useMemo, useState } from "react";
+import { Field, FieldOffers, JsonField, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../../components";
+import { FieldText } from "../../FieldText";
+import { fieldsBefore, groupLabel, type FieldOffer } from "./fields";
 import { call, money, ms, useAction, useCall } from "../../lib";
 import { SlackChannels } from "../settings/shared";
 import { GitHubSearch } from "./GitHubSearch";
@@ -95,12 +97,16 @@ function ModelSelect({ value, models, use, onChange }: { value: string; models: 
   );
 }
 
-function List({ value, onChange, placeholder, testid }: { value: string[]; onChange(v: string[]): void; placeholder?: string; testid?: string }) {
+function List({ value, onChange, placeholder, testid, fields }: { value: string[]; onChange(v: string[]): void; placeholder?: string; testid?: string; fields?: { offered: FieldOffer[]; known: Set<string> } }) {
   return (
     <div className="pc-rows" data-testid={testid}>
       {value.map((v, i) => (
         <div className="pc-row" key={i}>
-          <input value={v} placeholder={placeholder} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))} />
+          {fields ? (
+            <FieldText value={v} placeholder={placeholder} offers={fields.offered} known={fields.known} ariaLabel={`Item ${i + 1}`} onChange={(x) => onChange(value.map((y, j) => (j === i ? x : y)))} />
+          ) : (
+            <input value={v} placeholder={placeholder} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))} />
+          )}
           <button className="ghost" aria-label="Remove" onClick={() => onChange(value.filter((_, j) => j !== i))}>
             ×
           </button>
@@ -182,27 +188,41 @@ function Rules({ value, onChange }: { value: Rule[]; onChange(v: Rule[]): void }
  * What a rule can read about an item: its own fields, and the `data` its triggers' connections
  * bring (e.g. a GitHub issue's labels), so one trigger can take everything in and a rule sorts it.
  */
-function ItemFields({ ctx }: { ctx: InspectorCtx }) {
-  const types = [...new Set(ctx.pipeline.triggers.flatMap((t) => (t.kind === "connector" ? (ctx.connectors.find((c) => c.id === t.connector)?.type ?? []) : [])))];
-  const data = Object.assign({}, ...types.map((ty) => ctx.itemData?.(ty) ?? {})) as Record<string, string>;
+function FieldsHere({ fields }: { fields: FieldOffer[] }) {
+  const groups = (["item", "trigger", "step"] as const).map((g) => ({ g, rows: fields.filter((o) => o.group === g) })).filter((x) => x.rows.length);
   return (
     <details className="pc-more small" data-testid="item-fields">
-      <summary>Fields a rule can use</summary>
+      <summary>Fields at this step</summary>
       <p className="dim" style={{ margin: "4px 0" }}>
-        <span className="mono">title</span>, <span className="mono">body</span>, <span className="mono">url</span>, <span className="mono">ref</span>, <span className="mono">source</span> (the trigger's id), and fields earlier steps wrote by name.
-        {Object.keys(data).length > 0 && " From this pipeline's triggers:"}
+        What an item can carry when it gets here, by where each field comes from. A field only some paths write may be empty. Rules use the bare name; text boxes use <span className="mono">{"{name}"}</span>.
       </p>
-      {Object.entries(data).map(([k, v]) => (
-        <div key={k}>
-          <span className="mono">data.{k}</span> <span className="dim">{v}</span>
+      {groups.map(({ g, rows }) => (
+        <div key={g}>
+          <div className="dim" style={{ marginTop: 4, fontWeight: 600 }}>
+            {groupLabel(g)}
+          </div>
+          {rows.map((o) => (
+            <div key={o.name}>
+              <span className="mono">{o.name}</span> <span className="dim">{o.hint}</span>
+            </div>
+          ))}
         </div>
       ))}
-      {"labels" in data && (
+      {fields.some((o) => o.name === "data.labels") && (
         <p className="dim" style={{ margin: "4px 0" }}>
           E.g. <span className="mono">data.labels contains 'confirm-intent'</span>
         </p>
       )}
     </details>
+  );
+}
+
+/** The fields that can exist when a step runs, with where each comes from (see fields.ts). */
+function useFieldsBefore(ctx: InspectorCtx, stepId: string) {
+  return useMemo(
+    () => fieldsBefore(ctx.pipeline, stepId, (ty) => ctx.itemData?.(ty) ?? null, (id) => ctx.connectors.find((c) => c.id === id)?.type),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ctx.pipeline, ctx.connectors, stepId],
   );
 }
 
@@ -302,22 +322,61 @@ function ToolSelect({ connector, value, onChange, access }: { connector?: string
 }
 
 /** A tool's input: the tool's own form when it has one, JSON otherwise. `{field}` fills in item fields. */
-function ToolInput({ connector, type, tool, value, onChange }: { connector?: string; type?: string; tool?: string; value: unknown; onChange(v: unknown): void }) {
+function ToolInput({ connector, type, tool, value, onChange, fields }: { connector?: string; type?: string; tool?: string; value: unknown; onChange(v: unknown): void; fields?: { offered: FieldOffer[]; known: Set<string> } }) {
   const tools = useTools(connector);
   const schema = (tools.data?.find((t) => t.name === tool)?.input ?? null) as JsonSchema | null;
   const [raw, setRaw] = useState(false);
+  const [copied, setCopied] = useState("");
+  const offers = useMemo(() => (fields ? { offers: fields.offered, known: fields.known } : null), [fields]);
   if (schema?.properties && Object.keys(schema.properties).length && !raw)
     return (
       <>
         <SlackChannels key={connector} connector={connector ?? null} type={type}>
-          <SchemaForm schema={schema} value={value ?? {}} onChange={onChange} />
+          <FieldOffers.Provider value={offers}>
+            <SchemaForm schema={schema} value={value ?? {}} onChange={onChange} />
+          </FieldOffers.Provider>
         </SlackChannels>
         <button className="link small" onClick={() => setRaw(true)}>
           Edit as JSON
         </button>
       </>
     );
-  return <JsonField value={value ?? {}} onChange={onChange} rows={4} label="Input" />;
+  return (
+    <>
+      {fields && (
+        <>
+          <select
+            className="small"
+            value=""
+            aria-label="Insert field"
+            data-testid="json-insert-field"
+            onChange={(e) => {
+              const name = e.target.value;
+              if (!name) return;
+              void navigator.clipboard?.writeText(`"{${name}}"`);
+              setCopied(name);
+            }}
+          >
+            <option value="">Insert field…</option>
+            {(["item", "trigger", "step"] as const).map((g) => {
+              const rows = fields.offered.filter((o) => o.group === g);
+              return (
+                rows.length > 0 && (
+                  <optgroup key={g} label={groupLabel(g)}>
+                    {rows.map((o) => (
+                      <option key={o.name} value={o.name}>{`{${o.name}} ${o.hint}`}</option>
+                    ))}
+                  </optgroup>
+                )
+              );
+            })}
+          </select>
+          {copied && <span className="dim small"> Copied {`{${copied}}`}: paste it as a string value</span>}
+        </>
+      )}
+      <JsonField value={value ?? {}} onChange={onChange} rows={4} label="Input" />
+    </>
+  );
 }
 
 // ───────────── wiring ─────────────
@@ -381,6 +440,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
   const set = (patch: Partial<Step>) => onChange({ ...s, ...patch });
   const ro = !ctx.edit;
   const [json, setJson] = useState(false);
+  const fields = useFieldsBefore(ctx, s.id);
   const kind = STEP_KINDS.find((k) => k.kind === s.kind)!;
   const fnFor = (k: string) => ctx.functions.filter((f) => f.step === k);
   const counts = ctx.live?.live[s.id] ?? {};
@@ -464,13 +524,13 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
             )}
 
             {decider && (
-              <Field label="Question" help="What the decision maker is asked, e.g. Is this a bug report? Its choices are the Outputs; the item is given as context. {field} fills in fields.">
-                <textarea value={s.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} placeholder="Which way should this item go?" data-testid="step-question" />
+              <Field label="Question" help="What the decision maker is asked, e.g. Is this a bug report? Its choices are the Outputs; the item is given as context. {field} fills in fields. Type { to pick one.">
+                <FieldText multiline value={s.prompt ?? ""} onChange={(prompt) => set({ prompt })} offers={fields.offered} known={fields.known} placeholder="Which way should this item go?" testid="step-question" />
               </Field>
             )}
             {aiStep && (s.kind !== "decision" || (s.method ?? "ai") === "ai") && (
-              <Field label="Prompt" help="{field} fills in the item's fields, e.g. {title}, {body}, {feedback}. Item text is marked as untrusted for the AI.">
-                <textarea value={s.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} data-testid="step-prompt" />
+              <Field label="Prompt" help="{field} fills in the item's fields, e.g. {title}, {body}, {feedback}. Item text is marked as untrusted for the AI. Type { to pick one.">
+                <FieldText multiline value={s.prompt ?? ""} onChange={(prompt) => set({ prompt })} offers={fields.offered} known={fields.known} testid="step-prompt" />
               </Field>
             )}
 
@@ -479,7 +539,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 <Field label="Rules" help="The first rule that holds picks the output.">
                   <Rules value={s.rules ?? []} onChange={(rules) => set({ rules })} />
                 </Field>
-                <ItemFields ctx={ctx} />
+                <FieldsHere fields={fields.offered} />
                 <Field label="Otherwise">
                   <input value={s.else ?? ""} onChange={(e) => set({ else: e.target.value || undefined })} placeholder="output when no rule holds" />
                 </Field>
@@ -595,8 +655,8 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                       <ToolSelect connector={s.connector} value={s.tool} onChange={(tool) => set({ tool })} access={s.kind === "monitor" ? "read" : "write"} />
                     </Field>
                     {s.tool && (
-                      <Field label="Input" help="{field} fills in item fields.">
-                        <ToolInput connector={s.connector} type={ctx.connectors.find((c) => c.id === s.connector)?.type} tool={s.tool} value={s.input} onChange={(input) => set({ input })} />
+                      <Field label="Input" help="Type { or press Insert field to use a field from the item or an earlier step.">
+                        <ToolInput connector={s.connector} type={ctx.connectors.find((c) => c.id === s.connector)?.type} tool={s.tool} value={s.input} onChange={(input) => set({ input })} fields={fields} />
                       </Field>
                     )}
                     <Field label="Save from the result">
@@ -606,7 +666,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 )}
                 {s.function === "reply-to-source" && (
                   <Field label="Reply text" help="Answers where the item came from: the Slack thread, the GitHub issue, the ticket.">
-                    <textarea value={String((s.input as { text?: string } | undefined)?.text ?? "")} onChange={(e) => set({ input: { text: e.target.value } })} data-testid="reply-text" />
+                    <FieldText multiline value={String((s.input as { text?: string } | undefined)?.text ?? "")} onChange={(text) => set({ input: { text } })} offers={fields.offered} known={fields.known} testid="reply-text" />
                   </Field>
                 )}
                 {s.function === "react-to-source" && (
@@ -632,16 +692,17 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 <Field label={s.kind === "monitor" ? "Rules (pick its output)" : "Rules (optional: pick an output other than done)"}>
                   <Rules value={s.rules ?? []} onChange={(rules) => set({ rules })} />
                 </Field>
+                <FieldsHere fields={fields.offered} />
               </>
             )}
 
             {s.kind === "ask" && (
               <>
                 <Field label="Question" help="Sent to you (Settings → App → You). {field} fills in fields.">
-                  <textarea value={s.question ?? ""} onChange={(e) => set({ question: e.target.value })} data-testid="ask-question" />
+                  <FieldText multiline value={s.question ?? ""} onChange={(question) => set({ question })} offers={fields.offered} known={fields.known} testid="ask-question" />
                 </Field>
                 <Field label="Checklist">
-                  <List value={s.checklist ?? []} onChange={(checklist) => set({ checklist })} placeholder="Tests pass" />
+                  <List value={s.checklist ?? []} onChange={(checklist) => set({ checklist })} placeholder="Tests pass" fields={fields} />
                 </Field>
                 <Field label="Chat with an AI work session" help="While it waits you can talk to that AI work step's session, or open it.">
                   <select value={s.session ?? ""} onChange={(e) => set({ session: e.target.value || undefined })}>
@@ -694,8 +755,9 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                   <input type="number" min={1} value={s.waitSec ?? ""} onChange={(e) => set({ waitSec: e.target.value ? Number(e.target.value) : undefined })} />
                 </Field>
                 <Field label="Or until" help="A time, or a {field} holding one.">
-                  <input value={s.until ?? ""} onChange={(e) => set({ until: e.target.value || undefined })} />
+                  <FieldText value={s.until ?? ""} onChange={(until) => set({ until: until || undefined })} offers={fields.offered} known={fields.known} testid="wait-until" />
                 </Field>
+                <FieldsHere fields={fields.offered} />
               </>
             )}
 
@@ -951,10 +1013,10 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                 <Field label="Only results where" help="A rule, e.g. age(created_at) > days(3)">
                   <input className="mono" value={t.filter ?? ""} onChange={(e) => set({ filter: e.target.value || undefined })} />
                 </Field>
-                <Field label="Key" help="Names one thing, e.g. {ref}. One open item per key.">
+                <Field label="Key" help="Names one thing from each result, e.g. {number} or {html_url}. One open item per key.">
                   <input className="mono" value={t.key ?? ""} onChange={(e) => set({ key: e.target.value || undefined })} />
                 </Field>
-                <Field label="Item title">
+                <Field label="Item title" help="{field} reads the result row.">
                   <input value={t.title ?? ""} onChange={(e) => set({ title: e.target.value || undefined })} />
                 </Field>
                 <Field label="Save from each result">
