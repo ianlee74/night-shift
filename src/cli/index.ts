@@ -54,6 +54,8 @@ Usage: ns <command> [--json]
   pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
   pipeline copy <id> --project <id> [--name "…"]  A copy with a new id, in that project; arrives stopped
   project worktrees <id>              Its items' open git worktrees
+  project backup <id>                 Backs it up to its repo now (commit or pull request)
+  project backup-status <id>          The last backup, and whether one is waiting
   project preview <id> [repo]         What an agent step in it starts with (secrets by name only)
   project try-worktree <id> <repo>    Makes a test worktree, runs the setup, removes it (no AI)
   work step <run id>                  One step run in full: input, output, AI and tool calls
@@ -314,6 +316,19 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
     if (a === "pipeline" && (b === "start" || b === "stop")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${r.running ? "running" : "stopped"}.` };
     if (a === "project" && b === "worktrees")
       return { cmd: "project.worktrees", args: { id: need(c, "id") }, text: (r: any[]) => (r.length ? table(r.map((x) => ({ item: x.workId, stage: x.stage, branch: x.branch, dir: x.dir })), ["item", "stage", "branch", "dir"]) : "No worktrees open.") };
+    if (a === "project" && b === "backup")
+      return {
+        cmd: "project.backup",
+        args: { id: need(c, "id") },
+        text: (r: any) => (!r.ok ? `Backup failed: ${r.error}` : r.noChanges ? "No changes." : r.prUrl ? `Backed up ${r.commit} to ${r.branch}\nPR: ${r.prUrl}` : `Backed up ${r.commit} to ${r.branch}`),
+      };
+    if (a === "project" && b === "backup-status")
+      return {
+        cmd: "project.backup-status",
+        args: { id: need(c, "id") },
+        text: (r: any) =>
+          [r.never ? "Not backed up yet." : r.ok ? (r.noChanges ? `No changes at ${new Date(r.at).toLocaleString()}.` : `Backed up ${r.commit} to ${r.branch} at ${new Date(r.at).toLocaleString()}.`) : `Backup failed: ${r.error}`, ...(r.prUrl ? [`PR: ${r.prUrl}`] : []), ...(r.pending ? ["Another backup is waiting."] : [])].join("\n"),
+      };
     if (a === "project" && b === "preview")
       return {
         cmd: "project.preview",

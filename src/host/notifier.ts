@@ -44,7 +44,7 @@ export function inQuiet(q: NotifySettings["quiet"], at: Date): boolean {
 
 export class Notifier {
   private seenNeeds = new Set<number>();
-  private pending: { needs: string[]; failed: string[]; signIn: string[] } = { needs: [], failed: [], signIn: [] };
+  private pending: { needs: string[]; failed: string[]; signIn: string[]; backups: string[] } = { needs: [], failed: [], signIn: [], backups: [] };
   private lastSent = -Infinity;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -103,16 +103,19 @@ export class Notifier {
     } else if (topic === "work.changed" && data?.stage === "failed") {
       const w = this.store.work(Number(data.id));
       this.pending.failed.push(w ? `${w.title}${w.reason ? `: ${w.reason}` : ""}` : `Work ${data.id}`);
+    } else if (topic === "backup.changed" && data?.ok === false) {
+      const name = this.store.getConfig("project", String(data.project))?.name ?? String(data.project);
+      this.pending.backups.push(`Backup of ${name} failed: ${String(data.error ?? "unknown error")}`);
     } else return;
     this.flush();
   }
 
   /** Sends what's pending, or waits for the batch window or quiet hours to end. */
   flush() {
-    if (!this.pending.needs.length && !this.pending.failed.length && !this.pending.signIn.length) return;
+    if (!this.pending.needs.length && !this.pending.failed.length && !this.pending.signIn.length && !this.pending.backups.length) return;
     const s = this.settings();
     if (!s.enabled) {
-      this.pending = { needs: [], failed: [], signIn: [] };
+      this.pending = { needs: [], failed: [], signIn: [], backups: [] };
       return;
     }
     const now = this.clock();
@@ -122,15 +125,16 @@ export class Notifier {
       this.timer.unref?.();
       return;
     }
-    const { needs, failed, signIn } = this.pending;
-    this.pending = { needs: [], failed: [], signIn: [] };
+    const { needs, failed, signIn, backups } = this.pending;
+    this.pending = { needs: [], failed: [], signIn: [], backups: [] };
     this.lastSent = now;
     const parts: string[] = [];
     if (signIn.length) parts.push(`Sign in to ${[...new Set(signIn)].join(", ")}: its work waits until you do.`);
     if (needs.length) parts.push(needs.length === 1 ? needs[0]! : `${needs.length} things need you`);
     if (failed.length) parts.push(failed.length === 1 ? `Failed: ${failed[0]}` : `${failed.length} items failed`);
-    const page = signIn.length ? "overview" : needs.length ? "needs" : "work";
-    this.send({ title: needs.length || signIn.length ? "Night Shift needs you" : "Night Shift: work failed", body: parts.join("\n").slice(0, 300), page });
+    if (backups.length) parts.push(backups.length === 1 ? backups[0]! : `${backups.length} backups failed`);
+    const page = signIn.length ? "overview" : needs.length ? "needs" : failed.length ? "work" : backups.length ? "overview" : "work";
+    this.send({ title: needs.length || signIn.length ? "Night Shift needs you" : failed.length ? "Night Shift: work failed" : "Night Shift: backup failed", body: parts.join("\n").slice(0, 300), page });
   }
 
   stop() {
