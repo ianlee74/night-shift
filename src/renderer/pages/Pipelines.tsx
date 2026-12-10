@@ -418,6 +418,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
             onConnect={(e) => !p.edges.some((x) => x.from === e.from && (x.output ?? "") === (e.output ?? "") && x.to === e.to) && setEdges([...p.edges, e])}
             live={mode === "live" ? live.data?.live : undefined}
             lines={mode === "live" ? live.data?.lines : undefined}
+            liveItems={mode === "live" ? live.data?.items : undefined}
             flagged={flagged}
             clocks={live.data?.triggers ? { triggers: live.data.triggers, running: live.data.running, paused: live.data.paused } : undefined}
           />

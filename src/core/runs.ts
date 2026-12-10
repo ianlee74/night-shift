@@ -29,6 +29,7 @@ export interface VersionStep {
 
 export type BranchStatus = "ready" | "running" | "paused" | "needs_you" | "joined" | "done" | "failed" | "cancelled";
 export const LIVE_BRANCH: readonly BranchStatus[] = ["ready", "running", "paused", "needs_you", "joined"];
+const LIVE_STATUS_SQL = `b.status IN (${LIVE_BRANCH.map((s) => `'${s}'`).join(",")})`;
 
 export interface BranchRow {
   id: number;
@@ -290,10 +291,26 @@ export class Runs {
   /** Live counts per step: branches at it by status. */
   liveCounts(pipeline: string) {
     const rows = this.db
-      .prepare("SELECT b.step, b.status, COUNT(*) AS n FROM branches b JOIN work w ON w.id = b.work_id WHERE w.pipeline = ? AND b.status IN ('ready','running','paused','needs_you','joined') GROUP BY b.step, b.status")
+      .prepare(`SELECT b.step, b.status, COUNT(*) AS n FROM branches b JOIN work w ON w.id = b.work_id WHERE w.pipeline = ? AND ${LIVE_STATUS_SQL} GROUP BY b.step, b.status`)
       .all(pipeline) as { step: string; status: string; n: number }[];
     const out: Record<string, Record<string, number>> = {};
     for (const r of rows) (out[r.step] ??= {})[r.status] = r.n;
+    return out;
+  }
+
+  /** Live items per step and status: each item once (oldest branch first), its branch count, capped. */
+  liveItems(pipeline: string, cap = 10) {
+    const rows = this.db
+      .prepare(
+        `SELECT b.step, b.status, w.id, w.title, COUNT(*) AS n, MIN(b.created_at) AS since, MIN(b.id) AS first FROM branches b JOIN work w ON w.id = b.work_id WHERE w.pipeline = ? AND ${LIVE_STATUS_SQL} GROUP BY b.step, b.status, w.id ORDER BY b.step, b.status, since, first`,
+      )
+      .all(pipeline) as { step: string; status: string; id: number; title: string; n: number }[];
+    const out: Record<string, Record<string, { items: { id: number; title: string; n: number }[]; more: number }>> = {};
+    for (const r of rows) {
+      const g = ((out[r.step] ??= {})[r.status] ??= { items: [], more: 0 });
+      if (g.items.length >= cap) g.more++;
+      else g.items.push({ id: r.id, title: r.title.length > 80 ? `${r.title.slice(0, 80)}…` : r.title, n: r.n });
+    }
     return out;
   }
 

@@ -706,7 +706,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   cost. A row opens the pipeline's canvas.
 - **Work:** every item across pipelines, with search and filters, and Needs you. An item's page
   shows its fields, branches, step runs and timeline, and the Ask me card.
-- **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, items per line,
+- **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, with the items behind each count on hover: `pipeline.live` returns `items` beside `live`; items per line,
   time and cost per step) and **Edit** (add steps, draw lines, Auto-arrange, an inspector per step; Save
   checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
   **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
