@@ -178,8 +178,16 @@ export type Offer = { value: string; label?: string; hint?: ReactNode };
  * Typing filters the list; arrow keys move through it, Enter or a click picks one (`onPick`) and
  * Escape closes it. Anything typed that isn't on the list still works.
  */
-export function SuggestInput({ offers, onPick, ...input }: InputHTMLAttributes<HTMLInputElement> & { offers: Offer[]; onPick(value: string): void }) {
+export function SuggestInput({ offers, onPick, autoOpen, ...input }: InputHTMLAttributes<HTMLInputElement> & { offers: Offer[]; onPick(value: string): void; autoOpen?: boolean }) {
   const [open, setOpen] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  // `autoOpen`: a box just added is focused with its list open (once, on mount).
+  useEffect(() => {
+    if (!autoOpen) return;
+    box.current?.focus();
+    setOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [on, setOn] = useState(-1);
   const list = useRef<HTMLUListElement>(null);
   const id = useId();
@@ -206,6 +214,7 @@ export function SuggestInput({ offers, onPick, ...input }: InputHTMLAttributes<H
     <>
       <input
         {...input}
+        ref={box}
         style={{ ...input.style, anchorName: anchor } as CSSProperties}
         role="combobox"
         autoComplete="off"
@@ -494,6 +503,8 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
   const list = (set ? value : Array.isArray(fallback) ? fallback : []) as unknown[];
   const num = typeOfS(unwrap(items)) !== "string";
   const save = (xs: unknown[]) => onChange(xs.length || set ? xs : undefined);
+  // The row an Add click just made: its box opens its suggestions at once. Cleared when it loses focus.
+  const [justAdded, setJustAdded] = useState(-1);
   return (
     <fieldset className="sub">
       <legend>{label}</legend>
@@ -502,6 +513,7 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
       {list.map((x, i) => (
         <div className="row" key={i}>
           <SuggestInput
+            autoOpen={i === justAdded && !num && suggestions.length > 0}
             offers={num ? [] : offersOf(suggestions)}
             onPick={(v) => save(list.map((y, j) => (j === i ? v : y)))}
             className="grow"
@@ -510,6 +522,7 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
             value={x === undefined || x === null ? "" : String(x)}
             onChange={(e) => save(list.map((y, j) => (j === i ? (num ? Number(e.target.value) : e.target.value) : y)))}
             onBlur={() => {
+              setJustAdded(-1);
               const r = resolveTyped(x, suggestions);
               if (r !== x) save(list.map((y, j) => (j === i ? r : y)));
             }}
@@ -521,7 +534,13 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
         </div>
       ))}
       <div className="row">
-        <button type="button" onClick={() => onChange([...list, num ? 0 : ""])}>
+        <button
+          type="button"
+          onClick={() => {
+            setJustAdded(list.length);
+            onChange([...list, num ? 0 : ""]);
+          }}
+        >
           Add
         </button>
         {set && fallback !== undefined && (

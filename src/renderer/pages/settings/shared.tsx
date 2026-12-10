@@ -2,6 +2,7 @@ import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Err, Field, SettingChoices, Suggestions, type JsonSchema, type SettingChoiceSet } from "../../components";
 import { applies } from "../../../shared/form";
 import { call, useAction, useCall } from "../../lib";
+import { slackChannelOffers, type SlackChannel } from "./slack-channels";
 
 /** Pieces the settings tabs share: installed module types and write-only secrets. */
 
@@ -157,35 +158,32 @@ export function freeId(base: string, taken: string[]) {
   return id;
 }
 
-export interface SlackChannel {
-  id: string;
-  name: string;
-  member: boolean;
-  private: boolean;
-}
+export type { SlackChannel };
 
 /**
  * Offers a Slack connector's channels, by name, to the channel fields inside (`suggest:
- * "slackChannel"`), so nobody has to look up C0123ABCD ids. Other connectors, and a Slack connector
- * whose bot token isn't saved yet, just render their fields.
+ * "slackChannel"`), so nobody has to look up C0123ABCD ids. Used by the connector settings and the
+ * pipeline editor (trigger queries, action inputs). Other connectors, and a Slack connector whose
+ * bot token isn't saved yet, just render their fields. With `status`, a line after the fields says
+ * when the channels are loading, couldn't be listed, or there are none.
  */
-export function SlackChannels({ connector, type, reload = 0, children }: { connector: string | null; type?: string; reload?: number; children: ReactNode }) {
+export function SlackChannels({ connector, type, reload = 0, status = false, children }: { connector: string | null; type?: string; reload?: number; status?: boolean; children: ReactNode }) {
   const on = !!connector && type === "slack";
   const list = useCall<SlackChannel[]>(on ? "slack.channels" : null, { id: connector, reload }, ["config.changed"]);
   const outer = useContext(Suggestions);
-  const value = useMemo(
-    () =>
-      on && list.data
-        ? {
-            ...outer,
-            slackChannel: [...list.data]
-              .sort((a, b) => a.name.localeCompare(b.name))
-              .map((c) => ({ value: c.id, label: `${c.private ? "🔒 " : "#"}${c.name}${c.member ? "" : " (invite the bot to read it)"}` })),
-          }
-        : outer,
-    [on, list.data, outer],
+  const value = useMemo(() => (on && list.data ? { ...outer, slackChannel: slackChannelOffers(list.data) } : outer), [on, list.data, outer]);
+  let note: ReactNode = null;
+  if (status && on) {
+    if (list.error) note = <p className="field-help">Couldn't list this connection's channels: {list.error}. Type a channel name instead, e.g. #builds.</p>;
+    else if (list.loading && !list.data) note = <p className="field-help dim">Loading channels…</p>;
+    else if (list.data && !list.data.length) note = <p className="field-help dim">This connection's bot can't see any channels yet. Invite it to one in Slack (/invite @&lt;app name&gt;), or type a channel name.</p>;
+  }
+  return (
+    <Suggestions.Provider value={value}>
+      {children}
+      {note}
+    </Suggestions.Provider>
   );
-  return <Suggestions.Provider value={value}>{children}</Suggestions.Provider>;
 }
 
 interface AdoTypes {
