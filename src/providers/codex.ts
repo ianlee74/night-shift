@@ -402,13 +402,13 @@ export default defineProvider({
           if (buf.trim()) onLine(hidden(buf).trim());
           st.stderr = hidden(st.stderr);
           out.write(JSON.stringify({ type: "nightshift_exit", code, stderr: st.stderr.slice(0, 2000) }) + "\n");
-          out.end();
           st.code = code;
           if (code === 127 && !st.completed) st.stderr = notFound().message;
           // Codex fails before starting a thread it can't resume (its error text isn't fixed), so a
           // resume that ends without one, and not for a limit or a sign-in, starts fresh.
           if (prior && !st.thread && code !== 0 && !st.aborted && !st.timedOut && !classify(`${st.stderr}\n${st.error ?? ""}`)) st.missingSession = true;
-          resolve(st);
+          // The run is over once its transcript is on disk, so whoever reads it next sees all of it.
+          out.end(() => resolve(st));
         };
         child.on("error", (er: NodeJS.ErrnoException) => done(er.code === "ENOENT" ? 127 : 1));
         child.on("close", (code) => done(code ?? 1));

@@ -623,9 +623,8 @@ Designed for dozens to hundreds of items in flight: the home page shows exceptio
     finished work are pruned after 90 days (adjustable). Disk use is shown.
   - **Updates install automatically when idle:** electron-updater downloads in the background and
     installs only when no run is active. Release notes are shown after the restart.
-  - **Release feed:** GitHub Releases on a new `ianlee74/night-shift` repo. Creating that repo and
-    publishing releases are owner-approved steps at milestone 9; nothing is pushed or published
-    without asking.
+  - **Release feed:** GitHub Releases on a new `ianlee74/night-shift` repo. Releases are published by the
+    Release workflow when the owner pushes a version tag.
   - **Theme:** light, dark, or follow Windows (the default).
 - **Command palette (Ctrl+K):** jump to any work item, pipeline or setting, and run actions such as
   "pause all".

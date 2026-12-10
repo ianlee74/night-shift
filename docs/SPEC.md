@@ -730,7 +730,26 @@ settings and the disk the transcripts use; CLI: `ns retention [days] [--logs day
   feed (`ianlee74/night-shift`). `update.auto` gates the background download and the idle
   install (only when nothing is running). Update Now in the title bar runs
   `quitAndInstall(silent, runAfter)` right away, after a confirm when steps are running.
-- Nothing is published from the build; `--publish never` is in the scripts.
+- CI (`.github/workflows/ci.yml`): on every pull request and push to `main`, on `windows-latest`:
+  `npm ci`, `npm run typecheck`, `npm test`.
+- Release (`.github/workflows/release.yml`): runs when a `v*` tag is pushed.
+  - `npm run release:check -- <tag>` (`src/shared/release.ts`) runs first and fails unless the tag is
+    plain `vX.Y.Z` and equals `v` + the `package.json` version. Then typecheck, tests,
+    `electron-vite build`, and `electron-builder --win --publish always` with `GITHUB_TOKEN`
+    (`contents: write`).
+  - A final step reads the installer name from `dist/latest.yml` and checks with `gh release view`
+    that the release is published (not a draft or prerelease) and has the `.exe`, its `.blockmap`
+    and `latest.yml`. This catches electron-builder skipping an upload silently.
+  - **Run workflow** (`workflow_dispatch`) is a dry run: it builds with `--publish never` and
+    attaches the installer to the run as an artifact.
+- electron-builder takes the release tag from the `package.json` version, not the pushed ref, so the
+  tag check must pass before anything builds.
+- The local scripts (`npm run dist`) keep `--publish never`.
+- A published release reaches installed apps through the updater above within about 6 hours.
+  Builds at `2.0.0-dev.*` use electron-updater's `dev` channel and never see a plain release, so the
+  first release must be installed by hand.
+- The installer is not code-signed yet, so SmartScreen warns. Signing later needs only the
+  `CSC_LINK` and `CSC_KEY_PASSWORD` secrets passed as env.
 
 ## 9. UI
 
