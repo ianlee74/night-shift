@@ -81,11 +81,21 @@ export interface HostWords {
   repo: string;
   /** Where issues live, from a repo: "a repo", "a repo's project". */
   where: string;
+  /** How two issues can be linked: each relation and its label. */
+  relations: Record<string, string>;
 }
+
+/** The relations every host has. */
+export const RELATIONS = { blocked_by: "Blocked by", blocks: "Blocks", parent: "Parent", child: "Child", related: "Related" };
 
 /** Every code host's tools, in the order the app lists them. */
 export function codeHostTools(w: HostWords): ToolDef[] {
   const { host, issue, labels } = w;
+  const linkInput = (z: Parameters<NonNullable<ToolDef["input"]>>[0]) => ({
+    ref: z.string().min(3),
+    relation: z.enum(Object.keys(w.relations) as [string, ...string[]]).describe(`What the other ${issue} (to) is to this one.`).meta({ title: "Relation", options: w.relations }),
+    to: z.string().min(3).describe(`The other ${issue}.`),
+  });
   return [
     { name: "repos", access: "read", description: `Lists the project's repos on this connection: ${w.repo}, short name, default branch and local checkout path. Empty when the project has no repos.` },
     { name: "repo_info", access: "read", description: `Reads a repo's settings on ${host}: default branch and whether it's private.`, input: (z) => z.object({ repo: z.string().optional() }) },
@@ -100,6 +110,12 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     { name: "viewer", access: "read", description: `The ${host} login the connector works as.` },
     { name: "co_author", access: "read", description: "Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null." },
     { name: "get_issue", access: "read", description: `Reads an ${issue}: title, body, type, ${labels}, assignees, state.`, input: (z) => z.object({ ref: z.string().min(3) }) },
+    {
+      name: "list_issue_links",
+      access: "read",
+      description: `Lists an ${issue}'s links to others (blocked_by, parent, child…), each with the other's title and state. blocked is true while one that blocks it is open.`,
+      input: (z) => z.object({ ref: z.string().min(3) }),
+    },
     {
       name: "list_comments",
       access: "read",
@@ -143,6 +159,18 @@ export function codeHostTools(w: HostWords): ToolDef[] {
       access: "write",
       description: `Sets an ${issue}'s type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where ${host} allows. Cancelling the item puts the old type back.`,
       input: (z) => z.object({ ref: z.string().min(3), type: z.string().min(1).nullable() }),
+    },
+    {
+      name: "link_issues",
+      access: "write",
+      description: `Links an ${issue} to another. relation is what the other (to) is to it: ${Object.keys(w.relations).join(", ")}. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An ${issue} has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.`,
+      input: (z) => z.object({ ...linkInput(z), replace: z.boolean().default(false).describe("For parent and child: move it when it already has another parent.") }),
+    },
+    {
+      name: "unlink_issues",
+      access: "write",
+      description: `Removes a link link_issues makes (no error when it isn't there). Cancelling the item puts it back.`,
+      input: (z) => z.object(linkInput(z)),
     },
     {
       name: "assign",
@@ -210,7 +238,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
 }
 
 /** The names every code host's tools have (the contract a test checks both hosts against). */
-export const CODE_HOST_TOOLS = codeHostTools({ host: "", issue: "", labels: "", repo: "", where: "" }).map((t) => t.name);
+export const CODE_HOST_TOOLS = codeHostTools({ host: "", issue: "", labels: "", repo: "", where: "", relations: RELATIONS }).map((t) => t.name);
 
 /** The item `data` keys every code host's intake gives (hosts may add their own). */
 export const CODE_HOST_ITEM_DATA = ["kind", "repo", "number", "labels", "assignees", "author", "state"] as const;
