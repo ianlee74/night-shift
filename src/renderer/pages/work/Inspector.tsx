@@ -7,6 +7,7 @@ import { ProjectTag } from "../home/ProjectNote";
 import { NeedBlock } from "./needs";
 import { AskCard } from "./AskCard";
 import { callTokens, FINAL, holdReason, type AiCall, type Detail, type PipelineLite, type Step, type StepRun } from "./types";
+import { collapseRepeats, itemCost, outsideSteps, runCost, runMs, runningTotals, runTime, stepShares, type RunGroup } from "./totals";
 import "./work.css";
 
 /**
@@ -158,25 +159,21 @@ export function Inspector({
         <h2 className="wk-h">{w.title}</h2>
       </div>
 
-      <Path steps={w.steps} />
-
-      <div className="row small">
-        <StageBadge stage={w.stage} running={w.running} />
+      <div className="row small dim wk-where">
         <span className="wk-soft">{pipeline?.name ?? w.pipeline}</span>
         <ProjectTag pipeline={w.pipeline} />
-        {w.graphVersionLabel && (
-          <span className="dim" data-testid="work-version">
-            Pipeline version {w.graphVersionLabel}
-          </span>
-        )}
-        {enteredNow && !final && <span className="dim">{age(now - enteredNow)} {w.stage === "needs_you" ? "waiting on you" : "so far"}</span>}
+        {w.graphVersionLabel && <span data-testid="work-version">· Pipeline version {w.graphVersionLabel}</span>}
+        {enteredNow && !final && <span>· {age(now - enteredNow)} {w.stage === "needs_you" ? "waiting on you" : "so far"}</span>}
         {!final &&
           liveBranches.map((b) => (
-            <span key={b.id} className="dim" title={b.reason ?? undefined} data-testid={`branch-${b.id}`}>
-              at <span className="mono">{b.step}</span> ({b.status.replace("_", " ")})
+            <span key={b.id} title={b.reason ?? undefined} data-testid={`branch-${b.id}`}>
+              · at <span className="mono">{b.step}</span> ({b.status.replace("_", " ")})
             </span>
           ))}
       </div>
+
+      <Summary w={w} now={now} since={enteredNow} final={final} />
+      <StepBar steps={w.steps} ai={w.ai} now={now} />
       {!final &&
         liveBranches
           .filter((b) => b.status === "paused")
@@ -191,11 +188,6 @@ export function Inspector({
               </button>
             </p>
           ))}
-      <div className="row small">
-        {w.attempts > 0 && <span className="dim">attempt {w.attempts + 1}</span>}
-        {w.notBefore && w.notBefore > now && <span className="dim">next try in {age(w.notBefore - now)}</span>}
-      </div>
-
       {hold && (
         <p className="warn-box wk-hold" data-testid="work-hold">
           {hold.text}
@@ -302,7 +294,7 @@ export function Inspector({
 
       {tab === "steps" && (
         <div role="tabpanel" className="wk-panel">
-          <StepRuns runs={w.steps} />
+          <StepRuns runs={w.steps} ai={w.ai} now={now} />
         </div>
       )}
 
@@ -417,10 +409,7 @@ function CallRow({ c, worker }: { c: AiCall; worker: string | null }) {
 
 /** What it has cost to run this item so far: every AI call, cache tokens included. */
 function ItemCost({ ai }: { ai: AiCall[] }) {
-  const known = ai.filter((c) => c.cost_usd !== null);
-  const cost = known.reduce((x, c) => x + c.cost_usd!, 0);
-  const apiEq = known.filter((c) => c.cost_source === "api-equivalent").reduce((x, c) => x + c.cost_usd!, 0);
-  const unknown = ai.length - known.length;
+  const { cost, apiEq, unknown } = itemCost(ai);
   return (
     <p className="small">
       Total to run this item: <b>{money(cost)}</b> · {tokens(ai.reduce((x, c) => x + callTokens(c), 0))} tokens (cache included) · {ai.length} call{ai.length === 1 ? "" : "s"}
@@ -759,18 +748,79 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
 
 const n0 = (open: { worker: string }[]) => (open.some((n) => n.worker.startsWith("error:")) ? "A step failed" : "Question");
 
-/** The path the item took: each step run in order, coloured by how it ended, with the output it took. */
-function Path({ steps }: { steps: StepRun[] }) {
-  if (!steps.length) return null;
+/** How a run ended, as a colour class shared by the step bar, the balls and the pills. */
+const tone = (status: string) => (status === "error" ? "bad" : status === "running" ? "run" : status === "needs_you" || status === "waiting" ? "warn" : "ok");
+const pillClass = (status: string) => (status === "error" ? "red" : status === "ok" ? "ok" : status === "needs_you" || status === "waiting" ? "amber" : status === "running" ? "run" : "");
+const pillText = (r: StepRun) => r.output ?? r.status.replace("_", " ");
+
+/** The summary card: stage, what the item has cost, how long its steps have run, and the attempt when it is retrying. */
+function Summary({ w, now, since, final }: { w: Detail; now: number; since: number | undefined; final: boolean }) {
+  const cost = itemCost(w.ai);
+  const ranMs = runTime(w.steps, now);
+  const start = w.stages[0]?.entered_at;
+  const end = final ? (w.stages.at(-1)?.entered_at ?? now) : now;
+  const retrying = w.attempts > 0 || (!!w.notBefore && w.notBefore > now);
+  const costTip = [`${money(cost.cost)} known`, cost.apiEq > 0 ? `${money(cost.apiEq)} of it API-equivalent (subscription, not billed)` : "", `${cost.unknown} with cost unknown`].filter(Boolean).join(" · ");
   return (
-    <ol className="wk-path" aria-label="Path through the pipeline" data-testid="work-path">
-      {steps.map((r) => (
-        <li key={r.id} className={cls(r.status === "error" && "bad", r.status === "running" && "run", (r.status === "needs_you" || r.status === "waiting") && "warn")} title={r.error ?? undefined}>
-          <span className="mono">{r.step}</span>
-          {r.output ? <span className="dim"> → {r.output}</span> : r.status !== "ok" ? <span className="dim"> ({r.status.replace("_", " ")})</span> : null}
-        </li>
-      ))}
-    </ol>
+    <div className={cls("wk-sum", retrying && "four")} data-testid="work-summary">
+      <div>
+        <span className="lbl">Stage</span>
+        <span className="wk-sum-badge">
+          <StageBadge stage={w.stage} running={w.running} />
+        </span>
+        <span className="sub">{since ? `since ${new Date(since).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}</span>
+      </div>
+      <div title={costTip}>
+        <span className="lbl">Cost</span>
+        <span className="big" data-testid="work-total-cost">
+          {cost.calls ? money(cost.cost) : "—"}
+        </span>
+        <span className="sub">
+          {cost.calls} AI call{cost.calls === 1 ? "" : "s"}
+        </span>
+      </div>
+      <div title="Time its steps spent running. Waiting on you or a timer doesn't count.">
+        <span className="lbl">Run time</span>
+        <span className={cls("big", w.running && "acc")} data-testid="work-run-time">
+          {w.steps.length ? age(ranMs) : "—"}
+        </span>
+        <span className="sub">{start ? `over ${age(end - start)}` : ""}</span>
+      </div>
+      {retrying && (
+        <div>
+          <span className="lbl">Attempt</span>
+          <span className="big">{w.attempts + 1}</span>
+          <span className="sub">{w.notBefore && w.notBefore > now ? `next try in ${age(w.notBefore - now)}` : "retrying"}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Where the run time went: one segment per step in first-seen order, coloured by how its last run ended. */
+function StepBar({ steps, ai, now }: { steps: StepRun[]; ai: AiCall[]; now: number }) {
+  if (!steps.length) return null;
+  const shares = stepShares(steps, ai, now);
+  const note = (s: (typeof shares)[number]) =>
+    `${s.step} · ${s.runs.length} run${s.runs.length === 1 ? "" : "s"}${s.failed ? ` (${s.failed} failed)` : ""}${s.status === "running" ? " · running" : ""} · ${age(s.ms)} · ${money(s.cost)}`;
+  return (
+    <div data-testid="work-path" aria-label="Where the run time went, by step" title="Where the run time went, by step">
+      <div className="wk-stepbar">
+        {shares.map((s) => (
+          <span key={s.step} className={tone(s.status)} style={{ flex: Math.max(s.ms, 1) }} title={note(s)} />
+        ))}
+      </div>
+      <div className="wk-stepbar-lbl">
+        {shares
+          .filter((s) => s.runs.length > 1 || s.status === "running" || s.status === "error")
+          .map((s) => (
+            <span key={s.step} className={tone(s.status) === "run" ? "acc" : tone(s.status) === "bad" ? "bad" : undefined}>
+              {s.step}
+              {s.runs.length > 1 ? ` ×${s.runs.length}` : ""}
+            </span>
+          ))}
+      </div>
+    </div>
   );
 }
 
@@ -782,28 +832,102 @@ interface StepDetail extends StepRun {
 }
 
 /** Every step run, newest last; one opens to what went in, what came out, and each AI and tool call. */
-function StepRuns({ runs }: { runs: StepRun[] }) {
+function StepRuns({ runs, ai, now }: { runs: StepRun[]; ai: AiCall[]; now: number }) {
   const [open, setOpen] = useState<number | null>(null);
+  const [folded, setFolded] = useState<Set<number>>(new Set());
   if (!runs.length) return <p className="dim small">No steps have run yet.</p>;
-  return (
-    <ul className="wk-calls" data-testid="step-runs">
-      {runs.map((r) => (
-        <li key={r.id}>
-          <button className="link" onClick={() => setOpen(open === r.id ? null : r.id)} data-testid={`step-run-${r.id}`}>
-            <span className="mono">{r.step}</span> <span className="dim">{r.kind}</span>
-            {r.attempt > 1 ? <span className="dim"> · attempt {r.attempt}</span> : null}
-          </button>{" "}
-          <span className={cls("badge", r.status === "error" ? "red" : r.status === "ok" ? "ok" : r.status === "needs_you" ? "amber" : "")}>{r.output ?? r.status.replace("_", " ")}</span>{" "}
-          <span className="dim small">
-            {when(r.started_at)}
-            {r.ended_at ? ` · ${ms(r.ended_at - r.started_at)}` : ""}
-            {r.cost_usd ? ` · ${money(r.cost_usd)}` : ""}
+  const totals = runningTotals(runs, ai, now);
+  const at = new Map(runs.map((r, i) => [r.id, totals[i]!]));
+  const outside = outsideSteps(ai);
+  const toggle = (id: number) =>
+    setFolded((s) => {
+      const n = new Set(s);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
+
+  /** The four number columns: took, cost, and the running cost and time after it. */
+  const nums = (took: number, cost: number, last: StepRun) => (
+    <>
+      <span className="num">{age(took)}</span>
+      <span className="num">{money(cost)}</span>
+      <span className="num sig">{money(at.get(last.id)!.cost)}</span>
+      <span className="num sig wk-col-time">{age(at.get(last.id)!.ms)}</span>
+    </>
+  );
+  const runRow = (r: StepRun, sub: boolean) => (
+    <li key={r.id} className={cls(sub && r.status === "error" && "bad")}>
+      <button
+        className={cls(sub ? "wk-sub" : "wk-row", open === r.id && "open")}
+        onClick={() => setOpen(open === r.id ? null : r.id)}
+        title={`Started ${when(r.started_at)} · ${r.kind}`}
+        data-testid={`step-run-${r.id}`}
+      >
+        {!sub && <span className={cls("wk-dot", tone(r.status))} />}
+        <span className="wk-name">
+          {sub ? (
+            <>
+              attempt {r.attempt} <span className="dim">· {new Date(r.started_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>
+            </>
+          ) : (
+            <span className="step">
+              {r.step}
+              {r.attempt > 1 && <span className="dim"> · {r.attempt}</span>}
+            </span>
+          )}
+          <span className={cls("badge", pillClass(r.status))}>{pillText(r)}</span>
+        </span>
+        {nums(runMs(r, now), runCost(r, ai), r)}
+      </button>
+      {r.error && <div className="wk-err">{r.error}</div>}
+      {open === r.id && <StepRunDetail id={r.id} />}
+    </li>
+  );
+  const groupRow = (g: RunGroup) => {
+    if (g.runs.length === 1) return runRow(g.runs[0]!, false);
+    const first = g.runs[0]!.id;
+    const last = g.runs.at(-1)!;
+    const isOpen = folded.has(first) || g.runs.some((r) => r.id === open);
+    const failed = g.runs.filter((r) => r.status === "error").length;
+    const dot = failed && last.status === "ok" ? "mixed" : tone(last.status);
+    return (
+      <li key={first}>
+        <button className={cls("wk-row", isOpen && "open")} onClick={() => toggle(first)} title={`${g.runs.length} runs back to back${failed ? ` · ${failed} failed` : ""}`} data-testid={`step-group-${first}`} aria-expanded={isOpen}>
+          <span className={cls("wk-dot", dot)} />
+          <span className="wk-name">
+            <span className="step">
+              {isOpen ? "▾" : "▸"} {g.step} <span className="dim">×{g.runs.length}</span>
+            </span>
+            <span className={cls("badge", pillClass(last.status))}>{pillText(last)}</span>
           </span>
-          {r.error && <div className="bad small">{r.error}</div>}
-          {open === r.id && <StepRunDetail id={r.id} />}
-        </li>
-      ))}
-    </ul>
+          {nums(
+            g.runs.reduce((x, r) => x + runMs(r, now), 0),
+            g.runs.reduce((x, r) => x + runCost(r, ai), 0),
+            last,
+          )}
+        </button>
+        {isOpen && <ul className="wk-subs">{g.runs.map((r) => runRow(r, true))}</ul>}
+      </li>
+    );
+  };
+  return (
+    <div className="wk-steps-tab" data-testid="step-runs">
+      <div className="wk-head">
+        <span />
+        <span>Step</span>
+        <span className="num">Took</span>
+        <span className="num">Cost</span>
+        <span className="num">Σ Cost</span>
+        <span className="num wk-col-time">Σ Time</span>
+      </div>
+      <ul className="wk-rail">{collapseRepeats(runs).map(groupRow)}</ul>
+      {outside > 0 && (
+        <div className="wk-foot" title="AI calls made outside any step, such as an Ask me chat. With these, the steps add up to the Cost above.">
+          <span>Outside steps</span>
+          <span className="num">{money(outside)}</span>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -821,6 +945,16 @@ function StepRunDetail({ id }: { id: number }) {
     );
   return (
     <div className="wk-block" data-testid={`step-detail-${id}`}>
+      <div className="row small">
+        <span className={cls("badge", pillClass(r.status))}>{r.status.replace("_", " ")}</span>
+        <span className="badge">{r.kind}</span>
+        <span className="badge">attempt {r.attempt}</span>
+        {r.ai.length > 0 && <span className="badge">{r.ai.length} AI call{r.ai.length === 1 ? "" : "s"}</span>}
+        <span className="dim">
+          {when(r.started_at)}
+          {r.ended_at ? ` → ${new Date(r.ended_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}
+        </span>
+      </div>
       {block("What went in", r.input)}
       {block("What came out", r.result)}
       {r.ai.map((c, i) => (
