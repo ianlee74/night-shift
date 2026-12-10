@@ -225,7 +225,9 @@ shows **Let it go on**.
   picked up from its source again (unless it leaves its trigger's search and comes back: see
   **When an item comes back**), so the dialog offers two ways out: **Cancel and undo** leaves it
   at that (ignore it), and **Cancel and run again** undoes it and then starts it over as a new item
-  (see **Run again**).
+  (see **Run again**). Typing `/cancel <work id>` in the Assistant (or just `/cancel` with the item
+  open) offers the same choices, plus **Keep it**, in a card; Esc keeps it, and Ctrl+Enter picks
+  neither, because both choices undo work.
 - **Run again:** on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
@@ -1905,6 +1907,7 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline. |
 | `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
 | `/retry <work id> [step]` | Runs a failed item's step again; with a step, carries the item on from that step with the pipeline as it is now (see **Retry from…**). |
+| `/cancel [work id]` | Cancels a work item (the open one if you give no id). Shows what will be undone, then you pick **Cancel and undo**, **Cancel and run again** or **Keep it** (Esc). Ctrl+Enter picks neither. |
 | `/run <command> [json]` | Runs any engine command (the same as `ns call`). One that changes something asks you first. |
 | `/help [name]` | Lists the commands and skills, or explains one. |
 | `/skills` | Shows the AI skills and where your skills folder is. |

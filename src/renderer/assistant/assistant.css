@@ -170,6 +170,11 @@ body.as-resizing {
 .as-confirm {
   border-color: var(--accent);
 }
+.as-plan {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
 
 .as-help {
   gap: 14px;
