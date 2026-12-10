@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Err } from "../../components";
+import { LinkedText } from "../../LinkedText";
 import { age, call, cls, useAction } from "../../lib";
 import { waitColor, type Action, type Need } from "./types";
 import "./work.css";
@@ -34,7 +35,7 @@ function Waiting({ n, now }: { n: Need; now: number }) {
   );
 }
 
-function ActionView({ a, i, of }: { a: Action; i: number; of: number }) {
+function ActionView({ a, i, of, workId }: { a: Action; i: number; of: number; workId: number }) {
   return (
     <div className="wk-action">
       <div className="wk-cap">
@@ -43,12 +44,18 @@ function ActionView({ a, i, of }: { a: Action; i: number; of: number }) {
       <div className="mono wk-soft">
         connector {a.connector} · tool {a.tool}
       </div>
-      <div className="wk-quote">{a.summary}</div>
+      <div className="wk-quote">
+        <LinkedText text={a.summary} workId={workId} />
+      </div>
       <details>
         <summary className="dim small">Input</summary>
         <pre className="wk-code">{JSON.stringify(a.input, null, 2)}</pre>
       </details>
-      {a.link && <div className="dim small mono">{a.link}</div>}
+      {a.link && (
+        <div className="dim small mono">
+          <LinkedText text={a.link} workId={workId} />
+        </div>
+      )}
     </div>
   );
 }
@@ -72,9 +79,11 @@ function Approval({ n, now, onDone }: { n: Need; now: number; onDone(): void }) 
   return (
     <section className="wk-block wk-need" data-testid={`need-${n.id}`} aria-label="Approval">
       <Waiting n={n} now={now} />
-      <p className="wk-question">{n.question}</p>
+      <p className="wk-question">
+        <LinkedText text={n.question} workId={n.work_id} />
+      </p>
       {n.actions.map((a, i) => (
-        <ActionView key={a.id} a={a} i={i} of={n.actions.length} />
+        <ActionView key={a.id} a={a} i={i} of={n.actions.length} workId={n.work_id} />
       ))}
       <div className="row">
         <button className="primary" disabled={act.busy} onClick={() => void act.run(() => call("needs.approve", { ids: [n.id] })).then((r) => r && onDone())}>
@@ -98,7 +107,9 @@ function Question({ n, now, onDone }: { n: Need; now: number; onDone(): void }) 
   return (
     <section className="wk-block wk-need" data-testid={`need-${n.id}`} aria-label="Question">
       <Waiting n={n} now={now} />
-      <p className="wk-question">{n.question}</p>
+      <p className="wk-question">
+        <LinkedText text={n.question} workId={n.work_id} />
+      </p>
       {choices.length > 0 && (
         <div className="row">
           {choices.map(([k, label]) => (
@@ -198,9 +209,11 @@ export function ApprovalGroup({ needs, now, onDone, onOpen }: { needs: Need[]; n
                 <span className="grow" />
                 <span className={cls("badge", waitColor(n.created_at, now))}>waiting {age(now - n.created_at)}</span>
               </div>
-              <div className="small">{n.question}</div>
+              <div className="small">
+                <LinkedText text={n.question} workId={n.work_id} />
+              </div>
               {n.actions.map((a, i) => (
-                <ActionView key={a.id} a={a} i={i} of={n.actions.length} />
+                <ActionView key={a.id} a={a} i={i} of={n.actions.length} workId={n.work_id} />
               ))}
               <div className="row">
                 <Reject id={n.id} onDone={onDone} />

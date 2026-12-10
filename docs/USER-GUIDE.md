@@ -244,7 +244,7 @@ shows **Let it go on**.
 
 **Tabs:**
 
-- **Asks you** (while an Ask me waits) and **Approval** or **Question** (while another need is
+- **Asks you** (while an Ask me waits; with links and option buttons) and **Approval** or **Question** (while another need is
   open). See [Needs you](#needs-you).
 - **Steps:** every step run. Open one for everything about it: **What went in** (the fields it
   read, its settings and prompt), **What came out** (the output it took and the fields it wrote),
@@ -265,7 +265,16 @@ log was removed. Cost, timing and the path are kept forever.
 Everything waiting for you, across pipelines:
 
 - **Ask me:** the question, any checklist, and one button per choice (the step's outputs), with an
-  optional **Note with your answer** (it reaches later steps as `{feedback}`). When the Ask me
+  optional **Note with your answer** (it reaches later steps as `{feedback}`). Web links in the
+  question text, checklist and proposed actions are links that open in your browser, and file
+  paths are links that show the file in File Explorer (they never open or run it; a relative
+  path is looked up in the item's folder). A link to an image (png, jpg, gif, webp, bmp, ico, or
+  a GitHub attachment) also has a **View** button that shows the image in a pop-up, with **Open
+  in browser** or **Show in folder**. Close it with Esc or ✕. A step that asks multiple-choice
+  questions shows each as option buttons, plus **Other…** for your own answer; when the step
+  says to, it goes on by itself once every question is answered, after a 5 second countdown you
+  can stop with **Wait** (it pauses while you type). The output buttons stay, for going on early
+  or choosing another way. When the Ask me
   follows an AI Work agent run it also has:
   - **Launch preview** / **Stop preview:** runs the step's preview command (for example a dev
     server) in the work's folder.
@@ -530,8 +539,10 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   each `{ts, from, bot, text}`, where `from` is the member ID or `bot` for Night Shift's own
   messages. AI steps see it, so a follow-up is answered knowing what was already asked and said.
 - **Written by steps:** each AI step declares the fields it writes (**Fields it writes**,
-  `writes`) with a type: `text`, `number`, `boolean`, `url`, `list`, `object`, `any`, or a list of
-  choices (`{enum: [low, medium, high, critical]}`). The AI answers in exactly that shape. An
+  `writes`) with a type: `text`, `number`, `boolean`, `url`, `list`, `object`, `any`, `questions`, or a list of
+  choices (`{enum: [low, medium, high, critical]}`). The AI answers in exactly that shape. A
+  `questions` field is a list of `{question, options, multiple?}` for an Ask me to show as buttons
+  (see "Ask me: asking you"). An
   AI Work step without `writes` puts its answer in `result`. Actions and schedule triggers keep fields
   from their result with `save` (**Save from the result**: field name → where in the result).
   An AI Work agent also writes `result`, `session` and `workspace`; in a git worktree it writes
@@ -900,6 +911,24 @@ Windows notification, and, if set in Settings → App → **Also message me**, a
 - **Preview** (`preview: {command, args}`, in the file or with **Edit as JSON**): a program and
   its arguments, run in the work's folder when you press **Launch preview**, never through a
   shell.
+- **Questions from field** (`questions`): names a field of type `questions` that an AI step
+  wrote (a list of `{question, options, multiple?}`; give the AI step that field in **Fields it
+  writes** with the type `questions`). Each question shows as a row of option buttons. Questions
+  with fewer than two options are dropped, and if the field can't be read the card is asked
+  without them. Pick one option per question (or any number when `multiple` is true), or
+  **Other…** for your own words. Your picks reach later steps as `{answers}` (a list of
+  `{question, answer}`) and are added to `{feedback}` as `<question>`, a new line and
+  `→ <answer>`, one block per question, followed by your note.
+- **When every question is answered, go on by** (`goOn`): one of the step's outputs. Once every
+  question has an answer the card shows "Going on by **<output>** in 5 s" with **Wait**. The
+  countdown starts again after each change and pauses while you type in the card. **Wait** stops
+  it until you change an answer. Without it, nothing goes on by itself; you press an output
+  button, and the answers given so far go with it.
+
+For example: an AI Work step "Spec" writes `questions: questions` ("open questions, each with
+options"). An Ask me "Review spec" has `questions: questions`, `goOn: build` and outputs `build`,
+`changes` and `drop`. The "build" AI Work step's prompt includes `{feedback}`, so it reads your
+answers.
 
 A "Check it" Ask me after an AI Work step, with `approved`, `changes` and `drop`, is how you review work
 before it goes out: wire `changes` back to the AI Work step, `approved` on to the push or reply.
@@ -2021,6 +2050,7 @@ ns needs list
 ns ask list
 ns answer 18 --choice approved
 ns answer 19 "Use the staging database"
+ns answer 20 --choice build --answers '[["Postgres"],["a","c"]]'   # picked options, one list per question
 ns approve 17
 ns pipeline list
 ns pipeline check support        # its errors and warnings

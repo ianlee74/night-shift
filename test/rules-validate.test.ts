@@ -71,6 +71,20 @@ describe("validator", () => {
     expect(normalize(base()).edges.find((e) => e.from === "punch")!.output).toBe("done");
   });
 
+  it("checks an Ask me's questions and goOn", () => {
+    const ask = (over: Record<string, unknown>, writes: Record<string, "questions" | "text"> = { qs: "questions" }) =>
+      base({
+        steps: [...base().steps.map((s) => (s.id === "punch" ? { ...s, writes } : s)), { id: "a", name: "A", kind: "ask", question: "ok?", outputs: ["build", "stop"], ...over } as never],
+        edges: [...base().edges, { from: "punch", to: "a" }] as never,
+      });
+    const all = (p: PipelineConfig) => checkPipeline(p, ctx);
+    expect(errors(ask({ questions: "qs", goOn: "build" }))).toEqual([]);
+    expect(errors(ask({ questions: "qs", goOn: "nope" })).join("\n")).toMatch(/isn't one of its outputs/);
+    expect(errors(ask({ goOn: "build" })).join("\n")).toMatch(/takes no questions/);
+    expect(all(ask({ questions: "qs" }, { qs: "text" })).some((x) => x.level === "warning" && /type questions/.test(x.message))).toBe(true);
+    expect(all(ask({ questions: "missing" })).some((x) => x.level === "warning" && /no step writes/.test(x.message))).toBe(true);
+  });
+
   it("finds edges to nowhere, unknown outputs and unknown functions", () => {
     const p = base({ edges: [...base().edges, { from: "kind", output: "nope", to: "reply" }, { from: "kind", output: "joke", to: "ghost" }] });
     const e = errors(p).join("\n");

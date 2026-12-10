@@ -27,6 +27,7 @@ import { slackManifest } from "../connectors/slack.js";
 import { workItemTypes } from "../azure-devops/work-item-types.js";
 import { runsList, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
+import { loadImage, revealPath } from "./files.js";
 
 /**
  * The engine's commands: work, needs you, pipelines, workers, connectors, providers, secrets and
@@ -70,6 +71,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       question: n.question,
       choices: n.choices ? (JSON.parse(n.choices) as string[]) : [],
       checklist: det?.checklist ?? [],
+      questions: det?.questions ?? null,
+      goOn: det?.goOn ?? null,
       preview: det?.preview ? [det.preview.command, ...det.preview.args].join(" ") : null,
       previewRunning: e.previewRunning(w.id),
       dir,
@@ -767,6 +770,27 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: (a: { id: unknown; stop?: boolean }) => (a.stop ? { stopped: e.stopPreview(num(a.id)) } : e.startPreview(num(a.id))),
     },
     "ask.open-folder": { access: "write", summary: "Opens the work's folder (its worktree) in the file manager.", run: (a: { id: unknown }) => e.openFolder(num(a.id)) },
+    // Write, not read: the Assistant runs read commands by itself, and these act on text from outside.
+    "work.reveal-path": {
+      access: "write",
+      summary: "Shows a path from an item's question in the file manager (never opens or runs it). Relative paths are looked up in the item's folder.",
+      run: (a: { id: unknown; path?: unknown }) => revealPath(e.workDirs(num(a.id)), String(a.path ?? "")),
+    },
+    "work.image": {
+      access: "write",
+      summary: "Loads an image from a link (http or https) or a path in an item's question and returns it as a data URL, for the pop-up.",
+      run: async (a: { id: unknown; url?: unknown; path?: unknown }) => {
+        const id = num(a.id);
+        const url = typeof a.url === "string" && a.url ? a.url : undefined;
+        const p = typeof a.path === "string" && a.path ? a.path : undefined;
+        if (!url && !p) throw bad("A url or a path is needed.");
+        try {
+          return await loadImage(e.workDirs(id), url ? { url } : { path: p });
+        } catch (err) {
+          throw new CommandFailure("failed", (err as Error).message);
+        }
+      },
+    },
     "ask.open-session": {
       access: "write",
       summary: "Opens the AI work step's own session for you to continue by hand; the item is held by you until you close it.",
@@ -792,9 +816,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "needs.answer": {
       access: "write",
       summary: "Answers a question.",
-      run: (a: { id: unknown; text?: string; choice?: string }) => {
+      run: (a: { id: unknown; text?: string; choice?: string; answers?: unknown }) => {
         if (a.text === undefined && a.choice === undefined) throw bad("An answer (text or choice) is needed.");
-        e.answer(num(a.id), { text: a.text, choice: a.choice });
+        if (a.answers !== undefined && !(Array.isArray(a.answers) && a.answers.every((x) => Array.isArray(x) && x.every((y) => typeof y === "string")))) throw bad("answers must be a list with one list of strings per question.");
+        e.answer(num(a.id), { text: a.text, choice: a.choice, ...(a.answers !== undefined ? { answers: a.answers as string[][] } : {}) });
         e.tick();
         return { ok: true };
       },

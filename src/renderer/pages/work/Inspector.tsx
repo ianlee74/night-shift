@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { STAGE_LABELS } from "../../../shared/ui";
 import { Err, Loading, Modal, Toggle } from "../../components";
 import { age, call, cls, copy, LIVE, money, ms, tokens, useAction, useCall, useNow, when } from "../../lib";
+import { LinkedText } from "../../LinkedText";
 import { ProjectTag } from "../home/ProjectNote";
 import { NeedBlock } from "./needs";
 import { AskCard } from "./AskCard";
@@ -341,7 +342,7 @@ export function Inspector({
                   <span className="mono dim">{when(n.created_at)}</span>
                   <span className="mono dim">{n.status}</span>
                   <span>
-                    {n.question}
+                    <LinkedText text={n.question} workId={w.id} />
                     {n.answer != null && <span className="dim"> → {typeof n.answer === "string" ? n.answer : JSON.stringify(n.answer)}</span>}
                   </span>
                 </li>

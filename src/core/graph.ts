@@ -26,7 +26,7 @@ export const STEP_KINDS = ["decision", "build", "action", "monitor", "ask", "joi
 export type StepKind = (typeof STEP_KINDS)[number];
 
 /** A declared field's type. `{enum}` lists the values it can hold. */
-export const FieldType = z.union([z.enum(["text", "number", "boolean", "url", "list", "object", "any"]), z.object({ enum: z.array(z.string().min(1)).min(1) })]);
+export const FieldType = z.union([z.enum(["text", "number", "boolean", "url", "list", "object", "any", "questions"]), z.object({ enum: z.array(z.string().min(1)).min(1) })]);
 export type FieldType = z.infer<typeof FieldType>;
 export const Fields = z.record(fieldName, FieldType);
 export type Fields = z.infer<typeof Fields>;
@@ -135,6 +135,8 @@ export const Step = z
     preview: Command.optional(),
     /** Ask me: a build step whose session you can chat with or open. */
     session: id.optional(),
+    questions: fieldName.optional().describe("Ask me: a field of type questions (written by an AI step) whose questions show as option buttons."),
+    goOn: z.string().min(1).optional().describe("Ask me: the output taken by itself, after a 5 second countdown, once every question is answered."),
 
     // ── join / wait ──
     join: z.enum(["active", "all"]).default("active").describe("active: wait for the branches still running. all: every incoming line must arrive."),

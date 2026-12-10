@@ -182,7 +182,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
     case "reject":
       return { cmd: "needs.reject", args: { id: need(b, "id"), note: str(flags.note) }, text: () => "Rejected." };
     case "answer":
-      return { cmd: "needs.answer", args: { id: need(b, "id"), text: c, choice: str(flags.choice) }, text: () => "Answered." };
+      return { cmd: "needs.answer", args: { id: need(b, "id"), text: c, choice: str(flags.choice), ...(flags.answers !== undefined ? { answers: JSON.parse(str(flags.answers) ?? "null") } : {}) }, text: () => "Answered." };
     case "guide":
       return { cmd: "help.guide", args: b ? { section: [b, c, ...rest].filter(Boolean).join(" ") } : {}, text: (r) => (r as { text: string }).text };
     case "limits":
