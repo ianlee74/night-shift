@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
+import { FieldText } from "./FieldText";
+import type { FieldOffer } from "./template";
 import { applies, choicesOf, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
 import { cls } from "./lib";
 
@@ -276,6 +278,14 @@ export function SuggestInput({ offers, onPick, autoOpen, ...input }: InputHTMLAt
     </>
   );
 }
+/**
+ * The item fields a form's text boxes can take as `{field}` (the pipeline editor's tool inputs).
+ * `known` is every top-level name that exists at the step. With no context (Settings), the boxes
+ * are the plain ones.
+ */
+export const FieldOffers = createContext<{ offers: FieldOffer[]; known: Set<string> } | null>(null);
+const isRefString = (v: unknown) => typeof v === "string" && /^\{[^{}]*\}$/.test(v.trim());
+
 /** A typed name ("builds", "#builds") that matches a labelled suggestion becomes its value. */
 const sugName = (t: string) => t.replace(/^[#🔒\s]+/u, "").replace(/\s*\(.*\)$/, "").trim().toLowerCase();
 function resolveTyped(v: unknown, list: Suggestion[]) {
@@ -370,12 +380,43 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
   const suggestions = useContext(Suggestions)[suggest] ?? [];
   const modelChoices = useContext(ModelChoices);
   const settingChoices = useContext(SettingChoices);
+  const fo = useContext(FieldOffers);
+  const [forced, setForced] = useState(false);
   const label = `${labelOf(name, schema)}${required && s.default === undefined ? " *" : ""}`;
   const help = schema.description ?? s.description;
   const widget = widgetOf(name, schema);
   const choices = choicesOf(s);
   const hasDefault = s.default !== undefined && s.default !== null && typeof s.default !== "object";
   const placeholder = hasDefault ? `Default: ${show(s.default, choices)}` : undefined;
+  // A number or switch can take a whole `{field}` instead; the engine keeps the field's type.
+  if (fo && (widget === "number" || widget === "toggle") && (forced || isRefString(value)))
+    return (
+      <Field label={label} help={help}>
+        <FieldText value={typeof value === "string" ? value : ""} offers={fo.offers} known={fo.known} placeholder="{field}" ariaLabel={label} onChange={(v) => onChange(v === "" ? undefined : v)} />
+        <button
+          type="button"
+          className="link small"
+          onClick={() => {
+            setForced(false);
+            onChange(undefined);
+          }}
+        >
+          Use a value
+        </button>
+      </Field>
+    );
+  const useField = fo && (widget === "number" || widget === "toggle") && (
+    <button
+      type="button"
+      className="link small"
+      onClick={() => {
+        setForced(true);
+        onChange(undefined);
+      }}
+    >
+      Use a field
+    </button>
+  );
   switch (widget) {
     case "select":
       return (
@@ -414,6 +455,7 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
         <div className="field">
           <Toggle on={on} onChange={onChange} label={label} />
           {help && <span className="field-help dim">{help}</span>}
+          {useField}
         </div>
       );
     }
@@ -431,6 +473,26 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
           <Field label={label} help={help}>
             <ChoicePick value={value as string | undefined} set={settingChoices[suggest]!} blank={placeholder ?? "Not set"} def={String(s.default ?? "")} label={label} onChange={onChange} />
             {settingChoices[suggest]!.help && <span className="field-help dim">{settingChoices[suggest]!.help}</span>}
+          </Field>
+        );
+      if (fo)
+        return (
+          <Field label={label} help={help}>
+            <FieldText
+              value={(value as string) ?? ""}
+              offers={fo.offers}
+              known={fo.known}
+              extra={widget === "text" ? suggestions.map((x) => ({ value: sugValue(x), label: sugLabel(x) })) : undefined}
+              multiline={widget === "longtext"}
+              placeholder={placeholder}
+              ariaLabel={label}
+              onChange={(v) => onChange(v === "" ? undefined : v)}
+              onBlur={() => {
+                const r = resolveTyped(value, suggestions);
+                if (r !== value) onChange(r);
+              }}
+            />
+            <SuggestMeaning value={value} list={suggestions} />
           </Field>
         );
       return (
@@ -467,6 +529,7 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
             placeholder={placeholder}
             onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
           />
+          {useField}
         </Field>
       );
     case "list":
@@ -499,6 +562,7 @@ const typeOfS = (s: JsonSchema) => (Array.isArray(s.type) ? s.type.find((t) => t
 /** A list of words or numbers: one box each, with Add and Remove. */
 function ListField({ label, help, items, value, fallback, onChange }: { label: string; help?: string; items: JsonSchema; value: unknown; fallback: unknown; onChange(v: unknown): void }) {
   const suggestions = useContext(Suggestions)[(items.suggest ?? unwrap(items).suggest) as string] ?? [];
+  const fo = useContext(FieldOffers);
   const set = Array.isArray(value);
   const list = (set ? value : Array.isArray(fallback) ? fallback : []) as unknown[];
   const num = typeOfS(unwrap(items)) !== "string";
@@ -512,6 +576,17 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
       {!set && list.length > 0 && <p className="field-help dim">Using the default.</p>}
       {list.map((x, i) => (
         <div className="row" key={i}>
+          {fo && !num ? (
+            <FieldText
+              className="grow"
+              value={x === undefined || x === null ? "" : String(x)}
+              offers={fo.offers}
+              known={fo.known}
+              extra={suggestions.map((y) => ({ value: sugValue(y), label: sugLabel(y) }))}
+              ariaLabel={`${label} ${i + 1}`}
+              onChange={(v) => save(list.map((y, j) => (j === i ? v : y)))}
+            />
+          ) : (
           <SuggestInput
             autoOpen={i === justAdded && !num && suggestions.length > 0}
             offers={num ? [] : offersOf(suggestions)}
@@ -527,6 +602,7 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
               if (r !== x) save(list.map((y, j) => (j === i ? r : y)));
             }}
           />
+          )}
           <SuggestMeaning value={x} list={suggestions} />
           <button type="button" className="ghost" aria-label={`Remove ${label} ${i + 1}`} onClick={() => save(list.filter((_, j) => j !== i))}>
             Remove
