@@ -23,7 +23,7 @@ const provider = defineProvider({
       st.asks.push(req);
       return { value: { answer: st.answer, design: "", ...(st.changes !== undefined ? { changes: st.changes } : {}) }, model: "m1", usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.001, costSource: "vendor" as const } };
     },
-    models: async () => {
+    listModels: async () => {
       if (st.boom) throw new Error("vendor down");
       return [
         { id: "big", capabilities: [], price: { input: 15, output: 75 } },
@@ -150,8 +150,8 @@ describe("Runs.versionAnalysis", () => {
     const v = s.e.runs.versionOf(cfg() as any);
     const it = item(s, v, { runs: [{ step: "triage", cost: 0.3 }] });
     const ins = s.db.prepare("INSERT INTO ai_calls (at, kind, provider, model, ok, cost_usd, input_tokens, output_tokens, step_run, work_id) VALUES (0, 'ask', 'ai', ?, 1, ?, 100, 10, ?, ?)");
-    ins.run("big", 0.2, it.steps[0], it.id);
-    ins.run("big", 0.1, it.steps[0], it.id);
+    ins.run("big", 0.2, it.steps[0]!, it.id);
+    ins.run("big", 0.1, it.steps[0]!, it.id);
     const r = s.e.runs.versionAnalysis("inbox", graphHash(cfg() as any));
     expect(r.steps.triage!.ai).toHaveLength(1);
     expect(r.steps.triage!.ai[0]).toMatchObject({ provider: "ai", model: "big", calls: 2, inTok: 200 });
@@ -193,12 +193,14 @@ describe("pipeline.analysis-data and models.prices", () => {
   });
 
   it("lists compact prices and records a provider's error", async () => {
-    const s = setup();
+    let s = setup();
     let r = await s.run("models.prices");
     expect(r.result.ai.models).toEqual([
       { id: "big", input: 15, output: 75, cacheRead: null, cacheWrite: null, priceFrom: null },
       { id: "small", aliasOf: "big", input: 1, output: 5, cacheRead: null, cacheWrite: null, priceFrom: null },
     ]);
+    // Nothing cached yet, and the vendor is down.
+    s = setup();
     st.boom = true;
     r = await s.run("models.prices");
     expect(r.result.ai).toMatchObject({ name: "My AI", error: "vendor down" });

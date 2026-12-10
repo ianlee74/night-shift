@@ -1050,7 +1050,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         if (rest.trim()) {
           const p = await onePipeline(rest, `/${name} [pipeline]`);
           if (!p) return;
-          const open = [{ label: `Open ${p.name}`, go: { page: "pipelines", params: { id: p.id } } }];
+          const open = [{ label: `Open ${p.name}`, go: { page: "pipelines" as const, params: { id: p.id } } }];
           if (name === "pause") {
             await exec("pipeline.pause", { id: p.id });
             return note(`Paused ${p.name}: nothing new starts in it, not even Start now. Running steps finish. /resume ${p.name} lifts it.`, "ok", open);

@@ -145,7 +145,7 @@ const ai = defineProvider({
     run: async (req) => {
       runs.push(req);
       if (req.scratchDir) fs.writeFileSync(path.join(req.scratchDir, "notes.md"), "notes");
-      if (req.prompt.startsWith("Only read")) return { text: `Read it. ${"Found this. ".repeat(300)}The end.`, sessionId: req.sessionId };
+      if (req.prompt.includes("Only read")) return { text: `Read it. ${"Found this. ".repeat(300)}The end.`, sessionId: req.sessionId };
       fs.appendFileSync(path.join(req.cwd, "fix.txt"), "fix\n");
       return { text: "Fixed it.", sessionId: req.sessionId };
     },
@@ -254,7 +254,7 @@ describe("a project's workspace in the engine", { timeout: 30_000 }, () => {
     expect((await t.call("project.preview", { id: "rr" })).env).toEqual(["MODE=test", "TOKEN=•••• (secret)"]);
   });
 
-  it("asks once when a git step makes no change, with all it said, and goes on when answered", async () => {
+  it("asks when a git step makes no change, sends a written answer back to the agent, and goes on when told to", async () => {
     const t = await setup();
     // No setup command: its file would be a change.
     await t.call("project.put", { config: { id: "rr", name: "Harbor Lights", workspace: t.workspace({ worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/" } }) } });
@@ -265,11 +265,38 @@ describe("a project's workspace in the engine", { timeout: 30_000 }, () => {
     const [need] = t.s.listNeeds({ open: true, workId: id });
     expect(need!.question).toMatch(/^Build made no change\. It said: Read it\./);
     expect(need!.question).toMatch(/The end\.$/);
-    await t.call("needs.answer", { id: need!.id, text: "fine" });
+    expect(JSON.parse(need!.choices!)).toEqual(["Go on with no change"]);
+
+    // A written answer reaches the agent, in the same session. Still no change: it asks again.
+    await t.call("needs.answer", { id: need!.id, text: "Only read it once more" });
     await t.settle();
-    expect(runs.length).toBe(1);
+    expect(runs.length).toBe(2);
+    expect(runs[1]!.sessionId).toBe(runs[0]!.sessionId);
+    expect(runs[1]!.resume).toBe(true);
+    expect(runs[1]!.prompt).toContain("Only read it once more");
+    const [second] = t.s.listNeeds({ open: true, workId: id });
+    expect(second!.question).toMatch(/made no change/);
+
+    await t.call("needs.answer", { id: second!.id, choice: "Go on with no change" });
+    await t.settle();
+    expect(runs.length).toBe(2);
     const open = t.s.listNeeds({ open: true, workId: id }).map((n) => n.question).join("\n");
     expect(open).not.toMatch(/made no change/);
+    expect(t.s.timeline(id).map((e: any) => e.text)).toContain("Build → done");
+  });
+
+  it("builds after a no-change question when the answer says what to do", async () => {
+    const t = await setup();
+    await t.call("project.put", { config: { id: "rr", name: "Harbor Lights", workspace: t.workspace({ worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/" } }) } });
+    const p = t.s.getConfig("pipeline", "fix")!;
+    await t.call("pipeline.put", { config: { ...p, steps: p.steps.map((x: any) => (x.id === "build" ? { ...x, prompt: "Only read the code" } : x)) } });
+    const id = t.e.testItem("fix", undefined, { title: "Research" });
+    await t.settle();
+    await t.call("needs.answer", { id: t.s.listNeeds({ open: true, workId: id })[0]!.id, text: "Build option B" });
+    await t.settle(3);
+    expect(runs.length).toBe(2);
+    expect(fs.existsSync(path.join(runs[1]!.cwd, "fix.txt"))).toBe(true);
+    expect(git(runs[1]!.cwd, "rev-list", "--count", "origin/main..HEAD")).toBe("1");
     expect(t.s.timeline(id).map((e: any) => e.text)).toContain("Build → done");
   });
 

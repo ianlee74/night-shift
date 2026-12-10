@@ -125,7 +125,7 @@ describe("slash parsing", () => {
     expect(cancelBlocked("done")).toBeTruthy();
     expect(cancelBlocked("cancelled")).toBeTruthy();
     for (const s of ["running", "needs_you", "failed"]) expect(cancelBlocked(s)).toBeNull();
-    expect(suggest("/pa", names).map((s) => s.text)).toEqual(["/pause"]);
+    expect(suggest("/pa", names).map((s) => s.text)).toEqual(["/pause "]);
     expect(suggest("/an", names)[0]).toMatchObject({ text: "/analyze ", ai: true });
     expect(suggest("/retry 4", names)).toEqual([]);
     expect(suggest("/run work.re", names, [{ name: "work.retry", summary: "r" }, { name: "work.list", summary: "l" }]).map((s) => s.text)).toEqual(["/run work.retry "]);
@@ -282,7 +282,7 @@ describe("assistant.skills", () => {
     const before = (await run("assistant.skills")).result;
     expect(before.folder).toBe(path.join(home, "skills"));
     expect(before.folderExists).toBe(false);
-    expect(before.skills.map((s: any) => s.name)).toEqual(["analyze", "explain", "design-pipeline", "script-connector"]);
+    expect(before.skills.map((s: any) => s.name)).toEqual(["analyze", "ai-analysis", "explain", "design-pipeline", "script-connector"]);
     expect(before.skills[0]).not.toHaveProperty("prompt");
 
     fs.mkdirSync(before.folder);

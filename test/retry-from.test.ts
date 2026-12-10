@@ -52,9 +52,9 @@ afterEach(() => {
 });
 
 const STEPS = [
-  { id: "first", name: "First", kind: "decision", method: "rule", rules: [], else: "go" },
+  { id: "first", name: "First", kind: "decision", method: "rule", rules: [{ if: "false", then: "go" }], else: "go" },
   { id: "mid", name: "Mid", kind: "decision", method: "ai", prompt: "Decide {body}", outputs: ["a"] },
-  { id: "last", name: "Last", kind: "decision", method: "rule", rules: [], else: "fin" },
+  { id: "last", name: "Last", kind: "decision", method: "rule", rules: [{ if: "false", then: "fin" }], else: "fin" },
 ];
 const EDGES = [
   { from: "in", to: "first" },
