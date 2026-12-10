@@ -1,7 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification, screen, shell, utilityProcess, type UtilityProcess } from "electron";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { files, resolveHome } from "../shared/home.js";
+import { opensInApp } from "../shared/links.js";
 import type { CallResult, HostMessage, HostRequest } from "../shared/protocol.js";
 import { Attention } from "./attention.js";
 import { SecretFile } from "./secrets.js";
@@ -44,8 +46,18 @@ const attention = new Attention((on) => win?.flashFrame(on), () => !!win?.isFocu
 /** The login item carries --hidden so a start at logon opens minimized. */
 const LOGIN_ARGS = ["--hidden"];
 
-function desktopRequest(m: Extract<HostMessage, { type: "desktop" }>): HostRequest {
+async function desktopRequest(m: Extract<HostMessage, { type: "desktop" }>): Promise<HostRequest> {
   try {
+    if (m.op === "open.path") {
+      // Checked again here: a folder, or a document type that exists. Never a program.
+      const p = (m.args as { path?: unknown } | undefined)?.path;
+      if (typeof p !== "string" || !p || !path.isAbsolute(p)) throw new Error("Not an absolute path");
+      const st = fs.statSync(p);
+      if (!st.isDirectory() && !(st.isFile() && opensInApp(p))) throw new Error("That type isn't opened from here");
+      const err = await shell.openPath(p);
+      if (err) throw new Error(err);
+      return { type: "desktopReply", id: m.id, ok: true, result: { path: p } };
+    }
     if (m.op === "login.get") {
       if (dev) return { type: "desktopReply", id: m.id, ok: true, result: { on: false, available: false, why: "Only the installed app can start at logon." } };
       const s = app.getLoginItemSettings({ args: LOGIN_ARGS });
@@ -130,7 +142,7 @@ function startHost() {
     } else if (m.type === "secret") {
       void secretRequest(m).then((r) => host?.postMessage(r));
     } else if (m.type === "desktop") {
-      host?.postMessage(desktopRequest(m));
+      void desktopRequest(m).then((r) => host?.postMessage(r));
     } else if (m.type === "notify") {
       notify(m);
     } else if (m.type === "attention") {

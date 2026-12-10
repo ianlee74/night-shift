@@ -25,8 +25,8 @@ export type HostRequest =
   | { type: "secretReply"; id: number; ok: boolean; value?: string; names?: string[]; error?: string }
   | { type: "desktopReply"; id: number; ok: boolean; result?: unknown; error?: string };
 
-/** Things only main can do (the OS login item), asked for by the host's desktop commands. */
-export type DesktopOp = "login.get" | "login.set";
+/** Things only main can do (the OS login item, opening a file with its app), asked for by the host's desktop commands. */
+export type DesktopOp = "login.get" | "login.set" | "open.path";
 
 export type SecretOp = "get" | "set" | "delete" | "list";
 

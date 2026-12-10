@@ -1,12 +1,12 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { isImagePath, IMAGE_EXT } from "../shared/links.js";
+import { isImagePath, IMAGE_EXT, opensInApp } from "../shared/links.js";
 
 /**
  * Showing a path in the file manager and loading an image for the pop-up. The renderer sends only
- * the text it was shown; everything is resolved and checked here. Nothing is ever opened or run:
- * a path is only revealed, and an image comes back as a `data:` URL (the page's CSP allows those).
+ * the text it was shown; everything is resolved and checked here. Nothing is ever run: a path is
+ * revealed, or opened with its app only if it's a folder or a document type, and an image comes back as a `data:` URL (the page's CSP allows those).
  */
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -35,6 +35,13 @@ export function resolvePath(dirs: string[], p: string): string {
     if (fs.existsSync(f)) return f;
   }
   throw new Error(`Not found: ${p}`);
+}
+
+/** What to do with a path: open a folder, open a document type with its app, or only show anything else. */
+export function openTarget(dirs: string[], p: string): { path: string; kind: "folder" | "app" | "shown" } {
+  const found = resolvePath(dirs, p);
+  if (fs.statSync(found).isDirectory()) return { path: found, kind: "folder" };
+  return { path: found, kind: opensInApp(found) ? "app" : "shown" };
 }
 
 /** Shows the path in the file manager with it selected (its folder, on Linux). Never opens the file. */

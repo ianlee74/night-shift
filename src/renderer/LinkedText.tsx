@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { linkify } from "../shared/links";
+import { linkify, opensInApp } from "../shared/links";
 import { Err, Modal } from "./components";
 import { call } from "./lib";
 
 /**
- * Text with its URLs and file paths as links. A URL opens in the browser; a path is shown in the
- * file manager (never opened or run); an image link also gets a View button that shows it in a
- * pop-up. Without a `workId` a relative path stays plain text, as there's no folder to look in.
+ * Text with its URLs and file paths as links. A URL opens in the browser; a path to a folder or a
+ * document type opens with the default app (with a Folder button to show it instead), and any
+ * other file is only shown in the file manager, never run; an image link also gets a View button
+ * that shows it in a pop-up. Without a `workId` a relative path stays plain text, as there's no folder to look in.
  */
 export function LinkedText({ text, workId }: { text: string; workId?: number }) {
   const tokens = useMemo(() => linkify(text), [text]);
@@ -35,10 +36,10 @@ export function LinkedText({ text, workId }: { text: string; workId?: number }) 
             <button
               type="button"
               className="link mono lt-path"
-              title="Show in the file manager"
+              title={opensInApp(t.open) || /[\\/]$/.test(t.open) ? "Open with the default app" : "Show in the file manager"}
               onClick={() => {
                 setError(null);
-                call("work.reveal-path", { id: workId ?? 0, path: t.open }).catch((e: Error) => setError(e.message));
+                call("work.open-path", { id: workId ?? 0, path: t.open }).catch((e: Error) => setError(e.message));
               }}
             >
               {t.v}
@@ -46,6 +47,19 @@ export function LinkedText({ text, workId }: { text: string; workId?: number }) 
             {t.image && (
               <button type="button" className="ghost lt-view" onClick={() => setView({ title: t.open, path: t.open })}>
                 View
+              </button>
+            )}
+            {opensInApp(t.open) && (
+              <button
+                type="button"
+                className="ghost lt-view"
+                title="Show in folder"
+                onClick={() => {
+                  setError(null);
+                  call("work.reveal-path", { id: workId ?? 0, path: t.open }).catch((e: Error) => setError(e.message));
+                }}
+              >
+                Folder
               </button>
             )}
           </span>
@@ -82,9 +96,14 @@ function ImagePreview({ title, url, path, workId, onClose }: { title: string; ur
             Open in browser
           </a>
         ) : (
-          <button type="button" onClick={() => void call("work.reveal-path", { id: workId ?? 0, path }).catch((e: Error) => setError(e.message))}>
-            Show in folder
-          </button>
+          <>
+            <button type="button" onClick={() => void call("work.open-path", { id: workId ?? 0, path }).catch((e: Error) => setError(e.message))}>
+              Open
+            </button>
+            <button type="button" onClick={() => void call("work.reveal-path", { id: workId ?? 0, path }).catch((e: Error) => setError(e.message))}>
+              Show in folder
+            </button>
+          </>
         )}
         <span className="dim small mono">{title}</span>
       </div>
