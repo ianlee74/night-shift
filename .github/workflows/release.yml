@@ -1,0 +1,67 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check the tag
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: npm run release:check -- "$TAG"
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx electron-vite build
+      - name: Publish
+        if: github.event_name == 'push'
+        run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build without publishing (dry run)
+        if: github.event_name != 'push'
+        run: npx electron-builder --win --publish never
+      - name: Check the release
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          exe=$(grep '^path:' dist/latest.yml | head -1 | sed 's/^path: *//' | tr -d '\r"'"'"' ')
+          [ -n "$exe" ] || { echo "No path: line in dist/latest.yml"; exit 1; }
+          gh release view "$TAG" --json assets,isDraft,isPrerelease > release.json
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("release.json", "utf8"));
+            const exe = process.argv[1];
+            const names = r.assets.map((a) => a.name);
+            const need = [exe, exe + ".blockmap", "latest.yml"];
+            const missing = need.filter((n) => !names.includes(n));
+            if (r.isDraft || r.isPrerelease) { console.error("Release is a draft or prerelease"); process.exit(1); }
+            if (missing.length) { console.error("Release is missing: " + missing.join(", ")); process.exit(1); }
+            console.log("Release OK: " + need.join(", "));
+          ' "$exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: night-shift-installer
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+          retention-days: 14

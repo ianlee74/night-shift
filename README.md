@@ -27,8 +27,10 @@ Night Shift 1, the GitHub-only web daemon, is kept under `legacy/` for reference
 
 ## Use
 
-1. Install from `Night Shift Setup <version>.exe`. It's a per-user install and needs no admin
-   rights. It adds `ns` to your PATH.
+1. Download `Night-Shift-Setup-<version>.exe` from the
+   [latest GitHub Release](https://github.com/ianlee74/night-shift/releases/latest) and run it. It's
+   a per-user install and needs no admin rights. It adds `ns` to your PATH. The installer isn't
+   code-signed yet, so Windows SmartScreen warns: press **More info**, then **Run anyway**.
 2. On first start, add a provider: Claude Code or Codex signed in locally (a Claude or ChatGPT
    subscription), or an API key for Claude Code, Codex, the Anthropic API, OpenAI or TypeSafe.ai.
 3. Add a pipeline in Pipelines: start from an example, design it with the Assistant, import a file, or draw
@@ -66,10 +68,25 @@ npm run typecheck
 npm test
 npm run e2e        # build, then drive the app with Playwright: a file runs through a pipeline, the canvas is edited
 npm run ns -- status   # the CLI against the running dev app
-npm run dist       # the Windows installer, into dist/ (never published from here)
+npm run dist       # the Windows installer, into dist/ (never published)
+npm run release:check -- v1.2.3   # does this tag match package.json?
 ```
 
-Node 22.13 or later is required.
+Node 22.13 or later is required. CI runs typecheck and tests on every PR and push to `main`.
+
+## Release
+
+1. Set the version: `npm version 2.0.0 --no-git-tag-version`. Commit it, then open and merge the PR.
+2. Tag the merged commit on `main`: `git tag v2.0.0` and `git push origin v2.0.0`.
+3. Watch Actions → Release. It checks the tag, typechecks, tests, builds and publishes the GitHub
+   Release with the installer, blockmap and `latest.yml`. Installed apps pick it up within about
+   6 hours.
+4. To try the build without publishing, run Actions → Release → **Run workflow**. The installer is
+   attached to the run as an artifact.
+5. The first release from `2.0.0-dev.*`: dev builds don't update to it by themselves, so install it
+   by hand once.
+6. If a release fails after publishing: delete the release and the tag, fix, bump the version, and
+   tag again. Never re-tag the same version once installs may have taken it.
 
 ### "Error: Electron uninstall"
 

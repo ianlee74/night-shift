@@ -210,7 +210,7 @@ describe("committing to the branch", () => {
     fs.writeFileSync(path.join(t.home, "armed"), "");
     await t.project("web", {}, { description: "changed" });
     const r = await t.call("project.backup", { id: "web" });
-    expect(r.ok).toBe(true);
+    expect(r).toMatchObject({ ok: true });
     expect(t.files()).toContain("foreign.txt");
     expect(t.show("main", "night-shift/web/project.yaml")).toMatch(/description: changed/);
     expect(git(t.origin, "log", "--format=%s", "main")).toMatch(/foreign foreign\.txt/);

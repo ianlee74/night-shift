@@ -130,7 +130,10 @@ async function must(dir: string, args: string[], opts: Parameters<typeof git>[2]
   return r.text;
 }
 
-const NOT_FAST_FORWARD = /non-fast-forward|\[rejected\]|fetch first|failed to update ref|stale info|tip of your current branch is behind/i;
+// A push that lost a race with someone else's. Older git (2.45 here) says "failed to update ref"
+// for a branch that moved while the push was under way; newer git (2.56 on the CI runner) rejects
+// it with other wording, such as "incorrect old value provided" or "cannot lock ref".
+const NOT_FAST_FORWARD = /non-fast-forward|\[rejected\]|fetch first|failed to update ref|incorrect old value|cannot lock ref|stale info|tip of your current branch is behind/i;
 
 const stamp = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 13);
 

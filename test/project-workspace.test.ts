@@ -229,7 +229,9 @@ async function setup() {
   return { home, checkout, e, s: e.store, call, settle, workspace };
 }
 
-describe("a project's workspace in the engine", { timeout: 30_000 }, () => {
+// Real git and worktrees: up to ~10 s a test on a CI runner, and more when it's busy, so these use
+// the suite's timeout rather than a tighter one of their own.
+describe("a project's workspace in the engine", () => {
   it("makes the worktree where the project says, runs its setup, and starts the agent with its folders, variables and shell commands", async () => {
     const t = await setup();
     const id = t.e.testItem("fix", undefined, { title: "Loot dupe" });
