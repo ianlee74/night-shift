@@ -389,7 +389,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
               {k.label}
             </button>
           ))}
-          <span className="dim small">· drag a box by its header; drag from an output's dot onto a step to wire it</span>
+          <span className="dim small">· drag a box to move it; drag from an output's dot onto a step to wire it</span>
           <span className="grow" />
           <button
             className="small"

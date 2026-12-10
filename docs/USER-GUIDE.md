@@ -350,7 +350,7 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
 
 - **Add:** a **Trigger**, or a step: **Decide**, **AI Work**, **Action**, **Monitor**, **Ask me**,
   **Join**, **Wait**. Hover a button for what it does.
-- **Move** a box by dragging its header.
+- **Move** a box by dragging it from anywhere on it except its output dots (dragging a dot draws a line). A click without dragging only selects it.
 - **Auto-arrange** (right of the Add buttons) lays every box out for you: in columns left to right
   the way the lines run, each column ordered so as few lines cross as it can, and each box lined up
   with the outputs that lead to it, so a chain of steps sits in a straight row, a step's branches
