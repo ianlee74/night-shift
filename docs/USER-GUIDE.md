@@ -94,8 +94,12 @@ any action you want to approve first.
 
 ### Install
 
-Run `Night Shift Setup <version>.exe`. It installs for your Windows user only, needs no admin
-rights, and adds the `ns` command to your PATH (with tab completion in PowerShell).
+Download `Night-Shift-Setup-<version>.exe` from the latest release on the Releases page of
+`ianlee74/night-shift` (https://github.com/ianlee74/night-shift/releases/latest) and run it. It
+installs for your Windows user only, needs no admin rights, and adds the `ns` command to your PATH
+(with tab completion in PowerShell). The installer isn't code-signed yet, so Windows SmartScreen
+warns: press **More info**, then **Run anyway**. Updates come from the same releases (see Update Now
+below).
 
 ### The window
 
