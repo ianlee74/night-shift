@@ -63,6 +63,9 @@ export interface Step {
   checklist?: string[];
   preview?: { command: string; args?: string[] };
   session?: string;
+  /** Ask me: a field of type questions to show as option buttons, and the output taken once all are answered. */
+  questions?: string;
+  goOn?: string;
   join?: "active" | "all";
   waitSec?: number;
   until?: string;
