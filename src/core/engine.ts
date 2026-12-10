@@ -13,6 +13,7 @@ import { runSandboxed } from "./sandbox.js";
 import { commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, prepareGitWorkspace, pushBranch, removeGitWorkspace, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
 import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
 import type { ProjectConfig } from "./config.js";
+import { Backups, projectFiles, runBackup } from "./backup.js";
 import { migrateGitHubRepos } from "./migrate-github.js";
 import { migrateLoosePipelines } from "./migrate-projects.js";
 import { reposIn } from "../shared/github-search.js";
@@ -107,6 +108,8 @@ export class Engine {
   /** Running steps by branch id. */
   private readonly running = new Map<number, Running>();
   private stopping = false;
+  /** Keeps projects' configuration in their backup repos. */
+  readonly backups: Backups;
   private lastPrune = 0;
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly polling = new Set<string>();
@@ -130,7 +133,32 @@ export class Engine {
     this.store = new Store(d.db, this.clock);
     this.runs = new Runs(this.store, this.clock);
     this.store.onMove = (id, stage, from) => this.publish("work.changed", { id, stage, from });
-    this.store.onConfig = (kind, id) => this.publish("config.changed", { kind, id });
+    this.backups = new Backups({
+      store: this.store,
+      clock: this.clock,
+      log: this.log,
+      publish: (t, data) => this.publish(t, data),
+      stopping: () => this.stopping,
+      home: d.home,
+      dropState: (key) => void d.db.prepare("DELETE FROM settings WHERE key = ?").run(key),
+      runner: (project) =>
+        runBackup(
+          {
+            home: d.home,
+            clock: this.clock,
+            log: this.log,
+            callAsOwner: (connector, tool, input) => this.gateway.callAsOwner(connector, tool, input),
+            connectorType: (id) => this.store.getConfig("connector", id)?.type,
+            files: (p) => projectFiles({ store: this.store, registry: d.registry, secrets: d.secrets, budgets: () => this.ai.budgets.list() }, p),
+          },
+          project,
+        ),
+    });
+    // One callback for both: the window learns of the change, and the projects it touches are backed up.
+    this.store.onConfig = (kind, id) => {
+      this.publish("config.changed", { kind, id });
+      this.backups?.touched(kind, id);
+    };
     this.gateway = new Gateway(
       d.registry,
       (id) => this.store.getConfig("connector", id),
@@ -403,9 +431,10 @@ export class Engine {
 
   async shutdown(waitMs = 15_000) {
     this.stopping = true;
+    this.backups.close();
     for (const r of this.running.values()) r.abort.abort();
     for (const c of this.chatting.values()) c.abort();
-    await Promise.race([this.idle(), new Promise((r) => setTimeout(r, waitMs).unref?.())]);
+    await Promise.race([Promise.all([this.idle(), this.backups.idle()]), new Promise((r) => setTimeout(r, waitMs).unref?.())]);
   }
 
   private track<T>(p: Promise<T>): Promise<T> {
