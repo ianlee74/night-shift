@@ -81,9 +81,9 @@ export function App() {
     [],
   );
 
-  // Pipelines → Design a pipeline… opens the Assistant (which starts a new conversation, designing).
+  // Pipelines → New pipeline → Describe it to the Assistant opens the Assistant (which starts a new conversation, designing).
   useEffect(() => onDesignInAssistant(() => setPalette(true)), []);
-  // Pipelines → Copy a pipeline… opens it too (which asks, in a new conversation, for a review of the copy).
+  // Pipelines → New pipeline → Copy a pipeline opens it too (which asks, in a new conversation, for a review of the copy).
   useEffect(() => onAskInAssistant(() => setPalette(true)), []);
 
   useEffect(() => {

@@ -12,7 +12,7 @@ import { CommandFailure, dispatch, type CommandTable } from "./commands.js";
 
 /**
  * Designing a pipeline: the night-shift-pipeline skill's interview, run inside an Assistant
- * conversation (the Assistant's /design-pipeline, Pipelines → Design a pipeline…, or the Assistant
+ * conversation (the Assistant's /design-pipeline, Pipelines → New pipeline → Describe it to the Assistant, or the Assistant
  * handing over when the owner asks it for a new pipeline). The
  * conversation is the Assistant's and is saved in its History; this is the AI side of it.
  *

@@ -123,7 +123,7 @@ describe("what a backup writes", () => {
     expect([...one.keys()]).toEqual(["project.yaml", "pipelines/a.yaml", "pipelines/b.yaml", "README.md"]);
     expect([...one.entries()]).toEqual([...two.entries()]);
     expect(one.get("project.yaml")).toMatch(/name: A[\s\S]*name: Z/);
-    expect(one.get("README.md")).toMatch(/Pipelines → Import/);
+    expect(one.get("README.md")).toMatch(/Pipelines → New pipeline → Import a file/);
   });
 
   it("writes each pipeline as an Export document that imports, and never a secret value", async () => {
