@@ -82,8 +82,12 @@
 .gc-box.busy {
   box-shadow: 0 0 0 2px var(--flash-in);
 }
-.gc.edit .gc-head {
+.gc.edit .gc-box {
   cursor: grab;
+}
+.gc.edit .gc-box.dragging,
+.gc.edit .gc-box.dragging * {
+  cursor: grabbing;
 }
 .gc-head {
   height: 30px;

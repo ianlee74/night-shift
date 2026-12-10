@@ -182,6 +182,31 @@ try {
     assert.ok(renamed.edges.some((e) => e.from === "kind" && e.output === "other" && e.to === "pause"), "the renamed step keeps its line");
     assert.ok(!renamed.edges.some((e) => e.to === "wait" || e.from === "wait"), "no line points at the old id");
 
+    // A box drags from its body, not just the header; a plain click never moves it.
+    {
+      const readPause = async () => (await call("pipeline.show", { id: "notes" })).steps.find((x) => x.id === "pause");
+      const was = await readPause();
+      const edgesBefore = JSON.stringify(renamed.edges);
+      const before = await page.getByTestId("node-pause").boundingBox();
+      await page.mouse.move(before.x + 30, before.y + 40);
+      await page.mouse.down();
+      await page.mouse.move(before.x + 110, before.y + 100, { steps: 6 });
+      await page.mouse.up();
+      const after = await page.getByTestId("node-pause").boundingBox();
+      assert.ok(Math.abs(after.x - before.x - 80) <= 10 && Math.abs(after.y - before.y - 60) <= 10, "dragging the box body moves it");
+      await page.getByTestId("save").click();
+      let now = was;
+      for (const until = Date.now() + 5000; Date.now() < until; await page.waitForTimeout(100)) {
+        now = await readPause();
+        if (now.x !== was.x || now.y !== was.y) break;
+      }
+      assert.ok(now.x % 10 === 0 && now.y % 10 === 0 && (now.x !== was.x || now.y !== was.y), "the body drag is saved on the grid");
+      assert.equal(JSON.stringify((await call("pipeline.show", { id: "notes" })).edges), edgesBefore, "the body drag draws no line");
+      const box = await page.getByTestId("node-pause").boundingBox();
+      await page.mouse.click(box.x + 30, box.y + 40);
+      assert.ok(await page.getByTestId("save").isDisabled(), "a click without dragging doesn't change the draft");
+    }
+
     // A trigger shows Name and Id first, without opening anything.
     await page.getByTestId("node-inbox").click();
     await page.getByTestId("trigger-name").waitFor();
