@@ -1,0 +1,81 @@
+// Helpers for showing usage-limit readings, shared by the CLI and the app.
+
+export interface LimitWin {
+  kind: "five_hour" | "weekly" | "weekly_model" | "other";
+  label?: string;
+  usedPct?: number;
+  resetsAt?: string;
+  state: "ok" | "warning" | "limited";
+}
+
+export interface LimitsEntry {
+  name: string;
+  type: string;
+  kind: "subscription" | "api" | "unknown";
+  at?: number;
+  windows: LimitWin[];
+  pausedUntil?: string;
+}
+
+export const LIMITS_HELP = "Numbers come from Claude Code / Codex while they run. Night Shift doesn't ask the vendor between runs, as that uses quota.";
+
+export function windowName(w: LimitWin): string {
+  if (w.kind === "five_hour") return "5-hour";
+  if (w.kind === "weekly") return "weekly";
+  if (w.kind === "weekly_model") return `weekly ${w.label ?? "model"}`;
+  return w.label ?? "other";
+}
+
+/** green under 70%, amber from 70% or a warning, red when limited or at 100%. */
+export function windowTone(w: LimitWin): "green" | "amber" | "red" {
+  if (w.state === "limited" || (w.usedPct ?? 0) >= 100) return "red";
+  if (w.state === "warning" || (w.usedPct ?? 0) >= 70) return "amber";
+  return "green";
+}
+
+const TONES = ["green", "amber", "red"] as const;
+export function worstTone(ws: LimitWin[]): "green" | "amber" | "red" {
+  return ws.reduce<"green" | "amber" | "red">((t, w) => (TONES.indexOf(windowTone(w)) > TONES.indexOf(t) ? windowTone(w) : t), "green");
+}
+
+export function clock(iso: string | number, now = Date.now()): string {
+  const d = new Date(iso);
+  const sameDay = d.toDateString() === new Date(now).toDateString();
+  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return sameDay ? t : `${d.toLocaleDateString([], { weekday: "short" })} ${t}`;
+}
+
+export function relative(iso: string, now = Date.now()): string {
+  const ms = Date.parse(iso) - now;
+  if (!(ms > 0)) return "now";
+  const m = Math.round(ms / 60000);
+  if (m < 60) return `in ${m} m`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `in ${h} h ${m % 60} m`;
+  return `in ${Math.round(h / 24)} d`;
+}
+
+/** What one window says, as text: "5-hour 62% (resets 15:00)", "weekly near the limit", "5-hour limited until 15:00". */
+export function windowText(w: LimitWin): string {
+  const resets = w.resetsAt ? clock(w.resetsAt) : "";
+  if (w.usedPct !== undefined && w.state !== "limited") return `${windowName(w)} ${w.usedPct}%${resets ? ` (resets ${resets})` : ""}`;
+  if (w.state === "limited") return `${windowName(w)} limited${resets ? ` until ${resets}` : ""}`;
+  return `${windowName(w)} ${w.state === "warning" ? "near the limit" : "OK"}${resets ? ` (resets ${resets})` : ""}`;
+}
+
+export function limitsLine(id: string, e: LimitsEntry): string {
+  if (e.kind === "api") return `${id}: no 5-hour or weekly limits (pay as you go)`;
+  const paused = e.pausedUntil ? `; paused until ${clock(e.pausedUntil)}` : "";
+  if (!e.windows.length) return `${id}: no reading yet; shown after the next agent run${paused}`;
+  return `${id}: ${e.windows.map(windowText).join(", ")}${e.at ? `, as of ${clock(e.at)}` : ""}${paused}`;
+}
+
+/** The 5-hour and weekly windows of an account, for compact views. */
+export function mainWindows(e: LimitsEntry): { five?: LimitWin; week?: LimitWin; others: LimitWin[] } {
+  return { five: e.windows.find((w) => w.kind === "five_hour"), week: e.windows.find((w) => w.kind === "weekly"), others: e.windows.filter((w) => w.kind !== "five_hour" && w.kind !== "weekly") };
+}
+
+/** How used an account is, for ordering (limited counts as 100). */
+export function usedScore(e: LimitsEntry): number {
+  return Math.max(0, ...e.windows.map((w) => (w.state === "limited" ? 100 : (w.usedPct ?? (w.state === "warning" ? 70 : 0)))));
+}

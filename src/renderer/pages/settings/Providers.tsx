@@ -4,6 +4,8 @@ import { call, cls, LIVE, money, useAction, useCall } from "../../lib";
 import { usedBy, useAiData, type Routing } from "./Ai";
 import { day, modelRows, refreshNote } from "./models-view";
 import { ProviderIcon } from "./ProviderIcon";
+import { UsageLimits, useLimits } from "../../LimitsMeter";
+import { mainWindows } from "../../../shared/limits";
 import { freeId, Secrets, Split, useModules, type ModuleType } from "./shared";
 import "./settings.css";
 import "./wizard/wizard.css";
@@ -46,6 +48,7 @@ export function AccountsView({ initial }: { initial?: string }) {
   const list = useCall<Provider[]>("provider.list", {}, ["config.changed", "app.ready"]);
   const problems = useCall<Problem[]>("engine.attention", {}, [...LIVE, "provider.signed-out"]);
   const today = useCall<Today>("provider.today", {}, [...LIVE, "provider.signed-out"]);
+  const limits = useLimits();
   const mods = useModules();
   const ai = useAiData();
   const [sel, setSel] = useState<string | null>(initial ?? null);
@@ -59,7 +62,11 @@ export function AccountsView({ initial }: { initial?: string }) {
   const line = (p: Provider) => {
     const t = today.data?.[p.id];
     if (t?.held) return { text: t.held.code === "usage_limit" ? "Paused: usage limit" : t.held.code === "budget" ? "Over its budget" : "Signed out", bad: true };
-    return { text: `${p.type}${t?.usd ? ` · ${money(t.usd)} today` : ""}`, bad: false };
+    const m = limits.data?.[p.id];
+    const w = m && m.kind === "subscription" ? mainWindows(m) : null;
+    const pct = (x?: { usedPct?: number }) => (x?.usedPct !== undefined ? `${x.usedPct}%` : null);
+    const lim = [pct(w?.five) && `5h ${pct(w?.five)}`, pct(w?.week) && `wk ${pct(w?.week)}`].filter(Boolean).join(" · ");
+    return { text: `${p.type}${lim ? ` · ${lim}` : ""}${t?.usd ? ` · ${money(t.usd)} today` : ""}`, bad: false };
   };
 
   if (adding) {
@@ -280,6 +287,7 @@ function ProviderEditor({
           </>
         )}
       </section>
+      {!isNew && <UsageLimits id={p.id} />}
       {!isNew && (
         <section className="card" data-testid={`models-${p.id}`}>
           <div className="row">

@@ -119,6 +119,13 @@ are an **Update Now** button (only when a newer version is available; see below)
 right, filled in while the Assistant is open), then **Minimize**, **Maximize** (**Restore** when
 maximized) and **Close**. Close quits Night Shift, and asks first when steps are running. Below
 the title bar is the side menu: **Project**, then Home, Work, Pipelines, Spend, Settings and Help.
+At the bottom of the side menu, **AI limits** shows each Claude Code or Codex subscription account
+with two thin bars, **5h** (the 5-hour limit) and **wk** (the weekly limit), and the percent used
+(green under 70%, amber from 70%, red when limited; a limited account shows **Paused · time**
+instead). It shows the three most used accounts, then **+N more**; API-key accounts aren't listed,
+and with none it is hidden. Hover a row for reset times and how old the reading is; click it to
+open that account in Settings → AI → Accounts & models. In a short window it shrinks to one dot
+per account.
 
 When a newer version is available, **Update Now** appears in the title bar before the Assistant
 button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
@@ -1549,10 +1556,22 @@ A job whose later steps aren't just that fallback shows "then N more steps (Per 
 - `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
 
 The list shows each account with what holds it (**Paused: usage limit**, **Over its budget**,
-**Signed out**) or what it has cost today. An account's page has:
+**Signed out**) or what it has cost today, and for a subscription account its latest usage, e.g.
+`5h 62% · wk 41%`. An account's page has:
 
 - **Check sign-in**, **Test (asks one question)** (asks only this account) and **Clear usage-limit
   pause**;
+- **Usage limits**: for a Claude Code or Codex subscription account, a bar for each limit window
+  (**5-hour**, **weekly**, and a weekly per-model one such as Opus when the vendor reports it)
+  with the percent used, the reset time (and how long from now) and its state (**OK**, **Near the
+  limit**, **Limited**), then when the reading is from. Green is under 70%, amber from 70% or when
+  the vendor warns, red when limited. A window past its reset shows as 0%. When the account is
+  paused there is **Lift the pause**. Until an agent run has reported, it says **No reading yet:
+  shown after the next agent run**. An API-key account says **No 5-hour or weekly limits (pay as
+  you go)**. The numbers come from Claude Code / Codex while they run (not from questions); Night
+  Shift doesn't ask the vendor between runs, as that uses quota. Codex may report only that it is
+  limited and until when, with no percent. The numbers are for looking only: where work goes still
+  depends on the account being paused or not;
 - **Models**, from its vendor: **Offer** (off: not offered in any model list, nor picked by a
   module's capability request or `newest:`; a chain that names it still uses it), what each **Can
   do** (`agent`, `ask`, `decide`, `vision`, `image-generation`, `long-context`, `fast`, `cheap`),
@@ -2054,7 +2073,9 @@ remembered on this computer.
 
 ## The command line
 
-Everything in the app is also available as `ns`. `ns help` lists the commands; the common ones:
+Everything in the app is also available as `ns`. `ns help` lists the commands; the common ones
+(`ns provider limits [id]` prints each account's 5-hour and weekly usage, e.g. `claude-code:
+5-hour 62% (resets 15:00), weekly 41% (resets Mon 09:00), as of 14:02`):
 
 ```powershell
 ns status

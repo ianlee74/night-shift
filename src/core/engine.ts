@@ -192,7 +192,8 @@ export class Engine {
     this.ai.migrateChains();
     migrateGitHubRepos(this.store, this.log);
     migrateLoosePipelines(this.store, this.log);
-    this.ai.onSignedOut = (id, text) => this.publish("provider.signed-out", { id, name: this.store.getConfig("provider", id)?.name ?? id, text });
+    this.ai.onLimits = (id) => this.publish("provider.limits", { id });
+    this.ai.onSignedOut =(id, text) => this.publish("provider.signed-out", { id, name: this.store.getConfig("provider", id)?.name ?? id, text });
     this.bridges = new Bridges(this.gateway);
     this.plugins = new PluginCache(d.home, this.store);
     this.machineId = this.store.setting<string | null>("machineId", null) ?? this.newMachineId();
