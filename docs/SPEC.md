@@ -796,6 +796,15 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   (schema 8) through `assistant.session-save`, with the panel's entries (their buttons are data:
   a page to open, text to run, a command, or a change for a pipeline's editor) and the AI history; `assistant.sessions`,
   `assistant.session`, `assistant.session-archive` and `assistant.session-delete` back History.
+- **Pipeline versions** (`major.minor.build`): `graph_versions.version` is the build (the number work
+  and step runs pin to); migration 12 adds `major`, `minor`, `content_hash`, `source` (`save`,
+  `import`, `bump`, `restore`, `run`, `migrated`) and `note`, and `graph_version` on `ai_calls` and
+  `tool_calls`. `Runs.saveVersion` normalizes, then makes a build when `contentHash` (everything but
+  `running`) differs from the newest; `putPipeline` and `pipeline.import` call it, and `versionOf`
+  (item start, retry) is the safety net. Commands: `pipeline.versions`, `pipeline.version`,
+  `pipeline.version-raise`, `pipeline.restore` (through `putPipeline`), `pipeline.compare`
+  (`Runs.compare`: item figures by the item's final version, step figures by each run's own).
+  `exportDoc` adds a top-level `versions` map; import reads major.minor from it.
 - **AI Analysis** is the built-in skill `/ai-analysis` (the canvas's **AI Analysis** button calls
   `askInAssistant({pipeline, text: "/ai-analysis"})`). The renderer first runs the read command
   `pipeline.analysis-data` (`Runs.versionAnalysis(pipeline, graphHash(saved))`: pure SQL over all
