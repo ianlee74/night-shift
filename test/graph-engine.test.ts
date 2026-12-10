@@ -1078,9 +1078,10 @@ export default { kind: "function", name: "tagger", title: "Tagger", step: "decis
       await new Promise((r) => setTimeout(r, 50));
     }
     const w = t.item();
-    expect(t.path(w.id)).toEqual(["tag:merged"]);
-    expect(t.e.itemFields(w).pr).toBe("merged");
     const log = t.s.timeline(w.id).map((x: { text: string }) => x.text).join(" | ");
+    // With the log beside it, so a failure shows why the step didn't finish.
+    expect({ path: t.path(w.id), log }).toEqual({ path: ["tag:merged"], log: expect.any(String) });
+    expect(t.e.itemFields(w).pr).toBe("merged");
     expect(log).toMatch(/db ERR_ACCESS_DENIED, decided b, once 7/);
     expect(t.s.getState(w.id, "tag", "once:count")).toEqual({ value: 7 });
   }, 60_000);
