@@ -57,7 +57,7 @@ Every work item is in one stage. The app shows these names:
 | `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, the pause, the machine's limit, its pipeline's **Most items at once**, a provider or budget hold) or waiting on a monitor or a Wait step. |
 | `needs_you` | Needs you | An Ask me, a failed step, a decision or an approval is waiting for you. |
 | `done` | Done | Every branch has ended. |
-| `failed` | Failed | Every branch has ended and at least one was stopped: you pressed **Stop branch** on a failed step or a question. **Retry** starts the stopped branches again. |
+| `failed` | Failed | Every branch has ended and at least one was stopped: you pressed **Stop branch** on a failed step or a question. **Retry** starts the stopped branches again; **Retry from…** carries it on from a step you pick. |
 | `cancelled` | Cancelled | You cancelled it; what its steps wrote was undone where possible. |
 
 Where an item is inside its pipeline is shown on its page: the path it took and which step each
@@ -190,7 +190,20 @@ shows **Let it go on**.
 
 **Actions:**
 
-- **Retry:** runs a failed item's stopped branches again, or a step now instead of waiting for the next retry.
+- **Retry:** runs a failed item's stopped branches again with the version it started with, or a step now instead of waiting for the next retry.
+- **Retry from…:** on a failed, Needs you or running item. Carries it on **as the same item** from a
+  step you pick, so the work it already did isn't done (or paid for) again. In the dialog, **Start at**
+  lists the steps: the one where it stopped is preselected ("where it stopped"), and steps it ran
+  before say "ran before". **Pipeline version** is **As it is now** (the default, so a fix you made
+  to the pipeline applies) or **The version it started with**; it is hidden when they are the same.
+  **Note for the step** is optional and is sent to an AI Work step when it resumes its session. The
+  dialog also shows problems: errors in the current pipeline (they stop it), a step the current
+  pipeline no longer has (its session and worktree won't be picked up), a worktree that is gone and
+  was never pushed (the work in it is lost), and actions that already ran and may write again. It
+  keeps its worktree, sessions, fields and links. Steps from the start step on run again, so an
+  action that writes (a comment, a pull request) may write again. A done or cancelled item can't
+  be retried from a step: use **Run again**. It is also refused while you have its session open or
+  a chat reply is still coming.
 - **Start now:** runs its next step now, even while its pipeline is stopped or already working on
   its **Most items at once**. The global pause, a
   paused project and the machine's limit still hold it.
@@ -208,7 +221,8 @@ shows **Let it go on**.
   is kept; both items' timelines name the other, and later changes at the source go to the new one.
   If its trigger has **On a rerun, hide what the last run posted**, the old item's comments on the
   issue are hidden first.
-  **Retry**, by contrast, carries on the same run with the pipeline version it started with.
+  **Retry**, by contrast, carries on the same run with the pipeline version it started with, and
+  **Retry from…** carries on the same item (keeping its worktree and sessions) from a step you pick.
 - **Undo again:** on a cancelled item whose undo steps failed.
 
 **Tabs:**
@@ -881,6 +895,14 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
   again. An **action, monitor or AI Work step** that was running is never rerun on its own (it may already
   have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
   branch**. Retry of an AI Work step resumes its session.
+- **Retry from…** (item page, `/retry <work id> <step>`, `ns work retry-from`): after you fix the
+  pipeline, a failed or stuck item carries on as the same item from the step where it stopped or an
+  earlier step it ran, on the pipeline as it is now. Its worktree, AI sessions, fields, links and
+  visit counts stay, and its open questions are withdrawn. An AI Work step resumes its saved session
+  with its (new) prompt and your note. If you pick an earlier step, the item's branches are replaced
+  by one new branch there. A step whose id was renamed starts fresh (no session or worktree carried
+  over), and fields a changed earlier step would now write may be missing. Rules see the old visit
+  counts. Steps after the start step run again, so actions that write may write twice.
 
 ### AI steps: prompts, grants and models
 
@@ -1871,7 +1893,7 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/pause` / `/resume` | Pauses everything / lifts the pause. |
 | `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline. |
 | `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
-| `/retry <work id>` | Runs a failed item's step again. |
+| `/retry <work id> [step]` | Runs a failed item's step again; with a step, carries the item on from that step with the pipeline as it is now (see **Retry from…**). |
 | `/run <command> [json]` | Runs any engine command (the same as `ns call`). One that changes something asks you first. |
 | `/help [name]` | Lists the commands and skills, or explains one. |
 | `/skills` | Shows the AI skills and where your skills folder is. |
@@ -1919,6 +1941,8 @@ ns work step 310                 # one step run in full
 ns work release 77               # let a paused branch go on
 ns work cancel 42 --again        # cancel, undo, then run it again with the pipeline as it is now
 ns work run-again 42             # start a done, cancelled or failed item over as a new item
+ns work retry-from 42 finish     # carry the same item on from a step, with the pipeline as it is now
+ns work retry-from 42 build --pinned --note "fix the tests"   # the version it started with, plus a note for the step
 ns needs list
 ns ask list
 ns answer 18 --choice approved

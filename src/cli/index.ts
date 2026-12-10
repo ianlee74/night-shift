@@ -26,7 +26,8 @@ Usage: ns <command> [--json]
   work list [--pipeline P] [--stage S] [--active]
   work show <id>
   work retry|cancel|start-now|undo-again <id>
-  work cancel <id> --again       Cancels and undoes it, then runs it again with the pipeline as it is now
+  work retry-from <id> <step> [--pinned] [--note "text"]   Carries the item on from a step, as the same item, with the pipeline as it is now (--pinned: the version it started with)
+  work cancel <id> --again      Cancels and undoes it, then runs it again with the pipeline as it is now
   work run-again <id>            Runs a done, cancelled or failed item again as a new item
   work transcript <id> [--full] [--session S]   The item's AI runs: steps, or every line
   needs list [--all]
@@ -235,6 +236,12 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         case "retry":
         case "start-now":
           return { cmd: `work.${b}`, args: { id: need(c, "id") }, text: () => "Done." };
+        case "retry-from":
+          return {
+            cmd: "work.retry-from",
+            args: { id: need(c, "id"), step: need(rest[0], "step"), version: flags.pinned ? "pinned" : "current", ...(typeof flags.note === "string" ? { note: flags.note } : {}) },
+            text: (r) => `Running again from ${rest[0]} on version ${(r as { version: number }).version}.`,
+          };
         case "cancel":
           return { cmd: "work.cancel", args: { id: need(c, "id"), again: !!flags.again }, text: () => (flags.again ? "Cancelled; it runs again once the undo is through." : "Done.") };
         case "run-again":

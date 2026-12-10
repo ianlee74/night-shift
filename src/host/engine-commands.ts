@@ -674,6 +674,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         };
       },
     },
+    "work.retry-from": {
+      access: "write",
+      summary: "Carries an item on as the same item from a step you pick (where it stopped, or an earlier one), by default with the pipeline as it is now. Keeps its worktree, sessions and fields.",
+      run: (a: { id: unknown; step: string; version?: "current" | "pinned"; note?: string }) => e.retryFrom(num(a.id), { step: String(a.step), version: a.version === "pinned" ? "pinned" : "current", note: a.note }),
+    },
+    "work.retry-points": { access: "read", summary: "The steps an item can be retried from, where it stopped, and problems to know about.", run: (a: { id: unknown }) => e.retryPoints(num(a.id)) },
     "work.retry": { access: "write", summary: "Retries a failed item, or retries now instead of waiting.", run: (a: { id: unknown }) => (e.retry(num(a.id)), { ok: true }) },
     "work.cancel": {
       access: "write",

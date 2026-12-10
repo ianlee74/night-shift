@@ -83,7 +83,9 @@ takes it today.
   recorded undo runs, newest first. What can't be undone (a sent email, a merged PR) is listed.
   There's no per-branch cancel.
 - **Editing a running pipeline:** edits go live at once. Every run is pinned to the graph version
-  it started on and finishes there; new items use the new graph.
+  it started on and finishes there; new items use the new graph. **Retry from…** is the one way to
+  move a running or failed item to the current graph: it re-pins the item and starts again from a
+  step you pick.
 - **Testing:** any step can be set to **pause before this step**: items stop there until you
   release them (one at a time or all *(proposed)*). A trigger has **Run a test item**, which
   takes sample input you type or one of its recent items *(proposed)*.
