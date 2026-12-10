@@ -254,7 +254,9 @@ describe("Ask the bot, end to end", () => {
     // The overview has one row for it, and nothing is stuck.
     const [row] = await t.call("pipeline.overview");
     expect(row).toMatchObject({ id: "ask-the-bot", running: true, errors: 0, needsYou: 0 });
-  }, 60_000);
+    // No 60 s cap of its own: it does real git work, takes ~40-60 s on the Windows CI runner, and
+    // uses the 120 s default set for that runner's slowness in vitest.config.ts.
+  });
 
   it("a test item runs while the pipeline is stopped and stops before every action", async () => {
     const t = await setup();
