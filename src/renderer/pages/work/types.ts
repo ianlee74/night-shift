@@ -120,6 +120,8 @@ export interface AiCall {
   worker?: string | null;
   stage?: string | null;
   session_id?: string | null;
+  /** The step run this call was made for; null for calls outside any step (an Ask me chat). */
+  step_run?: number | null;
   cost_usd: number | null;
   cost_source: string | null;
   duration_ms: number | null;

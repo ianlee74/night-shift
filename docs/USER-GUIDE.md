@@ -196,8 +196,21 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
 
 ### An item's page
 
-The header shows its id, where it came from, its title, the **path** it took through the pipeline,
-its stage and pipeline, and where each live branch is ("at implement (running)"). When it is held,
+The header shows its id, where it came from and its title. A dim line under it names its pipeline
+and project, the time it has been in its stage ("6m so far", or "waiting on you") and where each
+live branch is ("at implement (running)").
+
+A summary card holds four numbers: **Stage** (with "since" the time it entered it), **Cost** (what
+all its AI calls have cost, with the number of AI calls under it; hover for the part that is
+API-equivalent and calls with unknown cost), **Run time** (how long its steps have run, added up,
+the same as the Work list's **Run time**: it keeps counting while a step runs, and time waiting on
+you or on a timer doesn't count; the time since it was created is under it as "over 2d") and, only
+while it is retrying, **Attempt** (with "next try in …").
+
+Under the card, a bar shows where the run time went: one segment per step, in the order the steps
+first ran, as wide as the time it took, coloured by how its last run ended (green done, red failed,
+amber waiting, pulsing blue running). Names under it mark steps that ran more than once ("implement
+×4"), failed or are running. Hover a segment for its runs, time and cost. When it is held,
 a box says why (pipeline stopped, everything paused, project paused, the pipeline paused, or waiting its turn under its
 pipeline's **Most items at once**). A branch paused before a step
 shows **Let it go on**.
@@ -246,9 +259,17 @@ shows **Let it go on**.
 
 - **Asks you** (while an Ask me waits; with links and option buttons) and **Approval** or **Question** (while another need is
   open). See [Needs you](#needs-you).
-- **Steps:** every step run. Open one for everything about it: **What went in** (the fields it
-  read, its settings and prompt), **What came out** (the output it took and the fields it wrote),
-  each AI call's full **Request** and **Response**, and each tool call.
+- **Steps:** every step run, oldest first, one line each: a ball coloured by how it ended, the step
+  name (with "· 2" for a second attempt), a pill with its output or status, then **Took**, **Cost**,
+  and the running totals **Σ Cost** and **Σ Time** up to and including that run. Runs of the same
+  step back to back fold into one row ("implement ×3") that opens to its runs, each shown as
+  "attempt N" with its start time; a step that comes round again later gets its own row. A failed
+  run shows its error under it. **Outside steps** lists AI calls made outside any step (such as an
+  Ask me chat), so the columns add up to the **Cost** in the header. Open a run for a row of pills
+  (status, kind, attempt, AI calls, when it ran) and everything about it: **What went in** (the
+  fields it read, its settings and prompt), **What came out** (the output it took and the fields it
+  wrote), each AI call's full **Request** and **Response**, and each tool call. **Σ Time** is
+  hidden when the panel is very narrow.
 - **Timeline:** every event and the live run while one runs.
 - **AI calls:** every call made for the item with provider, model, tokens, cost and why that model
   was chosen, the total cost, and the transcripts of its agent runs (**Full transcript** shows every
