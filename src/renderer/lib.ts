@@ -142,22 +142,24 @@ export function offerChange(pipeline: string, config: unknown) {
   waiting = { pipeline, config };
 }
 /**
- * Pipelines → Design a pipeline… : opens the Assistant in a new conversation (or the open one, if
- * it's still empty) designing a pipeline, ready to type. The shell opens the panel; the panel starts designing.
+ * Pipelines → New pipeline → Describe it to the Assistant: opens the Assistant in a new conversation
+ * (or the open one, if it's still empty) designing a pipeline, ready to type. The shell opens the
+ * panel; the panel starts designing and, when there is a brief, sends it as the first message.
  */
 const DESIGN_EVENT = "ns:design-pipeline";
-export function designInAssistant() {
-  window.dispatchEvent(new Event(DESIGN_EVENT));
+export function designInAssistant(brief?: string) {
+  window.dispatchEvent(new CustomEvent(DESIGN_EVENT, { detail: { brief } }));
 }
-export function onDesignInAssistant(f: () => void): () => void {
-  window.addEventListener(DESIGN_EVENT, f);
-  return () => window.removeEventListener(DESIGN_EVENT, f);
+export function onDesignInAssistant(f: (brief?: string) => void): () => void {
+  const h = (e: Event) => f((e as CustomEvent<{ brief?: string } | undefined>).detail?.brief);
+  window.addEventListener(DESIGN_EVENT, h);
+  return () => window.removeEventListener(DESIGN_EVENT, h);
 }
 
 /**
  * Asks the Assistant something about a pipeline, in a new conversation: once that pipeline's canvas
  * is open, the question is sent as if typed there (so the answer can offer changes to it). Used by
- * Pipelines → Copy a pipeline… to have a copy into another project reviewed.
+ * Pipelines → New pipeline → Copy a pipeline to have a copy into another project reviewed.
  */
 export interface AskAbout {
   pipeline: string;

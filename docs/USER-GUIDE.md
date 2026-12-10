@@ -148,8 +148,9 @@ With no providers and no pipelines, Home shows **Three things before the first s
    Codex, the Anthropic API, OpenAI or TypeSafe.ai.
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
-3. **Make your first pipeline** → **Start from an example or design one** (Pipelines): start from
-   an example, design one with the Assistant, import a file or start empty. Every pipeline belongs
+3. **Make your first pipeline** → **Start from an example or design one** (opens Pipelines →
+   **New pipeline**): describe it to the Assistant, start from an example, start empty, copy a
+   pipeline or import a file. Every pipeline belongs
    to a project; with none yet, the first pipeline makes one (by default **My pipelines**).
 
 ### A safe way to bring a pipeline up
@@ -333,17 +334,32 @@ Everything waiting for you, across pipelines:
 
 ## Pipelines
 
-The Pipelines section lists every pipeline (the same rows as Home) and has the **New pipeline**
-card. Click a pipeline to open its canvas.
+The Pipelines section lists every pipeline (the same rows as Home), with a **New pipeline** button
+at the top right of the list. Click a pipeline to open its canvas.
 
 ### Making a pipeline
 
-Every pipeline belongs to a project. **New pipeline** starts with **Project**: the project you are
-looking at, else the only one, else **Pick a project**. With no projects yet, it asks for the name
-of a new one (**My pipelines** to start with), made along with the pipeline. Its repos, folders and
-limits are set later in Settings → Projects.
+**New pipeline** opens a full-width wizard, **Pipelines › New pipeline**, with three steps across
+the top: **Start**, **Details** and **Review**. Nothing is made until the last button, so ✕, Esc or
+**← Back** loses nothing; Enter does what the main button does. Errors show in the wizard, which
+stays open.
 
-- **Start from an example:** a ready-made pipeline file, imported Stopped. The examples:
+1. **Start** asks **How do you want to start?** and shows the starting points as tiles (below).
+   Above them is **Project**: the project you are looking at ("It goes in … , the project you
+   are looking at."), else the only one, else **Pick a project**. With no projects yet, it asks
+   for the name of a new one (**My pipelines** to start with), made along with the pipeline. Its
+   repos, folders and limits are set later in Settings → Projects. **Describe it to the Assistant**
+   needs no project.
+2. **Details** depend on the tile. Beside them a **Preview** draws what will be made: it shrinks
+   to fit, hides labels when it is too small to read, and has **Expand** / **Shrink** and **Hide**
+   / **Show** buttons. An example's problems (a connection that isn't set up) are listed under it.
+3. **Review** lists the starting point, name, project, that it arrives Stopped, and what happens
+   next. The main button is **Create pipeline** (**Import, stopped** for a file).
+
+The starting points:
+
+- **Start from an example:** a ready-made pipeline file, imported Stopped, picked from the examples
+  gallery in Details, and opened on its canvas. The examples:
   - `ask-the-bot` (**Ask the bot (Slack and GitHub)**): Slack questions and new GitHub issues.
     Jokes get a punchline; bugs and features about one app are checked against open issues and
     rated; severe ones are fixed now (an AI Work agent in a git worktree, an Ask me to check it,
@@ -354,13 +370,17 @@ limits are set later in Settings → Projects.
 
   Examples name their connections by id (`slack`, `github`). Make those in Settings → Connectors,
   or change the steps after it's made.
-- **Design a pipeline…:** opens the Assistant in a new conversation, ready for you to say what
-  you want (the conversation you had open stays in History). See [Designing a pipeline with the
-  Assistant](#designing-a-pipeline-with-the-assistant).
-- **Start empty…:** a **Name**, then **Make it**. Lay it out on the canvas.
-- **Import a file…:** paste a pipeline file, **Check it**, then **Import, stopped**. The result
-  lists what it made and the secrets to set.
-- **Copy a pipeline…:** pick **Pipeline to copy** (any pipeline, from any project, listed by
+- **Describe it to the Assistant:** say what you want, and the Assistant designs it with you.
+  Details asks **What should it do?** (optional); the button is **Open the Assistant**, which
+  opens it in a new conversation, designing, and sends what you wrote as the first message (the
+  conversation you had open stays in History). There is no Review step. See [Designing a
+  pipeline with the Assistant](#designing-a-pipeline-with-the-assistant).
+- **Start empty:** a blank canvas. Details asks for a **Name** (the id is made from it, shown
+  under it); then Review and **Create pipeline**. Lay it out on the canvas.
+- **Import a file:** a pipeline file (YAML). Details has the file chooser and a box to paste it
+  in; **Check it** shows what it would make and any problems, then Review has **Import, stopped**.
+  The result lists what it made and the secrets to set, with **Open it**.
+- **Copy a pipeline:** pick **Pipeline to copy** (any pipeline, from any project, listed by
   project), optionally a **Name**, then **Copy it**. The copy goes in the project chosen above, with
   a new id. It has the same triggers, steps, lines and connections, but none of the source's items
   or history, and the source is left as it was. Left empty, the name stays the same, or becomes
@@ -1371,7 +1391,7 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
   secret set`).
 - A `nightShift: 1` file (the old worker model) is refused.
 - **Export:** the canvas's **File…**, or `ns pipeline export <id> > p.yml`. **Import:** Pipelines →
-  **Import a file…**, or `ns pipeline import p.yml --dry-run` to check, then `ns pipeline import p.yml
+  **New pipeline** → **Import a file**, or `ns pipeline import p.yml --dry-run` to check, then `ns pipeline import p.yml
   --project <id>`. A file's pipelines go into that project (or the one the file names, if it's
   here); importing needs one. To copy a pipeline that's already here, use Pipelines → **Copy a
   pipeline…** or `ns pipeline copy <id> --project <id> [--name "…"]` instead.
@@ -1815,7 +1835,7 @@ though steps never push to one. It only changes its own folder. If the branch is
 push is rejected and the error is shown: use **Open a pull request**. If a pipeline's trigger
 watches this repo's pull requests or pushes, the backup pull requests become items for it.
 
-**Restoring:** open **Pipelines → Import**, pick `pipelines/<id>.yaml` from the repo (or run
+**Restoring:** open **Pipelines → New pipeline → Import a file**, pick `pipelines/<id>.yaml` from the repo (or run
 `ns pipeline import <file> --project <id>`). It arrives stopped. The project's own settings are
 entered again by hand from `project.yaml`; secrets are set again.
 
@@ -1972,8 +1992,9 @@ figures, and the AI is told to say so.
 
 There are three ways to start:
 
-- **Design a pipeline…** (Pipelines) opens the Assistant in a new conversation, designing. The
-  conversation you had open stays in History (if it's still empty, it's used instead).
+- **Describe it to the Assistant** (Pipelines → **New pipeline**) opens the Assistant in a new
+  conversation, designing, and sends what you wrote in **What should it do?**. The conversation
+  you had open stays in History (if it's still empty, it's used instead).
 - Just say so in the conversation you're having: once you tell the Assistant you want a new
   pipeline made ("ok, let's make that a pipeline"), it summarizes what you've talked about into a
   brief and starts the designer with it, in the same conversation. A note shows the brief. You

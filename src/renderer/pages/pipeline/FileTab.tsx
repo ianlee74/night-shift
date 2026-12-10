@@ -46,26 +46,40 @@ export function ExportView({ id, dirty }: { id: string; dirty: boolean }) {
  * Paste or choose a pipeline file, check it, then import it into the project chosen for it. Everything
  * it makes arrives stopped.
  */
-export function ImportBox({ into, onMade }: { into: ProjectChoice; onMade?(id: string): void }) {
+export function useImport(into: ProjectChoice | null) {
   const [yaml, setYaml] = useState("");
   const [checked, setChecked] = useState<Imported | null>(null);
   const [made, setMade] = useState<Imported | null>(null);
   const act = useAction();
   const scope = useProject();
-  const where = "id" in into ? (scope.projects.find((p) => p.id === into.id)?.name ?? into.id) : into.name;
+  const where = !into ? "" : "id" in into ? (scope.projects.find((p) => p.id === into.id)?.name ?? into.id) : into.name;
   const edit = (v: string) => (setYaml(v), setChecked(null), setMade(null), act.setError(null));
-  const run = async () => {
-    const r = await call<Imported>("pipeline.import", { yaml, dryRun: false, project: await projectFor(into) });
-    setMade(r);
-    return r;
-  };
-  const names = (r: Imported) => [...r.pipelines.map((x) => `pipeline ${x.name}`), ...r.connectors.map((x) => `connector ${x}`), ...r.presets.map((x) => `preset ${x}`)].join(", ");
+  /** Checks the file without making anything. */
+  const check = () => act.run(() => call<Imported>("pipeline.import", { yaml, dryRun: true })).then((r) => r && setChecked(r));
+  /** Imports the file, stopped. */
+  const make = () =>
+    act.run(async () => {
+      const r = await call<Imported>("pipeline.import", { yaml, dryRun: false, project: await projectFor(into!) });
+      setMade(r);
+      return r;
+    });
+  return { yaml, edit, checked, made, act, where, check, make };
+}
+export type ImportState = ReturnType<typeof useImport>;
+
+const names = (r: Imported) => [...r.pipelines.map((x) => `pipeline ${x.name}`), ...r.connectors.map((x) => `connector ${x}`), ...r.presets.map((x) => `preset ${x}`)].join(", ");
+
+/** The file chooser, the YAML box and what checking or importing it found. The buttons are the caller's. */
+export function ImportFields({ s, onMade, intro = true }: { s: ImportState; onMade?(id: string): void; intro?: boolean }) {
+  const { yaml, edit, checked, made, act, where } = s;
   return (
     <div className="pl-file" data-testid="pipeline-import">
-      <p className="dim" style={{ marginTop: 0 }}>
-        Paste a pipeline file here or choose one. It is checked first; the pipeline arrives stopped, so look it over on its canvas, then Start.
-        <span data-testid="import-project"> It goes in {where}.</span>
-      </p>
+      {intro && (
+        <p className="dim" style={{ marginTop: 0 }}>
+          Paste a pipeline file here or choose one. It is checked first; the pipeline arrives stopped, so look it over on its canvas, then Start.
+          <span data-testid="import-project"> It goes in {where}.</span>
+        </p>
+      )}
       <div className="row" style={{ marginBottom: 8 }}>
         <label className="pl-note" htmlFor="pl-import-file">
           File
@@ -97,7 +111,7 @@ export function ImportBox({ into, onMade }: { into: ProjectChoice; onMade?(id: s
           <p className="ok-text small">
             Imported, stopped, in {where}: {names(made)}.
           </p>
-          {made.secrets.length > 0 && <p className="small">Set these secrets in Settings before you start it: {made.secrets.map((s) => `${s.id} ${s.name}`).join(", ")}.</p>}
+          {made.secrets.length > 0 && <p className="small">Set these secrets in Settings before you start it: {made.secrets.map((x) => `${x.id} ${x.name}`).join(", ")}.</p>}
           {onMade && made.pipelines[0] && (
             <button className="primary" onClick={() => onMade(made.pipelines[0]!.id)}>
               Open {made.pipelines[0].name}
@@ -105,17 +119,27 @@ export function ImportBox({ into, onMade }: { into: ProjectChoice; onMade?(id: s
           )}
         </div>
       )}
-      {!made && (
+    </div>
+  );
+}
+
+/** Fields plus their own Check it / Import, stopped buttons: the canvas's File… modal. */
+export function ImportBox({ into, onMade }: { into: ProjectChoice; onMade?(id: string): void }) {
+  const s = useImport(into);
+  return (
+    <>
+      <ImportFields s={s} onMade={onMade} />
+      {!s.made && (
         <div className="row" style={{ marginTop: 8 }}>
           <span className="grow" />
-          <button disabled={act.busy || !yaml.trim()} onClick={() => void act.run(() => call<Imported>("pipeline.import", { yaml, dryRun: true })).then((r) => r && setChecked(r))}>
+          <button disabled={s.act.busy || !s.yaml.trim()} onClick={() => void s.check()}>
             Check it
           </button>
-          <button className="primary" disabled={act.busy || !checked} title={checked ? undefined : "Check it first"} onClick={() => void act.run(run)}>
+          <button className="primary" disabled={s.act.busy || !s.checked} title={s.checked ? undefined : "Check it first"} onClick={() => void s.make()}>
             Import, stopped
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 }
