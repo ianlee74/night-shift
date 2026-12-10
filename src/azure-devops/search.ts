@@ -42,7 +42,7 @@ export interface PrFacts {
   state: "OPEN" | "CLOSED" | "MERGED";
 }
 
-const HIDDEN_TYPES = ["Test Case", "Test Plan", "Test Suite", "Shared Steps", "Shared Parameter", "Code Review Request", "Code Review Response", "Feedback Request", "Feedback Response"];
+export const HIDDEN_TYPES = ["Test Case", "Test Plan", "Test Suite", "Shared Steps", "Shared Parameter", "Code Review Request", "Code Review Response", "Feedback Request", "Feedback Response"];
 
 /** A WIQL string literal. */
 export const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;

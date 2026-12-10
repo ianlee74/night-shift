@@ -25,7 +25,11 @@ live organization in CI; the REST paths and bodies follow Microsoft's api-versio
 - **Shared client:** one per organization and sign-in. A 429 pauses calls until `Retry-After`
   (or a minute); writes are spaced 250 ms apart; at most four calls at once. Azure DevOps' 203
   (a sign-in page) is read as a refused sign-in.
-- **Settings:** `workItemType` (what `create_issue` makes, default `Issue`) and `mergeMethod`
+- **Settings:** `workItemType` (what `create_issue` makes, default `Issue`; the setup and All settings
+  show a dropdown of the organization's types, with **Type another…** and a text box if the lookup
+  fails. The host command `azure-devops.work-item-types` reads them: `account_repos` → the distinct
+  projects (at most 25, four at a time) → each project's `workitemtypes`, with disabled and hidden
+  test/review types dropped, so projects without repos aren't listed) and `mergeMethod`
   (`merge` → `noFastForward`, `squash`, `rebase`).
 
 ## Mapping onto the contract

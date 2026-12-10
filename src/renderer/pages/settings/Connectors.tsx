@@ -3,7 +3,7 @@ import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../com
 import { unwrap } from "../../../shared/form";
 import { call, cls, copy, useAction, useCall } from "../../lib";
 import { ConnectorIcon } from "./ConnectorIcon";
-import { Secrets, SlackChannels, Split, useModules, type ModuleType } from "./shared";
+import { AdoWorkItemTypes, Secrets, SlackChannels, Split, useModules, type ModuleType } from "./shared";
 import { SlackWizard } from "./SlackWizard";
 import { ConnectorWizard } from "./wizard/ConnectorWizard";
 import { fieldLabel, stepCount } from "./wizard/steps";
@@ -282,7 +282,9 @@ function ConnectorEditor({
         <Err error={act.error} />
         {act.done && !dirty && <p className="ok-text small">{act.done}</p>}
         <SlackChannels connector={c.id} type={c.type} reload={secretsSaved}>
-          <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
+          <AdoWorkItemTypes connector={c.id} type={c.type} saved reload={secretsSaved}>
+            <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
+          </AdoWorkItemTypes>
         </SlackChannels>
 
         {type && <Secrets scope="connector" id={c.id} names={type.secrets} help={type.secretHelp} when={type.secretWhen} config={v.config} schema={type.schema} onSaved={() => setSecretsSaved((n) => n + 1)} />}

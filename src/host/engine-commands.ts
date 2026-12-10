@@ -23,6 +23,7 @@ import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
 import { EXAMPLES } from "../core/examples.js";
 import type { Capability, Price, ToolDef } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
+import { workItemTypes } from "../azure-devops/work-item-types.js";
 import { runsList, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 
@@ -1196,6 +1197,15 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const id = resolve("connector", a.id);
         if (s.getConfig("connector", id)?.type !== "slack") throw bad(`${a.id} isn't a Slack connector.`);
         return (await e.gateway.instance(id)).call("list_channels", {});
+      },
+    },
+    "azure-devops.work-item-types": {
+      access: "read",
+      summary: "The work item types of an Azure DevOps connector's organization (the projects of its repos), for the New work item type dropdown: name, description, projects, inAll.",
+      run: async (a: { id: string }) => {
+        const id = resolve("connector", a.id);
+        if (s.getConfig("connector", id)?.type !== "azure-devops") throw bad(`${a.id} isn't an Azure DevOps connector.`);
+        return workItemTypes(await e.gateway.instance(id));
       },
     },
     // ── reports for the UI (read-only, from SQLite) ──
