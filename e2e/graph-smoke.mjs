@@ -265,6 +265,11 @@ try {
     // The item page: the path it took and a step run opened in full.
     await call("pipeline.stop", { id: "notes" });
     await nav("Work");
+    // Opened plainly, Work starts on Needs you when something waits on you, and on All otherwise.
+    const waiting = (await call("needs.list", {})).length > 0;
+    await page.getByTestId(waiting ? "work-filter-needs" : "work-filter-all").waitFor();
+    assert.equal(await page.getByTestId(waiting ? "work-filter-needs" : "work-filter-all").getAttribute("aria-pressed"), "true", "Work opens on its default chip");
+    await page.getByTestId("work-filter-all").click();
     await page.getByTestId(`work-row-${w.id}`).click();
     await page.getByTestId("work-path").waitFor();
     await page.getByTestId("work-tab-steps").click();
@@ -283,6 +288,8 @@ ASK:${JSON.stringify({ output: "other", reason: "a recipe", doc: "" })}`);
     }
     assert.equal(asked?.stage, "needs_you", `the recipe asks: ${JSON.stringify(asked)}`);
     await nav("Work");
+    await page.getByTestId("work-filter-needs").waitFor();
+    assert.equal(await page.getByTestId("work-filter-needs").getAttribute("aria-pressed"), "true", "with an Ask me open, Work opens on Needs you");
     await page.getByTestId(`work-row-${asked.id}`).click();
     await page.getByTestId(`ask-card-${asked.id}`).waitFor();
     await page.screenshot({ path: path.join(shots, "work-ask.png") });
