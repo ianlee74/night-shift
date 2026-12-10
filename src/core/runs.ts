@@ -392,11 +392,12 @@ export class Runs {
 
     const finishedIds = new Set(works.filter((w) => w.stage === "done" || w.stage === "failed").map((w) => w.id));
     const perItem = new Map<number, { usd: number; ms: number }>();
-    const by = new Map<string, { ms: number[]; usd: number[]; errors: Map<string, number>; waits: number[] }>();
+    type StepTotals = { ms: number[]; usd: number[]; errors: Map<string, number>; waits: number[] };
+    const by = new Map<string, StepTotals>();
     const last = new Map<string, typeof runs[number]>();
     for (const r of runs) {
       const s = (steps[r.step] ??= { runs: 0, retried: 0, status: { ok: 0, error: 0, needs_you: 0, stopped: 0, waiting: 0 }, avgMs: 0, p90Ms: 0, avgUsd: 0, p90Usd: 0, totalUsd: 0, shareOfCost: 0, outputs: {}, errors: [], ai: [], tools: [], waitMsAvg: 0 });
-      const b = by.get(r.step) ?? { ms: [], usd: [], errors: new Map(), waits: [] };
+      const b: StepTotals = by.get(r.step) ?? { ms: [], usd: [], errors: new Map(), waits: [] };
       by.set(r.step, b);
       s.runs++;
       if (r.attempt > 1) s.retried++;

@@ -848,6 +848,9 @@ ${shape}`,
 
     const rework = (this.runs.visits(w)[step.id] ?? 0) > 1;
     const feedback = env.get(["feedback"]);
+    // A note from before this step last ran (an earlier step's answer, say) isn't a rework request.
+    const notes = this.state(w.id, NOTES).get<number>("count") ?? 0;
+    const newNote = typeof feedback === "string" && !!feedback.trim() && notes !== st.get<number>("notes");
     // Set by Retry from…: the step runs again, in its saved session if it has one.
     const again = st.get<{ note?: string }>("retry");
     if (again) st.del("retry");
@@ -860,8 +863,8 @@ ${shape}`,
         ]
           .filter(Boolean)
           .join("\n\n")
-      : rework && typeof feedback === "string" && feedback.trim()
-        ? `The owner checked your work and asks for changes:\n${feedback.trim()}`
+      : rework && newNote
+        ? `The owner checked your work and asks for changes:\n${String(feedback).trim()}`
         : filled;
     // Fields it writes: the run ends with them as JSON. Those Night Shift fills in itself aren't asked for.
     const asked = agentFields(step, ws ? GIT_FIELDS : reads ? REPO_FIELDS : []);
@@ -875,11 +878,19 @@ ${shape}`,
     ]
       .filter(Boolean)
       .join(" ");
-    // An answer to this build's own question (conflicts, no change) goes straight back to the check.
-    const answered = this.store.answers(w.id, `branch:${b.id}` as Stage).length > 0;
+    // An answer to its no-change question goes to the agent, unless it's to go on as it is. That, and
+    // an answer to its conflicts question, go straight back to the check.
+    const answer = this.store.answers(w.id, `branch:${b.id}` as Stage).at(-1);
+    const goOn = answer?.choice === GO_ON;
+    const reply = answer && !goOn && answer.question.includes(NO_CHANGE) ? answer.text?.trim() || answer.choice || "Try again." : undefined;
     const last = st.get<{ text: string; sessionId?: string }>("last");
     const run = { prompt, system, cwd, rework, retry: !!again, tools: reads ? (step.tools ?? READ_REPO_TOOLS) : (step.tools ?? (ws ? GIT_BUILD_TOOLS : undefined)), ...(reads ? { scratch: root } : {}), project, env: runEnvVars.env, hide: runEnvVars.hide };
-    let r = answered && last ? { text: last.text, sessionId: last.sessionId, toolCalls: [] as ToolCall[] } : await this.aiRun(w, step, sr, signal, run);
+    const request =
+      reply === undefined
+        ? run
+        : { ...run, rework: true, prompt: `You ended without changing anything, and the owner was asked about it. Their answer:\n${reply}\n\nCarry on with the work you were given, taking that into account.` };
+    st.set("notes", notes);
+    let r = answer && reply === undefined && last ? { text: last.text, sessionId: last.sessionId, toolCalls: [] as ToolCall[] } : await this.aiRun(w, step, sr, signal, request);
     let wrote: Record<string, unknown> = {};
     let said = r.text.trim();
     if (asked) {
@@ -906,8 +917,8 @@ ${shape}`,
     if (ws) {
       const c = await commitLeftovers(ws, `${w.title} (#${w.id})`);
       if (c.conflicts.length) return { kind: "needs", type: "fn", question: `The run ended with merge conflicts still in ${ws.dir}: ${c.conflicts.join(", ")}. Resolve them there, then answer to go on.`, result: r.text };
-      // No change: ask once. Answering it means go on as it is (asking again would loop forever).
-      if (!c.ahead && !git?.auto && !answered) return { kind: "needs", type: "fn", question: `${step.name} made no change. It said: ${said || "(nothing)"}`, result: r.text };
+      // No change: ask. A written answer sends the agent back to work; GO_ON goes on as it is.
+      if (!c.ahead && !git?.auto && !goOn) return { kind: "needs", type: "fn", question: `${step.name}${NO_CHANGE}${said || "(nothing)"}`, choices: [GO_ON], result: r.text };
       Object.assign(fields, { branch: ws.branch, base: ws.base, repo: ws.repo, head: c.head, worktree: ws.dir });
     }
     const extra = step.outputs.filter((o) => o !== "done");
@@ -2011,7 +2022,11 @@ ${shape}`,
     this.store.tx(() => {
       this.store.resolveNeeds(needsId, "answered", a);
       if (type !== "fn") this.store.consumeNeeds(needsId);
-      if (a.text?.trim()) this.runs.setFields(w.id, { feedback: a.text.trim() });
+      if (a.text?.trim()) {
+        this.runs.setFields(w.id, { feedback: a.text.trim() });
+        const st = this.state(w.id, NOTES);
+        st.set("count", (st.get<number>("count") ?? 0) + 1);
+      }
       if (a.choice === STOP) {
         this.runs.setBranch(b.id, { status: "failed", reason: "Stopped by you." });
         this.store.event(w.id, "needs", `You stopped the branch at ${step.name}.`);
@@ -2676,6 +2691,14 @@ function readAgentFields(text: string, schema: z.ZodObject): { fields: Record<st
   }
   return { problem };
 }
+
+/** Where an item's count of your notes is kept: not a step id, as those hold no `$`. */
+const NOTES = "$notes";
+
+/** In the question an agent step asks when it changed nothing in its worktree. */
+const NO_CHANGE = " made no change. It said: ";
+/** The choice there that takes the step's output with no change made. */
+export const GO_ON = "Go on with no change";
 
 /** Test items (Run a test item) have refs starting "test-". */
 const isTest = (w: WorkRow) => w.origin_ref.startsWith("test-");

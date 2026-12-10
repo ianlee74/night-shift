@@ -725,6 +725,15 @@ describe("graph engine", () => {
     expect(st.runs[1]).toMatchObject({ resume: true, sessionId: st.runs[0]!.sessionId });
     expect(st.runs[1]!.prompt).toContain("make it blue");
     expect(st.runs[0]!.prompt).toContain("Make a widget");
+    // Reached again with no new note: its own prompt, not the old note as if it were a new one.
+    t.e.answer(t.s.listNeeds({ open: true })[0]!.id, { choice: "changes" });
+    await t.settle();
+    expect(st.runs[2]!.prompt).toContain("Make a widget");
+    expect(st.runs[2]!.prompt).not.toContain("asks for changes");
+    // The same words given again are a new note.
+    t.e.answer(t.s.listNeeds({ open: true })[0]!.id, { choice: "changes", text: "make it blue" });
+    await t.settle();
+    expect(st.runs[3]!.prompt).toContain("asks for changes");
     t.e.answer(t.s.listNeeds({ open: true })[0]!.id, { choice: "approved" });
     await t.settle();
     expect(t.item().stage).toBe("done");
