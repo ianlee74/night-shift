@@ -1,6 +1,6 @@
 import { app } from "electron";
 import electronUpdater from "electron-updater";
-import { UpdateController, type UpdateDeps } from "./update-state";
+import { UpdateController, type UpdateDeps } from "./update-state.js";
 
 /**
  * Updates: the installed app checks the release feed at start and every six hours, whether or not

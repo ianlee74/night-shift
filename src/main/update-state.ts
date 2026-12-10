@@ -1,4 +1,4 @@
-import type { UpdateState } from "../shared/update";
+import type { UpdateState } from "../shared/update.js";
 
 /** The part of electron-updater's `autoUpdater` the controller uses (injected, so tests need no Electron). */
 export interface UpdaterLike {
@@ -25,7 +25,7 @@ export interface UpdateDeps {
   installFailed?(): void;
 }
 
-const msg = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0];
+const msg = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0] ?? "";
 
 /** The update state machine: background checks and downloads, and the title bar's Update Now. */
 export class UpdateController {
