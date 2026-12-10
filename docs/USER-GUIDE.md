@@ -118,14 +118,20 @@ drag the empty part to move the window, and double-click it to maximize or resto
 are an **Update Now** button (only when a newer version is available; see below), the **Show the Assistant** / **Hide the Assistant** button (a window with a panel on its
 right, filled in while the Assistant is open), then **Minimize**, **Maximize** (**Restore** when
 maximized) and **Close**. Close quits Night Shift, and asks first when steps are running. Below
-the title bar is the side menu: **Project**, then Home, Work, Pipelines, Spend, Settings and Help.
-At the bottom of the side menu, **AI limits** shows each Claude Code or Codex subscription account
-with two thin bars, **5h** (the 5-hour limit) and **wk** (the weekly limit), and the percent used
-(green under 70%, amber from 70%, red when limited; a limited account shows **Paused · time**
-instead). It shows the three most used accounts, then **+N more**; API-key accounts aren't listed,
-and with none it is hidden. Hover a row for reset times and how old the reading is; click it to
-open that account in Settings → AI → Accounts & models. In a short window it shrinks to one dot
-per account.
+the title bar is the side menu, a narrow rail with an icon and a small label for each section. At
+the top is the round **Project** avatar (the chosen project's initials, or a stack of folders for
+all projects; hover it for "Project: <name>"). Press it to open a list: **All projects**, each
+project (a check mark on the current one), then **Manage projects…** or **Add a project…**, which
+opens Settings → Projects. Use the arrow keys, **Enter** to pick and **Esc** to close. With a
+project chosen, its name also shows after the page title, for example "Work · Acme". Under the
+avatar are Home, Work, Pipelines and Spend; Settings and Help sit at the bottom. The open section
+is highlighted. On Work, an amber count shows how many items are waiting for you.
+Above Settings, **AI limits** shows each Claude Code or Codex subscription account as a coloured
+dot (green under 70% used, amber from 70%, red when limited; grey with no reading yet). It shows
+the three most used accounts, then **+N more**; API-key accounts aren't listed, and with none it is
+hidden. Hover a dot for the account's **5h** (5-hour) and **wk** (weekly) limits, reset times and
+how old the reading is; click it to open that account in Settings → AI → Accounts & models, which
+shows the full bars.
 
 When a newer version is available, **Update Now** appears in the title bar before the Assistant
 button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
@@ -1650,8 +1656,8 @@ Settings → **Budgets**. All optional.
 
 ## Projects
 
-Settings → **Projects**. A project groups pipelines and budgets. Pick it in **Project** at the top
-of the side menu and Home, Work, Pipelines and Spend show only that project ("Showing <project>"
+Settings → **Projects**. A project groups pipelines and budgets. Pick it with the **Project** avatar at the
+top of the side menu and Home, Work, Pipelines and Spend show only that project ("Showing <project>"
 with **Show all projects**). Every pipeline belongs to a project: new pipelines, examples,
 imports and designer drafts go into the project you are looking at, or the one you pick when
 making them. With a project chosen, **Pause all** asks whether to pause that project
