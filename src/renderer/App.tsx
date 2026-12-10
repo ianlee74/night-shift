@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
-import { cls, NavContext, onAskInAssistant, onDesignInAssistant, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
-import { LimitsMeter } from "./LimitsMeter";
+import { cls, NavContext, onAskInAssistant, onDesignInAssistant, PAGES, ProjectContext, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
+import { SideNav } from "./SideNav";
 import { Help } from "./pages/Help";
 import { TitleBar } from "./TitleBar";
 import { Overview } from "./pages/Overview";
@@ -110,39 +110,15 @@ export function App() {
         <div className="app">
         <TitleBar assistantOpen={palette} onAssistant={() => setPalette((v) => !v)} />
         <div className="shell">
-          <nav className="side" aria-label="Sections">
-            <label className="project-pick">
-              <span className="small dim">Project</span>
-              <select
-                value={project.id ?? ""}
-                data-testid="project-switch"
-                onChange={(e) => (e.target.value === "+" ? nav.go("settings", { tab: "projects" }) : project.set(e.target.value || null))}
-                title="Show one project everywhere: Home, Work, Pipelines and Spend follow it."
-              >
-                <option value="">All projects</option>
-                {project.projects.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name}
-                  </option>
-                ))}
-                <option value="+">{project.projects.length ? "Manage projects…" : "Add a project…"}</option>
-              </select>
-            </label>
-            {SECTIONS.map((s) => (
-              <button key={s.id} className={cls("nav", s.id === section.id && "on")} aria-current={s.id === section.id ? "page" : undefined} onClick={() => nav.go(s.views[0].id)}>
-                {s.label}
-                {s.id === "work" && needCount > 0 && (
-                  <span className="badge amber" title={`${needCount} waiting for you`}>
-                    {needCount}
-                  </span>
-                )}
-              </button>
-            ))}
-            <LimitsMeter />
-          </nav>
+          <SideNav section={section} needCount={needCount} project={project} nav={nav} />
           <main className="main">
             <header className="top">
               <h1>{section.label}</h1>
+              {project.name && (
+                <span className="top-project dim" data-testid="header-project" title="The project the app is showing. Change it from the avatar at the top of the menu.">
+                  · {project.name}
+                </span>
+              )}
               <span className="grow" />
               {error && <span className="bad small">Engine: {error}</span>}
               {!paused &&
