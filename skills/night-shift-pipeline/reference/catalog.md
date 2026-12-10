@@ -503,7 +503,7 @@ Its tools depend on the connection's settings: list them with `ns connector tool
 
 A Slack workspace: threads in, thread replies and reactions out.
 
-Secrets (set in the app after import, never in the file): `botToken` (Bot token (xoxb-…): your Slack app → OAuth & Permissions.), `appToken` (Optional. App-level token (xapp-…) with connections:write, for live updates (Socket Mode): Basic Information → App-Level Tokens. Leave it empty if this connector only posts notices.), `userToken` (Optional user token (xoxp-…); turns on message search.).
+Secrets (set in the app after import, never in the file): `botToken` (Bot token (xoxb-…): your Slack app → OAuth & Permissions.), `appToken` (Optional. App-level token (xapp-…) with connections:write, for live updates (Socket Mode): Basic Information → App-Level Tokens. Leave it empty if this connector only posts notices.), `userToken` (Optional user token (xoxp-…); turns on message search, and with groups:read adds your private channels to the channel lists.).
 
 Settings (`config`):
 - `baseUrl` (Connect through; text): Optional. A different address to reach Slack through, for testing or a proxy. Leave it empty to use Slack itself.
