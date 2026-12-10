@@ -1,7 +1,7 @@
 /**
  * Finds URLs and file paths in plain text, so a question can show them as links. Pure, so it can
  * be tested like markdown.ts. Only http(s) URLs, `file:///` URLs and paths are found; nothing here
- * opens anything.
+ * opens anything. `opensInApp` says which paths are document types that may open in their app.
  */
 
 export const IMAGE_EXT = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"];
@@ -17,6 +17,17 @@ const extOf = (p: string) => {
   const i = base.lastIndexOf(".");
   return i > 0 ? base.slice(i).toLowerCase() : "";
 };
+
+/** Document types that are safe to open with the system's default app. Everything else is only shown in its folder. */
+export const OPEN_EXT = [".html", ".htm", ".md", ".markdown", ".txt", ".log", ".pdf", ".json", ".csv", ".tsv", ".xml", ".yaml", ".yml", ".diff", ".patch", ".svg", ...IMAGE_EXT];
+
+/** Whether a path is a document type that may open in its app. Only the final extension counts. */
+export function opensInApp(p: string): boolean {
+  const base = (p.split(/[\\/]/).pop() ?? "").replace(/[. ]+$/, "");
+  // A colon in the last segment is an NTFS alternate stream (or a drive-relative name): never.
+  if (base.includes(":")) return false;
+  return OPEN_EXT.includes(extOf(base));
+}
 
 export function isImagePath(p: string): boolean {
   return IMAGE_EXT.includes(extOf(p));

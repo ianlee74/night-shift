@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadImage, MAX_IMAGE_BYTES, resolvePath, revealPath } from "../src/host/files.js";
+import { loadImage, MAX_IMAGE_BYTES, openTarget, resolvePath, revealPath } from "../src/host/files.js";
 
 let a: string;
 let b: string;
@@ -17,6 +17,20 @@ afterEach(() => {
 
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 const reply = (body: Uint8Array | string, type: string, status = 200) => new Response(body as BodyInit, { status, headers: { "content-type": type } });
+
+describe("openTarget", () => {
+  it("classifies folders, documents and programs", () => {
+    fs.writeFileSync(path.join(a, "x.html"), "x");
+    fs.writeFileSync(path.join(a, "run.bat"), "x");
+    fs.mkdirSync(path.join(a, "sub"));
+    fs.writeFileSync(path.join(b, "only-b.md"), "x");
+    expect(openTarget([a], "x.html")).toEqual({ path: path.join(a, "x.html"), kind: "app" });
+    expect(openTarget([a], "sub").kind).toBe("folder");
+    expect(openTarget([a], "run.bat").kind).toBe("shown");
+    expect(openTarget([a, b], "only-b.md").path).toBe(path.join(b, "only-b.md"));
+    expect(() => openTarget([a], "nope.html")).toThrow(/Not found/);
+  });
+});
 
 describe("resolvePath and revealPath", () => {
   it("looks in each folder in order and says Not found", () => {
