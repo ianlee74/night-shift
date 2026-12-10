@@ -1,4 +1,4 @@
-import type { AiCall, StepRun } from "./types";
+import type { AiCall, StepRun } from "./types.js";
 
 /** Pure sums for the inspector's header and Steps: one place, so the header, AI calls tab and rows agree. */
 
