@@ -141,6 +141,13 @@ question) always comes to Needs you; only a function or script that returns the 
   outputs listed on the step, Reply to source is reachable only from replyable triggers (React to source only from
   reactable ones), and two
   branches that can run at once don't write the same field.
+- **Field offers in the editor** (UI only; the stored `{field}` text is unchanged):
+  `src/renderer/pages/pipeline/fields.ts` `fieldsBefore` lists the fields that can exist when a
+  step runs (item fields, the ancestor triggers' `data.*`/`save`/`writes`, the ancestor steps'
+  writes, `error` behind an error line). It mirrors `validate.ts` `ancestors`/`writesOf`;
+  `test/fields.test.ts` checks the two agree on every example. `FieldText` (`src/renderer/`) shows
+  the list while typing `{`; tool-input forms get it through the `FieldOffers` context in
+  `components.tsx`. Schedule triggers get none (their key and title read the result row).
 
 ### Running
 
