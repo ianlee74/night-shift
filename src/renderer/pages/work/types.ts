@@ -182,10 +182,11 @@ export interface Hold {
  * Why an item that could run isn't running: the global pause, its project paused, or its pipeline
  * stopped. Null when nothing is holding it (or it's running, waiting on you, or over).
  */
-export function holdReason(w: Detail, paused: boolean, pipeline: PipelineLite | undefined, projectPaused?: string | null): Hold | null {
+export function holdReason(w: Detail, paused: boolean, pipeline: PipelineLite | undefined, projectPaused?: string | null, pipelinePaused?: boolean): Hold | null {
   if (w.running || FINAL.includes(w.stage) || w.stage === "needs_you") return null;
   if (paused) return { text: "Held: everything is paused (Pause all is on).", startable: true };
   if (projectPaused) return { text: `Held: the project ${projectPaused} is paused.`, startable: true };
+  if (pipelinePaused) return { text: `Held: the pipeline ${pipeline?.name ?? w.pipeline} is paused.`, startable: false };
   if (pipeline && pipeline.running === false) return { text: `Held: the pipeline ${pipeline.name} is stopped.`, startable: true };
   return null;
 }

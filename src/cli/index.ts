@@ -48,6 +48,7 @@ Usage: ns <command> [--json]
   pipeline|preset|connector|provider|project remove <id>
   overview                            One row per pipeline
   pipeline start|stop <id>            (a pipeline with errors doesn't start)
+  pipeline pause|resume <id>          Pauses one pipeline (nothing starts, not even Start now) / lifts it
   pipeline check <id>                 Its errors and warnings
   pipeline check-now <id> [--trigger id]  Checks its triggers (or one) now; its countdown starts again
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
@@ -95,7 +96,7 @@ const dev = cliIsDev(import.meta.url);
 function statusText(s: AppStatus): string {
   const storage = s.storage.driver === "none" ? `unavailable (${s.storage.error})` : `${s.storage.driver}, SQLite ${s.storage.sqlite}`;
   return [
-    `Night Shift ${s.version} is running${s.paused ? " (paused: no new work starts)" : ""}`,
+    `Night Shift ${s.version} is running${s.paused ? " (paused: no new work starts)" : ""}${s.pausedPipelines?.length ? `, ${s.pausedPipelines.length} pipeline${s.pausedPipelines.length === 1 ? "" : "s"} paused` : ""}`,
     `  home     ${s.home}`,
     `  engine   pid ${s.pid}, up ${s.uptimeSec}s, Node ${s.node}${s.electron ? `, Electron ${s.electron}` : ""}`,
     `  storage  ${storage}`,
@@ -321,6 +322,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         return { cmd: `${a}.remove`, args: { id: need(c, "id") }, text: (r) => (r.removed ? "Removed." : "Nothing to remove.") };
     }
     if (a === "pipeline" && (b === "start" || b === "stop")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${r.running ? "running" : "stopped"}.` };
+    if (a === "pipeline" && (b === "pause" || b === "resume")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${b === "pause" ? "paused" : "resumed"}.` };
     if (a === "project" && b === "worktrees")
       return { cmd: "project.worktrees", args: { id: need(c, "id") }, text: (r: any[]) => (r.length ? table(r.map((x) => ({ item: x.workId, stage: x.stage, branch: x.branch, dir: x.dir })), ["item", "stage", "branch", "dir"]) : "No worktrees open.") };
     if (a === "project" && b === "backup")

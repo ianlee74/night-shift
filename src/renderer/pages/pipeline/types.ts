@@ -143,8 +143,10 @@ export interface Live {
   triggers: Record<string, TriggerTimes>;
   /** The pipeline is started. */
   running: boolean;
-  /** Night Shift (or the pipeline's project) is paused, so triggers don't check. */
+  /** Night Shift, the pipeline's project or the pipeline itself is paused, so triggers don't check. */
   paused: boolean;
+  /** What holds it: everything, its project, or the pipeline itself. */
+  pausedBy?: "all" | "project" | "pipeline" | null;
 }
 
 export interface Connector {

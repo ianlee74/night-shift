@@ -119,6 +119,80 @@ describe("pausing one project", () => {
   });
 });
 
+describe("pausing one pipeline", () => {
+  const res = async (run: (c: string, a?: unknown) => Promise<unknown>, cmd: string, args: unknown = {}) => (await run(cmd, args)) as { ok: boolean; result?: any; error?: { message: string } };
+
+  it("takes in and starts nothing for that pipeline while the others run", async () => {
+    const { e, s, settle } = engine();
+    e.setPipelinePaused("pw", true);
+    await settle();
+    expect(titles(s, "pw")).toEqual([]);
+    expect(titles(s, "po")).toEqual(["from one", "from two"]);
+    e.setPipelinePaused("pw", false);
+    await settle();
+    expect(titles(s, "pw")).toEqual(["from one", "from two"]);
+  });
+
+  it("holds a test item and a forced item", async () => {
+    const { e, settle } = engine();
+    const id = e.testItem("pw", undefined, { title: "held" });
+    e.setPipelinePaused("pw", true);
+    await settle();
+    expect(e.runs.stepRuns(id)).toEqual([]);
+    e.startNow(id);
+    await settle();
+    expect(e.runs.stepRuns(id)).toEqual([]);
+  });
+
+  it("stays held when a stopped, paused pipeline is started; resume runs it", async () => {
+    const { e, s, settle, run } = engine();
+    e.setPipelinePaused("pw", true);
+    e.setRunning("pw", false);
+    e.setRunning("pw", true);
+    await settle();
+    expect(titles(s, "pw")).toEqual([]);
+    await run("pipeline.resume", { id: "pw" });
+    await settle();
+    expect(titles(s, "pw")).toEqual(["from one", "from two"]);
+  });
+
+  it("is forgotten on remove, not copied, kept by a save, and survives a restart", async () => {
+    const { e, s, run } = engine();
+    e.setPipelinePaused("pw", true);
+    e.setPipelinePaused("pw", true);
+    expect(e.pausedPipelines).toEqual(["pw"]);
+    const copy = await res(run, "pipeline.copy", { id: "pw", project: "web" });
+    expect(copy.ok).toBe(true);
+    expect(e.pausedPipelines).toEqual(["pw"]);
+    const cfg = s.getConfig("pipeline", "pw")!;
+    expect((await res(run, "pipeline.put", { config: cfg })).ok).toBe(true);
+    expect(e.pausedPipelines).toEqual(["pw"]);
+    const again = new Engine({ db: (s as unknown as { db: DatabaseSync }).db, home: os.tmpdir(), registry: new Registry(), secrets: new MemorySecrets() });
+    expect(again.pausedPipelines).toEqual(["pw"]);
+    expect((await res(run, "pipeline.remove", { id: "pw" })).ok).toBe(true);
+    expect(e.pausedPipelines).toEqual([]);
+  });
+
+  it("pauses and resumes through commands", async () => {
+    const { e, run } = engine();
+    expect((await res(run, "pipeline.pause", { id: "nope" })).error?.message).toMatch(/No pipeline/);
+    expect((await res(run, "pipeline.pause", { id: "pw" })).result).toEqual({ id: "pw", paused: true });
+    let live = (await res(run, "pipeline.live", { id: "pw" })).result;
+    expect([live.paused, live.pausedBy]).toEqual([true, "pipeline"]);
+    const row = (await res(run, "pipeline.overview")).result.find((r: { id: string }) => r.id === "pw");
+    expect([row.paused, row.held]).toEqual([true, true]);
+    e.setPaused(true);
+    live = (await res(run, "pipeline.live", { id: "pw" })).result;
+    expect(live.pausedBy).toBe("all");
+    e.setPaused(false);
+    await run("pipeline.resume", { id: "pw" });
+    live = (await res(run, "pipeline.live", { id: "pw" })).result;
+    expect([live.paused, live.pausedBy]).toEqual([false, null]);
+    const row2 = (await res(run, "pipeline.overview")).result.find((r: { id: string }) => r.id === "pw");
+    expect([row2.paused, row2.held]).toEqual([false, false]);
+  });
+});
+
 describe("every pipeline belongs to a project", () => {
   it("can't be saved, imported or started without one", async () => {
     const { s, run } = engine();

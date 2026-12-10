@@ -232,8 +232,23 @@ export class Engine {
     const rest = this.pausedProjects.filter((x) => x !== project);
     this.store.setSetting("pausedProjects", on ? [...rest, project] : rest);
   }
-  private onHold(p: { project?: string } | undefined) {
-    return this.paused || (!!p?.project && this.pausedProjects.includes(p.project));
+  get pausedPipelines(): string[] {
+    return this.store.setting<string[]>("pausedPipelines", []);
+  }
+  setPipelinePaused(id: string, on: boolean) {
+    const rest = this.pausedPipelines.filter((x) => x !== id);
+    this.store.setSetting("pausedPipelines", on ? [...rest, id] : rest);
+    this.publish("app.paused", { paused: on, project: null, pipeline: id });
+  }
+  /** What holds a pipeline: everything, its project, or the pipeline itself (in that order). */
+  holdOf(p: { id: string; project?: string } | undefined): "all" | "project" | "pipeline" | null {
+    if (this.paused) return "all";
+    if (p?.project && this.pausedProjects.includes(p.project)) return "project";
+    if (p && this.pausedPipelines.includes(p.id)) return "pipeline";
+    return null;
+  }
+  private onHold(p: { id: string; project?: string } | undefined) {
+    return this.holdOf(p) !== null;
   }
   private machineCap() {
     return this.store.setting("machineCap", 4);
@@ -1655,7 +1670,8 @@ ${shape}`,
     const p = this.mustPipeline(pipelineId);
     if (!p.triggers.some((t) => t.id === triggerId)) throw new Error(`No trigger "${triggerId}" in pipeline "${p.id}"`);
     if (!p.running) throw new Error("The pipeline is stopped. Start it first.");
-    if (this.onHold(p)) throw new Error("Night Shift or this pipeline's project is paused. Resume it first.");
+    const hold = this.holdOf(p);
+    if (hold) throw new Error(`${hold === "all" ? "Night Shift is paused." : hold === "project" ? "This pipeline's project is paused." : "This pipeline is paused."} Resume it first.`);
     if (this.heldByLimit(p, p.triggers.find((t) => t.id === triggerId)!)) throw new Error(`${p.name} is working on its Most items at once (${p.maxItems}). The trigger is checked when there's space.`);
     const started = this.pollDue(p, this.clock(), true, undefined, triggerId);
     if (!started.length) return { started: false, error: null };
@@ -1708,8 +1724,8 @@ ${shape}`,
     return out;
   }
 
-  /** Whether a pipeline's triggers are held by a global or project pause. */
-  isOnHold(p: { project?: string }) {
+  /** Whether a pipeline's triggers are held by a global, project or pipeline pause. */
+  isOnHold(p: { id: string; project?: string }) {
     return this.onHold(p);
   }
 
