@@ -5,6 +5,7 @@ import { PipelineRows } from "./home/PipelineRows";
 import { ExportView, ImportBox } from "./pipeline/FileTab";
 import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
 import { ToolPanel } from "./pipeline/AddTools";
+import { Versions } from "./pipeline/Versions";
 import { snap } from "./pipeline/geometry";
 import { autoArrange } from "./pipeline/layout";
 import { EdgeInspector, StepInspector, TriggerInspector, type InspectorCtx } from "./pipeline/Inspector";
@@ -231,7 +232,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const [sel, setSel] = useState<Sel>(null);
   useViewing({ pipeline: id, ...(sel?.kind === "step" ? { step: sel.id } : sel?.kind === "trigger" ? { trigger: sel.id } : {}) });
   const [checked, setChecked] = useState<Problem[] | null>(null);
-  const [modal, setModal] = useState<"test" | "file" | "delete" | null>(null);
+  const [modal, setModal] = useState<"test" | "file" | "delete" | "versions" | null>(null);
   const act = useAction();
 
   /** The draft holds a change the Assistant made (until it's saved or discarded). */
@@ -328,6 +329,11 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
         <span className={live.data?.pausedBy === "pipeline" ? "warn small" : saved.data?.running ? "ok small" : "dim small"} data-testid="canvas-state">
           {live.data?.pausedBy === "pipeline" ? "⏸ Paused" : saved.data?.running ? "● Running" : "○ Stopped"}
         </span>
+        {live.data?.version && (
+          <span className="dim small" data-testid="canvas-version">
+            v{live.data.version.label}
+          </span>
+        )}
         <span className="grow" />
         <div className="pc-seg" role="group" aria-label="Mode">
           <button className={mode === "live" ? "on" : ""} onClick={() => setMode("live")} disabled={dirty} title={dirty ? "Save or discard your changes first" : "Where items are now"} data-testid="mode-live">
@@ -377,6 +383,9 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
           data-testid="ai-analysis"
         >
           AI Analysis
+        </button>
+        <button onClick={() => setModal("versions")} data-testid="open-versions">
+          Versions…
         </button>
         <button onClick={() => setModal("file")}>File…</button>
         <button className="ghost" onClick={() => setModal("delete")}>
@@ -465,6 +474,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
         </aside>
       </div>
       {modal === "test" && <TestItem p={p} dirty={dirty} onClose={() => setModal(null)} onStarted={(wid) => (setModal(null), nav.go("work", { id: String(wid) }))} />}
+      {modal === "versions" && <Versions id={id} name={p.name} dirty={dirty} onClose={() => (setModal(null), void live.reload(), void saved.reload())} />}
       {modal === "file" && (
         <Modal title={`${p.name} as a file`} onClose={() => setModal(null)} wide>
           <ExportView id={id} dirty={dirty} />
