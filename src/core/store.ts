@@ -185,6 +185,23 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE work ADD COLUMN slot INTEGER NOT NULL DEFAULT 0;
   UPDATE work SET slot = 1 WHERE stage = 'running' AND EXISTS (SELECT 1 FROM step_runs r WHERE r.work_id = work.id);
   `,
+  // 12: pipeline versions major.minor.build. The build is the existing graph_versions.version.
+  // Calls record the version their run used.
+  `
+  ALTER TABLE graph_versions ADD COLUMN major INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE graph_versions ADD COLUMN minor INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE graph_versions ADD COLUMN content_hash TEXT;
+  ALTER TABLE graph_versions ADD COLUMN source TEXT NOT NULL DEFAULT 'migrated';
+  ALTER TABLE graph_versions ADD COLUMN note TEXT;
+  ALTER TABLE ai_calls ADD COLUMN graph_version INTEGER;
+  ALTER TABLE tool_calls ADD COLUMN graph_version INTEGER;
+  UPDATE ai_calls SET graph_version = COALESCE((SELECT r.graph_version FROM step_runs r WHERE r.id = ai_calls.step_run),
+                                               (SELECT w.graph_version FROM work w WHERE w.id = ai_calls.work_id))
+   WHERE step_run IS NOT NULL OR work_id IS NOT NULL;
+  UPDATE tool_calls SET graph_version = COALESCE((SELECT r.graph_version FROM step_runs r WHERE r.id = tool_calls.step_run),
+                                                 (SELECT w.graph_version FROM work w WHERE w.id = tool_calls.work_id));
+  CREATE INDEX IF NOT EXISTS graph_versions_hash ON graph_versions(pipeline, hash);
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -718,8 +735,9 @@ export class Store {
     const u = r.usage ?? {};
     const res = this.db
       .prepare(
-        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from, prompts, project, step_run)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from, prompts, project, step_run, graph_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           COALESCE((SELECT r.graph_version FROM step_runs r WHERE r.id = ?), (SELECT w.graph_version FROM work w WHERE w.id = ?)))`,
       )
       .run(
         this.now(),
@@ -747,6 +765,8 @@ export class Store {
         r.prompts && Object.keys(r.prompts).length ? JSON.stringify(r.prompts) : null,
         r.pipeline ? null : (r.project ?? null),
         r.stepRun ?? null,
+        r.stepRun ?? null,
+        r.workId ?? null,
       );
     const id = Number(res.lastInsertRowid);
     if (r.request !== undefined || r.response !== undefined)

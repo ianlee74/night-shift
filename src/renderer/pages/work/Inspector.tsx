@@ -163,6 +163,11 @@ export function Inspector({
         <StageBadge stage={w.stage} running={w.running} />
         <span className="wk-soft">{pipeline?.name ?? w.pipeline}</span>
         <ProjectTag pipeline={w.pipeline} />
+        {w.graphVersionLabel && (
+          <span className="dim" data-testid="work-version">
+            Pipeline version {w.graphVersionLabel}
+          </span>
+        )}
         {enteredNow && !final && <span className="dim">{age(now - enteredNow)} {w.stage === "needs_you" ? "waiting on you" : "so far"}</span>}
         {!final &&
           liveBranches.map((b) => (
@@ -593,6 +598,8 @@ function RetryFromDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; o
   const pts = useCall<{
     pinned: number | null;
     current: number | null;
+    pinnedLabel?: string;
+    currentLabel?: string;
     at: string[];
     steps: { id: string; name: string; kind: string; visited: boolean; lastRunAt: number | null; inPinned: boolean; inCurrent: boolean }[];
     problems: { level: "error" | "warning"; message: string }[];
@@ -629,8 +636,8 @@ function RetryFromDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; o
             <label className="field">
               <span>Pipeline version</span>
               <select value={version} onChange={(e) => setVersion(e.target.value as "current" | "pinned")}>
-                <option value="current">As it is now (version {d.current})</option>
-                <option value="pinned">The version it started with (version {d.pinned})</option>
+                <option value="current">As it is now ({d.currentLabel ?? d.current})</option>
+                <option value="pinned">The version it started with ({d.pinnedLabel ?? d.pinned})</option>
               </select>
             </label>
           )}

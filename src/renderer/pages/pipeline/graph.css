@@ -388,3 +388,10 @@
   grid-template-columns: auto 1fr;
   gap: 2px 12px;
 }
+
+/* Versions modal */
+.vs-table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12px; }
+.vs-table th, .vs-table td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line, #8883); }
+.vs-diff { max-height: 60vh; overflow: auto; font-size: 12px; }
+.vs-diff .ok { color: var(--ok, #2a8); }
+.vs-diff .bad { color: var(--bad, #c44); }

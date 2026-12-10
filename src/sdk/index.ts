@@ -299,6 +299,8 @@ export interface WorkView {
   /** Graph items: the trigger that made it and the graph version it runs on. */
   trigger?: string | null;
   graphVersion?: number | null;
+  /** The version as major.minor.build, e.g. 1.2.17 (`graphVersion` is the build). */
+  graphVersionLabel?: string;
 }
 
 export interface WorkResult {

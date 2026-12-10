@@ -130,6 +130,8 @@ export interface AiCall {
 
 /** What `work.show` returns. */
 export interface Detail {
+  /** The pipeline version the item runs on, as major.minor.build. */
+  graphVersionLabel?: string;
   id: number;
   pipeline: string;
   stage: string;

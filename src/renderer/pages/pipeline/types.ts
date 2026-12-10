@@ -141,7 +141,28 @@ export interface LiveItem {
   n: number;
 }
 
+export interface VersionRow {
+  version: number;
+  label: string;
+  major: number;
+  minor: number;
+  at: number;
+  source: string;
+  note: string | null;
+  items: number;
+  current: boolean;
+}
+export interface CompareColumn {
+  key: string;
+  label: string;
+  versions: number[];
+  items: { finished: number; done: number; failed: number; test: number; successRate: number | null; avgUsd: number; p90Usd: number; totalUsd: number; avgRunMs: number; p90RunMs: number; avgWallMs: number; first: number | null; last: number | null };
+  steps: Record<string, { runs: number; avgMs: number; p90Ms: number; avgUsd: number; errors: number }>;
+}
+
 export interface Live {
+  /** The saved build: its label is major.minor.build. */
+  version?: { version: number; label: string } | null;
   live: Record<string, Record<string, number>>;
   /** Live: the items behind each step's counts (oldest first, capped). */
   items?: Record<string, Record<string, { items: LiveItem[]; more: number }>>;

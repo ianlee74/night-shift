@@ -389,8 +389,9 @@ Answered (2026-12-06):
 - The machine cap is in Settings → App → Steps at once (`limits.get`/`limits.set`, 1 to 32).
 - Worker prompt history → each step run's log keeps the exact prompt sent and the reply (kept for
   the "full logs" days in Settings → App), and every saved graph is kept as a version
-  (`graph_versions`, never pruned), so a step's prompt over time is there. There's no screen to
-  browse or compare versions yet.
+  (`graph_versions`, never pruned), so a step's prompt over time is there. Versions are numbered
+  `major.minor.build` and a build is made on every saved change; the canvas's **Versions…** lists,
+  views, restores and compares them.
 - Stage timing → now per step: the canvas's Live inspector shows each step's runs, average and p90
   time and cost over the last 30 days (`pipeline.live` → `stats`).
 
