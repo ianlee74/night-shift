@@ -4,7 +4,7 @@ import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
 import { ProjectChoiceField, projectFor, useProjectChoice, type ProjectChoice } from "../pages/pipeline/parts";
-import { analysisReady, analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type AnalysisData, type Named, type SlashCommand } from "./slash";
+import { analysisReady, analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type AnalysisData, type Named, type SlashCommand } from "./slash";
 import "./assistant.css";
 
 /**
@@ -194,7 +194,10 @@ type Entry = { id: number } & (
 type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type NewEntry = DistOmit<Entry, "id">;
 
-type Pending = { type: "run"; cmd: string; args: Record<string, unknown>; summary: string };
+type PlanLink = { role?: string; ref: string; url?: string; summary?: string; title?: string };
+type Pending =
+  | { type: "run"; cmd: string; args: Record<string, unknown>; summary: string }
+  | { type: "cancel"; id: number; title: string; stage: string; trigger: unknown; plan: { undo: PlanLink[]; manual: PlanLink[] } };
 
 const SETTINGS_TABS = SETTINGS_TAB_LIST.map((t) => t.id as string);
 const SCREENS: { name: string; page: PageId; params?: Params }[] = [
@@ -740,14 +743,29 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
 
   const confirm = () => {
     const p = pending;
-    if (!p) return;
+    if (!p || p.type !== "run") return;
     setPending(null);
     void runEngine(p.cmd, p.args).catch((e) => note((e as Error).message, "bad"));
   };
   const cancel = () => {
     if (!pending) return;
-    note("Not run.");
+    note(pending.type === "cancel" ? `Kept #${pending.id}; nothing was cancelled.` : "Not run.");
     setPending(null);
+  };
+  const chooseCancel = (again: boolean) => {
+    const p = pending;
+    if (!p || p.type !== "cancel") return;
+    setPending(null);
+    exec<{ manual?: PlanLink[] }>("work.cancel", again ? { id: p.id, again: true } : { id: p.id })
+      .then((r) => {
+        const manual = r?.manual ?? [];
+        const head = again
+          ? `Cancelled #${p.id}. Undoing what was done for it; once the undo is through it runs again as a new item, with the pipeline as it is now. The item's timeline shows whether the rerun started.`
+          : `Cancelled #${p.id}. Undoing what was done for it.`;
+        const rest = manual.length ? `\n\nCheck these by hand: ${manual.map((m) => `${m.role ?? "link"} ${m.title ?? m.ref}`).join("; ")}.` : "";
+        note(head + rest, "ok", [openWork(p.id)]);
+      })
+      .catch((e) => note((e as Error).message, "bad"));
   };
 
   const help = async (rest: string) => {
@@ -1059,6 +1077,18 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         await exec("work.retry", { id });
         return note(`Retrying #${id}.`, "ok", [openWork(id)]);
       }
+      case "cancel": {
+        const t = cancelTarget(rest, viewing?.work ?? null);
+        if ("error" in t) return note(t.error, "bad");
+        const { id } = t;
+        const [w, plan] = await Promise.all([
+          exec<{ title?: string; stage: string; trigger?: unknown }>("work.show", { id }),
+          exec<{ undo: PlanLink[]; manual: PlanLink[] }>("work.undo-plan", { id }),
+        ]);
+        const blocked = cancelBlocked(w.stage);
+        if (blocked) return note(`#${id} ${blocked}`, undefined, [openWork(id), { label: "Run it again", type: `/run work.run-again id=${id}` }]);
+        return setPending({ type: "cancel", id, title: w.title ?? "", stage: w.stage, trigger: w.trigger, plan: { undo: plan?.undo ?? [], manual: plan?.manual ?? [] } });
+      }
       case "run": {
         const r = parseRun(rest);
         if ("error" in r) return note(r.error, "bad");
@@ -1143,6 +1173,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (text.trim()) send(text);
+      else if (pending?.type === "cancel") note("Pick Cancel and undo or Cancel and run again.");
       else if (pending) confirm();
       return;
     }
@@ -1260,7 +1291,63 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
               }}
               onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "ai", view: "accounts" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
           ))}
-          {pending && (
+          {pending?.type === "cancel" && (
+            <div className="as-confirm" data-testid="assistant-cancel" role="group" aria-label="Cancel the work item">
+              <div className="as-meta">this changes something · no AI · waiting for you</div>
+              <div>
+                <b>
+                  Cancel #{pending.id}
+                  {pending.title ? `: ${pending.title}` : ""}?
+                </b>{" "}
+                <span className="badge">{pending.stage}</span>
+              </div>
+              <div className="small dim">
+                Cancelling stops any running step, ends the item, undoes what was done for it and cleans up its workspace. A cancelled item isn't picked up from its source again.
+              </div>
+              {pending.plan.undo.length > 0 && (
+                <>
+                  <div className="small">These will be undone:</div>
+                  <ul className="small as-plan">
+                    {pending.plan.undo.map((u, i) => (
+                      <li key={i}>
+                        <span className="badge">{u.role ?? "link"}</span> {u.summary ?? u.ref}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {pending.plan.manual.length > 0 && (
+                <>
+                  <div className="small">These can't be reversed automatically (for example a merged PR or a sent reply). Check them in their own system:</div>
+                  <ul className="small as-plan">
+                    {pending.plan.manual.map((m, i) => (
+                      <li key={i}>
+                        <span className="badge">{m.role ?? "link"}</span> {m.title ?? m.ref}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <div className="row">
+                <button data-testid="assistant-cancel-keep" onClick={() => (cancel(), input.current?.focus())}>
+                  Keep it
+                </button>
+                <button
+                  data-testid="assistant-cancel-again"
+                  disabled={!pending.trigger}
+                  onClick={() => (chooseCancel(true), input.current?.focus())}
+                  title={pending.trigger ? "Undo it, then start it over from its source with the pipeline as it is now" : "This item has no trigger to start it over from"}
+                >
+                  Cancel and run again
+                </button>
+                <button className="primary" data-testid="assistant-cancel-undo" onClick={() => (chooseCancel(false), input.current?.focus())} title="Undo it and leave it: it won't be picked up again">
+                  Cancel and undo
+                </button>
+                <span className="small dim">Pick Cancel and undo or Cancel and run again · Esc keeps it</span>
+              </div>
+            </div>
+          )}
+          {pending?.type === "run" && (
             <div className="as-confirm" data-testid="assistant-confirm" role="group" aria-label="Confirm the command">
               <div className="as-meta">this changes something · no AI · waiting for you</div>
               <div className="mono as-wrap">
@@ -1317,7 +1404,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
           rows={2}
           autoComplete="off"
           spellCheck={false}
-          placeholder={pending ? "Ctrl+Enter runs it, Esc cancels" : designing ? "Say what you want the pipeline to do, or type /" : "Ask a question, or type /"}
+          placeholder={pending?.type === "cancel" ? "Pick Cancel and undo or Cancel and run again; Esc keeps it" : pending ? "Ctrl+Enter runs it, Esc cancels" : designing ? "Say what you want the pipeline to do, or type /" : "Ask a question, or type /"}
           role="combobox"
           aria-expanded={options.length > 0}
           aria-controls="assistant-options"

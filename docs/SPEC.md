@@ -211,7 +211,9 @@ question) always comes to Needs you; only a function or script that returns the 
 
   Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write that
   lands after the cancel is undone as soon as it's recorded. **Undo again** on the item, or `ns
-  work undo-again <id>`, retries failed undo calls.
+  work undo-again <id>`, retries failed undo calls. In the Assistant, `/cancel [work id]` looks up
+  `work.show` and `work.undo-plan`, then shows a transient choice card (not a saved action) with
+  Cancel and undo, Cancel and run again and Keep it; Esc keeps it and Ctrl+Enter picks neither.
 - **Retry from:** `Engine.retryFrom` (`work.retry-from`, `ns work retry-from <id> <step> [--pinned]
   [--note]`, `/retry <id> <step>`; `work.retry-points` lists the steps and problems) carries a
   failed, needs-you or running item on as the same item. If the step is where a branch stopped, that
