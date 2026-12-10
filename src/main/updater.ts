@@ -1,42 +1,24 @@
 import { app } from "electron";
 import electronUpdater from "electron-updater";
+import { UpdateController, type UpdateDeps } from "./update-state";
 
 /**
- * Updates: the installed app checks the release feed at start and every six hours, downloads in
- * the background, and installs only while nothing is running (checked every five minutes), then
- * restarts. Development builds never update. Failures (no network, no releases yet) are logged
- * once per check and otherwise ignored.
+ * Updates: the installed app checks the release feed at start and every six hours, whether or not
+ * **Update automatically** is on. When it is on, the update downloads in the background and
+ * installs while nothing is running (checked every five minutes), then restarts. When it is off,
+ * nothing downloads or installs until Update Now in the title bar is pressed, which installs
+ * immediately. Development builds never update (returns null). Failures (no network, no releases
+ * yet) are logged and otherwise ignored.
  */
-export function startUpdater(o: { idle: () => Promise<boolean>; log: (m: string) => void; enabled: () => Promise<boolean> }) {
-  if (!app.isPackaged) return;
+export function startUpdater(o: UpdateDeps): UpdateController | null {
+  if (!app.isPackaged) return null;
   const { autoUpdater } = electronUpdater;
-  autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.logger = null;
-  let ready: string | null = null;
-
-  autoUpdater.on("update-downloaded", (info) => {
-    ready = info.version;
-    o.log(`update ${info.version} downloaded; it installs when nothing is running`);
-  });
-  autoUpdater.on("error", (e) => o.log(`update check failed: ${e.message.split("\n")[0]}`));
-
-  const check = async () => {
-    if (ready || !(await o.enabled())) return;
-    try {
-      await autoUpdater.checkForUpdates();
-    } catch {
-      // reported by the error event
-    }
-  };
-  const tryInstall = async () => {
-    if (!ready) return;
-    if (await o.idle()) {
-      o.log(`installing update ${ready}`);
-      autoUpdater.quitAndInstall(true, true);
-    }
-  };
+  const c = new UpdateController(autoUpdater, o);
+  const check = () => void c.check();
   setTimeout(check, 30_000).unref?.();
   setInterval(check, 6 * 3600_000).unref?.();
-  setInterval(tryInstall, 5 * 60_000).unref?.();
+  setInterval(() => void c.tryInstall(), 5 * 60_000).unref?.();
+  return c;
 }

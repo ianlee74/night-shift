@@ -1,0 +1,178 @@
+import { EventEmitter } from "node:events";
+import { describe, expect, it, vi } from "vitest";
+import { UpdateController } from "../src/main/update-state";
+import type { UpdateState } from "../src/shared/update";
+
+function setup(o: { auto?: boolean; idle?: boolean; running?: number; confirm?: boolean } = {}) {
+  const ev = new EventEmitter();
+  const u = Object.assign(ev, {
+    autoDownload: true,
+    checkForUpdates: vi.fn(async () => undefined),
+    downloadUpdate: vi.fn(async () => undefined),
+    quitAndInstall: vi.fn(),
+  });
+  const published: UpdateState[] = [];
+  const d = {
+    idle: vi.fn(async () => o.idle ?? true),
+    enabled: vi.fn(async () => o.auto ?? true),
+    running: vi.fn(async () => Array.from({ length: o.running ?? 0 }, (_, i) => ({ title: `s${i}`, stage: "build" }))),
+    confirm: vi.fn(async () => o.confirm ?? true),
+    publish: (s: UpdateState) => void published.push(s),
+    log: vi.fn(),
+    beforeInstall: vi.fn(),
+    installFailed: vi.fn(),
+  };
+  const c = new UpdateController(u, d);
+  return { c, u, d, published, ev };
+}
+const avail = (s: ReturnType<typeof setup>) => s.ev.emit("update-available", { version: "2.0.0" });
+
+describe("UpdateController", () => {
+  it("auto on: update-available starts a background download", async () => {
+    const s = setup();
+    await s.c.check();
+    avail(s);
+    expect(s.c.state()).toEqual({ phase: "downloading", version: "2.0.0", percent: 0, installAfter: false });
+  });
+
+  it("auto off: checks anyway, sets autoDownload false, and only shows available", async () => {
+    const s = setup({ auto: false });
+    await s.c.check();
+    expect(s.u.checkForUpdates).toHaveBeenCalled();
+    expect(s.u.autoDownload).toBe(false);
+    avail(s);
+    expect(s.c.state()).toEqual({ phase: "available", version: "2.0.0" });
+    expect(s.u.downloadUpdate).not.toHaveBeenCalled();
+  });
+
+  it("skips checks while downloading, ready or installing", async () => {
+    const s = setup();
+    avail(s);
+    await s.c.check();
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    await s.c.check();
+    await s.c.install();
+    await s.c.check();
+    expect(s.u.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it("publishes progress only when the whole percent changes", () => {
+    const s = setup();
+    avail(s);
+    s.published.length = 0;
+    for (const p of [0.2, 0.4, 1.1, 1.3, 2.0]) s.ev.emit("download-progress", { percent: p });
+    expect(s.published.map((x) => (x as { percent: number }).percent)).toEqual([1, 2]);
+  });
+
+  it("downloaded without a click is ready; idle install only with auto on", async () => {
+    const s = setup({ auto: false });
+    avail(s);
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    expect(s.c.state().phase).toBe("ready");
+    await s.c.tryInstall();
+    expect(s.u.quitAndInstall).not.toHaveBeenCalled();
+
+    const t = setup({ idle: false });
+    t.ev.emit("update-downloaded", { version: "2.0.0" });
+    await t.c.tryInstall();
+    expect(t.u.quitAndInstall).not.toHaveBeenCalled();
+    const v = setup();
+    v.ev.emit("update-downloaded", { version: "2.0.0" });
+    await v.c.tryInstall();
+    expect(v.u.quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
+  it("install from ready with nothing running: no confirm, installs once", async () => {
+    const s = setup();
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    await s.c.install();
+    await s.c.install();
+    expect(s.d.confirm).not.toHaveBeenCalled();
+    expect(s.d.beforeInstall).toHaveBeenCalledTimes(1);
+    expect(s.c.state().phase).toBe("installing");
+    expect(s.published.at(-1)?.phase).toBe("installing");
+    expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
+    expect(s.u.quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
+  it("declined confirm leaves everything alone", async () => {
+    const s = setup({ running: 2, confirm: false });
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    const before = s.c.state();
+    expect(await s.c.install()).toEqual(before);
+    expect(s.d.confirm).toHaveBeenCalled();
+    expect(s.u.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it("install from available downloads, then installs without a second confirm", async () => {
+    const s = setup({ auto: false, running: 1 });
+    await s.c.check();
+    avail(s);
+    const r = await s.c.install();
+    expect(r).toMatchObject({ phase: "downloading", installAfter: true });
+    expect(s.u.downloadUpdate).toHaveBeenCalledTimes(1);
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
+    expect(s.d.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("install twice while downloading downloads once; idle ticks do nothing", async () => {
+    const s = setup({ auto: false });
+    avail(s);
+    await s.c.install();
+    await s.c.install();
+    expect(s.u.downloadUpdate).toHaveBeenCalledTimes(1);
+    await s.c.tryInstall();
+    expect(s.u.quitAndInstall).not.toHaveBeenCalled();
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    await s.c.tryInstall();
+    expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
+  });
+
+  it("a click joins a running background download", async () => {
+    const s = setup();
+    avail(s);
+    await s.c.install();
+    expect(s.u.downloadUpdate).toHaveBeenCalledTimes(1);
+    expect(s.c.state()).toMatchObject({ phase: "downloading", installAfter: true });
+  });
+
+  it("errors: click-started shows error and retries; background ones are only logged", async () => {
+    const s = setup({ auto: false });
+    s.ev.emit("error", new Error("offline"));
+    expect(s.c.state().phase).toBe("none");
+    expect(s.d.log).toHaveBeenCalled();
+    avail(s);
+    await s.c.install();
+    s.ev.emit("error", new Error("boom"));
+    expect(s.c.state()).toMatchObject({ phase: "error", message: "boom", downloaded: false });
+    await s.c.install();
+    expect(s.u.downloadUpdate).toHaveBeenCalledTimes(2);
+    expect(s.c.state()).toMatchObject({ phase: "downloading", installAfter: true });
+  });
+
+  it("a failed background download goes back to available", () => {
+    const s = setup();
+    avail(s);
+    s.ev.emit("error", new Error("x"));
+    expect(s.c.state()).toEqual({ phase: "available", version: "2.0.0" });
+  });
+
+  it("a failed install goes back to error with downloaded", async () => {
+    const s = setup();
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    await s.c.install();
+    s.ev.emit("error", new Error("no installer"));
+    expect(s.c.state()).toMatchObject({ phase: "error", downloaded: true });
+    expect(s.d.installFailed).toHaveBeenCalled();
+  });
+
+  it("download rejecting with no finished check checks then downloads again", async () => {
+    const s = setup({ auto: false });
+    avail(s);
+    s.u.downloadUpdate.mockRejectedValueOnce(new Error("Please check update first"));
+    await s.c.install();
+    await vi.waitFor(() => expect(s.u.downloadUpdate).toHaveBeenCalledTimes(2));
+    expect(s.u.checkForUpdates).toHaveBeenCalledTimes(1);
+  });
+});

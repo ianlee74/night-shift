@@ -101,10 +101,16 @@ rights, and adds the `ns` command to your PATH (with tab completion in PowerShel
 
 The window has no Windows frame. Its title bar shows the Night Shift logo and name on the left;
 drag the empty part to move the window, and double-click it to maximize or restore. On the right
-are the **Show the Assistant** / **Hide the Assistant** button (a window with a panel on its
+are an **Update Now** button (only when a newer version is available; see below), the **Show the Assistant** / **Hide the Assistant** button (a window with a panel on its
 right, filled in while the Assistant is open), then **Minimize**, **Maximize** (**Restore** when
 maximized) and **Close**. Close quits Night Shift, and asks first when steps are running. Below
 the title bar is the side menu: **Project**, then Home, Work, Pipelines, Spend, Settings and Help.
+
+When a newer version is available, **Update Now** appears in the title bar before the Assistant
+button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
+first when steps are running, then installs and restarts Night Shift. Running steps pick up
+again after the restart. If the update fails, the button stays and you can press it again;
+its tooltip says what went wrong. Only the installed app updates, never a development build.
 
 ### First run
 
@@ -1611,8 +1617,10 @@ steps pick the skills they may use under **Skills it may use** (see
 - **Theme:** Dark, Light or Follow Windows.
 - **Global pause:** **Pause all work** / **Resume all**.
 - **Starting and updates:** **Start Night Shift when I sign in to this PC** (it starts minimized
-  and runs nothing until a pipeline is started) and **Update automatically** (downloads in the
-  background, installs when nothing is running).
+  and runs nothing until a pipeline is started) and **Update automatically**. On: it downloads in
+  the background and installs when nothing is running. Off: it checks only, and nothing
+  downloads until you press **Update Now** in the title bar. An update that is downloaded but
+  not yet installed installs the next time Night Shift quits.
 - **Steps at once:** the most steps that run at the same time across all pipelines on this
   computer (1 to 32, default 4). More finishes sooner but uses more of the PC and more AI at once.
   Running steps finish; the rest wait for a free slot.
