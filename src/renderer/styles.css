@@ -395,44 +395,176 @@ h3 {
   color: #fff;
 }
 .side {
-  width: 190px;
+  width: 72px;
   flex: none;
   background: var(--side);
   border-right: 1px solid var(--border);
-  padding: 14px 10px;
+  padding: 12px 5px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-.brand {
-  font-weight: 600;
-  padding: 4px 10px 14px;
-  display: flex;
   align-items: center;
-  gap: 8px;
-}
-.project-pick {
-  display: flex;
-  flex-direction: column;
   gap: 4px;
-  padding: 2px 4px 12px;
-}
-.project-pick select {
-  width: 100%;
+  overflow: hidden;
 }
 .nav {
-  text-align: left;
+  position: relative;
+  width: 60px;
+  height: 56px;
+  flex: none;
   border: none;
+  border-radius: 10px;
   background: transparent;
+  color: var(--dim);
+  padding: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background 0.12s, color 0.12s;
+}
+.nav:hover {
+  background: var(--raised);
+  color: var(--text);
 }
 .nav.on {
   background: var(--panel);
   color: var(--accent);
 }
-.nav .badge {
-  margin-left: auto;
+.nav.on::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+.nav-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.nav-label {
+  font-size: 11px;
+  line-height: 1;
+}
+.nav .nav-bubble {
+  position: absolute;
+  top: -6px;
+  right: -10px;
+  margin: 0;
+  min-width: 16px;
+  padding: 1px 4px;
+  font-size: 10px;
+  text-align: center;
+}
+.nav:focus-visible,
+.proj-avatar:focus-visible,
+.proj-opt:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.proj-wrap {
+  position: relative;
+  padding-bottom: 10px;
+}
+.proj-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: var(--raised);
+  color: var(--dim);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+.proj-avatar.has {
+  color: var(--text);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.proj-pop {
+  position: fixed;
+  left: 78px;
+  top: 52px;
+  z-index: 50;
+  min-width: 220px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.proj-head {
+  padding: 4px 8px;
+}
+.proj-opt {
+  text-align: left;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.proj-opt:hover,
+.proj-opt:focus-visible {
+  background: var(--raised);
+}
+.proj-opt.on {
+  color: var(--accent);
+}
+.proj-check {
+  width: 14px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.proj-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 2px;
+}
+.top-project {
+  font-size: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav {
+    transition: none;
+  }
+}
+/* The rail is too narrow for the AI limits' bars: one dot per account. */
+.rail .limits-meter {
+  margin-top: 0;
+  padding: 6px 0;
+  align-items: center;
+  width: 100%;
+}
+.rail .limits-head,
+.rail .limits-row .limit-bar,
+.rail .limits-row > .small:not(.limits-name),
+.rail .limits-name > span:not(.limit-dot) {
+  display: none;
+}
+.rail .limits-row {
+  padding: 4px;
+  align-items: center;
+}
+.rail .limit-dot {
+  display: inline-block;
+  margin: 0;
+}
+.rail .limits-meter > .link {
+  font-size: 10px;
 }
 .limits-meter {
   margin-top: auto;
@@ -529,8 +661,11 @@ h3 {
 }
 .side-foot {
   margin-top: auto;
-  font-size: 12px;
-  padding: 8px 10px 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 .main {
   flex: 1;
