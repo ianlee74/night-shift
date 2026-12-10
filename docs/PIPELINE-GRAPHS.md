@@ -331,7 +331,7 @@ an item silently), worker prompt history and prompt files, a pipeline's per-conn
 
 - Home: one row per pipeline from `pipeline.overview` (Start/Stop, a strip of the last hour that
   pulses, in flight, needs you, today, average cost); a row opens the canvas.
-- Pipelines: the list plus New (example, Design a pipeline… in the Assistant, import, empty). The canvas
+- Pipelines: the list plus a New pipeline wizard (describe it to the Assistant, example, empty, copy, import). The canvas
   (`pipeline/GraphCanvas.tsx`) draws triggers and steps at their x/y with a port per output and
   lines between them (`pipeline/geometry.ts`: one curve when it misses every other box, otherwise
   along a free lane between the boxes, the nearest above or below that crosses fewest lines already

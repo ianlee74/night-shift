@@ -44,7 +44,7 @@ export function FirstRun() {
             <b>Make your first pipeline</b>
             <span className="dim small">Start from an example, or describe what you want and design one. New pipelines always arrive Stopped.</span>
           </div>
-          <button onClick={() => nav.go("pipelines")} data-testid="first-run-pipeline">
+          <button onClick={() => nav.go("pipelines", { new: "1" })} data-testid="first-run-pipeline">
             Start from an example or design one
           </button>
         </li>

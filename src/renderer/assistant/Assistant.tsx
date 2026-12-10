@@ -34,8 +34,8 @@ import "./assistant.css";
  * With a project chosen in the side menu, /status, /work, /needs and the figures sent with a
  * question or /analyze follow it, and a line under the header says so.
  *
- * /design-pipeline turns the open conversation into a pipeline design; Pipelines → Design a
- * pipeline… starts a new conversation designing (or uses the open one if nothing's been typed in it);
+ * /design-pipeline turns the open conversation into a pipeline design; Pipelines → New pipeline →
+ * Describe it to the Assistant starts a new conversation designing (or uses the open one if nothing's been typed in it);
  * and when the owner asks the Assistant for a new pipeline, its answer carries a brief, and the
  * conversation turns into a design started with that brief. Designing: from then on what's typed goes to the designer's AI (the host's design chat, given the
  * conversation so far), and its draft shows as a card with Import. Slash commands still work; Stop
@@ -593,15 +593,27 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     note(`Started designing a pipeline, with this brief:\n\n${h.design}`);
     await designSay(h.design);
   };
-  /** Pipelines → Design a pipeline…: a new conversation, designing (unless the open one is still empty). */
-  const designAnew = useCallback(() => {
-    const s = session.current;
-    if (s.entries.some((x) => x.kind === "you") || asked.current === s) {
-      show(newSession());
-      add({ kind: "design", on: true });
-      input.current?.focus();
-    } else startDesign();
-  }, [show, add, startDesign]);
+  /** The latest designSay, for callers memoised before it exists. */
+  const say = useRef<(msg: string) => Promise<void>>(async () => {});
+  /**
+   * Pipelines → New pipeline → Describe it to the Assistant: a new conversation, designing (unless the
+   * open one is still empty). A brief written in the wizard is sent once, as the first message.
+   */
+  const designAnew = useCallback(
+    (brief?: string) => {
+      const s = session.current;
+      if (s.entries.some((x) => x.kind === "you") || asked.current === s) {
+        show(newSession());
+        add({ kind: "design", on: true });
+        input.current?.focus();
+      } else startDesign();
+      if (brief?.trim()) {
+        add({ kind: "you", text: brief.trim() });
+        void say.current(brief.trim());
+      }
+    },
+    [show, add, startDesign],
+  );
   useEffect(() => onDesignInAssistant(designAnew), [designAnew]);
 
   /** This conversation's design chat on the host: the one it has if that's still running, or a new one given the conversation and draft so far. */
@@ -689,6 +701,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       setAsking(false);
     }
   };
+  say.current = designSay;
   // A plain word on what the designer is doing, from the tool it called.
   useEffect(() => {
     if (!replying) return;
@@ -1147,7 +1160,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     void submit(value);
   };
 
-  // Pipelines → Copy a pipeline…: a new conversation, asked once that pipeline's canvas is open (so the
+  // Pipelines → New pipeline → Copy a pipeline: a new conversation, asked once that pipeline's canvas is open (so the
   // answer sees it in the editor and can offer changes to it). Dropped if the canvas doesn't open soon.
   const [askAbout, setAskAbout] = useState<(AskAbout & { until: number }) | null>(null);
   useEffect(

@@ -1,0 +1,72 @@
+/* Pipelines → New pipeline: the tiles, the summary and the shrink-to-fit preview. */
+.np-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.np-cols:has(.np-pv) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.np-cols:has(.np-pv.wide) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.np-cols:has(.np-pv.hidden) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.np-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.np-examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.np-tiles .tile,
+.np-examples .tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+}
+.np-summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0 0 12px;
+}
+.np-summary dt {
+  color: var(--dim);
+}
+.np-summary dd {
+  margin: 0;
+}
+.np-pv {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  min-width: 0;
+}
+.np-pv-box {
+  margin-top: 8px;
+  overflow: hidden;
+  max-height: 520px;
+}
+.np-pv-box .gc {
+  overflow: hidden;
+  pointer-events: none;
+  border: 0;
+}
+.np-pv-box.tiny .gc-sub,
+.np-pv-box.tiny .gc-port-label {
+  visibility: hidden;
+}
+.np-pv-empty {
+  margin-top: 8px;
+  padding: 40px 12px;
+  text-align: center;
+}

@@ -779,8 +779,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, with the items behind each count on hover: `pipeline.live` returns `items` beside `live`; items per line,
   time and cost per step) and **Edit** (add steps from the Add panel on the left of the canvas, by click or by dragging a kind onto the canvas; draw lines, Auto-arrange, an inspector per step; Save
   checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
-  **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
-  opens the Assistant in design mode (below). **Copy a pipeline…** calls `pipeline.copy`, opens the
+  **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and the **New pipeline** wizard (`pipeline/NewPipeline.tsx`: Start, Details, Review, with a shrink-to-fit preview; nothing is written until the last button; Home's first run opens it with the `new` param). Its **Describe it to the Assistant** start opens the Assistant in design mode (below) and sends the optional brief (`designInAssistant(brief)`) once. **Copy a pipeline** calls `pipeline.copy`, opens the
   copy in Edit and, when it went to another project, asks the Assistant (`askInAssistant`: a new
   conversation, sent once that canvas is open so the editor's pipeline is attached) to review it
   for the new project.
@@ -832,7 +831,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   plus `editor`, so one combined change is offered; when the editor config can't be sent
   (too large, secret-shaped) the answer has `changesOff` instead.
 - **Designing a pipeline** is a mode of an Assistant conversation, started by `/design-pipeline`
-  (a skill of kind `design`) in the open conversation; by Pipelines → Design a pipeline…
+  (a skill of kind `design`) in the open conversation; by Pipelines → New pipeline → Describe it to the Assistant
   (`designInAssistant` in `lib.ts`, which the shell and the panel listen for) in a new one, unless
   nothing's been typed in the open one; or by `assistant.ask` returning a `design` brief (its
   schema's `design` field, filled when the owner asks for a new pipeline to be made), which turns
