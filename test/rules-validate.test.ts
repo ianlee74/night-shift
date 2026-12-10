@@ -11,6 +11,8 @@ describe("rules", () => {
     expect(testRule("pr.state == 'merged' and not draft", env({ pr: { state: "merged" }, draft: false }))).toBe(true);
     expect(testRule("count > 2 or title contains 'urgent'", env({ count: 1, title: "very urgent" }))).toBe(true);
     expect(testRule("title startsWith 'Re:'", env({ title: "Fw: x" }))).toBe(false);
+    expect(testRule("result.blocked == false", env({ result: { blocked: false } }))).toBe(true);
+    expect(testRule("result.blocked == false", env({ result: { blocked: true } }))).toBe(false);
     expect(testRule("len(labels) >= 2", env({ labels: ["a", "b"] }))).toBe(true);
     expect(testRule("lower(app) == 'reckless'", env({ app: "Reckless" }))).toBe(true);
     expect(testRule("exists(missing)", env({}))).toBe(false);

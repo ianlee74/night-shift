@@ -1,8 +1,9 @@
 import { defineConnector, type ConnectorImpl, type IntakeItem } from "../sdk/index.js";
-import { sharedGitHub, type GitHub, type Issue, type PullRequest } from "../github/client.js";
+import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type PullRequest } from "../github/client.js";
 import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/pr.js";
 import { reposIn, scopeOf, triggerQuery } from "../shared/github-search.js";
-import { NEEDS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
+import { linkIssues, listIssueLinks, unlinkIssues, type LinkHost, type LinkInput } from "../codehost/links.js";
+import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
 export type { RepoEntry };
 
@@ -79,7 +80,7 @@ export function normaliseConfig(raw: any): GitHubConfig {
 }
 
 /** How the code-host tools name things on GitHub. */
-const WORDS = { host: "GitHub", issue: "issue", labels: "labels", repo: "owner/name", where: "a repo" };
+const WORDS = { host: "GitHub", issue: "issue", labels: "labels", repo: "owner/name", where: "a repo", relations: { ...RELATIONS, child: "Child (sub-issue)" } };
 
 export default defineConnector({
   kind: "connector",
@@ -226,6 +227,26 @@ export default defineConnector({
       url: i.url,
       created_at: i.created_at,
     });
+    /** Links between issues, for the link tools. */
+    const linkHost: LinkHost<{ ref: string; url: string; repo: string; number: number }> = {
+      async issue(ref) {
+        const p = refIn(ref);
+        const i = await (await gh()).getIssue(p.repo, p.number);
+        const full = refOf(p.repo, p.number);
+        if (i.isPR) throw new Error(`${full} is a pull request: only issues can be linked`);
+        return { ref: full, url: i.url, repo: p.repo, number: p.number };
+      },
+      async links(i, relation) {
+        const found = await (await gh()).issueLinks(i.repo, i.number, relation);
+        return found.map((l) => {
+          // Another project's issue: that it's linked, and whether it's done, but not what it's about.
+          const inside = !scoped || cfg.repos.some((r) => r.repo.toLowerCase() === l.repo.toLowerCase());
+          return { relation: l.relation, ref: refOf(l.repo, l.number), title: inside ? l.title : null, state: l.state, url: inside ? l.url : null };
+        });
+      },
+      add: async (from, relation, to, oldParent) => (await gh()).linkIssues(relation as IssueRelation, from, to, !!oldParent),
+      remove: async (from, relation, to) => (await gh()).unlinkIssues(relation as IssueRelation, from, to),
+    };
     const prSummary = (p: PullRequest) => ({
       ref: refOf(p.repo, p.number),
       number: p.number,
@@ -413,6 +434,12 @@ export default defineConnector({
             const i = await g.setIssueType(repo, number, a.type);
             return { ref, url: i.url, type: i.type ?? a.type, previous: was, undo: { tool: "set_issue_type", input: { ref, type: was }, summary: was ? `Put back ${ref}'s type ${was}` : `Clear ${ref}'s type` } };
           }
+          case "list_issue_links":
+            return listIssueLinks(linkHost, a.ref);
+          case "link_issues":
+            return linkIssues(linkHost, a as LinkInput);
+          case "unlink_issues":
+            return unlinkIssues(linkHost, a as LinkInput);
           case "assign":
           case "unassign": {
             const { repo, number } = refIn(a.ref);

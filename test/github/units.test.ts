@@ -112,6 +112,45 @@ describe("GitHub client limits", () => {
     expect(capped.complete).toBe(false);
   });
 
+  it("links issues through the sub-issue, dependency and related APIs, the right way round", async () => {
+    const issue = (n: number) => ({ id: n * 100, node_id: `I_${n}`, number: n, title: `T${n}`, state: "open", created_at: "x", closed_at: null, labels: [], assignees: [], html_url: `u${n}`, repository_url: "https://api.github.com/repos/o/r" });
+    const { gh, seen } = client((url, init) => {
+      if (url.endsWith("/graphql"))
+        return String(init.body).includes("mutation") ? json({ data: {} }) : json({ data: { repository: { issue: { duplicateOf: null, relatesTo: { nodes: [{ number: 8, title: "T8", state: "CLOSED", url: "u8", repository: { nameWithOwner: "o/x" } }] } } } } });
+      if (init.method && init.method !== "GET") return json({});
+      if (url.endsWith("/parent")) return json({ message: "No parent issue found" }, 404);
+      if (url.includes("/blocked_by")) return json([issue(2)]);
+      if (url.includes("/blocking")) return json([]);
+      if (url.includes("/sub_issues")) return json([issue(6)]);
+      return json(issue(Number(/issues\/(\d+)$/.exec(url)![1])));
+    });
+    const g = await gh;
+    expect((await g.issueLinks("o/r", 1)).map((l) => [l.relation, `${l.repo}#${l.number}`, l.state])).toEqual([
+      ["blocked_by", "o/r#2", "open"],
+      ["child", "o/r#6", "open"],
+      ["related", "o/x#8", "closed"],
+    ]);
+    const before = seen.length;
+    await g.issueLinks("o/r", 1, "blocked_by");
+    expect(seen.length).toBe(before + 1);
+
+    const last = () => {
+      const { url, init } = seen.at(-1)!;
+      return [init.method, url.replace(/^https:\/\/[^/]+/, ""), init.body ? JSON.parse(String(init.body)) : undefined];
+    };
+    const [one, two] = [{ repo: "o/r", number: 1 }, { repo: "o/x", number: 2 }];
+    await g.linkIssues("blocked_by", one, two);
+    expect(last()).toEqual(["POST", "/repos/o/r/issues/1/dependencies/blocked_by", { issue_id: 200 }]);
+    await g.unlinkIssues("blocked_by", one, two);
+    expect(last()).toEqual(["DELETE", "/repos/o/r/issues/1/dependencies/blocked_by/200", undefined]);
+    await g.linkIssues("parent", one, two, true);
+    expect(last()).toEqual(["POST", "/repos/o/x/issues/2/sub_issues", { sub_issue_id: 100, replace_parent: true }]);
+    await g.unlinkIssues("parent", one, two);
+    expect(last()).toEqual(["DELETE", "/repos/o/x/issues/2/sub_issue", { sub_issue_id: 100 }]);
+    await g.linkIssues("related", one, two);
+    expect((last()[2] as any).variables).toEqual({ a: "I_1", b: "I_2" });
+  });
+
   it("lists a repo's enabled issue types (a user's repos too) and sets one by name", async () => {
     const { gh, seen } = client((url, init) => {
       if (url.includes("/repos/me/r/issue-types") || url.includes("/repos/acme/r/issue-types"))

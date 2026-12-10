@@ -190,6 +190,8 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `co_author` (reads): Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null.
 - `get_issue` (reads): Reads an issue: title, body, type, labels, assignees, state.
   - `ref` (Ref; text; required)
+- `list_issue_links` (reads): Lists an issue's links to others (blocked_by, parent, child…), each with the other's title and state. blocked is true while one that blocks it is open.
+  - `ref` (Ref; text; required)
 - `list_comments` (reads): Lists an issue's or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.
   - `ref` (Ref; text; required)
   - `access` (Access; true or false)
@@ -225,6 +227,15 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `set_issue_type` (writes): Sets an issue's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where GitHub allows. Cancelling the item puts the old type back.
   - `ref` (Ref; text; required)
   - `type` (Type; text; required)
+- `link_issues` (writes): Links an issue to another. relation is what the other (to) is to it: blocked_by, blocks, parent, child, related. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An issue has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.
+  - `ref` (Ref; text; required)
+  - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child (sub-issue)), `"related"` (Related); required): What the other issue (to) is to this one.
+  - `to` (To; text; required): The other issue.
+  - `replace` (Replace; true or false; default `false`): For parent and child: move it when it already has another parent.
+- `unlink_issues` (writes): Removes a link link_issues makes (no error when it isn't there). Cancelling the item puts it back.
+  - `ref` (Ref; text; required)
+  - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child (sub-issue)), `"related"` (Related); required): What the other issue (to) is to this one.
+  - `to` (To; text; required): The other issue.
 - `assign` (writes): Assigns people to an issue or PR (default: the connector's own login).
   - `ref` (Ref; text; required)
   - `logins` (Logins; list of string)
@@ -308,6 +319,8 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `co_author` (reads): Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null.
 - `get_issue` (reads): Reads an work item: title, body, type, tags, assignees, state.
   - `ref` (Ref; text; required)
+- `list_issue_links` (reads): Lists an work item's links to others (blocked_by, parent, child…), each with the other's title and state. blocked is true while one that blocks it is open.
+  - `ref` (Ref; text; required)
 - `list_comments` (reads): Lists an work item's or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.
   - `ref` (Ref; text; required)
   - `access` (Access; true or false)
@@ -343,6 +356,15 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `set_issue_type` (writes): Sets an work item's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where Azure DevOps allows. Cancelling the item puts the old type back.
   - `ref` (Ref; text; required)
   - `type` (Type; text; required)
+- `link_issues` (writes): Links an work item to another. relation is what the other (to) is to it: blocked_by, blocks, parent, child, related, duplicate_of, duplicated_by, tests, tested_by, affects, affected_by. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An work item has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.
+  - `ref` (Ref; text; required)
+  - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child), `"related"` (Related), `"duplicate_of"` (Duplicate of), `"duplicated_by"` (Duplicate (the other one is)), `"tests"` (Tests), `"tested_by"` (Tested by), `"affects"` (Affects), `"affected_by"` (Affected by); required): What the other work item (to) is to this one.
+  - `to` (To; text; required): The other work item.
+  - `replace` (Replace; true or false; default `false`): For parent and child: move it when it already has another parent.
+- `unlink_issues` (writes): Removes a link link_issues makes (no error when it isn't there). Cancelling the item puts it back.
+  - `ref` (Ref; text; required)
+  - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child), `"related"` (Related), `"duplicate_of"` (Duplicate of), `"duplicated_by"` (Duplicate (the other one is)), `"tests"` (Tests), `"tested_by"` (Tested by), `"affects"` (Affects), `"affected_by"` (Affected by); required): What the other work item (to) is to this one.
+  - `to` (To; text; required): The other work item.
 - `assign` (writes): Assigns people to an work item or PR (default: the connector's own login).
   - `ref` (Ref; text; required)
   - `logins` (Logins; list of string)
