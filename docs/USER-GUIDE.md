@@ -2001,8 +2001,9 @@ looks efficient); a suggested change wasn't a valid pipeline (a line under the a
 the pipeline is too large to send whole, or holds something shaped like a secret, so no change could
 be offered and you make the edits by hand.
 
-**When nothing is analysed.** If no item has finished on this version yet, the Assistant says so
-and makes no AI call: run some items, or a test item, and try again. A few items give noisy
+**When nothing is analysed.** If no real item has finished on this version yet, the Assistant says so
+and makes no AI call: let some items run, then try again. Test items don't count toward this (the
+message says how many ran), and neither do items still running or waiting for you. A few items give noisy
 figures, and the AI is told to say so.
 
 ### Designing a pipeline with the Assistant

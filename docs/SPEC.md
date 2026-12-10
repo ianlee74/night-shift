@@ -830,8 +830,10 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   `exportDoc` adds a top-level `versions` map; import reads major.minor from it.
 - **AI Analysis** is the built-in skill `/ai-analysis` (the canvas's **AI Analysis** button calls
   `askInAssistant({pipeline, text: "/ai-analysis"})`). The renderer first runs the read command
-  `pipeline.analysis-data` (`Runs.versionAnalysis(pipeline, graphHash(saved))`: pure SQL over all
-  `graph_versions` rows with that hash, so A→B→A counts both A's; test items, `origin_ref` `test-…`,
+  `pipeline.analysis-data` (`Runs.versionAnalysis(pipeline, saved)`: matches every `graph_versions` row whose
+  `graphHash(normalize(parse(data)))` equals the saved pipeline's (recomputed per build, not the stored
+  `hash` column, which is written once and goes stale when schema defaults or migrations change; a row
+  that won't parse falls back to its stored hash), so A→B→A counts both A's; test items, `origin_ref` `test-…`,
   are counted apart; Ask me waits come from the gap between a `needs_you` step run and the next on
   the same branch). With nothing finished it stops, with no AI call. Otherwise one `assistant.ask`
   carries `pipeline.analysis-data`, `models.prices` (compact price list, async) and `models.routing`,
