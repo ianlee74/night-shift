@@ -1,5 +1,5 @@
 import { useContext, useMemo, useState, type ReactNode } from "react";
-import { Err, Field, Suggestions, type JsonSchema } from "../../components";
+import { Err, Field, SettingChoices, Suggestions, type JsonSchema, type SettingChoiceSet } from "../../components";
 import { applies } from "../../../shared/form";
 import { call, useAction, useCall } from "../../lib";
 
@@ -186,6 +186,55 @@ export function SlackChannels({ connector, type, reload = 0, children }: { conne
     [on, list.data, outer],
   );
   return <Suggestions.Provider value={value}>{children}</Suggestions.Provider>;
+}
+
+interface AdoTypes {
+  types: { name: string; description: string; projects: string[]; inAll: boolean }[];
+  projects: string[];
+  skipped: string[];
+  truncated: boolean;
+}
+
+/**
+ * Fills the Azure DevOps "New work item type" dropdown with the types of the organization's
+ * projects. Only looks them up once the connector is saved; mount it only where the field is shown.
+ */
+export function AdoWorkItemTypes({ connector, type, saved, reload = 0, children }: { connector: string | null; type?: string; saved: boolean; reload?: number; children: ReactNode }) {
+  const on = !!connector && type === "azure-devops";
+  const list = useCall<AdoTypes>(on && saved ? "azure-devops.work-item-types" : null, { id: connector, reload }, ["config.changed"]);
+  const outer = useContext(SettingChoices);
+  const failed = list.error;
+  const d = list.data;
+  const value = useMemo(() => {
+    if (!on) return outer;
+    let set: SettingChoiceSet;
+    if (!saved) set = { choices: [], state: "unavailable", note: "Saved connectors list their work item types here." };
+    else if (failed) set = { choices: [], state: "error", note: `Couldn't look up work item types: ${failed}. Type one, e.g. Bug.` };
+    else if (!d) set = { choices: [], state: "loading" };
+    else if (!d.types.length) set = { choices: [], state: "unavailable", note: "No work item types found (no repos in this organization?). Type one, e.g. Bug." };
+    else {
+      const n = d.projects.length;
+      const help = [
+        `From the projects of the repos this organization has (${n} project${n === 1 ? "" : "s"}).`,
+        d.skipped.length ? `Some projects couldn't be read: ${d.skipped.join(", ")}.` : "",
+        d.truncated ? "Only the first 25 projects were checked." : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      set = {
+        state: "ready",
+        help,
+        choices: d.types.map((t) => ({
+          value: t.name,
+          label: t.inAll ? t.name : `${t.name} (only in ${t.projects.join(", ")})`,
+          hint: t.inAll ? t.description : `only in ${t.projects.join(", ")}`,
+          partial: !t.inAll,
+        })),
+      };
+    }
+    return { ...outer, adoWorkItemType: set };
+  }, [on, saved, failed, d, outer]);
+  return <SettingChoices.Provider value={value}>{children}</SettingChoices.Provider>;
 }
 
 /**

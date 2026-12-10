@@ -303,11 +303,64 @@ export function ModelPick({ value, models, blank, empty, label, onChange }: { va
   );
 }
 
+/**
+ * Values a `suggest` field picks from in a real dropdown, by its `suggest` name, with how the lookup
+ * went. Fields whose name has no entry here are unaffected. `loading` locks the dropdown;
+ * `error` and `unavailable` leave the ordinary text box, with `note` under it.
+ */
+export type SettingChoice = { value: string; label: string; hint?: string; /** Not available everywhere: shown in the label. */ partial?: boolean };
+export type SettingChoiceSet = { choices: SettingChoice[]; state: "loading" | "ready" | "error" | "unavailable"; note?: string; help?: string };
+export const SettingChoices = createContext<Record<string, SettingChoiceSet> | null>(null);
+
+/** A setting picked from a looked-up list; a saved value not on it stays as "(saved…)"; "Type another…" gives a text box. */
+export function ChoicePick({ value, set, blank, label, onChange, def }: { value: string | undefined; set: SettingChoiceSet; blank: string; label: string; onChange(v: string | undefined): void; def: string }) {
+  const [typing, setTyping] = useState(false);
+  const v = value ?? "";
+  if (set.state === "loading")
+    return (
+      <select aria-label={label} disabled>
+        <option>Looking up work item types…</option>
+      </select>
+    );
+  if (set.state !== "ready" || typing)
+    return (
+      <>
+        <input value={v} placeholder={blank} aria-label={label} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
+        {set.state === "ready" ? (
+          <span className="field-help dim">
+            <a href="#" onClick={(e) => (e.preventDefault(), setTyping(false))}>Pick from the list</a>
+          </span>
+        ) : (
+          set.note && <span className="field-help dim">{set.note}</span>
+        )}
+      </>
+    );
+  const names = set.choices.map((c) => c.value.toLowerCase());
+  const d = set.choices.find((c) => c.value.toLowerCase() === def.toLowerCase());
+  const missingDefault = !d ? `Default: ${def} (not in your projects; pick one)` : d.partial ? `Default: ${def} (${d.hint ?? "not in every project"})` : blank;
+  return (
+    <>
+      <select aria-label={label} value={v} onChange={(e) => (e.target.value === "\u0000other" ? setTyping(true) : onChange(e.target.value || undefined))}>
+        <option value="">{missingDefault}</option>
+        {v && !names.includes(v.toLowerCase()) && <option value={v}>{`${v} (saved; not found in your projects)`}</option>}
+        {set.choices.map((c) => (
+          <option key={c.value} value={c.value} title={c.hint}>
+            {c.label}
+          </option>
+        ))}
+        <option value={"\u0000other"}>Type another…</option>
+      </select>
+      {!v && (!d || d.partial) && <span className="field-help warn">Making a work item as "{def}" will fail in projects that don't have that type. Pick one.</span>}
+    </>
+  );
+}
+
 function SchemaField({ name, schema, required, value, onChange }: { name: string; schema: JsonSchema; required: boolean; value: unknown; onChange(v: unknown): void }) {
   const s = unwrap(schema);
   const suggest = (schema.suggest ?? s.suggest) as string;
   const suggestions = useContext(Suggestions)[suggest] ?? [];
   const modelChoices = useContext(ModelChoices);
+  const settingChoices = useContext(SettingChoices);
   const label = `${labelOf(name, schema)}${required && s.default === undefined ? " *" : ""}`;
   const help = schema.description ?? s.description;
   const widget = widgetOf(name, schema);
@@ -362,6 +415,13 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
         return (
           <Field label={label} help={help}>
             <ModelPick value={value as string | undefined} models={modelChoices.models} empty={modelChoices.empty} blank={placeholder ?? "Not set"} label={label} onChange={onChange} />
+          </Field>
+        );
+      if (widget === "text" && settingChoices?.[suggest])
+        return (
+          <Field label={label} help={help}>
+            <ChoicePick value={value as string | undefined} set={settingChoices[suggest]!} blank={placeholder ?? "Not set"} def={String(s.default ?? "")} label={label} onChange={onChange} />
+            {settingChoices[suggest]!.help && <span className="field-help dim">{settingChoices[suggest]!.help}</span>}
           </Field>
         );
       return (

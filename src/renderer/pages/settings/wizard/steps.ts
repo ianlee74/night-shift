@@ -143,7 +143,7 @@ export const WIZARDS: Record<string, WizardDef> = {
         id: "work",
         label: "Work items",
         title: "What should new work items be, and how are pull requests merged?",
-        intro: "create_issue makes this work item type; it must exist in your projects' process. Merging is used when a pipeline's action merges a pull request.",
+        intro: "New work items are made as this type: pick one of your projects' types. Merging is used when a pipeline's action merges a pull request.",
         fields: ["workItemType", "mergeMethod"],
       },
     ],
