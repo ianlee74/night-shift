@@ -275,7 +275,10 @@ try {
     await page.getByTestId(`work-row-${w.id}`).click();
     await page.getByTestId("work-path").waitFor();
     await page.getByTestId("work-tab-steps").click();
-    await page.getByTestId(`step-run-${shown.steps[0].id}`).click();
+    // Back-to-back repeats fold into one row; open it when the run we want is inside one.
+    const firstRun = page.getByTestId(`step-run-${shown.steps[0].id}`);
+    if (!(await firstRun.count())) await page.locator('[data-testid^="step-group-"]').first().click();
+    await firstRun.click();
     await page.getByTestId(`step-detail-${shown.steps[0].id}`).waitFor();
     await page.screenshot({ path: path.join(shots, "work-item.png") });
 
