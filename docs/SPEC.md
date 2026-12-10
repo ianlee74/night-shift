@@ -615,7 +615,8 @@ ids.
   renderer draws the title bar and drives minimize/maximize/close over `ns:window`, with close
   going through the same confirm), single-instance lock, close = quit
   (with a confirm when steps are running), login item (`--hidden` starts minimized), notifications,
-  secrets (Electron `safeStorage`), updater.
+  secrets (Electron `safeStorage`), updater. `ns:update` (`state` / `install`, same sender check as
+  `ns:window`) serves the title bar's Update Now; main pushes the `update.state` topic.
 - **Host** (`src/host`, a utilityProcess): store, modules, engine, command table, pipe server.
   - Secrets are asked from main per use. They are never sent to the renderer, logged, or passed to
     the CLI.
@@ -691,8 +692,10 @@ settings and the disk the transcripts use; CLI: `ns retention [days] [--logs day
 - `npm run dist` builds a per-user NSIS installer into `dist/`.
   - The installer adds `resources\bin` (`ns.cmd`) to the user's PATH and removes it on uninstall.
   - Bundled skills go in `resources\skills`.
-- The updater checks the GitHub release feed (`ianlee74/night-shift`). It downloads in the
-  background and installs only when nothing is running. Setting: `update.auto`.
+- The updater (`UpdateController`, `src/main/update-state.ts`) always checks the GitHub release
+  feed (`ianlee74/night-shift`). `update.auto` gates the background download and the idle
+  install (only when nothing is running). Update Now in the title bar runs
+  `quitAndInstall(silent, runAfter)` right away, after a confirm when steps are running.
 - Nothing is published from the build; `--publish never` is in the scripts.
 
 ## 9. UI

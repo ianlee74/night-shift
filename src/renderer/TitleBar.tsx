@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import logo from "../../build/icon-small.svg?url";
+import type { UpdateState } from "../shared/update";
 
 /**
  * The window's title bar, drawn by the page because the window has no Windows frame: the logo and
- * name on the left, the Assistant toggle and the minimize, maximize and close buttons on the right.
+ * name on the left, the Update Now button (only while an update is available), the Assistant toggle and the minimize, maximize and close buttons on the right.
  * The empty part drags the window; double-clicking it maximizes.
  */
 export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolean; onAssistant: () => void }) {
@@ -21,6 +22,7 @@ export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolea
       <img className="tb-logo" src={logo} alt="" width={16} height={16} />
       <span className="tb-name">Night Shift</span>
       <span className="grow" />
+      <UpdateButton />
       <button
         className={assistantOpen ? "tb-btn on" : "tb-btn"}
         onClick={onAssistant}
@@ -64,6 +66,36 @@ export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolea
         </div>
       )}
     </header>
+  );
+}
+
+/** "Update Now", shown while a newer version is available. Pressing it updates and restarts. */
+function UpdateButton() {
+  const ns = window.nightShift;
+  const [u, setU] = useState<UpdateState>({ phase: "none" });
+  useEffect(() => {
+    void ns.update?.("state").then((s) => s && setU(s));
+    return ns.on("update.state", (s) => setU(s as UpdateState));
+  }, [ns]);
+  if (u.phase === "none" || u.phase === "installing") return null;
+  const busy = u.phase === "downloading" && u.installAfter;
+  const label = busy ? `Updating… ${u.percent}%` : "Update Now";
+  const tip = busy
+    ? `Downloading Night Shift ${u.version}`
+    : u.phase === "error"
+      ? `The update failed: ${u.message}. Press to try again.`
+      : `Install Night Shift ${u.version} and restart`;
+  return (
+    <button
+      className="tb-update"
+      disabled={busy}
+      onClick={() => void ns.update?.("install").then((s) => s && setU(s))}
+      aria-label={label}
+      title={tip}
+      data-testid="update-now"
+    >
+      {label}
+    </button>
   );
 }
 

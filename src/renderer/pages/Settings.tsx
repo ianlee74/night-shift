@@ -136,7 +136,7 @@ function Running() {
             onChange={(auto) => void act.run(() => call<{ auto: boolean }>("update.set", { auto })).then((r) => r && update.setData(r))}
             label="Update automatically"
           />
-          <div className="dim small">Downloads in the background and installs when nothing is running.</div>
+          <div className="dim small">Downloads in the background and installs when nothing is running. Off: Night Shift still checks, and Update Now in the title bar installs when you choose.</div>
         </div>
       </div>
       <Err error={act.error ?? login.error ?? update.error} />
