@@ -125,8 +125,16 @@ export interface TriggerTimes {
   connector?: string;
 }
 
+export interface LiveItem {
+  id: number;
+  title: string;
+  n: number;
+}
+
 export interface Live {
   live: Record<string, Record<string, number>>;
+  /** Live: the items behind each step's counts (oldest first, capped). */
+  items?: Record<string, Record<string, { items: LiveItem[]; more: number }>>;
   lines: Record<string, number>;
   stats: Record<string, { runs: number; avgMs: number; p90Ms: number; avgUsd: number; p90Usd: number }>;
   problems: Problem[];
