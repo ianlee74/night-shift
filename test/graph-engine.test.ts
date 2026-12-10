@@ -1116,6 +1116,9 @@ describe("trigger countdown and Check now", () => {
     t.e.setPaused(true);
     await expect(t.e.checkTrigger("p", "in")).rejects.toThrow(/paused/);
     t.e.setPaused(false);
+    t.e.setPipelinePaused("p", true);
+    await expect(t.e.checkTrigger("p", "in")).rejects.toThrow(/This pipeline is paused/);
+    t.e.setPipelinePaused("p", false);
     t.e.setRunning("p", false);
     await expect(t.e.checkTrigger("p", "in")).rejects.toThrow(/stopped/);
   });

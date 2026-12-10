@@ -88,6 +88,7 @@ async function main() {
     electron: process.versions.electron ?? null,
     paused: engine.paused,
     pausedProjects: engine.pausedProjects,
+    pausedPipelines: engine.pausedPipelines,
     storage: storage.info,
   });
   const designer = new Designer({ engine, home, table: () => table, publish, bridge });

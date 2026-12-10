@@ -28,7 +28,7 @@ function useStatus() {
   }, []);
   useEffect(() => {
     void refresh();
-    const offs = [window.nightShift.on("app.status", (s) => setStatus(s as AppStatus)), window.nightShift.on("app.ready", () => void refresh())];
+    const offs = [window.nightShift.on("app.status", (s) => setStatus(s as AppStatus)), window.nightShift.on("app.ready", () => void refresh()), window.nightShift.on("app.paused", () => void refresh())];
     return () => offs.forEach((off) => off());
   }, [refresh]);
   return { status, error };
@@ -47,14 +47,25 @@ export function App() {
   // Projects paused on their own. Removed ones are left out.
   const pausedProjects = (status?.pausedProjects ?? []).flatMap((id) => project.projects.filter((x) => x.id === id));
   const herePaused = !!project.id && pausedProjects.some((x) => x.id === project.id);
+  // Pipelines paused on their own, in the chosen project. Removed ones are left out.
+  const pipelineNames = useCall<{ id: string; name: string }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
+  const pausedPipelines = (status?.pausedPipelines ?? []).flatMap((id) => (pipelineNames.data ?? []).filter((x) => x.id === id && project.has(id)));
+  const openPipeline = (pipelineNames.data ?? []).find((x) => x.id === viewing?.pipeline);
+  const openCanPause = !!openPipeline && !(status?.pausedPipelines ?? []).includes(openPipeline.id);
   const [askPause, setAskPause] = useState(false);
   const pause = (id?: string) => {
     setAskPause(false);
     void window.nightShift.call("app.pause", id ? { project: id } : {});
   };
   const resume = (id?: string) => void window.nightShift.call("app.resume", id ? { project: id } : {});
-  // With a project chosen, Pause all asks first: this project, or everything.
-  const togglePause = () => (paused ? resume() : herePaused ? resume(project.id!) : project.id ? setAskPause((v) => !v) : pause());
+  const pausePipeline = (id: string) => {
+    setAskPause(false);
+    void window.nightShift.call("pipeline.pause", { id });
+  };
+  const resumePipeline = (id: string) => void window.nightShift.call("pipeline.resume", { id });
+  // With a project chosen or a pipeline open, Pause all asks first: the pipeline, this project, or everything.
+  const canAsk = !!project.id || openCanPause;
+  const togglePause = () => (paused ? resume() : herePaused ? resume(project.id!) : canAsk ? setAskPause((v) => !v) : pause());
 
   const nav: Nav = useMemo(() => ({ page: where.page, params: where.params, go: (page, params = {}) => setWhere((w) => ({ page, params, n: w.n + 1 })) }), [where]);
 
@@ -140,24 +151,37 @@ export function App() {
                       {x.name} paused · Resume
                     </button>
                   ))}
+              {!paused &&
+                pausedPipelines.map((x) => (
+                  <button key={x.id} className="pause on" onClick={() => resumePipeline(x.id)} title={`${x.name} is paused: nothing new starts in it. Click to resume it.`} data-testid={`resume-pipeline-${x.id}`}>
+                    {x.name} paused · Resume
+                  </button>
+                ))}
               <span className="pause-wrap">
                 <button
                   className={paused || herePaused ? "pause on" : "pause"}
                   onClick={togglePause}
                   disabled={!status}
-                  aria-expanded={project.id && !paused && !herePaused ? askPause : undefined}
+                  aria-expanded={canAsk && !paused && !herePaused ? askPause : undefined}
                   title={herePaused && !paused ? `${project.name} is paused: nothing new starts in its pipelines.` : "Pause: no new work starts. Running turns finish."}
                   data-testid="pause"
                 >
                   {paused ? "Paused · Resume" : herePaused ? `${project.name} paused · Resume` : "Pause all"}
                 </button>
-                {askPause && project.id && !paused && !herePaused && (
+                {askPause && canAsk && !paused && !herePaused && (
                   <div className="pause-ask" role="menu" aria-label="What to pause" data-testid="pause-ask">
-                    <button role="menuitem" onClick={() => pause(project.id!)} data-testid="pause-project">
-                      Pause {project.name} only
-                    </button>
+                    {openCanPause && (
+                      <button role="menuitem" onClick={() => pausePipeline(openPipeline!.id)} data-testid="pause-pipeline-only">
+                        Pause {openPipeline!.name} only
+                      </button>
+                    )}
+                    {project.id && (
+                      <button role="menuitem" onClick={() => pause(project.id!)} data-testid="pause-project">
+                        Pause {project.name} only
+                      </button>
+                    )}
                     <button role="menuitem" onClick={() => pause()} data-testid="pause-everything">
-                      Pause all projects
+                      {project.id ? "Pause all projects" : "Pause everything"}
                     </button>
                     <button role="menuitem" className="ghost" onClick={() => setAskPause(false)}>
                       Cancel
