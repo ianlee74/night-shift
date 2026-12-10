@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Field, JsonField, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../../components";
 import { call, money, ms, useAction, useCall } from "../../lib";
+import { SlackChannels } from "../settings/shared";
 import { GitHubSearch } from "./GitHubSearch";
 import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Tool, type Trigger } from "./types";
 
@@ -301,14 +302,16 @@ function ToolSelect({ connector, value, onChange, access }: { connector?: string
 }
 
 /** A tool's input: the tool's own form when it has one, JSON otherwise. `{field}` fills in item fields. */
-function ToolInput({ connector, tool, value, onChange }: { connector?: string; tool?: string; value: unknown; onChange(v: unknown): void }) {
+function ToolInput({ connector, type, tool, value, onChange }: { connector?: string; type?: string; tool?: string; value: unknown; onChange(v: unknown): void }) {
   const tools = useTools(connector);
   const schema = (tools.data?.find((t) => t.name === tool)?.input ?? null) as JsonSchema | null;
   const [raw, setRaw] = useState(false);
   if (schema?.properties && Object.keys(schema.properties).length && !raw)
     return (
       <>
-        <SchemaForm schema={schema} value={value ?? {}} onChange={onChange} />
+        <SlackChannels key={connector} connector={connector ?? null} type={type}>
+          <SchemaForm schema={schema} value={value ?? {}} onChange={onChange} />
+        </SlackChannels>
         <button className="link small" onClick={() => setRaw(true)}>
           Edit as JSON
         </button>
@@ -593,7 +596,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     </Field>
                     {s.tool && (
                       <Field label="Input" help="{field} fills in item fields.">
-                        <ToolInput connector={s.connector} tool={s.tool} value={s.input} onChange={(input) => set({ input })} />
+                        <ToolInput connector={s.connector} type={ctx.connectors.find((c) => c.id === s.connector)?.type} tool={s.tool} value={s.input} onChange={(input) => set({ input })} />
                       </Field>
                     )}
                     <Field label="Save from the result">
@@ -838,6 +841,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
       <fieldset disabled={!ctx.edit} style={{ border: 0, padding: 0, margin: 0 }}>
         {t.kind === "connector" ? (
           <>
+            <SlackChannels key={conn?.id} connector={conn?.id ?? null} type={conn?.type} status>
             {conn && searchKey && qs?.properties && Object.keys(qs.properties).length > 1 && (
               // The query's other settings, beside the search designer (e.g. Azure DevOps' WIQL condition).
               <SchemaForm
@@ -851,6 +855,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                 {qs?.properties && Object.keys(qs.properties).length ? <SchemaForm schema={qs} value={t.query ?? {}} onChange={(query) => set({ query })} /> : <JsonField value={t.query ?? {}} onChange={(query) => set({ query })} rows={3} label="Query" />}
               </Field>
             )}
+            </SlackChannels>
             {!live && (
               <Field label="Check every">
                 <select value={String(t.intervalSec ?? 300)} onChange={(e) => set({ intervalSec: Number(e.target.value) })}>
@@ -912,7 +917,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                   <ToolSelect connector={t.connector} value={t.tool} onChange={(tool) => set({ tool })} access="read" />
                 </Field>
                 <Field label="Input">
-                  <ToolInput connector={t.connector} tool={t.tool} value={t.input} onChange={(input) => set({ input })} />
+                  <ToolInput connector={t.connector} type={ctx.connectors.find((c) => c.id === t.connector)?.type} tool={t.tool} value={t.input} onChange={(input) => set({ input })} />
                 </Field>
                 <Field label="List in the result" help="Path to the list; empty when the result is the list.">
                   <input className="mono" value={t.items ?? ""} onChange={(e) => set({ items: e.target.value })} />
