@@ -9,7 +9,7 @@ import "./graph.css";
  * Draws a pipeline graph: triggers and steps at their x/y, each step's outputs as ports down its
  * right side, and a line from each port to the step it's wired to (routed round boxes in its way:
  * geometry.ts). In Edit mode boxes are dragged
- * by their header and lines drawn by dragging from a port onto a step; in Live mode each box shows
+ * from anywhere but their output dots and lines drawn by dragging from a port onto a step; in Live mode each box shows
  * how many items are at it and each line how many took it in the last day.
  */
 
@@ -64,7 +64,7 @@ export interface CanvasProps {
 
 export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, live, lines, flagged, clocks }: CanvasProps) {
   const all = boxes(pipeline);
-  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; x: number; y: number; sx: number; sy: number; moved: boolean } | null>(null);
   const [wire, setWire] = useState<{ from: string; output: string; x1: number; y1: number; x2: number; y2: number } | null>(null);
   // Panning: dragging the empty canvas (or with the middle button anywhere) scrolls it.
   const [pan, setPan] = useState<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
@@ -89,9 +89,10 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
 
   const startDrag = (b: Box, e: RPointerEvent) => {
     if (mode !== "edit" || e.button !== 0) return;
+    if ((e.target as Element).closest?.(".gc-dot")) return;
     const p = point(e);
-    setDrag({ id: b.id, dx: p.x - b.x, dy: p.y - b.y, x: b.x, y: b.y });
-    (e.target as Element).setPointerCapture(e.pointerId);
+    setDrag({ id: b.id, dx: p.x - b.x, dy: p.y - b.y, x: b.x, y: b.y, sx: e.clientX, sy: e.clientY, moved: false });
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
   };
   const startWire = (b: Box, output: string, i: number, e: RPointerEvent) => {
     if (mode !== "edit" || e.button !== 0) return;
@@ -117,8 +118,9 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
       ref.current!.scrollTop = pan.top - dy;
       if (!pan.moved) setPan({ ...pan, moved: true });
     } else if (drag) {
+      if (!drag.moved && Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) < 4) return;
       const p = point(e);
-      setDrag({ ...drag, x: Math.round((p.x - drag.dx) / 10) * 10, y: Math.round((p.y - drag.dy) / 10) * 10 });
+      setDrag({ ...drag, moved: true, x: Math.round((p.x - drag.dx) / 10) * 10, y: Math.round((p.y - drag.dy) / 10) * 10 });
     } else if (wire) {
       const p = point(e);
       setWire({ ...wire, x2: p.x, y2: p.y });
@@ -131,7 +133,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
       setPan(null);
     } else if (drag) {
       const b = all.find((x) => x.id === drag.id)!;
-      if (drag.x !== b.x || drag.y !== b.y) onMove?.(drag.id, drag.x, drag.y);
+      if (drag.moved && (drag.x !== b.x || drag.y !== b.y)) onMove?.(drag.id, drag.x, drag.y);
       setDrag(null);
     } else if (wire) {
       const el = document.elementsFromPoint(e.clientX, e.clientY).find((x) => (x as HTMLElement).dataset?.node);
@@ -152,7 +154,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   const selEdge = sel?.kind === "edge" ? edgeKey(sel.edge) : null;
 
   return (
-    <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => setPan(null)} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} data-testid="graph-canvas">
+    <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => (setPan(null), setDrag(null), setWire(null))} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} data-testid="graph-canvas">
       <div className="gc-inner" style={{ width, height }}>
         <svg className="gc-wires" width={width} height={height} aria-hidden="true">
           <defs>
@@ -189,13 +191,13 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
           return (
             <div
               key={b.id}
-              className={cls("gc-box", b.trigger && "trigger", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy")}
+              className={cls("gc-box", b.trigger && "trigger", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", drag?.id === b.id && drag.moved && "dragging")}
               style={{ left: b.x + ox, top: b.y + oy, width: W, height: heightOf(b) }}
               data-node={b.id}
               data-testid={`node-${b.id}`}
-              onPointerDown={(e) => (e.stopPropagation(), onSelect({ kind: b.trigger ? "trigger" : "step", id: b.id }))}
+              onPointerDown={(e) => (e.stopPropagation(), onSelect({ kind: b.trigger ? "trigger" : "step", id: b.id }), startDrag(b, e))}
             >
-              <div className="gc-head" data-node={b.id} onPointerDown={(e) => (onSelect({ kind: b.trigger ? "trigger" : "step", id: b.id }), startDrag(b, e))}>
+              <div className="gc-head" data-node={b.id}>
                 <span className="gc-title" data-node={b.id}>
                   {b.title}
                 </span>
