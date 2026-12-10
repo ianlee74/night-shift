@@ -784,7 +784,8 @@ An AI Work step leaves by `done`. It can also have **Extra outputs**: an agent p
 line `OUTPUT: <name>`.
 
 When an AI Work step is reached again (a rework loop, an Ask me's `changes` drawn back to it), an
-agent run resumes the same session in the same workspace, with your note as `{feedback}`.
+agent run resumes the same session in the same workspace, with your note as `{feedback}`. With no new
+note since it last ran, it gets its own prompt instead.
 
 #### Action: one write
 
@@ -958,9 +959,10 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 - **The run** may read, edit and use git status, diff, log, add and commit, and never push.
   Connections it may read add read tools.
 - **After the run**, Night Shift commits whatever is left. No change at all, or merge conflicts
-  left in the worktree, come to Needs you. The no-change question quotes everything the run said;
-  answering it goes on as it is (no new run). Answering a conflicts question checks again, so
-  resolve them first. Otherwise the item gets `branch`, `base`, `repo`,
+  left in the worktree, come to Needs you. The no-change question quotes everything the run said:
+  write an answer and the agent carries on in the same session with it (and you're asked again if
+  it still changes nothing), or choose **Go on with no change** to take the step's output as it
+  is. Answering a conflicts question checks again, so resolve them first. Otherwise the item gets `branch`, `base`, `repo`,
   `head`, `worktree`, `result` (the run's summary) and `session`.
 - **Rework** resumes the same session in the same worktree, with `{feedback}`.
 - **One worktree per item and repo:** a later agent step on the same repo works in the worktree an
