@@ -705,7 +705,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   pipeline (`pipeline.overview`): Start/Stop, items in flight, needs you, today's runs and average
   cost. A row opens the pipeline's canvas.
 - **Work:** every item across pipelines, with search and filters, and Needs you. An item's page
-  shows its fields, branches, step runs and timeline, and the Ask me card.
+  shows its fields, branches, step runs and timeline, and the Ask me card. Opened plainly (page `work`, no params) it starts on the Needs you chip if any open need is in scope (project and pipeline), else All. This is decided once, when `needs.list` first answers (`pages/work/chips.ts`).
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, with the items behind each count on hover: `pipeline.live` returns `items` beside `live`; items per line,
   time and cost per step) and **Edit** (add steps, draw lines, Auto-arrange, an inspector per step; Save
   checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
