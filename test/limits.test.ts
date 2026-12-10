@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { limitOf } from "../src/providers/claude-code";
-import { limitsLine, usedScore, windowTone } from "../src/shared/limits";
+import { limitOf } from "../src/providers/claude-code.js";
+import { limitsLine, usedScore, windowTone } from "../src/shared/limits.js";
 
 describe("limitOf", () => {
   it("maps the window types", () => {
