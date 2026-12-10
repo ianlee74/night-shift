@@ -665,7 +665,8 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
   renderer draws the title bar and drives minimize/maximize/close over `ns:window`, with close
   going through the same confirm), single-instance lock, close = quit
   (with a confirm when steps are running), login item (`--hidden` starts minimized), notifications,
-  secrets (Electron `safeStorage`), updater. `ns:update` (`state` / `install`, same sender check as
+  secrets (Electron `safeStorage`), opening a file with its default app for the host's `open.path`
+  desktop op (only folders and allow-listed document types, `opensInApp`, checked again in main), updater. `ns:update` (`state` / `install`, same sender check as
   `ns:window`) serves the title bar's Update Now; main pushes the `update.state` topic.
 - **Host** (`src/host`, a utilityProcess): store, modules, engine, command table, pipe server.
   - Secrets are asked from main per use. They are never sent to the renderer, logged, or passed to
