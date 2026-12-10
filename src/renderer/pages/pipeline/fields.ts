@@ -1,10 +1,7 @@
+import { groupLabel, type FieldOffer } from "../../template.js";
 import type { Pipeline, Step } from "./types.js";
 
-export interface FieldOffer {
-  name: string;
-  hint: string;
-  group: "item" | "trigger" | "step";
-}
+export { groupLabel, type FieldOffer };
 
 /** Mirror of core ITEM_FIELDS (graph.ts) with a short hint each. */
 export const CORE_FIELDS: Record<string, string> = {
@@ -80,6 +77,7 @@ export function fieldsBefore(
     if (t.kind === "connector") {
       const ty = t.connector ? connectorType(t.connector) : undefined;
       const data = (ty && itemData(ty)) || {};
+      addT("data", "what the source gave (see data.*)");
       for (const k of Object.keys(data)) addT(`data.${k}`, data[k]!);
     } else if (t.tool) addT("data", "the result it was made from");
     for (const k of Object.keys(t.save ?? {})) addT(k, `saved by ${label}`);

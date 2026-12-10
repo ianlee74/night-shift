@@ -1,4 +1,19 @@
-/** Helpers for `{field}` placeholders in text boxes (pure; the same name rule as core/rules.ts). */
+/**
+ * Helpers for `{field}` placeholders in text boxes (pure; the same name rule as core/rules.ts).
+ * Used by `FieldText` (the pick-a-field box) and `pages/pipeline/fields.ts` (which fields to offer).
+ */
+
+/** A field a step can read: its name, where it comes from and which group of the list it sits in. */
+export interface FieldOffer {
+  name: string;
+  hint: string;
+  group: "item" | "trigger" | "step";
+}
+
+/** The heading of a group in the field list. */
+export function groupLabel(g: FieldOffer["group"]): string {
+  return g === "item" ? "Item" : g === "trigger" ? "From the trigger" : "From earlier steps";
+}
 
 const NAME = /^[A-Za-z0-9_.]*$/;
 

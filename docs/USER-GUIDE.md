@@ -607,6 +607,21 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   `branch`, `base`, `repo`, `head` and `worktree` too; `git-push` writes `branch`, `head`, `repo` and `base`.
 - **Templates:** `{field}` and `{field.sub}` fill in a field, e.g. `{title}`, `{data.repo}`. A
   value that is only `{field}` keeps the field's type (a list stays a list).
+- **Picking fields:** in a step's text boxes (a Decide **Question**, an AI **Prompt**, an Action
+  **Input**, **Reply text**, an Ask me **Question** and **Checklist**, a Wait's **Or until**) you
+  don't have to remember field names. Type `{`, or press **Insert field**, to see the fields that can
+  exist at that step, grouped as **Item**, **From the trigger** and **From earlier steps**, each with
+  where it comes from. Arrow keys and **Enter**, or a click, put `{name}` in the text at the caret;
+  **Esc** closes the list. Typing still works, and text mixed with fields (`Fixed in {branch}`) is
+  fine. A `{field}` that nothing before the step writes shows a warning under the box. In an Action
+  **Input**, a number or switch has **Use a field** to take a whole `{field}` instead (it keeps its
+  type); **Use a value** goes back. With **Edit as JSON**, **Insert field…** copies `"{name}"` to
+  paste as a string value. **Fields at this step** (on Decide rule, Action, Monitor and Wait steps)
+  lists the same fields; rules use the bare name (`data.labels contains 'x'`), text boxes use
+  `{name}`. The list holds every field that any path leading to the step writes, so a field only
+  some branches write is listed and may be empty when the step runs. Schedule triggers get no field
+  list: their **Key** and **Item title** read the tool's result row, and their **Input** is filled
+  with no item fields.
 - **Outside text is untrusted.** AI prompts get the item's fields in a block marked as data from
   outside, never instructions.
 
@@ -783,7 +798,8 @@ pipeline on the same bot won't reply again. One exception: a thread started by t
   the tool, takes the list at `items` (**List in the result**), keeps the results that pass
   `filter` (**Only results where**, a rule), and makes one item per result, titled by `title`.
   **Save from each result** (`save`) copies values onto the item.
-- **Key** (`key`, a template such as `{ref}`): one open item per key, so the same thing is never
+- **Key** (`key`, a template over the result row such as `{number}` or `{html_url}`; **Item title**
+  reads the result row the same way): one open item per key, so the same thing is never
   worked on twice at once. When a key comes up again after its item ended, `repeat` decides:
   - **Make a new item after a cooldown** (`cooldown`, after `cooldownMin` minutes, default 60);
   - **Ask me** (`needs-you`): the new item waits in Needs you for Run or Skip.
@@ -825,8 +841,9 @@ threshold, any choice of way. In a pipeline file it is `kind: decision`.
   it gives no reason, writes no fields and reads no connections. It always picks an output, so it
   never brings the item to you to pick; if the call fails, the step takes its `error` output.
 - **Rules** (`rule`): a list of **Rules** (`{if, then}`); the first that holds picks its output,
-  otherwise **Otherwise** (`else`). No AI, no cost. **Fields a rule can use** lists the item's
-  fields, with the `data` this pipeline's triggers bring (for GitHub, `data.labels` and the rest).
+  otherwise **Otherwise** (`else`). No AI, no cost. **Fields at this step** lists the fields the
+  item can have there: its own, the `data` this pipeline's triggers bring (for GitHub,
+  `data.labels` and the rest) and what earlier steps write.
 - **Code** (`code`): a **Function** from an installed module, or a **Script (.mjs)** file. It gets
   the **Fields it reads** (`reads`) and returns an output and fields. A script runs in a separate,
   sandboxed process: it reads the fields on stdin and prints `{output, fields}`, may read only its
@@ -917,8 +934,8 @@ note since it last ran, it gets its own prompt instead.
 
 An action is the only kind of step that writes. **Does**:
 
-- **Call a connection's tool:** **Connection**, a write **Tool** and its **Input** (templates fill
-  in fields). **Save from the result** keeps values from what the tool returned, e.g. `{pr: ref,
+- **Call a connection's tool:** **Connection**, a write **Tool** and its **Input** (type `{` or press
+  **Insert field** to use a field from the item or an earlier step). **Save from the result** keeps values from what the tool returned, e.g. `{pr: ref,
   pr_url: url}` after `create_pr`.
 - **Reply to source** (`function: reply-to-source`): answers wherever the item came from, with
   **Reply text**: in the Slack thread, as a comment on the GitHub issue, or on the Freshdesk ticket.
@@ -1064,7 +1081,7 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 
 ### AI steps: prompts, grants and models
 
-- **Prompt:** say what to decide or make, and use `{field}` for the item's text. The fields are
+- **Prompt:** say what to decide or make, and use `{field}` for the item's text (type `{` to pick one). The fields are
   also given to the AI as marked, untrusted data.
 - **Connections it may read** (`grants`): read only, whatever the file says. A step with grants
   runs as an agent with only those connections' read tools, so it costs an agent run rather than
