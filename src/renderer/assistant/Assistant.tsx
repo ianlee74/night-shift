@@ -1049,8 +1049,13 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         return note(`Checked ${p.name}: ${r.new ? `${r.new} new item${r.new === 1 ? "" : "s"}` : "nothing new"}.`, "ok", r.new ? [{ label: "List its work", type: `/work ${p.id}` }] : undefined);
       }
       case "retry": {
-        const id = workId(rest);
-        if (!id) return note("Which work item? /retry <work id>", "bad");
+        const [first = "", step] = rest.trim().split(/\s+/);
+        const id = workId(first);
+        if (!id) return note("Which work item? /retry <work id> [step]", "bad");
+        if (step) {
+          const r = await exec<{ version: number }>("work.retry-from", { id, step });
+          return note(`Running #${id} again from ${step} on version ${r.version}.`, "ok", [openWork(id)]);
+        }
         await exec("work.retry", { id });
         return note(`Retrying #${id}.`, "ok", [openWork(id)]);
       }

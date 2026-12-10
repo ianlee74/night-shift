@@ -77,6 +77,7 @@ export interface OwnerSettings {
 
 /** `work.force`: 1 runs the item even when its pipeline is stopped or paused (test items, start now). */
 const FORCE = 1;
+const LIVE = ["ready", "running", "paused", "needs_you", "joined"];
 
 /** What a step comes back with. */
 type StepOut =
@@ -737,6 +738,7 @@ ${shape}`,
     return {
       get: <T>(k: string) => this.store.getState(workId, step, k) as T | undefined,
       set: (k: string, v: unknown) => this.store.setState(workId, step, k, v),
+      del: (k: string) => this.store.delState(workId, step, k),
     };
   }
 
@@ -831,10 +833,21 @@ ${shape}`,
 
     const rework = (this.runs.visits(w)[step.id] ?? 0) > 1;
     const feedback = env.get(["feedback"]);
-    const prompt =
-      rework && typeof feedback === "string" && feedback.trim()
+    // Set by Retry from…: the step runs again, in its saved session if it has one.
+    const again = st.get<{ note?: string }>("retry");
+    if (again) st.del("retry");
+    const filled = `${fillTemplate(step.prompt ?? "", env.path)}\n\n${this.untrusted(w)}`;
+    const prompt = again
+      ? [
+          "Night Shift is running this step again from Retry from… (the pipeline may have changed). Your earlier work is in your workspace: check it and carry on.",
+          again.note?.trim() ? `The owner's note: ${again.note.trim()}` : "",
+          filled,
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+      : rework && typeof feedback === "string" && feedback.trim()
         ? `The owner checked your work and asks for changes:\n${feedback.trim()}`
-        : `${fillTemplate(step.prompt ?? "", env.path)}\n\n${this.untrusted(w)}`;
+        : filled;
     // Fields it writes: the run ends with them as JSON. Those Night Shift fills in itself aren't asked for.
     const asked = agentFields(step, ws ? GIT_FIELDS : reads ? REPO_FIELDS : []);
     const system = [
@@ -850,7 +863,7 @@ ${shape}`,
     // An answer to this build's own question (conflicts, no change) goes straight back to the check.
     const answered = this.store.answers(w.id, `branch:${b.id}` as Stage).length > 0;
     const last = st.get<{ text: string; sessionId?: string }>("last");
-    const run = { prompt, system, cwd, rework, tools: reads ? (step.tools ?? READ_REPO_TOOLS) : (step.tools ?? (ws ? GIT_BUILD_TOOLS : undefined)), ...(reads ? { scratch: root } : {}), project, env: runEnvVars.env, hide: runEnvVars.hide };
+    const run = { prompt, system, cwd, rework, retry: !!again, tools: reads ? (step.tools ?? READ_REPO_TOOLS) : (step.tools ?? (ws ? GIT_BUILD_TOOLS : undefined)), ...(reads ? { scratch: root } : {}), project, env: runEnvVars.env, hide: runEnvVars.hide };
     let r = answered && last ? { text: last.text, sessionId: last.sessionId, toolCalls: [] as ToolCall[] } : await this.aiRun(w, step, sr, signal, run);
     let wrote: Record<string, unknown> = {};
     let said = r.text.trim();
@@ -897,7 +910,7 @@ ${shape}`,
     step: Step,
     sr: number,
     signal: AbortSignal,
-    o: { prompt: string; system: string; cwd: string; rework: boolean; tools?: string[]; scratch?: string; fresh?: boolean; project?: ProjectConfig; env?: Record<string, string>; hide?: string[] },
+    o: { prompt: string; system: string; cwd: string; rework: boolean; retry?: boolean; tools?: string[]; scratch?: string; fresh?: boolean; project?: ProjectConfig; env?: Record<string, string>; hide?: string[] },
   ) {
     // Before anything is saved: a missing skill fails the step without leaving a session behind.
     const skills = this.stepSkills(step);
@@ -909,6 +922,7 @@ ${shape}`,
     let prompt = o.prompt;
     let cwd = o.cwd;
     if (o.fresh) sessionId = randomUUID();
+    else if (o.retry && rec) ((sessionId = rec.sessionId), (resume = true), (cwd = rec.cwd));
     else if (rec && rec.status !== "done") ((sessionId = rec.sessionId), (resume = true), (cwd = rec.cwd), (prompt = RESUME_NUDGE));
     else if (rec && o.rework) ((sessionId = rec.sessionId), (resume = true), (cwd = rec.cwd));
     else sessionId = randomUUID();
@@ -1561,13 +1575,13 @@ ${shape}`,
   /** Removes the item's git worktrees once it's done or cancelled (one with uncommitted work is kept). */
   private async cleanup(id: number) {
     const w = this.store.work(id);
-    const g = w && this.graphOf(w);
-    if (!g) {
+    if (!w) {
       this.removeItemFolders(id);
       return;
     }
-    for (const s of g.steps) {
-      const ws = this.state(id, s.id).get<GitWorkspace>("ws");
+    const rows = this.d.db.prepare("SELECT worker AS step FROM item_state WHERE work_id = ? AND key = 'ws'").all(id) as { step: string }[];
+    for (const row of rows) {
+      const ws = this.state(id, row.step).get<GitWorkspace>("ws");
       if (!ws) continue;
       const r = await removeGitWorkspace(ws);
       this.store.event(id, "log", r.removed ? `Removed the worktree ${ws.dir}` : `Kept the worktree ${ws.dir}: ${r.why}`);
@@ -2108,6 +2122,95 @@ ${shape}`,
   }
 
   /**
+   * Carries an item on, as the same item, from a step it picked: where it stopped, or an earlier step it ran.
+   * It keeps its worktree, sessions, fields and links. By default it moves to the pipeline as it is now.
+   */
+  retryFrom(id: number, o: { step: string; version?: "current" | "pinned"; note?: string }): { ok: true; version: number } {
+    const w = this.mustWork(id);
+    if (w.stage === "done" || w.stage === "cancelled") throw new Error(`#${id} is ${w.stage}; use Run again to start it over as a new item`);
+    if (!["failed", "needs_you", "running"].includes(w.stage)) throw new Error(`#${id} is ${w.stage}; it can't be retried from a step`);
+    if (w.graph_version === null) throw new Error(`#${id} was made by the old pipeline engine and can't be retried from a step`);
+    if (this.held.has(id)) throw new Error("You have its session open in Claude Code; close that window first");
+    if (this.chatting.has(id)) throw new Error("It's still answering your message; wait for the reply or stop it");
+    const p = this.store.getConfig("pipeline", w.pipeline);
+    if (!p) throw new Error(`Pipeline "${w.pipeline}" no longer exists`);
+    const current = (o.version ?? "current") !== "pinned";
+    if (current) {
+      const errors = this.check(p).filter((x) => x.level === "error");
+      if (errors.length) throw new Error(`${p.name} has problems to fix first:\n${errors.map((e) => `- ${e.at ? `${e.at}: ` : ""}${e.message}`).join("\n")}`);
+    }
+    const g = current ? normalize(p) : this.graphOf(w);
+    if (!g) throw new Error(`The version #${id} started with (${w.graph_version}) isn't available`);
+    const step = g.steps.find((s) => s.id === o.step);
+    if (!step) throw new Error(`${p.name} has no step "${o.step}" in ${current ? "its current version" : `version ${w.graph_version}`}`);
+    if (step.kind === "join") throw new Error(`${step.name} is a Join; pick a step before or after it`);
+    const note = o.note?.trim() || undefined;
+    const old = w.graph_version;
+    let version = old;
+    this.store.tx(() => {
+      if (current) {
+        version = this.runs.versionOf(g);
+        if (version !== old) this.store.update(id, { graph_version: version });
+      }
+      const all = this.runs.branches(id);
+      const stoppedHere = all.find((b) => b.step === step.id && (b.status === "failed" || b.status === "needs_you" || (b.status === "ready" && (b.attempts > 0 || b.not_before !== null))));
+      if (stoppedHere) {
+        this.store.withdrawBranchNeeds(id, stoppedHere.id);
+        this.runs.setBranch(stoppedHere.id, { status: "ready", attempts: 0, not_before: null, reason: null, token: null });
+        for (const b of all) if (b.id !== stoppedHere.id && b.status === "failed") this.runs.setBranch(b.id, { status: "cancelled", reason: `Replaced by Retry from ${step.name}`, token: null });
+      } else {
+        this.stopLive(id);
+        this.store.withdrawNeeds(id);
+        for (const b of all) if (b.status === "failed" || LIVE.includes(b.status)) this.runs.setBranch(b.id, { status: "cancelled", reason: `Replaced by Retry from ${step.name}`, token: null });
+        this.startBranches(id, g, [step.id], "retry:");
+      }
+      this.state(id, step.id).set("retry", { ...(note ? { note } : {}), from: old, to: version });
+      const text = `Retry from ${step.name} on version ${version} (was ${old})${note ? `: ${note}` : ""}`;
+      if (w.stage !== "running") this.store.move(id, "running", { reason: null, outcome: null, cleaned: 0, not_before: null }, text);
+      else (this.store.update(id, { reason: null }), this.store.event(id, "note", text));
+      if (w.force === 0 && !p.running) this.store.update(id, { force: FORCE });
+    });
+    this.publish("needs.changed", { workId: id });
+    this.settle(id);
+    return { ok: true, version };
+  }
+
+  /** The steps an item can be retried from, where it stopped, and what to watch for. */
+  retryPoints(id: number) {
+    const w = this.mustWork(id);
+    const p = this.store.getConfig("pipeline", w.pipeline);
+    const pinnedG = this.graphOf(w);
+    const currentG = p ? normalize(p) : undefined;
+    const current = currentG ? this.runs.versionOf(currentG) : null;
+    const runs = this.runs.stepRuns(id);
+    const last = new Map<string, number>();
+    for (const r of runs) last.set(r.step, Math.max(last.get(r.step) ?? 0, r.started_at));
+    const byId = new Map<string, { id: string; name: string; kind: string; inPinned: boolean; inCurrent: boolean }>();
+    for (const [g, key] of [[currentG, "inCurrent"], [pinnedG, "inPinned"]] as const) {
+      for (const s of g?.steps ?? []) {
+        if (s.kind === "join") continue;
+        const x = byId.get(s.id) ?? { id: s.id, name: s.name, kind: s.kind, inPinned: false, inCurrent: false };
+        x[key] = true;
+        byId.set(s.id, x);
+      }
+    }
+    const steps = [...byId.values()].map((s) => ({ ...s, visited: last.has(s.id), lastRunAt: last.get(s.id) ?? null }));
+    const order = (s: { visited: boolean; lastRunAt: number | null }) => (s.visited ? s.lastRunAt! : -1);
+    steps.sort((a, b) => order(b) - order(a));
+    const at = [...new Set(this.runs.branches(id).filter((b) => b.status === "failed" || LIVE.includes(b.status)).map((b) => b.step))].filter((s) => byId.has(s));
+    const problems: { level: "error" | "warning"; message: string }[] = [];
+    if (p) for (const e of this.check(p).filter((x) => x.level === "error")) problems.push({ level: "error", message: `${e.at ? `${e.at}: ` : ""}${e.message}` });
+    else problems.push({ level: "error", message: `Pipeline "${w.pipeline}" no longer exists.` });
+    for (const s of steps) if (s.visited && !s.inCurrent) problems.push({ level: "warning", message: `${s.name} isn't in the current pipeline, so its session and worktree won't be picked up if you retry from the current version.` });
+    const rows = this.d.db.prepare("SELECT worker AS step FROM item_state WHERE work_id = ? AND key = 'ws'").all(id) as { step: string }[];
+    for (const r of rows) {
+      const ws = this.state(id, r.step).get<GitWorkspace>("ws");
+      if (ws && !fs.existsSync(ws.dir) && !ws.pushed) problems.push({ level: "warning", message: `The worktree of ${r.step} is gone and wasn't pushed: the work in it is lost.` });
+    }
+    return { pinned: w.graph_version, current, at, steps, problems };
+  }
+
+  /**
    * A finished item (done, cancelled or failed) starts over as a new item: the same source, title, body and data, run
    * from its trigger by the pipeline as it is now (not the version the old run was pinned to). The
    * old item is kept as it is; later changes at the source go to the new one.
@@ -2147,13 +2250,7 @@ ${shape}`,
   cancel(id: number, o: { again?: boolean } = {}) {
     const w = this.mustWork(id);
     if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
-    const steps: Promise<unknown>[] = [];
-    for (const [bid, r] of this.running) {
-      if (r.workId !== id) continue;
-      r.abort.abort();
-      if (r.step) steps.push(r.step);
-      this.runs.setBranch(bid, { token: null });
-    }
+    const steps = this.stopLive(id);
     this.chatting.get(id)?.abort();
     this.finish(id, "cancelled", "cancelled", `Cancelled by you. Undoing what was done for it${o.again ? ", then running it again" : ""}.`);
     this.track(
@@ -2169,6 +2266,18 @@ ${shape}`,
           }
         }),
     );
+  }
+
+  /** Aborts the item's running steps and clears their tokens (a late result is ignored). Returns the steps to wait for. */
+  private stopLive(id: number): Promise<unknown>[] {
+    const steps: Promise<unknown>[] = [];
+    for (const [bid, r] of this.running) {
+      if (r.workId !== id) continue;
+      r.abort.abort();
+      if (r.step) steps.push(r.step);
+      this.runs.setBranch(bid, { token: null });
+    }
+    return steps;
   }
 
   /** What cancelling would undo, and what it can't. */
@@ -2201,8 +2310,20 @@ ${shape}`,
   private async undoAllNow(id: number, linksOnly: boolean) {
     const w = this.store.work(id)!;
     if (!linksOnly) {
-      const g = this.graphOf(w);
-      for (const s of [...(g?.steps ?? [])].reverse()) {
+      // Steps of every version the item ran on (newest version wins), so a step a later version removed is still undone.
+      const versions = (this.d.db.prepare("SELECT DISTINCT graph_version AS v FROM step_runs WHERE work_id = ? AND graph_version IS NOT NULL").all(id) as { v: number }[]).map((r) => r.v);
+      if (w.graph_version != null && !versions.includes(w.graph_version)) versions.push(w.graph_version);
+      versions.sort((a, b) => b - a);
+      const seen = new Set<string>();
+      const all: Step[] = [];
+      for (const v of versions) {
+        const raw = this.runs.graphAt(w.pipeline, v);
+        if (!raw) continue;
+        const steps: Step[] = [];
+        for (const s of normalize(raw).steps) if (!seen.has(s.id)) (seen.add(s.id), steps.push(s));
+        all.push(...steps.reverse());
+      }
+      for (const s of all) {
         const fn = s.function ? this.d.registry.functions.get(s.function) : s.code?.module ? this.d.registry.functions.get(s.code.module) : undefined;
         if (!fn?.undo || !this.runs.visits(w)[s.id]) continue;
         try {

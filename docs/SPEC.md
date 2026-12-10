@@ -166,7 +166,9 @@ question) always comes to Needs you; only a function or script that returns the 
   every branch has ended. Cycles are allowed; each step counts its **visits**, and a rule reads them
   (`visits('implement') < 3`) to end a loop.
 - **Versions:** each item runs on the graph version it started on. Edits to a pipeline go live at
-  once for new items.
+  once for new items. **Retry from…** (`Engine.retryFrom`) re-pins an item to the current version
+  (or keeps its own). The item counts under its new version in `versionAnalysis`; its earlier step
+  runs stay under the old one.
 - **Leases:** a step takes a token on its branch. Its result is applied only if the branch still
   holds that token, so a late result after a cancel, retry or restart changes nothing.
 - **Restarts:** a Decide step or a function step that was running runs again. An action, monitor or
@@ -210,6 +212,16 @@ question) always comes to Needs you; only a function or script that returns the 
   Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write that
   lands after the cancel is undone as soon as it's recorded. **Undo again** on the item, or `ns
   work undo-again <id>`, retries failed undo calls.
+- **Retry from:** `Engine.retryFrom` (`work.retry-from`, `ns work retry-from <id> <step> [--pinned]
+  [--note]`, `/retry <id> <step>`; `work.retry-points` lists the steps and problems) carries a
+  failed, needs-you or running item on as the same item. If the step is where a branch stopped, that
+  branch is reused (keeping its `via`, so a Join still counts it); otherwise every live or failed
+  branch is cancelled, running ones are aborted, and one new branch starts with `via` `retry:`.
+  A `retry` marker in the step's `item_state` makes an AI Work step resume its saved session with
+  its prompt from the target version plus the owner's note (instead of the resume nudge). Worktrees,
+  sessions, fields, links and visits stay. `cleanup` removes the worktrees in the item's `ws` state
+  (not the pinned graph's steps), and `undoAllNow` walks the steps of every version the item ran on,
+  so a re-pin doesn't leak either. Done and cancelled items are refused (use Run again).
 - **Run again:** the source stays marked seen after a cancel, so it never comes back as new work on
   its own. `Engine.runAgain` (`work.run-again`, `ns work run-again <id>`; also `work.cancel` with
   `again: true`, which runs it once the undo has finished) makes a new item from a done, cancelled
