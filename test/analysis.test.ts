@@ -103,10 +103,10 @@ describe("Runs.versionAnalysis", () => {
     item(s, v1, { runs: [{ step: "triage" }] });
     const v2 = s.e.runs.versionOf(b);
     item(s, v2, { runs: [{ step: "triage" }] });
-    expect(s.e.runs.versionAnalysis("inbox", graphHash(b)).items.finished).toBe(1);
+    expect(s.e.runs.versionAnalysis("inbox", b).items.finished).toBe(1);
     const v3 = s.e.runs.versionOf(a);
     item(s, v3, { runs: [{ step: "triage" }] });
-    const r = s.e.runs.versionAnalysis("inbox", graphHash(a));
+    const r = s.e.runs.versionAnalysis("inbox", a);
     expect(r.versions.map((v) => v.version)).toEqual([v1, v3]);
     expect(r.items.finished).toBe(2);
   });
@@ -118,13 +118,13 @@ describe("Runs.versionAnalysis", () => {
     moved.steps[0].x = 999;
     const v2 = s.e.runs.versionOf(moved);
     expect(v2).toBe(v1 + 1);
-    expect(s.e.runs.versionAnalysis("inbox", graphHash(moved)).versions.map((v) => v.version)).toEqual([v1, v2]);
+    expect(s.e.runs.versionAnalysis("inbox", moved).versions.map((v) => v.version)).toEqual([v1, v2]);
   });
 
   it("is empty when the saved graph has never run", () => {
     const s = setup();
     s.e.runs.versionOf(cfg() as any);
-    const r = s.e.runs.versionAnalysis("inbox", graphHash(cfg({ retries: [1] }) as any));
+    const r = s.e.runs.versionAnalysis("inbox", cfg({ retries: [1] }) as any);
     expect(r.versions).toEqual([]);
     expect(r.items.finished).toBe(0);
     expect(r.steps).toEqual({});
@@ -135,7 +135,7 @@ describe("Runs.versionAnalysis", () => {
     const v = s.e.runs.versionOf(cfg() as any);
     item(s, v, { runs: [{ step: "triage", cost: 0.2 }, { step: "triage", attempt: 2, status: "error", error: "boom\nmore", cost: 0.1 }], via: ["triage:yes"] });
     item(s, v, { stage: "failed", runs: [{ step: "triage", status: "error", error: "boom" }, { step: "triage", status: "error", error: "other" }], via: ["triage:no"] });
-    const r = s.e.runs.versionAnalysis("inbox", graphHash(cfg() as any));
+    const r = s.e.runs.versionAnalysis("inbox", cfg() as any);
     const t = r.steps.triage!;
     expect(t.runs).toBe(4);
     expect(t.retried).toBe(1);
@@ -154,7 +154,7 @@ describe("Runs.versionAnalysis", () => {
     const ins = s.db.prepare("INSERT INTO ai_calls (at, kind, provider, model, ok, cost_usd, input_tokens, output_tokens, step_run, work_id) VALUES (0, 'ask', 'ai', ?, 1, ?, 100, 10, ?, ?)");
     ins.run("big", 0.2, it.steps[0]!, it.id);
     ins.run("big", 0.1, it.steps[0]!, it.id);
-    const r = s.e.runs.versionAnalysis("inbox", graphHash(cfg() as any));
+    const r = s.e.runs.versionAnalysis("inbox", cfg() as any);
     expect(r.steps.triage!.ai).toHaveLength(1);
     expect(r.steps.triage!.ai[0]).toMatchObject({ provider: "ai", model: "big", calls: 2, inTok: 200 });
   });
@@ -163,7 +163,7 @@ describe("Runs.versionAnalysis", () => {
     const s = setup();
     const v = s.e.runs.versionOf(cfg() as any);
     item(s, v, { ref: "test-abcd1234", runs: [{ step: "triage" }] });
-    const r = s.e.runs.versionAnalysis("inbox", graphHash(cfg() as any));
+    const r = s.e.runs.versionAnalysis("inbox", cfg() as any);
     expect(r.items.test).toBe(1);
     expect(r.items.finished).toBe(0);
     expect(r.steps).toEqual({});
@@ -173,7 +173,7 @@ describe("Runs.versionAnalysis", () => {
     const s = setup();
     const v = s.e.runs.versionOf(cfg() as any);
     item(s, v, { runs: [{ step: "ask", status: "needs_you", branch: 7, at: 1000 }, { step: "ask", status: "ok", branch: 7, at: 6000 }] });
-    const r = s.e.runs.versionAnalysis("inbox", graphHash(cfg() as any));
+    const r = s.e.runs.versionAnalysis("inbox", cfg() as any);
     expect(r.steps.ask!.waitMsAvg).toBe(5000);
   });
 });
@@ -246,9 +246,91 @@ describe("the ai-analysis skill", () => {
 
 describe("analysisReady", () => {
   it("is ready once an item has finished, and says why not otherwise", () => {
-    expect(analysisReady({ since: 1, items: { finished: 3 } })).toEqual({ ok: true });
-    const no = analysisReady({ since: 1_700_000_000_000, items: { finished: 0 } });
+    expect(analysisReady({ since: 1, items: { finished: 3, test: 0 } })).toEqual({ ok: true });
+    const no = analysisReady({ since: 1_700_000_000_000, items: { finished: 0, test: 0 } });
     expect(no.ok).toBe(false);
     expect((no as { reason: string }).reason).toContain("No item has finished on this version");
+  });
+});
+
+const plain = () => ({
+  id: "inbox",
+  name: "Inbox",
+  running: false,
+  triggers: [],
+  steps: [
+    { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make {title}" },
+    { id: "wait", name: "Wait", kind: "ask", question: "ok?", outputs: ["ok"] },
+  ],
+  edges: [{ from: "build", to: "wait" }],
+  retries: [],
+});
+
+describe("version matching", () => {
+  it("finds builds of a pipeline whose edge has no output, saved through pipeline.put", async () => {
+    const s = setup();
+    s.e.store.putConfig("project", { id: "work", name: "Work" });
+    const r = await s.run("pipeline.put", { config: { ...plain(), project: "work" } });
+    expect(r.ok).toBe(true);
+    expect(r.result.problems.filter((x: any) => x.level === "error")).toEqual([]);
+    item(s, r.result.version, { runs: [{ step: "build" }] });
+    const a = await s.run("pipeline.analysis-data", { id: "inbox" });
+    expect(a.result.items.finished).toBe(1);
+    expect(a.result.versions).toHaveLength(1);
+  });
+
+  it("finds builds saved through the store with an output-less edge", async () => {
+    const s = setup();
+    s.e.store.putConfig("pipeline", plain() as any);
+    const v = s.e.runs.versionOf(s.e.store.getConfig("pipeline", "inbox") as any);
+    item(s, v, { runs: [{ step: "build" }] });
+    const a = await s.run("pipeline.analysis-data", { id: "inbox" });
+    expect(a.result.items.finished).toBe(1);
+  });
+
+  it("ignores a stale stored hash", () => {
+    const s = setup();
+    const v = s.e.runs.versionOf(cfg() as any);
+    s.db.prepare("UPDATE graph_versions SET hash = 'stale' WHERE pipeline = 'inbox'").run();
+    item(s, v, { runs: [{ step: "triage" }] });
+    expect(s.e.runs.versionAnalysis("inbox", cfg() as any).items.finished).toBe(1);
+  });
+
+  it("matches a build saved before a schema default existed", () => {
+    const s = setup();
+    const v = s.e.runs.versionOf(cfg() as any);
+    const row = s.db.prepare("SELECT data FROM graph_versions WHERE pipeline = 'inbox' AND version = ?").get(v) as { data: string };
+    const d = JSON.parse(row.data);
+    for (const st of d.steps) delete st.model;
+    s.db.prepare("UPDATE graph_versions SET data = ?, hash = ? WHERE pipeline = 'inbox' AND version = ?").run(JSON.stringify(d), graphHash(d), v);
+    item(s, v, { runs: [{ step: "triage" }] });
+    expect(s.e.runs.versionAnalysis("inbox", cfg() as any).items.finished).toBe(1);
+  });
+
+  it("does not throw on an unparsable build, and falls back to its stored hash", () => {
+    const s = setup();
+    const v = s.e.runs.versionOf(cfg() as any);
+    const bad = JSON.stringify({ steps: [{ id: "x", kind: "nope" }] });
+    s.db.prepare("UPDATE graph_versions SET data = ? WHERE pipeline = 'inbox' AND version = ?").run(bad, v);
+    expect(() => s.e.runs.versionAnalysis("inbox", cfg() as any)).not.toThrow();
+    expect(s.e.runs.versionAnalysis("inbox", cfg() as any).versions).toEqual([]);
+  });
+});
+
+describe("analysisReady", () => {
+  const d = (finished: number, test: number) => ({ since: null, items: { finished, test } });
+  it("is ready when something finished", () => {
+    expect(analysisReady(d(1, 0))).toEqual({ ok: true });
+  });
+  it("says test items aren't analysed", () => {
+    const r: any = analysisReady(d(0, 2));
+    expect(r.reason).toMatch(/2 test item/);
+    expect(r.reason).toMatch(/aren't analysed/);
+    expect(r.reason).not.toContain("or a test item");
+  });
+  it("says nothing has finished", () => {
+    const r: any = analysisReady(d(0, 0));
+    expect(r.reason).toContain("No item has finished on this version");
+    expect(r.reason).not.toContain("or a test item");
   });
 });

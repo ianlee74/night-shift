@@ -17,14 +17,15 @@ export interface SlashCommand {
 /** The part of `pipeline.analysis-data` the check before /ai-analysis needs. */
 export interface AnalysisData {
   since: number | null;
-  items: { finished: number };
+  items: { finished: number; test: number };
 }
 
 /** Whether there is anything to analyse: at least one item has finished on this version. No AI call otherwise. */
 export function analysisReady(d: AnalysisData): { ok: true } | { ok: false; reason: string } {
   if (d.items.finished > 0) return { ok: true };
   const when = d.since ? ` (it changed on ${new Date(d.since).toLocaleDateString()})` : "";
-  return { ok: false, reason: `No item has finished on this version of the pipeline yet${when}, so there is nothing to analyse. Run some items, or a test item, then try again.` };
+  if (d.items.test > 0) return { ok: false, reason: `No real item has finished on this version of the pipeline yet${when}. ${d.items.test} test item(s) ran on it, but test items aren't analysed. Let some real items run, then try again.` };
+  return { ok: false, reason: `No item has finished on this version of the pipeline yet${when}, so there is nothing to analyse. Let some items run, then try again.` };
 }
 
 export const COMMANDS: SlashCommand[] = [

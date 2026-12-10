@@ -1,8 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Link } from "../sdk/index.js";
 import { contentHash, graphHash, versionLabel, type PipelineConfig } from "./graph.js";
+import { CONFIG_KINDS } from "./config.js";
 import { scrub, type Store, type WorkRow } from "./store.js";
 import { normalize } from "./validate.js";
+
+/** The graph hash a version is known by: of the pipeline as the app reads it now, normalized. */
+export const versionKey = (p: PipelineConfig) => graphHash(normalize(p));
+const keyOf = (raw: unknown) => versionKey(CONFIG_KINDS.pipeline.parse(raw) as PipelineConfig);
 
 export type VersionSource = "save" | "import" | "bump" | "restore" | "run" | "migrated";
 
@@ -475,13 +480,25 @@ export class Runs {
   // ── analysis of the current version ──
 
   /**
-   * Figures for every run of the graph with this hash (all `graph_versions` rows that carry it, so
+   * Figures for every run of the graph equal to `current` (all `graph_versions` rows that carry it, so
    * A→B→A counts both A's). Read only: it never saves a version. Test items (`test-…` refs) are
    * counted apart and left out of every other figure. Costs and times are kept forever, so there is
    * no time limit.
    */
-  versionAnalysis(pipeline: string, hash: string) {
-    const versions = this.db.prepare("SELECT version, at FROM graph_versions WHERE pipeline = ? AND hash = ? ORDER BY version").all(pipeline, hash) as { version: number; at: number }[];
+  versionAnalysis(pipeline: string, current: PipelineConfig) {
+    // Match by recomputed keys, not the stored hash column: that is written once and goes stale when
+    // schema defaults or migrations change what the same graph hashes to.
+    const key = keyOf(current);
+    const rows = this.db.prepare("SELECT version, at, data, hash FROM graph_versions WHERE pipeline = ? ORDER BY version").all(pipeline) as { version: number; at: number; data: string; hash: string }[];
+    const versions = rows
+      .filter((r) => {
+        try {
+          return keyOf(JSON.parse(r.data)) === key;
+        } catch {
+          return r.hash === key;
+        }
+      })
+      .map((r) => ({ version: r.version, at: r.at }));
     const p90 = (xs: number[]) => {
       const s = [...xs].sort((a, b) => a - b);
       return s[Math.min(s.length - 1, Math.ceil(s.length * 0.9) - 1)] ?? 0;
