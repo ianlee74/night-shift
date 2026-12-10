@@ -65,6 +65,8 @@ export interface AppStatus {
   paused: boolean;
   /** Projects paused on their own (ids). */
   pausedProjects: string[];
+  /** Pipelines paused on their own (ids). */
+  pausedPipelines: string[];
   storage: { driver: "node:sqlite"; sqlite: string } | { driver: "none"; error: string };
 }
 

@@ -25,7 +25,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | Part | What it is | Where you set it up |
 |---|---|---|
 | **Connector** | How Night Shift reaches one system: a folder, Freshdesk, Slack, GitHub, Azure DevOps, an MCP server, web search, a webhook, Discord, email or a script of yours. It only connects; it doesn't decide anything. | Settings → Connectors |
-| **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop. One row on Home. | Pipelines |
+| **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop and its own Pause. One row on Home. | Pipelines |
 | **Trigger** | Makes items: from a connector (a new Slack thread, a new issue, a new file) or on a schedule. | On the pipeline's canvas |
 | **Step** | One thing done to an item: a Decide step, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
@@ -54,7 +54,7 @@ Every work item is in one stage. The app shows these names:
 
 | Stage | Shown as | Meaning |
 |---|---|---|
-| `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, the pause, the machine's limit, its pipeline's **Most items at once**, a provider or budget hold) or waiting on a monitor or a Wait step. |
+| `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, a paused pipeline, the pause, the machine's limit, its pipeline's **Most items at once**, a provider or budget hold) or waiting on a monitor or a Wait step. |
 | `needs_you` | Needs you | An Ask me, a failed step, a decision or an approval is waiting for you. |
 | `done` | Done | Every branch has ended. |
 | `failed` | Failed | Every branch has ended and at least one was stopped: you pressed **Stop branch** on a failed step or a question. **Retry** starts the stopped branches again; **Retry from…** carries it on from a step you pick. |
@@ -74,6 +74,16 @@ live branch is at.
   you let them go on, so trying a pipeline never writes anything by surprise.
 - **Pause all** (top right of each page) stops new steps everywhere; steps already running finish. With a
   project chosen you can pause just that project.
+- **Pause** on a pipeline (its canvas, its Home row, or **Pause all** → **Pause <pipeline> only**
+  while its canvas is open) puts that one pipeline on hold: its triggers aren't checked and none of
+  its steps start, **not even Start now or test items**. Steps already running finish. Other
+  pipelines carry on. It differs from **Stop**: Stop is saved in the pipeline (and exported and
+  copied with it) and still lets Start now and test items run; Pause is not saved in the pipeline,
+  holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline
+  shows "⏸ Paused" on its canvas and "Running · Paused" or "Stopped · Paused" on Home, and a
+  "<pipeline> paused · Resume" button at the top. Pause and Stop are independent: Start on a paused
+  pipeline starts it but it stays paused. A copy of a paused pipeline isn't paused, and deleting a
+  pipeline forgets its pause. After Resume each trigger is checked when it is next due, or with **Check now**.
 
 ### Only actions write
 
@@ -184,7 +194,7 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
 
 The header shows its id, where it came from, its title, the **path** it took through the pipeline,
 its stage and pipeline, and where each live branch is ("at implement (running)"). When it is held,
-a box says why (pipeline stopped, everything paused, project paused, or waiting its turn under its
+a box says why (pipeline stopped, everything paused, project paused, the pipeline paused, or waiting its turn under its
 pipeline's **Most items at once**). A branch paused before a step
 shows **Let it go on**.
 
@@ -206,7 +216,8 @@ shows **Let it go on**.
   a chat reply is still coming.
 - **Start now:** runs its next step now, even while its pipeline is stopped or already working on
   its **Most items at once**. The global pause, a
-  paused project and the machine's limit still hold it.
+  paused project, a paused pipeline and the machine's limit still hold it. When the pipeline
+  is paused the box says "Held: the pipeline <name> is paused." and there is no Start now.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
   posted, restores files it changed. The dialog lists what will be undone and what can't be (a
@@ -322,7 +333,7 @@ project with no boundary, so they reach what they did before); rename it or move
 ### The canvas
 
 The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
-**Start**/**Stop** (Live), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
+**Start**/**Stop** and **Pause**/**Resume** (Live; a paused pipeline shows "⏸ Paused" instead of Running or Stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
 **Delete…** (the pipeline goes; its items and their history stay in Work).
@@ -339,7 +350,7 @@ Above each saved trigger, in Live and Edit, a countdown shows how long until it 
 work: **next check 4:05** (or **1:02:05**, or **2d 3h** for a schedule days away), **checking…**
 while it checks, **checking soon** when it is due, **waiting for space** while its pipeline is working on its **Most
 items at once**, **stopped** while the pipeline is stopped and
-**paused** while Night Shift or the pipeline's project is paused. Hover it for when it last
+**paused** while Night Shift, the pipeline's project or the pipeline itself is paused. Hover it for when it last
 checked. A connection trigger and a schedule with **Every (seconds)** count down a full interval
 from their last check; a schedule with **At times** counts down to its next time. It follows the
 saved trigger, so a trigger you have just added or changed shows its new countdown once saved.
@@ -397,7 +408,7 @@ once, a real check that takes items in, and starts its countdown again from that
 next check is a full interval later. A schedule fires: it makes its item (or reads its tool) now;
 one with **At times** still fires at its next time too. It runs the saved trigger, so it waits
 while the draft has unsaved changes, and only works while the pipeline is running and Night Shift
-isn't paused, with space for more work under its **Most items at once**. It says what it took in (**Took in 2 new items.**, **Nothing new.**). A trigger that
+and neither it nor its project nor its pipeline is paused, with space for more work under its **Most items at once**. It says what it took in (**Took in 2 new items.**, **Nothing new.**). A trigger that
 is already checking isn't checked twice. On a GitHub trigger each check is a search, counted
 against GitHub's limit of about 30 a minute.
 
@@ -1247,14 +1258,14 @@ are listed by `ns connector tools <id>`.
 
 ### When a pipeline doesn't do what you expect
 
-- **Nothing is taken in:** the pipeline is Stopped, the trigger's filter matches nothing, the item
+- **Nothing is taken in:** the pipeline is Stopped or paused (Resume it), the trigger's filter matches nothing, the item
   was made by this pipeline itself (echo guard), or the connector fails its **Test**. The trigger
   shows its problem on the canvas and Home. `/check <pipeline>` checks its triggers now.
 - **Start is greyed out:** the pipeline has problems; open it and read the list under the canvas.
 - **Items sit at a step:** select the step in Live. They may be paused before it (**Let N paused
   items go on**), waiting for a free slot (Settings → App → **Steps at once**), waiting their turn (the
   pipeline's **Most items at once**), held by the pause, a
-  paused project, a provider or a budget, or a monitor or Wait still waiting.
+  paused project or pipeline, a provider or a budget, or a monitor or Wait still waiting.
 - **The AI picks the wrong output:** sharpen the Decide step's prompt (say what belongs in each output),
   and try it with a test item.
 - **A step fails:** open the item, then the step run under **Steps**: its input, the AI request and
@@ -1510,7 +1521,7 @@ of the side menu and Home, Work, Pipelines and Spend show only that project ("Sh
 with **Show all projects**). Every pipeline belongs to a project: new pipelines, examples,
 imports and designer drafts go into the project you are looking at, or the one you pick when
 making them. With a project chosen, **Pause all** asks whether to pause that project
-or everything; a paused project shows "<project> paused · Resume" at the top. Providers (AI
+or everything (with a pipeline open it also offers **Pause <pipeline> only**); a paused project shows "<project> paused · Resume" at the top, and a paused pipeline "<pipeline> paused · Resume". Providers (AI
 accounts) are always shared.
 
 **The page:** the projects are cards along the top, with **+ New project** (a name, then **Add
@@ -1890,7 +1901,7 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/status` | What's active, what needs you, and any problems. |
 | `/needs` | The questions and approvals waiting for you. |
 | `/commands [filter]` | The engine commands `/run` can run. |
-| `/pause` / `/resume` | Pauses everything / lifts the pause. |
+| `/pause [pipeline]` / `/resume [pipeline]` | Pauses everything, or one pipeline / lifts the pause, or one pipeline's pause. |
 | `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline. |
 | `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
 | `/retry <work id> [step]` | Runs a failed item's step again; with a step, carries the item on from that step with the pipeline as it is now (see **Retry from…**). |
@@ -1954,6 +1965,8 @@ ns pipeline check-now support    # check its triggers now
 ns pipeline check-now support --trigger issues   # check one trigger now; its countdown starts again
 ns pipeline test support "A test title" --body "..."
 ns pipeline start support
+ns pipeline pause support        # nothing in it starts, not even Start now
+ns pipeline resume support
 ns pipeline export support > support.yml
 ns pipeline import support.yml --dry-run
 ns pipeline import support.yml --project my-game

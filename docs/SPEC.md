@@ -66,11 +66,11 @@ but doesn't start.
 - **Next check and Check now:** each trigger's `last_poll` (`trigger_state`) gives its next check
   (`nextCheck` in `core/engine.ts`: a full `intervalSec`/`everySec` after the last, or the next
   `at` slot). `pipeline.live` returns it per trigger (`triggers: {last, next, checking, live,
-  connector}`, plus `running` and `paused`) for the canvas countdown; `live` is the connector
+  connector}`, plus `running`, `paused` and `pausedBy`: `"all"`, `"project"`, `"pipeline"` or null) for the canvas countdown; `live` is the connector
   instance's `intake.live()` (`Gateway.liveIntake`: Slack's socket connected, a folder watched),
   and then the canvas shows no countdown and the inspector no **Check every**, though the engine
   still polls on `intervalSec` as a catch-up, and the engine publishes `trigger.checked`
-  when a check starts and ends (`app.paused` when Night Shift or a project is paused or resumed).
+  when a check starts and ends (`app.paused` when Night Shift, a project or one pipeline is paused or resumed; its payload is `{paused, project, pipeline?}`).
   `trigger.check-now {pipeline, trigger}` (`engine.checkTrigger`) checks one trigger at once and
   saves `last_poll`, so its countdown starts again; it refuses while the pipeline is stopped or
   paused and doesn't start a second check of a trigger that is checking. `pipeline.check-now`
@@ -148,9 +148,10 @@ question) always comes to Needs you; only a function or script that returns the 
   - It polls triggers that are due and starts branches that are ready.
   - Each step runs in its own promise, capped per machine (setting `machineCap`, default 4; Settings
     → App → Steps at once, or `limits.set`).
-  - The global pause, a paused project, or a stopped pipeline stops new steps. **Start now** on an
-    item (and a test item) runs while its pipeline is stopped; the global pause, a paused project
-    and the cap still hold it.
+  - The global pause, a paused project, a paused pipeline (setting `pausedPipelines`, not in the
+    config; `pipeline.pause`/`pipeline.resume`; `engine.holdOf` gives all > project > pipeline), or a stopped pipeline stops new steps. **Start now** on an
+    item (and a test item) runs while its pipeline is stopped; the global pause, a paused project,
+    a paused pipeline and the cap still hold it.
   - A pipeline's `maxItems` (Most items at once) holds an item's branches before they start while that
     many of its items are being worked on. An item counts while `work.slot` is 1: set when a step
     starts, cleared when no branch is ready or running (it waits only on the owner) and when it
@@ -665,7 +666,7 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
   - `ns pipeline copy <id> --project <id> [--name "…"]` (`pipeline.copy`) saves a copy of a
     pipeline in a project: a fresh id from the name (taken ids get `-2`, `-3`…), stopped, the same
     graph and connections; it returns the copy's problems in that project.
-  - `ns pipeline test <id> "title"`, `ns pipeline start|stop|check <id>`, `ns overview`,
+  - `ns pipeline test <id> "title"`, `ns pipeline start|stop|pause|resume|check <id>`, `ns overview`,
     `ns work step <run id>`, `ns work release <branch id>`.
   - Ask me: `ns ask list`, `ns answer <id> --choice C` (or `ns answer <id> "text"`),
     `ns ask preview|open|session <id> [--stop]`, `ns ask chat <id> "message" [--stop]`.

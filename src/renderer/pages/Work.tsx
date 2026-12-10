@@ -67,7 +67,7 @@ export function Work() {
   }, [navKey]);
 
   const pipelines = useCall<PipelineLite[]>("pipeline.list", {}, ["config.changed"]);
-  const status = useCall<{ paused: boolean; pausedProjects?: string[] }>("app.status", {}, ["app.status", "app.ready"]);
+  const status = useCall<{ paused: boolean; pausedProjects?: string[]; pausedPipelines?: string[] }>("app.status", {}, ["app.status", "app.ready", "app.paused"]);
   const list = useCall<WorkItem[]>("work.list", { pipeline: pipeline || undefined, limit: 500 });
   const needs = useCall<Need[]>("needs.list", {});
   // Step and cost columns come from an extra command; without it the ledger shows the rest.
@@ -307,6 +307,7 @@ export function Work() {
             id={selected}
             paused={status.data?.paused ?? false}
             pausedProjects={project.projects.filter((x) => status.data?.pausedProjects?.includes(x.id))}
+            pausedPipelines={status.data?.pausedPipelines}
             pipelines={pipelines.data ?? []}
             onClose={() => {
               setSelected(null);
