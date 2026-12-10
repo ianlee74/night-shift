@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
 import { cls, NavContext, onAskInAssistant, onDesignInAssistant, PAGES, ProjectContext, SECTIONS, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
+import { LimitsMeter } from "./LimitsMeter";
 import { Help } from "./pages/Help";
 import { TitleBar } from "./TitleBar";
 import { Overview } from "./pages/Overview";
@@ -137,6 +138,7 @@ export function App() {
                 )}
               </button>
             ))}
+            <LimitsMeter />
           </nav>
           <main className="main">
             <header className="top">
