@@ -6,6 +6,7 @@ import type { CallResult, HostMessage, HostRequest } from "../shared/protocol.js
 import { Attention } from "./attention.js";
 import { SecretFile } from "./secrets.js";
 import { startUpdater } from "./updater.js";
+import type { UpdateController } from "./update-state.js";
 import { loadWindowState, saveWindowState, type WindowState } from "./window-state.js";
 
 /**
@@ -234,17 +235,29 @@ function currentState(w: BrowserWindow): WindowState {
   return { x: b.x, y: b.y, width: b.width, height: b.height, maximized: w.isMaximized() };
 }
 
+async function runningSteps() {
+  const r = await callHost("engine.running", {});
+  return r.ok && Array.isArray(r.result) ? (r.result as { title: string; stage: string }[]) : [];
+}
+
+/** The bullet list of running steps shown in the confirm dialogs: at most six, then "…and N more". */
+function runningList(running: { title: string; stage: string }[]) {
+  const NL = String.fromCharCode(10);
+  const list = running.slice(0, 6).map((x) => `• ${x.title || "(untitled)"} (${x.stage})`).join(NL);
+  const more = running.length > 6 ? `${NL}…and ${running.length - 6} more` : "";
+  return { list: list + more, NL };
+}
+
+let updates: UpdateController | null = null;
+
 /**
  * Close means quit. When steps are running, ask first: they stop now and pick up again on the next
  * start (a resumed session where there is one).
  */
 async function confirmClose(w: BrowserWindow) {
-  const r = await callHost("engine.running", {});
-  const running = r.ok && Array.isArray(r.result) ? (r.result as { title: string; stage: string }[]) : [];
+  const running = await runningSteps();
   if (running.length) {
-    const NL = String.fromCharCode(10);
-    const list = running.slice(0, 6).map((x) => `• ${x.title || "(untitled)"} (${x.stage})`).join(NL);
-    const more = running.length > 6 ? `${NL}…and ${running.length - 6} more` : "";
+    const { list, NL } = runningList(running);
     const { response } = await dialog.showMessageBox(w, {
       type: "warning",
       buttons: ["Quit", "Keep running"],
@@ -252,7 +265,7 @@ async function confirmClose(w: BrowserWindow) {
       cancelId: 1,
       title: "Quit Night Shift?",
       message: running.length === 1 ? "1 step is running." : `${running.length} steps are running.`,
-      detail: `Closing Night Shift stops all work. Running steps pick up again the next time it starts.${NL}${NL}${list}${more}`,
+      detail: `Closing Night Shift stops all work. Running steps pick up again the next time it starts.${NL}${NL}${list}`,
     });
     if (response !== 0) return;
   }
@@ -270,6 +283,12 @@ app.whenReady().then(() => {
     if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return null;
     return windowControl(win, op);
   });
+  ipcMain.handle("ns:update", (e, op: unknown) => {
+    if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return null;
+    if (op === "state") return updates?.state() ?? { phase: "none" };
+    if (op === "install") return updates?.install() ?? { phase: "none" };
+    return null;
+  });
   ipcMain.handle("ns:call", (e, cmd: unknown, args: unknown) => {
     // Only our own window's top frame may call in.
     if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) {
@@ -280,10 +299,31 @@ app.whenReady().then(() => {
   });
   startHost();
   createWindow();
-  startUpdater({
-    idle: async () => {
-      const r = await callHost("engine.running", {});
-      return r.ok && Array.isArray(r.result) && r.result.length === 0;
+  updates = startUpdater({
+    idle: async () => (await runningSteps()).length === 0,
+    running: runningSteps,
+    confirm: async (running) => {
+      const { list, NL } = runningList(running);
+      const opts = {
+        type: "warning" as const,
+        buttons: ["Update now", "Later"],
+        defaultId: 1,
+        cancelId: 1,
+        title: "Update Night Shift?",
+        message: running.length === 1 ? "1 step is running." : `${running.length} steps are running.`,
+        detail: `Updating restarts Night Shift and stops all work. Running steps pick up again after the restart.${NL}${NL}${list}`,
+      };
+      const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+      return response === 0;
+    },
+    publish: (s) => {
+      for (const w of BrowserWindow.getAllWindows()) w.webContents.send("ns:topic", "update.state", s);
+    },
+    beforeInstall: () => {
+      closeConfirmed = true;
+    },
+    installFailed: () => {
+      closeConfirmed = false;
     },
     enabled: async () => {
       const r = await callHost("update.settings", {});

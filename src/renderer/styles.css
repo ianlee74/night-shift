@@ -352,6 +352,25 @@ h3 {
 .tb-btn:hover:not(:disabled) {
   background: var(--raised);
 }
+.tb-update {
+  height: 24px;
+  padding: 0 10px;
+  margin-right: 6px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tb-update:hover:not(:disabled) {
+  background: var(--raised);
+}
+.tb-update:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
 .tb-controls {
   display: flex;
   align-self: stretch;
