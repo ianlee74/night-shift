@@ -479,6 +479,24 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           }),
         ),
     },
+    "provider.limits": {
+      access: "read",
+      summary:
+        "Each AI account's usage-limit windows (5-hour, weekly) as last read from Claude Code / Codex during an agent run: {name, type, kind: subscription|api|unknown, at, windows[{kind, label, usedPct, resetsAt, state}], pausedUntil}. API-key accounts have no windows. Night Shift never asks the vendor between runs.",
+      run: (a: { name?: string }) =>
+        Object.fromEntries(
+          s
+            .listConfig("provider")
+            .filter((p) => !a.name || p.id === resolve("provider", a.name))
+            .map((p) => {
+              const auth = (p.config as { auth?: string } | undefined)?.auth;
+              const kind = p.type === "claude-code" || p.type === "codex" ? (auth === "api_key" ? "api" : "subscription") : p.type === "anthropic" || p.type === "openai" || p.type === "typesafe" ? "api" : "unknown";
+              const lim = kind === "api" ? null : e.ai.limitsOf(p.id);
+              const paused = e.ai.pausedUntil(p.id);
+              return [p.id, { name: p.name, type: p.type, kind, ...(lim ? { at: lim.at } : {}), windows: lim?.windows ?? [], ...(paused ? { pausedUntil: new Date(paused).toISOString() } : {}) }];
+            }),
+        ),
+    },
     "models.tag": {
       access: "write",
       summary: "Sets a model's capabilities (replacing what its provider reports); null clears it.",

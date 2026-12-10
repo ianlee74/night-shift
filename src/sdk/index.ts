@@ -368,10 +368,24 @@ export interface AskResult {
   sessionId?: string;
 }
 
+/** One usage-limit window of a subscription (e.g. the 5-hour or weekly limit). */
+export interface LimitWindow {
+  kind: "five_hour" | "weekly" | "weekly_model" | "other";
+  /** For `weekly_model` (e.g. "Opus") and `other`. */
+  label?: string;
+  /** 0-100; set only when the vendor reports it. */
+  usedPct?: number;
+  /** ISO time the window resets, when known. */
+  resetsAt?: string;
+  state: "ok" | "warning" | "limited";
+}
+
 /** One step of a run, for live views: the agent's words, a tool call, or a tool's result. */
 export interface RunEvent {
-  type: "text" | "tool" | "tool_result" | "system" | "result" | "usage";
+  type: "text" | "tool" | "tool_result" | "system" | "result" | "usage" | "limits";
   text?: string;
+  /** `limits` events (from providers, not shown to workers): the latest reading of usage-limit windows. */
+  limits?: LimitWindow[];
   /**
    * `usage` events (from providers, not shown to workers): the run's usage so far, in total. Night
    * Shift uses them to stop a run as soon as a budget or an item's ceiling is reached.
@@ -498,6 +512,10 @@ export interface ProviderStatus {
   detail?: string;
   /** Usage limit or spend cap reached; no calls until this time. */
   pausedUntil?: string;
+  /** Latest reading of the subscription's limit windows (added by Night Shift, not by providers). */
+  limits?: LimitWindow[];
+  /** ISO time of that reading. */
+  limitsAt?: string;
 }
 
 /**

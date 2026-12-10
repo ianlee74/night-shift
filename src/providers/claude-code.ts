@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { defineProvider, type Capability, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
+import { defineProvider, type Capability, type LimitWindow, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
 import { ANTHROPIC_PRICES_COPY, byVersionDesc, claudeIdOf, readAnthropicPrices, withClaudePrices, type ClaudePrice } from "./price-pages.js";
 
 /**
@@ -122,6 +122,43 @@ interface Cfg {
 }
 
 const USAGE_LIMIT_TEXT = /usage limit|limit reached|out of extra usage|rate limit/i;
+
+/**
+ * Maps Claude Code's `rate_limit_info` (from a `rate_limit_event`) to a limit window. Never throws;
+ * returns null when there is nothing usable.
+ */
+export function limitOf(info: any): LimitWindow | null {
+  try {
+    if (!info || typeof info !== "object") return null;
+    const type = String(info.rateLimitType ?? "");
+    let kind: LimitWindow["kind"] = "other";
+    let label: string | undefined;
+    if (type === "five_hour") kind = "five_hour";
+    else if (type === "seven_day") kind = "weekly";
+    else if (type === "seven_day_opus" || type === "seven_day_sonnet") {
+      kind = "weekly_model";
+      label = type === "seven_day_opus" ? "Opus" : "Sonnet";
+    } else if (type) label = type;
+    const status = String(info.status ?? "");
+    if (!status && info.utilization == null) return null;
+    const state: LimitWindow["state"] = status === "allowed" ? "ok" : status === "allowed_warning" ? "warning" : status ? "limited" : "ok";
+    const w: LimitWindow = { kind, state };
+    if (label) w.label = label;
+    const raw = Number(info.utilization ?? info.used_percentage ?? info.usedPercentage);
+    if (info.utilization != null || info.used_percentage != null || info.usedPercentage != null) {
+      if (Number.isFinite(raw)) {
+        // Fractions (0-1) and percentages (0-100) both appear in the wild.
+        const pct = raw <= 1 && info.utilization != null ? raw * 100 : raw;
+        w.usedPct = Math.max(0, Math.min(100, Math.round(pct)));
+      }
+    }
+    const at = Number(info.resetsAt);
+    if (Number.isFinite(at) && at > 0) w.resetsAt = new Date(at * 1000).toISOString();
+    return w;
+  } catch {
+    return null;
+  }
+}
 const SIGNED_OUT_TEXT = /not logged in|please run \/login|invalid api key|authentication_error|oauth token/i;
 
 function perr(code: ProviderError["code"], message: string, resetsAt?: string): ProviderError {
@@ -453,6 +490,12 @@ export default defineProvider({
         }
         if (ev.type === "rate_limit_event") {
           const info = ev.rate_limit_info;
+          try {
+            const w = limitOf(info);
+            if (w) req.onEvent({ type: "limits", limits: [w] });
+          } catch {
+            // a bad field must never break a run
+          }
           if (info?.status && info.status !== "allowed" && info.status !== "allowed_warning")
             st.limited = { resetsAt: info.resetsAt ? new Date(info.resetsAt * 1000).toISOString() : undefined };
         }

@@ -434,6 +434,99 @@ h3 {
 .nav .badge {
   margin-left: auto;
 }
+.limits-meter {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 4px 0;
+  border-top: 1px solid var(--border);
+}
+.limits-row {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+}
+.limits-row:hover {
+  background: var(--panel);
+}
+.limits-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.limit-dot {
+  display: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: auto;
+}
+.limit-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.limit-label {
+  width: 18px;
+  flex: none;
+}
+.limit-bar.big .limit-label {
+  width: 120px;
+}
+.limit-track {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.limit-bar.big .limit-track {
+  height: 8px;
+}
+.limit-fill {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.limit-fill.amber,
+.limit-dot.amber {
+  background: var(--warn-text);
+}
+.limit-fill.red,
+.limit-dot.red {
+  background: var(--bad);
+}
+.limit-dot.green {
+  background: var(--ok);
+}
+.limit-dot.none {
+  background: var(--dim);
+}
+.limit-pct {
+  min-width: 34px;
+  text-align: right;
+}
+.limit-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0;
+}
+/* A window too short for the bars: one dot per account. */
+@media (max-height: 560px) {
+  .limits-row .limit-bar,
+  .limits-row > .small:not(.limits-name) {
+    display: none;
+  }
+  .limit-dot {
+    display: inline-block;
+  }
+}
 .side-foot {
   margin-top: auto;
   font-size: 12px;

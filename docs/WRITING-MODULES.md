@@ -340,6 +340,14 @@ export const myProvider = {
 - **Cost:** report the vendor's billed cost as `costSource: "vendor"` when it gives one.
   Otherwise Night Shift prices tokens from the owner's price, else the listed one. Return the model
   id that actually answered (`model`), so the call is priced by that version.
+- **Usage-limit windows (display only):** a subscription provider may emit
+  `onEvent({ type: "limits", limits: [LimitWindow] })` during a run. A `LimitWindow` is
+  `{ kind: "five_hour" | "weekly" | "weekly_model" | "other", label?, usedPct? (0-100, only when
+  the vendor reports it), resetsAt? (ISO), state: "ok" | "warning" | "limited" }`. Night Shift
+  keeps the latest reading per account (a newer one replaces the older for the same kind and
+  label), shows it in the app and in `ns provider limits`, and doesn't pass `limits` events to
+  workers or live views. Parse defensively and never throw; routing doesn't use these numbers (it
+  uses `usage_limit` errors).
 
 ## Testing a module
 
