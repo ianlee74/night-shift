@@ -7,6 +7,7 @@ import { Inspector, StageBadge } from "./work/Inspector";
 import { ApprovalGroup, approvalGroups } from "./work/needs";
 import { AskCard } from "./work/AskCard";
 import { FINAL, type Need, type PipelineLite, type WorkItem } from "./work/types";
+import { CHIPS, chipFor, defaultChip, needsInView, type Chip } from "./work/chips";
 import "./work/work.css";
 
 /**
@@ -15,23 +16,13 @@ import "./work/work.css";
  * right: what waits on you, its path and step runs, events, AI calls, links and raw record. Needs
  * you is this screen opened on a filter. With a project chosen in the side menu the ledger
  * lists that project's work only; an item opened by its id still opens, whatever its project.
+ * Opened plainly, it starts on Needs you when something waits on you, and on All otherwise.
  */
 
 export { AskCard, StageBadge };
 export type { AskCardData } from "./work/types";
 
 const STAGES = ["running", "needs_you", "done", "failed", "cancelled"];
-
-type Chip = "all" | "active" | "needs" | "running" | "waiting" | "failed" | "done";
-const CHIPS: { id: Chip; label: string; hint: string }[] = [
-  { id: "all", label: "All", hint: "Every work item, newest first" },
-  { id: "active", label: "Active", hint: "Not done, failed or cancelled" },
-  { id: "needs", label: "Needs you", hint: "An Ask me, a failed step, a decision or an approval is waiting for you" },
-  { id: "running", label: "Running", hint: "A step is running for it right now" },
-  { id: "waiting", label: "Waiting", hint: "Active, not running and not waiting on you: queued, held, paused or waiting a while" },
-  { id: "failed", label: "Failed", hint: "Stopped on an error" },
-  { id: "done", label: "Done", hint: "Finished" },
-];
 
 /** What the ledger adds per item when the engine has the `work.ledger` command. */
 interface LedgerExtra {
@@ -47,20 +38,12 @@ interface LedgerExtra {
 /** How long an item's steps have run so far: finished step runs plus the ones still going. */
 const ranFor = (x: LedgerExtra, now: number) => (x.runMs ?? 0) + (x.runningSince ?? []).reduce((t, s) => t + Math.max(0, now - s), 0);
 
-/** The filter a link into this screen asks for: the page it names, or a stage from the overview. */
-function chipFor(nav: Pick<Nav, "page" | "params">): Chip {
-  if (nav.page === "needs" || nav.params.stage === "needs_you") return "needs";
-  if (nav.params.stage === "failed") return "failed";
-  if (nav.params.stage === "done") return "done";
-  if (nav.params.active === "1") return "active";
-  return "all";
-}
 const stageFor = (nav: Pick<Nav, "params">) => (nav.params.stage && !["needs_you", "failed", "done"].includes(nav.params.stage) ? nav.params.stage : "");
 
 export function Work() {
   const nav = useNav();
   const project = useProject();
-  const [chip, setChip] = useState<Chip>(() => chipFor(nav));
+  const [chip, setChip] = useState<Chip | null>(() => chipFor(nav));
   const [stage, setStage] = useState(() => stageFor(nav));
   const [picked, setPipeline] = useState(nav.params.pipeline ?? "");
   // A pipeline outside the chosen project isn't on offer, so it isn't a filter either.
@@ -93,7 +76,13 @@ export function Work() {
 
   const names = useMemo(() => new Map((pipelines.data ?? []).map((p) => [p.id, p.name])), [pipelines.data]);
   const extras = useMemo(() => new Map((extra.data ?? []).map((x) => [x.id, x])), [extra.data]);
-  const openNeeds = useMemo(() => (needs.data ?? []).filter((n) => (!pipeline || n.pipeline === pipeline) && (!project.id || project.has(n.pipeline))), [needs.data, pipeline, project]);
+  const openNeeds = useMemo(() => needsInView(needs.data ?? [], pipeline, project.id, project.has), [needs.data, pipeline, project]);
+  // Opened without a filter, the chip is picked once, when the needs first load; after that it stays.
+  useEffect(() => {
+    if (chip !== null) return;
+    const d = defaultChip(needs.data ? openNeeds : null, !!needs.error);
+    if (d) setChip(d);
+  }, [chip, needs.data, needs.error, openNeeds]);
   const needIds = useMemo(() => new Set(openNeeds.map((n) => n.work_id)), [openNeeds]);
 
   // Items past the list's limit that still wait on you get a row made from their question.
@@ -144,7 +133,7 @@ export function Work() {
   // With all projects shown, a row names its pipeline's project, so the text filter finds it too.
   const projectLabel = useProjectLabel();
   const rows = items.filter(
-    (w) => match(chip, w) && (!stage || w.stage === stage) && (!text || `#${w.id} ${w.title} ${w.type ?? ""} ${names.get(w.pipeline) ?? w.pipeline} ${projectLabel(w.pipeline) ?? ""} ${extras.get(w.id)?.worker ?? ""}`.toLowerCase().includes(text)),
+    (w) => match(chip ?? "all", w) && (!stage || w.stage === stage) && (!text || `#${w.id} ${w.title} ${w.type ?? ""} ${names.get(w.pipeline) ?? w.pipeline} ${projectLabel(w.pipeline) ?? ""} ${extras.get(w.id)?.worker ?? ""}`.toLowerCase().includes(text)),
   );
   const groups = chip === "needs" ? approvalGroups(openNeeds) : [];
   const hasExtra = !!extra.data;
@@ -182,7 +171,7 @@ export function Work() {
         <ProjectNote />
         <div className="wk-chips" role="group" aria-label="Filter work">
           {CHIPS.map((c) => (
-            <button key={c.id} className={cls("wk-chip", chip === c.id && "on")} aria-pressed={chip === c.id} title={c.hint} onClick={() => setChip(c.id)} data-testid={`work-filter-${c.id}`}>
+            <button key={c.id} className={cls("wk-chip", chip !== null && chip === c.id && "on")} aria-pressed={chip === c.id} title={c.hint} onClick={() => setChip(c.id)} data-testid={`work-filter-${c.id}`}>
               {c.label} <span className={cls("mono", c.id === "needs" && counts[c.id] > 0 && "warn-text", c.id === "failed" && counts[c.id] > 0 && "bad")}>{counts[c.id]}</span>
             </button>
           ))}
@@ -225,7 +214,7 @@ export function Work() {
         ))}
 
         <div className="wk-scroll" data-testid="work-list" ref={box} onKeyDown={onKey}>
-          {!list.data ? (
+          {!list.data || chip === null ? (
             <p className="dim">Loading…</p>
           ) : !rows.length ? (
             <Empty>{chip === "needs" ? "Nothing needs you right now." : project.id && !items.length ? `No work in ${project.name} yet.` : "No work matches."}</Empty>

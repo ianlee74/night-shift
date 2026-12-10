@@ -164,7 +164,9 @@ and covers only that project's pipelines.
 ## Work
 
 Work is one screen: the list on the left and the selected item on the right. **Needs you** is this
-screen opened on its filter.
+screen opened on its filter. Opened from the side menu (or `/work`, or a notification), Work starts
+on **Needs you** when something in view is waiting for you, and on **All** when nothing is. A link
+that asks for a filter or an item (from Home, the Assistant or a pipeline) opens on that instead.
 
 ### Finding work
 
