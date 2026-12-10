@@ -1251,6 +1251,44 @@ label: on GitHub the defaults are Task, Bug and Feature, so `enhancement` fails 
 repo has a type by that name. When a type is refused, the error names the types the repo accepts
 (or says it has none, in which case use labels).
 
+### Linking issues
+
+Issues can be linked to each other, so one is **blocked by** another that has to be done first, or
+is its **parent** or **child** (a sub-issue on GitHub). Three tools do it, on GitHub and Azure DevOps:
+
+| Tool | What it does |
+|---|---|
+| `link_issues` | Links the issue `ref` to the issue `to`. |
+| `unlink_issues` | Removes that link. It's not an error when there is none. |
+| `list_issue_links` | Lists an issue's links (`links`: each with `relation`, `ref`, `title`, `state` and `url`) and says whether an open issue still blocks it (`blocked`). |
+
+To link an issue from a pipeline, add an action step with `link_issues` and fill in **Ref**,
+**Relation** and **To**, for example
+`input: {ref: "{ref}", relation: blocked_by, to: "{blocker}"}`, where an earlier step filled in the
+field `blocker` with a ref such as `owner/name#12`. The relation says what `to` is to `ref`:
+
+| Relation | Means | On |
+|---|---|---|
+| `blocked_by` | `to` has to be done before `ref` (Azure DevOps: Predecessor) | both |
+| `blocks` | `ref` has to be done before `to` (Azure DevOps: Successor) | both |
+| `parent` | `to` is the parent of `ref` | both |
+| `child` | `to` is a child (GitHub: sub-issue) of `ref` | both |
+| `related` | the two are related | both |
+| `duplicate_of`, `duplicated_by` | `ref` duplicates `to`, or the other way round | Azure DevOps |
+| `tests`, `tested_by` | `ref` tests `to`, or the other way round | Azure DevOps |
+| `affects`, `affected_by` | `ref` affects `to`, or the other way round (CMMI process) | Azure DevOps |
+
+- An issue has one parent. Linking it to a second one is an error unless **Replace** (`replace: true`)
+  is on, which moves it.
+- Both issues must be ones the pipeline reaches (see below), and neither can be a pull request. An
+  issue outside the project's repos is still listed as a link, without its title.
+- Cancelling the item takes off the links it added and puts back the ones it removed or replaced. A
+  link that was already there is left alone.
+- **To hold work until its blockers are done,** use a monitor step on `list_issue_links` with the
+  rule `result.blocked == false` → `done`. Night Shift doesn't wait for blockers by itself: the
+  links only change the issues.
+- GitHub marks an issue as a duplicate by closing it, so `link_issues` doesn't offer that there.
+
 ### Which repos a code host reaches
 
 - **In a project with a boundary**, a pipeline's GitHub or Azure DevOps connection reaches only the project's
@@ -1455,7 +1493,7 @@ tool and whether it reads or writes).
 | Type | What it does |
 |---|---|
 | `folder` | Files in a folder (or a shared drive). New files become work. Tools list, read, write, append, move, copy, rename and delete inside it; every write keeps the earlier file so a cancel can restore it. |
-| `github` | A GitHub account: issues and pull requests matching a search as a trigger (in the project's repos, or where the search says); read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`, `list_labels`, `list_issue_types`, `repo_info`, `account_repos`…) and write tools (`comment`, `add_labels`, `remove_label`, `update_issue`, `set_issue_type`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
+| `github` | A GitHub account: issues and pull requests matching a search as a trigger (in the project's repos, or where the search says); read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`, `list_labels`, `list_issue_types`, `list_issue_links`, `repo_info`, `account_repos`…) and write tools (`comment`, `add_labels`, `remove_label`, `update_issue`, `set_issue_type`, `link_issues`, `unlink_issues`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
 | `freshdesk` | Freshdesk tickets in; notes, replies, status, priority and tags out. Can be replied to. |
 | `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to, and reacted to with **React to source**. |
 | `mcp` | Any MCP server, by program or web address. Its tools become the connector's tools. Mark which are read-only; every other tool counts as a write. |

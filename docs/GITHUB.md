@@ -84,10 +84,10 @@ workspaces, `git-push`, following PRs and the examples works with an Azure DevOp
   `isMinimized`).
 - **Tools:**
   - Read: `repos` (the project's), `account_repos` (every repo the account can reach), `repo_info`,
-    `list_labels`, `list_issue_types`, `viewer`, `co_author`, `get_issue` (with the issue's `type`), `list_comments`, `list_issues`, `search_issues`,
+    `list_labels`, `list_issue_types`, `list_issue_links`, `viewer`, `co_author`, `get_issue` (with the issue's `type`), `list_comments`, `list_issues`, `search_issues`,
     `get_pr`, `find_pr`, `list_prs`, `pr_reviews`, `read_file`.
   - Write: `comment`, `add_labels`, `remove_label`, `update_issue` (title and/or body; cancelling the
-    item puts the old ones back), `set_issue_type`, `assign`, `unassign`, `close_issue`,
+    item puts the old ones back), `set_issue_type`, `link_issues`, `unlink_issues`, `assign`, `unassign`, `close_issue`,
     `reopen_issue`, `create_issue` (optional `type`), `create_pr`, `approve_pr`, `merge_pr`, `close_pr`,
     `delete_comment`, `delete_branch`.
   - Tools reach only the project's repos (in a project without a boundary, any repo, as above). `merge_pr` merges only when GitHub allows it (checks
@@ -99,6 +99,14 @@ workspaces, `git-push`, following PRs and the examples works with an Azure DevOp
     sends `PATCH /repos/{repo}/issues/{n}` with `{type: "Bug"}` by name, or `{type: null}` to clear
     it, and refuses a pull request; it returns `previous` and an `undo` that puts the old type back.
     GitHub's 422 (no such type) comes back naming the types the repo accepts, or saying it has none.
+  - Issue links (`src/codehost/links.ts`, shared with Azure DevOps): `link_issues` and
+    `unlink_issues` take `{ref, relation, to}`, where `relation` is what `to` is to `ref`. Blocking
+    uses `/repos/{repo}/issues/{n}/dependencies/blocked_by`, parents `/repos/{parent repo}/issues/{n}/sub_issues`
+    (`replace` sends `replace_parent`), and `related` GraphQL `addRelatesTo`/`removeRelatesTo`.
+    `blocks` and `child` are the same calls from the other side. `list_issue_links` also lists
+    `duplicate_of`; it isn't made here, because GitHub closes the issue to do it. A result has
+    `changed`, and `undo` only when something changed. A GitHub server without related issues
+    lists none.
 - **Who can use which tools:** AI steps (Decide, AI Work) get read grants only, so they can
   research issues, PRs and files but never write. Every write is an action step:
   `connector: github`, `tool`, `input`.

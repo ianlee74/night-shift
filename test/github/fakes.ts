@@ -1,4 +1,4 @@
-import { GitHubError, type Comment, type GitHub, type Issue, type Permission, type PullRequest, type Review } from "../../src/github/client.js";
+import { GitHubError, type Comment, type GitHub, type Issue, type IssueRelation, type Permission, type PullRequest, type Review } from "../../src/github/client.js";
 
 /**
  * In-memory GitHub for tests, adapted from Night Shift 1's (legacy/test/fakes.ts). Only what the
@@ -28,6 +28,8 @@ export class FakeGitHub {
   searchIncomplete = false;
   /** Each repo's issue types; a repo not here has none. */
   issueTypes = new Map<string, { name: string; description: string }[]>();
+  /** Links between issues, each from the one the other is a parent of, blocks or is related to. */
+  links: { relation: IssueRelation; from: string; to: string }[] = [];
   /** Every call made through asGitHub(), by method name. */
   calls: string[] = [];
 
@@ -167,6 +169,31 @@ export class FakeGitHub {
         self.writes.push(`type ${repo}#${n} ${type}`);
         i.type = type;
         return structuredClone(i);
+      },
+      async issueLinks(repo, n, relation) {
+        const me = `${repo}#${n}`;
+        const other: Record<IssueRelation, string> = { parent: "child", blocked_by: "blocks", related: "related" };
+        return self.links
+          .flatMap((l) => [...(l.from === me ? [{ relation: l.relation as string, ref: l.to }] : []), ...(l.to === me ? [{ relation: other[l.relation], ref: l.from }] : [])])
+          .filter((l) => !relation || l.relation === relation)
+          .map((l) => {
+            const i = self.issues.get(l.ref)!;
+            return { relation: l.relation, repo: i.repo, number: i.number, title: i.title, state: i.state, url: i.url };
+          });
+      },
+      async linkIssues(relation, from, to, replaceParent) {
+        const [a, b] = [`${from.repo}#${from.number}`, `${to.repo}#${to.number}`];
+        self.writes.push(`link ${a} ${relation} ${b}`);
+        if (relation === "parent" && self.links.some((l) => l.relation === "parent" && l.from === a)) {
+          if (!replaceParent) throw new GitHubError("GitHub 422: Sub-issue may only have one parent", 422);
+          self.links = self.links.filter((l) => !(l.relation === "parent" && l.from === a));
+        }
+        self.links.push({ relation, from: a, to: b });
+      },
+      async unlinkIssues(relation, from, to) {
+        const [a, b] = [`${from.repo}#${from.number}`, `${to.repo}#${to.number}`];
+        self.writes.push(`unlink ${a} ${relation} ${b}`);
+        self.links = self.links.filter((l) => !(l.relation === relation && l.from === a && l.to === b));
       },
       async accountRepos() {
         return [...new Set([...self.issues.values()].map((i) => i.repo))].sort().map((repo) => ({ repo, private: false, defaultBranch: "main" }));

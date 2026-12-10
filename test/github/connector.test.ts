@@ -204,6 +204,54 @@ describe("GitHub connector tools", () => {
     expect(await impl.call("get_issue", { ref: c.ref })).toMatchObject({ type: "Bug" });
   });
 
+  it("links issues: blocked by, from either side, and says how to undo only what it changed", async () => {
+    for (const n of [1, 2]) f.addIssue(A, n);
+    f.addIssue(B, 3, { title: "Library first" });
+    const { impl } = await connector();
+    const r = (await impl.call("link_issues", { ref: `${A}#1`, relation: "blocked_by", to: `${B}#3` })) as any;
+    expect(r).toMatchObject({ ref: `${A}#1`, relation: "blocked_by", to: `${B}#3`, changed: true, undo: { tool: "unlink_issues", input: { ref: `${A}#1`, relation: "blocked_by", to: `${B}#3` } } });
+    expect(await impl.call("list_issue_links", { ref: `${A}#1` })).toMatchObject({ blocked: true, links: [{ relation: "blocked_by", ref: `${B}#3`, title: "Library first", state: "open" }] });
+    expect(await impl.call("list_issue_links", { ref: `${B}#3` })).toMatchObject({ blocked: false, links: [{ relation: "blocks", ref: `${A}#1` }] });
+    // The same link from the other side is already there: nothing to do, and nothing to undo.
+    const again = (await impl.call("link_issues", { ref: `${B}#3`, relation: "blocks", to: `${A}#1` })) as any;
+    expect(again.changed).toBe(false);
+    expect(again).not.toHaveProperty("undo");
+    f.issues.get(`${B}#3`)!.state = "closed";
+    expect(await impl.call("list_issue_links", { ref: `${A}#1` })).toMatchObject({ blocked: false });
+    await impl.call(r.undo.tool, r.undo.input);
+    expect(f.links).toEqual([]);
+    expect(await impl.call("unlink_issues", r.undo.input)).toMatchObject({ changed: false });
+    await impl.call("link_issues", { ref: `${A}#1`, relation: "related", to: `${A}#2` });
+    expect(f.writes).toEqual([`link ${A}#1 blocked_by ${B}#3`, `unlink ${A}#1 blocked_by ${B}#3`, `link ${A}#1 related ${A}#2`]);
+  });
+
+  it("moves an issue to another parent only when told to, and can put it back", async () => {
+    for (const n of [1, 2, 3]) f.addIssue(A, n);
+    const { impl } = await connector();
+    await impl.call("link_issues", { ref: `${A}#1`, relation: "child", to: `${A}#3` });
+    expect(f.links).toEqual([{ relation: "parent", from: `${A}#3`, to: `${A}#1` }]);
+    await expect(impl.call("link_issues", { ref: `${A}#3`, relation: "parent", to: `${A}#2` })).rejects.toThrow(/already has a parent, o\/app#1: set replace/);
+    const r = (await impl.call("link_issues", { ref: `${A}#3`, relation: "parent", to: `${A}#2`, replace: true })) as any;
+    expect(f.links).toEqual([{ relation: "parent", from: `${A}#3`, to: `${A}#2` }]);
+    await impl.call(r.undo.tool, r.undo.input);
+    expect(f.links).toEqual([{ relation: "parent", from: `${A}#3`, to: `${A}#1` }]);
+  });
+
+  it("links only issues, in the project's repos, and doesn't tell what's outside them", async () => {
+    f.addIssue(A, 1);
+    f.addIssue("o/secret", 9, { title: "Secret plan" });
+    f.addPR({ repo: A, number: 4 });
+    const { impl } = await connector();
+    await expect(impl.call("link_issues", { ref: `${A}#1`, relation: "blocked_by", to: "o/secret#9" })).rejects.toThrow(/isn't an issue or PR in the project's repos/);
+    await expect(impl.call("link_issues", { ref: `${A}#1`, relation: "blocked_by", to: `${A}#4` })).rejects.toThrow(/is a pull request/);
+    await expect(impl.call("link_issues", { ref: `${A}#1`, relation: "related", to: `${A}#1` })).rejects.toThrow(/to itself/);
+    f.links.push({ relation: "blocked_by", from: `${A}#1`, to: "o/secret#9" });
+    expect(await impl.call("list_issue_links", { ref: `${A}#1` })).toMatchObject({ blocked: true, links: [{ ref: "o/secret#9", title: null, url: null, state: "open" }] });
+    const link = (await impl.tools()).find((t) => t.name === "link_issues")!.input!(z as never) as z.ZodType;
+    expect(link.safeParse({ ref: `${A}#1`, relation: "duplicate_of", to: `${A}#2` }).success).toBe(false);
+    expect(f.writes).toEqual([]);
+  });
+
   it("a repo without issue types lists none, and a pull request takes none", async () => {
     f.addPR({ repo: A, number: 4 });
     f.addIssue(A, 4, { isPR: true });

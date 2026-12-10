@@ -52,6 +52,11 @@ live organization in CI; the REST paths and bodies follow Microsoft's api-versio
   patches `System.WorkItemType` (Azure DevOps' Change type), returning `previous` and an `undo`;
   `type: null` is refused, since every work item has a type. `create_issue` takes an optional
   `type` instead of the `workItemType` setting.
+- **Links:** `link_issues`, `unlink_issues` and `list_issue_links` (`src/codehost/links.ts`) work on a
+  work item's `relations` (`$expand=relations`). `LINK_TYPES` maps each relation to a link type:
+  `blocked_by` is Predecessor (`Dependency-Reverse`), `parent` is `Hierarchy-Reverse`. Adding patches
+  `/relations/-`; removing is by index, with a `test` on `/rev` so a stale index is refused. Other
+  link types (custom ones) are listed under their own name; links to another organization aren't.
 - **Comments:** work items through `wit/workItems/{id}/comments` (7.1-preview.4). Pull requests
   through threads; a comment's id is `thread × 1000 + comment`, so `delete_comment` finds both.
 - **Pull requests:** `status` active/completed/abandoned → `OPEN`/`MERGED`/`CLOSED`;
