@@ -585,6 +585,25 @@ pipeline schema), so the engine (git workspaces, `git-push`, `repos`, `co_author
 trigger search designer treat them alike. A pipeline moves between them by changing connection
 ids.
 
+### Project backup
+
+`ProjectConfig.backup` (`src/core/config.ts`) keeps a project's configuration in a folder of a
+repo the owner has (`src/core/backup.ts`). `backupFiles` is pure: `project.yaml`, one
+`pipelines/<id>.yaml` per pipeline (the `pipeline.export` document, from the shared `exportDoc`,
+with `running: false`) and a README. `runBackup` works in a detached worktree at
+`<home>/backups/<project>/<repo>` (never a named branch, so projects share a checkout), fetches,
+rebuilds the folder from the database, commits with the checkout's git identity (`--no-verify`,
+`[no ci]` in the subject; `***NO_CI***` in the body for Azure DevOps) and pushes without force. A
+non-fast-forward push is rebuilt on the new tip (3 tries); in PR mode with no open PR it moves to a
+timestamped branch. PR mode calls `find_pr` and `create_pr` as the owner (`callAsOwner`).
+
+`Backups` owns the debounce timers and a queue per checkout. The engine's single `store.onConfig`
+calls it (`touched(kind, id)`) next to publishing `config.changed`; `budgets.set` calls
+`touchedAll()` because budgets live in settings. The status is the setting `backup.state.<id>` and
+the topic `backup.changed`; it never goes through `putConfig`, so it can't trigger itself. Commands:
+`project.backup`, `project.backup-status`; CLI: `ns project backup|backup-status`. Validation in
+`validate("project")` never touches the disk; a bad checkout is reported when the backup runs.
+
 ## 7. Notifications
 
 - **Desktop** (`src/host/notifier.ts`):

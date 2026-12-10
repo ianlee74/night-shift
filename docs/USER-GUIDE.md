@@ -1570,6 +1570,76 @@ previews a run from the saved settings: its folder, branch, setup, where it may 
 variables (secrets masked), shell commands, what it may do in the repo, and the exact Claude Code
 permission rules.
 
+### Backing up a project to a repo
+
+A project can keep a copy of its configuration in a Git repo you already have, so it survives a
+lost PC and its history is in Git. In **Settings → Projects**, the **Backup** block sits under the
+project's name, whether or not it has a boundary. It starts as **Not backed up.** with **Back up
+to a repo**, which fills in the project's first repo when it has one. Fill it in and press the
+project's **Save**; the fields are:
+
+- **Connection**: the code connection (GitHub or Azure DevOps) the repo comes from. It gives the
+  repo's default branch and opens pull requests.
+- **Repo**: `owner/name` (GitHub) or `project/repo` (Azure DevOps). Type to search the repos the
+  account reaches, or type any name; a checkout Night Shift knows fills **Local checkout**.
+- **Local checkout**: where the repo is checked out on this PC (a full path). Backups are made in
+  a worktree of Night Shift's own with no branch (a detached HEAD), under the Night Shift home.
+  Your checkout is only fetched from: its files, index and branches are never changed, and
+  several projects can share one checkout.
+- **Branch**: the branch backups go to, or pull requests aim at. Empty: the repo's default branch.
+- **Folder in the repo**: where the project's files go (default `night-shift/<project id>`).
+  It must be inside the repo and can't be the root or use `..`. Two projects backing up to the
+  same repo can't use the same folder or one inside the other.
+- **How**: **Commit to the branch** (the default) pushes a commit straight to the branch, or
+  **Open a pull request** pushes **PR branch** (default `night-shift/backup-<project id>`) and opens
+  a pull request from it. Later backups add commits to the open pull request. Once it is merged or
+  closed, the next backup starts again from the branch; if the old PR branch is still there and can't
+  be pushed to, a new one named with the date and time is used. Nothing is ever forced.
+- **Add [no ci] to commit messages** (on by default): the commit subject (and the pull request
+  title) end with `[no ci]`, so the backup doesn't start CI. GitHub Actions honours it; other CI
+  systems may not. Azure DevOps commits also carry `***NO_CI***`, which Azure Pipelines honours.
+  Where checks are required, a pull request whose commit skipped CI can wait for checks that never
+  run: use an unprotected branch, or turn this off.
+- **Wait after a change (seconds)** (default 60): a burst of edits becomes one backup.
+- **Back up automatically** (on by default): off, a backup only runs with **Back up now**.
+- **Back up now** runs one at once (save first). **Stop backing up** removes the setting; the
+  files already in the repo stay.
+
+Under the buttons a line says how it went: "Backed up … ago" with the commit or the pull request,
+"No changes since …", "Backup failed: …", or "Waiting to back up…". A failure is also a desktop
+notification (within your notification settings and quiet hours). It isn't retried by itself: the
+next change, or **Back up now**, tries again.
+
+**What is written**, in the folder:
+
+- `project.yaml`: the project's settings (its name, **Variables** and their values, folders, the
+  backup settings), its budgets, and the *names* of its secrets.
+- `pipelines/<id>.yaml`: one file per pipeline, in the same format as **Export**, with the
+  connections (their settings) and presets it uses. A pipeline is always written stopped, so
+  starting or stopping one changes nothing.
+- `README.md`: a note that Night Shift writes the folder and overwrites edits.
+
+**Secret values are never written**, only their names. Variables, connection settings (channel ids,
+URLs), folder paths and prompts are, so use a private repo. Each backup rebuilds the whole folder:
+files of deleted or moved pipelines are removed, and nothing outside the folder is touched. With no
+change there is no commit.
+
+A backup runs after any change to the project, its pipelines, their connections and presets, its
+secrets (names) or the budgets, once the wait is over, and once when Night Shift starts. Pausing
+Night Shift or the project doesn't stop backups: pausing stops work, not configuration. Commits
+are made with your own git name and email, skip your repo's git hooks (`--no-verify`), and follow
+your signing settings.
+
+This is your own setting, run as you. It doesn't need the repo to be in the project's boundary, and
+the access level there doesn't apply, so **Commit to the branch** can push to a main branch even
+though steps never push to one. It only changes its own folder. If the branch is protected the
+push is rejected and the error is shown: use **Open a pull request**. If a pipeline's trigger
+watches this repo's pull requests or pushes, the backup pull requests become items for it.
+
+**Restoring:** open **Pipelines → Import**, pick `pipelines/<id>.yaml` from the repo (or run
+`ns pipeline import <file> --project <id>`). It arrives stopped. The project's own settings are
+entered again by hand from `project.yaml`; secrets are set again.
+
 ## Settings
 
 Settings has the tabs **Connectors**, **AI**, **Budgets**, **Projects**, **Modules**, **Plugins**
@@ -1865,6 +1935,8 @@ ns project list
 ns project preview my-game owner/repo   # what an agent run on that repo starts with
 ns project worktrees my-game            # its open worktrees
 ns project try-worktree my-game owner/repo
+ns project backup my-game               # back it up to its repo now
+ns project backup-status my-game        # the last backup, and whether one is waiting
 ns worktree-folder D:/worktrees         # the app's default worktree folder (--clear: the data folder)
 ns plugin marketplace add anthropics/claude-plugins-official
 ns plugin install sdlc@my-marketplace   # its skills, for agent steps' Skills it may use
@@ -1885,6 +1957,9 @@ value from standard input, never from the command line.
 - **Secrets** are encrypted by Windows, never shown again, never sent to the window or written
   into pipeline files. In step logs they are replaced with `[secret]`. A project's secret
   variables are replaced with `[secret]` in setup output and agent transcripts too.
+- **Project backups** copy a project's settings and pipelines into a Git repo you choose
+  (**Settings → Projects → Backup**). Secret values are never written, but variables, connection
+  settings and prompts are: use a private repo.
 - **Assistant conversations** are saved in the database so History can reopen them; delete one in
   the Assistant's **History** to remove it.
 - **Outside text is untrusted.** Issues, tickets, messages, web pages and files are written by
