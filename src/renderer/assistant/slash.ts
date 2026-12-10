@@ -61,7 +61,7 @@ export const COMMANDS: SlashCommand[] = [
   { name: "start", usage: "/start <pipeline>", summary: "Starts a pipeline: it watches its triggers and runs its items.", group: "Do" },
   { name: "stop", usage: "/stop <pipeline>", summary: "Stops a pipeline: no new items, and items in it wait.", group: "Do" },
   { name: "check", usage: "/check <pipeline>", summary: "Checks a pipeline's intake for new work now.", group: "Do" },
-  { name: "retry", usage: "/retry <work id>", summary: "Runs a failed item's step again.", group: "Do" },
+  { name: "retry", usage: "/retry <work id> [step]", summary: "Runs a failed item's step again, or carries it on from a step you name with the pipeline as it is now.", group: "Do" },
   {
     name: "run",
     usage: "/run <command> [json]",
