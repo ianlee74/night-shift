@@ -120,6 +120,7 @@ export function writesOf(s: Step): string[] {
     if (s.workspace?.type === "repo") for (const f of ["repo", "scratch"]) out.add(f);
     if (s.workspace?.type === "git") for (const f of ["branch", "base", "repo", "head", "worktree"]) out.add(f);
   }
+  if (s.kind === "ask" && s.questions) out.add("answers");
   if (s.kind === "action" && s.function === "git-push") for (const f of ["branch", "head", "repo", "base"]) out.add(f);
   return [...out];
 }
@@ -227,6 +228,13 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         need(s.question?.trim(), "a question");
         need(s.outputs.length, "choices");
         if (s.session && steps.get(s.session)?.kind !== "build") err(`"${s.name}" chats with "${s.session}", which isn't an AI Work step.`, s.id);
+        if (s.goOn && !s.questions) err(`"${s.name}" goes on by "${s.goOn}" once every question is answered, but takes no questions (set "Questions from field").`, s.id);
+        if (s.goOn && !s.outputs.includes(s.goOn)) err(`"${s.name}" goes on by "${s.goOn}", which isn't one of its outputs.`, s.id);
+        if (s.questions) {
+          const writers = p.steps.filter((x) => s.questions! in x.writes);
+          if (!writers.length) warn(`"${s.name}" asks the questions in "${s.questions}", but no step writes that field.`, s.id);
+          for (const x of writers) if (x.writes[s.questions] !== "questions") warn(`"${x.name}" writes "${s.questions}" as ${typeof x.writes[s.questions] === "string" ? x.writes[s.questions] : "an enum"}, but "${s.name}" reads it as questions; give it the type questions.`, x.id);
+        }
         break;
       case "wait":
         need(s.waitSec || s.until, "how long to wait (seconds) or until when");

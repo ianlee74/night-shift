@@ -10,7 +10,7 @@ import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Connector, type Edge, typ
  * Live mode, its numbers. Every change goes to the page's draft; nothing is saved until Save.
  */
 
-const FIELD_TYPES = ["text", "number", "boolean", "url", "list", "object", "any"] as const;
+const FIELD_TYPES = ["text", "number", "boolean", "url", "list", "object", "any", "questions"] as const;
 
 export interface InspectorCtx {
   pipeline: Pipeline;
@@ -655,6 +655,28 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                       ))}
                   </select>
                 </Field>
+                <Field label="Questions from field" help="A field of type questions that an AI step wrote. Its questions show as option buttons.">
+                  <select value={s.questions ?? ""} onChange={(e) => set({ questions: e.target.value || undefined, ...(e.target.value ? {} : { goOn: undefined }) })} data-testid="ask-questions">
+                    <option value="">None</option>
+                    {[...new Set(ctx.pipeline.steps.flatMap((x) => Object.entries(x.writes ?? {}).filter(([, t]) => t === "questions").map(([k]) => k)))].map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                {s.questions && (
+                  <Field label="When every question is answered, go on by" help="After a 5 second countdown you can stop. Without one, you press an output yourself.">
+                    <select value={s.goOn ?? ""} onChange={(e) => set({ goOn: e.target.value || undefined })} data-testid="ask-go-on">
+                      <option value="">Wait for my button</option>
+                      {(s.outputs ?? []).map((o) => (
+                        <option key={o} value={o}>
+                          {o}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
               </>
             )}
 

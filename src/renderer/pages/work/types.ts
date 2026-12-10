@@ -67,6 +67,9 @@ export interface AskCardData {
   question: string;
   choices: string[];
   checklist: string[];
+  /** Multiple-choice questions to show as buttons, and the output taken by itself once all are answered. */
+  questions?: { question: string; options: string[]; multiple?: boolean }[] | null;
+  goOn?: string | null;
   preview: string | null;
   previewRunning: boolean;
   dir: string | null;

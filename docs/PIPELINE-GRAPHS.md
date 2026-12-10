@@ -36,7 +36,7 @@ draw.** Each step has named outputs, and any output can point at any step.
 | **Build** (shown as **AI Work**; `kind: build`) | Makes something with AI: text from a prompt, or an agent run in a workspace. **It writes nothing outside its workspace.** | `done` by default; may declare more *(proposed)*. |
 | **Action** | One connector write: Slack reply, create issue, comment, close issue, open PR, send email, **Reply to source**. | `done` by default; may declare more (e.g. `created`, `similar exists`). |
 | **Monitor** | Waits on something outside, checking on an interval, until a condition picks an output. Holds the item while it waits. | Named by you: `merged`, `changes asked`, `closed`. |
-| **Ask me** | Puts a question or an approval to you; waits for the answer. Replaces the builder's verify setting: a "Check it" Ask me after a build shows the diff, checklist and preview, a chat into the build's session, and Open in Claude Code. | Your choices: `approved`, `changes`, `later`... |
+| **Ask me** | Puts a question or an approval to you; waits for the answer. Replaces the builder's verify setting: a "Check it" Ask me after a build can show option buttons for a `questions` field (settings `questions` and `goOn`; it writes `answers`) and shows the diff, checklist and preview, a chat into the build's session, and Open in Claude Code. | Your choices: `approved`, `changes`, `later`... |
 | **Join** | Waits until **every** incoming branch of the run reaches it, then continues as one. | `done` |
 | **Wait** | Delays the item for a time or until a time. | `done` |
 

@@ -48,6 +48,7 @@ export function writesOfStep(s: Step): string[] {
     if (s.workspace?.type === "git") for (const f of ["branch", "base", "repo", "head", "worktree"]) out.add(f);
   }
   if (s.kind === "action" && s.function === "git-push") for (const f of ["branch", "head", "repo", "base"]) out.add(f);
+  if (s.kind === "ask" && s.questions) out.add("answers");
   return [...out];
 }
 
@@ -95,7 +96,7 @@ export function fieldsBefore(
   };
   for (const s of p.steps) {
     if (!up.has(s.id)) continue;
-    for (const f of writesOfStep(s)) addS(f, `written by ${s.name}`);
+    for (const f of writesOfStep(s)) addS(f, f === "answers" && s.kind === "ask" ? `your answers on ${s.name}` : `written by ${s.name}`);
     if (s.kind === "ask") addS("feedback", `your note on ${s.name}`);
   }
   const ids = new Set([...up, at]);

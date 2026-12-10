@@ -429,6 +429,67 @@ describe("graph engine", () => {
     expect(t.path(t.item().id)).toEqual(["check:changes", "fix:done", "check:approved"]);
   });
 
+  describe("asks you with questions", () => {
+    const steps = [
+      { id: "spec", name: "Spec", kind: "build", mode: "text", prompt: "Spec: {body}", writes: { qs: "questions" } },
+      { id: "check", name: "Check it", kind: "ask", question: "Review", outputs: ["build", "changes"], questions: "qs", goOn: "build" },
+      { id: "fix", name: "Fix", kind: "decision", method: "rule", rules: [], else: "done" },
+    ];
+    const graph = () => setup({ steps: steps as never, edges: [{ from: "in", to: "spec" }, { from: "spec", to: "check" }, { from: "check", output: "changes", to: "fix" }, { from: "fix", output: "done", to: "check" }] });
+    const raw = [
+      { question: " Which db? ", options: ["pg", "pg", " sqlite ", ""] },
+      { question: "No options", options: ["only"] },
+      { question: "", options: ["a", "b"] },
+      { question: "Extras", options: ["a", "b", "c"], multiple: true },
+    ];
+
+    it("gives the AI step the questions schema, then normalises and saves them", async () => {
+      const t = graph();
+      let schema = "";
+      st.ai = (req) => ((schema = JSON.stringify(req.jsonSchema)), { qs: raw });
+      st.msgs = [msg("1", "x")];
+      await t.settle();
+      expect(schema).toContain("options");
+      const n = t.s.listNeeds({ open: true })[0]!;
+      expect(t.e.askDetails(n.id)).toMatchObject({
+        goOn: "build",
+        questions: [
+          { question: "Which db?", options: ["pg", "sqlite"] },
+          { question: "Extras", options: ["a", "b", "c"], multiple: true },
+        ],
+      });
+    });
+
+    it("answers set answers and feedback, and route by the choice", async () => {
+      const t = graph();
+      st.ai = () => ({ qs: raw });
+      st.msgs = [msg("1", "x")];
+      await t.settle();
+      const n = t.s.listNeeds({ open: true })[0]!;
+      expect(() => t.e.answer(n.id, { choice: "build", answers: [["pg"]] })).toThrow(/Answer all 2/);
+      expect(() => t.e.answer(n.id, { choice: "build", answers: [["pg", "sqlite"], ["a"]] })).toThrow(/takes one answer/);
+      t.e.answer(n.id, { choice: "build", answers: [["pg"], ["a", "c"]], text: "thanks" });
+      await t.settle();
+      const f = t.e.itemFields(t.item());
+      expect(f.answers).toEqual([
+        { question: "Which db?", answer: ["pg"] },
+        { question: "Extras", answer: ["a", "c"] },
+      ]);
+      expect(f.feedback).toBe("Which db?\n→ pg\n\nExtras\n→ a, c\n\nthanks");
+      expect(t.path(t.item().id)).toEqual(["spec:done", "check:build"]);
+    });
+
+    it("bad question data asks without them, and answers are refused", async () => {
+      const t = graph();
+      st.ai = () => ({ qs: [] });
+      st.msgs = [msg("1", "x")];
+      await t.settle();
+      const n = t.s.listNeeds({ open: true })[0]!;
+      expect(t.e.askDetails(n.id)?.questions).toBeUndefined();
+      expect(() => t.e.answer(n.id, { choice: "build", answers: [] })).toThrow(/no options to answer/);
+    });
+  });
+
   it("an AI that can't decide asks you to pick the output", async () => {
     const t = setup(SLACK);
     st.ai = () => ({ output: "needs you", reason: "it's in Klingon" });

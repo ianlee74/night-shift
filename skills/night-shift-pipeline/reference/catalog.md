@@ -108,6 +108,8 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
   - `command` (Command; text; required): (no description)
   - `args` (Args; list of string; default `[]`): (no description)
 - `session` (Session; text): (no description)
+- `questions` (Questions; text): Ask me: a field of type questions (written by an AI step) whose questions show as option buttons.
+- `goOn` (Go on; text): Ask me: the output taken by itself, after a 5 second countdown, once every question is answered.
 - `join` (Join; one of `"active"` (active), `"all"` (all); default `"active"`): active: wait for the branches still running. all: every incoming line must arrive.
 - `waitSec` (Wait sec; whole number, at least 1): (no description)
 - `until` (Until; text): Wait: a time, or a {field} holding one.

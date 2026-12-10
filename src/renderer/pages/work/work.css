@@ -478,3 +478,13 @@
 .wk-path li.warn {
   color: var(--warn-text);
 }
+
+/* Links in question text (LinkedText) and the image pop-up */
+.lt-view { margin-left: 6px; padding: 0 8px; font-size: 0.85em; }
+.lt-path { text-align: left; }
+.lt-err { display: block; }
+.lt-img { max-width: 100%; max-height: 75vh; object-fit: contain; display: block; margin: 0 auto 8px; }
+
+/* An Ask me's questions as option buttons */
+.wk-q { margin-bottom: 10px; }
+.wk-opt.on { background: var(--accent, #2563eb); color: #fff; border-color: var(--accent, #2563eb); }
