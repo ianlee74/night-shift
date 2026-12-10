@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { JSX, ReactNode } from "react";
 import type { NavIcon } from "../shared/nav";
 
 /** Hand-drawn outline icons for the menu: 24×24, drawn with the text colour, never read out. */
