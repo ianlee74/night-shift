@@ -19,6 +19,8 @@ export interface FakeWI {
   createdBy: string;
   created: string;
   comments: { id: number; text: string; by: string; at: string }[];
+  /** Its links, as Azure DevOps keeps them: one on each side. */
+  relations: { rel: string; url: string; attributes?: { name: string } }[];
 }
 
 export interface FakePR {
@@ -80,7 +82,7 @@ export class FakeAzureDevOps {
   throttle: number | null = null;
 
   addItem(id: number, o: Partial<FakeWI> = {}): FakeWI {
-    const w: FakeWI = { id, project: "Game", type: "Issue", title: `Item ${id}`, description: `<div>Body of ${id}</div>`, state: "To Do", tags: [], createdBy: "reporter@example.com", created: `2026-01-${String(id).padStart(2, "0")}T00:00:00Z`, comments: [], ...o };
+    const w: FakeWI = { id, project: "Game", type: "Issue", title: `Item ${id}`, description: `<div>Body of ${id}</div>`, state: "To Do", tags: [], createdBy: "reporter@example.com", created: `2026-01-${String(id).padStart(2, "0")}T00:00:00Z`, comments: [], relations: [], ...o };
     this.items.push(w);
     return w;
   }
@@ -115,9 +117,11 @@ export class FakeAzureDevOps {
     return this.calls.filter((c) => c.method !== "GET" && !c.path.endsWith("/wiql") && !c.path.endsWith("/workitemsbatch"));
   }
 
-  private wiJson(w: FakeWI) {
+  private wiJson(w: FakeWI, expand?: string) {
     return {
       id: w.id,
+      rev: w.relations.length + 1,
+      ...(expand === "relations" && w.relations.length ? { relations: w.relations } : {}),
       fields: {
         "System.TeamProject": w.project,
         "System.WorkItemType": w.type,
@@ -198,6 +202,14 @@ export class FakeAzureDevOps {
 
   private patch(w: FakeWI, ops: { op: string; path: string; value?: any }[]) {
     for (const o of ops) {
+      if (o.path === "/rev") {
+        if (o.value !== w.relations.length + 1) throw { status: 412, message: "The work item changed." };
+        continue;
+      }
+      if (o.path.startsWith("/relations/")) {
+        this.patchRelation(w, o);
+        continue;
+      }
       const field = o.path.replace("/fields/", "");
       const v = o.value;
       if (field === "System.Title") w.title = v;
@@ -214,6 +226,21 @@ export class FakeAzureDevOps {
     }
   }
 
+  private patchRelation(w: FakeWI, o: { op: string; path: string; value?: any }) {
+    const url = (id: number) => `https://dev.azure.com/org/_apis/wit/workItems/${id}`;
+    const flip = (rel: string) => (rel.endsWith("-Forward") ? rel.replace("-Forward", "-Reverse") : rel.replace("-Reverse", "-Forward"));
+    if (o.op === "remove") {
+      const [gone] = w.relations.splice(Number(o.path.split("/").at(-1)), 1);
+      const other = this.wi(Number(gone!.url.split("/").at(-1)));
+      other.relations = other.relations.filter((r) => !(r.rel === flip(gone!.rel) && r.url === url(w.id)));
+      return;
+    }
+    const PARENT = "System.LinkTypes.Hierarchy-Reverse";
+    if (o.value.rel === PARENT && w.relations.some((r) => r.rel === PARENT)) throw { status: 400, message: "TF201036: only one Parent link" };
+    w.relations.push({ rel: o.value.rel, url: o.value.url });
+    this.wi(Number(o.value.url.split("/").at(-1))).relations.push({ rel: flip(o.value.rel), url: url(w.id) });
+  }
+
   private route(method: string, path: string, q: Record<string, string>, body: any): any {
     const seg = path.split("/").map(decodeURIComponent);
     // seg[0] "" seg[1] "org" ...
@@ -225,7 +252,7 @@ export class FakeAzureDevOps {
     if ((m = /^_apis\/wit\/workitems\/(\d+)$/i.exec(at))) {
       const w = this.wi(Number(m[1]));
       if (method === "PATCH") this.patch(w, body);
-      return this.wiJson(w);
+      return this.wiJson(w, q.$expand);
     }
     if (at === "_apis/wit/workitemsbatch") return { value: (body.ids as number[]).map((id) => this.items.find((w) => w.id === id)).filter(Boolean).map((w) => this.wiJson(w!)) };
     const project = rest[0]!;

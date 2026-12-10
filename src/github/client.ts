@@ -66,6 +66,19 @@ export interface Issue {
   type?: string | null;
 }
 
+/** The links Night Shift makes between issues, from the one that is blocked, the sub-issue, or either of two related. */
+export type IssueRelation = "parent" | "blocked_by" | "related";
+
+/** An issue linked to another, and what it is to that one (`parent`: it's the parent). */
+export interface LinkedIssue {
+  relation: string;
+  repo: string;
+  number: number;
+  title: string;
+  state: "open" | "closed";
+  url: string;
+}
+
 /** A search's issues, and whether they are every match. */
 export type SearchResult = Issue[] & { complete: boolean };
 
@@ -137,6 +150,11 @@ export interface GitHub {
   listIssueTypes(repo: string): Promise<{ name: string; description: string }[]>;
   /** Sets an issue's type by name, or clears it with null. */
   setIssueType(repo: string, n: number, type: string | null): Promise<Issue>;
+  /** The issues an issue is linked to: blocked_by, blocks, parent, child, related, duplicate_of. With relation, only those. */
+  issueLinks(repo: string, n: number, relation?: string): Promise<LinkedIssue[]>;
+  /** Links an issue: `to` becomes its parent (replaceParent: instead of the one it has), blocks it, or is related to it. */
+  linkIssues(relation: IssueRelation, from: { repo: string; number: number }, to: { repo: string; number: number }, replaceParent?: boolean): Promise<void>;
+  unlinkIssues(relation: IssueRelation, from: { repo: string; number: number }, to: { repo: string; number: number }): Promise<void>;
   /** The repos the signed-in account can reach (a GitHub App: its installation's repos). */
   accountRepos(): Promise<{ repo: string; private: boolean; defaultBranch: string }[]>;
   getIssue(repo: string, n: number): Promise<Issue>;
@@ -289,6 +307,8 @@ function toPR(repo: string, p: GqlPR): PullRequest {
 }
 
 interface RestIssue {
+  id?: number;
+  node_id?: string;
   number: number;
   title: string;
   state: "open" | "closed";
@@ -481,6 +501,16 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     return r.data as T;
   }
 
+  const restIssue = (i: { repo: string; number: number }) => json<RestIssue>("GET", `/repos/${i.repo}/issues/${i.number}`);
+  /** Says plainly when the server (an older GitHub Enterprise) has no related issues. */
+  async function relatedGql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    return gql<T>(query, variables).catch((e) => {
+      if (noSuchField(e)) throw new GitHubError("This GitHub server has no related issues", 400);
+      throw e;
+    });
+  }
+  const noSuchField = (e: unknown) => e instanceof GitHubError && (e.status === 404 || /doesn't exist on type|isn't a defined input type/.test(e.message));
+
   const gh: GitHub = {
     blockedUntil() {
       let latest = 0;
@@ -557,6 +587,64 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
         }
         throw e;
       }
+    },
+    async issueLinks(repo, n, relation) {
+      const at = `/repos/${repo}/issues/${n}`;
+      const wants = (r: string) => !relation || relation === r;
+      const linked = (r: string, is: RestIssue[]): LinkedIssue[] => is.map((i) => ({ relation: r, repo: repoFromUrl(i.repository_url) ?? repo, number: i.number, title: i.title, state: i.state, url: i.html_url }));
+      // A 404: an older GitHub Enterprise server without that kind of link (the caller has read the issue).
+      const list = async (r: string, path: string) =>
+        wants(r)
+          ? linked(
+              r,
+              await paged<RestIssue>(`${at}${path}`).catch((e) => {
+                if (e instanceof GitHubError && e.status === 404) return [];
+                throw e;
+              }),
+            )
+          : [];
+      const parent = async () => {
+        if (!wants("parent")) return [];
+        const p = await json<RestIssue>("GET", `${at}/parent`).catch((e) => {
+          if (e instanceof GitHubError && e.status === 404) return null;
+          throw e;
+        });
+        return p ? linked("parent", [p]) : [];
+      };
+      type N = { number: number; title: string; state: string; url: string; repository: { nameWithOwner: string } };
+      const others = async (): Promise<LinkedIssue[]> => {
+        if (!wants("related") && !wants("duplicate_of")) return [];
+        const [owner, name] = split(repo);
+        const fields = "number title state url repository { nameWithOwner }";
+        const r = await gql<{ repository: { issue: { duplicateOf: N | null; relatesTo: { nodes: N[] } } | null } | null }>(
+          `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { issue(number: $n) { duplicateOf { ${fields} } relatesTo(first: 100) { nodes { ${fields} } } } } }`,
+          { owner, name, n },
+        ).catch((e) => {
+          // An older GitHub Enterprise server has neither.
+          if (noSuchField(e)) return null;
+          throw e;
+        });
+        const i = r?.repository?.issue;
+        const of = (rel: string, ns: N[]) => (wants(rel) ? ns.map((x) => ({ relation: rel, repo: x.repository.nameWithOwner, number: x.number, title: x.title, state: x.state === "OPEN" ? ("open" as const) : ("closed" as const), url: x.url })) : []);
+        return i ? [...of("related", i.relatesTo.nodes), ...of("duplicate_of", i.duplicateOf ? [i.duplicateOf] : [])] : [];
+      };
+      return (await Promise.all([list("blocked_by", "/dependencies/blocked_by"), list("blocks", "/dependencies/blocking"), parent(), list("child", "/sub_issues"), others()])).flat();
+    },
+    async linkIssues(relation, from, to, replaceParent) {
+      if (relation === "related") {
+        const [a, b] = await Promise.all([restIssue(from), restIssue(to)]);
+        await relatedGql("mutation($a: ID!, $b: ID!) { addRelatesTo(input: { issueId: $a, relatedIssueId: $b }) { clientMutationId } }", { a: a.node_id, b: b.node_id });
+      } else if (relation === "parent") {
+        await json("POST", `/repos/${to.repo}/issues/${to.number}/sub_issues`, { sub_issue_id: (await restIssue(from)).id, ...(replaceParent ? { replace_parent: true } : {}) });
+      } else await json("POST", `/repos/${from.repo}/issues/${from.number}/dependencies/blocked_by`, { issue_id: (await restIssue(to)).id });
+    },
+    async unlinkIssues(relation, from, to) {
+      if (relation === "related") {
+        const [a, b] = await Promise.all([restIssue(from), restIssue(to)]);
+        await relatedGql("mutation($a: ID!, $b: ID!) { removeRelatesTo(input: { issueId: $a, relatedIssueId: $b }) { clientMutationId } }", { a: a.node_id, b: b.node_id });
+      } else if (relation === "parent") {
+        await json("DELETE", `/repos/${to.repo}/issues/${to.number}/sub_issue`, { sub_issue_id: (await restIssue(from)).id });
+      } else await json("DELETE", `/repos/${from.repo}/issues/${from.number}/dependencies/blocked_by/${(await restIssue(to)).id}`);
     },
     async accountRepos() {
       type R = { full_name: string; private: boolean; default_branch: string };

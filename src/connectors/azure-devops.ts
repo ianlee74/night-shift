@@ -1,7 +1,8 @@
 import { defineConnector, type ConnectorImpl, type IntakeItem } from "../sdk/index.js";
 import { baseOf, sharedAzureDevOps, type AzureDevOps } from "../azure-devops/client.js";
 import { planSearch, prStatus, wiqlFor, type PrFacts } from "../azure-devops/search.js";
-import { NEEDS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, type IssueSummary, type PRSummary, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
+import { linkIssues, listIssueLinks, unlinkIssues, type IssueLink, type LinkHost, type LinkInput } from "../codehost/links.js";
+import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, type IssueSummary, type PRSummary, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
 /**
  * Azure DevOps connector: one organization (or an Azure DevOps Server collection).
@@ -161,7 +162,22 @@ export function checksOf(evals: { status: string; configuration?: { isBlocking?:
 }
 
 /** How the code-host tools name things on Azure DevOps. */
-const WORDS = { host: "Azure DevOps", issue: "work item", labels: "tags", repo: "project/repo", where: "a repo's project" };
+const WORDS = { host: "Azure DevOps", issue: "work item", labels: "tags", repo: "project/repo", where: "a repo's project", relations: { ...RELATIONS, duplicate_of: "Duplicate of", duplicated_by: "Duplicate (the other one is)", tests: "Tests", tested_by: "Tested by", affects: "Affects", affected_by: "Affected by" } };
+
+/** Azure DevOps' link types, as the link tools' relations. A link on an item says what the other item is to it: Hierarchy-Reverse is its parent. */
+const LINK_TYPES: Record<string, string> = {
+  parent: "System.LinkTypes.Hierarchy-Reverse",
+  child: "System.LinkTypes.Hierarchy-Forward",
+  blocked_by: "System.LinkTypes.Dependency-Reverse", // Predecessor
+  blocks: "System.LinkTypes.Dependency-Forward", // Successor
+  related: "System.LinkTypes.Related",
+  duplicate_of: "System.LinkTypes.Duplicate-Reverse",
+  duplicated_by: "System.LinkTypes.Duplicate-Forward",
+  tests: "Microsoft.VSTS.Common.TestedBy-Reverse",
+  tested_by: "Microsoft.VSTS.Common.TestedBy-Forward",
+  affects: "Microsoft.VSTS.Common.Affects-Forward",
+  affected_by: "Microsoft.VSTS.Common.Affects-Reverse",
+};
 
 export default defineConnector({
   kind: "connector",
@@ -397,6 +413,60 @@ export default defineConnector({
       created_at: w.created_at,
     });
     const patchWI = (id: number, ops: { op: string; path: string; value?: unknown }[]) => req("PATCH", `/_apis/wit/workitems/${id}`, ops, { contentType: "application/json-patch+json" }).then(readWI);
+    /** A work item's links to other work items of this organization, by their place in its relations (removing one needs it). */
+    const relationsOf = async (id: number): Promise<{ rev: number; links: { index: number; relation: string; id: number }[] }> => {
+      const j = await req("GET", `/_apis/wit/workitems/${id}?$expand=relations`);
+      const links = ((j?.relations ?? []) as any[]).flatMap((r, index) => {
+        const rel = String(r.rel ?? "");
+        const to = /\/_apis\/wit\/workItems\/(\d+)$/i.exec(String(r.url ?? ""))?.[1];
+        // Remote links go to another organization, whose ids mean nothing here.
+        if (!to || rel.includes(".Remote.")) return [];
+        return [{ index, relation: Object.keys(LINK_TYPES).find((k) => LINK_TYPES[k] === rel) ?? String(r.attributes?.name ?? rel), id: Number(to) }];
+      });
+      return { rev: Number(j?.rev), links };
+    };
+    /** The ops that remove a link, if it's there. `test` refuses them when the item changed since (the index may be stale). */
+    const removeLinkOps = async (id: number, relation: string, to: number) => {
+      const { rev, links } = await relationsOf(id);
+      const hit = links.find((l) => l.relation === relation && l.id === to);
+      return hit ? [{ op: "test", path: "/rev", value: rev }, { op: "remove", path: `/relations/${hit.index}` }] : [];
+    };
+    /** Links between work items, for the link tools. */
+    const linkHost: LinkHost<{ ref: string; url: string; id: number }> = {
+      async issue(ref) {
+        const w = await getWI(wiId(ref));
+        return { ref: wiRef(w), url: w.url, id: w.id };
+      },
+      async links(i, relation) {
+        const { links } = await relationsOf(i.id);
+        const wanted = links.filter((l) => !relation || l.relation === relation);
+        const items = new Map<number, WorkItem>();
+        for (let n = 0; n < wanted.length; n += 200) {
+          const ids = [...new Set(wanted.slice(n, n + 200).map((l) => l.id))];
+          const r = await req("POST", "/_apis/wit/workitemsbatch", { ids, $expand: "Links", errorPolicy: "Omit" });
+          for (const j of ((r?.value ?? []) as any[]).filter(Boolean)) items.set(j.id, readWI(j));
+        }
+        return Promise.all(
+          wanted.map(async (l): Promise<IssueLink> => {
+            const w = items.get(l.id);
+            if (!w) return { relation: l.relation, ref: `#${l.id}`, title: null, state: null, url: null };
+            // Another project's item: that it's linked, and whether it's done, but not what it's about.
+            const inside = !scoped || projects().includes(w.project.toLowerCase());
+            return { relation: l.relation, ref: wiRef(w), title: inside ? w.title : null, state: (await isOpen(w)) ? "open" : "closed", url: inside ? w.url : null };
+          }),
+        );
+      },
+      async add(from, relation, to, oldParent) {
+        await patchWI(from.id, [
+          ...(oldParent ? await removeLinkOps(from.id, "parent", oldParent.id) : []),
+          { op: "add", path: "/relations/-", value: { rel: LINK_TYPES[relation], url: `${baseOf(cfg)}/_apis/wit/workItems/${to.id}` } },
+        ]);
+      },
+      async remove(from, relation, to) {
+        const ops = await removeLinkOps(from.id, relation, to.id);
+        if (ops.length) await patchWI(from.id, ops);
+      },
+    };
     const queryIds = async (project: string, wiql: string, top = 300): Promise<number[]> => {
       const r = await req("POST", `/${enc(project)}/_apis/wit/wiql?$top=${top}`, { query: wiql });
       return ((r?.workItems ?? []) as { id: number }[]).map((x) => x.id);
@@ -732,6 +802,12 @@ export default defineConnector({
             const w = before.type.toLowerCase() === String(a.type).toLowerCase() ? before : await patchWI(before.id, [{ op: "add", path: "/fields/System.WorkItemType", value: a.type }]);
             return { ref, url: w.url || before.url, type: w.type || a.type, previous: before.type, undo: { tool: "set_issue_type", input: { ref, type: before.type }, summary: `Put back ${ref}'s type ${before.type}` } };
           }
+          case "list_issue_links":
+            return listIssueLinks(linkHost, a.ref);
+          case "link_issues":
+            return linkIssues(linkHost, a as LinkInput);
+          case "unlink_issues":
+            return unlinkIssues(linkHost, a as LinkInput);
           case "assign":
           case "unassign": {
             if (isPR(a.ref)) throw new Error("Azure DevOps pull requests have reviewers, not assignees: assign the work item instead");

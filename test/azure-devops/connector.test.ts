@@ -150,6 +150,54 @@ describe("Azure DevOps connector tools", () => {
     expect(c.ref).toBe(`Game#${f.items.at(-1)!.id}`);
   });
 
+  it("links work items with Azure DevOps' own link types, and takes links off again", async () => {
+    const { impl } = await connector();
+    for (const n of [1, 2, 3]) f.addItem(n);
+    const rels = (n: number) => f.items.find((w) => w.id === n)!.relations.map((r) => [r.rel.replace("System.LinkTypes.", ""), Number(r.url.split("/").at(-1))]);
+    const r = (await impl.call("link_issues", { ref: "Game#1", relation: "blocked_by", to: "#2" })) as any;
+    expect(r).toMatchObject({ ref: "Game#1", to: "Game#2", changed: true, undo: { tool: "unlink_issues" } });
+    expect(f.writes().at(-1)!.body).toEqual([{ op: "add", path: "/relations/-", value: { rel: "System.LinkTypes.Dependency-Reverse", url: "https://dev.azure.com/org/_apis/wit/workItems/2" } }]);
+    expect(await impl.call("list_issue_links", { ref: "Game#1" })).toMatchObject({ blocked: true, links: [{ relation: "blocked_by", ref: "Game#2", title: "Item 2", state: "open" }] });
+    expect(await impl.call("link_issues", { ref: "Game#2", relation: "blocks", to: "Game#1" })).not.toHaveProperty("undo");
+
+    await impl.call("link_issues", { ref: "Game#2", relation: "child", to: "Game#1" });
+    await expect(impl.call("link_issues", { ref: "Game#1", relation: "parent", to: "Game#3" })).rejects.toThrow(/already has a parent, Game#2/);
+    const moved = (await impl.call("link_issues", { ref: "Game#1", relation: "parent", to: "Game#3", replace: true })) as any;
+    expect(rels(1)).toEqual([["Dependency-Reverse", 2], ["Hierarchy-Reverse", 3]]);
+    await impl.call(moved.undo.tool, moved.undo.input);
+    expect(rels(1)).toEqual([["Dependency-Reverse", 2], ["Hierarchy-Reverse", 2]]);
+
+    f.items.find((w) => w.id === 2)!.state = "Done";
+    expect(await impl.call("list_issue_links", { ref: "Game#1" })).toMatchObject({ blocked: false });
+    await impl.call(r.undo.tool, r.undo.input);
+    expect(rels(1)).toEqual([["Hierarchy-Reverse", 2]]);
+    expect(f.writes().at(-1)!.body[0]).toMatchObject({ op: "test", path: "/rev" });
+    expect(await impl.call("unlink_issues", r.undo.input)).toMatchObject({ changed: false });
+    await impl.call("link_issues", { ref: "Game#3", relation: "duplicate_of", to: "Game#2" });
+    expect(rels(3)).toEqual([["Duplicate-Reverse", 2]]);
+  });
+
+  it("links only work items in the project, and doesn't tell what's outside it", async () => {
+    const { impl } = await connector();
+    f.addItem(1);
+    f.addItem(9, { project: "Other", title: "Secret plan" });
+    await expect(impl.call("link_issues", { ref: "Game#1", relation: "blocked_by", to: "Other#9" })).rejects.toThrow(/in Other, which none/);
+    await expect(impl.call("link_issues", { ref: "Game#1", relation: "blocked_by", to: `${A}!4` })).rejects.toThrow(/is a pull request/);
+    f.items[0]!.relations.push(
+      { rel: "Hyperlink", url: "https://example.com" },
+      { rel: "System.LinkTypes.Dependency-Reverse", url: "https://dev.azure.com/org/_apis/wit/workItems/9" },
+      { rel: "System.LinkTypes.Remote.Dependency-Forward", url: "https://dev.azure.com/elsewhere/_apis/wit/workItems/9" },
+      { rel: "Custom.Link-Forward", url: "https://dev.azure.com/org/_apis/wit/workItems/777", attributes: { name: "Custom" } },
+    );
+    expect(await impl.call("list_issue_links", { ref: "Game#1" })).toMatchObject({
+      blocked: true,
+      links: [
+        { relation: "blocked_by", ref: "Other#9", title: null, url: null, state: "open" },
+        { relation: "Custom", ref: "#777", title: null, state: null },
+      ],
+    });
+  });
+
   it("creates a work item of the configured type and puts an edited one back", async () => {
     const { impl } = await connector({ workItemType: "Bug" });
     const r = (await impl.call("create_issue", { repo: "app", title: "Crash", body: "It crashes", labels: ["backlog"] })) as { ref: string };
