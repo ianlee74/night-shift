@@ -1213,7 +1213,20 @@ ${shape}`,
   private askMe(w: WorkRow, b: BranchRow, step: Step, sr: number): StepOut {
     const env = this.env(w);
     const question = fillTemplate(step.question ?? `${step.name}?`, env.path);
-    this.state(w.id, step.id).set(`ask:${b.id}`, { checklist: step.checklist.map((c) => fillTemplate(c, env.path)), preview: step.preview ?? null, session: step.session ?? null, stepRun: sr });
+    let questions: AskQuestion[] = [];
+    if (step.questions) {
+      const raw = env.path([step.questions]);
+      const got = normaliseQuestions(raw);
+      if (got) questions = got;
+      else this.store.event(w.id, "log", `${step.name}: its questions couldn't be read; asking without them`);
+    }
+    this.state(w.id, step.id).set(`ask:${b.id}`, {
+      checklist: step.checklist.map((c) => fillTemplate(c, env.path)),
+      preview: step.preview ?? null,
+      session: step.session ?? null,
+      stepRun: sr,
+      ...(questions.length ? { questions, goOn: step.goOn ?? null } : {}),
+    });
     return { kind: "needs", type: "ask", question, choices: this.ownOutputs(step) };
   }
 
@@ -1993,9 +2006,21 @@ ${shape}`,
   }
 
   /** Answers a question: an Ask me's choice, an output for an undecided step, Retry or Stop for an error. */
-  answer(needsId: number, a: { text?: string; choice?: string }) {
+  answer(needsId: number, a: { text?: string; choice?: string; answers?: string[][] }) {
     const n = this.openNeeds(needsId);
     if (this.store.actions(needsId).length) throw new Error("This is an approval; approve or reject it.");
+    // Picked options for an Ask me's questions: one entry per question.
+    let answered: { question: string; answer: string[] }[] | undefined;
+    if (a.answers !== undefined) {
+      const qs = this.askDetails(needsId)?.questions;
+      if (!qs?.length) throw new Error("This question has no options to answer");
+      if (a.answers.length !== qs.length) throw new Error(`Answer all ${qs.length} questions (empty for one you skip); got ${a.answers.length}.`);
+      answered = qs.map((q, i) => {
+        const picks = a.answers![i]!.map((x) => String(x).trim()).filter(Boolean);
+        if (!q.multiple && picks.length > 1) throw new Error(`Question ${i + 1} takes one answer`);
+        return { question: q.question, answer: picks };
+      });
+    }
     const choices = n.choices ? (JSON.parse(n.choices) as string[]) : null;
     if (a.choice !== undefined && choices && !choices.includes(a.choice)) throw new Error(`Choose one of: ${choices.join(", ")}`);
     const { type, ref, branchId } = this.needsTarget(n);
@@ -2022,8 +2047,10 @@ ${shape}`,
     this.store.tx(() => {
       this.store.resolveNeeds(needsId, "answered", a);
       if (type !== "fn") this.store.consumeNeeds(needsId);
-      if (a.text?.trim()) {
-        this.runs.setFields(w.id, { feedback: a.text.trim() });
+      const feedback = [...(answered ?? []).filter((x) => x.answer.length).map((x) => `${x.question}\n→ ${x.answer.join(", ")}`), ...(a.text?.trim() ? [a.text.trim()] : [])].join("\n\n");
+      if (answered) this.runs.setFields(w.id, { answers: answered });
+      if (feedback) {
+        this.runs.setFields(w.id, { feedback });
         const st = this.state(w.id, NOTES);
         st.set("count", (st.get<number>("count") ?? 0) + 1);
       }
@@ -2040,7 +2067,8 @@ ${shape}`,
       } else {
         const sr = this.runs.startStep({ workId: w.id, branchId: b.id, pipeline: w.pipeline, step: step.id, kind: step.kind, attempt: 1, version: w.graph_version, input: { answer: a } });
         this.runs.endStep(sr, { status: "ok", output: a.choice ?? null, result: a });
-        this.store.event(w.id, "needs", `You answered ${step.name}: ${a.choice}${a.text ? ` (${a.text})` : ""}`);
+        const cnt = answered?.filter((x) => x.answer.length).length;
+        this.store.event(w.id, "needs", `You answered ${step.name}: ${a.choice}${cnt ? ` (${cnt} answer${cnt === 1 ? "" : "s"})` : a.text ? ` (${a.text})` : ""}`);
         this.route(w, b, step, a.choice!);
       }
       if (w.force === 0 && !this.store.getConfig("pipeline", w.pipeline)?.running) this.store.update(w.id, { force: FORCE });
@@ -2413,7 +2441,7 @@ ${shape}`,
     if (!n) throw new Error(`No question #${needsId}`);
     const { type, ref, branchId } = this.needsTarget(n);
     if (type !== "ask" || !branchId) return null;
-    const d = this.state(n.work_id, ref).get<{ checklist: string[]; preview: { command: string; args: string[] } | null; session: string | null }>(`ask:${branchId}`);
+    const d = this.state(n.work_id, ref).get<{ checklist: string[]; preview: { command: string; args: string[] } | null; session: string | null; questions?: AskQuestion[]; goOn?: string | null }>(`ask:${branchId}`);
     return d ? { ...d, step: ref } : null;
   }
 
@@ -2451,6 +2479,19 @@ ${shape}`,
     const dir = s?.cwd ?? path.join(this.d.home, "workspaces", String(id));
     if (!fs.existsSync(dir)) throw new Error(`The work's folder is gone: ${dir}`);
     return dir;
+  }
+
+  /** Folders a path in the item's text may be relative to: its work folder, then its `worktree` field. Missing ones are left out. */
+  workDirs(id: number): string[] {
+    const out: string[] = [];
+    try {
+      out.push(this.workDir(id));
+    } catch {
+      /* no folder */
+    }
+    const wt = this.itemFields(this.mustWork(id)).worktree;
+    if (typeof wt === "string" && wt && !out.includes(wt) && fs.existsSync(wt)) out.push(wt);
+    return out;
   }
 
   private mustAsk(id: number) {
@@ -2627,6 +2668,9 @@ function fieldSchema(t: FieldType): ZodType {
       return z.array(z.string());
     case "object":
       return z.record(z.string(), z.string());
+    case "questions":
+      // Lenient on purpose: an AI that writes odd questions must not fail the step (askMe tidies them).
+      return z.array(z.object({ question: z.string(), options: z.array(z.string()), multiple: z.boolean().optional() })).describe("Questions for the owner, each with 2 to 8 short options to pick from; an empty list when there's nothing to ask.");
     case "any":
     case "text":
     case "url":
@@ -2691,6 +2735,29 @@ function readAgentFields(text: string, schema: z.ZodObject): { fields: Record<st
     break;
   }
   return { problem };
+}
+
+export interface AskQuestion {
+  question: string;
+  options: string[];
+  multiple?: boolean;
+}
+
+/** Tidies the questions an AI wrote: null when it isn't a list of objects, else the usable ones (maybe none). */
+export function normaliseQuestions(raw: unknown): AskQuestion[] | null {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) return null;
+  if (raw.some((q) => !q || typeof q !== "object" || Array.isArray(q))) return null;
+  const out: AskQuestion[] = [];
+  for (const q of raw as { question?: unknown; options?: unknown; multiple?: unknown }[]) {
+    const question = typeof q.question === "string" ? q.question.trim().slice(0, 1000) : "";
+    if (!question || !Array.isArray(q.options)) continue;
+    const options = [...new Set(q.options.filter((o): o is string => typeof o === "string").map((o) => o.trim().slice(0, 200)).filter(Boolean))].slice(0, 8);
+    if (options.length < 2) continue;
+    out.push({ question, options, ...(q.multiple === true ? { multiple: true } : {}) });
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 /** Where an item's count of your notes is kept: not a step id, as those hold no `$`. */

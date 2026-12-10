@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Err } from "../../components";
+import { LinkedText } from "../../LinkedText";
 import { call, cls, useAction } from "../../lib";
+import { emptyPicks, toAnswers, type Picks } from "./askAnswers";
+import { AskQuestions } from "./AskQuestions";
 import type { AskCardData, Step } from "./types";
 import "./work.css";
 
@@ -14,10 +17,31 @@ export function AskCard({ id, v, onDone, plain }: { id: number; v: AskCardData; 
   const [notes, setNotes] = useState("");
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const busy = act.busy || v.held || !!v.chatting;
+  const qs = v.questions?.length ? v.questions : null;
+  const [picks, setPicks] = useState<Picks>(() => emptyPicks(qs?.length ?? 0));
+  const [typing, setTyping] = useState(false);
+  // A new question starts with no answers.
+  useEffect(() => {
+    setPicks(emptyPicks(qs?.length ?? 0));
+    setNotes("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v.needs]);
+  const withAnswers = qs ? { answers: toAnswers(picks) } : {};
+  const send = (choice: string) =>
+    void act.run(() => call("needs.answer", { id: v.needs, choice, ...withAnswers, ...(notes.trim() ? { text: notes.trim() } : {}) }), `Answered: ${choice}.`).then((r) => r && (setNotes(""), onDone()));
   return (
-    <section className={cls(plain ? "wk-block" : "card", "wk-verify")} aria-label="Ask me" data-testid={`ask-card-${id}`}>
+    <section
+      className={cls(plain ? "wk-block" : "card", "wk-verify")}
+      aria-label="Ask me"
+      data-testid={`ask-card-${id}`}
+      onFocus={(e) => setTyping(/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== "checkbox")}
+      onBlur={() => setTyping(false)}
+    >
       {!plain && <h2>Asks you</h2>}
-      <p className="wk-question">{v.question}</p>
+      <p className="wk-question">
+        <LinkedText text={v.question} workId={id} />
+      </p>
+      {qs && <AskQuestions id={id} needs={v.needs} questions={qs} picks={picks} onChange={setPicks} goOn={v.goOn && v.choices.includes(v.goOn) ? v.goOn : null} paused={typing || busy} onGoOn={() => v.goOn && send(v.goOn)} />}
       {v.checklist.length > 0 && (
         <>
           <div className="wk-cap">Check</div>
@@ -37,7 +61,9 @@ export function AskCard({ id, v, onDone, plain }: { id: number; v: AskCardData; 
                       })
                     }
                   />
-                  {c}
+                  <span>
+                    <LinkedText text={c} workId={id} />
+                  </span>
                 </label>
               </li>
             ))}
@@ -110,7 +136,7 @@ export function AskCard({ id, v, onDone, plain }: { id: number; v: AskCardData; 
             key={c}
             className={i === 0 ? "primary" : undefined}
             disabled={busy}
-            onClick={() => void act.run(() => call("needs.answer", { id: v.needs, choice: c, ...(notes.trim() ? { text: notes.trim() } : {}) }), `Answered: ${c}.`).then((r) => r && (setNotes(""), onDone()))}
+            onClick={() => send(c)}
             data-testid={`ask-choice-${c}`}
           >
             {c}
