@@ -59,7 +59,7 @@ export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier;
     },
     "update.set": {
       access: "write",
-      summary: 'Turns background updates on or off: {"auto": false}. Off still checks; the title bar's Update Now installs.',
+      summary: `Turns background updates on or off: {"auto": false}. Off still checks; the title bar's Update Now installs.`,
       run: (a: { auto?: boolean }) => {
         d.store.setSetting("update.auto", a?.auto !== false);
         return { auto: d.store.setting("update.auto", true) };
