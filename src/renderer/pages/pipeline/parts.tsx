@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Field } from "../../components";
 import { call, useCall, useProject } from "../../lib";
 
+export { slugId } from "./slug";
+
 /** Puts pipelines just made (imported, designed) in a project. */
 export async function putInProject(project: string, made: { pipelines?: string[] }): Promise<void> {
   for (const id of made.pipelines ?? []) {

@@ -8,21 +8,37 @@ import "./wizard.css";
  * content with its help beside it, and Back / Next. The Slack guide sits in the same frame.
  */
 
-export function WizardShell({ title, type, onClose, children }: { title: string; type: string; onClose(): void; children: ReactNode }) {
+export function WizardShell({
+  title,
+  type,
+  onClose,
+  children,
+  crumb = "Connectors",
+  icon,
+  testId = "wizard",
+}: {
+  title: string;
+  type: string;
+  onClose(): void;
+  children: ReactNode;
+  /** The page the first crumb goes back to (Connectors for the connector guides). */
+  crumb?: string;
+  /** Beside the title; a connector's icon by default. */
+  icon?: ReactNode;
+  testId?: string;
+}) {
   return (
-    <section className="card wiz" aria-label={title} data-testid="wizard" data-type={type}>
+    <section className="card wiz" aria-label={title} data-testid={testId} data-type={type}>
       <header className="wiz-head">
         <nav className="wiz-crumbs small dim" aria-label="Where you are">
           <button className="link" onClick={onClose}>
-            Connectors
+            {crumb}
           </button>
           <span aria-hidden="true"> › </span>
           <span>{title}</span>
         </nav>
         <div className="row">
-          <span className="connector-badge">
-            <ConnectorIcon type={type} size={20} />
-          </span>
+          <span className="connector-badge">{icon ?? <ConnectorIcon type={type} size={20} />}</span>
           <h2>{title}</h2>
           <span className="grow" />
           <button className="ghost" onClick={onClose} aria-label="Close setup" data-testid="wizard-close">

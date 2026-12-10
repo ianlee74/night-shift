@@ -62,7 +62,7 @@ and keeps it up to date, so any edit made here is overwritten by the next backup
 - \`project.yaml\`: the project's settings, its budgets and the names of its secrets (never their values).
 - \`pipelines/<id>.yaml\`: one file per pipeline, with the connections and presets it uses.
 
-To bring a pipeline back, open **Pipelines → Import** in Night Shift and pick its file, or run
+To bring a pipeline back, open **Pipelines → New pipeline → Import a file** in Night Shift and pick its file, or run
 \`ns pipeline import <file>\`. The project's own settings are entered again by hand.
 `;
 
