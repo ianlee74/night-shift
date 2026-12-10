@@ -9,7 +9,7 @@ import { Registry } from "../src/core/modules.js";
 import { assistantCommands, attachProblem, buildPrompt, parseDataEntry, parseSkillFile, placeNew, sessionTitle } from "../src/host/assistant.js";
 import { coreCommands, dispatch, type CommandTable } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
-import { analyzeTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId } from "../src/renderer/assistant/slash.js";
+import { analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId } from "../src/renderer/assistant/slash.js";
 import { defineProvider, type AskRequest } from "../src/sdk/index.js";
 
 /**
@@ -114,6 +114,17 @@ describe("slash parsing", () => {
   it("completes slash names, and engine commands after /run", () => {
     const names = [...COMMANDS, { name: "analyze", usage: "/analyze [x]", summary: "s", ai: true }];
     expect(suggest("why", names)).toEqual([]);
+    expect(suggest("/canc", COMMANDS).map((s) => s.text)).toContain("/cancel ");
+    expect(suggest("/cancel 4", COMMANDS)).toEqual([]);
+    expect(cancelTarget("12", null)).toEqual({ id: 12 });
+    expect(cancelTarget("#12", null)).toEqual({ id: 12 });
+    expect(cancelTarget("", 7)).toEqual({ id: 7 });
+    expect(cancelTarget("5", 7)).toEqual({ id: 5 });
+    expect(cancelTarget("", null)).toHaveProperty("error");
+    expect(cancelTarget("abc", 7)).toHaveProperty("error");
+    expect(cancelBlocked("done")).toBeTruthy();
+    expect(cancelBlocked("cancelled")).toBeTruthy();
+    for (const s of ["running", "needs_you", "failed"]) expect(cancelBlocked(s)).toBeNull();
     expect(suggest("/pa", names).map((s) => s.text)).toEqual(["/pause"]);
     expect(suggest("/an", names)[0]).toMatchObject({ text: "/analyze ", ai: true });
     expect(suggest("/retry 4", names)).toEqual([]);
