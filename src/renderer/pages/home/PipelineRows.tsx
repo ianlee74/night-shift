@@ -14,6 +14,8 @@ export interface OverviewRow {
   name: string;
   project: string | null;
   running: boolean;
+  /** Paused on its own (not Start/Stop). */
+  paused?: boolean;
   steps: number;
   errors: number;
   inFlight: number;
@@ -28,7 +30,7 @@ export interface OverviewRow {
 }
 
 export function PipelineRows() {
-  const rows = useCall<OverviewRow[]>("pipeline.overview", {}, ["work.changed", "needs.changed", "config.changed", "app.ready"], 30_000);
+  const rows = useCall<OverviewRow[]>("pipeline.overview", {}, ["work.changed", "needs.changed", "config.changed", "app.ready", "app.paused"], 30_000);
   const nav = useNav();
   const project = useProject();
   const now = useNow(15_000);
@@ -48,6 +50,10 @@ export function PipelineRows() {
         .
       </p>
     );
+  const setPaused = (id: string, on: boolean) => {
+    setToggling(id);
+    void toggle.run(() => call(on ? "pipeline.pause" : "pipeline.resume", { id })).then(() => rows.reload());
+  };
   const setRunning = (id: string, on: boolean) => {
     setToggling(id);
     void toggle.run(() => call(on ? "pipeline.start" : "pipeline.stop", { id })).then(() => rows.reload());
@@ -87,8 +93,9 @@ export function PipelineRows() {
                 {r.name}
               </button>{" "}
               <ProjectTag pipeline={r.id} />
-              <div className="small dim" data-testid={`ov-state-${r.id}`} data-state={r.running ? "running" : "stopped"}>
+              <div className="small dim" data-testid={`ov-state-${r.id}`} data-state={r.paused ? "paused" : r.running ? "running" : "stopped"}>
                 {r.running ? "Running" : "Stopped"}
+                {r.paused && " · Paused"}
                 {r.errors > 0 && <span className="bad"> · {r.errors} problem{r.errors === 1 ? "" : "s"} to fix</span>}
               </div>
             </td>
@@ -119,6 +126,14 @@ export function PipelineRows() {
                 onClick={() => setRunning(r.id, !r.running)}
               >
                 {r.running ? "Stop" : "Start"}
+              </button>{" "}
+              <button
+                disabled={toggle.busy}
+                title={r.paused ? "Resume: lift the pause so its triggers and steps run again." : "Pause: nothing new starts in this pipeline, not even Start now. Running steps finish."}
+                data-testid={`ov-pause-${r.id}`}
+                onClick={() => setPaused(r.id, !r.paused)}
+              >
+                {r.paused ? "Resume" : "Pause"}
               </button>
               {toggling === r.id && <Err error={toggle.error} />}
             </td>

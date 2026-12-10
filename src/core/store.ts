@@ -596,6 +596,11 @@ export class Store {
     this.db.prepare("UPDATE needs SET status = 'withdrawn', resolved_at = ? WHERE work_id = ? AND status = 'open'").run(this.now(), workId);
   }
 
+  /** Withdraws the open needs of one branch. */
+  withdrawBranchNeeds(workId: number, branchId: number) {
+    this.db.prepare("UPDATE needs SET status = 'withdrawn', resolved_at = ? WHERE work_id = ? AND status = 'open' AND stage = ?").run(this.now(), workId, `branch:${branchId}`);
+  }
+
   // ── intake bookkeeping ──
   seen(pipeline: string, connector: string, ref: string) {
     return this.db.prepare("SELECT version, work_id, trigger, left_at FROM seen WHERE pipeline = ? AND connector = ? AND ref = ?").get(pipeline, connector, ref) as
@@ -673,6 +678,9 @@ export class Store {
   allState(workId: number, worker: string): Record<string, unknown> {
     const rows = this.db.prepare("SELECT key, value FROM item_state WHERE work_id = ? AND worker = ?").all(workId, worker) as { key: string; value: string }[];
     return Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value)]));
+  }
+  delState(workId: number, worker: string, key: string) {
+    this.db.prepare("DELETE FROM item_state WHERE work_id = ? AND worker = ? AND key = ?").run(workId, worker, key);
   }
   setState(workId: number, worker: string, key: string, value: unknown) {
     this.db

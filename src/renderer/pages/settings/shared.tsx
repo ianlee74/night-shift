@@ -177,6 +177,7 @@ export function SlackChannels({ connector, type, reload = 0, status = false, chi
     if (list.error) note = <p className="field-help">Couldn't list this connection's channels: {list.error}. Type a channel name instead, e.g. #builds.</p>;
     else if (list.loading && !list.data) note = <p className="field-help dim">Loading channels…</p>;
     else if (list.data && !list.data.length) note = <p className="field-help dim">This connection's bot can't see any channels yet. Invite it to one in Slack (/invite @&lt;app name&gt;), or type a channel name.</p>;
+    else if (list.data) note = <p className="field-help dim">A private channel shows here once the bot is in it (in Slack: /invite @&lt;app name&gt; in the channel), or once this connection has a user token with groups:read. You can also type its ID, e.g. C0123ABCD.</p>;
   }
   return (
     <Suggestions.Provider value={value}>

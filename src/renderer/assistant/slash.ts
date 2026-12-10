@@ -56,12 +56,19 @@ export const COMMANDS: SlashCommand[] = [
   { name: "status", usage: "/status", summary: "What's active, what needs you, and any problems.", group: "Look" },
   { name: "needs", usage: "/needs", summary: "Lists the questions and approvals waiting for you.", group: "Look" },
   { name: "commands", usage: "/commands [filter]", summary: "Lists the engine commands /run can run.", group: "Look" },
-  { name: "pause", usage: "/pause", summary: "Pauses everything: no new work starts anywhere.", group: "Do" },
-  { name: "resume", usage: "/resume", summary: "Lifts the pause.", group: "Do" },
+  { name: "pause", usage: "/pause [pipeline]", summary: "Pauses everything, or one pipeline.", group: "Do" },
+  { name: "resume", usage: "/resume [pipeline]", summary: "Lifts the pause, or one pipeline's pause.", group: "Do" },
   { name: "start", usage: "/start <pipeline>", summary: "Starts a pipeline: it watches its triggers and runs its items.", group: "Do" },
   { name: "stop", usage: "/stop <pipeline>", summary: "Stops a pipeline: no new items, and items in it wait.", group: "Do" },
   { name: "check", usage: "/check <pipeline>", summary: "Checks a pipeline's intake for new work now.", group: "Do" },
-  { name: "retry", usage: "/retry <work id>", summary: "Runs a failed item's step again.", group: "Do" },
+  { name: "retry", usage: "/retry <work id> [step]", summary: "Runs a failed item's step again, or carries it on from a step you name with the pipeline as it is now.", group: "Do" },
+  {
+    name: "cancel",
+    usage: "/cancel [work id]",
+    summary: "Cancels a work item: undo it, or undo it and run it again.",
+    detail: "Without an id it cancels the work item open in Work. It shows what will be undone and offers Cancel and undo, Cancel and run again (undo, then start it over as a new item with the pipeline as it is now) or Keep it. Esc keeps it. Ctrl+Enter picks neither: both choices undo work, so you click one.",
+    group: "Do",
+  },
   {
     name: "run",
     usage: "/run <command> [json]",
@@ -133,7 +140,19 @@ export function workId(text: string): number | null {
   return n > 0 ? n : null;
 }
 
-export const WORK_STAGES = ["running", "needs_you", "done", "failed", "cancelled"];
+/** What `/cancel [work id]` cancels: the id typed, else the work item open in Work. */
+export function cancelTarget(rest: string, open: number | null): { id: number } | { error: string } {
+  const t = rest.trim();
+  const id = t ? workId(t) : open;
+  return id ? { id } : { error: "Which work item? /cancel <work id>" };
+}
+
+/** Why a work item in this stage can't be cancelled, or null when it can. */
+export function cancelBlocked(stage: string): string | null {
+  return stage === "done" || stage === "cancelled" ? `is already ${stage};there's nothing to cancel.` : null;
+}
+
+export const WORK_STAGES =["running", "needs_you", "done", "failed", "cancelled"];
 const STAGE_WORDS: Record<string, string> = { "needs-you": "needs_you", needs: "needs_you", canceled: "cancelled", finished: "done" };
 
 /** What `/work <filter>` asks for: a stage, "active", and the words left over (a pipeline's name). */

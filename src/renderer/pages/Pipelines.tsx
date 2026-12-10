@@ -323,8 +323,8 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
           ← Pipelines
         </button>
         <h2>{p.name}</h2>
-        <span className={saved.data?.running ? "ok small" : "dim small"} data-testid="canvas-state">
-          {saved.data?.running ? "● Running" : "○ Stopped"}
+        <span className={live.data?.pausedBy === "pipeline" ? "warn small" : saved.data?.running ? "ok small" : "dim small"} data-testid="canvas-state">
+          {live.data?.pausedBy === "pipeline" ? "⏸ Paused" : saved.data?.running ? "● Running" : "○ Stopped"}
         </span>
         <span className="grow" />
         <div className="pc-seg" role="group" aria-label="Mode">
@@ -353,6 +353,16 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
           ) : (
             <button className="primary" disabled={act.busy || errors.length > 0} title={errors.length ? "Fix its problems first" : "Watch its triggers and run its items"} onClick={() => void act.run(() => call("pipeline.start", { id })).then(() => saved.reload())} data-testid="start">
               Start
+            </button>
+          ))}
+        {mode === "live" &&
+          (live.data?.pausedBy === "pipeline" ? (
+            <button disabled={act.busy} title="Resume: lift the pause so its triggers and steps run again." onClick={() => void act.run(() => call("pipeline.resume", { id })).then(() => live.reload())} data-testid="resume-pipeline">
+              Resume
+            </button>
+          ) : (
+            <button disabled={act.busy} title="Pause: nothing new starts in this pipeline, not even Start now. Running steps finish." onClick={() => void act.run(() => call("pipeline.pause", { id })).then(() => live.reload())} data-testid="pause-pipeline">
+              Pause
             </button>
           ))}
         <button onClick={() => setModal("test")} disabled={!p.triggers.length} title="Run a test item from a trigger; it stops before every action" data-testid="open-test">

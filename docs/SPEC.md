@@ -66,11 +66,11 @@ but doesn't start.
 - **Next check and Check now:** each trigger's `last_poll` (`trigger_state`) gives its next check
   (`nextCheck` in `core/engine.ts`: a full `intervalSec`/`everySec` after the last, or the next
   `at` slot). `pipeline.live` returns it per trigger (`triggers: {last, next, checking, live,
-  connector}`, plus `running` and `paused`) for the canvas countdown; `live` is the connector
+  connector}`, plus `running`, `paused` and `pausedBy`: `"all"`, `"project"`, `"pipeline"` or null) for the canvas countdown; `live` is the connector
   instance's `intake.live()` (`Gateway.liveIntake`: Slack's socket connected, a folder watched),
   and then the canvas shows no countdown and the inspector no **Check every**, though the engine
   still polls on `intervalSec` as a catch-up, and the engine publishes `trigger.checked`
-  when a check starts and ends (`app.paused` when Night Shift or a project is paused or resumed).
+  when a check starts and ends (`app.paused` when Night Shift, a project or one pipeline is paused or resumed; its payload is `{paused, project, pipeline?}`).
   `trigger.check-now {pipeline, trigger}` (`engine.checkTrigger`) checks one trigger at once and
   saves `last_poll`, so its countdown starts again; it refuses while the pipeline is stopped or
   paused and doesn't start a second check of a trigger that is checking. `pipeline.check-now`
@@ -148,9 +148,10 @@ question) always comes to Needs you; only a function or script that returns the 
   - It polls triggers that are due and starts branches that are ready.
   - Each step runs in its own promise, capped per machine (setting `machineCap`, default 4; Settings
     → App → Steps at once, or `limits.set`).
-  - The global pause, a paused project, or a stopped pipeline stops new steps. **Start now** on an
-    item (and a test item) runs while its pipeline is stopped; the global pause, a paused project
-    and the cap still hold it.
+  - The global pause, a paused project, a paused pipeline (setting `pausedPipelines`, not in the
+    config; `pipeline.pause`/`pipeline.resume`; `engine.holdOf` gives all > project > pipeline), or a stopped pipeline stops new steps. **Start now** on an
+    item (and a test item) runs while its pipeline is stopped; the global pause, a paused project,
+    a paused pipeline and the cap still hold it.
   - A pipeline's `maxItems` (Most items at once) holds an item's branches before they start while that
     many of its items are being worked on. An item counts while `work.slot` is 1: set when a step
     starts, cleared when no branch is ready or running (it waits only on the owner) and when it
@@ -166,7 +167,9 @@ question) always comes to Needs you; only a function or script that returns the 
   every branch has ended. Cycles are allowed; each step counts its **visits**, and a rule reads them
   (`visits('implement') < 3`) to end a loop.
 - **Versions:** each item runs on the graph version it started on. Edits to a pipeline go live at
-  once for new items.
+  once for new items. **Retry from…** (`Engine.retryFrom`) re-pins an item to the current version
+  (or keeps its own). The item counts under its new version in `versionAnalysis`; its earlier step
+  runs stay under the old one.
 - **Leases:** a step takes a token on its branch. Its result is applied only if the branch still
   holds that token, so a late result after a cancel, retry or restart changes nothing.
 - **Restarts:** a Decide step or a function step that was running runs again. An action, monitor or
@@ -209,7 +212,19 @@ question) always comes to Needs you; only a function or script that returns the 
 
   Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write that
   lands after the cancel is undone as soon as it's recorded. **Undo again** on the item, or `ns
-  work undo-again <id>`, retries failed undo calls.
+  work undo-again <id>`, retries failed undo calls. In the Assistant, `/cancel [work id]` looks up
+  `work.show` and `work.undo-plan`, then shows a transient choice card (not a saved action) with
+  Cancel and undo, Cancel and run again and Keep it; Esc keeps it and Ctrl+Enter picks neither.
+- **Retry from:** `Engine.retryFrom` (`work.retry-from`, `ns work retry-from <id> <step> [--pinned]
+  [--note]`, `/retry <id> <step>`; `work.retry-points` lists the steps and problems) carries a
+  failed, needs-you or running item on as the same item. If the step is where a branch stopped, that
+  branch is reused (keeping its `via`, so a Join still counts it); otherwise every live or failed
+  branch is cancelled, running ones are aborted, and one new branch starts with `via` `retry:`.
+  A `retry` marker in the step's `item_state` makes an AI Work step resume its saved session with
+  its prompt from the target version plus the owner's note (instead of the resume nudge). Worktrees,
+  sessions, fields, links and visits stay. `cleanup` removes the worktrees in the item's `ws` state
+  (not the pinned graph's steps), and `undoAllNow` walks the steps of every version the item ran on,
+  so a re-pin doesn't leak either. Done and cancelled items are refused (use Run again).
 - **Run again:** the source stays marked seen after a cancel, so it never comes back as new work on
   its own. `Engine.runAgain` (`work.run-again`, `ns work run-again <id>`; also `work.cancel` with
   `again: true`, which runs it once the undo has finished) makes a new item from a done, cancelled
@@ -585,6 +600,25 @@ pipeline schema), so the engine (git workspaces, `git-push`, `repos`, `co_author
 trigger search designer treat them alike. A pipeline moves between them by changing connection
 ids.
 
+### Project backup
+
+`ProjectConfig.backup` (`src/core/config.ts`) keeps a project's configuration in a folder of a
+repo the owner has (`src/core/backup.ts`). `backupFiles` is pure: `project.yaml`, one
+`pipelines/<id>.yaml` per pipeline (the `pipeline.export` document, from the shared `exportDoc`,
+with `running: false`) and a README. `runBackup` works in a detached worktree at
+`<home>/backups/<project>/<repo>` (never a named branch, so projects share a checkout), fetches,
+rebuilds the folder from the database, commits with the checkout's git identity (`--no-verify`,
+`[no ci]` in the subject; `***NO_CI***` in the body for Azure DevOps) and pushes without force. A
+non-fast-forward push is rebuilt on the new tip (3 tries); in PR mode with no open PR it moves to a
+timestamped branch. PR mode calls `find_pr` and `create_pr` as the owner (`callAsOwner`).
+
+`Backups` owns the debounce timers and a queue per checkout. The engine's single `store.onConfig`
+calls it (`touched(kind, id)`) next to publishing `config.changed`; `budgets.set` calls
+`touchedAll()` because budgets live in settings. The status is the setting `backup.state.<id>` and
+the topic `backup.changed`; it never goes through `putConfig`, so it can't trigger itself. Commands:
+`project.backup`, `project.backup-status`; CLI: `ns project backup|backup-status`. Validation in
+`validate("project")` never touches the disk; a bad checkout is reported when the backup runs.
+
 ## 7. Notifications
 
 - **Desktop** (`src/host/notifier.ts`):
@@ -634,7 +668,7 @@ ids.
   - `ns pipeline copy <id> --project <id> [--name "…"]` (`pipeline.copy`) saves a copy of a
     pipeline in a project: a fresh id from the name (taken ids get `-2`, `-3`…), stopped, the same
     graph and connections; it returns the copy's problems in that project.
-  - `ns pipeline test <id> "title"`, `ns pipeline start|stop|check <id>`, `ns overview`,
+  - `ns pipeline test <id> "title"`, `ns pipeline start|stop|pause|resume|check <id>`, `ns overview`,
     `ns work step <run id>`, `ns work release <branch id>`.
   - Ask me: `ns ask list`, `ns answer <id> --choice C` (or `ns answer <id> "text"`),
     `ns ask preview|open|session <id> [--stop]`, `ns ask chat <id> "message" [--stop]`.

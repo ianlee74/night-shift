@@ -25,7 +25,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | Part | What it is | Where you set it up |
 |---|---|---|
 | **Connector** | How Night Shift reaches one system: a folder, Freshdesk, Slack, GitHub, Azure DevOps, an MCP server, web search, a webhook, Discord, email or a script of yours. It only connects; it doesn't decide anything. | Settings → Connectors |
-| **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop. One row on Home. | Pipelines |
+| **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop and its own Pause. One row on Home. | Pipelines |
 | **Trigger** | Makes items: from a connector (a new Slack thread, a new issue, a new file) or on a schedule. | On the pipeline's canvas |
 | **Step** | One thing done to an item: a Decide step, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
@@ -54,10 +54,10 @@ Every work item is in one stage. The app shows these names:
 
 | Stage | Shown as | Meaning |
 |---|---|---|
-| `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, the pause, the machine's limit, its pipeline's **Most items at once**, a provider or budget hold) or waiting on a monitor or a Wait step. |
+| `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, a paused pipeline, the pause, the machine's limit, its pipeline's **Most items at once**, a provider or budget hold) or waiting on a monitor or a Wait step. |
 | `needs_you` | Needs you | An Ask me, a failed step, a decision or an approval is waiting for you. |
 | `done` | Done | Every branch has ended. |
-| `failed` | Failed | Every branch has ended and at least one was stopped: you pressed **Stop branch** on a failed step or a question. **Retry** starts the stopped branches again. |
+| `failed` | Failed | Every branch has ended and at least one was stopped: you pressed **Stop branch** on a failed step or a question. **Retry** starts the stopped branches again; **Retry from…** carries it on from a step you pick. |
 | `cancelled` | Cancelled | You cancelled it; what its steps wrote was undone where possible. |
 
 Where an item is inside its pipeline is shown on its page: the path it took and which step each
@@ -74,6 +74,16 @@ live branch is at.
   you let them go on, so trying a pipeline never writes anything by surprise.
 - **Pause all** (top right of each page) stops new steps everywhere; steps already running finish. With a
   project chosen you can pause just that project.
+- **Pause** on a pipeline (its canvas, its Home row, or **Pause all** → **Pause <pipeline> only**
+  while its canvas is open) puts that one pipeline on hold: its triggers aren't checked and none of
+  its steps start, **not even Start now or test items**. Steps already running finish. Other
+  pipelines carry on. It differs from **Stop**: Stop is saved in the pipeline (and exported and
+  copied with it) and still lets Start now and test items run; Pause is not saved in the pipeline,
+  holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline
+  shows "⏸ Paused" on its canvas and "Running · Paused" or "Stopped · Paused" on Home, and a
+  "<pipeline> paused · Resume" button at the top. Pause and Stop are independent: Start on a paused
+  pipeline starts it but it stays paused. A copy of a paused pipeline isn't paused, and deleting a
+  pipeline forgets its pause. After Resume each trigger is checked when it is next due, or with **Check now**.
 
 ### Only actions write
 
@@ -188,16 +198,30 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
 
 The header shows its id, where it came from, its title, the **path** it took through the pipeline,
 its stage and pipeline, and where each live branch is ("at implement (running)"). When it is held,
-a box says why (pipeline stopped, everything paused, project paused, or waiting its turn under its
+a box says why (pipeline stopped, everything paused, project paused, the pipeline paused, or waiting its turn under its
 pipeline's **Most items at once**). A branch paused before a step
 shows **Let it go on**.
 
 **Actions:**
 
-- **Retry:** runs a failed item's stopped branches again, or a step now instead of waiting for the next retry.
+- **Retry:** runs a failed item's stopped branches again with the version it started with, or a step now instead of waiting for the next retry.
+- **Retry from…:** on a failed, Needs you or running item. Carries it on **as the same item** from a
+  step you pick, so the work it already did isn't done (or paid for) again. In the dialog, **Start at**
+  lists the steps: the one where it stopped is preselected ("where it stopped"), and steps it ran
+  before say "ran before". **Pipeline version** is **As it is now** (the default, so a fix you made
+  to the pipeline applies) or **The version it started with**; it is hidden when they are the same.
+  **Note for the step** is optional and is sent to an AI Work step when it resumes its session. The
+  dialog also shows problems: errors in the current pipeline (they stop it), a step the current
+  pipeline no longer has (its session and worktree won't be picked up), a worktree that is gone and
+  was never pushed (the work in it is lost), and actions that already ran and may write again. It
+  keeps its worktree, sessions, fields and links. Steps from the start step on run again, so an
+  action that writes (a comment, a pull request) may write again. A done or cancelled item can't
+  be retried from a step: use **Run again**. It is also refused while you have its session open or
+  a chat reply is still coming.
 - **Start now:** runs its next step now, even while its pipeline is stopped or already working on
   its **Most items at once**. The global pause, a
-  paused project and the machine's limit still hold it.
+  paused project, a paused pipeline and the machine's limit still hold it. When the pipeline
+  is paused the box says "Held: the pipeline <name> is paused." and there is no Start now.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
   posted, restores files it changed. The dialog lists what will be undone and what can't be (a
@@ -205,14 +229,17 @@ shows **Let it go on**.
   picked up from its source again (unless it leaves its trigger's search and comes back: see
   **When an item comes back**), so the dialog offers two ways out: **Cancel and undo** leaves it
   at that (ignore it), and **Cancel and run again** undoes it and then starts it over as a new item
-  (see **Run again**).
+  (see **Run again**). Typing `/cancel <work id>` in the Assistant (or just `/cancel` with the item
+  open) offers the same choices, plus **Keep it**, in a card; Esc keeps it, and Ctrl+Enter picks
+  neither, because both choices undo work.
 - **Run again:** on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
   is kept; both items' timelines name the other, and later changes at the source go to the new one.
   If its trigger has **On a rerun, hide what the last run posted**, the old item's comments on the
   issue are hidden first.
-  **Retry**, by contrast, carries on the same run with the pipeline version it started with.
+  **Retry**, by contrast, carries on the same run with the pipeline version it started with, and
+  **Retry from…** carries on the same item (keeping its worktree and sessions) from a step you pick.
 - **Undo again:** on a cancelled item whose undo steps failed.
 
 **Tabs:**
@@ -312,7 +339,7 @@ project with no boundary, so they reach what they did before); rename it or move
 ### The canvas
 
 The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
-**Start**/**Stop** (Live), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
+**Start**/**Stop** and **Pause**/**Resume** (Live; a paused pipeline shows "⏸ Paused" instead of Running or Stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
 **Delete…** (the pipeline goes; its items and their history stay in Work).
@@ -329,7 +356,7 @@ Above each saved trigger, in Live and Edit, a countdown shows how long until it 
 work: **next check 4:05** (or **1:02:05**, or **2d 3h** for a schedule days away), **checking…**
 while it checks, **checking soon** when it is due, **waiting for space** while its pipeline is working on its **Most
 items at once**, **stopped** while the pipeline is stopped and
-**paused** while Night Shift or the pipeline's project is paused. Hover it for when it last
+**paused** while Night Shift, the pipeline's project or the pipeline itself is paused. Hover it for when it last
 checked. A connection trigger and a schedule with **Every (seconds)** count down a full interval
 from their last check; a schedule with **At times** counts down to its next time. It follows the
 saved trigger, so a trigger you have just added or changed shows its new countdown once saved.
@@ -387,7 +414,7 @@ once, a real check that takes items in, and starts its countdown again from that
 next check is a full interval later. A schedule fires: it makes its item (or reads its tool) now;
 one with **At times** still fires at its next time too. It runs the saved trigger, so it waits
 while the draft has unsaved changes, and only works while the pipeline is running and Night Shift
-isn't paused, with space for more work under its **Most items at once**. It says what it took in (**Took in 2 new items.**, **Nothing new.**). A trigger that
+and neither it nor its project nor its pipeline is paused, with space for more work under its **Most items at once**. It says what it took in (**Took in 2 new items.**, **Nothing new.**). A trigger that
 is already checking isn't checked twice. On a GitHub trigger each check is a search, counted
 against GitHub's limit of about 30 a minute.
 
@@ -494,7 +521,7 @@ reconnecting, the trigger is checked on its interval like any other and both are
 | `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. Oldest first, at most 300 a check. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none). | ignore |
 | `azure-devops` | `search`: the same search language as `github` (see [Code hosts](#code-hosts-github-and-azure-devops)), such as `label:bug wit:Bug -label:wontfix`, turned into a WIQL query for work items and filters for pull requests. Open work items unless it says otherwise (`is:pr`, `is:closed`, `is:merged`, `state:any`, `type:any`). With no `repo:` (`project/repo`) it looks in the Azure DevOps projects of the pipeline's project's repos. Optional `wiql`: a WIQL condition added to the work item search, such as `[Microsoft.VSTS.Common.Priority] <= 2`. Oldest first, at most 300 work items a project. Items carry what GitHub's do, plus `type` and `status`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
-| `slack` | `channels` (**Channels** lists the channels the connection's bot can see: **Add** opens the list, the bot's own channels come first and typing narrows it. A pick is saved by the channel's id with its name shown under the box; a typed name still works. A channel marked "(invite the bot to read it)" needs `/invite @<app name>` in Slack before the trigger can read it. If the channels can't be listed, the inspector says why), `mentions` (only @mentions of the bot), `notMentioned` (only messages that don't @mention it), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
+| `slack` | `channels` (**Channels** lists the channels the connection's bot can see: **Add** opens the list, the bot's own channels come first and typing narrows it. A pick is saved by the channel's id with its name shown under the box; a typed name still works. A channel marked "(invite the bot to read it)" needs `/invite @<app name>` in Slack before the trigger can read it. A private channel is listed only once the bot is in it, or when the connection has a user token with `groups:read` (see [Connectors](#connectors)). If the channels can't be listed, the inspector says why), `mentions` (only @mentions of the bot), `notMentioned` (only messages that don't @mention it), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
 | `script` | `args`: extra arguments for this pipeline, so one script can feed several pipelines. | ignore |
 
 `mcp`, `web-search`, `webhook`, `discord` and `email` can't be triggers; steps use them.
@@ -761,7 +788,8 @@ An AI Work step leaves by `done`. It can also have **Extra outputs**: an agent p
 line `OUTPUT: <name>`.
 
 When an AI Work step is reached again (a rework loop, an Ask me's `changes` drawn back to it), an
-agent run resumes the same session in the same workspace, with your note as `{feedback}`.
+agent run resumes the same session in the same workspace, with your note as `{feedback}`. With no new
+note since it last ran, it gets its own prompt instead.
 
 #### Action: one write
 
@@ -885,6 +913,14 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
   again. An **action, monitor or AI Work step** that was running is never rerun on its own (it may already
   have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
   branch**. Retry of an AI Work step resumes its session.
+- **Retry from…** (item page, `/retry <work id> <step>`, `ns work retry-from`): after you fix the
+  pipeline, a failed or stuck item carries on as the same item from the step where it stopped or an
+  earlier step it ran, on the pipeline as it is now. Its worktree, AI sessions, fields, links and
+  visit counts stay, and its open questions are withdrawn. An AI Work step resumes its saved session
+  with its (new) prompt and your note. If you pick an earlier step, the item's branches are replaced
+  by one new branch there. A step whose id was renamed starts fresh (no session or worktree carried
+  over), and fields a changed earlier step would now write may be missing. Rules see the old visit
+  counts. Steps after the start step run again, so actions that write may write twice.
 
 ### AI steps: prompts, grants and models
 
@@ -927,9 +963,10 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 - **The run** may read, edit and use git status, diff, log, add and commit, and never push.
   Connections it may read add read tools.
 - **After the run**, Night Shift commits whatever is left. No change at all, or merge conflicts
-  left in the worktree, come to Needs you. The no-change question quotes everything the run said;
-  answering it goes on as it is (no new run). Answering a conflicts question checks again, so
-  resolve them first. Otherwise the item gets `branch`, `base`, `repo`,
+  left in the worktree, come to Needs you. The no-change question quotes everything the run said:
+  write an answer and the agent carries on in the same session with it (and you're asked again if
+  it still changes nothing), or choose **Go on with no change** to take the step's output as it
+  is. Answering a conflicts question checks again, so resolve them first. Otherwise the item gets `branch`, `base`, `repo`,
   `head`, `worktree`, `result` (the run's summary) and `session`.
 - **Rework** resumes the same session in the same worktree, with `{feedback}`.
 - **One worktree per item and repo:** a later agent step on the same repo works in the worktree an
@@ -1229,14 +1266,14 @@ are listed by `ns connector tools <id>`.
 
 ### When a pipeline doesn't do what you expect
 
-- **Nothing is taken in:** the pipeline is Stopped, the trigger's filter matches nothing, the item
+- **Nothing is taken in:** the pipeline is Stopped or paused (Resume it), the trigger's filter matches nothing, the item
   was made by this pipeline itself (echo guard), or the connector fails its **Test**. The trigger
   shows its problem on the canvas and Home. `/check <pipeline>` checks its triggers now.
 - **Start is greyed out:** the pipeline has problems; open it and read the list under the canvas.
 - **Items sit at a step:** select the step in Live. They may be paused before it (**Let N paused
   items go on**), waiting for a free slot (Settings → App → **Steps at once**), waiting their turn (the
   pipeline's **Most items at once**), held by the pause, a
-  paused project, a provider or a budget, or a monitor or Wait still waiting.
+  paused project or pipeline, a provider or a budget, or a monitor or Wait still waiting.
 - **The AI picks the wrong output:** sharpen the Decide step's prompt (say what belongs in each output),
   and try it with a test item.
 - **A step fails:** open the item, then the step run under **Steps**: its input, the AI request and
@@ -1279,6 +1316,12 @@ channels and reply). It gives you a manifest to make the Slack app (**Copy manif
 Slack **Create New App → From a manifest**), asks for the bot token (and optionally an app-level
 token for live updates and a user token for message search), and lists the channels the bot is
 in. Invite the bot to a channel with `/invite @<app name>`.
+
+The channel lists show every public channel, but Slack only shows the bot the **private** channels
+it has been invited to. To see a private channel the bot isn't in yet, invite it, or add a user
+token with the `groups:read` scope (the search manifest includes it): the private channels you are
+in are then listed too, marked "(invite the bot to read it)". You can always type a channel's ID
+(e.g. `C0123ABCD`) instead. A trigger can only read a channel the bot is in.
 
 Folder modules (Settings → **Modules**) can add more connector types.
 
@@ -1486,7 +1529,7 @@ of the side menu and Home, Work, Pipelines and Spend show only that project ("Sh
 with **Show all projects**). Every pipeline belongs to a project: new pipelines, examples,
 imports and designer drafts go into the project you are looking at, or the one you pick when
 making them. With a project chosen, **Pause all** asks whether to pause that project
-or everything; a paused project shows "<project> paused · Resume" at the top. Providers (AI
+or everything (with a pipeline open it also offers **Pause <pipeline> only**); a paused project shows "<project> paused · Resume" at the top, and a paused pipeline "<pipeline> paused · Resume". Providers (AI
 accounts) are always shared.
 
 **The page:** the projects are cards along the top, with **+ New project** (a name, then **Add
@@ -1573,6 +1616,76 @@ each with **Bring in**. Under the boundary, **What a step on <repo> starts with*
 previews a run from the saved settings: its folder, branch, setup, where it may write and read,
 variables (secrets masked), shell commands, what it may do in the repo, and the exact Claude Code
 permission rules.
+
+### Backing up a project to a repo
+
+A project can keep a copy of its configuration in a Git repo you already have, so it survives a
+lost PC and its history is in Git. In **Settings → Projects**, the **Backup** block sits under the
+project's name, whether or not it has a boundary. It starts as **Not backed up.** with **Back up
+to a repo**, which fills in the project's first repo when it has one. Fill it in and press the
+project's **Save**; the fields are:
+
+- **Connection**: the code connection (GitHub or Azure DevOps) the repo comes from. It gives the
+  repo's default branch and opens pull requests.
+- **Repo**: `owner/name` (GitHub) or `project/repo` (Azure DevOps). Type to search the repos the
+  account reaches, or type any name; a checkout Night Shift knows fills **Local checkout**.
+- **Local checkout**: where the repo is checked out on this PC (a full path). Backups are made in
+  a worktree of Night Shift's own with no branch (a detached HEAD), under the Night Shift home.
+  Your checkout is only fetched from: its files, index and branches are never changed, and
+  several projects can share one checkout.
+- **Branch**: the branch backups go to, or pull requests aim at. Empty: the repo's default branch.
+- **Folder in the repo**: where the project's files go (default `night-shift/<project id>`).
+  It must be inside the repo and can't be the root or use `..`. Two projects backing up to the
+  same repo can't use the same folder or one inside the other.
+- **How**: **Commit to the branch** (the default) pushes a commit straight to the branch, or
+  **Open a pull request** pushes **PR branch** (default `night-shift/backup-<project id>`) and opens
+  a pull request from it. Later backups add commits to the open pull request. Once it is merged or
+  closed, the next backup starts again from the branch; if the old PR branch is still there and can't
+  be pushed to, a new one named with the date and time is used. Nothing is ever forced.
+- **Add [no ci] to commit messages** (on by default): the commit subject (and the pull request
+  title) end with `[no ci]`, so the backup doesn't start CI. GitHub Actions honours it; other CI
+  systems may not. Azure DevOps commits also carry `***NO_CI***`, which Azure Pipelines honours.
+  Where checks are required, a pull request whose commit skipped CI can wait for checks that never
+  run: use an unprotected branch, or turn this off.
+- **Wait after a change (seconds)** (default 60): a burst of edits becomes one backup.
+- **Back up automatically** (on by default): off, a backup only runs with **Back up now**.
+- **Back up now** runs one at once (save first). **Stop backing up** removes the setting; the
+  files already in the repo stay.
+
+Under the buttons a line says how it went: "Backed up … ago" with the commit or the pull request,
+"No changes since …", "Backup failed: …", or "Waiting to back up…". A failure is also a desktop
+notification (within your notification settings and quiet hours). It isn't retried by itself: the
+next change, or **Back up now**, tries again.
+
+**What is written**, in the folder:
+
+- `project.yaml`: the project's settings (its name, **Variables** and their values, folders, the
+  backup settings), its budgets, and the *names* of its secrets.
+- `pipelines/<id>.yaml`: one file per pipeline, in the same format as **Export**, with the
+  connections (their settings) and presets it uses. A pipeline is always written stopped, so
+  starting or stopping one changes nothing.
+- `README.md`: a note that Night Shift writes the folder and overwrites edits.
+
+**Secret values are never written**, only their names. Variables, connection settings (channel ids,
+URLs), folder paths and prompts are, so use a private repo. Each backup rebuilds the whole folder:
+files of deleted or moved pipelines are removed, and nothing outside the folder is touched. With no
+change there is no commit.
+
+A backup runs after any change to the project, its pipelines, their connections and presets, its
+secrets (names) or the budgets, once the wait is over, and once when Night Shift starts. Pausing
+Night Shift or the project doesn't stop backups: pausing stops work, not configuration. Commits
+are made with your own git name and email, skip your repo's git hooks (`--no-verify`), and follow
+your signing settings.
+
+This is your own setting, run as you. It doesn't need the repo to be in the project's boundary, and
+the access level there doesn't apply, so **Commit to the branch** can push to a main branch even
+though steps never push to one. It only changes its own folder. If the branch is protected the
+push is rejected and the error is shown: use **Open a pull request**. If a pipeline's trigger
+watches this repo's pull requests or pushes, the backup pull requests become items for it.
+
+**Restoring:** open **Pipelines → Import**, pick `pipelines/<id>.yaml` from the repo (or run
+`ns pipeline import <file> --project <id>`). It arrives stopped. The project's own settings are
+entered again by hand from `project.yaml`; secrets are set again.
 
 ## Settings
 
@@ -1796,10 +1909,11 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/status` | What's active, what needs you, and any problems. |
 | `/needs` | The questions and approvals waiting for you. |
 | `/commands [filter]` | The engine commands `/run` can run. |
-| `/pause` / `/resume` | Pauses everything / lifts the pause. |
+| `/pause [pipeline]` / `/resume [pipeline]` | Pauses everything, or one pipeline / lifts the pause, or one pipeline's pause. |
 | `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline. |
 | `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
-| `/retry <work id>` | Runs a failed item's step again. |
+| `/retry <work id> [step]` | Runs a failed item's step again; with a step, carries the item on from that step with the pipeline as it is now (see **Retry from…**). |
+| `/cancel [work id]` | Cancels a work item (the open one if you give no id). Shows what will be undone, then you pick **Cancel and undo**, **Cancel and run again** or **Keep it** (Esc). Ctrl+Enter picks neither. |
 | `/run <command> [json]` | Runs any engine command (the same as `ns call`). One that changes something asks you first. |
 | `/help [name]` | Lists the commands and skills, or explains one. |
 | `/skills` | Shows the AI skills and where your skills folder is. |
@@ -1847,6 +1961,8 @@ ns work step 310                 # one step run in full
 ns work release 77               # let a paused branch go on
 ns work cancel 42 --again        # cancel, undo, then run it again with the pipeline as it is now
 ns work run-again 42             # start a done, cancelled or failed item over as a new item
+ns work retry-from 42 finish     # carry the same item on from a step, with the pipeline as it is now
+ns work retry-from 42 build --pinned --note "fix the tests"   # the version it started with, plus a note for the step
 ns needs list
 ns ask list
 ns answer 18 --choice approved
@@ -1858,6 +1974,8 @@ ns pipeline check-now support    # check its triggers now
 ns pipeline check-now support --trigger issues   # check one trigger now; its countdown starts again
 ns pipeline test support "A test title" --body "..."
 ns pipeline start support
+ns pipeline pause support        # nothing in it starts, not even Start now
+ns pipeline resume support
 ns pipeline export support > support.yml
 ns pipeline import support.yml --dry-run
 ns pipeline import support.yml --project my-game
@@ -1869,6 +1987,8 @@ ns project list
 ns project preview my-game owner/repo   # what an agent run on that repo starts with
 ns project worktrees my-game            # its open worktrees
 ns project try-worktree my-game owner/repo
+ns project backup my-game               # back it up to its repo now
+ns project backup-status my-game        # the last backup, and whether one is waiting
 ns worktree-folder D:/worktrees         # the app's default worktree folder (--clear: the data folder)
 ns plugin marketplace add anthropics/claude-plugins-official
 ns plugin install sdlc@my-marketplace   # its skills, for agent steps' Skills it may use
@@ -1889,6 +2009,9 @@ value from standard input, never from the command line.
 - **Secrets** are encrypted by Windows, never shown again, never sent to the window or written
   into pipeline files. In step logs they are replaced with `[secret]`. A project's secret
   variables are replaced with `[secret]` in setup output and agent transcripts too.
+- **Project backups** copy a project's settings and pipelines into a Git repo you choose
+  (**Settings → Projects → Backup**). Secret values are never written, but variables, connection
+  settings and prompts are: use a private repo.
 - **Assistant conversations** are saved in the database so History can reopen them; delete one in
   the Assistant's **History** to remove it.
 - **Outside text is untrusted.** Issues, tickets, messages, web pages and files are written by

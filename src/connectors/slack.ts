@@ -90,7 +90,8 @@ export function slackManifest(name = "Night Shift", search = false, mode: SlackA
             ]
           : // Post anywhere public without an invite, and list channels for the channel picker.
             ["chat:write", "chat:write.public", "channels:read", "groups:read"],
-        ...(full && search ? { user: ["search:read"] } : {}),
+        // The user token also lists the private channels its person is in, for the channel picker.
+        ...(full && search ? { user: ["search:read", "groups:read"] } : {}),
       },
     },
     settings: {
@@ -152,7 +153,7 @@ export default defineConnector({
   secretHelp: {
     botToken: "Bot token (xoxb-…): your Slack app → OAuth & Permissions.",
     appToken: "Optional. App-level token (xapp-…) with connections:write, for live updates (Socket Mode): Basic Information → App-Level Tokens. Leave it empty if this connector only posts notices.",
-    userToken: "Optional user token (xoxp-…); turns on message search.",
+    userToken: "Optional user token (xoxp-…); turns on message search, and with groups:read adds your private channels to the channel lists.",
   },
   changedItems: "append",
   configSchema: (z) =>
@@ -451,6 +452,32 @@ export default defineConnector({
     // ── Tools ──
     const ch = (z: any) => z.string().regex(CHANNEL, "a channel name, e.g. #builds, or its ID, e.g. C0123ABCD");
 
+    /**
+     * Every channel this connector can see. With the bot token Slack lists public channels and only
+     * the private channels the bot is in; with a user token (and its groups:read scope) the private
+     * channels that person is in are added too, marked not a member until the bot is invited.
+     */
+    async function allChannels(): Promise<{ id: string; name: string; member: boolean; private: boolean }[]> {
+      const out = new Map<string, { id: string; name: string; member: boolean; private: boolean }>();
+      const page = async (method: string, token: "botToken" | "userToken", fromUser: boolean) => {
+        let cursor: string | undefined;
+        do {
+          const r = await api(method, { types: "public_channel,private_channel", exclude_archived: true, limit: 200, cursor }, token);
+          for (const c of (r.channels as any[]) ?? []) {
+            if (out.has(String(c.id))) continue;
+            out.set(String(c.id), { id: String(c.id), name: String(c.name), member: !fromUser && !!c.is_member, private: !!c.is_private });
+          }
+          cursor = r.response_metadata?.next_cursor || undefined;
+        } while (cursor && out.size < 5000);
+      };
+      await page("conversations.list", "botToken", false);
+      if (await ctx.secret("userToken")) {
+        // Optional: a user token without groups:read (or a revoked one) just adds nothing.
+        await page("users.conversations", "userToken", true).catch((e) => ctx.log(`Couldn't add the user token's private channels: ${e instanceof Error ? e.message : e}`));
+      }
+      return [...out.values()];
+    }
+
     // Channels may be named (#builds) anywhere a channel is asked for; Slack's API wants IDs.
     let names: { at: number; map: Map<string, string> } | undefined;
     async function channelId(c: string): Promise<string> {
@@ -459,12 +486,7 @@ export default defineConnector({
       for (let fresh = false; ; fresh = true) {
         if (fresh || !names || Date.now() - names.at > 10 * 60_000) {
           const map = new Map<string, string>();
-          let cursor: string | undefined;
-          do {
-            const r = await api("conversations.list", { types: "public_channel,private_channel", exclude_archived: true, limit: 200, cursor });
-            for (const x of (r.channels as any[]) ?? []) map.set(String(x.name).toLowerCase(), String(x.id));
-            cursor = r.response_metadata?.next_cursor || undefined;
-          } while (cursor && map.size < 5000);
+          for (const x of await allChannels()) map.set(x.name.toLowerCase(), x.id);
           names = { at: Date.now(), map };
           fresh = true;
         }
@@ -579,14 +601,7 @@ export default defineConnector({
             return { id: u.id, name: u.real_name ?? u.name, displayName: u.profile?.display_name ?? null, title: u.profile?.title ?? null, tz: u.tz ?? null, bot: !!u.is_bot };
           }
           case "list_channels": {
-            const out: any[] = [];
-            let cursor: string | undefined;
-            do {
-              const r = await api("conversations.list", { types: "public_channel,private_channel", exclude_archived: true, limit: 200, cursor });
-              out.push(...(r.channels as any[]).map((c) => ({ id: c.id, name: c.name, member: !!c.is_member, private: !!c.is_private })));
-              cursor = r.response_metadata?.next_cursor || undefined;
-            } while (cursor && out.length < 2000);
-            return out;
+            return allChannels();
           }
           case "search_messages": {
             if (!(await ctx.secret("userToken"))) throw new Error(`${ctx.name} has no user token, which Slack requires for search`);

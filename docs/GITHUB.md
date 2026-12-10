@@ -126,7 +126,8 @@ works in a git worktree (`src/core/git-workspace.ts`):
 - **After the run**, Night Shift commits whatever is left. Merge conflicts still in the worktree,
   or no change at all, go to Needs you. Otherwise the item gets `branch`, `base`, `repo`, `head`,
   `worktree`, `result` (the run's summary) and `session`.
-- **No change:** the question quotes all the run said; answering it goes on as it is.
+- **No change:** the question quotes all the run said; a written answer resumes the run's
+  session with it, and **Go on with no change** goes on as it is.
 - **Rework:** when the build is reached again (an Ask me's `changes` wired back to it), it resumes
   the same session in the same worktree, with your note as `{feedback}`.
 - **Read only:** `workspace: {type: repo, connector, repo?}` instead works in the project repo's
