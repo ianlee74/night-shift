@@ -341,6 +341,18 @@ describe("Slack connector", () => {
     expect((await c.intake!.poll({ channels: ["C1"], mentions: true, notMentioned: true }, null)).items).toHaveLength(2);
   });
 
+  it("lists its channels for the drop-downs, and marks the channel fields to suggest them", async () => {
+    const sl = fakeSlack();
+    const c = await open(slack, { baseUrl: await sl.url, socketMode: false }, { botToken: "xoxb-1" });
+    expect(await c.call("list_channels", {})).toEqual([
+      { id: "C1", name: "support", member: true, private: false },
+      { id: "C2", name: "builds", member: true, private: false },
+    ]);
+    const send = (await c.tools()).find((t) => t.name === "send")!;
+    const schema = z.toJSONSchema(send.input!(z), { io: "input", unrepresentable: "any" }) as any;
+    expect(schema.properties.channel.suggest).toBe("slackChannel");
+  });
+
   it("takes channels by name, looking up their IDs, and says when a name isn't found", async () => {
     const sl = fakeSlack();
     const q = sl.say("C1", { ts: recent(), user: "U1", text: "help please" });
