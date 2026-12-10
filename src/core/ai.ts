@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z, type ZodType } from "zod";
 import { BudgetBook, fmtUsd, periodStart, type BudgetState } from "./budgets.js";
-import type { AskResult, Capability, ImageRequest, ImageResult, ModelInfo, ModelPref, Price, ProviderError, ProviderImpl, ProviderRunRequest, ProviderStatus, RunEvent, RunResult, SchemaFactory, Usage } from "../sdk/index.js";
+import type { AskResult, Capability, ImageRequest, ImageResult, LimitWindow, ModelInfo, ModelPref, Price, ProviderError, ProviderImpl, ProviderRunRequest, ProviderStatus, RunEvent, RunResult, SchemaFactory, Usage } from "../sdk/index.js";
 import type { ProviderConfig } from "./config.js";
 import { switchBackOf, migrateChains, type ChainStep } from "./chains.js";
 import { secretName, type Secrets } from "./gateway.js";
@@ -184,6 +184,9 @@ export class AiGateway {
   readonly problems = new Map<string, { at: number; text: string }>();
   /** Called when a provider is newly found signed out (work held on it waits for you to sign in). */
   onSignedOut?: (id: string, text: string) => void;
+  /** Called (at most once per 5 s per account) when an account's limit readings change. */
+  onLimits?: (id: string) => void;
+  private limitsPublished = new Map<string, number>();
   private checked = new Map<string, number>();
   private checking = new Set<string>();
   /** Agent runs going now, with their usage so far, so a budget can stop them mid-run. */
@@ -217,6 +220,35 @@ export class AiGateway {
 
   clearPause(id: string) {
     this.store.setSetting(`provider.paused.${id}`, null);
+  }
+
+  /** The latest limit readings of an account, with windows past their reset shown as reset. */
+  limitsOf(id: string): { at: number; windows: LimitWindow[] } | null {
+    const r = this.store.setting<{ at: number; windows: LimitWindow[] } | null>(`provider.limits.${id}`, null);
+    if (!r || !Array.isArray(r.windows)) return null;
+    const now = this.clock();
+    const windows = r.windows.map((w): LimitWindow => {
+      const t = w.resetsAt ? Date.parse(w.resetsAt) : NaN;
+      return Number.isFinite(t) && t <= now ? { kind: w.kind, ...(w.label ? { label: w.label } : {}), usedPct: 0, state: "ok" } : w;
+    });
+    return { at: r.at, windows };
+  }
+
+  /** Records new readings, replacing older ones for the same window (kind + label). */
+  noteLimits(id: string, readings: LimitWindow[]) {
+    if (!readings.length) return;
+    const old = this.store.setting<{ at: number; windows: LimitWindow[] } | null>(`provider.limits.${id}`, null);
+    const key = (w: LimitWindow) => `${w.kind}:${w.label ?? ""}`;
+    const merged = new Map<string, LimitWindow>((old?.windows ?? []).map((w) => [key(w), w]));
+    for (const w of readings) merged.set(key(w), w);
+    const next = { at: this.clock(), windows: [...merged.values()] };
+    if (old && JSON.stringify(old.windows) === JSON.stringify(next.windows)) return;
+    this.store.setSetting(`provider.limits.${id}`, next);
+    const last = this.limitsPublished.get(id) ?? 0;
+    if (this.clock() - last >= 5000) {
+      this.limitsPublished.set(id, this.clock());
+      this.onLimits?.(id);
+    }
   }
 
   /** Why calls to this provider are held right now, if they are. */
@@ -296,6 +328,7 @@ export class AiGateway {
       const t = pe.resetsAt ? Date.parse(pe.resetsAt) : NaN;
       const until = Number.isFinite(t) && t > this.clock() ? t : this.clock() + LIMIT_FALLBACK_MS;
       this.store.setSetting(`provider.paused.${id}`, until);
+      this.noteLimits(id, [{ kind: "other", label: "Usage limit", state: "limited", resetsAt: new Date(until).toISOString() }]);
       this.log(`provider ${id} paused until ${new Date(until).toISOString()}: ${pe.message}`);
     } else if (pe?.code === "signed_out") {
       this.problem(id, pe.message ?? "not signed in");
@@ -325,6 +358,8 @@ export class AiGateway {
       }
       const paused = this.pausedUntil(p.id);
       if (paused) out[p.id] = { ...out[p.id]!, pausedUntil: new Date(paused).toISOString() };
+      const lim = this.limitsOf(p.id);
+      if (lim) out[p.id] = { ...out[p.id]!, limits: lim.windows, limitsAt: new Date(lim.at).toISOString() };
     }
     return out;
   }
@@ -853,6 +888,7 @@ export class AiGateway {
         ...(model ? { model } : {}),
         signal: ctl.signal,
         onEvent: (e) => {
+          if (e.type === "limits") return this.noteLimits(cfg.id, e.limits ?? []);
           if (e.type !== "usage") return call.onEvent(e);
           fl.live = e.usage;
           this.checkBudgets();

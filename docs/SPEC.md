@@ -562,6 +562,22 @@ also gets the one its provider's Default model / Model for questions / Default i
 - **Sessions:** a build's session id is saved before the run starts. After a restart or retry,
   Night Shift resumes the same session (`--resume`; after a restart, once you answer Retry); when the build is reached again (a rework),
   it resumes with your `{feedback}`. Transcripts are appended under `<home>/transcripts/`.
+- **Usage limits (display only):**
+  - Claude Code's stream carries `rate_limit_event` lines with `rate_limit_info`:
+    `status` (`allowed`, `allowed_warning`, else limited), `rateLimitType` (`five_hour`,
+    `seven_day`, `seven_day_opus`, `seven_day_sonnet`), `resetsAt` (Unix seconds) and sometimes
+    `utilization`. `limitOf()` (`src/providers/claude-code.ts`) maps one to a `LimitWindow`; the
+    provider emits it as a `limits` run event, and never lets a bad field break a run. These fields
+    are undocumented and were not verified against a live transcript in this change; a missing
+    field leaves the percent unset. Questions (`--output-format json`) produce no such events.
+  - Codex: no rate-limit data is read from `exec --json` (not verified); it is shown only as
+    limited, with the reset time, when a `usage_limit` error is noted.
+  - `AiGateway.noteLimits` keeps the latest windows per provider id in the setting
+    `provider.limits.<id>` (merged by kind + label) and publishes `provider.limits` at most once
+    per 5 s per account; `limitsOf` shows a window past its `resetsAt` as 0% and ok. `limits`
+    events are consumed in the gateway and never reach workers. `provider.limits` returns them per
+    account (`kind`: subscription, api or unknown); the app shows them in the side menu
+    (`LimitsMeter`) and in Accounts & models (`UsageLimits`).
 
 ## 5. Built-in modules
 

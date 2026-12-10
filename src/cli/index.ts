@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { cliIsDev, pipeName, resolveHome } from "../shared/home.js";
+import { limitsLine, type LimitsEntry } from "../shared/limits.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
 import { callPipe, NotRunning, readToken } from "./client.js";
 import { complete, POWERSHELL_SCRIPT } from "./complete.js";
@@ -75,7 +76,8 @@ Usage: ns <command> [--json]
   provider status [id]           Sign-in and usage-limit pauses
   provider test <id>             Sign-in, then one tiny question (uses a little quota)
   provider sign-in <id>          Opens the provider's own sign-in (Claude Code's login)
-  provider clear-pause <id>      Lifts a usage-limit pause early
+  provider limits [id]           5-hour and weekly usage limits, as last read during an agent run
+  provider clear-pause <id>     Lifts a usage-limit pause early
   secret set <scope> <id> <name>  Reads the value from stdin (never from the command line)
   secret list [scope] [id] | secret delete <scope> <id> <name>
   module list | module trust <name> [hash]
@@ -412,6 +414,8 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         text: (r: Record<string, { ok: boolean; detail?: string; pausedUntil?: string }>) =>
           Object.entries(r).map(([id, st]) => `${id}: ${st.ok ? "ok" : "problem"}${st.detail ? ` (${st.detail})` : ""}${st.pausedUntil ? `, paused until ${new Date(st.pausedUntil).toLocaleString()}` : ""}`).join("\n") || "No providers.",
       };
+    if (a === "provider" && b === "limits")
+      return { cmd: "provider.limits", args: { name: c }, text: (r: Record<string, LimitsEntry>) => Object.entries(r).map(([id, e]) => limitsLine(id, e)).join("\n") || "No providers." };
     if (a === "provider" && b === "test")
       return { cmd: "provider.test", args: { name: need(c, "id") }, text: (r) => (r.answer ? `OK: ${r.status.detail ?? "signed in"}; it answered ${JSON.stringify(r.answer)}.` : `Not ready: ${r.status?.detail ?? "unknown"}`) };
     if (a === "provider" && b === "sign-in") return { cmd: "provider.sign-in", args: { name: need(c, "id") }, text: (r) => (r.ok ? `Signed in${r.detail ? ` (${r.detail})` : ""}; waiting work goes on.` : `Still not signed in: ${r.detail ?? "unknown"}`) };
