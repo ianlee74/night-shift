@@ -4,6 +4,8 @@ import { askInAssistant, call, designInAssistant, useAction, useCall, useEditorH
 import { PipelineRows } from "./home/PipelineRows";
 import { ExportView, ImportBox } from "./pipeline/FileTab";
 import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
+import { ToolPanel } from "./pipeline/AddTools";
+import { snap } from "./pipeline/geometry";
 import { autoArrange } from "./pipeline/layout";
 import { EdgeInspector, StepInspector, TriggerInspector, type InspectorCtx } from "./pipeline/Inspector";
 import { ProjectChoiceField, projectFor, useProjectChoice, type ProjectChoice } from "./pipeline/parts";
@@ -265,7 +267,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
       if (ev.key !== "Delete" && ev.key !== "Backspace") return;
       if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       const t = ev.target as HTMLElement | null;
-      if (t?.closest("input, textarea, select, [contenteditable], [role=dialog], dialog, .modal")) return;
+      if (t?.closest("input, textarea, select, [contenteditable], [role=dialog], [role=menu], dialog, .modal")) return;
       ev.preventDefault();
       setDraft({ ...structuredClone(p), edges: p.edges.filter((e) => !(e.from === edge.from && e.to === edge.to && (e.output ?? "") === (edge.output ?? ""))) });
       setSel(null);
@@ -294,17 +296,17 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
     const ys = [...p.steps.map((s) => (s.y ?? 0) + 30 + (outputsOf(s).length + 1) * 20), ...p.triggers.map((t) => (t.y ?? 0) + 60)];
     return { x: at ? (at.x ?? 0) + W + 40 : 240, y: Math.ceil(((ys.length ? Math.max(...ys) : 0) + 40) / 10) * 10 };
   };
-  const addStep = (kind: StepKind) => {
+  const addStep = (kind: StepKind, at?: { x: number; y: number }) => {
     const sid = freshId(p, kind === "ask" ? "ask-me" : kind);
-    const base: Step = { id: sid, name: STEP_KINDS.find((k) => k.kind === kind)!.label, kind, ...free() };
+    const base: Step = { id: sid, name: STEP_KINDS.find((k) => k.kind === kind)!.label, kind, ...(at ? { x: snap(at.x), y: snap(at.y) } : free()) };
     const extra: Partial<Step> =
       kind === "decision" ? { method: "ai", prompt: "{title}\n{body}\n\nWhich is it?", outputs: ["yes", "no"] } : kind === "build" ? { mode: "text", prompt: "Write …\n\n{title}\n{body}" } : kind === "ask" ? { question: "{title}: go on?", outputs: ["yes", "no"] } : kind === "action" ? { function: "reply-to-source", input: { text: "" } } : kind === "wait" ? { waitSec: 3600 } : {};
     update((x) => ({ ...x, steps: [...x.steps, { ...base, ...extra }] }));
     setSel({ kind: "step", id: sid });
   };
-  const addTrigger = () => {
+  const addTrigger = (at?: { x: number; y: number }) => {
     const tid = freshId(p, "trigger");
-    update((x) => ({ ...x, triggers: [...x.triggers, { id: tid, name: "New trigger", kind: "connector", intervalSec: 300, x: 0, y: (x.triggers.length ? Math.max(...x.triggers.map((t) => t.y ?? 0)) + 140 : 40) }] }));
+    update((x) => ({ ...x, triggers: [...x.triggers, { id: tid, name: "New trigger", kind: "connector", intervalSec: 300, ...(at ? { x: snap(at.x), y: snap(at.y) } : { x: 0, y: x.triggers.length ? Math.max(...x.triggers.map((t) => t.y ?? 0)) + 140 : 40 }) }] }));
     setSel({ kind: "trigger", id: tid });
   };
   const save = () =>
@@ -378,34 +380,18 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
           The Assistant's change is in the editor but not saved. Check it, then Save to keep it or Discard to drop it.
         </p>
       )}
-      {mode === "edit" && (
-        <div className="pc-palette" data-testid="palette">
-          <span className="dim small">Add:</span>
-          <button className="small" onClick={addTrigger} data-testid="add-trigger">
-            Trigger
-          </button>
-          {STEP_KINDS.map((k) => (
-            <button key={k.kind} className="small" title={k.help} onClick={() => addStep(k.kind)} data-testid={`add-${k.kind}`}>
-              {k.label}
-            </button>
-          ))}
-          <span className="dim small">· drag a box to move it; drag from an output's dot onto a step to wire it</span>
-          <span className="grow" />
-          <button
-            className="small"
-            disabled={!p.steps.length && p.triggers.length < 2}
-            title="Lay every box out in columns, the way its lines run, with branches spread evenly and lines kept clear of the boxes. Discard undoes it."
-            onClick={() => {
+      <div className="pc-body">
+        {mode === "edit" && (
+          <ToolPanel
+            onAdd={(kind) => (kind === "trigger" ? addTrigger() : addStep(kind))}
+            canArrange={p.steps.length > 0 || p.triggers.length >= 2}
+            arrangeTip="Lay every box out in columns, the way its lines run, with branches spread evenly and lines kept clear of the boxes. Discard undoes it."
+            onArrange={() => {
               const pos = autoArrange(p);
               update((g) => ({ ...g, steps: g.steps.map((s) => ({ ...s, ...pos[s.id] })), triggers: g.triggers.map((t) => ({ ...t, ...pos[t.id] })) }));
             }}
-            data-testid="auto-arrange"
-          >
-            Auto-arrange
-          </button>
-        </div>
-      )}
-      <div className="pc-body">
+          />
+        )}
         <div className="pc-canvas">
           <GraphCanvas
             pipeline={p}
@@ -415,6 +401,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
             onMove={(nid, x, y) =>
               update((g) => ({ ...g, steps: g.steps.map((s) => (s.id === nid ? { ...s, x, y } : s)), triggers: g.triggers.map((t) => (t.id === nid ? { ...t, x, y } : t)) }))
             }
+            onDropKind={(kind, at) => (kind === "trigger" ? addTrigger(at) : addStep(kind, at))}
             onConnect={(e) => !p.edges.some((x) => x.from === e.from && (x.output ?? "") === (e.output ?? "") && x.to === e.to) && setEdges([...p.edges, e])}
             live={mode === "live" ? live.data?.live : undefined}
             lines={mode === "live" ? live.data?.lines : undefined}
@@ -492,7 +479,7 @@ function PipelineInfo({ p, edit, onChange }: { p: Pipeline; edit: boolean; onCha
   return (
     <div data-testid="pipeline-info">
       <h3>{p.name}</h3>
-      <p className="dim small">Select a box or a line to see it. {edit ? "Add steps from the bar above the canvas." : "Switch to Edit to change the pipeline."}</p>
+      <p className="dim small">Select a box or a line to see it. {edit ? "Add steps from the Add panel on the left: click a kind, or drag it onto the canvas. Drag a box to move it; drag from an output's dot onto a step to wire it." : "Switch to Edit to change the pipeline."}</p>
       <fieldset disabled={!edit} style={{ border: 0, padding: 0, margin: 0 }}>
         <Field label="Name">
           <input value={p.name} onChange={(e) => onChange({ name: e.target.value })} />
