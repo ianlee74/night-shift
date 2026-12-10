@@ -241,6 +241,9 @@ function fakeSlack() {
       case "conversations.history":
         if (st.missingScope) return json(res, 200, { ok: false, error: "missing_scope", needed: st.missingScope });
         return json(res, 200, { ok: true, messages: all(params.channel!).filter((m) => !m.thread_ts || m.thread_ts === m.ts).filter((m) => Number(m.ts) >= Number(params.oldest ?? 0)).map((m) => withReplies(params.channel!, m)).reverse() });
+      case "users.conversations":
+        if (req.headers.authorization !== "Bearer xoxp-1") return json(res, 200, { ok: false, error: "invalid_auth" });
+        return json(res, 200, { ok: true, channels: [{ id: "C2", name: "builds", is_private: false }, { id: "C9", name: "kats-tasks", is_private: true }] });
       case "conversations.list":
         return json(res, 200, { ok: true, channels: [...st.names].map(([id, name]) => ({ id, name, is_member: true, is_private: id.startsWith("G") })) });
       case "conversations.replies": {
@@ -353,6 +356,21 @@ describe("Slack connector", () => {
     expect(schema.properties.channel.suggest).toBe("slackChannel");
   });
 
+  it("adds the private channels the user token can see, marked for an invite, and finds them by name", async () => {
+    const sl = fakeSlack();
+    const c = await open(slack, { baseUrl: await sl.url, socketMode: false }, { botToken: "xoxb-1", userToken: "xoxp-1" });
+    expect(await c.call("list_channels", {})).toEqual([
+      { id: "C1", name: "support", member: true, private: false },
+      { id: "C2", name: "builds", member: true, private: false },
+      { id: "C9", name: "kats-tasks", member: false, private: true },
+    ]);
+    await c.call("read_channel", { channel: "#kats-tasks", limit: 5 });
+    expect(sl.st.calls.find((x) => x.method === "conversations.history")!.params.channel).toBe("C9");
+    // A user token Slack refuses adds nothing and doesn't break the list.
+    const bad = await open(slack, { baseUrl: await sl.url, socketMode: false }, { botToken: "xoxb-1", userToken: "xoxp-2" });
+    expect(await bad.call("list_channels", {})).toHaveLength(2);
+  });
+
   it("takes channels by name, looking up their IDs, and says when a name isn't found", async () => {
     const sl = fakeSlack();
     const q = sl.say("C1", { ts: recent(), user: "U1", text: "help please" });
@@ -423,7 +441,7 @@ describe("Slack connector", () => {
     const m = slackManifest("NS", true);
     expect(m.settings.socket_mode_enabled).toBe(true);
     expect(m.oauth_config.scopes.bot).toEqual(expect.arrayContaining(["channels:history", "app_mentions:read", "chat:write", "reactions:write", "im:history"]));
-    expect(m.oauth_config.scopes.user).toEqual(["search:read"]);
+    expect(m.oauth_config.scopes.user).toEqual(["search:read", "groups:read"]);
     expect(m.settings.event_subscriptions!.bot_events).toContain("app_mention");
     expect(m.oauth_config.scopes.bot).toContain("chat:write.public");
   });

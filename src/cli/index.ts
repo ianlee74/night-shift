@@ -26,7 +26,8 @@ Usage: ns <command> [--json]
   work list [--pipeline P] [--stage S] [--active]
   work show <id>
   work retry|cancel|start-now|undo-again <id>
-  work cancel <id> --again       Cancels and undoes it, then runs it again with the pipeline as it is now
+  work retry-from <id> <step> [--pinned] [--note "text"]   Carries the item on from a step, as the same item, with the pipeline as it is now (--pinned: the version it started with)
+  work cancel <id> --again      Cancels and undoes it, then runs it again with the pipeline as it is now
   work run-again <id>            Runs a done, cancelled or failed item again as a new item
   work transcript <id> [--full] [--session S]   The item's AI runs: steps, or every line
   needs list [--all]
@@ -47,6 +48,7 @@ Usage: ns <command> [--json]
   pipeline|preset|connector|provider|project remove <id>
   overview                            One row per pipeline
   pipeline start|stop <id>            (a pipeline with errors doesn't start)
+  pipeline pause|resume <id>          Pauses one pipeline (nothing starts, not even Start now) / lifts it
   pipeline check <id>                 Its errors and warnings
   pipeline check-now <id> [--trigger id]  Checks its triggers (or one) now; its countdown starts again
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
@@ -54,6 +56,8 @@ Usage: ns <command> [--json]
   pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
   pipeline copy <id> --project <id> [--name "…"]  A copy with a new id, in that project; arrives stopped
   project worktrees <id>              Its items' open git worktrees
+  project backup <id>                 Backs it up to its repo now (commit or pull request)
+  project backup-status <id>          The last backup, and whether one is waiting
   project preview <id> [repo]         What an agent step in it starts with (secrets by name only)
   project try-worktree <id> <repo>    Makes a test worktree, runs the setup, removes it (no AI)
   work step <run id>                  One step run in full: input, output, AI and tool calls
@@ -92,7 +96,7 @@ const dev = cliIsDev(import.meta.url);
 function statusText(s: AppStatus): string {
   const storage = s.storage.driver === "none" ? `unavailable (${s.storage.error})` : `${s.storage.driver}, SQLite ${s.storage.sqlite}`;
   return [
-    `Night Shift ${s.version} is running${s.paused ? " (paused: no new work starts)" : ""}`,
+    `Night Shift ${s.version} is running${s.paused ? " (paused: no new work starts)" : ""}${s.pausedPipelines?.length ? `, ${s.pausedPipelines.length} pipeline${s.pausedPipelines.length === 1 ? "" : "s"} paused` : ""}`,
     `  home     ${s.home}`,
     `  engine   pid ${s.pid}, up ${s.uptimeSec}s, Node ${s.node}${s.electron ? `, Electron ${s.electron}` : ""}`,
     `  storage  ${storage}`,
@@ -233,6 +237,12 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         case "retry":
         case "start-now":
           return { cmd: `work.${b}`, args: { id: need(c, "id") }, text: () => "Done." };
+        case "retry-from":
+          return {
+            cmd: "work.retry-from",
+            args: { id: need(c, "id"), step: need(rest[0], "step"), version: flags.pinned ? "pinned" : "current", ...(typeof flags.note === "string" ? { note: flags.note } : {}) },
+            text: (r) => `Running again from ${rest[0]} on version ${(r as { version: number }).version}.`,
+          };
         case "cancel":
           return { cmd: "work.cancel", args: { id: need(c, "id"), again: !!flags.again }, text: () => (flags.again ? "Cancelled; it runs again once the undo is through." : "Done.") };
         case "run-again":
@@ -312,8 +322,22 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         return { cmd: `${a}.remove`, args: { id: need(c, "id") }, text: (r) => (r.removed ? "Removed." : "Nothing to remove.") };
     }
     if (a === "pipeline" && (b === "start" || b === "stop")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${r.running ? "running" : "stopped"}.` };
+    if (a === "pipeline" && (b === "pause" || b === "resume")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${b === "pause" ? "paused" : "resumed"}.` };
     if (a === "project" && b === "worktrees")
       return { cmd: "project.worktrees", args: { id: need(c, "id") }, text: (r: any[]) => (r.length ? table(r.map((x) => ({ item: x.workId, stage: x.stage, branch: x.branch, dir: x.dir })), ["item", "stage", "branch", "dir"]) : "No worktrees open.") };
+    if (a === "project" && b === "backup")
+      return {
+        cmd: "project.backup",
+        args: { id: need(c, "id") },
+        text: (r: any) => (!r.ok ? `Backup failed: ${r.error}` : r.noChanges ? "No changes." : r.prUrl ? `Backed up ${r.commit} to ${r.branch}\nPR: ${r.prUrl}` : `Backed up ${r.commit} to ${r.branch}`),
+      };
+    if (a === "project" && b === "backup-status")
+      return {
+        cmd: "project.backup-status",
+        args: { id: need(c, "id") },
+        text: (r: any) =>
+          [r.never ? "Not backed up yet." : r.ok ? (r.noChanges ? `No changes at ${new Date(r.at).toLocaleString()}.` : `Backed up ${r.commit} to ${r.branch} at ${new Date(r.at).toLocaleString()}.`) : `Backup failed: ${r.error}`, ...(r.prUrl ? [`PR: ${r.prUrl}`] : []), ...(r.pending ? ["Another backup is waiting."] : [])].join("\n"),
+      };
     if (a === "project" && b === "preview")
       return {
         cmd: "project.preview",

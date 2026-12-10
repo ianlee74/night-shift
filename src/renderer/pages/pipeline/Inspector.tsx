@@ -756,7 +756,11 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
       : !ctx.live?.running
         ? "Start the pipeline first."
         : ctx.live?.paused
-          ? "Night Shift or this pipeline's project is paused."
+          ? ctx.live.pausedBy === "all"
+            ? "Night Shift is paused."
+            : ctx.live.pausedBy === "project"
+              ? "This pipeline's project is paused."
+              : "This pipeline is paused."
           : ctx.live?.triggers[t.id]?.checking
             ? "It's checking now."
             : null;

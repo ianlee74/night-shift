@@ -53,7 +53,7 @@ export interface CoreDeps {
 export function coreCommands(d: CoreDeps): CommandTable {
   return {
     "app.ping": { access: "read", summary: "Checks the app answers.", run: () => ({ pong: true, at: new Date().toISOString() }) },
-    "app.status": { access: "read", summary: "Version, home, storage and the global pause.", run: () => d.status() },
+    "app.status": { access: "read", summary: "Version, home, storage and the global, project and pipeline pauses.", run: () => d.status() },
     "app.commands": {
       access: "read",
       summary: "Lists the commands.",

@@ -1,14 +1,15 @@
 import { dropUnusedWorkspaces } from "../core/validate.js";
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { eventsOf as claudeEventsOf } from "../providers/claude-code.js";
 import { eventsOf as codexEventsOf } from "../providers/codex.js";
 
 /** Steps from a transcript line of either agent program (Codex lines are "thread.*", "turn.*", "item.*"). */
 const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item)\./.test(j.type) ? codexEventsOf(j) : claudeEventsOf(j));
-import { CONFIG_KINDS, type ConfigKind } from "../core/config.js";
+import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js";
+import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
 import { PipelineConfig, graphHash, stepHash, type PresetConfig, type Step } from "../core/graph.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
@@ -16,7 +17,7 @@ import type { WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
 import { preview as projectPreview, runSetup, worktreeRoot } from "../core/projects.js";
 import { run } from "../github/exec.js";
-import { addWorktree, removeWorktree } from "../github/worktrees.js";
+import { addWorktree, removeWorktree, safeBranch } from "../github/worktrees.js";
 import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
@@ -109,7 +110,45 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       if (!m) throw bad(`Provider type "${v.type}" isn't installed.`);
       check(m.configSchema, v.config, m.title);
       for (const f of v.failover) if (!s.getConfig("provider", f.to)) throw bad(`Failover names provider "${f.to}", which doesn't exist.`);
-    } else if (kind === "project" && v.workspace) {
+    } else if (kind === "project") {
+      if (v.backup) checkBackup(v);
+      if (v.workspace) checkWorkspace(v);
+    } else if (kind === "pipeline") {
+      if (v.project && !s.getConfig("project", v.project)) throw bad(`Project "${v.project}" doesn't exist.`);
+      void planned;
+      return dropUnusedWorkspaces(v as PipelineConfig) as typeof v;
+    }
+    return v;
+  };
+
+  /** A project's backup: nothing here touches the disk, so saves and imports don't depend on this PC. */
+  const checkBackup = (v: ProjectConfig) => {
+    const b = v.backup!;
+    const c = s.getConfig("connector", b.connector);
+    if (!c) throw bad(`The backup names connection "${b.connector}", which doesn't exist.`);
+    const host = e.registry.connectors.get(c.type)?.codeHost;
+    if (!host) throw bad(`The backup names ${c.name}, which isn't a code connection (GitHub or Azure DevOps).`);
+    if (!new RegExp(`^(?:${host.repoPattern})$`).test(b.repo)) throw bad(`${b.repo} isn't a repo on ${c.name}: write it as ${host.repoHint}.`);
+    if (!path.isAbsolute(b.path)) throw bad(`${b.path} isn't a full path.`);
+    const raw = (b.folder ?? "").trim();
+    if (raw) {
+      const f = raw.replace(/\\/g, "/");
+      if (f.startsWith("/") || /^[A-Za-z]:/.test(f)) throw bad(`The backup folder ${raw} must be inside the repo, not a full path.`);
+      if (f.split("/").some((x) => x === "..")) throw bad(`The backup folder ${raw} can't use "..".`);
+      if (!f.split("/").some((x) => x && x !== ".")) throw bad("The backup folder can't be the repo's root: name a folder in it.");
+    }
+    for (const [what, br] of [["Branch", b.branch], ["PR branch", b.prBranch]] as const) if (br && !safeBranch(br)) throw bad(`${what} "${br}" isn't a branch name Night Shift will use.`);
+    const mine = backupFolder(v).toLowerCase();
+    const inside = (a: string, z: string) => a === z || a.startsWith(`${z}/`) || z.startsWith(`${a}/`);
+    for (const o of s.listConfig("project")) {
+      if (o.id === v.id || !o.backup) continue;
+      if (o.backup.connector !== b.connector || o.backup.repo.toLowerCase() !== b.repo.toLowerCase()) continue;
+      if (inside(mine, backupFolder(o).toLowerCase())) throw bad(`${o.name} already backs up to ${backupFolder(o)}/ in ${b.repo}. Each backup deletes files in its folder that it doesn't write, so two projects can't use the same folder or one inside the other. Pick another folder.`);
+    }
+  };
+
+  const checkWorkspace = (v: ProjectConfig & { workspace: NonNullable<ProjectConfig["workspace"]> }) => {
+    {
       const seen = new Set<string>();
       for (const r of v.workspace.repos) {
         const c = s.getConfig("connector", r.connector);
@@ -125,12 +164,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       for (const c of v.workspace.connectors) if (!s.getConfig("connector", c)) throw bad(`Connection "${c}" doesn't exist.`);
       if (v.workspace.worktrees.where === "folder" && !v.workspace.worktrees.folder?.trim()) throw bad("Say which folder worktrees go in.");
       for (const f of v.workspace.folders) if (!path.isAbsolute(f.path)) throw bad(`${f.path} isn't a full path.`);
-    } else if (kind === "pipeline") {
-      if (v.project && !s.getConfig("project", v.project)) throw bad(`Project "${v.project}" doesn't exist.`);
-      void planned;
-      return dropUnusedWorkspaces(v as PipelineConfig) as typeof v;
     }
-    return v;
   };
 
   /** Every pipeline belongs to a project: saving, importing and starting one needs it. */
@@ -171,13 +205,6 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   };
 
   /** The connections a pipeline uses: its triggers', its steps', their grants' and workspaces'. */
-  const connectorsOf = (p: PipelineConfig) =>
-    new Set(
-      [
-        ...p.triggers.map((t) => t.connector),
-        ...p.steps.flatMap((st) => [st.connector, ...st.grants.map((g) => g.connector), st.workspace?.type === "git" || st.workspace?.type === "repo" ? st.workspace.connector : undefined]),
-      ].filter((x): x is string => !!x),
-    );
 
   const configCommands = (kind: ConfigKind): CommandTable => ({
     [`${kind}.list`]: { access: "read", summary: `Lists ${kind}s.`, run: () => s.listConfig(kind) },
@@ -188,7 +215,13 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: async (a: { config: unknown }) => {
         if (kind === "pipeline") return putPipeline(a.config);
         const v = validate(kind, a.config);
+        const before = kind === "project" ? s.getConfig("project", v.id) : undefined;
         s.putConfig(kind, v);
+        // Backup turned off or moved: its worktree goes (never forced), and the status with it.
+        if (before?.backup && (!v.backup || !v.backup.enabled || v.backup.path !== before.backup.path || v.backup.repo !== before.backup.repo)) {
+          await removeBackupWorktree(d.home, before, before.backup.path).catch(() => {});
+          if (!v.backup) e.backups.forget(v.id);
+        }
         if (kind === "connector") await e.gateway.reset(v.id);
         // Its pipelines' connections are made again with what the project now allows.
         if (kind === "project") for (const p of s.listConfig("pipeline")) if (p.project === v.id) await e.gateway.resetPipeline(p.id);
@@ -207,6 +240,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const id = resolve(kind, a.id);
         if (kind === "connector") await e.gateway.reset(id);
         if (kind === "pipeline") await e.gateway.resetPipeline(id);
+        if (kind === "pipeline") e.setPipelinePaused(id, false);
         if (kind === "provider") {
           e.ai.reset(id);
           e.ai.dropProvider(id);
@@ -217,6 +251,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           if (mine.length) throw bad(`Move or delete its pipelines first: ${mine.map((p) => p.name).join(", ")}.`);
           e.ai.budgets.set(e.ai.budgets.list().filter((b) => !(b.scope === "project" && b.target === id)));
           e.setProjectPaused(id, false);
+          const was = s.getConfig("project", id);
+          e.backups.forget(id);
+          if (was?.backup) await removeBackupWorktree(d.home, was, was.backup.path).catch(() => {});
           for (const n of await e.secrets.list()) if (n.startsWith(secretName("project", id, ""))) await e.secrets.delete(n);
         }
         return { removed: s.deleteConfig(kind, id) };
@@ -295,6 +332,20 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "The git worktrees a project's items have open ({id}), newest first.",
       run: (a: { id: string }) => e.openWorktrees(resolve("project", a.id)),
+    },
+    "project.backup": {
+      access: "write",
+      summary: "Backs a project up to its repo now, without the wait ({id}). Returns the result: commit, branch, pull request, what changed, or the error.",
+      run: async (a: { id: string }) => {
+        const id = resolve("project", a.id);
+        if (!s.getConfig("project", id)?.backup) throw bad("This project has no backup settings. Set them in Settings → Projects.");
+        return e.backups.now(id);
+      },
+    },
+    "project.backup-status": {
+      access: "read",
+      summary: "The last backup of a project and whether another is waiting ({id}).",
+      run: (a: { id: string }) => e.backups.status(resolve("project", a.id)),
     },
     "project.try-worktree": {
       access: "write",
@@ -510,6 +561,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             throw bad((err as Error).message);
           }
         }
+        // Project budgets are part of a project's backup; they live in settings, so no config change tells it.
+        e.backups.touchedAll();
         e.tick();
         return { ok: true };
       },
@@ -622,6 +675,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         };
       },
     },
+    "work.retry-from": {
+      access: "write",
+      summary: "Carries an item on as the same item from a step you pick (where it stopped, or an earlier one), by default with the pipeline as it is now. Keeps its worktree, sessions and fields.",
+      run: (a: { id: unknown; step: string; version?: "current" | "pinned"; note?: string }) => e.retryFrom(num(a.id), { step: String(a.step), version: a.version === "pinned" ? "pinned" : "current", note: a.note }),
+    },
+    "work.retry-points": { access: "read", summary: "The steps an item can be retried from, where it stopped, and problems to know about.", run: (a: { id: unknown }) => e.retryPoints(num(a.id)) },
     "work.retry": { access: "write", summary: "Retries a failed item, or retries now instead of waiting.", run: (a: { id: unknown }) => (e.retry(num(a.id)), { ok: true }) },
     "work.cancel": {
       access: "write",
@@ -770,6 +829,24 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       summary: "Stops a pipeline: nothing new comes in, and its items wait where they are.",
       run: (a: { id: string }) => (e.setRunning(resolve("pipeline", a.id), false), { id: resolve("pipeline", a.id), running: false }),
     },
+    "pipeline.pause": {
+      access: "write",
+      summary: "Pauses one pipeline: its triggers aren't checked and none of its steps start, not even Start now or test items. Running steps finish. Not saved in the pipeline.",
+      run: (a: { id: string }) => {
+        const id = resolve("pipeline", a.id);
+        e.setPipelinePaused(id, true);
+        return { id, paused: true };
+      },
+    },
+    "pipeline.resume": {
+      access: "write",
+      summary: "Lifts a pipeline's own pause.",
+      run: (a: { id: string }) => {
+        const id = resolve("pipeline", a.id);
+        e.setPipelinePaused(id, false);
+        return { id, paused: false };
+      },
+    },
     "pipeline.live": {
       access: "read",
       summary: "For the canvas: live counts per step, the items behind them, items per line in the last day, per-step time and cost, and the pipeline's problems.",
@@ -785,6 +862,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           triggers: e.triggerTimes(p),
           running: p.running,
           paused: e.isOnHold(p),
+          pausedBy: e.holdOf(p),
         };
       },
     },
@@ -827,22 +905,15 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "One row per pipeline: running or not, items in flight, needs you, today's runs, average cost and run time of a finished item, and starts and ends in the last hour.",
       run: () =>
-        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, project: p.project ?? null, running: p.running, steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, ...e.runs.overview(p.id) })),
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, ...e.runs.overview(p.id) })),
     },
     "pipeline.export": {
       access: "read",
       summary: "Exports a pipeline with the connections it uses as YAML. Secret names are listed; values never are.",
       run: async (a: { id: string }) => {
         const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
-        const connectors = [...connectorsOf(p)].map((id) => s.getConfig("connector", id)).filter((c) => !!c);
-        const saved = await e.secrets.list();
-        const secrets: { scope: string; id: string; name: string }[] = [];
-        for (const c of connectors)
-          for (const name of new Set([...(e.registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]))
-            secrets.push({ scope: "connector", id: c.id, name });
-        const presets = [...new Set(p.steps.map((st) => st.preset?.id).filter((x): x is string => !!x))].map((id) => s.getConfig("preset", id)).filter((x) => !!x);
-        const doc = { nightShift: 2, connectors, presets, pipelines: [{ ...p, running: false }], secrets };
-        return { yaml: stringifyYaml(doc), secrets };
+        const { yaml, secrets } = exportDoc(s, e.registry, await e.secrets.list(), p);
+        return { yaml, secrets };
       },
     },
     "pipeline.copy": {

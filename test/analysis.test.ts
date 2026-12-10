@@ -193,15 +193,16 @@ describe("pipeline.analysis-data and models.prices", () => {
   });
 
   it("lists compact prices and records a provider's error", async () => {
-    const s = setup();
+    let s = setup();
     let r = await s.run("models.prices");
     expect(r.result.ai.models).toEqual([
       { id: "big", input: 15, output: 75, cacheRead: null, cacheWrite: null, priceFrom: null },
       { id: "small", aliasOf: "big", input: 1, output: 5, cacheRead: null, cacheWrite: null, priceFrom: null },
     ]);
-    const s2 = setup(); // a fresh store: the first call's models are cached for a day
+    // Nothing cached yet, and the vendor is down.
+    s = setup();
     st.boom = true;
-    r = await s2.run("models.prices");
+    r = await s.run("models.prices");
     expect(r.result.ai).toMatchObject({ name: "My AI", error: "vendor down" });
   });
 });

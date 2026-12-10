@@ -64,6 +64,21 @@ export const ProjectWorkspace = z.object({
 });
 export type ProjectWorkspace = z.infer<typeof ProjectWorkspace>;
 
+/** Keeping a copy of a project's configuration in a Git repo the owner already has. */
+export const ProjectBackup = z.object({
+  enabled: z.boolean().default(true),
+  connector: id.describe("The code connection (GitHub or Azure DevOps) the repo comes from; used for its default branch and to open pull requests."),
+  repo: z.string().regex(/^[^/\\]+\/[^/\\]+$/).describe("owner/name (GitHub) or project/repo (Azure DevOps)."),
+  path: z.string().min(1).describe("Where the repo is checked out on this computer. Backups are written in a worktree made from it; the checkout itself is never changed."),
+  branch: z.string().optional().describe("The branch backups go to (commit) or pull requests target (pr). Empty: the repo's default branch."),
+  folder: z.string().optional().describe("Folder in the repo for this project's files. Default night-shift/<project id>."),
+  mode: z.enum(["commit", "pr"]).default("commit"),
+  prBranch: z.string().optional().describe("Branch the pull requests come from. Default night-shift/backup-<project id>."),
+  noCi: z.boolean().default(true).describe("Add [no ci] to commit messages so the backup doesn't start CI."),
+  delaySec: z.number().int().min(0).max(3600).default(60).describe("Wait this long after the last change before backing up, so a burst of edits is one commit."),
+});
+export type ProjectBackup = z.infer<typeof ProjectBackup>;
+
 /**
  * A project groups pipelines and workers (and has its own budgets and notices), so the app can
  * show one project at a time. With a workspace it is also an environment: the repos, folders and
@@ -74,6 +89,7 @@ export const ProjectConfig = z.object({
   name: z.string().min(1).describe("The name shown in the app."),
   description: z.string().optional().describe("What the project is, in a line."),
   workspace: ProjectWorkspace.optional().describe("The project's boundary and environment. Leave out to reach everything, as before."),
+  backup: ProjectBackup.optional().describe("Keep a copy of the project's configuration in a Git repo."),
 });
 export type ProjectConfig = z.infer<typeof ProjectConfig>;
 

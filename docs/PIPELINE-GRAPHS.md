@@ -83,7 +83,9 @@ takes it today.
   recorded undo runs, newest first. What can't be undone (a sent email, a merged PR) is listed.
   There's no per-branch cancel.
 - **Editing a running pipeline:** edits go live at once. Every run is pinned to the graph version
-  it started on and finishes there; new items use the new graph.
+  it started on and finishes there; new items use the new graph. **Retry from…** is the one way to
+  move a running or failed item to the current graph: it re-pins the item and starts again from a
+  step you pick.
 - **Testing:** any step can be set to **pause before this step**: items stop there until you
   release them (one at a time or all *(proposed)*). A trigger has **Run a test item**, which
   takes sample input you type or one of its recent items *(proposed)*.
@@ -293,8 +295,8 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
 **Decided while you were away** (easy to change)
 
 - Test items stop before every Action until released, so trying a pipeline never writes by surprise.
-- `Start now` / an answer only lets an item run while its pipeline is stopped; the global pause and
-  the machine cap still apply.
+- `Start now` / an answer only lets an item run while its pipeline is stopped; the global pause, a paused
+  project, a paused pipeline and the machine cap still apply.
 - A module function used by an Action or Monitor must list its outputs on the step (the editor
   copies them when placing it); the checker says when one is missing.
 - Agent builds in a git worktree get the old builder's tools by default (read, edit, git
@@ -314,7 +316,7 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
   (Retry / Stop branch), since it may already have written.
 - Answering an Ask me is refused while a chat reply to its build session is still coming.
 - Tests: old tests of kept behaviour ported onto graph steps (failover, budget stop, sign-in holds,
-  provider and bridge, connectors, projects and project pause, retention incl. log retention, design
+  provider and bridge, connectors, projects, project pause and pipeline pause, retention incl. log retention, design
   chat, Ask me chat, reports); tests of removed concepts deleted. `test/e2e-ask-the-bot.test.ts`
   imports both examples through the commands into a scratch home and drives every lane (joke, sorry,
   App B ticket, fix in a real git worktree with a rework round and push to a local origin, PR, the

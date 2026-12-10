@@ -48,6 +48,7 @@ ns approve <id>
 ns overview
 ns pipeline test <id> "a title" --body "..."
 ns pipeline start <id>
+ns pipeline pause <id>
 ns pause
 ```
 
