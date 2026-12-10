@@ -461,8 +461,10 @@ describe("graph engine", () => {
     await t.settle();
     expect(st.replies).toHaveLength(0);
     expect(t.e.runs.liveCounts("p")).toEqual({ sorry: { paused: 1 } });
+    expect(t.e.runs.liveItems("p")).toEqual({ sorry: { paused: { items: [{ id: t.item().id, title: "Message 1", n: 1 }], more: 0 } } });
     expect(t.e.release({ pipeline: "p", step: "sorry" })).toEqual({ released: 1 });
     await t.settle();
+    expect(t.e.runs.liveItems("p")).toEqual({});
     expect(st.replies).toHaveLength(1);
     expect(t.item().stage).toBe("done");
   });
