@@ -11,7 +11,7 @@ const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item
 import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js";
 import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
-import { PipelineConfig, graphHash, parseVersion, stepHash, versionLabel, type PresetConfig, type Step } from "../core/graph.js";
+import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step } from "../core/graph.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import type { WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
@@ -938,7 +938,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       summary: "Figures for every run of the pipeline as it is saved now (its current version: every run of a graph identical to it, positions aside): items, and per step time, cost, retries, errors, outputs taken, AI models and tokens, tools. Test items are counted apart. Reads only.",
       run: (a: { id: string }) => {
         const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
-        const data = e.runs.versionAnalysis(p.id, graphHash(p));
+        const data = e.runs.versionAnalysis(p.id, p);
         const steps = Object.fromEntries(
           Object.entries(data.steps).map(([id, st]) => {
             const def = p.steps.find((x) => x.id === id);
