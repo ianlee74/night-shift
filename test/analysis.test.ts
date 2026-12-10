@@ -111,12 +111,14 @@ describe("Runs.versionAnalysis", () => {
     expect(r.items.finished).toBe(2);
   });
 
-  it("keeps the same version when only positions change", () => {
+  it("makes a new build when only positions change, but the graph hash is the same", () => {
     const s = setup();
     const v1 = s.e.runs.versionOf(cfg() as any);
     const moved = cfg() as any;
     moved.steps[0].x = 999;
-    expect(s.e.runs.versionOf(moved)).toBe(v1);
+    const v2 = s.e.runs.versionOf(moved);
+    expect(v2).toBe(v1 + 1);
+    expect(s.e.runs.versionAnalysis("inbox", graphHash(moved)).versions.map((v) => v.version)).toEqual([v1, v2]);
   });
 
   it("is empty when the saved graph has never run", () => {

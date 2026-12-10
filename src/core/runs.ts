@@ -1,7 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Link } from "../sdk/index.js";
-import { graphHash, type PipelineConfig } from "./graph.js";
+import { contentHash, graphHash, versionLabel, type PipelineConfig } from "./graph.js";
 import { scrub, type Store, type WorkRow } from "./store.js";
+import { normalize } from "./validate.js";
+
+export type VersionSource = "save" | "import" | "bump" | "restore" | "run" | "migrated";
 
 /** One step's figures in `Runs.versionAnalysis`. */
 export interface VersionStep {
@@ -79,14 +82,136 @@ export class Runs {
 
   // ── graph versions ──
 
-  /** The current version of a pipeline's graph, saving a new one when the graph changed. */
+  /** The current version (build number) of a pipeline, saving a new build when anything but Running changed. */
   versionOf(p: PipelineConfig): number {
-    const hash = graphHash(p);
-    const last = this.db.prepare("SELECT version, hash FROM graph_versions WHERE pipeline = ? ORDER BY version DESC LIMIT 1").get(p.id) as { version: number; hash: string } | undefined;
-    if (last?.hash === hash) return last.version;
-    const version = (last?.version ?? 0) + 1;
-    this.db.prepare("INSERT INTO graph_versions (pipeline, version, hash, data, at) VALUES (?, ?, ?, ?, ?)").run(p.id, version, hash, JSON.stringify(p), this.now());
-    return version;
+    return this.saveVersion(p, "run").version;
+  }
+
+  /**
+   * Saves a build when the pipeline's content differs from the newest build's (or `force`).
+   * A new build keeps the newest build's major and minor unless `o` sets them.
+   */
+  saveVersion(
+    p: PipelineConfig,
+    source: VersionSource,
+    o: { major?: number; minor?: number; note?: string; force?: boolean } = {},
+  ): { version: number; label: string; created: boolean } {
+    return this.store.tx(() => {
+      const n = normalize(p);
+      const hash = contentHash(n);
+      const last = this.db.prepare("SELECT version, major, minor, content_hash, data FROM graph_versions WHERE pipeline = ? ORDER BY version DESC LIMIT 1").get(p.id) as
+        | { version: number; major: number; minor: number; content_hash: string | null; data: string }
+        | undefined;
+      const lastHash = last ? (last.content_hash ?? contentHash(normalize(JSON.parse(last.data) as PipelineConfig))) : undefined;
+      if (last && lastHash === hash && !o.force) return { version: last.version, label: versionLabel(last), created: false };
+      const version = (last?.version ?? 0) + 1;
+      const major = o.major ?? last?.major ?? 1;
+      const minor = o.minor ?? last?.minor ?? 0;
+      this.db
+        .prepare("INSERT INTO graph_versions (pipeline, version, hash, data, at, major, minor, content_hash, source, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(p.id, version, graphHash(n), JSON.stringify(n), this.now(), major, minor, hash, source, o.note?.slice(0, 200) || null);
+      return { version, label: versionLabel({ major, minor, version }), created: true };
+    });
+  }
+
+  /** Raises the major or minor number: a new build with the newest build's settings. */
+  raiseVersion(p: PipelineConfig, part: "major" | "minor", note?: string): { version: number; label: string } {
+    return this.store.tx(() => {
+      const last = this.db.prepare("SELECT major, minor, data FROM graph_versions WHERE pipeline = ? ORDER BY version DESC LIMIT 1").get(p.id) as { major: number; minor: number; data: string } | undefined;
+      if (!last) this.saveVersion(p, "save");
+      const cur = last ?? { major: 1, minor: 0, data: JSON.stringify(p) };
+      const major = part === "major" ? cur.major + 1 : cur.major;
+      const minor = part === "major" ? 0 : cur.minor + 1;
+      return this.saveVersion(JSON.parse(cur.data) as PipelineConfig, "bump", { major, minor, note, force: true });
+    });
+  }
+
+  versionRow(pipeline: string, version: number) {
+    return this.db.prepare("SELECT version, major, minor, at, source, note, hash FROM graph_versions WHERE pipeline = ? AND version = ?").get(pipeline, version) as
+      | { version: number; major: number; minor: number; at: number; source: string; note: string | null; hash: string }
+      | undefined;
+  }
+
+  labelOf(pipeline: string, version: number | null | undefined): string | undefined {
+    if (version == null) return undefined;
+    const r = this.versionRow(pipeline, version);
+    return r ? versionLabel(r) : undefined;
+  }
+
+  /** Every build, newest first, with how many real (non-test) items are pinned to it. */
+  listVersions(pipeline: string) {
+    const rows = this.db
+      .prepare(
+        `SELECT g.version, g.major, g.minor, g.at, g.source, g.note,
+           (SELECT COUNT(*) FROM work w WHERE w.pipeline = g.pipeline AND w.graph_version = g.version AND w.origin_ref NOT LIKE 'test-%') AS items
+         FROM graph_versions g WHERE g.pipeline = ? ORDER BY g.version DESC`,
+      )
+      .all(pipeline) as { version: number; major: number; minor: number; at: number; source: string; note: string | null; items: number }[];
+    return rows.map((r, i) => ({ ...r, items: Number(r.items), label: versionLabel(r), current: i === 0 }));
+  }
+
+  /**
+   * Cost and time per build, or per group of builds. Item figures count an item under the version it
+   * finished on; step figures count each step run under its own version. Test items are left out.
+   */
+  compare(pipeline: string, groups: { key: string; label: string; versions: number[] }[]) {
+    const p90 = (xs: number[]) => {
+      const s = [...xs].sort((a, b) => a - b);
+      return s[Math.min(s.length - 1, Math.ceil(s.length * 0.9) - 1)] ?? 0;
+    };
+    const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+    const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+    const columns = groups.map((g) => {
+      const vs = g.versions.map(Number).filter(Number.isInteger).join(",") || "-1";
+      const test = Number((this.db.prepare(`SELECT COUNT(*) AS n FROM work w WHERE w.pipeline = ? AND w.graph_version IN (${vs}) AND w.origin_ref LIKE 'test-%'`).get(pipeline) as { n: number }).n);
+      const works = this.db
+        .prepare(
+          `SELECT w.id, w.stage, w.created_at, w.updated_at,
+             COALESCE((SELECT SUM(COALESCE(r.cost_usd, (SELECT SUM(c.cost_usd) FROM ai_calls c WHERE c.step_run = r.id), 0)) FROM step_runs r WHERE r.work_id = w.id), 0) AS cost,
+             COALESCE((SELECT SUM(MAX(0, r.ended_at - r.started_at)) FROM step_runs r WHERE r.work_id = w.id AND r.ended_at IS NOT NULL), 0) AS ms
+           FROM work w WHERE w.pipeline = ? AND w.graph_version IN (${vs}) AND w.origin_ref NOT LIKE 'test-%'`,
+        )
+        .all(pipeline) as { id: number; stage: string; created_at: number; updated_at: number; cost: number; ms: number }[];
+      const fin = works.filter((w) => w.stage === "done" || w.stage === "failed");
+      const done = fin.filter((w) => w.stage === "done").length;
+      const costs = fin.map((w) => Number(w.cost));
+      const times = fin.map((w) => Number(w.ms));
+      const items = {
+        finished: fin.length,
+        done,
+        failed: fin.length - done,
+        test,
+        successRate: fin.length ? done / fin.length : null,
+        avgUsd: avg(costs),
+        p90Usd: p90(costs),
+        totalUsd: sum(costs),
+        avgRunMs: avg(times),
+        p90RunMs: p90(times),
+        avgWallMs: avg(fin.map((w) => Math.max(0, w.updated_at - w.created_at))),
+        first: works.length ? Math.min(...works.map((w) => w.created_at)) : null,
+        last: works.length ? Math.max(...works.map((w) => w.created_at)) : null,
+      };
+      const runs = this.db
+        .prepare(
+          `SELECT r.step, r.status, r.started_at, r.ended_at,
+             COALESCE(r.cost_usd, (SELECT SUM(c.cost_usd) FROM ai_calls c WHERE c.step_run = r.id), 0) AS cost
+           FROM step_runs r JOIN work w ON w.id = r.work_id
+           WHERE r.pipeline = ? AND r.graph_version IN (${vs}) AND w.origin_ref NOT LIKE 'test-%'`,
+        )
+        .all(pipeline) as { step: string; status: string; started_at: number; ended_at: number | null; cost: number }[];
+      const steps: Record<string, { runs: number; avgMs: number; p90Ms: number; avgUsd: number; errors: number }> = {};
+      const by = new Map<string, { ms: number[]; usd: number[]; errors: number }>();
+      for (const r of runs) {
+        const b = by.get(r.step) ?? { ms: [], usd: [], errors: 0 };
+        by.set(r.step, b);
+        if (r.ended_at != null && (r.status === "ok" || r.status === "error")) b.ms.push(Math.max(0, r.ended_at - r.started_at));
+        b.usd.push(Number(r.cost));
+        if (r.status === "error") b.errors++;
+      }
+      for (const [step, b] of by) steps[step] = { runs: b.usd.length, avgMs: avg(b.ms), p90Ms: p90(b.ms), avgUsd: avg(b.usd), errors: b.errors };
+      return { key: g.key, label: g.label, versions: g.versions, items, steps };
+    });
+    return { columns };
   }
 
   /** The pipeline as it was at a version (what a run is pinned to). */
@@ -219,8 +344,11 @@ export class Runs {
 
   logTool(c: { workId?: number; stepRun?: number; connector: string; tool: string; access: string; input: unknown; result?: unknown; ok: boolean; error?: string; ms: number }) {
     this.db
-      .prepare("INSERT INTO tool_calls (at, work_id, step_run, connector, tool, access, input, result, ok, error, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(this.now(), c.workId ?? null, c.stepRun ?? null, c.connector, c.tool, c.access, j(c.input), j(c.result), c.ok ? 1 : 0, c.error ?? null, c.ms);
+      .prepare(
+        `INSERT INTO tool_calls (at, work_id, step_run, connector, tool, access, input, result, ok, error, duration_ms, graph_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT r.graph_version FROM step_runs r WHERE r.id = ?), (SELECT w.graph_version FROM work w WHERE w.id = ?)))`,
+      )
+      .run(this.now(), c.workId ?? null, c.stepRun ?? null, c.connector, c.tool, c.access, j(c.input), j(c.result), c.ok ? 1 : 0, c.error ?? null, c.ms, c.stepRun ?? null, c.workId ?? null);
   }
   toolCalls(f: { workId?: number; stepRun?: number }) {
     const [col, v] = f.stepRun !== undefined ? ["step_run", f.stepRun] : ["work_id", f.workId ?? 0];

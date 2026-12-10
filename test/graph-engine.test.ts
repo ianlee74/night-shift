@@ -1253,7 +1253,8 @@ describe("most items at once (maxItems)", () => {
     t.s.putConfig("pipeline", { ...p, maxItems: undefined });
     await t.settle();
     expect(n("p")).toBe(3);
-    expect(t.e.runs.versionOf(t.s.getConfig("pipeline", "p")!)).toBe(version);
+    // A changed limit is a change: it is a new build.
+    expect(t.e.runs.versionOf(t.s.getConfig("pipeline", "p")!)).toBe(version! + 1);
   });
 
   it("Start now skips the wait and counts; a test item neither waits nor counts", async () => {

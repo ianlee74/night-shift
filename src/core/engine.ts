@@ -2196,7 +2196,8 @@ ${shape}`,
         this.startBranches(id, g, [step.id], "retry:");
       }
       this.state(id, step.id).set("retry", { ...(note ? { note } : {}), from: old, to: version });
-      const text = `Retry from ${step.name} on version ${version} (was ${old})${note ? `: ${note}` : ""}`;
+      const lab = (v: number | null) => this.runs.labelOf(w.pipeline, v) ?? String(v);
+      const text = `Retry from ${step.name} on version ${lab(version)} (was ${lab(old)})${note ? `: ${note}` : ""}`;
       if (w.stage !== "running") this.store.move(id, "running", { reason: null, outcome: null, cleaned: 0, not_before: null }, text);
       else (this.store.update(id, { reason: null }), this.store.event(id, "note", text));
       if (w.force === 0 && !p.running) this.store.update(id, { force: FORCE });
@@ -2238,7 +2239,7 @@ ${shape}`,
       const ws = this.state(id, r.step).get<GitWorkspace>("ws");
       if (ws && !fs.existsSync(ws.dir) && !ws.pushed) problems.push({ level: "warning", message: `The worktree of ${r.step} is gone and wasn't pushed: the work in it is lost.` });
     }
-    return { pinned: w.graph_version, current, at, steps, problems };
+    return { pinned: w.graph_version, current, pinnedLabel: this.runs.labelOf(w.pipeline, w.graph_version), currentLabel: this.runs.labelOf(w.pipeline, current), at, steps, problems };
   }
 
   /**

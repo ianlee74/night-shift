@@ -55,6 +55,11 @@ Usage: ns <command> [--json]
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
   pipeline copy <id> --project <id> [--name "…"]  A copy with a new id, in that project; arrives stopped
+  pipeline versions <id>              Its saved versions (major.minor.build), newest first
+  pipeline show-version <id> <version>  A version's YAML (a label like 1.1.12, or a build number)
+  pipeline raise <id> major|minor [--note "…"]  Raises the major or minor number (makes a new build)
+  pipeline restore <id> <version>     Rolls back: saves that version's settings as a new build
+  pipeline compare <id> [version…] [--by build|minor|major]  Cost and time across versions
   project worktrees <id>              Its items' open git worktrees
   project backup <id>                 Backs it up to its repo now (commit or pull request)
   project backup-status <id>          The last backup, and whether one is waiting
@@ -356,6 +361,32 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
     if (a === "pipeline" && b === "test")
       return { cmd: "pipeline.test-item", args: { id: need(c, "id"), title: need(rest[0], '"title"'), body: str(flags.body), trigger: str(flags.trigger) }, text: (r) => `Test item #${r.id} started. It stops before every action: ns work show ${r.id}` };
     if (a === "pipeline" && b === "export") return { cmd: "pipeline.export", args: { id: need(c, "id") }, text: (r) => r.yaml };
+    if (a === "pipeline" && b === "versions")
+      return {
+        cmd: "pipeline.versions",
+        args: { id: need(c, "id") },
+        text: (r) => r.map((v: any) => `${v.label}${v.current ? " (current)" : ""}  ${new Date(v.at).toISOString().slice(0, 16).replace("T", " ")}  ${v.source}  ${v.items} item(s)${v.note ? `  ${v.note}` : ""}`).join("\n"),
+      };
+    if (a === "pipeline" && b === "show-version") return { cmd: "pipeline.version", args: { id: need(c, "id"), version: need(rest[0], "<version>") }, text: (r) => r.yaml };
+    if (a === "pipeline" && b === "raise") {
+      const part = need(rest[0], "major|minor");
+      return { cmd: "pipeline.version-raise", args: { id: need(c, "id"), part, ...(str(flags.note) ? { note: str(flags.note) } : {}) }, text: (r) => `Now at ${r.label}.` };
+    }
+    if (a === "pipeline" && b === "restore")
+      return {
+        cmd: "pipeline.restore",
+        args: { id: need(c, "id"), version: need(rest[0], "<version>") },
+        text: (r) => [`Restored as ${r.label}${r.stopped ? "; it's stopped because of its problems" : ""}.`, ...r.problems.map((x: any) => `  ${x.level}: ${x.at ? `${x.at}: ` : ""}${x.message}`)].join("\n"),
+      };
+    if (a === "pipeline" && b === "compare")
+      return {
+        cmd: "pipeline.compare",
+        args: { id: need(c, "id"), ...(rest.length ? { versions: rest } : {}), ...(str(flags.by) ? { by: str(flags.by) } : {}) },
+        text: (r) =>
+          r.columns
+            .map((col: any) => `${col.label}: ${col.items.finished} finished (${col.items.done} done, ${col.items.failed} failed), avg $${col.items.avgUsd.toFixed(4)}, avg run ${Math.round(col.items.avgRunMs / 1000)}s`)
+            .join("\n") || "No finished items to compare.",
+      };
     if (a === "pipeline" && b === "copy")
       return {
         cmd: "pipeline.copy",

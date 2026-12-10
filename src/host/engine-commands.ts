@@ -1,7 +1,7 @@
 import { dropUnusedWorkspaces } from "../core/validate.js";
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { eventsOf as claudeEventsOf } from "../providers/claude-code.js";
 import { eventsOf as codexEventsOf } from "../providers/codex.js";
@@ -11,7 +11,7 @@ const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item
 import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js";
 import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
-import { PipelineConfig, graphHash, stepHash, type PresetConfig, type Step } from "../core/graph.js";
+import { PipelineConfig, graphHash, parseVersion, stepHash, versionLabel, type PresetConfig, type Step } from "../core/graph.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import type { WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
@@ -179,15 +179,35 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const problemsOf = (p: PipelineConfig) => e.check(p);
 
   /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
-  const putPipeline = async (raw: unknown) => {
+  const putPipeline = async (raw: unknown, restoredNote?: string) => {
     const v = validate("pipeline", raw) as PipelineConfig;
     needProject(v);
     const problems = problemsOf(v);
     const errors = problems.filter((x) => x.level === "error");
     const saved = errors.length && v.running ? { ...v, running: false } : v;
-    s.putConfig("pipeline", saved);
+    // The config and its new build go in together: a saved change is a new build.
+    const ver = s.tx(() => {
+      s.putConfig("pipeline", saved);
+      return restoredNote ? e.runs.saveVersion(saved, "restore", { note: restoredNote }) : e.runs.saveVersion(saved, "save");
+    });
     await e.gateway.resetPipeline(v.id);
-    return { pipeline: saved, problems, stopped: saved.running !== v.running };
+    return { pipeline: saved, problems, stopped: saved.running !== v.running, version: ver.version, label: ver.label };
+  };
+
+  /** The current build of a pipeline, for the canvas and lists. */
+  const versionInfo = (id: string) => {
+    const cur = e.runs.listVersions(id)[0];
+    return cur ? { version: cur.version, label: cur.label } : null;
+  };
+
+  /** A version argument (a label or a build number) that names a saved build of this pipeline. */
+  const versionArg = (id: string, x: unknown) => {
+    const pv = parseVersion(x);
+    if (!pv) throw bad(`"${String(x)}" isn't a version: use a label like 1.2.17 or a build number like 17.`);
+    const row = e.runs.versionRow(id, pv.version);
+    if (!row) throw bad(`${id} has no version ${String(x)}.`);
+    if ((pv.major !== undefined && pv.major !== row.major) || (pv.minor !== undefined && pv.minor !== row.minor)) throw bad(`Version ${String(x)} doesn't exist: build ${row.version} is ${versionLabel(row)}.`);
+    return row;
   };
 
   /** A pipeline id made from a name that no pipeline has yet: name, name-2, name-3… */
@@ -200,7 +220,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         .slice(0, 56)
         .replace(/-+$/, "") || "pipeline";
     let id = base;
-    for (let n = 2; s.getConfig("pipeline", id); n++) id = `${base}-${n}`;
+    // An id that has version history is taken too, so a copy never inherits an old pipeline's history.
+    const used = (x: string) => !!s.getConfig("pipeline", x) || e.runs.listVersions(x).length > 0;
+    for (let n = 2; used(id); n++) id = `${base}-${n}`;
     return id;
   };
 
@@ -656,6 +678,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return {
           ...s.view(w),
           fields: w.graph_version != null ? e.itemFields(w) : undefined,
+          graphVersionLabel: e.runs.labelOf(w.pipeline, w.graph_version),
           reason: w.reason,
           outcome: w.outcome,
           visits: e.runs.visits(w),
@@ -863,6 +886,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           running: p.running,
           paused: e.isOnHold(p),
           pausedBy: e.holdOf(p),
+          version: versionInfo(p.id),
         };
       },
     },
@@ -905,14 +929,80 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "One row per pipeline: running or not, items in flight, needs you, today's runs, average cost and run time of a finished item, and starts and ends in the last hour.",
       run: () =>
-        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, ...e.runs.overview(p.id) })),
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id) })),
+    },
+    "pipeline.versions": {
+      access: "read",
+      summary: "Every saved version of a pipeline (major.minor.build), newest first: when, how, note, and how many items ran on it.",
+      run: (a: { id: string }) => e.runs.listVersions(resolve("pipeline", a.id)),
+    },
+    "pipeline.version": {
+      access: "read",
+      summary: "One saved version of a pipeline: {id, version} (a label like 1.2.17 or a build number). Returns its settings and YAML.",
+      run: (a: { id: string; version: unknown }) => {
+        const id = resolve("pipeline", a.id);
+        const v = versionArg(id, a.version);
+        return { version: v.version, label: versionLabel(v), config: e.runs.graphAt(id, v.version), yaml: stringifyYaml(e.runs.graphAt(id, v.version)) };
+      },
+    },
+    "pipeline.version-raise": {
+      access: "write",
+      summary: "Raises the major or minor number: {id, part: 'major'|'minor', note?}. Makes a new build right away with the current settings.",
+      run: (a: { id: string; part: string; note?: string }) => {
+        const id = resolve("pipeline", a.id);
+        if (a.part !== "major" && a.part !== "minor") throw bad("part is major or minor.");
+        const p = s.getConfig("pipeline", id)!;
+        const r = e.runs.raiseVersion(p, a.part, typeof a.note === "string" ? a.note : undefined);
+        s.onConfig?.("pipeline", id);
+        return { version: r.version, label: r.label };
+      },
+    },
+    "pipeline.restore": {
+      access: "write",
+      summary: "Rolls back: saves an earlier version's settings as a new build. {id, version}. Items already running keep the version they started with.",
+      run: async (a: { id: string; version: unknown }) => {
+        const id = resolve("pipeline", a.id);
+        const v = versionArg(id, a.version);
+        const old = e.runs.graphAt(id, v.version)!;
+        const cur = s.getConfig("pipeline", id)!;
+        const r = await putPipeline({ ...old, id: cur.id, project: cur.project, running: cur.running }, `Restored from ${versionLabel(v)}`);
+        return { version: r.version, label: r.label, problems: r.problems, stopped: r.stopped };
+      },
+    },
+    "pipeline.compare": {
+      access: "read",
+      summary: "Compares cost and time across versions: {id, versions?: [label|build], by?: 'build'|'minor'|'major'}. Default: the five newest builds with finished items, or every group.",
+      run: (a: { id: string; versions?: unknown[]; by?: string }) => {
+        const id = resolve("pipeline", a.id);
+        const by = a.by ?? "build";
+        if (by !== "build" && by !== "minor" && by !== "major") throw bad("by is build, minor or major.");
+        const all = e.runs.listVersions(id);
+        let groups: { key: string; label: string; versions: number[] }[] = [];
+        const chosen = Array.isArray(a.versions) && a.versions.length ? a.versions.map((x) => versionArg(id, x).version) : undefined;
+        const rows = chosen ? all.filter((r) => chosen.includes(r.version)) : all;
+        if (by === "build") groups = rows.map((r) => ({ key: String(r.version), label: r.label, versions: [r.version] }));
+        else
+          for (const r of [...rows].reverse()) {
+            const key = by === "major" ? `${r.major}` : `${r.major}.${r.minor}`;
+            const g = groups.find((x) => x.key === key);
+            if (g) g.versions.push(r.version);
+            else groups.push({ key, label: by === "major" ? `${r.major}.x` : `${key}.x`, versions: [r.version] });
+          }
+        const out = e.runs.compare(id, groups);
+        if (!chosen && by === "build") {
+          const keep = out.columns.filter((c) => c.items.finished > 0).slice(0, 5);
+          return { columns: keep.reverse() };
+        }
+        return out;
+      },
     },
     "pipeline.export": {
       access: "read",
       summary: "Exports a pipeline with the connections it uses as YAML. Secret names are listed; values never are.",
       run: async (a: { id: string }) => {
         const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
-        const { yaml, secrets } = exportDoc(s, e.registry, await e.secrets.list(), p);
+        const cur = e.runs.listVersions(p.id)[0];
+        const { yaml, secrets } = exportDoc(s, e.registry, await e.secrets.list(), p, cur?.label);
         return { yaml, secrets };
       },
     },
@@ -967,7 +1057,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           s.tx(() => {
             for (const c of newConnectors) s.putConfig("connector", c);
             for (const x of presets) s.putConfig("preset", x);
-            for (const p of pipelines) s.putConfig("pipeline", p);
+            for (const p of pipelines) {
+              s.putConfig("pipeline", p);
+              const given = parseVersion(doc.versions?.[p.id]);
+              e.runs.saveVersion(p, "import", given?.major !== undefined ? { major: given.major, minor: given.minor } : {});
+            }
           });
         return {
           dryRun: !!a.dryRun,

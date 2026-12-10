@@ -298,6 +298,24 @@ export function graphOf(p: PipelineConfig) {
 export type Graph = ReturnType<typeof graphOf>;
 export const graphHash = (p: PipelineConfig) => createHash("sha256").update(stableJson(graphOf(p))).digest("hex").slice(0, 16);
 
+/** Everything saved about a pipeline except whether it is running: a change to it is a new build. */
+export const contentHash = (p: PipelineConfig) => createHash("sha256").update(stableJson({ ...p, running: undefined })).digest("hex").slice(0, 16);
+
+/** A version's label: major.minor.build, e.g. 1.2.17. */
+export const versionLabel = (v: { major: number; minor: number; version: number }) => `${v.major}.${v.minor}.${v.version}`;
+
+/** A version argument: a build number (`17`) or a label (`1.2.17`). */
+export function parseVersion(x: unknown): { version: number; major?: number; minor?: number } | undefined {
+  if (typeof x === "number") return Number.isInteger(x) && x > 0 ? { version: x } : undefined;
+  if (typeof x !== "string") return undefined;
+  const s = x.trim().replace(/^v/i, "");
+  let m = /^(\d+)$/.exec(s);
+  if (m) return Number(m[1]) > 0 ? { version: Number(m[1]) } : undefined;
+  m = /^(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (m && Number(m[3]) > 0) return { major: Number(m[1]), minor: Number(m[2]), version: Number(m[3]) };
+  return undefined;
+}
+
 /** Where an output goes: the edges leaving it. */
 export function targets(g: { edges: Edge[] }, from: string, output?: string): string[] {
   return g.edges.filter((e) => e.from === from && (e.output ?? "") === (output ?? "")).map((e) => e.to);

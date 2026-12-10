@@ -27,14 +27,14 @@ export const connectorsOf = (p: PipelineConfig) =>
   );
 
 /** A pipeline with the connections and presets it uses, as an Export document. `saved` is every secret name there is. */
-export function exportDoc(s: Pick<Store, "getConfig">, registry: Registry, saved: string[], p: PipelineConfig) {
+export function exportDoc(s: Pick<Store, "getConfig">, registry: Registry, saved: string[], p: PipelineConfig, version?: string) {
   const connectors = [...connectorsOf(p)].map((id) => s.getConfig("connector", id)).filter((c) => !!c);
   const secrets: { scope: string; id: string; name: string }[] = [];
   for (const c of connectors)
     for (const name of new Set([...(registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]))
       secrets.push({ scope: "connector", id: c.id, name });
   const presets = [...new Set(p.steps.map((st) => st.preset?.id).filter((x): x is string => !!x))].map((id) => s.getConfig("preset", id)).filter((x) => !!x);
-  const doc = { nightShift: 2, connectors, presets, pipelines: [{ ...p, running: false }], secrets };
+  const doc = { nightShift: 2, connectors, presets, pipelines: [{ ...p, running: false }], secrets, ...(version ? { versions: { [p.id]: version } } : {}) };
   return { doc, yaml: stringifyYaml(doc), secrets };
 }
 

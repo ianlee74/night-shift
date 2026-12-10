@@ -411,7 +411,54 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   **Retries (seconds before each)**.
 
 Edits to a running pipeline go live at once for new items. Items already running finish on the
-version of the graph they started on.
+version of the graph they started on (see Versions, below).
+
+### Versions
+
+Every saved change to a pipeline is a new **version**, numbered `major.minor.build`, for example
+`1.2.17`. The canvas bar shows the current one as a chip (`v1.2.17`), and the work item's details
+say "Pipeline version 1.2.17".
+
+- **Build** goes up by one on every save that changes anything except Running: steps, triggers,
+  lines, retries, names, **Most items at once** and box positions all count. Saving with no change,
+  and Start, Stop and Pause, make no build. Importing a pipeline, copying one and restoring a version
+  save one too. A build number never resets, so a label is unique within a pipeline.
+- **Major** and **minor** are raised by hand: **Versions…** on the canvas bar, then **Raise minor**
+  (`1.2.17` → `1.3.18`) or **Raise major** (`1.3.18` → `2.0.19`), with an optional **Note** (up to 200
+  characters). A raise makes a new build at once with the same settings, and new items start on it.
+  Later saves keep the major and minor.
+- Pipelines from before versions read `1.0.N`.
+- **Items and runs** keep the version they started with, and every AI call and tool call records
+  the version of its run. Calls with no pipeline (the Assistant, the designer) have none.
+
+**Versions…** opens "<pipeline>: versions": the current and next number, **Raise minor** and
+**Raise major**, and a table, newest first, of **Version** (with a "current" tag), **Saved**, **How**
+(Saved, Imported, Raised, Restored, Started a run, From before versions), **Note** and **Items**
+(items that started on it, test items left out).
+
+- **View** shows a line-by-line difference between that version's YAML and the current one.
+- **Restore…** saves that version's settings as a new build (source Restored, note "Restored from
+  1.1.12"); it keeps the pipeline's id, project and Running. Items already running keep the version
+  they started with. The usual checks run: a version with problems (a connection that is gone, say)
+  is saved stopped and its problems are shown. It is disabled while the canvas has unsaved changes.
+- **Compare:** tick 2 to 6 rows, or pick **Group by** (**Build**, **Minor** or **Major**), then
+  press **Compare**. It shows a column for each version or group: items finished, done, failed,
+  success rate, cost per item (average, slowest tenth, total), run time per item, wall time and the
+  first and last item; then, for each step, runs, average time, average cost and errors. A column with
+  no finished items shows "—". Test items are left out. An item counts under the version it finished
+  on (**Retry from… As it is now** moves it to the current version), but its earlier step runs count
+  under the version they ran on.
+
+Other things to know:
+
+- **Export** adds a `versions` entry with the current label; **Import** starts a new history for the
+  pipeline, keeping that major and minor (else `1.0`). A **copy** starts at `1.0.1`.
+- Versions are never pruned, and each build keeps the whole pipeline (a few KB), layout included.
+- Removing a pipeline keeps its history. A pipeline later made with the same id carries on from it.
+  Copies get a fresh id, so they don't.
+- **AI Analysis** groups every build that has the same graph (positions aside), which is a different
+  question from Compare, which is per build or group.
+- In the command line: `ns pipeline versions`, `show-version`, `raise`, `restore` and `compare`.
 
 #### Check now
 
@@ -1817,8 +1864,9 @@ question, so budgets apply. The button is off while the editor has unsaved chang
 analysis is of the saved pipeline.
 
 **What it looks at.** Every run of the pipeline's **current version**: runs of a graph identical to
-the saved one (moving boxes doesn't make a new version; editing steps, triggers, lines or retries
-does, and changing back to an earlier graph counts those earlier runs again). For that version it
+the saved one (moving boxes makes a new build but the same graph, so it counts together; editing
+steps, triggers, lines or retries makes a different graph, and changing back to an earlier graph
+counts those earlier runs again). For that version it
 sends, per step: how often it ran, time and cost (average and slowest tenth), retries, the most
 common errors, which output items took, the AI models used with their tokens and cost, the tools
 called, and for Ask me steps how long items waited. Test items are counted apart and left out of
@@ -1986,6 +2034,11 @@ ns pipeline export support > support.yml
 ns pipeline import support.yml --dry-run
 ns pipeline import support.yml --project my-game
 ns pipeline copy support --project my-other-game --name "Support (other game)"   # a stopped copy with a new id
+ns pipeline versions support                   # its versions, newest first
+ns pipeline show-version support 1.1.12        # that version's YAML (a label, or a build number like 12)
+ns pipeline raise support minor --note "new triage prompt"   # or major
+ns pipeline restore support 1.1.12             # saves it as a new build
+ns pipeline compare support --by minor         # cost and time per version (or list versions to compare)
 ns example list
 ns secret set connector support-slack botToken
 ns secret set project my-game STEAM_API_KEY
