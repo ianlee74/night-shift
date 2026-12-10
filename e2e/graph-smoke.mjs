@@ -151,6 +151,8 @@ try {
     await gc.evaluate((el) => el.removeAttribute("style"));
     console.log("pan: ok");
     await page.getByTestId("mode-edit").click();
+    await page.getByTestId("palette").waitFor();
+    await page.getByTestId("auto-arrange").waitFor();
     await page.getByTestId("add-wait").click();
     await page.getByTestId("node-wait").waitFor();
     await page.waitForTimeout(500);

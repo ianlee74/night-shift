@@ -707,7 +707,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Work:** every item across pipelines, with search and filters, and Needs you. An item's page
   shows its fields, branches, step runs and timeline, and the Ask me card. Opened plainly (page `work`, no params) it starts on the Needs you chip if any open need is in scope (project and pipeline), else All. This is decided once, when `needs.list` first answers (`pages/work/chips.ts`).
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (counts per step, with the items behind each count on hover: `pipeline.live` returns `items` beside `live`; items per line,
-  time and cost per step) and **Edit** (add steps, draw lines, Auto-arrange, an inspector per step; Save
+  time and cost per step) and **Edit** (add steps from the Add panel on the left of the canvas, by click or by dragging a kind onto the canvas; draw lines, Auto-arrange, an inspector per step; Save
   checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
   **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and **Design a pipeline…**, which
   opens the Assistant in design mode (below). **Copy a pipeline…** calls `pipeline.copy`, opens the

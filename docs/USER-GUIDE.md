@@ -352,10 +352,16 @@ has **Let N paused items go on**. With nothing selected, the side panel shows th
 Edit changes a draft; nothing is saved until **Save**, which checks the graph first.
 **Discard** drops the draft.
 
-- **Add:** a **Trigger**, or a step: **Decide**, **AI Work**, **Action**, **Monitor**, **Ask me**,
-  **Join**, **Wait**. Hover a button for what it does.
+- **Add:** the **Add** panel on the left of the canvas lists every kind with a line on what it
+  does, in four groups: **Start** (**Trigger**), **Decide** (**Decide**, **Ask me**), **Do**
+  (**AI Work**, **Action**) and **Wait and watch** (**Monitor**, **Wait**, **Join**). Click a kind to
+  add it (beside the selected box, or below the others), or drag it onto the canvas to drop it with
+  its top-left corner where you let go (snapped to a 10px grid). A dashed outline shows where it
+  will land. The new box is selected. The **«** button folds the panel to a strip of symbols (hover
+  one for its name and what it does), and **»** opens it again; Night Shift remembers which you
+  chose. The panel only shows in Edit.
 - **Move** a box by dragging it from anywhere on it except its output dots (dragging a dot draws a line). A click without dragging only selects it.
-- **Auto-arrange** (right of the Add buttons) lays every box out for you: in columns left to right
+- **Auto-arrange** (at the bottom of the Add panel) lays every box out for you: in columns left to right
   the way the lines run, each column ordered so as few lines cross as it can, and each box lined up
   with the outputs that lead to it, so a chain of steps sits in a straight row, a step's branches
   spread evenly either side of it, and lines run straight where they can. A line that skips a column gets a gap of its own, and lines that

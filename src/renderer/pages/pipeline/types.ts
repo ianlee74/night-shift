@@ -4,14 +4,24 @@
  */
 
 export type StepKind = "decision" | "build" | "action" | "monitor" | "ask" | "join" | "wait";
-export const STEP_KINDS: { kind: StepKind; label: string; help: string }[] = [
-  { kind: "decision", label: "Decide", help: "Decides which way an item goes: by AI, an AI decision maker, a rule, or code." },
-  { kind: "build", label: "AI Work", help: "AI makes something: one answer, or an agent run in a folder or git worktree." },
-  { kind: "action", label: "Action", help: "One write to a connection (post, comment, create), or reply to where it came from." },
-  { kind: "monitor", label: "Monitor", help: "Checks something until a rule picks an output (a PR merged, a ticket closed)." },
-  { kind: "ask", label: "Ask me", help: "Stops and asks you; your choice is the way it goes on." },
-  { kind: "join", label: "Join", help: "Waits for side-by-side branches and goes on as one." },
-  { kind: "wait", label: "Wait", help: "Waits a while, or until a time." },
+export type ToolGroup = "start" | "decide" | "do" | "wait";
+export const STEP_KINDS: { kind: StepKind; label: string; help: string; group: Exclude<ToolGroup, "start">; glyph: string }[] = [
+  { kind: "decision", label: "Decide", help: "Decides which way an item goes: by AI, an AI decision maker, a rule, or code.", group: "decide", glyph: "◆" },
+  { kind: "build", label: "AI Work", help: "AI makes something: one answer, or an agent run in a folder or git worktree.", group: "do", glyph: "✦" },
+  { kind: "action", label: "Action", help: "One write to a connection (post, comment, create), or reply to where it came from.", group: "do", glyph: "➤" },
+  { kind: "monitor", label: "Monitor", help: "Checks something until a rule picks an output (a PR merged, a ticket closed).", group: "wait", glyph: "◷" },
+  { kind: "ask", label: "Ask me", help: "Stops and asks you; your choice is the way it goes on.", group: "decide", glyph: "?" },
+  { kind: "join", label: "Join", help: "Waits for side-by-side branches and goes on as one.", group: "wait", glyph: "⋈" },
+  { kind: "wait", label: "Wait", help: "Waits a while, or until a time.", group: "wait", glyph: "◔" },
+];
+/** The Trigger entry of the Add panel (it isn't a step kind). */
+export const TRIGGER_TOOL = { label: "Trigger", glyph: "↯", help: "Where items come from: a connection's new work, or a schedule." };
+/** The Add panel's groups, in order, each with its step kinds (the Start group holds the Trigger). */
+export const TOOL_GROUPS: { group: ToolGroup; label: string; kinds: StepKind[] }[] = [
+  { group: "start", label: "Start", kinds: [] },
+  { group: "decide", label: "Decide", kinds: ["decision", "ask"] },
+  { group: "do", label: "Do", kinds: ["build", "action"] },
+  { group: "wait", label: "Wait and watch", kinds: ["monitor", "wait", "join"] },
 ];
 
 export interface Rule {
