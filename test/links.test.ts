@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { isImagePath, isImageUrl, linkify } from "../src/shared/links.js";
+import { isImagePath, isImageUrl, linkify, opensInApp } from "../src/shared/links.js";
+
+describe("opensInApp", () => {
+  it("allows document types by their final extension", () => {
+    for (const p of ["a.HTML", "x/y.md", "C:\\r\\report.pdf", "p.png", "a.html."]) expect(opensInApp(p), p).toBe(true);
+  });
+  it("refuses anything that could run", () => {
+    for (const p of ["a.exe", "a.bat", "a.cmd", "a.ps1", "a.js", "a.vbs", "a.lnk", "a.url", "a.hta", "report.html.exe", "a.exe:b.html", "Makefile", ".env"])
+      expect(opensInApp(p), p).toBe(false);
+  });
+});
 
 const kinds = (s: string) => linkify(s).filter((t) => t.t !== "text");
 

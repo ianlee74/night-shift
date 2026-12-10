@@ -1,6 +1,7 @@
 import type { Store } from "../core/store.js";
 import type { DesktopOp, HostMessage, HostRequest } from "../shared/protocol.js";
 import type { CommandTable } from "./commands.js";
+import { openTarget, revealPath, type FilesDeps } from "./files.js";
 import type { Notifier } from "./notifier.js";
 
 /** Asks main for things only it can do. */
@@ -29,9 +30,22 @@ export class DesktopBridge {
   }
 }
 
-/** Desktop commands: start at logon, notifications, and what's running (for the quit confirm). */
-export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier; store: Store }): CommandTable {
+/** Desktop commands: start at logon, opening a path with its app, notifications, and what's running (for the quit confirm). */
+export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier; store: Store; workDirs: (id: number) => string[]; filesDeps?: FilesDeps }): CommandTable {
   return {
+    "work.open-path": {
+      access: "write",
+      summary: 'Opens a path from an item\'s text: folders and document types with their default app, anything else shown in the file manager: {"id": 1, "path": "report.html"}.',
+      run: async (a: { id?: number; path?: string }) => {
+        const t = openTarget(d.workDirs(a?.id ?? 0), String(a?.path ?? ""));
+        if (t.kind === "shown") {
+          revealPath([], t.path, d.filesDeps);
+          return { path: t.path, opened: "shown" };
+        }
+        await d.desktop.ask("open.path", { path: t.path });
+        return { path: t.path, opened: t.kind };
+      },
+    },
     "desktop.login-item": {
       access: "read",
       summary: "Whether Night Shift starts when you sign in to Windows.",

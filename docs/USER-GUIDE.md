@@ -288,10 +288,14 @@ Everything waiting for you, across pipelines:
 - **Ask me:** the question, any checklist, and one button per choice (the step's outputs), with an
   optional **Note with your answer** (it reaches later steps as `{feedback}`). Web links in the
   question text, checklist and proposed actions are links that open in your browser, and file
-  paths are links that show the file in File Explorer (they never open or run it; a relative
-  path is looked up in the item's folder). A link to an image (png, jpg, gif, webp, bmp, ico, or
-  a GitHub attachment) also has a **View** button that shows the image in a pop-up, with **Open
-  in browser** or **Show in folder**. Close it with Esc or ✕. A step that asks multiple-choice
+  paths are links too (a relative path is looked up in the item's folder). A path to a document
+  (html, htm, md, markdown, txt, log, pdf, json, csv, tsv, xml, yaml, yml, diff, patch, svg, or an
+  image) opens with your default app, so an `.html` file opens in your browser, and a **Folder**
+  button after it shows the file in File Explorer. A folder opens in File Explorer. Any other file
+  (programs, scripts, shortcuts and so on) is only shown in File Explorer, never opened or run.
+  A link to an image (png, jpg, gif, webp, bmp, ico, or a GitHub attachment) also has a **View**
+  button that shows the image in a pop-up, with **Open** and **Show in folder** for a file, or
+  **Open in browser** for a link. Close it with Esc or ✕. A step that asks multiple-choice
   questions shows each as option buttons, plus **Other…** for your own answer; when the step
   says to, it goes on by itself once every question is answered, after a 5 second countdown you
   can stop with **Wait** (it pauses while you type). The output buttons stay, for going on early
