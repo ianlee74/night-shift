@@ -246,8 +246,8 @@ describe("the ai-analysis skill", () => {
 
 describe("analysisReady", () => {
   it("is ready once an item has finished, and says why not otherwise", () => {
-    expect(analysisReady({ since: 1, items: { finished: 3 } })).toEqual({ ok: true });
-    const no = analysisReady({ since: 1_700_000_000_000, items: { finished: 0 } });
+    expect(analysisReady({ since: 1, items: { finished: 3, test: 0 } })).toEqual({ ok: true });
+    const no = analysisReady({ since: 1_700_000_000_000, items: { finished: 0, test: 0 } });
     expect(no.ok).toBe(false);
     expect((no as { reason: string }).reason).toContain("No item has finished on this version");
   });
@@ -260,7 +260,7 @@ const plain = () => ({
   triggers: [],
   steps: [
     { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make {title}" },
-    { id: "wait", name: "Wait", kind: "ask", question: "ok?" },
+    { id: "wait", name: "Wait", kind: "ask", question: "ok?", outputs: ["ok"] },
   ],
   edges: [{ from: "build", to: "wait" }],
   retries: [],
@@ -269,7 +269,9 @@ const plain = () => ({
 describe("version matching", () => {
   it("finds builds of a pipeline whose edge has no output, saved through pipeline.put", async () => {
     const s = setup();
-    const r = await s.run("pipeline.put", { config: plain() });
+    s.e.store.putConfig("project", { id: "work", name: "Work" });
+    const r = await s.run("pipeline.put", { config: { ...plain(), project: "work" } });
+    expect(r.ok).toBe(true);
     expect(r.result.problems.filter((x: any) => x.level === "error")).toEqual([]);
     item(s, r.result.version, { runs: [{ step: "build" }] });
     const a = await s.run("pipeline.analysis-data", { id: "inbox" });
