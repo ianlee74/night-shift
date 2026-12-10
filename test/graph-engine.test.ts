@@ -1071,7 +1071,8 @@ export default { kind: "function", name: "tagger", title: "Tagger", step: "decis
     st.prState = "merged";
     st.ai = () => ({ choice: "b", output: "b", reason: "" });
     st.msgs = [msg("1", "x")];
-    for (let i = 0; i < 40 && t.item()?.stage !== "done"; i++) {
+    // Bounded by time, not by turns: the sandbox starts a process, slow on a CI runner.
+    for (const end = Date.now() + 30_000; Date.now() < end && t.item()?.stage !== "done"; ) {
       t.e.tick();
       await t.e.idle();
       await new Promise((r) => setTimeout(r, 50));

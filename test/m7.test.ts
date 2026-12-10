@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Duplex } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import freshdesk from "../src/connectors/freshdesk.js";
 import { retryAfter } from "../src/connectors/http.js";
@@ -454,6 +454,35 @@ describe("Slack connector", () => {
     expect(explainSlackError(r.detail!)).toMatch(/didn't accept the app-level token/);
     const good = await open(slack, { baseUrl: await sl.url }, { botToken: "xoxb-1", appToken: "xapp-1" });
     expect(await good.status!()).toMatchObject({ ok: true, detail: expect.stringMatching(/signed in as nightshift in Test; Socket Mode (connecting|connected)/) });
+  });
+
+  it("closes a socket that fails while connecting once, though closing it fires error again", async () => {
+    const sl = fakeSlack();
+    let closes = 0;
+    // Like Node 22's WebSocket: close() on a socket that is still connecting fails it, firing error
+    // (and then close) before close() returns.
+    class Failing {
+      onopen: null | (() => void) = null;
+      onmessage: null | (() => void) = null;
+      onclose: null | (() => void) = null;
+      onerror: null | (() => void) = null;
+      constructor(_url: string) {
+        queueMicrotask(() => this.onerror?.());
+      }
+      close() {
+        if (++closes > 20) throw new RangeError("error and close called each other");
+        this.onerror?.();
+        this.onclose?.();
+      }
+      send() {}
+    }
+    vi.stubGlobal("WebSocket", Failing);
+    cleanup.push(() => vi.unstubAllGlobals());
+    const c = await open(slack, { baseUrl: await sl.url }, { botToken: "xoxb-1", appToken: "xapp-1" });
+    await c.status!();
+    await until(() => closes > 0);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(closes).toBe(1);
   });
 
   it("tells a newcomer which Slack code they pasted and what went wrong, in plain words", () => {
