@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { cls, useNow } from "../../lib";
 import { countdown } from "./countdown";
+import { pillTip } from "./live-tip";
 import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
-import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
+import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Live, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import "./graph.css";
 
 /**
@@ -10,7 +11,7 @@ import "./graph.css";
  * right side, and a line from each port to the step it's wired to (routed round boxes in its way:
  * geometry.ts). In Edit mode boxes are dragged
  * from anywhere but their output dots and lines drawn by dragging from a port onto a step; in Live mode each box shows
- * how many items are at it and each line how many took it in the last day.
+ * how many items are at it (hover a count for which) and each line how many took it in the last day.
  */
 
 export { W };
@@ -56,13 +57,24 @@ export interface CanvasProps {
   live?: Record<string, Record<string, number>>;
   /** Live: items per line in the last day, by "<from>:<output>-><to>". */
   lines?: Record<string, number>;
+  /** Live: the items behind each step's counts, shown when a count is hovered. */
+  liveItems?: Live["items"];
   /** Steps and triggers with a problem. */
   flagged?: Set<string>;
   /** Each saved trigger's next check, drawn as a countdown above it. */
   clocks?: { triggers: Record<string, TriggerTimes>; running: boolean; paused: boolean };
 }
 
-export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, live, lines, flagged, clocks }: CanvasProps) {
+export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, live, lines, flagged, clocks, liveItems }: CanvasProps) {
+  const pill = (id: string, status: string, n: number | undefined, text: string, tone?: string) => {
+    if (!n) return null;
+    const label = `${n} ${text}`;
+    return (
+      <span className={tone} title={pillTip(label, liveItems?.[id]?.[status])} data-testid={`pill-${id}-${status}`}>
+        {label}
+      </span>
+    );
+  };
   const all = boxes(pipeline);
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; x: number; y: number; sx: number; sy: number; moved: boolean } | null>(null);
   const [wire, setWire] = useState<{ from: string; output: string; x1: number; y1: number; x2: number; y2: number } | null>(null);
@@ -208,11 +220,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
               {b.trigger && clocks && <Countdown id={b.id} clocks={clocks} />}
               {mode === "live" && !b.trigger && (
                 <div className="gc-live" data-testid={`live-${b.id}`}>
-                  {counts.running ? <span className="on">{counts.running} running</span> : null}
-                  {counts.ready ? <span className="on">{counts.ready} waiting</span> : null}
-                  {counts.paused ? <span className="warn">{counts.paused} paused</span> : null}
-                  {counts.needs_you ? <span className="warn">{counts.needs_you} need you</span> : null}
-                  {counts.joined ? <span>{counts.joined} joined</span> : null}
+                  {pill(b.id, "running", counts.running, "running", "on")}
+                  {pill(b.id, "ready", counts.ready, "waiting", "on")}
+                  {pill(b.id, "paused", counts.paused, "paused", "warn")}
+                  {pill(b.id, "needs_you", counts.needs_you, "need you", "warn")}
+                  {pill(b.id, "joined", counts.joined, "joined")}
                 </div>
               )}
               {b.outs.map((o, i) => (
