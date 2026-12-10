@@ -408,7 +408,12 @@ export default defineConnector({
           if (!closed) setTimeout(() => void connect(), retryMs).unref?.();
           retryMs = Math.min(retryMs * 2, 60_000);
         };
-        s.onerror = () => s.close();
+        // Closing a socket that is still connecting fails it, which fires error again at once:
+        // close only on the first error, or the two call each other until the stack runs out.
+        s.onerror = () => {
+          s.onerror = null;
+          s.close();
+        };
       } catch (e) {
         socketState = `failed: ${(e as Error).message}`;
         ws = undefined;
