@@ -10,6 +10,8 @@ import { ERROR, NEEDS_YOU, type Edge } from "./types.js";
 
 export const W = 200;
 export const HEAD = 30;
+/** Snaps a position to the 10px grid. */
+export const snap = (n: number) => Math.round(n / 10) * 10;
 export const ROW = 20;
 /** How far a lane keeps from a box, and from another lane. */
 const MARGIN = 12;

@@ -3,7 +3,7 @@ import { cls, useNow } from "../../lib";
 import { countdown } from "./countdown";
 import { pillTip } from "./live-tip";
 import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
-import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Live, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
+import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import "./graph.css";
 
 /**
@@ -53,6 +53,8 @@ export interface CanvasProps {
   onSelect(s: Sel): void;
   onMove?(id: string, x: number, y: number): void;
   onConnect?(e: Edge): void;
+  /** Edit: a kind dragged from the Add panel was dropped here (top-left corner at `at`). */
+  onDropKind?(kind: StepKind | "trigger", at: { x: number; y: number }): void;
   /** Live: branches at each step by status. */
   live?: Record<string, Record<string, number>>;
   /** Live: items per line in the last day, by "<from>:<output>-><to>". */
@@ -65,7 +67,10 @@ export interface CanvasProps {
   clocks?: { triggers: Record<string, TriggerTimes>; running: boolean; paused: boolean };
 }
 
-export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, live, lines, flagged, clocks, liveItems }: CanvasProps) {
+const DRAG_TYPE = "application/x-ns-kind";
+const KINDS = new Set<string>([...STEP_KINDS.map((k) => k.kind), "trigger"]);
+
+export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, onDropKind, live, lines, flagged, clocks, liveItems }: CanvasProps) {
   const pill = (id: string, status: string, n: number | undefined, text: string, tone?: string) => {
     if (!n) return null;
     const label = `${n} ${text}`;
@@ -81,6 +86,8 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   // Panning: dragging the empty canvas (or with the middle button anywhere) scrolls it.
   const [pan, setPan] = useState<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  // A kind being dragged over from the Add panel: a ghost box shows where it would land.
+  const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
   const at = (b: Box) => (drag?.id === b.id ? { ...b, x: drag.x, y: drag.y } : b);
   const shown = all.map(at);
   const routes = routeEdges(shown, pipeline.edges);
@@ -156,6 +163,21 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
     }
   };
 
+  const dragOver = (e: React.DragEvent) => {
+    if (mode !== "edit" || !onDropKind || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    const p = point(e);
+    setGhost({ x: Math.round(p.x / 10) * 10, y: Math.round(p.y / 10) * 10 });
+  };
+  const drop = (e: React.DragEvent) => {
+    setGhost(null);
+    const kind = e.dataTransfer.getData(DRAG_TYPE);
+    if (mode !== "edit" || !onDropKind || !KINDS.has(kind)) return;
+    e.preventDefault();
+    onDropKind(kind as StepKind | "trigger", point(e));
+  };
+
   // A box that's selected (a new one, or one picked from the problems list) is scrolled into view.
   const selId = sel && sel.kind !== "edge" ? sel.id : null;
   useEffect(() => {
@@ -166,7 +188,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   const selEdge = sel?.kind === "edge" ? edgeKey(sel.edge) : null;
 
   return (
-    <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => (setPan(null), setDrag(null), setWire(null))} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} data-testid="graph-canvas">
+    <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => (setPan(null), setDrag(null), setWire(null))} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} onDragOver={dragOver} onDragLeave={() => setGhost(null)} onDrop={drop} data-testid="graph-canvas">
       <div className="gc-inner" style={{ width, height }}>
         <svg className="gc-wires" width={width} height={height} aria-hidden="true">
           <defs>
@@ -196,6 +218,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
           </g>
           {wire && <path d={`M ${wire.x1 + ox} ${wire.y1 + oy} L ${wire.x2 + ox} ${wire.y2 + oy}`} className="gc-wire drawing" />}
         </svg>
+        {ghost && <div className="gc-ghost" style={{ left: ghost.x + ox, top: ghost.y + oy, width: W, height: heightOf({ outs: [""] }) }} data-testid="drop-ghost" />}
         {shown.map((b) => {
           const counts = live?.[b.id] ?? {};
           const busy = (counts.running ?? 0) + (counts.ready ?? 0);
