@@ -240,6 +240,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const id = resolve(kind, a.id);
         if (kind === "connector") await e.gateway.reset(id);
         if (kind === "pipeline") await e.gateway.resetPipeline(id);
+        if (kind === "pipeline") e.setPipelinePaused(id, false);
         if (kind === "provider") {
           e.ai.reset(id);
           e.ai.dropProvider(id);
@@ -828,6 +829,24 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       summary: "Stops a pipeline: nothing new comes in, and its items wait where they are.",
       run: (a: { id: string }) => (e.setRunning(resolve("pipeline", a.id), false), { id: resolve("pipeline", a.id), running: false }),
     },
+    "pipeline.pause": {
+      access: "write",
+      summary: "Pauses one pipeline: its triggers aren't checked and none of its steps start, not even Start now or test items. Running steps finish. Not saved in the pipeline.",
+      run: (a: { id: string }) => {
+        const id = resolve("pipeline", a.id);
+        e.setPipelinePaused(id, true);
+        return { id, paused: true };
+      },
+    },
+    "pipeline.resume": {
+      access: "write",
+      summary: "Lifts a pipeline's own pause.",
+      run: (a: { id: string }) => {
+        const id = resolve("pipeline", a.id);
+        e.setPipelinePaused(id, false);
+        return { id, paused: false };
+      },
+    },
     "pipeline.live": {
       access: "read",
       summary: "For the canvas: live counts per step, the items behind them, items per line in the last day, per-step time and cost, and the pipeline's problems.",
@@ -843,6 +862,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           triggers: e.triggerTimes(p),
           running: p.running,
           paused: e.isOnHold(p),
+          pausedBy: e.holdOf(p),
         };
       },
     },
@@ -885,7 +905,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "One row per pipeline: running or not, items in flight, needs you, today's runs, average cost and run time of a finished item, and starts and ends in the last hour.",
       run: () =>
-        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, project: p.project ?? null, running: p.running, steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, ...e.runs.overview(p.id) })),
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, ...e.runs.overview(p.id) })),
     },
     "pipeline.export": {
       access: "read",
