@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { UpdateController } from "../src/main/update-state";
-import type { UpdateState } from "../src/shared/update";
+import { UpdateController } from "../src/main/update-state.js";
+import type { UpdateState } from "../src/shared/update.js";
 
 function setup(o: { auto?: boolean; idle?: boolean; running?: number; confirm?: boolean } = {}) {
   const ev = new EventEmitter();

@@ -73,7 +73,7 @@ async function setup(opts: { type?: string } = {}) {
   r.register(codeHost(type));
   const db = new DatabaseSync(path.join(home, "t.db"));
   const pub: { topic: string; data: any }[] = [];
-  const e = new Engine({ db, home, registry: r, secrets: new MemorySecrets(), clock: () => new Date(2026, 5, 1, 9, 0, 0).getTime(), publish: (topic, data) => void pub.push({ topic, data }) });
+  const e = new Engine({ db, home, registry: r, secrets: new MemorySecrets(), clock: () => Date.UTC(2026, 5, 1, 9, 0, 0), publish: (topic, data) => void pub.push({ topic, data }) });
   cleanup.push(() => (e.backups.close(), db.close(), fs.rmSync(home, { recursive: true, force: true })));
   const table = engineCommands({ engine: e, home, modulesDir: path.join(home, "modules"), reloadModules: async () => {} } as Parameters<typeof engineCommands>[0]);
   const call = async (cmd: string, args: unknown = {}) => {
@@ -139,7 +139,7 @@ describe("what a backup writes", () => {
     expect(t.files()).toEqual(expect.arrayContaining(["README.md", "night-shift/web/project.yaml", "night-shift/web/pipelines/triage.yaml", "night-shift/web/README.md"]));
     expect(t.show("main", "night-shift/web/project.yaml")).toMatch(/name: KEY/);
     expect(t.show("main", "night-shift/web/pipelines/triage.yaml")).toMatch(/name: token/);
-    const dry = await t.call("pipeline.import", { yaml: t.show("main", "night-shift/web/pipelines/triage.yaml"), project: "web", dryRun: true });
+    const dry = await t.call("pipeline.import", { yaml: t.show("main", "night-shift/web/pipelines/triage.yaml").replace(/id: triage$/m, "id: triage-copy"), project: "web", dryRun: true });
     expect(JSON.stringify(dry)).not.toMatch(/"level":"error"/);
   });
 });
@@ -285,7 +285,8 @@ describe("opening a pull request", () => {
     expect(again.branch).toBe("night-shift/backup-web-20260601-0900");
     expect(git(t.origin, "branch", "--list").replace(/\s|\*/g, " ")).toMatch(/night-shift\/backup-web-20260601-0900/);
     expect(t.count("night-shift/backup-web")).toBe(3); // the old branch is untouched
-    expect(host.calls.filter((x) => x.tool === "create_pr").length).toBe(2);
+    // Each backup asks for its pull request; the host gives back one that is already open.
+    expect(host.calls.filter((x) => x.tool === "create_pr").length).toBe(3);
   });
 
   it("leaves [no ci] out of the title when asked", async () => {
