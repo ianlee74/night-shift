@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pillTip } from "../src/renderer/pages/pipeline/live-tip.js";
+import { PILL_TONE, pillTip } from "../src/renderer/pages/pipeline/live-tip.js";
 
 describe("live pill tooltip", () => {
   it("falls back to the label with no list or an empty one", () => {
@@ -15,5 +15,15 @@ describe("live pill tooltip", () => {
   it("ends with how many more", () => {
     const tip = pillTip("5 paused", { items: [{ id: 1, title: "A", n: 1 }], more: 3 });
     expect(tip.split("\n").at(-1)).toBe("and 3 more");
+  });
+});
+
+describe("live pill tones", () => {
+  it("colours running green, waiting blue, paused and need-you amber", () => {
+    expect(PILL_TONE.running).toBe("run");
+    expect(PILL_TONE.ready).toBe("on");
+    expect(PILL_TONE.paused).toBe("warn");
+    expect(PILL_TONE.needs_you).toBe("warn");
+    expect(PILL_TONE.joined).toBeUndefined();
   });
 });

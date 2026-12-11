@@ -171,7 +171,7 @@ notifications for Needs you and failures stay as app behaviour.
 - **The pipeline canvas is the main view**, with **Edit** and **Live** modes:
   - **Edit:** a palette of step kinds and presets, drawing edges from outputs, and an inspector for
     the selected step's config, fields and outputs.
-  - **Live:** the same graph with counts on each step (running, waiting, needs you), recent
+  - **Live:** the same graph with counts on each step (running in green, waiting, needs you), recent
     throughput on edges, and the selected step's items, time and cost in the inspector.
   - It replaces Home's pipelines × stages map and the old Flow page.
   - A canvas shows one pipeline. The app opens on the **Overview**, one row per pipeline (see

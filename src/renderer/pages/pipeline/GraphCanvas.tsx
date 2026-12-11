@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { cls, useNow } from "../../lib";
 import { countdown } from "./countdown";
-import { pillTip } from "./live-tip";
+import { PILL_TONE, pillTip } from "./live-tip";
 import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
 import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import "./graph.css";
@@ -243,10 +243,10 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
               {b.trigger && clocks && <Countdown id={b.id} clocks={clocks} />}
               {mode === "live" && !b.trigger && (
                 <div className="gc-live" data-testid={`live-${b.id}`}>
-                  {pill(b.id, "running", counts.running, "running", "on")}
-                  {pill(b.id, "ready", counts.ready, "waiting", "on")}
-                  {pill(b.id, "paused", counts.paused, "paused", "warn")}
-                  {pill(b.id, "needs_you", counts.needs_you, "need you", "warn")}
+                  {pill(b.id, "running", counts.running, "running", PILL_TONE.running)}
+                  {pill(b.id, "ready", counts.ready, "waiting", PILL_TONE.ready)}
+                  {pill(b.id, "paused", counts.paused, "paused", PILL_TONE.paused)}
+                  {pill(b.id, "needs_you", counts.needs_you, "need you", PILL_TONE.needs_you)}
                   {pill(b.id, "joined", counts.joined, "joined")}
                 </div>
               )}
