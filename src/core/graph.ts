@@ -178,6 +178,14 @@ export const Trigger = z
       .describe("GitHub and Azure DevOps: an item it took that leaves its search and comes back. new (the default): run it again as a new item; ignore."),
     /** On a rerun (it came back, or Run again), hide what the last item posted on the source item first. */
     hidePrevious: z.boolean().optional().describe("GitHub: when an item runs again, first hide the comments the last run posted on it (minimized as outdated)."),
+    /**
+     * GitHub: what to do with an item by someone who can't write to its repo and wasn't vouched for by
+     * a trusted person's label. Left out: skip on a public repo, take on a private one.
+     */
+    untrusted: z
+      .enum(["skip", "ask", "take"])
+      .optional()
+      .describe("GitHub: an item by someone who can't write to the repo, with no label from someone who can. skip: leave it, and take it later if a trusted person labels it. ask: take it but hold it until you say Take it. take: take it. Left out: skip on a public repo, take on a private one."),
     /** Schedules: every N seconds, or at these times ("08:00") on these days. */
     everySec: z.number().int().min(60).optional(),
     at: z.array(z.string().regex(/^\d{2}:\d{2}$/)).default([]),

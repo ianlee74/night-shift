@@ -49,6 +49,54 @@ export interface ToolDef {
 export interface CallCtx {
   workId?: number;
   worker?: string;
+  /**
+   * The work item the call is for, as Night Shift took it in: what a connector needs to keep text
+   * from people outside the repo away from AI steps (see `IntakeItem.trust`). Left out for calls
+   * made for no item (the Assistant, a connection's own reads).
+   */
+  origin?: CallOrigin;
+}
+
+/** The item a tool call is made for. */
+export interface CallOrigin {
+  ref: string;
+  /** The title and body as they were when the item was taken in (a later edit on the source isn't in them). */
+  title: string;
+  body: string;
+  /** How the item was trusted at intake: trusted, labelled, approved, untrusted; null when it wasn't checked. */
+  trust: "trusted" | "labelled" | "approved" | "untrusted" | null;
+  /** When a person's OK (or a trusted person's label) vouched for the item, ms since 1970. */
+  approvedAt: number | null;
+  /** When the item was taken in, ms since 1970. */
+  takenAt: number;
+  /**
+   * Whether something Night Shift itself posted (a comment, an issue) was made for an item nobody had
+   * OK'd at the time, so it may quote a stranger. `actsAsOwner`: the connection signs in as the
+   * owner, so what Night Shift can't account for was written by the owner.
+   */
+  tainted?(what: { ref: string; commentId?: number; actsAsOwner: boolean }): boolean;
+}
+
+/** What a connector knows about who wrote an intake item, for the trigger's trust gate. */
+export interface IntakeTrust {
+  /** The item's repo is public. */
+  public: boolean;
+  author: string;
+  /** The author can write to the repo (owner, member, collaborator, or write access). */
+  authorTrusted: boolean;
+  /** The author is the connection's own login: Night Shift's own writes look like this. */
+  self: boolean;
+  association: string;
+  /** Who added each label the trigger's search requires (read only for an author who can't write). */
+  labels: { label: string; by: string; at: string; trusted: boolean; self: boolean; /** Which of the search's label conditions it answers (a condition with several labels is met by any one). */ group?: number }[];
+  /** How many label conditions the search has: each needs a label a trusted person added. */
+  requiredLabels: number;
+  editedAt: string | null;
+  editedBy: string | null;
+  /** Short hash of the title and body: changes when the text does. */
+  textHash: string;
+  /** The connection signs in as the owner's own account (a person acting), so an unexplained label by that account is the owner's. */
+  actsAsOwner: boolean;
 }
 
 /**
@@ -81,6 +129,8 @@ export interface IntakeItem {
    */
   answered?: boolean;
   data?: unknown;
+  /** Who wrote it, for connections with `trustGate`. Items without it are never held back. */
+  trust?: IntakeTrust;
 }
 
 /** What one poll found. */
@@ -93,6 +143,8 @@ export interface PollResult {
    * search (see `ConnectorType.wholeResults`). Leave it out when unsure.
    */
   complete?: boolean;
+  /** At least one repo searched is public. Recorded for the canvas warning. */
+  public?: boolean;
 }
 
 export interface ConnectorStatus {
@@ -212,6 +264,11 @@ export interface ConnectorType {
    * comes back, and run it again (the trigger's `whenBack`).
    */
   wholeResults?: boolean;
+  /**
+   * Its intake items carry `trust` (who wrote them): its triggers get the setting "From people who
+   * can't write to the repo", and items by those people are skipped, asked about or taken.
+   */
+  trustGate?: boolean;
   /**
    * Its instance has `hide`: on a rerun, what the last run posted on the source item can be hidden
    * (the trigger's `hidePrevious`).

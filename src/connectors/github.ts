@@ -1,7 +1,8 @@
-import { defineConnector, type ConnectorImpl, type IntakeItem } from "../sdk/index.js";
-import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type PullRequest } from "../github/client.js";
+import { createHash } from "node:crypto";
+import { defineConnector, type CallCtx, type CallOrigin, type ConnectorImpl, type IntakeItem, type IntakeTrust } from "../sdk/index.js";
+import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type LabelEvent, type LastEdit, type PullRequest } from "../github/client.js";
 import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/pr.js";
-import { reposIn, scopeOf, triggerQuery } from "../shared/github-search.js";
+import { parseSearch, reposIn, scopeOf, splitList, triggerQuery } from "../shared/github-search.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type LinkHost, type LinkInput } from "../codehost/links.js";
 import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
@@ -49,6 +50,14 @@ export interface GitHubQuery {
 }
 
 const WRITE = new Set(["admin", "maintain", "write"]);
+/** GitHub's `author_association` values that count as being able to write to the repo (an org member counts even with read-only access). */
+const TRUSTED_ASSOCIATION = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+/** How long a repo's visibility is remembered. */
+const VISIBILITY_MS = 60 * 60_000;
+/** Label-event lookups kept (by issue and its last update). */
+const FACTS_MAX = 500;
+
+const textHash = (title: string, body: string) => createHash("sha256").update(`${title}\n${body}`).digest("hex").slice(0, 16);
 
 function shortOf(repo: string) {
   return repo
@@ -97,6 +106,7 @@ export default defineConnector({
   secretWhen: { token: { token: "secret" }, appKey: { token: "app" } },
   changedItems: "ignore",
   wholeResults: true,
+  trustGate: true,
   hideable: true,
   itemData: {
     kind: "issue or pr.",
@@ -105,6 +115,8 @@ export default defineConnector({
     labels: "Its labels when it was taken in, a list: data.labels contains 'bug'.",
     assignees: "Who it's assigned to, a list of logins.",
     author: "Who opened it.",
+    association: "The author's relation to the repo, as GitHub says it: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, FIRST_TIME_CONTRIBUTOR, FIRST_TIMER or NONE.",
+    trusted: "true when the author can write to the repo, or a person who can vouched for it (a label they added, or your OK); false for an item taken from someone who can't.",
     state: "open or closed.",
     type: "An issue's type (Bug, Task, Feature…), or null with none (pull requests and a user's repos have none).",
   },
@@ -267,6 +279,130 @@ export default defineConnector({
       url: p.url,
     });
 
+    // ───────────── who wrote it ─────────────
+
+    const visibility = new Map<string, { pub: boolean; at: number }>();
+    /** Whether a repo is public. Remembered for an hour; when GitHub can't say, it counts as public. */
+    const isPublic = async (g: GitHub, repo: string): Promise<boolean> => {
+      const key = repo.toLowerCase();
+      const hit = visibility.get(key);
+      if (hit && Date.now() - hit.at < VISIBILITY_MS) return hit.pub;
+      let pub = true;
+      try {
+        pub = !(await g.repo(repo)).private;
+      } catch (e) {
+        ctx.log(`couldn't tell whether ${repo} is public (treating it as public): ${(e as Error).message}`);
+        return true;
+      }
+      visibility.set(key, { pub, at: Date.now() });
+      return pub;
+    };
+    /** Whether someone can write to the repo: their association says so, or (when it doesn't) their permission does. */
+    const canWrite = async (g: GitHub, repo: string, login: string, association?: string): Promise<boolean> => {
+      if (association && TRUSTED_ASSOCIATION.has(association)) return true;
+      if (!login || login === "ghost") return false;
+      try {
+        return WRITE.has(await g.permission(repo, login));
+      } catch {
+        return false;
+      }
+    };
+    /** Label events and the last edit of an issue, by issue and its last update. */
+    const facts = new Map<string, { events: LabelEvent[] | null; edit?: LastEdit | null }>();
+    const factsFor = (ref: string, updated: string | undefined) => {
+      const key = `${ref}@${updated ?? ""}`;
+      let f = facts.get(key);
+      if (!f) {
+        if (facts.size >= FACTS_MAX) facts.delete(facts.keys().next().value!);
+        f = { events: null };
+        facts.set(key, f);
+      }
+      return { key, f };
+    };
+
+    /** What a check knows about who wrote an issue or PR, and who vouched for it with a label. */
+    async function trustOf(g: GitHub, issue: Issue, pub: boolean, me: string, groups: string[][]): Promise<IntakeTrust> {
+      const author = issue.author ?? "ghost";
+      const association = issue.association ?? "";
+      const self = author.toLowerCase() === me.toLowerCase();
+      const authorTrusted = await canWrite(g, issue.repo, author, association);
+      const t: IntakeTrust = {
+        public: pub,
+        author,
+        authorTrusted,
+        self,
+        association,
+        labels: [],
+        requiredLabels: groups.length,
+        editedAt: null,
+        editedBy: null,
+        textHash: textHash(issue.title, issue.body ?? ""),
+        actsAsOwner: cfg.token !== "app",
+      };
+      // Who vouched for it with a label: only worth asking when the author can't, and the search needs labels.
+      if (authorTrusted || self || !groups.length) return t;
+      const ref = refOf(issue.repo, issue.number);
+      const { f } = factsFor(ref, issue.updated_at);
+      if (!f.events) f.events = await g.labelEvents(issue.repo, issue.number).catch((e) => (ctx.log(`label events of ${ref}: ${(e as Error).message}`), [] as LabelEvent[]));
+      const events = f.events;
+      groups.forEach((group, i) => {
+        for (const want of group) {
+          const e = events.find((x) => x.label.toLowerCase() === want.toLowerCase());
+          if (e) t.labels.push({ label: e.label, by: e.by, at: e.at, trusted: false, self: false, group: i });
+        }
+      });
+      for (const l of t.labels) {
+        l.self = l.by.toLowerCase() === me.toLowerCase();
+        l.trusted = !l.self && (await canWrite(g, issue.repo, l.by));
+      }
+      // An edit after the labels voids them: only worth reading when someone who can vouch labelled it.
+      if (t.labels.some((l) => l.trusted || l.self)) {
+        if (f.edit === undefined) f.edit = await g.lastEdit(issue.repo, issue.number).catch((e) => (ctx.log(`last edit of ${ref}: ${(e as Error).message}`), null));
+        // When GitHub can't say, it counts as just edited.
+        t.editedAt = f.edit ? f.edit.editedAt : new Date().toISOString();
+        t.editedBy = f.edit?.editor ?? null;
+      }
+      return t;
+    }
+
+    const sameRef = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    /** The item a call is made for, when text from people outside the repo is to be held back (a public repo). */
+    const guarded = async (g: GitHub, repo: string, o: CallOrigin | undefined): Promise<CallOrigin | null> => (o && (await isPublic(g, repo)) ? o : null);
+
+    /**
+     * An issue's or PR's text for an AI step. On a public repo: another item whose author can't write to
+     * the repo has no body; the item the step is for gives the text it was taken with when it has been
+     * edited since a person said OK. Without an item (the Assistant, a connection's own reads) nothing
+     * is held back, and text from people who can't write is marked `trusted: false`.
+     */
+    async function guardText<T extends { title: string; body: unknown }>(
+      g: GitHub,
+      repo: string,
+      number: number,
+      out: T,
+      author: string,
+      association: () => Promise<string | undefined>,
+      origin: CallOrigin | undefined,
+    ): Promise<T | (T & { trusted: false }) | (T & { body: null; withheld: string }) | (T & { editedSinceOk: true; trusted: false })> {
+      if (!(await isPublic(g, repo))) return out;
+      const ref = refOf(repo, number);
+      const me = await viewer();
+      const mine = author.toLowerCase() === me.toLowerCase();
+      const okAuthor = mine ? !origin?.tainted?.({ ref, actsAsOwner: cfg.token !== "app" }) : await canWrite(g, repo, author, await association());
+      if (!origin) return okAuthor ? out : { ...out, trusted: false as const };
+      if (sameRef(origin.ref, ref)) {
+        if (origin.trust === "trusted") return out;
+        // Edited since a person said OK (or since it was taken in): the text it was taken with, unless someone who can write edited it.
+        const threshold = origin.approvedAt ?? origin.takenAt;
+        const e = await g.lastEdit(repo, number).catch(() => null);
+        const edited = !e || (!!e.editedAt && Date.parse(e.editedAt) > threshold);
+        if (edited && !(e?.editor && (await canWrite(g, repo, e.editor)))) return { ...out, title: origin.title, body: origin.body, editedSinceOk: true as const, trusted: false as const };
+        return out;
+      }
+      if (okAuthor || origin.trust === "untrusted") return okAuthor ? out : { ...out, trusted: false as const };
+      return { ...out, body: null, withheld: mine ? "made by Night Shift for an item nobody had said OK to" : `opened by ${author}, who can't write to ${repo}` };
+    }
+
     // ───────────── intake ─────────────
 
     /**
@@ -274,8 +410,14 @@ export default defineConnector({
      * A search that names no repo, org or user looks in the project's repos. In a project, only
      * the project's repos are taken, whatever the search names.
      */
-    async function pollSearch(search: string, repos: RepoEntry[]): Promise<{ items: IntakeItem[]; complete: boolean }> {
+    async function pollSearch(search: string, repos: RepoEntry[]): Promise<{ items: IntakeItem[]; complete: boolean; public?: boolean }> {
       const g = await gh();
+      const me = await viewer();
+      // The labels the search requires (each condition's labels are "any of"); a trusted person's label on one is what vouches for a stranger's issue.
+      const groups = parseSearch(search)
+        .conds.filter((c) => c.id === "label" && !c.neg)
+        .map((c) => splitList(c.value));
+      let anyPublic = false;
       const q = triggerQuery(search);
       let runs: { query: string; repo?: string }[];
       if (scopeOf(q)) runs = [{ query: q }];
@@ -296,16 +438,26 @@ export default defineConnector({
           const ref = refOf(issue.repo, issue.number);
           if (seen.has(ref) || !allowed(issue.repo)) continue;
           seen.add(ref);
+          const pub = await isPublic(g, issue.repo);
+          if (pub) anyPublic = true;
           items.push({
             ref,
             url: issue.url,
             title: issue.title,
             body: issue.body ?? "",
-            data: { kind: issue.isPR ? "pr" : "issue", repo: issue.repo, number: issue.number, labels: issue.labels, assignees: issue.assignees, author: issue.author, state: issue.state, ...(issue.isPR ? {} : { type: issue.type ?? null }) },
+            data: { kind: issue.isPR ? "pr" : "issue", repo: issue.repo, number: issue.number, labels: issue.labels, assignees: issue.assignees, author: issue.author, association: issue.association ?? null, state: issue.state, ...(issue.isPR ? {} : { type: issue.type ?? null }) },
+            trust: await trustOf(g, issue, pub, me, groups),
           });
         }
       }
-      return { items, complete };
+      // A search that found nothing still says whether the repos it names are public (the canvas warns on that).
+      let known = items.length > 0;
+      if (!items.length)
+        for (const r of repos) {
+          known = true;
+          if (await isPublic(g, r.repo)) anyPublic = true;
+        }
+      return { items, complete, ...(known ? { public: anyPublic } : {}) };
     }
 
     // ───────────── tools ─────────────
@@ -338,7 +490,7 @@ export default defineConnector({
         return `https://raw.githubusercontent.com/${r.repo}/${branch}/${filePath}`;
       },
 
-      async call(tool, input) {
+      async call(tool, input, cctx?: CallCtx) {
         const a = (input ?? {}) as Record<string, any>;
         if (NEEDS[tool]) checkAccess(tool, "ref" in a ? refIn(a.ref).repo : repoOf(a.repo).repo, cfg.access, cfg.project);
         const g = await gh();
@@ -371,15 +523,34 @@ export default defineConnector({
           case "get_issue": {
             const { repo, number } = refIn(a.ref);
             const i = await g.getIssue(repo, number);
-            return { ...issueSummary(i), body: i.body ?? "", isPR: !!i.isPR, ...(i.isPR ? {} : { type: i.type ?? null }) };
+            return guardText(g, repo, number, { ...issueSummary(i), body: i.body ?? "", isPR: !!i.isPR, ...(i.isPR ? {} : { type: i.type ?? null }) }, i.author ?? "ghost", async () => i.association, cctx?.origin);
           }
           case "list_comments": {
             const { repo, number } = refIn(a.ref);
+            const ref = refOf(repo, number);
             const writers = new Map<string, boolean>();
             const out = [];
+            // On a public repo, for an item: comments by people who can't write to the repo are left out (see `withheld`).
+            const o = await guarded(g, repo, cctx?.origin);
+            const hold = !!o && o.trust !== "untrusted";
+            const pub = !!o || (await isPublic(g, repo));
+            const me = pub ? await viewer() : "";
+            const threshold = o ? (o.approvedAt ?? o.takenAt) : 0;
+            const itemAuthor = hold && sameRef(o!.ref, ref) ? (await g.getIssue(repo, number)).author : undefined;
+            let withheld = 0;
             for (const c of await g.listComments(repo, number)) {
               // Hidden in the thread (e.g. a last run's report, minimized as outdated): not read.
               if (c.minimized) continue;
+              let ok = true;
+              if (pub) {
+                ok = c.user.toLowerCase() === me.toLowerCase() ? !o?.tainted?.({ ref, commentId: c.id, actsAsOwner: cfg.token !== "app" }) : await canWrite(g, repo, c.user, c.association);
+                // The item's author keeps what they wrote before the OK.
+                if (!ok && hold && itemAuthor && c.user === itemAuthor && Date.parse(c.updated_at) <= threshold) ok = true;
+                if (!ok && hold) {
+                  withheld++;
+                  continue;
+                }
+              }
               if (a.access && !writers.has(c.user)) writers.set(c.user, WRITE.has(await g.permission(repo, c.user).catch(() => "none" as const)));
               out.push({
                 id: c.id,
@@ -387,9 +558,10 @@ export default defineConnector({
                 created_at: c.created_at,
                 body: c.body,
                 ...(a.access ? { canWrite: writers.get(c.user)! } : {}),
+                ...(!ok ? { trusted: false } : {}),
               });
             }
-            return out;
+            return { comments: out, withheld };
           }
           case "list_issues":
             return (await g.listIssues(repoOf(a.repo).repo, { label: a.label, state: a.state ?? "open" })).map(issueSummary);
@@ -400,7 +572,7 @@ export default defineConnector({
           case "get_pr": {
             const { repo, number } = refIn(a.ref);
             const p = await g.getPR(repo, number);
-            return { ...prSummary(p), body: p.body };
+            return guardText(g, repo, number, { ...prSummary(p), body: p.body }, p.author, () => g.getIssue(repo, number).then((i) => i.association, () => undefined), cctx?.origin);
           }
           case "find_pr": {
             const p = await g.findPR(repoOf(a.repo).repo, a.branch);
@@ -410,7 +582,22 @@ export default defineConnector({
             return (await g.listOpenPRs(repoOf(a.repo).repo)).map(prSummary);
           case "pr_reviews": {
             const { repo, number } = refIn(a.ref);
-            return g.listReviews(repo, number);
+            const o = await guarded(g, repo, cctx?.origin);
+            const pub = !!o || (await isPublic(g, repo));
+            const me = pub ? await viewer() : "";
+            let withheld = 0;
+            const reviews = [];
+            for (const r of await g.listReviews(repo, number)) {
+              // Night Shift's own reviews are its own; anyone else's text is held back unless they can write to the repo.
+              const ok = !pub || r.user.toLowerCase() === me.toLowerCase() || (await canWrite(g, repo, r.user, r.association));
+              const { association: _a, ...rest } = r;
+              if (ok) reviews.push(rest);
+              else if (o && o.trust !== "untrusted") {
+                if (rest.body) withheld++;
+                reviews.push({ ...rest, body: "" });
+              } else reviews.push({ ...rest, trusted: false });
+            }
+            return { reviews, withheld };
           }
           case "read_file": {
             const r = repoOf(a.repo);
@@ -539,8 +726,7 @@ export default defineConnector({
           const search = [q.search?.trim(), q.label ? `label:"${q.label}"` : ""].filter(Boolean).join(" ");
           if (!search) throw new Error("A GitHub trigger needs a search");
           const repos = q.repos?.length ? q.repos.map(repoOf) : cfg.repos;
-          return { ...(await pollSearch(search, repos)), cursor: null };
-        },
+          return { ...(await pollSearch(search, repos)), cursor: null };        },
       },
 
       async status() {

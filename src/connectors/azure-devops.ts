@@ -718,7 +718,8 @@ export default defineConnector({
             if (isPR(a.ref)) {
               const { repo, number } = prRef(a.ref);
               const j = await req("GET", `${repoPath(repo)}/pullRequests/${number}/threads`);
-              return ((j?.value ?? []) as any[])
+              // Azure DevOps has no trust gate: nothing is withheld.
+              const comments = ((j?.value ?? []) as any[])
                 .filter((t) => !t.isDeleted)
                 .flatMap((t) =>
                   ((t.comments ?? []) as any[])
@@ -726,12 +727,14 @@ export default defineConnector({
                     .map((c) => ({ id: prCommentId(Number(t.id), Number(c.id)), user: identity(c.author), created_at: String(c.publishedDate ?? ""), body: String(c.content ?? ""), ...(a.access ? { canWrite: null } : {}) })),
                 )
                 .sort((x, y) => x.created_at.localeCompare(y.created_at));
+              return { comments, withheld: 0 };
             }
             const w = await getWI(wiId(a.ref));
             const j = await req("GET", `/${enc(w.project)}/_apis/wit/workItems/${w.id}/comments?order=asc`, undefined, { version: "7.1-preview.4" });
-            return ((j?.comments ?? []) as any[])
+            const comments = ((j?.comments ?? []) as any[])
               .filter((c) => !c.isDeleted)
               .map((c) => ({ id: Number(c.id), user: identity(c.createdBy), created_at: String(c.createdDate ?? ""), body: htmlToText(String(c.text ?? "")), ...(a.access ? { canWrite: null } : {}) }));
+            return { comments, withheld: 0 };
           }
           case "list_issues":
           case "search_issues": {
@@ -759,7 +762,7 @@ export default defineConnector({
           case "pr_reviews": {
             const { repo, number } = prRef(a.ref);
             const p = await getPR(repo, number);
-            return p.reviewers.filter((r) => r.vote !== 0).map((r, i) => ({ id: i + 1, user: r.login, state: r.vote > 0 ? "APPROVED" : "CHANGES_REQUESTED", body: "", submitted_at: null }));
+            return { reviews: p.reviewers.filter((r) => r.vote !== 0).map((r, i) => ({ id: i + 1, user: r.login, state: r.vote > 0 ? "APPROVED" : "CHANGES_REQUESTED", body: "", submitted_at: null })), withheld: 0 };
           }
           case "read_file": {
             const r = repoOf(a.repo);
