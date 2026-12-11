@@ -28,7 +28,7 @@ Prefer the running app; it knows about extra modules and what's already set up.
 1. Find `ns`: try `ns status --json`. In a Night Shift source checkout, use `npm run ns -- status --json` instead.
 2. If the app answers, read:
    - `ns call module.list --json` → every connector type and provider type, with each connector's settings as a JSON Schema (`schema`) and what a trigger can watch (`querySchema`).
-   - `ns call function.list --json` → the named functions an `action` step can run (`reply-to-source`, `react-to-source`, `git-push`, and any from modules), with their outputs.
+   - `ns call function.list --json` → the named functions an `action` step can run (`reply-to-source`, `react-to-source`, `git-push`, `mark-blocked`, and any from modules), with their outputs.
    - `ns example list` (and `ns call example.list --json` for their YAML) → whole sample pipelines to start from, with what each needs. `ns example show <id>` lists the questions a sample asks (`${x}` in its YAML is one of them: fill in real values when you adapt it); `ns example add <id> --project <p> --set name=value` adds one, stopped.
    - `ns connector list --json`, `ns pipeline list --json`, `ns preset list --json` → what already exists. A new pipeline may use an existing connector by its id instead of making a new one.
    - `ns connector tools <id>` → a connector's tools and whether each reads or writes (for `action`, `monitor` and schedule-trigger steps).

@@ -77,6 +77,10 @@ live organization in CI; the REST paths and bodies follow Microsoft's api-versio
   AI steps (`list_comments` and `pr_reviews` give `withheld: 0`). GitHub's rules are in GITHUB.md,
   "Public repos and trust".
 
+The connector type is `blockable`: **Mark blocked** reads the work item's Predecessor links
+(`blocked_by`), and its trigger runs the item again once they're all closed (see the user guide,
+"Blocked items").
+
 ## Trigger search
 
 `planSearch` reads the search with the designer's model (`parseSearch`), so the same text works

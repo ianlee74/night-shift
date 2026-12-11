@@ -210,6 +210,12 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE work ADD COLUMN approved_at INTEGER;
   ALTER TABLE trigger_state ADD COLUMN public INTEGER;
   `,
+  // 14: blocked items. A JSON list of the open blockers an item was marked with (Mark blocked; "[]"
+  // once they're all closed and it waits to run again; NULL: not blocked), and when they were last read.
+  `
+  ALTER TABLE seen ADD COLUMN blocked_by TEXT;
+  ALTER TABLE seen ADD COLUMN blocked_checked INTEGER;
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -632,8 +638,8 @@ export class Store {
 
   // ── intake bookkeeping ──
   seen(pipeline: string, connector: string, ref: string) {
-    return this.db.prepare("SELECT version, work_id, trigger, left_at FROM seen WHERE pipeline = ? AND connector = ? AND ref = ?").get(pipeline, connector, ref) as
-      | { version: string | null; work_id: number | null; trigger: string | null; left_at: number | null }
+    return this.db.prepare("SELECT version, work_id, trigger, left_at, blocked_by, blocked_checked FROM seen WHERE pipeline = ? AND connector = ? AND ref = ?").get(pipeline, connector, ref) as
+      | { version: string | null; work_id: number | null; trigger: string | null; left_at: number | null; blocked_by: string | null; blocked_checked: number | null }
       | undefined;
   }
   /**
@@ -643,9 +649,38 @@ export class Store {
   markSeen(pipeline: string, connector: string, ref: string, version: string | null, workId: number, trigger?: string) {
     this.db
       .prepare(
-        "INSERT INTO seen (pipeline, connector, ref, version, work_id, trigger, missing, left_at) VALUES (?, ?, ?, ?, ?, ?, 0, NULL) ON CONFLICT DO UPDATE SET version = excluded.version, work_id = excluded.work_id, trigger = COALESCE(excluded.trigger, seen.trigger), missing = 0, left_at = NULL",
+        "INSERT INTO seen (pipeline, connector, ref, version, work_id, trigger, missing, left_at) VALUES (?, ?, ?, ?, ?, ?, 0, NULL) ON CONFLICT DO UPDATE SET version = excluded.version, work_id = excluded.work_id, trigger = COALESCE(excluded.trigger, seen.trigger), missing = 0, left_at = NULL, blocked_by = CASE WHEN excluded.work_id = seen.work_id THEN seen.blocked_by ELSE NULL END, blocked_checked = CASE WHEN excluded.work_id = seen.work_id THEN seen.blocked_checked ELSE NULL END",
       )
       .run(pipeline, connector, ref, version, workId, trigger ?? null);
+  }
+  /** Marks the item `workId` made as blocked by `refs` (open blockers). False when the item isn't the one this source item points at. */
+  markBlocked(pipeline: string, connector: string, ref: string, workId: number, refs: string[], at: number): boolean {
+    return this.db.prepare("UPDATE seen SET blocked_by = ?, blocked_checked = ? WHERE pipeline = ? AND connector = ? AND ref = ? AND work_id = ?").run(JSON.stringify(refs), at, pipeline, connector, ref, workId).changes > 0;
+  }
+  /** After a lookup that found it still blocked (`refs`), or failed (`refs` as they were). Only while it is still marked. */
+  setBlockedChecked(workId: number, refs: string[], at: number) {
+    this.db.prepare("UPDATE seen SET blocked_by = ?, blocked_checked = ? WHERE work_id = ? AND blocked_by IS NOT NULL").run(JSON.stringify(refs), at, workId);
+  }
+  /** After a lookup that found every blocker closed: it waits to run again. Only while it is still marked. */
+  noteUnblocked(workId: number, at: number) {
+    this.db.prepare("UPDATE seen SET blocked_by = '[]', blocked_checked = ? WHERE work_id = ? AND blocked_by IS NOT NULL").run(at, workId);
+  }
+  /** Takes the marker off (the item was cancelled). */
+  clearBlocked(workId: number) {
+    this.db.prepare("UPDATE seen SET blocked_by = NULL, blocked_checked = NULL WHERE work_id = ?").run(workId);
+  }
+  /** Marked items among `refs` that `trigger` took, with their item's stage (null: gone). */
+  blockedAmong(pipeline: string, connector: string, trigger: string, refs: string[]) {
+    if (!refs.length) return [];
+    const q = this.db.prepare(
+      "SELECT s.ref, s.work_id, s.blocked_by, s.blocked_checked, w.stage FROM seen s LEFT JOIN work w ON w.id = s.work_id WHERE s.pipeline = ? AND s.connector = ? AND s.trigger = ? AND s.ref = ? AND s.blocked_by IS NOT NULL",
+    );
+    const out: { ref: string; work_id: number; blocked_by: string; blocked_checked: number | null; stage: Stage | null }[] = [];
+    for (const r of refs) {
+      const row = q.get(pipeline, connector, trigger, r) as (typeof out)[number] | undefined;
+      if (row) out.push(row);
+    }
+    return out;
   }
   /** An item that left and came back, and isn't run again: it's in the search again. */
   markBack(pipeline: string, connector: string, ref: string) {

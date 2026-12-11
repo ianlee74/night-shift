@@ -16,7 +16,7 @@ export interface Problem {
 
 export interface CheckContext {
   /** Connections that exist, with whether their items can be replied to. */
-  connectors: Map<string, { type: string; replyable: boolean; reactable?: boolean; trigger: boolean; /** A code host (GitHub, Azure DevOps). */ codeHost?: boolean; /** Its triggers have the setting for items by people who can't write to the repo. */ trustGate?: boolean }>;
+  connectors: Map<string, { type: string; replyable: boolean; reactable?: boolean; trigger: boolean; /** A code host (GitHub, Azure DevOps). */ codeHost?: boolean; /** Its triggers have the setting for items by people who can't write to the repo. */ trustGate?: boolean; /** Its items can be marked blocked (Mark blocked). */ blockable?: boolean }>;
   /** Whether the repos a trigger's last check searched are public. Left out: unknown. */
   repoVisibility?(pipeline: string, trigger: string): "public" | "private" | "unknown";
   /** Module functions installed, by "module/function", with their step kind and outputs. */
@@ -33,6 +33,7 @@ export const BUILT_IN_FUNCTIONS = {
   "reply-to-source": { kind: "action", title: "Reply to source", outputs: ["done"] },
   "react-to-source": { kind: "action", title: "React to source", outputs: ["done"] },
   "git-push": { kind: "action", title: "Push the AI work branch", outputs: ["done"] },
+  "mark-blocked": { kind: "action", title: "Mark blocked", outputs: ["blocked", "not blocked"] },
 } as const;
 
 /** Edges from a step with one output of its own may leave the output out; this fills it in. */
@@ -300,6 +301,13 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
       if (t.kind === "schedule" || (c && !c.replyable)) err(`"${s.name}" replies to the source, but items from "${t.id}" can't be replied to.`, s.id);
     }
+  }
+
+  // ── mark blocked works on items a GitHub or Azure DevOps trigger took ──
+  for (const s of p.steps) {
+    if (s.function !== "mark-blocked") continue;
+    const ok = p.triggers.some((t) => t.kind === "connector" && t.connector && ctx.connectors.get(t.connector)?.blockable);
+    if (!ok) warn(`"${s.name}" marks an item as blocked, but no trigger takes items from a GitHub or Azure DevOps connection.`, s.id);
   }
 
   // ── react to source only where every trigger that reaches it can take a reaction ──

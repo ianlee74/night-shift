@@ -117,7 +117,7 @@ export const Step = z
     /** Agent builds: the step whose session a rework continues (defaults to this step). */
 
     // ── action / monitor ──
-    /** Built-in or module function: reply-to-source, react-to-source, git-push, or "module/function". */
+    /** Built-in or module function: reply-to-source, react-to-source, git-push, mark-blocked, or "module/function". */
     function: z.string().min(1).optional(),
     connector: id.optional(),
     tool: z.string().min(1).optional(),
@@ -259,7 +259,8 @@ export function outputsOf(s: Step): string[] {
     case "action":
       s.rules.forEach((r) => add(r.then));
       s.outputs.forEach(add);
-      add("done");
+      if (s.function === "mark-blocked") (add("blocked"), add("not blocked"));
+      else add("done");
       break;
     case "monitor":
       s.rules.forEach((r) => add(r.then));
