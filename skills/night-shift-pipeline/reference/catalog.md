@@ -227,15 +227,15 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `set_issue_type` (writes): Sets an issue's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where GitHub allows. Cancelling the item puts the old type back.
   - `ref` (Ref; text; required)
   - `type` (Type; text; required)
-- `link_issues` (writes): Links an issue to another. relation is what the other (to) is to it: blocked_by, blocks, parent, child, related. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An issue has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.
+- `link_issues` (writes): Links an issue to one or more others, all or none of them. relation is what the other (to) is to it: blocked_by, blocks, parent, child, related. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An issue has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.
   - `ref` (Ref; text; required)
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child (sub-issue)), `"related"` (Related); required): What the other issue (to) is to this one.
-  - `to` (To; text; required): The other issue.
+  - `to` (To; list of string; required): The other issue, or several. A {field} can hold one or a list.
   - `replace` (Replace; true or false; default `false`): For parent and child: move it when it already has another parent.
-- `unlink_issues` (writes): Removes a link link_issues makes (no error when it isn't there). Cancelling the item puts it back.
+- `unlink_issues` (writes): Removes links link_issues makes, to one or more issues (no error when one isn't there). Cancelling the item puts them back.
   - `ref` (Ref; text; required)
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child (sub-issue)), `"related"` (Related); required): What the other issue (to) is to this one.
-  - `to` (To; text; required): The other issue.
+  - `to` (To; list of string; required): The other issue, or several. A {field} can hold one or a list.
 - `assign` (writes): Assigns people to an issue or PR (default: the connector's own login).
   - `ref` (Ref; text; required)
   - `logins` (Logins; list of string)
@@ -356,15 +356,15 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `set_issue_type` (writes): Sets an work item's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where Azure DevOps allows. Cancelling the item puts the old type back.
   - `ref` (Ref; text; required)
   - `type` (Type; text; required)
-- `link_issues` (writes): Links an work item to another. relation is what the other (to) is to it: blocked_by, blocks, parent, child, related, duplicate_of, duplicated_by, tests, tested_by, affects, affected_by. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An work item has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.
+- `link_issues` (writes): Links an work item to one or more others, all or none of them. relation is what the other (to) is to it: blocked_by, blocks, parent, child, related, duplicate_of, duplicated_by, tests, tested_by, affects, affected_by. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An work item has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.
   - `ref` (Ref; text; required)
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child), `"related"` (Related), `"duplicate_of"` (Duplicate of), `"duplicated_by"` (Duplicate (the other one is)), `"tests"` (Tests), `"tested_by"` (Tested by), `"affects"` (Affects), `"affected_by"` (Affected by); required): What the other work item (to) is to this one.
-  - `to` (To; text; required): The other work item.
+  - `to` (To; list of string; required): The other work item, or several. A {field} can hold one or a list.
   - `replace` (Replace; true or false; default `false`): For parent and child: move it when it already has another parent.
-- `unlink_issues` (writes): Removes a link link_issues makes (no error when it isn't there). Cancelling the item puts it back.
+- `unlink_issues` (writes): Removes links link_issues makes, to one or more work items (no error when one isn't there). Cancelling the item puts them back.
   - `ref` (Ref; text; required)
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child), `"related"` (Related), `"duplicate_of"` (Duplicate of), `"duplicated_by"` (Duplicate (the other one is)), `"tests"` (Tests), `"tested_by"` (Tested by), `"affects"` (Affects), `"affected_by"` (Affected by); required): What the other work item (to) is to this one.
-  - `to` (To; text; required): The other work item.
+  - `to` (To; list of string; required): The other work item, or several. A {field} can hold one or a list.
 - `assign` (writes): Assigns people to an work item or PR (default: the connector's own login).
   - `ref` (Ref; text; required)
   - `logins` (Logins; list of string)

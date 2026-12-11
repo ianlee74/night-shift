@@ -1261,8 +1261,8 @@ is its **parent** or **child** (a sub-issue on GitHub). Three tools do it, on Gi
 
 | Tool | What it does |
 |---|---|
-| `link_issues` | Links the issue `ref` to the issue `to`. |
-| `unlink_issues` | Removes that link. It's not an error when there is none. |
+| `link_issues` | Links the issue `ref` to the issue `to`, or to several. |
+| `unlink_issues` | Removes those links. It's not an error when one isn't there. |
 | `list_issue_links` | Lists an issue's links (`links`: each with `relation`, `ref`, `title`, `state` and `url`) and says whether an open issue still blocks it (`blocked`). |
 
 To link an issue from a pipeline, add an action step with `link_issues` and fill in **Ref**,
@@ -1281,6 +1281,10 @@ field `blocker` with a ref such as `owner/name#12`. The relation says what `to` 
 | `tests`, `tested_by` | `ref` tests `to`, or the other way round | Azure DevOps |
 | `affects`, `affected_by` | `ref` affects `to`, or the other way round (CMMI process) | Azure DevOps |
 
+- **Several at once:** **To** is a list, all with the same relation: add a row for each, or put one
+  field holding a list in a row, such as `{blockers}` (in JSON, `to: ["owner/name#12", "owner/name#15"]` or
+  `to: "{blockers}"`). An empty list links nothing. If one can't be linked, none are. The result's
+  `changedTo` lists the issues whose link changed.
 - An issue has one parent. Linking it to a second one is an error unless **Replace** (`replace: true`)
   is on, which moves it.
 - Both issues must be ones the pipeline reaches (see below), and neither can be a pull request. An
