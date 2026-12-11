@@ -497,7 +497,7 @@ The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** an
 **Start**/**Stop** and **Pause**/**Resume** (Live; a paused pipeline shows "⏸ Paused" instead of Running or Stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
-**Delete…** (the pipeline goes; its items and their history stay in Work).
+**Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
 next step, coming in level with the step's first output. A line that would run through another
@@ -524,6 +524,8 @@ When a pipeline is bigger than the window, drag an empty part of the canvas to m
 Clicking an empty part without dragging clears the selection.
 
 #### Live
+
+Under the top bar, Live shows the pipeline's totals: **N active** (split into **running**, **waiting** and **need you**) and **N done today** and **N failed today** (the last 24 hours). They count items, not branches, so an item split across several steps counts once; Active matches **In flight** on Home. Click a count to open Work (or Needs you) filtered to this pipeline.
 
 Live shows where items are now: counts on each step (running in green, waiting in blue, paused and needs you in amber) and on
 each line. Hover a count over a step to see which items are there: each item's number and

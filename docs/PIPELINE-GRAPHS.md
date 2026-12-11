@@ -335,7 +335,7 @@ an item silently), worker prompt history and prompt files, a pipeline's per-conn
   (`pipeline/GraphCanvas.tsx`) draws triggers and steps at their x/y with a port per output and
   lines between them (`pipeline/geometry.ts`: one curve when it misses every other box, otherwise
   along a free lane between the boxes, the nearest above or below that crosses fewest lines already
-  drawn; loops go round). **Live** shows counts per step (hover for the items) and per line (`pipeline.live`), a countdown to each trigger's next check (also in Edit; none for a connection that hears about new work live), Start/Stop,
+  drawn; loops go round). **Live** shows pipeline totals (items, not branches) under the top bar, counts per step (hover for the items) and per line (`pipeline.live`), a countdown to each trigger's next check (also in Edit; none for a connection that hears about new work live), Start/Stop,
   problems, and Release for paused items. **Edit** keeps a draft: add steps and triggers from the
   Add panel (grouped, click or drag onto the canvas; `pipeline/AddTools.tsx`), drag boxes, **Auto-arrange** (`pipeline/layout.ts`: a layered layout; loops set
   aside, columns by longest path then pulled right, a slot held for each line that skips a column,

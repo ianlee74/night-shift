@@ -962,10 +962,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.live": {
       access: "read",
-      summary: "For the canvas: live counts per step, the items behind them, items per line in the last day, per-step time and cost, and the pipeline's problems.",
+      summary: "For the canvas: whole-pipeline item counts (active, running, waiting, needs you, done and failed in the last day), live counts per step, the items behind them, items per line in the last day, per-step time and cost, and the pipeline's problems.",
       run: (a: { id: string; days?: number }) => {
         const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
         return {
+          summary: e.runs.liveSummary(p.id, (id) => e.isRunning(id)),
           live: e.runs.liveCounts(p.id),
           items: e.runs.liveItems(p.id),
           lines: e.runs.edgeCounts(p.id, e.now() - 86_400_000),

@@ -18,6 +18,7 @@ export function chipFor(nav: { page: string; params: Record<string, string | und
   if (nav.params.stage === "failed") return "failed";
   if (nav.params.stage === "done") return "done";
   if (nav.params.active === "1") return "active";
+  if (nav.params.chip && CHIPS.some((c) => c.id === nav.params.chip)) return nav.params.chip as Chip;
   if (nav.params.id || nav.params.stage || nav.params.pipeline) return "all";
   return null;
 }

@@ -503,6 +503,23 @@ describe("graph engine", () => {
     expect(st.replies).toHaveLength(1);
   });
 
+  it("liveSummary counts items once and splits running from waiting", async () => {
+    const t = setup({ ...SLACK, steps: SLACK.steps.map((s) => (s.id === "sorry" ? { ...s, pauseBefore: true } : s)) });
+    st.ai = () => ({ output: "other", reason: "" });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    expect(t.e.runs.liveSummary("p", () => false)).toEqual({ active: 1, running: 0, waiting: 1, needsYou: 0, done24h: 0, failed24h: 0 });
+    expect(t.e.runs.liveSummary("p", () => true)).toMatchObject({ active: 1, running: 1, waiting: 0 });
+    expect(t.e.runs.liveSummary("other", () => false).active).toBe(0);
+    t.e.release({ pipeline: "p", step: "sorry" });
+    await t.settle();
+    const s0 = t.e.runs.liveSummary("p", () => false);
+    expect([s0.active, s0.done24h + s0.failed24h]).toEqual([0, 1]);
+    const later = t.e.now() + 2 * 86_400_000;
+    const s1 = t.e.runs.liveSummary("p", () => false, later);
+    expect([s1.done24h, s1.failed24h]).toEqual([0, 0]);
+  });
+
   it("a module function can ask you, then runs again with your answer", async () => {
     const steps = [{ id: "sev", name: "Severity", kind: "decision", method: "code", code: { module: "severity" }, outputs: ["high", "low"], writes: { severity: "text" } }];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "sev" }] });
