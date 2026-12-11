@@ -81,8 +81,10 @@ live branch is at.
   copied with it) and still lets Start now and test items run; Pause is not saved in the pipeline,
   holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline
   shows "⏸ Paused" on its canvas and "Running · Paused" or "Stopped · Paused" on Home, and a
-  "<pipeline> paused · Resume" button at the top. Pause and Stop are independent: Start on a paused
-  pipeline starts it but it stays paused. A copy of a paused pipeline isn't paused, and deleting a
+  "<pipeline> paused · Resume" button at the top. **Stop** also lifts the pipeline's own pause, so
+  after Stop a single **Start** runs it again. Pausing a pipeline that is already stopped holds it:
+  Start then starts it, but it stays paused until **Resume**. Stop doesn't lift Pause all or a
+  project's pause. A copy of a paused pipeline isn't paused, and deleting a
   pipeline forgets its pause. After Resume each trigger is checked when it is next due, or with **Check now**.
 
 ### Only actions write
@@ -2120,7 +2122,7 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/needs` | The questions and approvals waiting for you. |
 | `/commands [filter]` | The engine commands `/run` can run. |
 | `/pause [pipeline]` / `/resume [pipeline]` | Pauses everything, or one pipeline / lifts the pause, or one pipeline's pause. |
-| `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline. |
+| `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline (stop also lifts its own pause). |
 | `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
 | `/retry <work id> [step]` | Runs a failed item's step again; with a step, carries the item on from that step with the pipeline as it is now (see **Retry from…**). |
 | `/cancel [work id]` | Cancels a work item (the open one if you give no id). Shows what will be undone, then you pick **Cancel and undo**, **Cancel and run again** or **Keep it** (Esc). Ctrl+Enter picks neither. |

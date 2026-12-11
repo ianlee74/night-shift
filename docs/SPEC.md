@@ -156,7 +156,9 @@ question) always comes to Needs you; only a function or script that returns the 
   - Each step runs in its own promise, capped per machine (setting `machineCap`, default 4; Settings
     → App → Steps at once, or `limits.set`).
   - The global pause, a paused project, a paused pipeline (setting `pausedPipelines`, not in the
-    config; `pipeline.pause`/`pipeline.resume`; `engine.holdOf` gives all > project > pipeline), or a stopped pipeline stops new steps. **Start now** on an
+    config; `pipeline.pause`/`pipeline.resume`; `engine.holdOf` gives all > project > pipeline), or a stopped pipeline stops new steps. `Engine.setRunning(id, false)` (`pipeline.stop`) also removes the
+    id from `pausedPipelines` (only if present, so no spurious `app.paused`); config writes of
+    `running: false` (put with errors, copy, import) don't. **Start now** on an
     item (and a test item) runs while its pipeline is stopped; the global pause, a paused project,
     a paused pipeline and the cap still hold it.
   - A pipeline's `maxItems` (Most items at once) holds an item's branches before they start while that
