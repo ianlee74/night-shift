@@ -164,16 +164,32 @@
   border-radius: 4px;
   padding: 0 5px;
 }
-.gc-live .on {
+.gc-live .on,
+.pc-sum .on {
   color: var(--accent);
 }
-.gc-live .run {
+.gc-live .run,
+.pc-sum .run,
+.pc-sum .ok {
   color: var(--ok);
   background: var(--ok-bg);
 }
-.gc-live .warn {
+.gc-live .warn,
+.pc-sum .warn {
   color: var(--warn-text);
   background: var(--warn-bg);
+}
+.pc-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.pc-sum button {
+  background: var(--raised);
+  border-radius: 4px;
+  padding: 0 6px;
 }
 
 /* The canvas page: toolbar, canvas and inspector. */

@@ -5,6 +5,7 @@ import { PipelineRows } from "./home/PipelineRows";
 import { ExportView } from "./pipeline/FileTab";
 import { NewPipeline } from "./pipeline/NewPipeline";
 import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
+import { LiveSummary } from "./pipeline/LiveSummary";
 import { ToolPanel } from "./pipeline/AddTools";
 import { Versions } from "./pipeline/Versions";
 import { snap } from "./pipeline/geometry";
@@ -232,6 +233,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
           Delete…
         </button>
       </div>
+      {mode === "live" && live.data?.summary && <LiveSummary id={id} s={live.data.summary} />}
       <Err error={act.error} />
       {act.done && <p className="ok small" style={{ margin: 0 }}>{act.done}</p>}
       {fromAssistant && dirty && (

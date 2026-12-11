@@ -16,6 +16,12 @@ describe("chipFor", () => {
     expect(go("work", { id: "5" })).toBe("all");
     expect(go("work", { pipeline: "p" })).toBe("all");
   });
+  it("accepts a chip link", () => {
+    expect(go("work", { pipeline: "p", chip: "running" })).toBe("running");
+    expect(go("work", { pipeline: "p", chip: "waiting" })).toBe("waiting");
+    expect(go("work", { pipeline: "p", chip: "bogus" })).toBe("all");
+    expect(go("work", { pipeline: "p", chip: "running", stage: "failed" })).toBe("failed");
+  });
 });
 
 describe("defaultChip", () => {

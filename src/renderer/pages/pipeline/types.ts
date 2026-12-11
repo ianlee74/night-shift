@@ -166,7 +166,19 @@ export interface CompareColumn {
   steps: Record<string, { runs: number; avgMs: number; p90Ms: number; avgUsd: number; errors: number }>;
 }
 
+/** Whole-pipeline totals of work items (not branches); done and failed are the last 24 hours. */
+export interface LiveSummary {
+  active: number;
+  running: number;
+  waiting: number;
+  needsYou: number;
+  done24h: number;
+  failed24h: number;
+}
+
 export interface Live {
+  /** Item totals for the Live strip; absent from an older engine. */
+  summary?: LiveSummary;
   /** The saved build: its label is major.minor.build. */
   version?: { version: number; label: string } | null;
   live: Record<string, Record<string, number>>;

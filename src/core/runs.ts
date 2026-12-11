@@ -488,6 +488,30 @@ export class Runs {
     return out;
   }
 
+  /**
+   * Whole-pipeline totals for the canvas's Live strip. Counts work items (`work` rows), never branches,
+   * so an item split across steps counts once. Active = running + waiting + needsYou, the same filter as
+   * Overview's In flight. Done and failed are items that finished in the last 24 hours.
+   */
+  liveSummary(pipeline: string, isRunning: (id: number) => boolean, now = this.now()) {
+    const act = this.db
+      .prepare(`SELECT id, stage FROM work WHERE pipeline = ? AND graph_version IS NOT NULL AND stage IN ('running','needs_you')`)
+      .all(pipeline) as { id: number; stage: string }[];
+    let needsYou = 0;
+    let running = 0;
+    let waiting = 0;
+    for (const r of act) {
+      if (r.stage === "needs_you") needsYou++;
+      else if (isRunning(r.id)) running++;
+      else waiting++;
+    }
+    const fin = this.db
+      .prepare(`SELECT stage, COUNT(*) n FROM work WHERE pipeline = ? AND graph_version IS NOT NULL AND stage IN ('done','failed') AND updated_at >= ? GROUP BY stage`)
+      .all(pipeline, now - 86_400_000) as { stage: string; n: number }[];
+    const n = (stage: string) => fin.find((r) => r.stage === stage)?.n ?? 0;
+    return { active: act.length, running, waiting, needsYou, done24h: n("done"), failed24h: n("failed") };
+  }
+
   /** Live items per step and status: each item once (oldest branch first), its branch count, capped. */
   liveItems(pipeline: string, cap = 10) {
     const rows = this.db

@@ -223,6 +223,8 @@ describe("pausing one pipeline", () => {
     expect([live.paused, live.pausedBy]).toEqual([false, null]);
     const row2 = (await res(run, "pipeline.overview")).result.find((r: { id: string }) => r.id === "pw");
     expect([row2.paused, row2.held]).toEqual([false, false]);
+    expect(live.summary.active).toBe(row2.inFlight);
+    expect(live.summary.needsYou).toBe(row2.needsYou);
   });
 });
 
