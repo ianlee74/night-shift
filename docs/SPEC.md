@@ -750,6 +750,7 @@ settings and the disk the transcripts use; CLI: `ns retention [days] [--logs day
 - `npm run dist` builds a per-user NSIS installer into `dist/`.
   - The installer adds `resources\bin` (`ns.cmd`) to the user's PATH and removes it on uninstall.
   - Bundled skills go in `resources\skills`.
+  - `LICENSE.txt` and `THIRD-PARTY-NOTICES.md` go in `resources` through `extraResources`. `npm run notices` generates the notices from `package-lock.json` and `node_modules`; `test/third-party-notices.test.ts` fails when they are stale.
 - The updater (`UpdateController`, `src/main/update-state.ts`) always checks the GitHub release
   feed (`ianlee74/night-shift`). `update.auto` gates the background download and the idle
   install (only when nothing is running). Update Now in the title bar runs

@@ -14,7 +14,7 @@ describe("rules", () => {
     expect(testRule("result.blocked == false", env({ result: { blocked: false } }))).toBe(true);
     expect(testRule("result.blocked == false", env({ result: { blocked: true } }))).toBe(false);
     expect(testRule("len(labels) >= 2", env({ labels: ["a", "b"] }))).toBe(true);
-    expect(testRule("lower(app) == 'harbor'", env({ app: "harbor" }))).toBe(true);
+    expect(testRule("lower(app) == 'harbor'", env({ app: "Harbor" }))).toBe(true);
     expect(testRule("exists(missing)", env({}))).toBe(false);
   });
 
