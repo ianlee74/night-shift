@@ -85,6 +85,7 @@ export interface Trigger {
   changedItems?: "ignore" | "new" | "append";
   whenBack?: "new" | "ignore";
   hidePrevious?: boolean;
+  untrusted?: "skip" | "ask" | "take";
   everySec?: number;
   at?: string[];
   days?: string[];
@@ -136,6 +137,8 @@ export interface TriggerTimes {
   held?: boolean;
   /** The connection the saved trigger watches. */
   connector?: string;
+  /** What its last check skipped because the authors can't write to the repo. */
+  skipped?: { count: number; sample: { ref: string; author: string }[] };
 }
 
 export interface LiveItem {

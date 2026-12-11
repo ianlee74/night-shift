@@ -21,6 +21,9 @@ pipelines:
       bugs and features about App A are checked against what's already reported, then fixed now
       (severe ones) or put on the backlog. Anything else gets a polite "sorry". Its project needs
       org/app-a (its local checkout, up to open PR) and org/app-b, and the Slack connection.
+      On a public repo, issues opened by people who can't write to it are skipped unless someone
+      who can labels them "needs-triage"; change "From people who can't write to the repo" on the
+      GitHub trigger to ask you first or to take them.
     triggers:
       - { id: slack, name: "Slack #ask-bot", kind: connector, connector: slack, query: { channels: ["#ask-bot"] }, x: 0, y: 220 }
       - { id: issues, name: New App A issues, kind: connector, connector: github, query: { search: "repo:org/app-a label:needs-triage" }, x: 0, y: 660 }

@@ -14,7 +14,7 @@ import "./work.css";
  */
 
 /** What a need is, from its `worker` ("<kind>:<step>"). */
-const KINDS: Record<string, string> = { error: "A step failed", decide: "Pick the way on", repeat: "It came back", fn: "A step asks", ask: "Ask me" };
+const KINDS: Record<string, string> = { error: "A step failed", decide: "Pick the way on", repeat: "It came back", trust: "From someone who can't write to the repo", fn: "A step asks", ask: "Ask me" };
 const kindOf = (n: Need) => n.worker.split(":")[0] ?? "";
 const stepOf = (n: Need) => n.worker.split(":").slice(1).join(":");
 

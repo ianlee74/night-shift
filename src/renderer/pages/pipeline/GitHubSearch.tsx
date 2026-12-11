@@ -31,12 +31,13 @@ type Part = { kind: "kind" } | { kind: "state" } | { kind: "where" } | { kind: "
 
 interface Preview {
   count: number;
-  items: { ref: string; title: string; url: string | null; data: { labels?: string[]; kind?: string } | null }[];
+  skipped?: number;
+  items: { ref: string; title: string; url: string | null; data: { labels?: string[]; kind?: string } | null; wouldDo?: "take" | "skip" | "ask"; because?: string }[];
 }
 
 const GROUPS = ["Labels", "People", "Planning", "Pull requests", "Dates", "Activity", "Text", "More"] as const;
 
-export function GitHubSearch(props: { value: string; onChange(q: string): void; connector: string; pipeline: string; edit: boolean; itemData?: Record<string, string> | null; host?: Host; /** The query's other settings (e.g. a WIQL condition), sent with Matches now. */ rest?: Record<string, unknown> }) {
+export function GitHubSearch(props: { value: string; onChange(q: string): void; connector: string; pipeline: string; edit: boolean; itemData?: Record<string, string> | null; host?: Host; /** The trigger's setting for items by people who can't write to the repo. */ untrusted?: "skip" | "ask" | "take"; /** The query's other settings (e.g. a WIQL condition), sent with Matches now. */ rest?: Record<string, unknown> }) {
   const host: Host = props.host ?? "github";
   const ado = host === "azure-devops";
   const advanced = isAdvanced(props.value);
@@ -162,7 +163,7 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
         </span>
       </div>
 
-      <Matches query={props.value} rest={props.rest} connector={props.connector} pipeline={props.pipeline} auto={props.edit} />
+      <Matches query={props.value} rest={props.rest} connector={props.connector} pipeline={props.pipeline} untrusted={props.untrusted} auto={props.edit} />
 
       {props.itemData && (
         <details className="gs-fields">
@@ -186,7 +187,7 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
   );
 }
 
-function Matches(props: { query: string; rest?: Record<string, unknown>; connector: string; pipeline: string; auto: boolean }) {
+function Matches(props: { query: string; rest?: Record<string, unknown>; connector: string; pipeline: string; untrusted?: "skip" | "ask" | "take"; auto: boolean }) {
   const [res, setRes] = useState<Preview | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -194,7 +195,7 @@ function Matches(props: { query: string; rest?: Record<string, unknown>; connect
   const run = () => {
     const n = ++seq.current;
     setBusy(true);
-    call<Preview>("trigger.preview", { connector: props.connector, pipeline: props.pipeline, query: { ...props.rest, search: props.query }, limit: 5 })
+    call<Preview>("trigger.preview", { connector: props.connector, pipeline: props.pipeline, query: { ...props.rest, search: props.query }, untrusted: props.untrusted, limit: 5 })
       .then((r) => n === seq.current && (setRes(r), setErr(null)))
       .catch((e: Error) => n === seq.current && (setErr(e.message), setRes(null)))
       .finally(() => n === seq.current && setBusy(false));
@@ -206,7 +207,7 @@ function Matches(props: { query: string; rest?: Record<string, unknown>; connect
     const t = setTimeout(run, 1500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.query, JSON.stringify(props.rest ?? {}), props.connector, props.pipeline]);
+  }, [props.query, JSON.stringify(props.rest ?? {}), props.connector, props.pipeline, props.untrusted]);
   return (
     <div className="gs-matches" data-testid="gs-matches">
       <div className="gs-row">
@@ -223,6 +224,11 @@ function Matches(props: { query: string; rest?: Record<string, unknown>; connect
         <div key={i.ref} className="gs-match">
           <span className="mono dim small">{i.ref.replace(/^[^/]+\//, "")}</span>
           <span className="gs-match-title">{i.title}</span>
+          {i.wouldDo && i.wouldDo !== "take" && (
+            <span className="small bad" title={i.because} data-testid="gs-match-trust">
+              {i.wouldDo === "skip" ? "skipped" : "asks you first"}: {i.because}
+            </span>
+          )}
           <span className="gs-labels">
             {(i.data?.labels ?? []).slice(0, 3).map((l) => (
               <span key={l} className="gs-label">

@@ -5,7 +5,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z, type ZodType } from "zod";
 import { DEFAULT_RUN_TOOLS } from "../providers/claude-code.js";
-import type { Answer, FunctionCtx, FunctionModule, FunctionResult, IntakeItem, Link, McpServer, ProposedAction, RunEvent, RunSkill, ToolCall, UndoCall } from "../sdk/index.js";
+import type { Answer, CallOrigin, FunctionCtx, FunctionModule, FunctionResult, IntakeItem, Link, McpServer, ProposedAction, RunEvent, RunSkill, ToolCall, UndoCall } from "../sdk/index.js";
 import { AiGateway, ProviderBlocked, type CallMeta, type RouteReq } from "./ai.js";
 import { BRIDGE_SERVER, Bridges, type OwnTools } from "./bridge.js";
 import type { BridgeTool } from "../bridge/mcp.js";
@@ -86,7 +86,7 @@ type StepOut =
   | { kind: "needs"; type: NeedsType; question: string; choices?: string[]; actions?: ProposedAction[]; result?: unknown };
 
 /** Whose question it is: an Ask me step, an AI that couldn't decide, an error, a module function, a returning schedule key. */
-type NeedsType = "ask" | "decide" | "error" | "fn" | "repeat";
+type NeedsType = "ask" | "decide" | "error" | "fn" | "repeat" | "trust";
 const RETRY = "Retry";
 const STOP = "Stop branch";
 
@@ -188,6 +188,8 @@ export class Engine {
     this.gateway.onUndo = (workId, connector, _tool, hints) => {
       for (const h of hints) this.recordCreated(workId, { connector, ref: `${h.tool} ${JSON.stringify(h.input)}`, title: h.summary, role: "change", created: true, undo: { tool: h.tool, input: h.input, summary: h.summary } });
     };
+    // What a tool call knows about the item it is for, so a connector can hold back text from people who can't write to a public repo.
+    this.gateway.originOf = (workId) => this.originOf(workId);
     this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock, d.home);
     this.ai.migrateChains();
     migrateGitHubRepos(this.store, this.log);
@@ -272,14 +274,31 @@ export class Engine {
 
   /** What the validator needs to know about this install: connections and functions. */
   checkContext(): CheckContext {
-    const connectors = new Map<string, { type: string; replyable: boolean; reactable: boolean; trigger: boolean }>();
-    for (const c of this.store.listConfig("connector")) {
-      const t = this.d.registry.connectors.get(c.type);
-      connectors.set(c.id, { type: c.type, replyable: !!t?.replyable, reactable: !!t?.reactable, trigger: !!t?.intakeQuery || c.type === "folder" || c.type === "mcp" || c.type === "script" });
-    }
+    const connectors = new Map<string, CheckContext["connectors"] extends Map<string, infer V> ? V : never>();
+    for (const c of this.store.listConfig("connector")) connectors.set(c.id, this.connectorInfo(c.type));
     const functions = new Map<string, { kind: string; outputs: string[] }>();
     for (const [name, f] of this.d.registry.functions) functions.set(name, { kind: f.step, outputs: f.outputs });
-    return { connectors, functions, missingSkills: (picks) => this.plugins.resolve(picks).missing };
+    return {
+      connectors,
+      functions,
+      missingSkills: (picks) => this.plugins.resolve(picks).missing,
+      repoVisibility: (pipeline, trigger) => {
+        const pub = this.runs.triggerPublic(pipeline, trigger);
+        return pub === null ? "unknown" : pub ? "public" : "private";
+      },
+    };
+  }
+
+  private connectorInfo(type: string) {
+    const t = this.d.registry.connectors.get(type);
+    return {
+      type,
+      replyable: !!t?.replyable,
+      reactable: !!t?.reactable,
+      trigger: !!t?.intakeQuery || type === "folder" || type === "mcp" || type === "script",
+      codeHost: !!t?.codeHost,
+      trustGate: !!t?.trustGate,
+    };
   }
 
   /** Checks a pipeline; `extra` are connections about to be made with it (an import's own). */
@@ -288,8 +307,7 @@ export class Engine {
     const ctx = this.checkContext();
     for (const c of extra) {
       if (ctx.connectors.has(c.id)) continue;
-      const t = this.d.registry.connectors.get(c.type);
-      ctx.connectors.set(c.id, { type: c.type, replyable: !!t?.replyable, reactable: !!t?.reactable, trigger: !!t?.intakeQuery || c.type === "folder" || c.type === "mcp" || c.type === "script" });
+      ctx.connectors.set(c.id, this.connectorInfo(c.type));
     }
     const problems = checkPipeline(p, ctx);
     // A pipeline in a project with a workspace may use only the project's connections.
@@ -1745,11 +1763,12 @@ ${shape}`,
    */
   triggerTimes(p: PipelineConfig) {
     const now = this.clock();
-    const out: Record<string, { last: number | null; next: number | null; checking: boolean; live: boolean; held: boolean; connector?: string }> = {};
+    const out: Record<string, { last: number | null; next: number | null; checking: boolean; live: boolean; held: boolean; connector?: string; skipped?: { count: number; sample: { ref: string; author: string }[] } }> = {};
     for (const t of p.triggers) {
       const last = this.runs.triggerState(p.id, t.id).last_poll;
       const live = t.kind === "connector" && !!t.connector && this.gateway.liveIntake(t.connector, p.id);
-      out[t.id] = { last, next: nextCheck(t, last, now), checking: this.polling.has(`${p.id}:${t.id}`), live, held: this.heldByLimit(p, t), ...(t.connector ? { connector: t.connector } : {}) };
+      const sk = this.skipped.get(`${p.id}:${t.id}`);
+      out[t.id] = { last, next: nextCheck(t, last, now), checking: this.polling.has(`${p.id}:${t.id}`), live, held: this.heldByLimit(p, t), ...(t.connector ? { connector: t.connector } : {}), ...(sk ? { skipped: { count: sk.count, sample: sk.sample.map(({ ref, author }) => ({ ref, author })) } } : {}) };
     }
     return out;
   }
@@ -1770,8 +1789,11 @@ ${shape}`,
     const limit = this.store.getConfig("pipeline", p.id) ?? p;
     const whole = this.sameScope(p, t);
     let left = false;
-    for (const item of r.items) if (this.take(p, t, item, all || this.hasSpace(limit)) === "left") left = true;
     const key = `${p.id}:${t.id}`;
+    this.skipped.delete(key);
+    for (const item of r.items) if (this.take(p, t, item, all || this.hasSpace(limit)) === "left") left = true;
+    if (r.public !== undefined) this.runs.setTriggerPublic(p.id, t.id, r.public);
+    this.noteSkipped(p, t, key);
     this.setLeft(key, left ? (this.leftBehind[key] ?? now) : null);
     if (whole && r.complete === true) this.store.noteMissing(p.id, t.connector!, t.id, new Set(r.items.map((i) => i.ref)));
     // With some left, the next check starts where this one did, so it finds them again if they still match.
@@ -1802,6 +1824,27 @@ ${shape}`,
     return false;
   }
 
+  /** Per trigger ("pipeline:trigger"): what its last check skipped because the authors can't write to the repo. */
+  private readonly skipped = new Map<string, { count: number; sample: { ref: string; author: string; repo: string }[] }>();
+
+  private countSkip(p: PipelineConfig, t: Trigger, item: IntakeItem) {
+    const key = `${p.id}:${t.id}`;
+    const s = this.skipped.get(key) ?? { count: 0, sample: [] };
+    s.count++;
+    if (s.sample.length < 5) s.sample.push({ ref: item.ref, author: item.trust?.author ?? "", repo: (item.data as { repo?: string } | undefined)?.repo ?? "" });
+    this.skipped.set(key, s);
+  }
+
+  /** After a check: Needs attention says items were skipped (until a check skips nothing). */
+  private noteSkipped(p: PipelineConfig, t: Trigger, key: string) {
+    const k = `trigger:${key}:untrusted`;
+    const s = this.skipped.get(key);
+    if (!s) return void this.attention.delete(k);
+    const repos = [...new Set(s.sample.map((x) => x.repo).filter(Boolean))].join(", ") || "the repo";
+    const text = `${p.name}: ${t.name ?? t.id}: ${s.count} ${s.count === 1 ? "item" : "items"} skipped because their authors can't write to ${repos}. Change "From people who can't write to the repo" to take them or ask about them.`;
+    this.attention.set(k, { at: this.attention.get(k)?.at ?? this.clock(), text });
+  }
+
   /** Takes in what a check found, if it's new. Without `space`, new work is "left" at the source for a later check. */
   private take(p: PipelineConfig, t: Trigger, item: IntakeItem, space: boolean): "left" | void {
     const connector = t.connector!;
@@ -1809,6 +1852,8 @@ ${shape}`,
     // What this pipeline made itself (its own reply, its own issue) never comes back in as new work.
     if (this.runs.madeHere(p.id, connector, item.ref)) return this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, 0);
     const seen = this.store.seen(seenKey, connector, item.ref);
+    // Text edited on the source after it was taken: the item keeps the text it took (there is no version to say it changed).
+    if (seen?.work_id && item.trust) this.noteEdit(seen.work_id, item);
     // Only the trigger that took it notices it left; another trigger that finds it treats it as seen.
     if (seen?.left_at != null && seen.trigger === t.id) return this.cameBack(p, t, item, seen.work_id ?? 0, space);
     // Answered at the source (the bot already replied in the thread): never new work. Nothing is
@@ -1828,13 +1873,135 @@ ${shape}`,
         return;
       }
     }
+    const gate = this.gate(p, t, item);
+    // Skipped: not marked seen either, so it's taken later if a person who can write labels it.
+    if (gate.mode === "skip") return this.countSkip(p, t, item);
     if (!space) return "left";
     const fields: Record<string, unknown> = {};
     for (const [f, path_] of Object.entries(t.save)) fields[f] = pick(item, path_);
     this.store.tx(() => {
-      const id = this.newItem(p, t, { connector, ref: item.ref, url: item.url, title: item.title, body: item.body, data: item.data, fields });
+      const id = this.newItem(p, t, { connector, ref: item.ref, url: item.url, title: item.title, body: item.body, data: gate.data(item.data), fields, trust: gate.trust, approvedAt: gate.approvedAt, hold: gate.mode === "ask" });
       this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, id, t.id);
+      if (gate.mode === "ask") this.askToTake(id, item);
     });
+  }
+
+  // ───────────────────────── who wrote it ─────────────────────────
+
+  /** Whether a write made at `at` for an item was made while its text was nobody's OK (an untrusted stranger's, not yet approved). */
+  private taintedAt(r: { trust: WorkRow["trust"]; approvedAt: number | null }, at: number): boolean {
+    return r.trust === "untrusted" || (r.trust === "approved" && r.approvedAt !== null && at < r.approvedAt);
+  }
+
+  /**
+   * Whether something Night Shift itself posted was made for an item nobody had OK'd at the time, so it
+   * may carry a stranger's text. `unknown` is the answer when Night Shift has no record of making it:
+   * with a sign-in that acts as the owner that is the owner's own doing, otherwise it can't be told.
+   */
+  private ownTaint(what: { ref: string; commentId?: number }, unknown: boolean): boolean {
+    const calls =
+      what.commentId !== undefined
+        ? [...this.runs.callsMaking(["comment"], "id", what.commentId), ...this.runs.callsMaking(["reply"], "ref", `${what.ref}#comment-${what.commentId}`)]
+        : this.runs.callsMaking(["create_issue", "create_pr"], "ref", what.ref);
+    if (calls.length) return calls.some((c) => c.workId !== null && this.taintedAt(c, c.at));
+    if (what.commentId === undefined) {
+      const made = this.runs.madeFor(what.ref);
+      if (made.length) return made.some((m) => m.trust === "untrusted");
+    }
+    return unknown;
+  }
+
+  /** What a tool call for an item needs to know about it: how its text was trusted when it was taken in (see CallOrigin). */
+  private originOf(workId: number): CallOrigin | undefined {
+    const w = this.store.work(workId);
+    if (!w) return undefined;
+    // Items taken in before this check existed count as approved from when they were taken in: later text by strangers is still held back.
+    const legacy = w.trust === null;
+    return {
+      ref: w.origin_ref,
+      title: w.title,
+      body: w.description,
+      trust: legacy ? "approved" : w.trust,
+      approvedAt: legacy ? w.created_at : w.approved_at,
+      takenAt: w.created_at,
+      tainted: ({ ref, commentId, actsAsOwner }) => this.ownTaint({ ref, commentId }, !actsAsOwner),
+    };
+  }
+
+  /**
+   * Decides whether an intake item's text is trusted (see IntakeTrust) and what the trigger does about it.
+   * `trust` is what the item is stored with; `mode` is what to do: take it, skip it or take it held for your OK.
+   * Items from connections with no trust gate are never held back.
+   */
+  gate(p: PipelineConfig, t: Trigger, item: IntakeItem): { mode: "take" | "skip" | "ask"; trust: WorkRow["trust"]; approvedAt: number | null; reason?: string; data: (d: unknown) => unknown } {
+    const tr = item.trust;
+    if (!tr) return { mode: "take", trust: null, approvedAt: null, data: (d) => d };
+    const mark = (trusted: boolean) => (d: unknown) => (d && typeof d === "object" && !Array.isArray(d) ? { ...(d as Record<string, unknown>), trusted } : d);
+    const ok = (trust: "trusted" | "labelled", approvedAt: number | null = null) => ({ mode: "take" as const, trust, approvedAt, data: mark(true) });
+    // 1. its author can write to the repo (and isn't Night Shift's own sign-in)
+    if (tr.authorTrusted && !tr.self) return ok("trusted");
+    // 2. Night Shift's own sign-in: trusted unless Night Shift made it from text nobody had OK'd
+    if (tr.self && !this.ownTaint({ ref: item.ref }, false)) return ok("trusted");
+    // 3. a person who can write labelled it, and it hasn't been edited since
+    if (tr.requiredLabels > 0) {
+      let latest = 0;
+      let every = true;
+      for (let g = 0; g < tr.requiredLabels && every; g++) {
+        const passing = tr.labels.filter((l) => l.group === g && ((l.trusted && !l.self) || (l.self && this.selfLabelPasses(item.ref, l, tr.actsAsOwner))));
+        if (!passing.length) every = false;
+        for (const l of passing) latest = Math.max(latest, Date.parse(l.at));
+      }
+      // An edit after the labels takes their word back.
+      const edited = tr.editedAt !== null && Date.parse(tr.editedAt) > latest;
+      if (every && !edited) return ok("labelled", latest);
+    }
+    const mode = t.untrusted ?? (tr.public ? "skip" : "take");
+    const reason = `Opened by ${tr.author}, who can't write to ${(item.data as { repo?: string } | undefined)?.repo ?? "the repo"}.`;
+    return { mode, trust: "untrusted", approvedAt: null, reason, data: mark(false) };
+  }
+
+  /** A label Night Shift's own sign-in added: it passes when Night Shift added it for an item somebody trusted, or when nobody but the owner could have (a sign-in that acts as the owner). */
+  private selfLabelPasses(ref: string, l: { label: string; at: string }, actsAsOwner: boolean): boolean {
+    const at = Date.parse(l.at);
+    const near = this.runs
+      .labelledByUs(ref, l.label)
+      .filter((c) => Math.abs(c.at - at) <= 10 * 60_000)
+      .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
+    if (!near) return actsAsOwner;
+    return near.workId === null || !this.taintedAt(near, near.at);
+  }
+
+  /** The held item waits for your OK: Needs you asks whether to take it in. */
+  private askToTake(id: number, item: IntakeItem) {
+    const b = this.runs.branches(id)[0];
+    if (!b) return;
+    const repo = (item.data as { repo?: string } | undefined)?.repo ?? "the repo";
+    const nid = this.store.addNeeds(id, "trust" as Stage, `trust:${item.ref}`, `Opened by ${item.trust?.author ?? "someone"}, who can't write to ${repo}. Take it in?`, ["Take it", "Skip"], []);
+    this.store.move(id, "needs_you", {}, `Opened by someone who can't write to ${repo}; waiting for your go-ahead.`);
+    this.publish("needs.changed", { id: nid, workId: id });
+  }
+
+  /** A person's OK: an item whose text was an untrusted stranger's is vouched for from now on. */
+  private approveText(w: WorkRow) {
+    if (w.trust !== "untrusted") return;
+    this.runs.setTrust(w.id, "approved", this.clock());
+    try {
+      const d = w.origin_data ? (JSON.parse(w.origin_data) as Record<string, unknown>) : null;
+      if (d && typeof d === "object") this.store.update(w.id, { origin_data: JSON.stringify({ ...d, trusted: true }) });
+    } catch {
+      // the data stays as it was
+    }
+  }
+
+  /** An open item's source text changed on GitHub: say so once, and keep the text it took. */
+  private noteEdit(workId: number, item: IntakeItem) {
+    const w = this.store.work(workId);
+    if (!w || FINAL.has(w.stage) || !w.trust || w.trust === "trusted" || !item.trust) return;
+    const mine = createHash("sha256").update(`${w.title}\n${w.description}`).digest("hex").slice(0, 16);
+    const s = this.state(workId, "$trust");
+    if (item.trust.textHash === mine || item.trust.textHash === s.get<string>("hash")) return;
+    s.set("hash", item.trust.textHash);
+    this.store.event(workId, "note", `Edited on GitHub${item.trust.editedBy ? ` by ${item.trust.editedBy}` : ""} after it was taken; Night Shift keeps using the text it took.`);
   }
 
   /**
@@ -1856,12 +2023,16 @@ ${shape}`,
     const type = this.d.registry.connectors.get(this.store.getConfig("connector", connector)?.type ?? "");
     const rule = t.whenBack ?? (type?.wholeResults ? "new" : "ignore");
     if (rule === "ignore" || item.answered) return this.store.markBack(p.id, connector, item.ref);
+    // It runs again as a new item made from the source as it is now, so its author's trust is asked again.
+    const gate = this.gate(p, t, item);
+    if (gate.mode === "skip") return this.countSkip(p, t, item);
     if (!space) return "left";
     const fields: Record<string, unknown> = {};
     for (const [f, path_] of Object.entries(t.save)) fields[f] = pick(item, path_);
     this.store.tx(() => {
-      const id = this.newItem(p, t, { connector, ref: item.ref, url: item.url, title: item.title, body: item.body, data: item.data, fields });
+      const id = this.newItem(p, t, { connector, ref: item.ref, url: item.url, title: item.title, body: item.body, data: gate.data(item.data), fields, trust: gate.trust, approvedAt: gate.approvedAt, hold: gate.mode === "ask" });
       this.store.markSeen(p.id, connector, item.ref, item.version ?? null, id, t.id);
+      if (gate.mode === "ask") this.askToTake(id, item);
       if (prev) {
         this.store.event(prev.id, "note", `It left the trigger's search and came back: run again as #${id}.`);
         this.store.event(id, "note", `Run again from #${prev.id}: it left the trigger's search and came back.`);
@@ -1911,11 +2082,11 @@ ${shape}`,
     );
   }
 
-  private newItem(p: PipelineConfig, t: Trigger, o: { connector: string; ref: string; url?: string; title: string; body?: string; data?: unknown; fields: Record<string, unknown>; force?: boolean; hold?: boolean }): number {
+  private newItem(p: PipelineConfig, t: Trigger, o: { connector: string; ref: string; url?: string; title: string; body?: string; data?: unknown; fields: Record<string, unknown>; force?: boolean; hold?: boolean; trust?: WorkRow["trust"]; approvedAt?: number | null }): number {
     const g = normalize(p);
     const version = this.runs.versionOf(g);
     const first = targets(g, t.id).map((step) => ({ step, via: `${t.id}:` }));
-    const id = this.runs.createItem({ pipeline: p.id, version, trigger: t.id, connector: o.connector, ref: o.ref, url: o.url, title: o.title, body: o.body, data: o.data, fields: o.fields, first: [] });
+    const id = this.runs.createItem({ pipeline: p.id, version, trigger: t.id, connector: o.connector, ref: o.ref, url: o.url, title: o.title, body: o.body, data: o.data, fields: o.fields, first: [], trust: o.trust, approvedAt: o.approvedAt });
     if (o.force) this.store.update(id, { force: FORCE });
     const pinned = this.graphOf(this.store.work(id)!)!;
     this.startBranches(id, pinned, first.map((f) => f.step), `${t.id}:`);
@@ -2044,6 +2215,19 @@ ${shape}`,
       this.publish("needs.changed", { workId: w.id });
       return;
     }
+    if (type === "trust") {
+      // Your OK at intake: an item by someone who can't write to the repo is taken in, from now on vouched for by you.
+      this.store.tx(() => {
+        this.store.resolveNeeds(needsId, "answered", a);
+        this.store.consumeNeeds(needsId);
+        if (a.choice === "Skip") return this.finish(w.id, "done", "skipped", "You skipped it.");
+        this.approveText(w);
+        for (const b of this.runs.branches(w.id)) if (b.status === "paused") this.runs.setBranch(b.id, { status: "ready", released: 1, reason: null });
+        this.store.move(w.id, "running", { reason: null }, "You said to take it in.");
+      });
+      this.publish("needs.changed", { workId: w.id });
+      return;
+    }
     const b = branchId ? this.runs.branch(branchId) : undefined;
     if (!b || b.status !== "needs_you") throw new Error("That question's branch has moved on");
     const g = this.graphOf(w)!;
@@ -2073,6 +2257,8 @@ ${shape}`,
       } else {
         const sr = this.runs.startStep({ workId: w.id, branchId: b.id, pipeline: w.pipeline, step: step.id, kind: step.kind, attempt: 1, version: w.graph_version, input: { answer: a } });
         this.runs.endStep(sr, { status: "ok", output: a.choice ?? null, result: a });
+        // Answering an Ask me is a person's OK of the item as it is now (any choice): text by strangers after this is held back again.
+        if (type === "ask") this.approveText(w);
         const cnt = answered?.filter((x) => x.answer.length).length;
         this.store.event(w.id, "needs", `You answered ${step.name}: ${a.choice}${cnt ? ` (${cnt} answer${cnt === 1 ? "" : "s"})` : a.text ? ` (${a.text})` : ""}`);
         this.route(w, b, step, a.choice!);

@@ -25,6 +25,8 @@ export interface InspectorCtx {
   codeHost?(type: string): boolean;
   /** Whether a connector type's checks return every match, so its triggers can notice items leaving and coming back. */
   wholeResults?(type: string): boolean;
+  /** Its triggers have the setting for items by people who can't write to the repo. */
+  trustGate?(type: string): boolean;
   /** Whether a connector type can hide what an earlier run posted (GitHub: minimize its comments). */
   hideable?(type: string): boolean;
   edit: boolean;
@@ -920,6 +922,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
           onChange={(search) => set({ query: { ...withoutLegacy(t.query), [searchKey]: search } })}
           connector={conn.id}
           pipeline={ctx.pipeline.id}
+          untrusted={t.untrusted}
           edit={ctx.edit}
           itemData={ctx.itemData?.(conn.type) ?? null}
           host={conn.type === "azure-devops" ? "azure-devops" : "github"}
@@ -970,6 +973,16 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                 <select value={t.whenBack ?? "new"} onChange={(e) => set({ whenBack: e.target.value === "new" ? undefined : (e.target.value as Trigger["whenBack"]) })}>
                   <option value="new">Run it again as a new item</option>
                   <option value="ignore">Ignore it</option>
+                </select>
+              </Field>
+            )}
+            {conn && ctx.trustGate?.(conn.type) && (
+              <Field label="From people who can't write to the repo" help="An item opened by someone without write access to its repo, and not labelled by someone who has it. Left as it is, they are skipped in a public repo and taken in a private one. A skipped item is taken later if a person who can write labels it.">
+                <select value={t.untrusted ?? ""} onChange={(e) => set({ untrusted: (e.target.value || undefined) as Trigger["untrusted"] })} data-testid="untrusted">
+                  <option value="">Skip them in a public repo, take them in a private one</option>
+                  <option value="skip">Skip them</option>
+                  <option value="ask">Ask me first</option>
+                  <option value="take">Take them</option>
                 </select>
               </Field>
             )}

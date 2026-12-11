@@ -1,5 +1,6 @@
 import { BUILT_IN_OUTPUTS, ITEM_FIELDS, outputsOf, type Edge, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import { RuleError, ruleRefs, templateRefs, valueRefs } from "./rules.js";
+import { reposIn } from "../shared/github-search.js";
 
 /**
  * Checks a pipeline graph. One checker serves the canvas (as you draw), import and Start:
@@ -15,12 +16,17 @@ export interface Problem {
 
 export interface CheckContext {
   /** Connections that exist, with whether their items can be replied to. */
-  connectors: Map<string, { type: string; replyable: boolean; reactable?: boolean; trigger: boolean }>;
+  connectors: Map<string, { type: string; replyable: boolean; reactable?: boolean; trigger: boolean; /** A code host (GitHub, Azure DevOps). */ codeHost?: boolean; /** Its triggers have the setting for items by people who can't write to the repo. */ trustGate?: boolean }>;
+  /** Whether the repos a trigger's last check searched are public. Left out: unknown. */
+  repoVisibility?(pipeline: string, trigger: string): "public" | "private" | "unknown";
   /** Module functions installed, by "module/function", with their step kind and outputs. */
   functions: Map<string, { kind: string; outputs: string[] }>;
   /** The picks in a step's `skills` that no installed plugin has. Left out: skills aren't checked. */
   missingSkills?(picks: string[]): string[];
 }
+
+/** GitHub tools a schedule trigger may read that give no text written by other people (they list repos and labels). */
+const READS_NO_ITEM_TEXT = new Set(["repos", "account_repos", "repo_info", "list_labels", "list_issue_types"]);
 
 /** Built-in action functions. */
 export const BUILT_IN_FUNCTIONS = {
@@ -304,6 +310,25 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       if (!t) continue;
       const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
       if (t.kind === "schedule" || (c && !c.reactable)) err(`"${s.name}" reacts to the source, but items from "${t.id}" can't take an emoji reaction.`, s.id);
+    }
+  }
+
+  // ── text from people who can't write to a public repo, reaching an agent that edits files or a write with no Ask me between ──
+  for (const t of p.triggers) {
+    const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
+    if (!c) continue;
+    const mayTakeStrangers =
+      (t.kind === "connector" && !!c.trustGate && t.untrusted === "take") || (t.kind === "schedule" && !!t.tool && !!c.codeHost && !READS_NO_ITEM_TEXT.has(t.tool));
+    if (!mayTakeStrangers) continue;
+    if ((ctx.repoVisibility?.(p.id, t.id) ?? "unknown") === "private") continue;
+    const repos = t.kind === "schedule" ? [String((t.input as { repo?: unknown } | undefined)?.repo ?? "")].filter(Boolean) : reposIn(String((t.query as { search?: unknown } | undefined)?.search ?? ""));
+    const where = repos.length ? repos.join(", ") : "the repo";
+    const start = p.edges.filter((e) => e.from === t.id).map((e) => e.to);
+    for (const id of reach(p, start, (s) => s.kind === "ask")) {
+      const s = steps.get(id);
+      if (!s) continue;
+      const what = s.kind === "build" && s.mode === "agent" && s.workspace?.type === "git" ? "this agent, which edits files," : s.kind === "action" ? "this action, which writes," : null;
+      if (what) warn(`Items from "${t.name ?? t.id}" can come from people who can't write to ${where}, and reach ${what} without an Ask me. Add an Ask me before it, or set the trigger to Skip them or Ask me first.`, s.id);
     }
   }
 

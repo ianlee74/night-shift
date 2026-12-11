@@ -140,7 +140,7 @@ describe("GitHub connector tools", () => {
     f.comment(A, 1, "A person's note", "player");
     expect(await impl.hide!({ ref: old.ref })).toBe(true);
     expect(f.writes).toContain(`minimize-comment ${old.ref.split("#comment-")[1]}`);
-    expect(((await impl.call("list_comments", { ref: `${A}#1` })) as { body: string }[]).map((c) => c.body)).toEqual(["A person's note"]);
+    expect(((await impl.call("list_comments", { ref: `${A}#1` })) as { comments: { body: string }[] }).comments.map((c) => c.body)).toEqual(["A person's note"]);
     // Not a comment, or gone: nothing to hide.
     expect(await impl.hide!({ ref: `${A}@night-shift/1` })).toBe(false);
     expect(await impl.hide!({ ref: `${A}#1#comment-999999` })).toBe(false);
@@ -153,13 +153,13 @@ describe("GitHub connector tools", () => {
     const body = "Taking this.\n<!-- nightshift:claim job=implement run=r instance=bot@x -->";
     f.comment(A, 1, body);
     expect(await impl.call("get_issue", { ref: "app#1" })).toMatchObject({ ref: `${A}#1`, title: "Crash", labels: ["bug"], isPR: false });
-    const comments = (await impl.call("list_comments", { ref: `${A}#1` })) as Record<string, unknown>[];
+    const comments = ((await impl.call("list_comments", { ref: `${A}#1` })) as { comments: Record<string, unknown>[] }).comments;
     expect(comments[0]).toMatchObject({ body, user: "bot" });
     expect(comments[0]).not.toHaveProperty("nightshift");
     expect(comments[0]).not.toHaveProperty("canWrite");
     f.perms.set("player", "read");
     f.comment(A, 1, "Me too", "player");
-    expect(((await impl.call("list_comments", { ref: `${A}#1`, access: true })) as { canWrite: boolean }[]).map((c) => c.canWrite)).toEqual([true, false]);
+    expect(((await impl.call("list_comments", { ref: `${A}#1`, access: true })) as { comments: { canWrite: boolean }[] }).comments.map((c) => c.canWrite)).toEqual([true, false]);
     await expect(impl.call("get_issue", { ref: "x/y#1" })).rejects.toThrow(/isn't an issue or PR in the project's repos/);
     expect(await impl.call("repos", {})).toEqual([
       { repo: A, short: "app", default: true, path: null, defaultBranch: "main" },

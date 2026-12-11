@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Access, ConnectorHandle, ConnectorImpl, ToolDef, UndoHint } from "../sdk/index.js";
+import type { Access, CallCtx, CallOrigin, ConnectorHandle, ConnectorImpl, ToolDef, UndoHint } from "../sdk/index.js";
 import type { ConnectorConfig } from "./config.js";
 import type { Registry } from "./modules.js";
 
@@ -93,6 +93,9 @@ export class Gateway {
 
   /** Told when a write for a work item says how to undo it (the result's `undo`). */
   onUndo?: (workId: number, connector: string, tool: string, hints: UndoHint[]) => void;
+
+  /** The item a call is for, as Night Shift took it in: connectors use it to hold back text from people outside a public repo. */
+  originOf?: (workId: number) => CallOrigin | undefined;
 
   /**
    * The running instance for a connector, created on first use. A pipeline that says what it uses
@@ -228,7 +231,7 @@ ${pipeline}` : id);
     if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
     if (t.access === "write" && p.dryRun) throw new GrantError(`Dry run: ${tool} on "${connector}" would write, so it was not run`);
     const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    const r = await this.logged({ workId: p.workId, stepRun: p.stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, p.pipeline).then((i) => i.call(tool, parsed, { workId: p.workId, worker: p.worker.id })));
+    const r = await this.logged({ workId: p.workId, stepRun: p.stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, p.pipeline).then((i) => i.call(tool, parsed, this.ctxFor(p.workId, p.worker.id))));
     if (t.access === "write" && p.workId !== undefined && r && typeof r === "object" && "undo" in r) {
       const { undo, ...rest } = r as { undo: unknown };
       const hints = (Array.isArray(undo) ? undo : [undo]).filter((h): h is UndoHint => !!h && typeof (h as UndoHint).tool === "string" && typeof (h as UndoHint).summary === "string");
@@ -251,7 +254,12 @@ ${pipeline}` : id);
   async callAsOwner(connector: string, tool: string, input: unknown, workId?: number, pipeline?: string, stepRun?: number): Promise<unknown> {
     const t = await this.tool(connector, tool, pipeline);
     const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    return this.logged({ workId, stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, pipeline).then((i) => i.call(tool, parsed, { workId, worker: "owner" })));
+    return this.logged({ workId, stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, pipeline).then((i) => i.call(tool, parsed, this.ctxFor(workId, "owner"))));
+  }
+
+  private ctxFor(workId: number | undefined, worker: string): CallCtx {
+    const origin = workId !== undefined ? this.originOf?.(workId) : undefined;
+    return { workId, worker, ...(origin ? { origin } : {}) };
   }
 
   /** Stores an image through a connector's `uploadImage` (not a tool), logged like a write tool call. */
