@@ -8,7 +8,10 @@ import { GraphCanvas } from "./GraphCanvas";
 import { heightOf, W } from "./geometry";
 import { autoArrange } from "./layout";
 import { ProjectChoiceField, projectFor, slugId, useProjectChoice } from "./parts";
+import { needsAnswer, SamplePicker } from "./SamplePicker";
 import { outputsOf, type Pipeline, type Problem } from "./types";
+import type { SampleAdded, SampleInfo } from "../../../shared/samples";
+import type { Workspace } from "../../../shared/workspace";
 import "./new-pipeline.css";
 
 /**
@@ -17,18 +20,11 @@ import "./new-pipeline.css";
  * Everything it makes arrives stopped.
  */
 
-export interface Example {
-  id: string;
-  title: string;
-  description: string;
-  yaml: string;
-}
-
 type Start = "assistant" | "example" | "empty" | "copy" | "import";
 
 const STARTS: { id: Start; title: string; hint: string }[] = [
   { id: "assistant", title: "Describe it to the Assistant", hint: "Say what you want, and the Assistant designs it with you." },
-  { id: "example", title: "Start from an example", hint: "A ready-made pipeline to adapt." },
+  { id: "example", title: "Start from a sample", hint: "Ready-made pipelines for common jobs. Each asks for what it needs." },
   { id: "empty", title: "Start empty", hint: "A blank canvas." },
   { id: "copy", title: "Copy a pipeline", hint: "From this or any project." },
   { id: "import", title: "Import a file", hint: "A pipeline file (YAML)." },
@@ -125,10 +121,32 @@ function Preview({ pipeline, empty, problems }: { pipeline: Pipeline | null; emp
   );
 }
 
+const ACCESS_NAME = { read: "Read", branch: "Branch", push: "Push", pr: "Open PR", merge: "Merge" } as const;
+
+/** One answer in the Review list, by its question's label. */
+function Answer({ label, value }: { label: string; value: string }) {
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>{value || "—"}</dd>
+    </>
+  );
+}
+
+/** What adding the sample does to its project, in a sentence. */
+function projectChangeText(change: NonNullable<SampleAdded["projectChange"]>, where: string, sample?: SampleInfo): string {
+  const repos = change.repos.map((r) => {
+    const access = sample?.inputs.find((i) => i.kind === "repo" && i.access)?.access;
+    return `${r.repo}${access ? ` (${ACCESS_NAME[access]})` : ""}${r.path ? `, with its checkout ${r.path}` : ""}`;
+  });
+  const things = repos.length ? repos.join("; ") : change.connectors.join(", ");
+  return change.boundary === "added" ? `Gives ${where} a boundary: what its pipelines use now, plus ${things}` : `Adds ${things} to ${where}`;
+}
+
 export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: string): void }) {
   const nav = useNav();
   const into = useProjectChoice();
-  const examples = useCall<Example[]>("example.list", {}, []);
+  const examples = useCall<SampleInfo[]>("example.list", {}, []);
   const all = useCall<Pipeline[]>("pipeline.list", {}, ["config.changed"]);
   const act = useAction();
   const imp = useImport(into.choice);
@@ -139,9 +157,18 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
   const [name, setName] = useState("");
   const [from, setFrom] = useState("");
   const [copyName, setCopyName] = useState("");
-  const [problems, setProblems] = useState<Problem[]>([]);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  /** What the last dry run of example.add said, and the answers it was for. */
+  const [dry, setDry] = useState<{ key: string; r: SampleAdded } | null>(null);
+  const project = useCall<{ name: string; workspace?: Workspace }>(into.choice && "id" in into.choice ? "project.show" : null, { id: into.choice && "id" in into.choice ? into.choice.id : "" }, ["config.changed"]);
 
   const example = examples.data?.find((x) => x.id === exId);
+  const pickSample = (id: string) => {
+    setExId(id);
+    setDry(null);
+    setAnswers(Object.fromEntries((examples.data?.find((x) => x.id === id)?.inputs ?? []).filter((i) => i.default !== undefined).map((i) => [i.id, i.default!])));
+  };
+  const answerKey = example && into.choice ? JSON.stringify([example.id, answers, into.choice]) : "";
   const source = all.data?.find((p) => p.id === from);
   const projectName = (id?: string) => into.projects.find((x) => x.id === id)?.name ?? id ?? "no project";
   const groups = useMemo(() => {
@@ -151,28 +178,35 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all.data, into.projects]);
 
-  // An example is checked as soon as it's picked, so what it needs shows beside its preview.
+  // A sample is added as a dry run 300 ms after its answers stop changing: it fills in the preview,
+  // lists the pipeline's problems and says which answers are wrong. Nothing is made.
   useEffect(() => {
-    setProblems([]);
-    if (!example) return;
+    if (!answerKey || start !== "example") return;
     let live = true;
-    call<{ pipelines: { problems: Problem[] }[] }>("pipeline.import", { yaml: example.yaml, dryRun: true })
-      .then((r) => live && setProblems(r.pipelines.flatMap((x) => x.problems)))
-      .catch(() => {});
+    const timer = setTimeout(() => {
+      call<SampleAdded>("example.add", { id: example!.id, answers, project: into.choice, dryRun: true })
+        .then((r) => live && setDry({ key: answerKey, r }))
+        .catch(() => {});
+    }, 300);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [example]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answerKey, start]);
+  const dryNow = dry && dry.key === answerKey ? dry.r : null;
+  const answerErrors = dryNow?.answerErrors ?? {};
+  const allAnswered = !!example && example.inputs.every((i) => !needsAnswer(i) || !!answers[i.id]?.trim());
 
   const preview = useMemo(() => {
-    if (start === "example") return example ? drawable(example.yaml) : null;
+    if (start === "example") return dry && example ? drawable(dry.r.pipeline.yaml) : example ? drawable(example.yaml) : null;
     if (start === "copy") return source ? arranged(source) : null;
     if (start === "import") return imp.yaml.trim() ? drawable(imp.yaml) : null;
     return null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [start, example, source, imp.yaml]);
-  // An imported file's problems are listed under its box; an example's are checked as it's picked.
-  const previewProblems = start === "example" ? problems : [];
+  }, [start, example, source, imp.yaml, dry]);
+  // An imported file's problems are listed under its box; a sample's come from its dry run.
+  const previewProblems: Problem[] = start === "example" ? (dryNow?.problems ?? []) : [];
   const emptyNote =
     start === "assistant" ? "The Assistant will draw it with you." : start === "empty" ? "Add a trigger to start." : start === "import" && imp.yaml.trim() ? "This file can't be drawn here; checking it lists what it would make." : "Pick a starting point to see what it makes.";
 
@@ -188,8 +222,8 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
     return id;
   };
   const makeExample = async () => {
-    const r = await call<{ pipelines: { id: string }[] }>("pipeline.import", { yaml: example!.yaml, project: await projectFor(into.choice!) });
-    return r.pipelines[0]?.id;
+    const r = await call<SampleAdded>("example.add", { id: example!.id, answers, project: into.choice });
+    return r.pipeline.id;
   };
   /** Copy a pipeline: arrives stopped and opens in Edit; a copy into another project is reviewed by the Assistant. */
   const makeCopy = async () => {
@@ -219,7 +253,7 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
   const openAssistant = () => (onClose(), designInAssistant(brief.trim() || undefined));
 
   const ready = !!start && (start === "assistant" || !!into.choice);
-  const detailsReady = start === "example" ? !!example : start === "copy" ? !!from : start === "import" ? !!imp.yaml.trim() : !!start;
+  const detailsReady = start === "example" ? allAnswered && !!dryNow && Object.keys(answerErrors).length === 0 : start === "copy" ? !!from : start === "import" ? !!imp.yaml.trim() : !!start;
 
   // Where Next goes, and what it's called, at each step.
   const next = (() => {
@@ -274,16 +308,8 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
       case "example":
         return (
           <>
-            <div className="gallery np-examples" role="radiogroup" aria-label="Examples">
-              {(examples.data ?? []).map((x) => (
-                <button key={x.id} role="radio" aria-checked={exId === x.id} className={cls("tile", exId === x.id && "on")} onClick={() => setExId(x.id)} data-testid={`example-${x.id}`}>
-                  <b>{x.title}</b>
-                  <span className="dim small">{x.description}</span>
-                </button>
-              ))}
-            </div>
+            <SamplePicker samples={examples.data ?? []} picked={exId} onPick={pickSample} answers={answers} setAnswer={(id, v) => setAnswers((a) => ({ ...a, [id]: v }))} errors={answerErrors} workspace={project.data?.workspace} onSetUp={() => (onClose(), nav.go("settings", { tab: "connectors" }))} />
             {examples.error && <Err error={examples.error} />}
-            <p className="dim small">Examples name connections by id (slack, github). Make those in Settings → Connectors, or change the steps after it's made.</p>
           </>
         );
       case "empty":
@@ -345,8 +371,18 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
             <dd>{finalName}</dd>
           </>
         )}
+        {start === "example" &&
+          example?.inputs.map((i) => (
+            <Answer key={i.id} label={i.label} value={answers[i.id] ?? ""} />
+          ))}
         <dt>Project</dt>
         <dd>{where}</dd>
+        {start === "example" && dryNow?.projectChange && (
+          <>
+            <dt>Project change</dt>
+            <dd data-testid="new-project-change">{projectChangeText(dryNow.projectChange, where, example)}</dd>
+          </>
+        )}
         <dt>Arrives</dt>
         <dd>Stopped</dd>
         {start !== "import" && (

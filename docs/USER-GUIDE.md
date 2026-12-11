@@ -65,7 +65,7 @@ live branch is at.
 
 ### Nothing runs until you say so
 
-- **Every new pipeline arrives Stopped.** That includes examples, imports and pipelines from the
+- **Every new pipeline arrives Stopped.** That includes samples, imports and pipelines from the
   designer.
 - A **Stopped** pipeline watches nothing and starts nothing. **Start** turns it on. A pipeline
   with errors can be saved, but it can't be started (and saving errors into a running pipeline
@@ -97,6 +97,8 @@ live branch is at.
   either: it only asks the Advisor job's model a question.
 - **Every write is an action step:** a reply, a comment, a new issue, a push, a pull request, a
   message. You can see each one on the canvas.
+- **Every sample puts an Ask me before each action**, on every path, so nothing is written outside
+  Night Shift until a person says so (see [Making a pipeline](#making-a-pipeline)).
 - A monitor's connection is read only too.
 
 So the canvas shows every place a pipeline can change something. Put an **Ask me** step before
@@ -163,14 +165,17 @@ same check as `ns programs --fresh`). The three things:
    Codex, the Anthropic API, OpenAI or TypeSafe.ai.
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
-3. **Make your first pipeline** → **Start from an example or design one** (opens Pipelines →
-   **New pipeline**): describe it to the Assistant, start from an example, start empty, copy a
+3. **Make your first pipeline** → **Start from a sample or design one** (opens Pipelines →
+   **New pipeline**): describe it to the Assistant, start from a sample, start empty, copy a
    pipeline or import a file. Every pipeline belongs
    to a project; with none yet, the first pipeline makes one (by default **My pipelines**).
+   The quickest way to see Night Shift work is the **Folder summarizer** sample (`folder-summarizer`):
+   it needs only an AI provider and a folder on this computer, and it shows an AI step and an
+   Ask me with no other account.
 
 ### A safe way to bring a pipeline up
 
-1. Make it from an example, the designer or a file. It arrives Stopped.
+1. Make it from a sample, the designer or a file. It arrives Stopped.
 2. Open it, switch to **Edit**, and fix anything listed under its problems (a connection it names
    that doesn't exist yet, a step nothing leads to). **Save**.
 3. Press **Test item…**, pick the trigger, type a sample **Title** and **Body**, and **Run it**.
@@ -372,24 +377,87 @@ stays open.
    needs no project.
 2. **Details** depend on the tile. Beside them a **Preview** draws what will be made: it shrinks
    to fit, hides labels when it is too small to read, and has **Expand** / **Shrink** and **Hide**
-   / **Show** buttons. An example's problems (a connection that isn't set up) are listed under it.
+   / **Show** buttons. A sample's problems (checked as you answer its questions) are listed under it.
 3. **Review** lists the starting point, name, project, that it arrives Stopped, and what happens
    next. The main button is **Create pipeline** (**Import, stopped** for a file).
 
 The starting points:
 
-- **Start from an example:** a ready-made pipeline file, imported Stopped, picked from the examples
-  gallery in Details, and opened on its canvas. The examples:
-  - `ask-the-bot` (**Ask the bot (Slack and GitHub)**): Slack questions and new GitHub issues.
-    Jokes get a punchline; bugs and features about one app are checked against open issues and
-    rated; severe ones are fixed now (an AI Work agent in a git worktree, an Ask me to check it,
-    `git-push`, a pull request, a reply), the rest go on the backlog as new issues; duplicates
-    from GitHub are noted on the original and closed; anything else gets a polite "sorry".
-  - `stuck-prs` (**Stuck pull requests**): every weekday at 9:00, open pull requests with merge
-    conflicts come to you one at a time: nudge the author, close it, or leave it.
+- **Start from a sample** ("Ready-made pipelines for common jobs. Each asks for what it needs."):
+  a ready-made pipeline, added Stopped, and opened on its canvas. Details shows the gallery:
+  samples grouped by team (**Everyone**, **Support**, **Operations**, **Development**), with
+  **Ask the bot** last under **Advanced**. Each tile has its title, what it does and a **Needs:**
+  line of chips: **An AI provider**, **A Slack connection**, **A folder**, **A repo with its local
+  checkout** and so on. A chip shows ✓ when you have it (an AI provider is set up, or a connection
+  of that type exists) and ○ when you don't.
 
-  Examples name their connections by id (`slack`, `github`). Make those in Settings → Connectors,
-  or change the steps after it's made.
+  Pick a sample and its questions appear under the gallery, one field each:
+  - a connection: a list of your connections of that type, preselected when there is only one.
+    With none it says "No Slack connection yet." and offers **Set one up in Settings →
+    Connectors**, which closes the wizard (nothing was made) and opens Connectors;
+  - a channel: type a name like `#support` (or a channel id); the connection's channels are
+    suggested. Its bot must be a member of the channel;
+  - a repo: `owner/name` (Azure DevOps: `project/repo`), suggested from the project's repos, or
+    from what the connection's account can reach;
+  - a local checkout: where the repo is checked out on this computer, filled in when Night Shift
+    knows it. It must be a git checkout; the pipeline works in worktrees made from it;
+  - a folder: the full path of an existing folder, e.g. `C:\Users\you\Documents\Inbox`;
+  - other text, with its default filled in.
+
+  A wrong answer is shown on its field ("That folder doesn't exist."). **Next** waits until every
+  question is answered and none is wrong. The **Preview** draws the pipeline with your answers, and
+  its problems are listed under it; they don't stop you, because the pipeline arrives Stopped: "It
+  arrives Stopped. Try it with a test item before you start it."
+
+  **Review** lists every answer by its question's label. When adding the sample changes the project,
+  a **Project change** line says how: "Adds org/app to My pipelines (Open PR), with its checkout …",
+  or "Gives My pipelines a boundary: what its pipelines use now, plus org/app". A project with a
+  boundary (Settings → Projects) gets the sample's repo and connections added, with access raised
+  to what the sample needs and never lowered. A project without one is left alone, except when the
+  sample works in a git worktree (**Issue to PR**, **Ask the bot**): that needs the repo and its
+  checkout in the project, so the project gets a boundary, filled in with what its pipelines use
+  now. **Create pipeline** adds it. The pipeline is named after the sample. Adding the same sample
+  again gives the second copy its own id (`stuck-prs-2`) and its own connections, so a second
+  **Folder summarizer** watches its own folder.
+
+  Every sample puts an **Ask me** before each action that writes outside Night Shift (a reply, a
+  post, a ticket, a file, a push), on every path. The samples:
+  - `folder-summarizer` (**Folder summarizer**, Everyone): asks for **Folder to watch** and makes a
+    Folder connection for it. Each file in the folder gets a five-point summary by an AI Work step; an
+    Ask me shows it ("Save this summary next to …?"), and only on **save** is it written next to the
+    file as its name plus `.summary.md`. Needs only an AI provider. At Start it takes in every file
+    already in the folder, so use an empty or small folder.
+  - `support-reply-drafts` (**Support reply drafts**, Support): asks for a **Freshdesk connection**
+    and **Which tickets** (a Freshdesk search, default `status:2`, the open tickets; Freshdesk turns
+    support email into tickets). An AI Work step drafts a reply, reading the ticket's earlier
+    conversation if it helps. An Ask me offers **send** (a public reply to the customer),
+    **note** (a private note on the ticket) or **drop**.
+  - `request-routing` (**Request routing**, Operations): asks for a **Slack connection**, the
+    **Channel requests come in on**, and a channel each for **billing**, **technical** and **sales**.
+    An AI Decide step sorts each request (and says why); an Ask me confirms or changes the route;
+    then it is posted to that channel and the requester is told "Passed to the … team."
+  - `weekly-digest` (**Weekly digest**, Operations): asks for a **Slack connection**, the
+    **Channel to sum up** and the **Channel to post the digest in**. Every Friday at 16:00 (change the
+    time on the **Weekly digest** trigger) an AI Work step, allowed to read Slack, writes a digest of the
+    last 7 days; an Ask me shows it; **post** sends it. The bot must be a member of both channels.
+  - `issue-to-pr` (**Issue to PR**, Development): asks for a **GitHub connection**, a **Repo**, its
+    **Local checkout** and **Label that starts it** (default `ready`). Open issues with the label are
+    built by an AI Work agent in a git worktree; an Ask me ("Check it") lets you approve, ask for
+    changes or drop it; only after **approved** is the branch pushed (`git-push`), the pull request
+    opened and the issue told. GitHub only, because the trigger is a GitHub search.
+  - `stuck-prs` (**Stuck pull requests**, Development): asks for a **code connection** (GitHub or
+    Azure DevOps) and a **Repo**. Every weekday at 9:00, open pull requests with merge conflicts come
+    to you one at a time: nudge the author, close it, or leave it.
+  - `ask-the-bot` (**Ask the bot**, Advanced): asks for a **Slack connection**, a **Channel**, a
+    **GitHub connection**, **App A repo** with its **Local checkout**, and **App B repo**. Slack
+    questions and new GitHub issues. Jokes get a punchline; bugs and features about App A are
+    checked against open issues and rated; severe ones are fixed now (an AI Work agent in a git
+    worktree, an Ask me to check it, `git-push`, a pull request, a reply), the rest go on the
+    backlog as new issues; reports about App B become App B issues; duplicates from GitHub are
+    noted on the original and closed; anything else gets a polite "sorry". Every reply and every
+    ticket waits for an Ask me first.
+
+  People who want to contribute a sample add a file to `samples/` (see `samples/README.md`).
 - **Describe it to the Assistant:** say what you want, and the Assistant designs it with you.
   Details asks **What should it do?** (optional); the button is **Open the Assistant**, which
   opens it in a new conversation, designing, and sends what you wrote as the first message (the
@@ -841,8 +909,9 @@ pipeline on the same bot won't reply again. One exception: a thread started by t
   - **Make a new item after a cooldown** (`cooldown`, after `cooldownMin` minutes, default 60);
   - **Ask me** (`needs-you`): the new item waits in Needs you for Run or Skip.
 
-The `stuck-prs` example is a schedule: weekdays at 9:00, `list_prs`, keep
-`mergeable == 'CONFLICTING'`, key `{ref}`, a cooldown of a day.
+The `stuck-prs` sample is a schedule: weekdays at 9:00, `list_prs`, keep
+`mergeable == 'CONFLICTING'`, key `{ref}`, a cooldown of a day. The `weekly-digest` sample is a
+schedule with no tool: Fridays at 16:00 it makes one item.
 
 #### Echo guard: a pipeline never feeds itself
 
@@ -1463,7 +1532,7 @@ a thread whose first post is older than **Look back (hours)** is no longer read.
 One AI Decide step with an output per kind (`bug`, `docs`, `question`), each drawn to its own path.
 Write the prompt so it says what belongs in each output and what doesn't; add a rule Decide step after
 it to split further on a field it wrote (`severity in ['high', 'critical']` → `fix now`, otherwise
-`backlog`), as `ask-the-bot` does.
+`backlog`), as the `ask-the-bot` sample does.
 
 When the kind is already in the source, such as a GitHub label, don't make a trigger per label:
 one trigger takes everything in (say `label:needs-triage no:assignee`) and a rule Decide step sorts
@@ -1513,7 +1582,7 @@ taking anything in). `query.args` lets one script feed several pipelines.
 #### Scheduled check-ups
 
 A schedule trigger with a read tool and a filter, a key so each thing is handled once, and an Ask
-me offering what to do, like `stuck-prs`.
+me offering what to do, like the `stuck-prs` sample.
 
 ### The pipeline file
 
@@ -1829,7 +1898,7 @@ Settings → **Budgets**. All optional.
 
 Settings → **Projects**. A project groups pipelines and budgets. Pick it with the **Project** avatar at the
 top of the side menu and Home, Work, Pipelines and Spend show only that project ("Showing <project>"
-with **Show all projects**). Every pipeline belongs to a project: new pipelines, examples,
+with **Show all projects**). Every pipeline belongs to a project: new pipelines, samples,
 imports and designer drafts go into the project you are looking at, or the one you pick when
 making them. With a project chosen, **Pause all** asks whether to pause that project
 or everything (with a pipeline open it also offers **Pause <pipeline> only**); a paused project shows "<project> paused · Resume" at the top, and a paused pipeline "<pipeline> paused · Resume". Providers (AI
@@ -2336,7 +2405,9 @@ ns pipeline show-version support 1.1.12        # that version's YAML (a label, o
 ns pipeline raise support minor --note "new triage prompt"   # or major
 ns pipeline restore support 1.1.12             # saves it as a new build
 ns pipeline compare support --by minor         # cost and time per version (or list versions to compare)
-ns example list
+ns example list                                # the samples, and what each needs
+ns example show stuck-prs                      # the questions a sample asks
+ns example add stuck-prs --project my-game --set code=github --set repo=org/app --dry-run   # check it; without --dry-run it adds it, stopped
 ns secret set connector support-slack botToken
 ns secret set project my-game STEAM_API_KEY
 ns project list

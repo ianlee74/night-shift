@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { BUILTINS } from "../builtin/index.js";
 import { ConnectorConfig } from "../core/config.js";
-import { EXAMPLES } from "../core/examples.js";
+import { SAMPLES } from "../core/samples.js";
 import { Edge, PipelineConfig, Step, Trigger } from "../core/graph.js";
 import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
 import type { ModuleDef } from "../sdk/index.js";
@@ -158,7 +158,12 @@ export function catalog(): string {
   for (const m of by("provider")) if (m.kind === "provider") push(`- \`${m.type}\`: ${m.title}`);
   push("");
 
-  push("## Examples", "", "Whole pipeline files to copy and adjust.", "");
-  for (const x of EXAMPLES) push(`### \`${x.id}\`: ${x.title}`, "", one(x.description), "", "```yaml", x.yaml.trimEnd(), "```", "");
+  push("## Samples", "", "Whole pipeline files to copy and adjust. `${name}` in a sample is one of its questions: replace it with a real value when you adapt it.", "");
+  for (const x of SAMPLES) {
+    push(`### \`${x.id}\`: ${x.title}`, "", one(x.description), "");
+    push(`Needs: ${x.needs.length ? x.needs.join("; ") : "nothing else"}.`, "");
+    if (x.inputs.length) push("Questions:", ...x.inputs.map((i) => `- \`${i.id}\` (${i.kind}${i.optional ? ", optional" : ""}${i.default !== undefined ? `, default \`${i.default}\`` : ""}): ${i.label}`), "");
+    push("```yaml", x.yaml.trimEnd(), "```", "");
+  }
   return out.join("\n") + "\n";
 }

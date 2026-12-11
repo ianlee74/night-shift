@@ -1,0 +1,285 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import folder from "../src/connectors/folder.js";
+import freshdesk from "../src/connectors/freshdesk.js";
+import github from "../src/connectors/github.js";
+import { fillSample, parseSample, SAMPLES } from "../src/core/samples.js";
+import { SAMPLE_FILES } from "../src/core/samples.generated.js";
+import { secretProblems } from "../src/host/designer.js";
+import { generate } from "../scripts/samples.js";
+import { answersFor } from "./helpers/sample-answers.js";
+import { disposeHarness, fakeAi, fakeSlack, makeHarness, makeRepo, newSlackState } from "./helpers/e2e-harness.js";
+
+const dir = path.join(import.meta.dirname, "..", "samples");
+const none = { pipelineTaken: () => false, connectorTaken: () => false };
+
+/** Every string in a parsed document, with the key path it sits at. */
+function strings(v: unknown, at = ""): { at: string; s: string }[] {
+  if (typeof v === "string") return [{ at, s: v }];
+  if (Array.isArray(v)) return v.flatMap((x, i) => strings(x, `${at}[${i}]`));
+  if (v && typeof v === "object") return Object.entries(v).flatMap(([k, x]) => strings(x, at ? `${at}.${k}` : k));
+  return [];
+}
+const withoutMeta = (doc: any) => {
+  const { sample: _s, ...rest } = doc;
+  return rest;
+};
+
+describe("the sample files", () => {
+  it("are bundled into samples.generated.ts", () => {
+    expect(fs.readFileSync(path.join(import.meta.dirname, "..", "src", "core", "samples.generated.ts"), "utf8").replace(/\r\n/g, "\n")).toBe(generate());
+    expect(SAMPLE_FILES.map((f) => f.id)).toEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".yaml")).map((f) => f.replace(/\.yaml$/, "")).sort());
+  });
+
+  it("ships the seven samples, with Ask the bot last as the advanced one", () => {
+    expect(SAMPLES.map((s) => s.id)).toEqual(["folder-summarizer", "support-reply-drafts", "request-routing", "weekly-digest", "issue-to-pr", "stuck-prs", "ask-the-bot"]);
+    expect(SAMPLES.filter((s) => s.advanced).map((s) => s.id)).toEqual(["ask-the-bot"]);
+  });
+
+  it("each parse, with its id equal to its file name and its pipeline's id, and complete metadata", () => {
+    for (const f of SAMPLE_FILES) {
+      const s = parseSample(f.id, f.text);
+      expect(s.doc.pipelines).toHaveLength(1);
+      expect(s.doc.pipelines[0].id).toBe(f.id);
+      expect(s.doc.pipelines[0].name).toBe(s.title);
+      expect(s.title && s.description && s.team).toBeTruthy();
+      for (const i of s.inputs) expect(i.label && i.help, `${f.id}/${i.id}`).toBeTruthy();
+    }
+    expect(() => parseSample("x", "nightShift: 2\npipelines: []\n")).toThrow(/samples\/x\.yaml/);
+    expect(() => parseSample("x", "nightShift: 2\nsample: {title: T}\npipelines: [{id: x}]\n")).toThrow(/samples\/x\.yaml: sample\.description/);
+  });
+
+  it("work out what they need from the pipeline", () => {
+    const needs = Object.fromEntries(SAMPLES.map((s) => [s.id, s.needs]));
+    expect(needs["folder-summarizer"]).toEqual(["An AI provider", "A folder"]);
+    expect(needs["request-routing"]).toEqual(["An AI provider", "A Slack connection"]);
+    expect(needs["stuck-prs"]).toEqual(["A GitHub or Azure DevOps connection"]);
+    expect(needs["weekly-digest"]).toEqual(["An AI provider", "A Slack connection"]);
+    expect(needs["issue-to-pr"]).toEqual(["An AI provider", "A GitHub connection", "A repo with its local checkout"]);
+  });
+
+  it("use ${x} only for declared questions, ask only what they use, and leave none once filled", () => {
+    for (const s of SAMPLES) {
+      const used = new Set<string>();
+      for (const { s: text } of strings(withoutMeta(s.doc))) for (const m of text.matchAll(/\$\{([^}]*)\}/g)) used.add(m[1]!);
+      const declared = s.inputs.map((i) => i.id);
+      for (const u of used) expect(declared, `${s.id}: \${${u}}`).toContain(u);
+      // A checkout isn't written into the pipeline: it goes into the project, beside its repo.
+      for (const i of s.inputs) expect(i.kind === "checkout" || used.has(i.id), `${s.id}: ${i.id} is never used`).toBe(true);
+      const filled = fillSample(s, answersFor(s), none);
+      expect(filled.errors, s.id).toEqual({});
+      expect(JSON.stringify(filled.doc), s.id).not.toContain("${");
+      expect(filled.doc.sample).toBeUndefined();
+    }
+  });
+
+  it("hard-code no connection, repo, channel or path", () => {
+    for (const s of SAMPLES) {
+      const own = new Set<string>((s.doc.connectors ?? []).map((c: { id: string }) => c.id));
+      const p = s.doc.pipelines[0];
+      const ok = (id: unknown) => typeof id === "string" && (/^\$\{[^}]+\}$/.test(id) || own.has(id));
+      for (const t of p.triggers) if (t.connector) expect(ok(t.connector), `${s.id}: trigger ${t.id}`).toBe(true);
+      for (const st of p.steps) {
+        if (st.connector) expect(ok(st.connector), `${s.id}: ${st.id}`).toBe(true);
+        for (const g of st.grants ?? []) expect(ok(g.connector), `${s.id}: ${st.id} grant`).toBe(true);
+        if (st.workspace?.connector) expect(ok(st.workspace.connector), `${s.id}: ${st.id} workspace`).toBe(true);
+        if (st.workspace?.repo) expect(ok(st.workspace.repo), `${s.id}: ${st.id} repo`).toBe(true);
+        if (st.input?.repo) expect(ok(st.input.repo), `${s.id}: ${st.id} input.repo`).toBe(true);
+        if (typeof st.input?.channel === "string") expect(ok(st.input.channel), `${s.id}: ${st.id} channel`).toBe(true);
+      }
+      for (const t of p.triggers) for (const ch of t.query?.channels ?? []) expect(ok(ch), `${s.id}: channel ${ch}`).toBe(true);
+      for (const t of p.triggers) if (t.input?.repo) expect(ok(t.input.repo), `${s.id}: trigger repo`).toBe(true);
+      for (const { at, s: text } of strings(withoutMeta(s.doc))) {
+        for (const m of text.matchAll(/repo:(\S+)/g)) expect(m[1]!.startsWith("${"), `${s.id}: ${at}`).toBe(true);
+        expect(text, `${s.id}: ${at}`).not.toMatch(/\borg\/app-|\bC:\\|\/home\//);
+      }
+    }
+  });
+
+  it("put an Ask me before every action, on every path from every trigger", () => {
+    for (const s of SAMPLES) {
+      const p = s.doc.pipelines[0];
+      const kind = new Map<string, string>(p.steps.map((st: any) => [st.id, st.kind]));
+      const seen = new Set<string>();
+      const walk = (id: string) => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        if (kind.get(id) === "ask") return;
+        expect(kind.get(id), `${s.id}: ${id} is reached without an Ask me`).not.toBe("action");
+        for (const e of p.edges) if (e.from === id) walk(e.to);
+      };
+      for (const t of p.triggers) for (const e of p.edges) if (e.from === t.id) walk(e.to);
+      for (const st of p.steps) expect(typeof st.x === "number" && typeof st.y === "number", `${s.id}: ${st.id} has a place`).toBe(true);
+      for (const t of p.triggers) expect(typeof t.x === "number" && typeof t.y === "number", `${s.id}: ${t.id} has a place`).toBe(true);
+      expect(JSON.stringify(p), s.id).not.toContain("untrusted");
+    }
+  });
+
+  it("contain no secrets", () => {
+    for (const s of SAMPLES) expect(secretProblems(s.yaml), s.id).toEqual([]);
+  });
+});
+
+describe("fillSample", () => {
+  const folderSample = SAMPLES.find((s) => s.id === "folder-summarizer")!;
+
+  it("keeps a whole-value placeholder's type, and fills one inside a string", () => {
+    const f = fillSample(folderSample, { folder: "C:\\Users\\you\\Docs: 1" }, none);
+    expect(f.doc.connectors[0].config.dir).toBe("C:\\Users\\you\\Docs: 1");
+    const digest = fillSample(SAMPLES.find((s) => s.id === "weekly-digest")!, { slack: "slack", source: "#general", digest: "#weekly" }, none);
+    expect(digest.doc.pipelines[0].steps[0].prompt).toContain("Read the last 7 days of #general");
+  });
+
+  it("gives the pipeline and its own connections ids that aren't taken, and rewrites every reference", () => {
+    const f = fillSample(folderSample, { folder: path.resolve("x") }, { pipelineTaken: (id) => id === "folder-summarizer", connectorTaken: (id) => id === "summaries-folder" });
+    expect(f.pipelineId).toBe("folder-summarizer-2");
+    expect(f.connectorIds).toEqual(["summaries-folder-2"]);
+    const p = f.doc.pipelines[0];
+    expect(p.triggers[0].connector).toBe("summaries-folder-2");
+    expect(p.steps[0].grants[0].connector).toBe("summaries-folder-2");
+    expect(p.steps.find((s: any) => s.id === "write-summary").connector).toBe("summaries-folder-2");
+  });
+
+  it("says what's wrong with each answer", () => {
+    const e = fillSample(folderSample, { folder: "relative/path" }, none).errors;
+    expect(e.folder).toMatch(/full path/);
+    expect(fillSample(folderSample, {}, none).errors.folder).toMatch(/needed/);
+    const routing = SAMPLES.find((s) => s.id === "request-routing")!;
+    expect(fillSample(routing, { ...answersFor(routing), intake: "no hash" }, none).errors.intake).toMatch(/#name/);
+    const pr = SAMPLES.find((s) => s.id === "issue-to-pr")!;
+    expect(fillSample(pr, { ...answersFor(pr), repo: "justname" }, none).errors.repo).toMatch(/owner\/name/);
+    // A text question with a default needs no answer.
+    expect(fillSample(pr, { ...answersFor(pr), label: "" }, none).doc.pipelines[0].triggers[0].query.search).toBe(`repo:org/repo label:ready is:open`);
+  });
+});
+
+describe("example.add", () => {
+  let slack = newSlackState();
+  beforeEach(() => {
+    slack = newSlackState();
+  });
+  afterEach(disposeHarness);
+
+  async function setup() {
+    const t = makeHarness([fakeSlack(() => slack), freshdesk, github, folder, fakeAi(() => ({}))]);
+    await t.call("connector.put", { config: { id: "slack", name: "Slack", type: "slack", config: {}, enabled: true } });
+    await t.call("connector.put", { config: { id: "freshdesk", name: "Freshdesk", type: "freshdesk", config: { domain: "acme", baseUrl: "http://127.0.0.1:9" }, enabled: true } });
+    await t.call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: {}, enabled: true } });
+    await t.call("provider.put", { config: { id: "ai", name: "AI", type: "fake-ai", config: {}, isDefault: true } });
+    const repo = makeRepo(t.home, "app");
+    const watched = path.join(t.home, "inbox");
+    fs.mkdirSync(watched);
+    const answers = (id: string): Record<string, string> => {
+      const s = SAMPLES.find((x) => x.id === id)!;
+      const a = answersFor(s, t.home);
+      for (const i of s.inputs) {
+        if (i.kind === "checkout") a[i.id] = repo.checkout;
+        if (i.kind === "folder") a[i.id] = watched;
+        if (i.kind === "connection" && i.types?.[0] === "freshdesk") a[i.id] = "freshdesk";
+      }
+      return a;
+    };
+    return { ...t, repo, watched, answers };
+  }
+
+  it("adds every sample with no errors and no warnings, to a project that holds its repo", async () => {
+    const t = await setup();
+    for (const s of SAMPLES) {
+      const a = t.answers(s.id);
+      // A project with a boundary around the repos the sample asks for, and every connection.
+      const repos = s.inputs.filter((i) => i.kind === "repo").map((i) => ({ connector: "github", repo: a[i.id]!, access: "merge", ...(s.inputs.some((c) => c.kind === "checkout" && c.repo === i.id) ? { path: t.repo.checkout } : {}) }));
+      const id = `p-${s.id}`;
+      await t.call("project.put", { config: { id, name: id, workspace: { repos, connectors: ["slack", "freshdesk", "github"], worktrees: { where: "data" } } } });
+      const r = await t.call("example.add", { id: s.id, answers: a, project: id, dryRun: true });
+      expect(r.answerErrors, s.id).toEqual({});
+      expect(r.problems, s.id).toEqual([]);
+      expect(r.pipeline.yaml).not.toContain("${");
+      expect(t.s.getConfig("pipeline", s.id), "a dry run saves nothing").toBeUndefined();
+    }
+  });
+
+  it("adds a sample twice: new ids, and the second folder summarizer watches the second folder", async () => {
+    const t = await setup();
+    t.s.putConfig("project", { id: "p", name: "P" });
+    const second = path.join(t.home, "inbox2");
+    fs.mkdirSync(second);
+    const a = await t.call("example.add", { id: "folder-summarizer", answers: { folder: t.watched }, project: "p" });
+    const b = await t.call("example.add", { id: "folder-summarizer", answers: { folder: second }, project: "p" });
+    expect([a.pipeline.id, b.pipeline.id]).toEqual(["folder-summarizer", "folder-summarizer-2"]);
+    expect(a.connectors).toEqual(["summaries-folder"]);
+    expect(b.connectors).toEqual(["summaries-folder-2"]);
+    expect(t.s.getConfig("connector", "summaries-folder")!.config).toMatchObject({ dir: t.watched });
+    expect(t.s.getConfig("connector", "summaries-folder-2")!.config).toMatchObject({ dir: second });
+    expect(t.s.getConfig("pipeline", "folder-summarizer-2")!.triggers[0]!.connector).toBe("summaries-folder-2");
+    expect(t.s.getConfig("pipeline", "folder-summarizer-2")!.running).toBe(false);
+  });
+
+  it("changes the project: a boundary gains the repo and connections and keeps higher access", async () => {
+    const t = await setup();
+    await t.call("project.put", { config: { id: "p", name: "P", workspace: { repos: [{ connector: "github", repo: "org/repo", access: "merge" }], connectors: [], worktrees: { where: "data" } } } });
+    const a = { ...t.answers("issue-to-pr"), repo: "org/repo" };
+    const r = await t.call("example.add", { id: "issue-to-pr", answers: a, project: "p" });
+    expect(r.projectChange).toMatchObject({ boundary: "kept", repos: [{ connector: "github", repo: "org/repo", path: t.repo.checkout }] });
+    const ws = t.s.getConfig("project", "p")!.workspace!;
+    expect(ws.repos).toMatchObject([{ repo: "org/repo", access: "merge", path: t.repo.checkout }]);
+    // A folder connection made with the sample joins the boundary.
+    const f = await t.call("example.add", { id: "folder-summarizer", answers: { folder: t.watched }, project: "p" });
+    expect(f.projectChange).toMatchObject({ boundary: "kept", connectors: ["summaries-folder"] });
+    expect(t.s.getConfig("project", "p")!.workspace!.connectors).toContain("summaries-folder");
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.project).toBe("p");
+  });
+
+  it("gives a project with no boundary one only when the sample needs a repo with its checkout", async () => {
+    const t = await setup();
+    t.s.putConfig("project", { id: "p", name: "P" });
+    const stuck = await t.call("example.add", { id: "stuck-prs", answers: t.answers("stuck-prs"), project: "p" });
+    expect(stuck.projectChange).toBeNull();
+    expect(t.s.getConfig("project", "p")!.workspace).toBeUndefined();
+    const r = await t.call("example.add", { id: "issue-to-pr", answers: t.answers("issue-to-pr"), project: "p" });
+    expect(r.projectChange).toMatchObject({ boundary: "added" });
+    const ws = t.s.getConfig("project", "p")!.workspace!;
+    expect(ws.repos).toMatchObject([{ connector: "github", repo: "org/repo", access: "pr", path: t.repo.checkout }]);
+    expect(ws.connectors).toContain("github");
+    expect(await t.call("pipeline.check", { id: "issue-to-pr" })).toEqual([]);
+  });
+
+  it("makes a named project only when it's really added", async () => {
+    const t = await setup();
+    const dry = await t.call("example.add", { id: "folder-summarizer", answers: { folder: t.watched }, project: { name: "My pipelines" }, dryRun: true });
+    expect(dry.pipeline.id).toBe("folder-summarizer");
+    expect(t.s.listConfig("project")).toEqual([]);
+    expect(t.s.listConfig("connector").map((c) => c.id).sort()).toEqual(["freshdesk", "github", "slack"]);
+    await t.call("example.add", { id: "folder-summarizer", answers: { folder: t.watched }, project: { name: "My pipelines" } });
+    expect(t.s.getConfig("project", "my-pipelines")).toMatchObject({ name: "My pipelines" });
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.project).toBe("my-pipelines");
+  });
+
+  it("reports answers that are missing or wrong, and makes nothing", async () => {
+    const t = await setup();
+    t.s.putConfig("project", { id: "p", name: "P" });
+    const missing = await t.call("example.add", { id: "folder-summarizer", answers: {}, project: "p" });
+    expect(missing.answerErrors.folder).toMatch(/needed/);
+    const rel = await t.call("example.add", { id: "folder-summarizer", answers: { folder: "inbox" }, project: "p" });
+    expect(rel.answerErrors.folder).toMatch(/full path/);
+    const gone = await t.call("example.add", { id: "folder-summarizer", answers: { folder: path.join(t.home, "nope") }, project: "p" });
+    expect(gone.answerErrors.folder).toMatch(/doesn't exist/);
+    const plain = path.join(t.home, "plain");
+    fs.mkdirSync(plain);
+    const notGit = await t.call("example.add", { id: "issue-to-pr", answers: { ...t.answers("issue-to-pr"), checkout: plain }, project: "p" });
+    expect(notGit.answerErrors.checkout).toMatch(/git checkout/);
+    const noConn = await t.call("example.add", { id: "request-routing", answers: { ...t.answers("request-routing"), slack: "github" }, project: "p" });
+    expect(noConn.answerErrors.slack).toMatch(/isn't a Fake Slack connection/);
+    expect(t.s.listConfig("pipeline")).toEqual([]);
+    expect(t.s.listConfig("connector").map((c) => c.id).sort()).toEqual(["freshdesk", "github", "slack"]);
+    await expect(t.call("example.add", { id: "nope", answers: {}, project: "p" })).rejects.toThrow(/No sample/);
+  });
+
+  it("lists every sample with its questions and needs", async () => {
+    const t = await setup();
+    const list = await t.call("example.list");
+    expect(list.map((x: any) => x.id)).toEqual(SAMPLES.map((s) => s.id));
+    expect(list[0]).toMatchObject({ id: "folder-summarizer", team: "everyone", advanced: false, needs: ["An AI provider", "A folder"] });
+    expect(list[0].inputs[0]).toMatchObject({ id: "folder", kind: "folder" });
+  });
+});

@@ -302,7 +302,7 @@ export class Engine {
   }
 
   /** Checks a pipeline; `extra` are connections about to be made with it (an import's own). */
-  check(raw: PipelineConfig, extra: { id: string; type: string }[] = []) {
+  check(raw: PipelineConfig, extra: { id: string; type: string }[] = [], opts: { project?: ProjectConfig } = {}) {
     const p = dropUnusedWorkspaces(raw);
     const ctx = this.checkContext();
     for (const c of extra) {
@@ -311,7 +311,7 @@ export class Engine {
     }
     const problems = checkPipeline(p, ctx);
     // A pipeline in a project with a workspace may use only the project's connections.
-    const project = p.project ? this.store.getConfig("project", p.project) : undefined;
+    const project = opts.project ?? (p.project ? this.store.getConfig("project", p.project) : undefined);
     if (project?.workspace) {
       const used = new Set(
         [...p.triggers.map((t) => t.connector), ...p.steps.flatMap((st) => [st.connector, ...st.grants.map((g) => g.connector), st.workspace?.type === "git" || st.workspace?.type === "repo" ? st.workspace.connector : undefined])].filter(

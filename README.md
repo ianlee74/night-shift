@@ -37,7 +37,7 @@ can see on the canvas.
    [docs/VENDOR-TERMS.md](docs/VENDOR-TERMS.md).
 2. On first start, add a provider: Claude Code or Codex signed in locally (a Claude or ChatGPT
    subscription), or an API key for Claude Code, Codex, the Anthropic API, OpenAI or TypeSafe.ai.
-3. Add a pipeline in Pipelines → New pipeline: describe it to the Assistant, start from an example, copy
+3. Add a pipeline in Pipelines → New pipeline: describe it to the Assistant, start from a sample (a folder summarizer needs only an AI provider), copy
    one, import a file, or draw it from empty. **New pipelines arrive stopped.** Run a test item from a trigger (it stops before
    every action), then Start it.
 

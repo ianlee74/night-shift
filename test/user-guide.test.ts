@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BUILTINS } from "../src/builtin/index.js";
 import { TASK_KINDS } from "../src/core/ai.js";
-import { EXAMPLES } from "../src/core/examples.js";
+import { SAMPLES } from "../src/core/samples.js";
 import { BUILT_IN_SKILLS, referenceFor } from "../src/host/assistant.js";
 import { catalogParts } from "../src/host/designer.js";
 import { COMMANDS, WORK_STAGES } from "../src/renderer/assistant/slash.js";
@@ -26,8 +26,9 @@ describe("the user guide covers the app", () => {
     expect(missing).toEqual([]);
   });
 
-  it("names every example pipeline", () => {
-    expect(EXAMPLES.map((t) => t.id).filter((id) => !has(`\`${id}\``))).toEqual([]);
+  it("names every sample pipeline", () => {
+    expect(SAMPLES.map((t) => t.id).filter((id) => !has(`\`${id}\``))).toEqual([]);
+    expect(SAMPLES.map((t) => t.title).filter((title) => !has(title))).toEqual([]);
   });
 
   it("lists every slash command and built-in skill", () => {

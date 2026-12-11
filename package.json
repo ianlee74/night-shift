@@ -18,6 +18,7 @@
     "ns": "tsx src/cli/index.ts",
     "notices": "tsx scripts/third-party-notices.ts",
     "skill:catalog": "tsx scripts/skill-catalog.ts",
+    "samples": "tsx scripts/samples.ts",
     "release:check": "tsx scripts/release-check.ts",
     "e2e": "electron-vite build && node e2e/graph-smoke.mjs",
     "installer:programs": "tsx scripts/installer-programs.ts",

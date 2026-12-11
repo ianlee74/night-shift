@@ -70,3 +70,34 @@
   padding: 40px 12px;
   text-align: center;
 }
+
+/* Start from a sample: the gallery by team, what each needs, and its questions. */
+.np-gallery section {
+  margin-bottom: 14px;
+}
+.np-gallery h4 {
+  margin: 0 0 6px;
+}
+.np-needs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.np-chip {
+  border: 1px solid var(--border, #8884);
+  border-radius: 10px;
+  padding: 0 7px;
+}
+.np-chip.met {
+  color: var(--ok, #2a8a4a);
+}
+.np-chip.unmet {
+  color: var(--dim, #888);
+}
+.np-questions {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

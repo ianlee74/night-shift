@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Err, Field, SuggestInput } from "../../components";
 import { call, cls, since, useAction, useCall, useNav, useProject } from "../../lib";
 import { useModules, type CodeHostInfo } from "./shared";
+import { seedWorkspace, type Access, type Workspace } from "../../../shared/workspace";
+
+export { seedWorkspace };
 
 /**
  * Settings → Projects. A project groups pipelines and can have its own budgets. With a workspace it
@@ -10,7 +13,6 @@ import { useModules, type CodeHostInfo } from "./shared";
  * side panel edits what's picked and previews what a step starts with.
  */
 
-type Access = "read" | "branch" | "push" | "pr" | "merge";
 
 /** Whether a connection type is a code host (GitHub, Azure DevOps), so its repos can be the project's. GitHub counts before the module list loads. */
 function useCodeHosts() {
@@ -28,14 +30,6 @@ const ACCESS: { id: Access; label: string }[] = [
 ];
 const ACCESS_SAYS: Record<Access, string> = { read: "read only", branch: "branch", push: "branch, push", pr: "branch, push, open PR", merge: "up to merge" };
 
-interface Workspace {
-  repos: { connector: string; repo: string; access: Access; path?: string; defaultBranch?: string }[];
-  folders: { path: string; write: boolean }[];
-  connectors: string[];
-  worktrees: { where: "data" | "beside" | "folder"; folder?: string; branchPrefix?: string; setup?: string; max?: number; keepFailedDays?: number; required?: boolean };
-  env: Record<string, string>;
-  shell: string[];
-}
 interface Backup {
   enabled: boolean;
   connector: string;
@@ -102,30 +96,6 @@ export function slug(name: string, taken: string[]) {
   let id = base;
   for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
   return id;
-}
-
-/**
- * A workspace that keeps a project's pipelines working: the connections they use now, and the
- * repos their git steps name. Other repos are added from what the code connection's account can reach.
- */
-export function seedWorkspace(pipelines: { steps?: { connector?: string; tool?: string; grants?: { connector: string }[]; workspace?: { type: string; connector?: string; repo?: string } }[]; triggers?: { connector?: string }[] }[], known: RepoChoices["known"] = {}): Workspace {
-  const used = new Set<string>();
-  const repos: Workspace["repos"] = [];
-  const merges = new Set<string>();
-  for (const p of pipelines) {
-    for (const t of p.triggers ?? []) if (t.connector) used.add(t.connector);
-    for (const s of p.steps ?? []) {
-      if (s.connector) used.add(s.connector);
-      if (s.connector && (s.tool === "merge_pr" || s.tool === "approve_pr")) merges.add(s.connector);
-      for (const g of s.grants ?? []) used.add(g.connector);
-      if ((s.workspace?.type === "git" || s.workspace?.type === "repo") && s.workspace.connector) used.add(s.workspace.connector);
-    }
-  }
-  for (const p of pipelines)
-    for (const s of p.steps ?? [])
-      if ((s.workspace?.type === "git" || s.workspace?.type === "repo") && s.workspace.connector && s.workspace.repo && !repos.some((r) => r.connector === s.workspace!.connector && r.repo.toLowerCase() === (s.workspace as { repo: string }).repo.toLowerCase()))
-        repos.push({ connector: s.workspace.connector, repo: s.workspace.repo, access: merges.has(s.workspace.connector) ? "merge" : s.workspace.type === "repo" ? "read" : "pr", ...known[s.workspace.repo.toLowerCase()] });
-  return { repos, folders: [], connectors: [...used], worktrees: { where: "data" }, env: {}, shell: [] };
 }
 
 const short = (repo: string) => repo.slice(repo.indexOf("/") + 1);

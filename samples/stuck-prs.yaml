@@ -1,0 +1,68 @@
+nightShift: 2
+sample:
+  title: Stuck pull requests
+  description: Every weekday morning, open pull requests with merge conflicts come to you one at a time. You choose to nudge the author, close it, or leave it.
+  team: development
+  order: 60
+  inputs:
+    - id: code
+      kind: connection
+      codeHost: true
+      label: Code connection
+      help: The GitHub or Azure DevOps connection that reaches the repo.
+    - id: repo
+      kind: repo
+      connection: code
+      access: pr
+      label: Repo
+      help: "The repo to look at, as owner/name (Azure DevOps: project/repo). Closing a pull request needs the project to allow it up to Open PR."
+pipelines:
+  - id: stuck-prs
+    name: Stuck pull requests
+    description: >-
+      Every weekday morning, open pull requests with merge conflicts come to you, one item per
+      pull request. Nothing is posted or closed until you choose.
+    triggers:
+      - id: morning
+        name: Weekday mornings
+        kind: schedule
+        at: ["09:00"]
+        days: [mon, tue, wed, thu, fri]
+        connector: "${code}"
+        tool: list_prs
+        input: { repo: "${repo}" }
+        filter: "mergeable == 'CONFLICTING'"
+        key: "{ref}"
+        title: "Conflicts: {title}"
+        save: { pr: ref }
+        repeat: { mode: cooldown, cooldownMin: 1440 }
+        x: 0
+        y: 0
+    steps:
+      - id: decide
+        name: What now?
+        kind: ask
+        question: "{title} has merge conflicts. Nudge its author, close it, or leave it?"
+        outputs: [nudge, close, leave]
+        x: 240
+        y: 0
+      - id: nudge
+        name: Nudge
+        kind: action
+        connector: "${code}"
+        tool: comment
+        input: { ref: "{pr}", body: "This has merge conflicts with the base branch. Could you take a look?" }
+        x: 480
+        y: -60
+      - id: close
+        name: Close it
+        kind: action
+        connector: "${code}"
+        tool: close_pr
+        input: { ref: "{pr}", comment: "Closing for now. Reopen any time." }
+        x: 480
+        y: 60
+    edges:
+      - { from: morning, to: decide }
+      - { from: decide, output: nudge, to: nudge }
+      - { from: decide, output: close, to: close }
