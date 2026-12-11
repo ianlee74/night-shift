@@ -1126,7 +1126,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const id = resolve("pipeline", a.id);
         const before = s.listWork({ pipeline: id, limit: 1 })[0]?.id ?? 0;
         await e.checkNow(id);
-        const problem = [...e.attention.entries()].find(([k]) => k.startsWith(`trigger:${id}:`))?.[1]?.text;
+        // Items skipped for who wrote them (`:untrusted`) are a note, not a failed check.
+        const problem = [...e.attention.entries()].find(([k]) => k.startsWith(`trigger:${id}:`) && !k.endsWith(":untrusted"))?.[1]?.text;
         if (problem) throw new CommandFailure("failed", problem);
         return { new: s.listWork({ pipeline: id }).filter((w) => w.id > before).length };
       },

@@ -451,12 +451,13 @@ export default defineConnector({
         }
       }
       // A search that found nothing still says whether the repos it names are public (the canvas warns on that).
+      // Every repo searched counts, not just those with a match: a private repo with a result mustn't hide a public one without.
+      const searched = new Set<string>([...runs.flatMap((r) => (r.repo ? [r.repo] : [])), ...reposIn(q)]);
       let known = items.length > 0;
-      if (!items.length)
-        for (const r of repos) {
-          known = true;
-          if (await isPublic(g, r.repo)) anyPublic = true;
-        }
+      for (const r of searched) {
+        known = true;
+        if (await isPublic(g, r)) anyPublic = true;
+      }
       return { items, complete, ...(known ? { public: anyPublic } : {}) };
     }
 

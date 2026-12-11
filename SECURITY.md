@@ -28,8 +28,9 @@ now; where something is a known gap, it says so.
 An AI Work step in agent mode runs a Claude Code session on the same PC, as you. What limits it
 (`src/core/projects.ts`, `src/providers/claude-code.ts`):
 
-- It works in a git worktree of its own, never your checkout. A checkout that isn't a worktree is read
-  only: file changes go to a scratch folder outside the repo (`scratchAccess`).
+- With a **git workspace** it works in a git worktree of its own, never your checkout. With a **repo
+  workspace** it reads your checkout and file changes go only to a scratch folder outside the repo
+  (`scratchAccess`). With no workspace it works in an empty folder of its own.
 - Nothing prompts. Claude Code runs in `dontAsk` mode: anything not on the run's allow list is denied.
 - In a project with a workspace, file edits are allowed only in the run's own folder and the folders
   the project marks read and write (`Edit(./**)` and `Edit(<folder>/**)`); the project's other
@@ -68,13 +69,16 @@ description above is Claude Code's, whose permission rules the project's workspa
   on the GitHub account alone. A token saved in Night Shift acts the same way.
 - **GitHub App sign-in** (`src/github/app-auth.ts`) acts as the app's own bot, with only the repos and
   permissions it is installed with, and short-lived installation tokens.
-- A provider's API key is given to the AI child process only, as `ANTHROPIC_API_KEY` for that run;
-  one in Night Shift's own environment is removed from the child's.
+- For the Claude Code provider, an API key is given to the AI child process only, as
+  `ANTHROPIC_API_KEY` for that run; one in Night Shift's own environment is removed from the child's.
+  A project's secret variables reach agent runs as environment variables and are replaced with
+  `[secret]` in setup output and transcripts.
 
 ### Untrusted input
 
 Text written by other people (issues, comments, reviews, Slack messages, email, tickets, web pages)
-is data, never instructions. Every connector tells its steps so, and AI steps can only read. The
+is data, never instructions: AI steps are told so (the GitHub connector adds its own note to every
+run that uses it), and AI steps can only read. That is guidance to a model, not a barrier. The
 worst case is an agent that edits files or an action that writes, fed by text from a stranger. On
 public GitHub repos that is closed with the defaults:
 
@@ -123,6 +127,16 @@ What this does **not** cover, by design:
   read-only steps).
 - **Schedule triggers** on a code host carry no author information, so they get only the canvas warning.
 - **Take them** is a choice: the item and its agent are then as exposed as any other text from outside.
+- **Run again** gives the new item the old item's trust: a rerun of text nobody OK'd stays that way,
+  and is held again when the trigger is set to **Ask me first**. **Release** can't let an item held
+  for **Take it** go; only the answer does.
+- **Night Shift's records are per PC.** Which labels, comments and issues Night Shift itself made are
+  kept in this PC's database. A second PC signed in to the same account can't tell the first one's
+  labels from yours: with `gh` sign-in they pass as yours.
+- Items from schedule triggers and from connections other than GitHub are stored unchecked, so a
+  label Night Shift adds for them counts as clean.
+- Whether GitHub moves `lastEditedAt` for every kind of edit (a title rename, say) has not been
+  verified against the live API; where an edit time can't be read, a label counts as edited.
 - **Azure DevOps** has no trust gate. Its public projects are rare and it has no author association.
 - **Other connectors** (Slack, email, Freshdesk, web) stay "outside text is untrusted; AI steps only
   read". Their items aren't checked.

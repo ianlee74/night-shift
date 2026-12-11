@@ -83,7 +83,7 @@ describe("the trust gate at intake", () => {
     const t = setup();
     stranger(t.f, 1);
     t.pipeline("p", { triggers: [trigger(`repo:${R} label:needs`)] } as never);
-    await t.settle();
+    await t.settle(1);
     expect(t.items()).toHaveLength(0);
     expect(t.s.seen("p", "gh", `${R}#1`)).toBeUndefined();
     const times = t.e.triggerTimes(t.s.getConfig("pipeline", "p") as PipelineConfig);
@@ -192,7 +192,7 @@ describe("a pipeline's own writes don't promote a stranger's issue", () => {
     expect(t.items("triage")).toHaveLength(1);
     expect(t.f.issues.get(`${R}#1`)!.labels).toContain("ai-ready");
     expect(t.items("build")).toHaveLength(0);
-    expect(t.e.attention.get("trigger:build:in:untrusted")?.text).toMatch(/skipped/);
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "build") as PipelineConfig).in!.skipped?.count).toBe(1);
   });
 
   it("after an Ask me in the triage pipeline is answered, the label it adds passes", async () => {
@@ -243,6 +243,84 @@ describe("a pipeline's own writes don't promote a stranger's issue", () => {
     t.f.addIssue(R, 9, { labels: ["copy"], author: "bot" });
     await t.settle(1);
     expect(t.items("b").map((w) => w.origin_ref)).toEqual([`${R}#9`]);
+  });
+});
+
+describe("holes a person could fall through", () => {
+  it("Run again keeps an item's trust, so a rerun of un-OK'd text can't promote the issue", async () => {
+    const t = setup();
+    stranger(t.f, 1);
+    t.pipeline("triage", { triggers: [trigger(`repo:${R} label:needs`, { untrusted: "take" })], steps: [LABEL("ai-ready")], edges: [{ from: "in", to: "lab" }] } as never);
+    t.pipeline("build", { triggers: [trigger(`repo:${R} label:ai-ready`)] } as never);
+    await t.settle(3);
+    const w = t.items("triage")[0]!;
+    expect(w.trust).toBe("untrusted");
+    const again = t.e.runAgain(w.id);
+    expect(t.s.work(again)).toMatchObject({ trust: "untrusted", approved_at: null });
+    t.f.issues.get(`${R}#1`)!.labels = ["needs"];
+    t.f.events.delete(`${R}#1`);
+    await t.settle(4);
+    expect(t.items("build")).toHaveLength(0);
+  });
+
+  it("Run again of a skipped 'ask first' item holds it again", async () => {
+    const t = setup();
+    stranger(t.f, 1);
+    t.pipeline("p", { triggers: [trigger(`repo:${R} label:needs`, { untrusted: "ask" })] } as never);
+    await t.settle(1);
+    const w = t.items()[0]!;
+    t.e.answer(t.s.listNeeds({ open: true, workId: w.id })[0]!.id, { choice: "Skip" });
+    const again = t.e.runAgain(w.id);
+    expect(t.s.listNeeds({ open: true, workId: again })[0]!.worker.startsWith("trust:")).toBe(true);
+    await t.settle(2);
+    expect(t.s.work(again)!.stage).toBe("needs_you");
+  });
+
+  it("Release can't let a held item go; only Take it does", async () => {
+    const t = setup();
+    stranger(t.f, 1);
+    t.pipeline("p", { triggers: [trigger(`repo:${R} label:needs`, { untrusted: "ask" })] } as never);
+    await t.settle(1);
+    const w = t.items()[0]!;
+    const b = t.e.runs.branches(w.id)[0]!;
+    expect(() => t.e.release({ branch: b.id })).toThrow(/Take it/);
+    expect(t.e.release({ pipeline: "p", step: b.step })).toEqual({ released: 0 });
+    expect(t.e.runs.branch(b.id)!.status).toBe("paused");
+  });
+
+  it("a tainted label stays tainted when this PC's clock is far from GitHub's", async () => {
+    const t = setup();
+    stranger(t.f, 1);
+    t.pipeline("triage", { triggers: [trigger(`repo:${R} label:needs`, { untrusted: "take" })], steps: [LABEL("ai-ready")], edges: [{ from: "in", to: "lab" }] } as never);
+    t.pipeline("build", { triggers: [trigger(`repo:${R} label:ai-ready`)] } as never);
+    await t.settle(3);
+    // GitHub's clock is an hour off ours.
+    for (const e of t.f.events.get(`${R}#1`) ?? []) e.at = new Date(Date.parse(e.at) + 3_600_000).toISOString();
+    await t.settle(3);
+    expect(t.items("build")).toHaveLength(0);
+  });
+
+  it("the skipped note is raised for a new skip and gone from the next check, and Check now isn't failed by it", async () => {
+    const t = setup();
+    stranger(t.f, 1);
+    t.pipeline("p", { triggers: [trigger(`repo:${R} label:needs`)] } as never);
+    await t.settle(1);
+    expect(t.e.attention.has("trigger:p:in:untrusted")).toBe(true);
+    await t.settle(1);
+    expect(t.e.attention.has("trigger:p:in:untrusted")).toBe(false);
+    expect(t.e.triggerTimes(t.s.getConfig("pipeline", "p") as PipelineConfig).in!.skipped?.count).toBe(1);
+    stranger(t.f, 2);
+    await t.settle(1);
+    expect(t.e.attention.get("trigger:p:in:untrusted")?.text).toMatch(/2 items skipped/);
+  });
+
+  it("records a public repo even when a private repo's search has matches", async () => {
+    const t = setup();
+    t.f.privateRepos.add("o/secret");
+    t.f.addIssue("o/secret", 1, { labels: ["needs"], author: "owner" });
+    t.pipeline("p", { triggers: [trigger(`label:needs repo:o/secret repo:${R}`)] } as never);
+    await t.settle(1);
+    expect(t.e.runs.triggerPublic("p", "in")).toBe(true);
   });
 });
 

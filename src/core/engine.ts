@@ -1825,24 +1825,40 @@ ${shape}`,
   }
 
   /** Per trigger ("pipeline:trigger"): what its last check skipped because the authors can't write to the repo. */
-  private readonly skipped = new Map<string, { count: number; sample: { ref: string; author: string; repo: string }[] }>();
+  private readonly skipped = new Map<string, { count: number; refs: string[]; sample: { ref: string; author: string; repo: string }[] }>();
 
   private countSkip(p: PipelineConfig, t: Trigger, item: IntakeItem) {
     const key = `${p.id}:${t.id}`;
-    const s = this.skipped.get(key) ?? { count: 0, sample: [] };
+    const s = this.skipped.get(key) ?? { count: 0, refs: [], sample: [] };
     s.count++;
+    s.refs.push(item.ref);
     if (s.sample.length < 5) s.sample.push({ ref: item.ref, author: item.trust?.author ?? "", repo: (item.data as { repo?: string } | undefined)?.repo ?? "" });
     this.skipped.set(key, s);
   }
 
-  /** After a check: Needs attention says items were skipped (until a check skips nothing). */
+  /** Refs already reported on Needs attention as skipped, by trigger. */
+  private readonly reportedSkips = new Map<string, Set<string>>();
+
+  /**
+   * After a check: Needs attention says items were skipped. It is raised when a check skips something
+   * it hasn't reported before, and gone from the next check that skips nothing new (there is no
+   * other way to dismiss it, and a public repo with one stranger's open issue would show it forever).
+   * The canvas badge keeps the count of the last check.
+   */
   private noteSkipped(p: PipelineConfig, t: Trigger, key: string) {
     const k = `trigger:${key}:untrusted`;
     const s = this.skipped.get(key);
-    if (!s) return void this.attention.delete(k);
+    if (!s) {
+      this.reportedSkips.delete(key);
+      return void this.attention.delete(k);
+    }
+    const seen = this.reportedSkips.get(key) ?? new Set<string>();
+    const fresh = s.refs.filter((r) => !seen.has(r));
+    this.reportedSkips.set(key, new Set(s.refs));
+    if (!fresh.length) return void this.attention.delete(k);
     const repos = [...new Set(s.sample.map((x) => x.repo).filter(Boolean))].join(", ") || "the repo";
     const text = `${p.name}: ${t.name ?? t.id}: ${s.count} ${s.count === 1 ? "item" : "items"} skipped because their authors can't write to ${repos}. Change "From people who can't write to the repo" to take them or ask about them.`;
-    this.attention.set(k, { at: this.attention.get(k)?.at ?? this.clock(), text });
+    this.attention.set(k, { at: this.clock(), text });
   }
 
   /** Takes in what a check found, if it's new. Without `space`, new work is "left" at the source for a later check. */
@@ -1882,7 +1898,7 @@ ${shape}`,
     this.store.tx(() => {
       const id = this.newItem(p, t, { connector, ref: item.ref, url: item.url, title: item.title, body: item.body, data: gate.data(item.data), fields, trust: gate.trust, approvedAt: gate.approvedAt, hold: gate.mode === "ask" });
       this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, id, t.id);
-      if (gate.mode === "ask") this.askToTake(id, item);
+      if (gate.mode === "ask") this.askToTake(id, t.id, gate.reason!);
     });
   }
 
@@ -1956,29 +1972,32 @@ ${shape}`,
       if (every && !edited) return ok("labelled", latest);
     }
     const mode = t.untrusted ?? (tr.public ? "skip" : "take");
-    const reason = `Opened by ${tr.author}, who can't write to ${(item.data as { repo?: string } | undefined)?.repo ?? "the repo"}.`;
+    const repo = (item.data as { repo?: string } | undefined)?.repo ?? "the repo";
+    const reason = tr.self ? `Night Shift's own account opened this from text nobody had said OK to, on ${repo}.` : `Opened by ${tr.author}, who can't write to ${repo}.`;
     return { mode, trust: "untrusted", approvedAt: null, reason, data: mark(false) };
   }
 
   /** A label Night Shift's own sign-in added: it passes when Night Shift added it for an item somebody trusted, or when nobody but the owner could have (a sign-in that acts as the owner). */
-  private selfLabelPasses(ref: string, l: { label: string; at: string }, actsAsOwner: boolean): boolean {
-    const at = Date.parse(l.at);
-    const near = this.runs
-      .labelledByUs(ref, l.label)
-      .filter((c) => Math.abs(c.at - at) <= 10 * 60_000)
-      .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
-    if (!near) return actsAsOwner;
-    return near.workId === null || !this.taintedAt(near, near.at);
+  private selfLabelPasses(ref: string, l: { label: string }, actsAsOwner: boolean): boolean {
+    // The latest call of ours that added this label to this ref. Only Night Shift's own clock is compared (GitHub's and this PC's can differ).
+    const calls = this.runs.labelledByUs(ref, l.label);
+    const last = calls.length ? calls.reduce((a, b) => (b.at >= a.at ? b : a)) : undefined;
+    if (!last) return actsAsOwner;
+    return last.workId === null || !this.taintedAt(last, last.at);
   }
 
   /** The held item waits for your OK: Needs you asks whether to take it in. */
-  private askToTake(id: number, item: IntakeItem) {
+  private askToTake(id: number, triggerId: string, reason: string) {
     const b = this.runs.branches(id)[0];
     if (!b) return;
-    const repo = (item.data as { repo?: string } | undefined)?.repo ?? "the repo";
-    const nid = this.store.addNeeds(id, "trust" as Stage, `trust:${item.ref}`, `Opened by ${item.trust?.author ?? "someone"}, who can't write to ${repo}. Take it in?`, ["Take it", "Skip"], []);
-    this.store.move(id, "needs_you", {}, `Opened by someone who can't write to ${repo}; waiting for your go-ahead.`);
+    const nid = this.store.addNeeds(id, "trust" as Stage, `trust:${triggerId}`, `${reason} Take it in?`, ["Take it", "Skip"], []);
+    this.store.move(id, "needs_you", {}, `${reason} Waiting for your go-ahead.`);
     this.publish("needs.changed", { id: nid, workId: id });
+  }
+
+  /** Whether an item is held at intake, waiting for you to say Take it. */
+  private heldForTrust(workId: number): boolean {
+    return this.store.listNeeds({ open: true, workId }).some((n) => n.worker.startsWith("trust:"));
   }
 
   /** A person's OK: an item whose text was an untrusted stranger's is vouched for from now on. */
@@ -2032,7 +2051,7 @@ ${shape}`,
     this.store.tx(() => {
       const id = this.newItem(p, t, { connector, ref: item.ref, url: item.url, title: item.title, body: item.body, data: gate.data(item.data), fields, trust: gate.trust, approvedAt: gate.approvedAt, hold: gate.mode === "ask" });
       this.store.markSeen(p.id, connector, item.ref, item.version ?? null, id, t.id);
-      if (gate.mode === "ask") this.askToTake(id, item);
+      if (gate.mode === "ask") this.askToTake(id, t.id, gate.reason!);
       if (prev) {
         this.store.event(prev.id, "note", `It left the trigger's search and came back: run again as #${id}.`);
         this.store.event(id, "note", `Run again from #${prev.id}: it left the trigger's search and came back.`);
@@ -2331,6 +2350,11 @@ ${shape}`,
     let n = 0;
     const go = (b: BranchRow) => {
       if (b.status !== "paused") return;
+      // Held at intake until you say Take it: only that answer lets it go.
+      if (this.heldForTrust(b.work_id)) {
+        if (o.branch) throw new Error("This item is waiting for you to say Take it, because of who opened it. Answer it in Needs you.");
+        return;
+      }
       this.runs.setBranch(b.id, { status: "ready", released: 1, reason: null });
       this.store.event(b.work_id, "pause", `Released at ${b.step}.`);
       n++;
@@ -2480,8 +2504,11 @@ ${shape}`,
     const src = t.kind === "schedule" ? (data ?? {}) : { ref: w.origin_ref, url, title: w.title, body: w.description, data };
     const fields: Record<string, unknown> = {};
     for (const [f, path_] of Object.entries(t.save)) fields[f] = pick(src, path_);
+    // The new item is made from the same text, so it is as trusted as the old one was; text nobody OK'd stays that way (and is held again when the trigger asks first).
+    const hold = w.trust === "untrusted" && t.untrusted === "ask";
     return this.store.tx(() => {
-      const nid = this.newItem(p, t, { connector: w.origin_connector, ref: w.origin_ref, url, title: w.title, body: w.description, data, fields, force: isTest(w) });
+      const nid = this.newItem(p, t, { connector: w.origin_connector, ref: w.origin_ref, url, title: w.title, body: w.description, data, fields, force: isTest(w), trust: w.trust, approvedAt: w.approved_at, hold });
+      if (hold) this.askToTake(nid, t.id, `Opened by ${(data as { author?: string } | undefined)?.author ?? "someone"}, who can't write to ${(data as { repo?: string } | undefined)?.repo ?? "the repo"}.`);
       if (t.kind === "schedule") {
         if (t.key && this.runs.triggerKey(p.id, t.id, w.origin_ref)) this.runs.setTriggerKey(p.id, t.id, w.origin_ref, nid);
       } else {
