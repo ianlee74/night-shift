@@ -48,7 +48,7 @@ version for people who aren't developers is the [quick start](docs/QUICKSTART.md
 | Using Night Shift | [Quick start](docs/QUICKSTART.md), [User guide](docs/USER-GUIDE.md) (also under Help in the app and `ns guide`) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md), [Architecture](docs/ARCHITECTURE.md), [SPEC](docs/SPEC.md), [Pipeline graphs](docs/PIPELINE-GRAPHS.md), [Writing modules](docs/WRITING-MODULES.md), [Tutorial: your first connector](docs/tutorials/first-connector.md), [GitHub](docs/GITHUB.md), [Azure DevOps](docs/AZURE-DEVOPS.md), [Samples](samples/README.md) |
 | Maintaining | [Releasing](docs/RELEASING.md) |
-| Policies | [SECURITY.md](SECURITY.md), [Vendor terms](docs/VENDOR-TERMS.md) |
+| Policies | [SECURITY.md](SECURITY.md), [Code of conduct](CODE_OF_CONDUCT.md), [Vendor terms](docs/VENDOR-TERMS.md) |
 
 ## Command line
 
@@ -71,7 +71,7 @@ Exit codes: 0 OK, 1 error, 2 not allowed, 3 not running.
 Type `/report` in the Assistant: it asks for what's needed, shows you exactly what will be posted to
 this repo's issues, and files it when you click. Or open a
 [GitHub issue](https://github.com/ianlee74/night-shift/issues). To report a vulnerability privately,
-see [SECURITY.md](SECURITY.md).
+see [SECURITY.md](SECURITY.md). Questions and ideas: [Discussions](https://github.com/ianlee74/night-shift/discussions).
 
 ## License
 

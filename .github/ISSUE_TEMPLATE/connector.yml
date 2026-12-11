@@ -1,0 +1,62 @@
+name: New connector
+description: Ask for, or offer to build, a connector to a new system
+title: "[Connector]: "
+type: Feature
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/ianlee74/night-shift/issues) first. Questions go to [Discussions](https://github.com/ianlee74/night-shift/discussions). Vulnerabilities go through [private reporting](https://github.com/ianlee74/night-shift/security/advisories/new), never here. Typing `/report` in the Assistant fills in the version and OS for you. Everything here is public, so leave out tokens, customer data and private repo names.
+
+        Want to build it? See the [first connector tutorial](https://github.com/ianlee74/night-shift/blob/main/docs/tutorials/first-connector.md) and [Writing modules](https://github.com/ianlee74/night-shift/blob/main/docs/WRITING-MODULES.md).
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The system, with a link to its API docs.
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: What would a pipeline do with it?
+    validations:
+      required: true
+  - type: textarea
+    id: triggers
+    attributes:
+      label: Triggers
+      description: What should bring items in?
+  - type: textarea
+    id: tools
+    attributes:
+      label: Tools
+      description: The reads and writes it needs.
+  - type: dropdown
+    id: auth
+    attributes:
+      label: Authentication
+      options:
+        - API key/token
+        - OAuth
+        - Username and password
+        - None
+        - Don't know
+    validations:
+      required: true
+  - type: textarea
+    id: existing
+    attributes:
+      label: Existing MCP server or SDK
+      description: The built-in MCP connector may already cover it.
+  - type: dropdown
+    id: build
+    attributes:
+      label: Can you help?
+      options:
+        - I'd like to build it
+        - I can help test it
+        - I'm only asking
+    validations:
+      required: true

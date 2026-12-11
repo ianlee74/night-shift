@@ -1,0 +1,79 @@
+name: Bug report
+description: Something isn't working as it should
+title: "[Bug]: "
+type: Bug
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/ianlee74/night-shift/issues) first. Questions go to [Discussions](https://github.com/ianlee74/night-shift/discussions). Vulnerabilities go through [private reporting](https://github.com/ianlee74/night-shift/security/advisories/new), never here. Typing `/report` in the Assistant fills in the version and OS for you. Everything here is public, so leave out tokens, customer data and private repo names.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Night Shift version
+      description: Shown under Settings > About, or run `ns status`.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Pipelines/canvas
+        - Connectors
+        - AI providers
+        - Assistant
+        - Work/Needs you
+        - Installer/updates
+        - CLI (ns)
+        - Other
+  - type: dropdown
+    id: provider
+    attributes:
+      label: AI provider
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - Anthropic API
+        - OpenAI
+        - TypeSafe.ai
+        - None
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error text
+      description: Remove tokens, keys and private names first.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched existing issues
+          required: true
+        - label: This is not a security vulnerability
+          required: true

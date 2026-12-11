@@ -1,0 +1,48 @@
+name: Feature request
+description: Suggest an improvement
+title: "[Feature]: "
+type: Feature
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/ianlee74/night-shift/issues) first. Questions go to [Discussions](https://github.com/ianlee74/night-shift/discussions). Vulnerabilities go through [private reporting](https://github.com/ianlee74/night-shift/security/advisories/new), never here. Typing `/report` in the Assistant fills in the version and OS for you. Everything here is public, so leave out tokens, customer data and private repo names.
+
+        Open-ended ideas can start in [Discussions > Ideas](https://github.com/ianlee74/night-shift/discussions/categories/ideas).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Night Shift to do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Pipelines/canvas
+        - Connectors
+        - AI providers
+        - Assistant
+        - Work/Needs you
+        - Installer/updates
+        - CLI (ns)
+        - Other
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched existing issues and discussions
+          required: true
