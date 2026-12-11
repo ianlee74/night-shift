@@ -527,8 +527,8 @@ Clicking an empty part without dragging clears the selection.
 
 Under the top bar, Live shows the pipeline's totals: **N active** (split into **running**, **waiting** and **need you**) and **N done today** and **N failed today** (the last 24 hours). They count items, not branches, so an item split across several steps counts once; Active matches **In flight** on Home. Click a count to open Work (or Needs you) filtered to this pipeline.
 
-Live shows where items are now: counts on each step (running in green, waiting in blue, paused and needs you in amber) and on
-each line. Hover a count over a step to see which items are there: each item's number and
+Live shows where items are now: counts on each step (running in green, waiting in green with a slow pulse, paused and needs you in amber) and on
+each line. The waiting count in the totals strip uses the same pulsing green. With reduced motion turned on in your system, it doesn't pulse and has a dashed outline instead. Hover a count over a step to see which items are there: each item's number and
 title, oldest first (up to 10, then "and N more"). The count is of branches, so an item that
 reached a Join along two lines counts twice and shows "×2". Select a step to see, under **Now**, what is at it, and over the last 30 days its
 **Runs (30 days)**, average and 90th-percentile **Time** and **Cost**. A step with paused items
