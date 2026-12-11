@@ -155,7 +155,7 @@ describe("Azure DevOps connector tools", () => {
     for (const n of [1, 2, 3]) f.addItem(n);
     const rels = (n: number) => f.items.find((w) => w.id === n)!.relations.map((r) => [r.rel.replace("System.LinkTypes.", ""), Number(r.url.split("/").at(-1))]);
     const r = (await impl.call("link_issues", { ref: "Game#1", relation: "blocked_by", to: "#2" })) as any;
-    expect(r).toMatchObject({ ref: "Game#1", to: "Game#2", changed: true, undo: { tool: "unlink_issues" } });
+    expect(r).toMatchObject({ ref: "Game#1", to: ["Game#2"], changed: true, undo: [{ tool: "unlink_issues" }] });
     expect(f.writes().at(-1)!.body).toEqual([{ op: "add", path: "/relations/-", value: { rel: "System.LinkTypes.Dependency-Reverse", url: "https://dev.azure.com/org/_apis/wit/workItems/2" } }]);
     expect(await impl.call("list_issue_links", { ref: "Game#1" })).toMatchObject({ blocked: true, links: [{ relation: "blocked_by", ref: "Game#2", title: "Item 2", state: "open" }] });
     expect(await impl.call("link_issues", { ref: "Game#2", relation: "blocks", to: "Game#1" })).not.toHaveProperty("undo");
@@ -164,15 +164,15 @@ describe("Azure DevOps connector tools", () => {
     await expect(impl.call("link_issues", { ref: "Game#1", relation: "parent", to: "Game#3" })).rejects.toThrow(/already has a parent, Game#2/);
     const moved = (await impl.call("link_issues", { ref: "Game#1", relation: "parent", to: "Game#3", replace: true })) as any;
     expect(rels(1)).toEqual([["Dependency-Reverse", 2], ["Hierarchy-Reverse", 3]]);
-    await impl.call(moved.undo.tool, moved.undo.input);
+    await impl.call(moved.undo[0].tool, moved.undo[0].input);
     expect(rels(1)).toEqual([["Dependency-Reverse", 2], ["Hierarchy-Reverse", 2]]);
 
     f.items.find((w) => w.id === 2)!.state = "Done";
     expect(await impl.call("list_issue_links", { ref: "Game#1" })).toMatchObject({ blocked: false });
-    await impl.call(r.undo.tool, r.undo.input);
+    await impl.call(r.undo[0].tool, r.undo[0].input);
     expect(rels(1)).toEqual([["Hierarchy-Reverse", 2]]);
     expect(f.writes().at(-1)!.body[0]).toMatchObject({ op: "test", path: "/rev" });
-    expect(await impl.call("unlink_issues", r.undo.input)).toMatchObject({ changed: false });
+    expect(await impl.call("unlink_issues", r.undo[0].input)).toMatchObject({ changed: false });
     await impl.call("link_issues", { ref: "Game#3", relation: "duplicate_of", to: "Game#2" });
     expect(rels(3)).toEqual([["Duplicate-Reverse", 2]]);
   });

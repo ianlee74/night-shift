@@ -100,7 +100,7 @@ workspaces, `git-push`, following PRs and the examples works with an Azure DevOp
     it, and refuses a pull request; it returns `previous` and an `undo` that puts the old type back.
     GitHub's 422 (no such type) comes back naming the types the repo accepts, or saying it has none.
   - Issue links (`src/codehost/links.ts`, shared with Azure DevOps): `link_issues` and
-    `unlink_issues` take `{ref, relation, to}`, where `relation` is what `to` is to `ref`. Blocking
+    `unlink_issues` take `{ref, relation, to}` (`to` is one ref or a list, all or none), where `relation` is what `to` is to `ref`. Blocking
     uses `/repos/{repo}/issues/{n}/dependencies/blocked_by`, parents `/repos/{parent repo}/issues/{n}/sub_issues`
     (`replace` sends `replace_parent`), and `related` GraphQL `addRelatesTo`/`removeRelatesTo`.
     `blocks` and `child` are the same calls from the other side. `list_issue_links` also lists
