@@ -150,6 +150,11 @@ export interface ConnectorImpl {
    * `hideable` have it.
    */
   hide?(link: { ref: string; url?: string; role?: string }): Promise<boolean>;
+  /**
+   * Stores a PNG in a repo on a branch (made from the default branch if it isn't there) and returns
+   * a URL that shows it. Not a tool: agents can't call it. Used by the Assistant's /report.
+   */
+  uploadImage?(repo: string, branch: string, path: string, png: Buffer): Promise<string>;
   status?(): Promise<ConnectorStatus>;
   close?(): void | Promise<void>;
 }
