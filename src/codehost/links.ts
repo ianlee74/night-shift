@@ -38,7 +38,8 @@ export const OTHER_WAY: Record<string, string> = { child: "parent", blocks: "blo
 export interface LinkInput {
   ref: string;
   relation: string;
-  to: string;
+  /** One issue, or several. */
+  to: string | string[];
   replace?: boolean;
 }
 
@@ -56,32 +57,95 @@ export async function listIssueLinks<T extends LinkEnd>(host: LinkHost<T>, ref: 
   };
 }
 
+/** Both ends of each link asked for, and whether it's there, all read before anything is written. */
 async function ends<T extends LinkEnd>(host: LinkHost<T>, a: LinkInput) {
-  const [ref, to] = await Promise.all([host.issue(a.ref), host.issue(a.to)]);
-  if (same(ref.ref, to.ref)) throw new Error(`${ref.ref} can't be linked to itself`);
+  const ref = await host.issue(a.ref);
   const flip = OTHER_WAY[a.relation];
-  const side = flip ? { from: to, relation: flip, other: ref } : { from: ref, relation: a.relation, other: to };
-  const now = await host.links(side.from, side.relation);
-  return { ...side, now, linked: now.some((l) => l.relation === side.relation && same(l.ref, side.other.ref)), base: { ref: ref.ref, url: ref.url, relation: a.relation, to: to.ref } };
+  const reads = new Map<string, Promise<IssueLink[]>>();
+  const linksOf = (i: T, relation: string) => {
+    const k = i.ref.toLowerCase();
+    if (!reads.has(k)) reads.set(k, host.links(i, relation));
+    return reads.get(k)!;
+  };
+  const tos: T[] = [];
+  for (const t of [a.to].flat()) {
+    const to = await host.issue(t);
+    if (same(ref.ref, to.ref)) throw new Error(`${ref.ref} can't be linked to itself`);
+    if (!tos.some((x) => same(x.ref, to.ref))) tos.push(to);
+  }
+  const links = [];
+  for (const to of tos) {
+    const side = flip ? { from: to, relation: flip, other: ref } : { from: ref, relation: a.relation, other: to };
+    const now = await linksOf(side.from, side.relation);
+    links.push({ ...side, to, now, linked: now.some((l) => l.relation === side.relation && same(l.ref, side.other.ref)) });
+  }
+  return { links, base: { ref: ref.ref, url: ref.url, relation: a.relation, to: tos.map((t) => t.ref) } };
 }
 
-/** `undo` comes back only when something changed, so a cancel never removes a link that was there before. */
+/** One change to make: how to make it, how to take it back, and what a cancel calls to do so. */
+interface Change {
+  to: string;
+  apply(): Promise<void>;
+  revert(): Promise<void>;
+  undo: { tool: string; input: Record<string, unknown>; summary: string };
+}
+
+/** Makes every change or none: when one fails, those made before it are taken back. */
+async function applyAll(changes: Change[]) {
+  const done: Change[] = [];
+  for (const c of changes) {
+    try {
+      await c.apply();
+      done.push(c);
+    } catch (e) {
+      const stuck: string[] = [];
+      for (const d of done.reverse()) await d.revert().catch(() => stuck.push(d.to));
+      throw new Error(`${c.to}: ${(e as Error).message}${stuck.length ? `. The change already made to the link with ${stuck.join(", ")} couldn't be taken back` : ""}`, { cause: e });
+    }
+  }
+}
+
+const result = <B extends { ref: string }>(base: B, changes: Change[]) => ({
+  ...base,
+  changed: changes.length > 0,
+  /** The issues whose link changed. */
+  changedTo: changes.map((c) => c.to),
+  ...(changes.length ? { undo: changes.map((c) => c.undo) } : {}),
+});
+
+/** `undo` comes back only for what changed, so a cancel never removes a link that was there before. */
 export async function linkIssues<T extends LinkEnd>(host: LinkHost<T>, a: LinkInput) {
-  const { from, relation, other, now, linked, base } = await ends(host, a);
-  if (linked) return { ...base, changed: false };
-  const was = relation === "parent" ? now.find((l) => l.relation === "parent") : undefined;
-  if (was && !a.replace) throw new Error(`${from.ref} already has a parent, ${was.ref}: set replace to move it to ${other.ref}`);
-  const oldParent = was && (await host.issue(was.ref));
-  await host.add(from, relation, other, oldParent);
-  const undo = oldParent
-    ? { tool: "link_issues", input: { ref: from.ref, relation: "parent", to: oldParent.ref, replace: true }, summary: `Put back ${from.ref}'s parent ${oldParent.ref}` }
-    : { tool: "unlink_issues", input: { ref: base.ref, relation: base.relation, to: base.to }, summary: `Remove the ${base.relation} link from ${base.ref} to ${base.to}` };
-  return { ...base, changed: true, undo };
+  const { links, base } = await ends(host, a);
+  if (a.relation === "parent" && links.length > 1) throw new Error(`An issue has one parent: give one, not ${links.length}`);
+  const changes: Change[] = [];
+  for (const { from, relation, other, to, now, linked } of links) {
+    if (linked) continue;
+    const was = relation === "parent" ? now.find((l) => l.relation === "parent") : undefined;
+    if (was && !a.replace) throw new Error(`${from.ref} already has a parent, ${was.ref}: set replace to move it to ${other.ref}`);
+    const oldParent = was && (await host.issue(was.ref));
+    changes.push({
+      to: to.ref,
+      apply: () => host.add(from, relation, other, oldParent),
+      revert: () => (oldParent ? host.add(from, relation, oldParent, other) : host.remove(from, relation, other)),
+      undo: oldParent
+        ? { tool: "link_issues", input: { ref: from.ref, relation: "parent", to: oldParent.ref, replace: true }, summary: `Put back ${from.ref}'s parent ${oldParent.ref}` }
+        : { tool: "unlink_issues", input: { ref: base.ref, relation: base.relation, to: to.ref }, summary: `Remove the ${base.relation} link from ${base.ref} to ${to.ref}` },
+    });
+  }
+  await applyAll(changes);
+  return result(base, changes);
 }
 
 export async function unlinkIssues<T extends LinkEnd>(host: LinkHost<T>, a: LinkInput) {
-  const { from, relation, other, linked, base } = await ends(host, a);
-  if (!linked) return { ...base, changed: false };
-  await host.remove(from, relation, other);
-  return { ...base, changed: true, undo: { tool: "link_issues", input: { ref: base.ref, relation: base.relation, to: base.to }, summary: `Put back the ${base.relation} link from ${base.ref} to ${base.to}` } };
+  const { links, base } = await ends(host, a);
+  const changes = links
+    .filter((l) => l.linked)
+    .map(({ from, relation, other, to }): Change => ({
+      to: to.ref,
+      apply: () => host.remove(from, relation, other),
+      revert: () => host.add(from, relation, other),
+      undo: { tool: "link_issues", input: { ref: base.ref, relation: base.relation, to: to.ref }, summary: `Put back the ${base.relation} link from ${base.ref} to ${to.ref}` },
+    }));
+  await applyAll(changes);
+  return result(base, changes);
 }

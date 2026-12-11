@@ -94,7 +94,8 @@ export function codeHostTools(w: HostWords): ToolDef[] {
   const linkInput = (z: Parameters<NonNullable<ToolDef["input"]>>[0]) => ({
     ref: z.string().min(3),
     relation: z.enum(Object.keys(w.relations) as [string, ...string[]]).describe(`What the other ${issue} (to) is to this one.`).meta({ title: "Relation", options: w.relations }),
-    to: z.string().min(3).describe(`The other ${issue}.`),
+    // One on its own is a list of one, and a `{field}` holding a list, put in a row of the list, is its items.
+    to: z.preprocess((v) => (v === undefined || v === null ? v : [v].flat(2)), z.array(z.string().min(3))).describe(`The other ${issue}, or several. A {field} can hold one or a list.`),
   });
   return [
     { name: "repos", access: "read", description: `Lists the project's repos on this connection: ${w.repo}, short name, default branch and local checkout path. Empty when the project has no repos.` },
@@ -163,13 +164,13 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "link_issues",
       access: "write",
-      description: `Links an ${issue} to another. relation is what the other (to) is to it: ${Object.keys(w.relations).join(", ")}. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An ${issue} has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.`,
+      description: `Links an ${issue} to one or more others, all or none of them. relation is what the other (to) is to it: ${Object.keys(w.relations).join(", ")}. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An ${issue} has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.`,
       input: (z) => z.object({ ...linkInput(z), replace: z.boolean().default(false).describe("For parent and child: move it when it already has another parent.") }),
     },
     {
       name: "unlink_issues",
       access: "write",
-      description: `Removes a link link_issues makes (no error when it isn't there). Cancelling the item puts it back.`,
+      description: `Removes links link_issues makes, to one or more ${issue}s (no error when one isn't there). Cancelling the item puts them back.`,
       input: (z) => z.object(linkInput(z)),
     },
     {

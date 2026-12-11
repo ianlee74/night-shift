@@ -209,7 +209,7 @@ describe("GitHub connector tools", () => {
     f.addIssue(B, 3, { title: "Library first" });
     const { impl } = await connector();
     const r = (await impl.call("link_issues", { ref: `${A}#1`, relation: "blocked_by", to: `${B}#3` })) as any;
-    expect(r).toMatchObject({ ref: `${A}#1`, relation: "blocked_by", to: `${B}#3`, changed: true, undo: { tool: "unlink_issues", input: { ref: `${A}#1`, relation: "blocked_by", to: `${B}#3` } } });
+    expect(r).toMatchObject({ ref: `${A}#1`, relation: "blocked_by", to: [`${B}#3`], changed: true, undo: [{ tool: "unlink_issues", input: { ref: `${A}#1`, relation: "blocked_by", to: `${B}#3` } }] });
     expect(await impl.call("list_issue_links", { ref: `${A}#1` })).toMatchObject({ blocked: true, links: [{ relation: "blocked_by", ref: `${B}#3`, title: "Library first", state: "open" }] });
     expect(await impl.call("list_issue_links", { ref: `${B}#3` })).toMatchObject({ blocked: false, links: [{ relation: "blocks", ref: `${A}#1` }] });
     // The same link from the other side is already there: nothing to do, and nothing to undo.
@@ -218,11 +218,38 @@ describe("GitHub connector tools", () => {
     expect(again).not.toHaveProperty("undo");
     f.issues.get(`${B}#3`)!.state = "closed";
     expect(await impl.call("list_issue_links", { ref: `${A}#1` })).toMatchObject({ blocked: false });
-    await impl.call(r.undo.tool, r.undo.input);
+    await impl.call(r.undo[0].tool, r.undo[0].input);
     expect(f.links).toEqual([]);
-    expect(await impl.call("unlink_issues", r.undo.input)).toMatchObject({ changed: false });
+    expect(await impl.call("unlink_issues", r.undo[0].input)).toMatchObject({ changed: false });
     await impl.call("link_issues", { ref: `${A}#1`, relation: "related", to: `${A}#2` });
     expect(f.writes).toEqual([`link ${A}#1 blocked_by ${B}#3`, `unlink ${A}#1 blocked_by ${B}#3`, `link ${A}#1 related ${A}#2`]);
+  });
+
+  it("links several issues at once, undoing only those it added, and all or none when one fails", async () => {
+    for (const n of [1, 2, 3, 4]) f.addIssue(A, n);
+    const { impl } = await connector();
+    f.links.push({ relation: "blocked_by", from: `${A}#1`, to: `${A}#2` });
+    const r = (await impl.call("link_issues", { ref: `${A}#1`, relation: "blocked_by", to: [`${A}#2`, `${A}#3`, "app#3", `${A}#4`] })) as any;
+    expect(r).toMatchObject({ changed: true, to: [`${A}#2`, `${A}#3`, `${A}#4`], changedTo: [`${A}#3`, `${A}#4`] });
+    for (const u of r.undo.reverse()) await impl.call(u.tool, u.input);
+    expect(f.links.map((l) => l.to)).toEqual([`${A}#2`]);
+
+    // A bad one is refused before anything is written; a write that fails takes back the ones before it.
+    f.writes.length = 0;
+    await expect(impl.call("link_issues", { ref: `${A}#1`, relation: "blocked_by", to: [`${A}#3`, "o/secret#9"] })).rejects.toThrow(/project's repos/);
+    expect(f.writes).toEqual([]);
+    f.failLink = `${A}#4`;
+    await expect(impl.call("link_issues", { ref: `${A}#1`, relation: "blocked_by", to: [`${A}#3`, `${A}#4`] })).rejects.toThrow(/o\/app#4: GitHub 422/);
+    expect(f.links.map((l) => l.to)).toEqual([`${A}#2`]);
+    await expect(impl.call("link_issues", { ref: `${A}#1`, relation: "parent", to: [`${A}#3`, `${A}#4`] })).rejects.toThrow(/one parent/);
+    expect(await impl.call("link_issues", { ref: `${A}#1`, relation: "blocked_by", to: [] })).toMatchObject({ changed: false });
+
+    // One ref, a list, or a list in a row of the form's list (a {field} holding one).
+    const input = (await impl.tools()).find((t) => t.name === "link_issues")!.input!(z as never) as z.ZodType;
+    const to = (v: unknown) => (input.parse({ ref: "app#1", relation: "blocks", to: v }) as { to: string[] }).to;
+    expect([to("app#2"), to(["app#2", "app#3"]), to([["app#2", "app#3"], "app#4"])]).toEqual([["app#2"], ["app#2", "app#3"], ["app#2", "app#3", "app#4"]]);
+    expect(input.safeParse({ ref: "app#1", relation: "blocks", to: undefined }).success).toBe(false);
+    expect(z.toJSONSchema(input, { io: "input" })).toMatchObject({ properties: { to: { type: "array" } }, required: expect.arrayContaining(["to"]) });
   });
 
   it("moves an issue to another parent only when told to, and can put it back", async () => {
@@ -233,7 +260,7 @@ describe("GitHub connector tools", () => {
     await expect(impl.call("link_issues", { ref: `${A}#3`, relation: "parent", to: `${A}#2` })).rejects.toThrow(/already has a parent, o\/app#1: set replace/);
     const r = (await impl.call("link_issues", { ref: `${A}#3`, relation: "parent", to: `${A}#2`, replace: true })) as any;
     expect(f.links).toEqual([{ relation: "parent", from: `${A}#3`, to: `${A}#2` }]);
-    await impl.call(r.undo.tool, r.undo.input);
+    await impl.call(r.undo[0].tool, r.undo[0].input);
     expect(f.links).toEqual([{ relation: "parent", from: `${A}#3`, to: `${A}#1` }]);
   });
 
