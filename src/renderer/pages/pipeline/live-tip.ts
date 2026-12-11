@@ -1,9 +1,9 @@
 import type { LiveItem } from "./types.js";
 
-/** Tone class for each Live pill status: running green, waiting blue, paused and need-you amber. */
+/** Tone class for each Live pill status: running green, waiting pulsing green, paused and need-you amber. */
 export const PILL_TONE: Record<string, string | undefined> = {
   running: "run",
-  ready: "on",
+  ready: "wait",
   paused: "warn",
   needs_you: "warn",
   joined: undefined,

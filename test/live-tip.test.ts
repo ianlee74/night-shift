@@ -19,9 +19,10 @@ describe("live pill tooltip", () => {
 });
 
 describe("live pill tones", () => {
-  it("colours running green, waiting blue, paused and need-you amber", () => {
+  it("colours running green, waiting pulsing green, paused and need-you amber", () => {
     expect(PILL_TONE.running).toBe("run");
-    expect(PILL_TONE.ready).toBe("on");
+    expect(PILL_TONE.ready).toBe("wait");
+    expect(PILL_TONE.ready).not.toBe(PILL_TONE.running);
     expect(PILL_TONE.paused).toBe("warn");
     expect(PILL_TONE.needs_you).toBe("warn");
     expect(PILL_TONE.joined).toBeUndefined();
