@@ -3,10 +3,11 @@
 A notification channel in one file: a connector that pushes Night Shift's notices to an
 [ntfy](https://ntfy.sh) topic, so they reach your phone.
 
-Night Shift decides *what* a notice says and *when* it's sent (Settings → Notifications, or a
-pipeline's Deliver step). A connector decides *how* it's delivered. Any connector with a write
-tool named `send` that takes `{ text, title? }` counts as a channel. The built-in ones are Discord,
-Email (SMTP), Slack and Webhook; this example shows how to add your own.
+A pipeline decides *what* a notice says and *when* it's sent: a notice is an action step that
+calls a `send` tool. A connector decides *how* it's delivered. Any connector with a write tool
+named `send` that takes `{ text, title? }` works as a channel. The built-in ones are Discord,
+Email (SMTP), Slack and Webhook; this example shows how to add your own. The tutorial
+[Write your first connector](../../tutorials/first-connector.md) walks through it.
 
 ## Use it
 
@@ -14,8 +15,8 @@ Email (SMTP), Slack and Webhook; this example shows how to add your own.
 2. Trust it: `ns module trust notify-channel` (or Settings → Modules).
 3. Settings → Connectors → Add → **ntfy push (example)**. Set the `topic` secret to a hard-to-guess
    name, and subscribe to the same topic in the ntfy app.
-4. Settings → Notifications: **Send test** next to the new channel, then add a notice, e.g. "When
-   work is Failed or Needs you, send through ntfy".
+4. In a pipeline, add an action step: connection the ntfy one, tool `send`, input
+   `{text: "Done: {title}"}`, drawn from the output that should announce it.
 
 ## Points worth copying
 
