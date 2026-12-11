@@ -32,4 +32,12 @@ is regenerated with `npm run skill:catalog`; a test fails when it is stale.
 
 Other docs to keep in step: `docs/SPEC.md` (how it works, for developers),
 `docs/PIPELINE-GRAPHS.md` (the graph design), `docs/GITHUB.md`, `docs/WRITING-MODULES.md`,
-`README.md`.
+`docs/ARCHITECTURE.md` (the one-page overview), `docs/tutorials/first-connector.md` (built on
+`docs/examples/notes-demo`), `docs/RELEASING.md`, `CONTRIBUTING.md` and `README.md` (the front
+door: what it is, install, links).
+
+`docs/QUICKSTART.md` is the first-result walkthrough for people who aren't developers. Change it
+with any change to Install, First run or the Folder summarizer sample (`samples/folder-summarizer.yaml`).
+
+`test/doc-links.test.ts` fails when a relative link between docs, or a `#anchor` in one, points at
+something that doesn't exist.
