@@ -29,8 +29,9 @@ Download `Night-Shift-Setup-<version>.exe` from the
 [latest release](https://github.com/ianlee74/night-shift/releases/latest) and run it. It's a short
 wizard for a per-user install that needs no admin rights. Its **AI programs** page checks whether
 Claude Code and Codex are installed and shows how to install them; both are optional, and Night
-Shift never installs them for you. The installer isn't code-signed yet, so Windows SmartScreen warns:
-press **More info**, then **Run anyway**. Using a subscription sign-in through Night Shift: see
+Shift never installs them for you. Releases are code-signed. To check, right-click the downloaded
+file, choose **Properties**, then **Digital Signatures**. If Windows SmartScreen still warns about a
+new release, press **More info**, check the publisher it shows, then press **Run anyway**. Using a subscription sign-in through Night Shift: see
 [docs/VENDOR-TERMS.md](docs/VENDOR-TERMS.md). More in the user guide's
 [Install](docs/USER-GUIDE.md#install).
 
@@ -72,6 +73,13 @@ Type `/report` in the Assistant: it asks for what's needed, shows you exactly wh
 this repo's issues, and files it when you click. Or open a
 [GitHub issue](https://github.com/ianlee74/night-shift/issues). To report a vulnerability privately,
 see [SECURITY.md](SECURITY.md). Questions and ideas: [Discussions](https://github.com/ianlee74/night-shift/discussions).
+
+## Release
+
+Add the release notes to [CHANGELOG.md](CHANGELOG.md) under `## [X.Y.Z]`, set the version, merge,
+then push the tag `vX.Y.Z` from `main`: the Release workflow signs, checks and publishes the
+installer. Never re-tag a version. Dev builds (`2.0.0-dev.*`) don't update to a release by
+themselves: install it by hand once. The full steps are in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## License
 

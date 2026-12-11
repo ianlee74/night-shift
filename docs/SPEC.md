@@ -847,23 +847,44 @@ resolver:
 - CI (`.github/workflows/ci.yml`): on every pull request and push to `main`, on `windows-latest`:
   `npm ci`, `npm run typecheck`, `npm test`.
 - Release (`.github/workflows/release.yml`): runs when a `v*` tag is pushed.
-  - `npm run release:check -- <tag>` (`src/shared/release.ts`) runs first and fails unless the tag is
-    plain `vX.Y.Z` and equals `v` + the `package.json` version. Then typecheck, tests,
-    `electron-vite build`, and `electron-builder --win --publish always` with `GITHUB_TOKEN`
-    (`contents: write`).
-  - A final step reads the installer name from `dist/latest.yml` and checks with `gh release view`
-    that the release is published (not a draft or prerelease) and has the `.exe`, its `.blockmap`
-    and `latest.yml`. This catches electron-builder skipping an upload silently.
-  - **Run workflow** (`workflow_dispatch`) is a dry run: it builds with `--publish never` and
-    attaches the installer to the run as an artifact.
+  - The job runs in the GitHub Environment `release` (deployment rules: `main` and tags `v*`) with
+    `contents: write` and `id-token: write`. Actions are pinned to commit SHAs (Dependabot keeps
+    them fresh) and there is no npm cache.
+  - Order: `npm run release:check -- <tag>` (`src/shared/release.ts`) fails unless the tag is plain
+    `vX.Y.Z`, equals `v` + the `package.json` version and `CHANGELOG.md` has notes under
+    `## [X.Y.Z]`. Then a signing-variables check, typecheck, tests, `electron-vite build`,
+    `azure/login` (OIDC, right before the build), and `electron-builder --win --publish never`.
+  - Signing is release-only: `electron-builder.yml` has none, so `npm run dist` and CI build
+    unsigned. The workflow passes Azure Trusted Signing settings as `-c.win.azureSignOptions.*`
+    overrides from repository variables (`SIGN_ENDPOINT`, `SIGN_ACCOUNT`, `SIGN_PROFILE`,
+    `SIGN_PUBLISHER`, `AZURE_*`) plus `-c.forceCodeSigning=true`, so an unsigned build fails.
+    electron-builder installs the `TrustedSigning` PowerShell module at build time, unpinned
+    (an accepted risk).
+  - `publisherName` is the certificate's CN only. It is written to `resources/app-update.yml`, and
+    electron-updater requires an installed app's update to be validly signed with that CN. Changing
+    the identity breaks updates for existing installs.
+  - Checks before anything is public: `npm run installer:check` (no vendor code; `app-update.yml`
+    has the feed and the `publisherName`), `npm run release:signatures` (every `.exe` in
+    `dist/win-unpacked` and the installer: Status Valid, CN equals `SIGN_PUBLISHER`, timestamped)
+    and `npm run release:smoke` (`scripts/smoke-install.ps1`: silent install, files and PATH,
+    signatures, silent uninstall).
+  - Only then `gh release create --verify-tag` uploads the `.exe`, its `.blockmap` and `latest.yml`
+    with notes from `npm run release:notes`. A final step reads the installer name from
+    `dist/latest.yml` and checks with `gh release view` that the release is published (not a draft
+    or prerelease) and has all three assets.
+  - **Run workflow** (`workflow_dispatch`) takes `target`: `dry-run` (signed, no upload, installer
+    attached as an artifact), `unsigned` (no signing or signature checks, no upload) or `test-feed`
+    (signed, built as the plain `version` input with `-c.publish.repo=night-shift-test-feed`, and
+    uploaded to `ianlee74/night-shift-test-feed` with `TEST_FEED_TOKEN`). The test feed lets an
+    installed app update between two test versions without touching the real feed.
 - electron-builder takes the release tag from the `package.json` version, not the pushed ref, so the
   tag check must pass before anything builds.
 - The local scripts (`npm run dist`) keep `--publish never`.
 - A published release reaches installed apps through the updater above within about 6 hours.
   Builds at `2.0.0-dev.*` use electron-updater's `dev` channel and never see a plain release, so the
   first release must be installed by hand.
-- The installer is not code-signed yet, so SmartScreen warns. Signing later needs only the
-  `CSC_LINK` and `CSC_KEY_PASSWORD` secrets passed as env.
+- Releases are code-signed (see above). SmartScreen may still warn about a new identity until it
+  builds reputation. The owner runbook is `docs/RELEASING.md`.
 
 ## 9. UI
 
