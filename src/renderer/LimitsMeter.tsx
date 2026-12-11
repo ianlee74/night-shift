@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { call, cls, NavContext, useCall } from "./lib";
 import { ProviderIcon } from "./pages/settings/ProviderIcon";
-import { clock, LIMITS_HELP, limitsLine, mainWindows, relative, usedScore, windowName, windowText, windowTone, type LimitsEntry, type LimitWin } from "../shared/limits";
+import { clock, LIMITS_HELP, limitsLine, mainWindows, relative, usedScore, windowName, windowText, windowTone, worstTone, type LimitsEntry, type LimitWin } from "../shared/limits";
 
 /** A labelled bar for one limit window. A window without a percent shows its state only. */
 export function LimitBar({ w, label, big }: { w: LimitWin; label?: string; big?: boolean }) {
@@ -45,7 +45,7 @@ export function LimitsMeter() {
         const { five, week } = mainWindows(e);
         const limited = e.pausedUntil || e.windows.some((w) => w.state === "limited");
         const until = e.pausedUntil ?? e.windows.find((w) => w.state === "limited")?.resetsAt;
-        const worst = e.windows.length ? (limited ? "red" : e.windows.map(windowTone).includes("amber") ? "amber" : "green") : "none";
+        const worst = !e.windows.length ? "none" : limited ? "red" : worstTone(e.windows);
         return (
           <button key={id} className="limits-row" title={tip(e)} onClick={() => open(id)} data-testid={`limits-${id}`}>
             <span className="limits-name small">

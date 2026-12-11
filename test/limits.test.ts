@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { limitOf } from "../src/providers/claude-code.js";
-import { limitsLine, usedScore, windowTone } from "../src/shared/limits.js";
+import { limitsLine, usedScore, windowTone, worstTone } from "../src/shared/limits.js";
 
 describe("limitOf", () => {
   it("maps the window types", () => {
@@ -24,8 +24,16 @@ describe("limit display helpers", () => {
   it("colours by threshold", () => {
     expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 69 })).toBe("green");
     expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 70 })).toBe("amber");
+    expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 89 })).toBe("amber");
+    expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 90 })).toBe("red");
+    expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 100 })).toBe("red");
     expect(windowTone({ kind: "five_hour", state: "warning" })).toBe("amber");
     expect(windowTone({ kind: "five_hour", state: "limited" })).toBe("red");
+  });
+  it("takes the worst tone", () => {
+    expect(worstTone([{ kind: "five_hour", state: "ok", usedPct: 50 }, { kind: "weekly", state: "ok", usedPct: 92 }])).toBe("red");
+    expect(worstTone([{ kind: "five_hour", state: "ok", usedPct: 75 }, { kind: "weekly", state: "warning" }])).toBe("amber");
+    expect(worstTone([])).toBe("green");
   });
   it("prints a line per account", () => {
     expect(limitsLine("a", { name: "A", type: "claude-code", kind: "api", windows: [] })).toContain("pay as you go");

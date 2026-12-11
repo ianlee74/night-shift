@@ -26,9 +26,9 @@ export function windowName(w: LimitWin): string {
   return w.label ?? "other";
 }
 
-/** green under 70%, amber from 70% or a warning, red when limited or at 100%. */
+/** green under 70%, amber from 70% or a warning, red from 90% or when limited. */
 export function windowTone(w: LimitWin): "green" | "amber" | "red" {
-  if (w.state === "limited" || (w.usedPct ?? 0) >= 100) return "red";
+  if (w.state === "limited" || (w.usedPct ?? 0) >= 90) return "red";
   if (w.state === "warning" || (w.usedPct ?? 0) >= 70) return "amber";
   return "green";
 }
