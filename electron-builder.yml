@@ -10,9 +10,6 @@ directories:
 files:
   - out/**
   - package.json
-# The Claude Agent SDK runs a native binary, which can't run from inside app.asar.
-asarUnpack:
-  - node_modules/@anthropic-ai/claude-agent-sdk-*/**
 extraResources:
   # `ns` on the PATH: the installer adds resources\bin to the user's PATH.
   - from: build/bin
@@ -33,9 +30,13 @@ win:
     - target: nsis
       arch: [x64]
 nsis:
-  oneClick: true
+  # A short wizard (Welcome, Install, AI programs, Finish); still per-user, no admin rights.
+  oneClick: false
   perMachine: false
   allowElevation: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  runAfterFinish: true
   deleteAppDataOnUninstall: false
   include: build/installer.nsh
   shortcutName: Night Shift

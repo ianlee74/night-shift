@@ -1,7 +1,9 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { findClaude, installText, resolveEnv } from "./programs.js";
 import { defineProvider, type Capability, type LimitWindow, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
 import { ANTHROPIC_PRICES_COPY, byVersionDesc, claudeIdOf, readAnthropicPrices, withClaudePrices, type ClaudePrice } from "./price-pages.js";
 
@@ -20,7 +22,7 @@ import { ANTHROPIC_PRICES_COPY, byVersionDesc, claudeIdOf, readAnthropicPrices, 
  *   Claude Code aren't loaded with them.
  */
 
-/** One row of Claude Code's own model list (the Agent SDK's `supportedModels()`). */
+/** One row of Claude Code's own model list (the `models` of its initialize response). */
 export interface ClaudeCodeModel {
   /** What `--model` takes: an alias (`opus`, `fable`), `default`, or a full model id. */
   value: string;
@@ -66,20 +68,169 @@ export function claudeCodeModels(listed: ClaudeCodeModel[], prices: ClaudePrice[
   return [...pricedAliases, ...priced];
 }
 
-/** The Agent SDK's `query`, as used here to ask Claude Code for its models; swappable in tests. */
-type ModelsQuery = (p: { prompt: AsyncIterable<never>; options: Record<string, unknown> }) => { supportedModels(): Promise<ClaudeCodeModel[]>; close?(): void };
-const sdkQuery = async () => (await import("@anthropic-ai/claude-agent-sdk")).query as unknown as ModelsQuery;
-let loadModelsQuery: () => Promise<ModelsQuery> = sdkQuery;
-export function setModelsQuery(q: ModelsQuery | null): void {
-  loadModelsQuery = q ? async () => q : sdkQuery;
+/** How programs are started; tests swap it for a fake Claude Code. */
+type SpawnFn = (file: string, args: string[], opts: SpawnOptions) => ChildProcess;
+let spawnFn: SpawnFn = spawn as SpawnFn;
+export function setSpawn(f: SpawnFn | null): void {
+  spawnFn = f ?? (spawn as SpawnFn);
 }
 
-/** A prompt stream that sends nothing until stopped: Claude Code starts and answers, but no turn is run. */
-async function* idle(signal: AbortSignal): AsyncGenerator<never> {
-  await new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
+export const LIST_TIMEOUT = { ms: 60_000 };
+
+/** How a program run ended, once its transcript is on disk. */
+export interface SpawnOutcome {
+  code: number;
+  stderr: string;
+  aborted: boolean;
+  timedOut: boolean;
 }
 
-const LIST_TIMEOUT_MS = 60_000;
+/**
+ * Starts a Claude Code run and streams it: the prompt on stdin, each stdout line (secrets hidden)
+ * into the transcript and to `onLine` as parsed JSON, a closing `nightshift_exit` line, then the
+ * temp MCP file removed. Handles abort and the time limit by stopping the process and its children.
+ * `onLine` gets a `kill` to stop the run early. Code 127 means the program wasn't found.
+ */
+export function spawnRun(
+  file: string,
+  pre: string[],
+  args: string[],
+  req: ProviderRunRequest,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  onLine: (ev: any, kill: () => void) => void,
+  mcpFile?: string | null,
+): Promise<SpawnOutcome> {
+  fs.mkdirSync(path.dirname(req.transcriptPath), { recursive: true });
+  const out = fs.createWriteStream(req.transcriptPath, { flags: "a" });
+  const child = spawnFn(file, [...pre, ...args], { cwd: req.cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const st: SpawnOutcome = { code: -1, stderr: "", aborted: false, timedOut: false };
+  const kill = () => killTree(child.pid, () => child.kill());
+  const onAbort = () => {
+    st.aborted = true;
+    kill();
+  };
+  if (req.signal.aborted) onAbort();
+  req.signal.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => {
+    st.timedOut = true;
+    kill();
+  }, timeoutMs);
+
+  let buf = "";
+  child.stdout!.setEncoding("utf8");
+  // Whole lines, so a secret value is never split between two writes.
+  const hide = req.hide?.filter((v) => v.length >= 4) ?? [];
+  const hidden = (s: string) => hide.reduce((a, v) => a.split(v).join("[secret]"), s);
+  const handle = (line: string) => {
+    let ev: any;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      return;
+    }
+    onLine(ev, kill);
+  };
+  child.stdout!.on("data", (chunk: string) => {
+    buf += chunk;
+    let i: number;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const raw = hidden(buf.slice(0, i + 1));
+      buf = buf.slice(i + 1);
+      out.write(raw);
+      const line = raw.trim();
+      if (line) handle(line);
+    }
+  });
+  child.stderr!.setEncoding("utf8");
+  child.stderr!.on("data", (c: string) => {
+    if (st.stderr.length < 8000) st.stderr += c;
+  });
+  child.stdin!.on("error", () => {});
+  child.stdin!.end(req.prompt);
+
+  return new Promise((resolve) => {
+    let finished = false;
+    const done = (code: number) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      req.signal.removeEventListener("abort", onAbort);
+      if (buf) out.write(hidden(buf) + "\n");
+      if (buf.trim()) handle(hidden(buf).trim());
+      st.stderr = hidden(st.stderr);
+      out.write(JSON.stringify({ type: "nightshift_exit", code, stderr: st.stderr.slice(0, 2000) }) + "\n");
+      if (mcpFile) fs.rmSync(mcpFile, { force: true });
+      st.code = code;
+      // The run is over once its transcript is on disk, so whoever reads it next sees all of it.
+      out.end(() => resolve(st));
+    };
+    child.on("error", (er: NodeJS.ErrnoException) => done(er.code === "ENOENT" ? 127 : 1));
+    child.on("close", (code) => done(code ?? 1));
+  });
+}
+
+/** Writes a run's MCP servers to a private temp file next to its transcript (server env can hold secrets). */
+export function writeMcpFile(req: Pick<ProviderRunRequest, "mcpServers" | "sessionId" | "transcriptPath">): string | null {
+  if (!Object.keys(req.mcpServers).length) return null;
+  const file = path.join(path.dirname(req.transcriptPath), `mcp-${req.sessionId}-${process.pid}-${Date.now()}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(req.mcpServers).map(([k, v]) => [k, { type: "stdio", ...v }])) }), { mode: 0o600 });
+  return file;
+}
+
+/**
+ * Asks a Claude Code program for its model list over its stream-json control protocol: one
+ * `control_request` line (subtype "initialize") on stdin, answered by a `control_response` line
+ * with the same request id whose `response.models` is the list. No user message is sent, so no
+ * turn runs and nothing is billed. Throws the child's error text (for `classify`) if it fails.
+ */
+export function askModels(file: string, pre: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs = LIST_TIMEOUT.ms): Promise<ClaudeCodeModel[]> {
+  return new Promise((resolve, reject) => {
+    const id = randomUUID();
+    const child = spawnFn(file, [...pre, "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--setting-sources", ""], { cwd, env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    let buf = "";
+    let settled = false;
+    const finish = (err: Error | null, models?: ClaudeCodeModel[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.stdin?.end();
+      } catch {}
+      killTree(child.pid, () => child.kill());
+      if (err) reject(err);
+      else resolve(models ?? []);
+    };
+    const timer = setTimeout(() => finish(new Error(`Claude Code didn't list its models within ${Math.round(timeoutMs / 1000)} seconds; update Claude Code if this keeps happening`)), timeoutMs);
+    child.once("error", (err) => finish(err));
+    child.once("close", (code) => finish(new Error(`Claude Code exited (${code}) before it listed its models`)));
+    child.stdin?.on("error", () => {});
+    child.stdout!.setEncoding("utf8");
+    child.stdout!.on("data", (chunk: string) => {
+      buf += chunk;
+      let i: number;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        let m: any;
+        try {
+          m = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (m?.type !== "control_response" || m.response?.request_id !== id) continue;
+        if (m.response.subtype === "success") {
+          const models = m.response.response?.models;
+          if (Array.isArray(models)) finish(null, models as ClaudeCodeModel[]);
+          else finish(new Error("Claude Code's answer had no model list; update Claude Code"));
+        } else finish(new Error(String(m.response.error ?? "Claude Code couldn't list its models")));
+        return;
+      }
+    });
+    child.stdin!.write(JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "initialize" } }) + "\n");
+  });
+}
 
 export const DEFAULT_RUN_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"];
 const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Skill"]);
@@ -219,7 +370,8 @@ export default defineProvider({
     }),
   create: (ctx) => {
     const cfg = ctx.config as Cfg;
-    const [file, ...pre] = cfg.command ?? [process.platform === "win32" ? "claude.exe" : "claude"];
+    /** The program and its leading arguments, looked up on each call so a program installed while the app runs is found. */
+    const command = () => cfg.command ?? findClaude(resolveEnv());
 
     async function env(): Promise<NodeJS.ProcessEnv> {
       const e: NodeJS.ProcessEnv = { ...process.env };
@@ -248,6 +400,7 @@ export default defineProvider({
 
     function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
       return new Promise((resolve) => {
+        const [file, ...pre] = command();
         const child = execFile(file!, [...pre, ...args], { cwd, env: e, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) => {
           const x = err as (NodeJS.ErrnoException & { code?: number | string }) | null;
           resolve({ code: x ? (typeof x.code === "number" ? x.code : x.code === "ENOENT" ? 127 : 1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
@@ -263,7 +416,7 @@ export default defineProvider({
     };
 
     function notFound(): ProviderError {
-      return perr("signed_out", `Claude Code wasn't found (${file}). Install it, or set the provider's "command".`);
+      return perr("signed_out", `Claude Code isn't installed on this computer. Install it: ${installText("claude-code")}, or set **Program to run**.`);
     }
 
     function classify(text: string, apiStatus?: number | null, resetsAt?: string): ProviderError | null {
@@ -283,6 +436,7 @@ export default defineProvider({
       async openSession(req) {
         if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.sessionId)) throw new Error("That isn't a session id");
         const e = await env();
+        const [file, ...pre] = command();
         await new Promise<void>((resolve, reject) => {
           const child = spawn(file!, [...pre, "--resume", req.sessionId], { cwd: req.cwd, env: e, stdio: "ignore", detached: true, windowsHide: false });
           child.once("error", reject);
@@ -294,6 +448,7 @@ export default defineProvider({
         ? {
             async signIn() {
               const e = await env();
+              const [file, ...pre] = command();
               await new Promise<void>((resolve, reject) => {
                 const child = spawn(file!, [...pre, "auth", "login"], { cwd: neutralDir(), env: e, stdio: "ignore", detached: true, windowsHide: false });
                 child.once("error", (err) => reject((err as NodeJS.ErrnoException).code === "ENOENT" ? notFound() : err));
@@ -350,35 +505,13 @@ export default defineProvider({
        */
       async listModels() {
         const e = await env();
-        const stop = new AbortController();
-        let failed: Error | undefined;
-        const q = (await loadModelsQuery())({
-          prompt: idle(stop.signal),
-          options: {
-            cwd: neutralDir(),
-            env: e,
-            settingSources: [],
-            abortController: stop,
-            spawnClaudeCodeProcess: (o: { args: string[]; cwd?: string; env: NodeJS.ProcessEnv; signal?: AbortSignal }) => {
-              const child = spawn(file!, [...pre, ...o.args], { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
-              child.once("error", (err) => (failed = (err as NodeJS.ErrnoException).code === "ENOENT" ? notFound() : err));
-              return child;
-            },
-          },
-        });
-        let timer: NodeJS.Timeout | undefined;
+        const [file, ...pre] = command();
         let listed: ClaudeCodeModel[];
         try {
-          listed = await Promise.race([
-            q.supportedModels(),
-            new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`Claude Code didn't list its models within ${LIST_TIMEOUT_MS / 1000} seconds`)), LIST_TIMEOUT_MS))),
-          ]);
+          listed = await askModels(file!, pre, e, neutralDir());
         } catch (err) {
-          throw failed ?? classify((err as Error).message) ?? err;
-        } finally {
-          clearTimeout(timer);
-          stop.abort();
-          q.close?.();
+          if ((err as NodeJS.ErrnoException).code === "ENOENT") throw notFound();
+          throw classify((err as Error).message) ?? err;
         }
         const read = await readAnthropicPrices(ctx.log);
         return claudeCodeModels(listed, read ?? ANTHROPIC_PRICES_COPY, read ? "vendor" : "built-in");
@@ -410,68 +543,22 @@ export default defineProvider({
       return { text: String(res.result ?? ""), sessionId: res.session_id ?? r.sessionId, model: modelOf(res) ?? r.model, usage: usageOf(res) };
     }
 
-    function runOnce(req: ProviderRunRequest, e: NodeJS.ProcessEnv, resume: boolean): Promise<RunOutcome> {
+    async function runOnce(req: ProviderRunRequest, e: NodeJS.ProcessEnv, resume: boolean): Promise<RunOutcome> {
       const args = runArgs(req, resume);
-      let mcpFile: string | null = null;
-      if (Object.keys(req.mcpServers).length) {
-        mcpFile = path.join(path.dirname(req.transcriptPath), `mcp-${req.sessionId}-${process.pid}-${Date.now()}.json`);
-        fs.mkdirSync(path.dirname(mcpFile), { recursive: true });
-        fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(req.mcpServers).map(([k, v]) => [k, { type: "stdio", ...v }])) }), { mode: 0o600 });
-        args.push("--mcp-config", mcpFile);
-      }
+      const mcpFile = writeMcpFile(req);
+      if (mcpFile) args.push("--mcp-config", mcpFile);
       args.push("--strict-mcp-config");
       const model = req.model ?? cfg.model;
       if (model) args.push("--model", model);
       if (cfg.maxTurns) args.push("--max-turns", String(cfg.maxTurns));
       if (req.system) args.push("--append-system-prompt", req.system);
 
-      fs.mkdirSync(path.dirname(req.transcriptPath), { recursive: true });
-      const out = fs.createWriteStream(req.transcriptPath, { flags: "a" });
-      const child = spawn(file!, [...pre, ...args], { cwd: req.cwd, env: e, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       const st: RunOutcome = { code: -1, stderr: "", result: null, limited: null, aborted: false, timedOut: false, missingSession: false };
-      const kill = () => killTree(child.pid, () => child.kill());
-      const onAbort = () => {
-        st.aborted = true;
-        kill();
-      };
-      if (req.signal.aborted) onAbort();
-      req.signal.addEventListener("abort", onAbort, { once: true });
-      const timer = setTimeout(() => {
-        st.timedOut = true;
-        kill();
-      }, cfg.timeoutMin * 60_000);
-
-      let buf = "";
-      child.stdout!.setEncoding("utf8");
-      // Whole lines, so a secret value is never split between two writes.
-      const hide = req.hide?.filter((v) => v.length >= 4) ?? [];
-      const hidden = (s: string) => hide.reduce((a, v) => a.split(v).join("[secret]"), s);
-      child.stdout!.on("data", (chunk: string) => {
-        buf += chunk;
-        let i: number;
-        while ((i = buf.indexOf("\n")) >= 0) {
-          const raw = hidden(buf.slice(0, i + 1));
-          buf = buf.slice(i + 1);
-          out.write(raw);
-          const line = raw.trim();
-          if (line) onLine(line);
-        }
-      });
-      child.stderr!.setEncoding("utf8");
-      child.stderr!.on("data", (c: string) => {
-        if (st.stderr.length < 8000) st.stderr += c;
-      });
-      child.stdin!.end(req.prompt);
+      let mcpText = "";
 
       // Usage so far, by API message (Claude Code repeats a message's usage on each of its parts).
       const turns = new Map<string, any>();
-      function onLine(line: string) {
-        let ev: any;
-        try {
-          ev = JSON.parse(line);
-        } catch {
-          return;
-        }
+      function onLine(ev: any, kill: () => void) {
         for (const x of eventsOf(ev)) req.onEvent(x);
         if (ev.type === "assistant" && ev.message?.usage) {
           turns.set(String(ev.message.id ?? turns.size), ev.message.usage);
@@ -483,7 +570,7 @@ export default defineProvider({
           st.model = ev.model;
           const bad = (ev.mcp_servers ?? []).filter((s: { name: string; status: string }) => req.mcpServers[s.name] && s.status !== "connected");
           if (bad.length) {
-            st.stderr += `MCP servers didn't connect: ${bad.map((s: any) => `${s.name} (${s.status})`).join(", ")}\n`;
+            mcpText += `MCP servers didn't connect: ${bad.map((s: any) => `${s.name} (${s.status})`).join(", ")}\n`;
             st.mcpFailed = true;
             kill();
           }
@@ -506,25 +593,16 @@ export default defineProvider({
         }
       }
 
-      return new Promise((resolve) => {
-        const done = (code: number) => {
-          clearTimeout(timer);
-          req.signal.removeEventListener("abort", onAbort);
-          if (buf) out.write(hidden(buf) + "\n");
-          if (buf.trim()) onLine(hidden(buf).trim());
-          st.stderr = hidden(st.stderr);
-          out.write(JSON.stringify({ type: "nightshift_exit", code, stderr: st.stderr.slice(0, 2000) }) + "\n");
-          if (mcpFile) fs.rmSync(mcpFile, { force: true });
-          st.code = code;
-          if (code === 127 && !st.result) st.stderr = notFound().message;
-          if (resume && !st.result && /no conversation found|session .* not found/i.test(st.stderr)) st.missingSession = true;
-          if (st.mcpFailed) st.result = { is_error: true, result: st.stderr.trim() };
-          // The run is over once its transcript is on disk, so whoever reads it next sees all of it.
-          out.end(() => resolve(st));
-        };
-        child.on("error", (er: NodeJS.ErrnoException) => done(er.code === "ENOENT" ? 127 : 1));
-        child.on("close", (code) => done(code ?? 1));
-      });
+      const [file, ...pre] = command();
+      const o = await spawnRun(file!, pre, args, req, e, cfg.timeoutMin * 60_000, onLine, mcpFile);
+      st.code = o.code;
+      st.stderr = o.stderr + mcpText;
+      st.aborted = o.aborted;
+      st.timedOut = o.timedOut;
+      if (o.code === 127 && !st.result) st.stderr = notFound().message;
+      if (resume && !st.result && /no conversation found|session .* not found/i.test(st.stderr)) st.missingSession = true;
+      if (st.mcpFailed) st.result = { is_error: true, result: st.stderr.trim() };
+      return st;
     }
   },
 });

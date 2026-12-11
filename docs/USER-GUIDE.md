@@ -107,9 +107,16 @@ any action you want to approve first.
 ### Install
 
 Download `Night-Shift-Setup-<version>.exe` from the latest release on the Releases page of
-`ianlee74/night-shift` (https://github.com/ianlee74/night-shift/releases/latest) and run it. It
-installs for your Windows user only, needs no admin rights, and adds the `ns` command to your PATH
-(with tab completion in PowerShell). The installer isn't code-signed yet, so Windows SmartScreen
+`ianlee74/night-shift` (https://github.com/ianlee74/night-shift/releases/latest) and run it. It is a
+short wizard: **Welcome**, **Install**, **AI programs**, then **Finish** (which starts Night Shift).
+It installs for your Windows user only, needs no admin rights (there is no "all users" choice), and
+adds the `ns` command to your PATH (with tab completion in PowerShell). The **AI programs** page
+checks whether Claude Code and Codex are installed on this computer. For each one that isn't, it
+says how to install it and has an **Install instructions** link to the vendor's page; **Check again**
+looks again, so you can install one while the page is open. Both are optional: you can use Night
+Shift with an API key alone. Night Shift never downloads or installs Claude Code or Codex itself,
+and it ships no vendor SDK or program. A silent install (`Night-Shift-Setup.exe /S`) and **Update
+Now** show no pages. The installer isn't code-signed yet, so Windows SmartScreen
 warns: press **More info**, then **Run anyway**. Updates come from the same releases (see Update Now
 below). Night Shift is MIT licensed. The install folder's `resources` folder holds `LICENSE.txt` and
 `THIRD-PARTY-NOTICES.md`, the licenses of the packages it ships with.
@@ -144,7 +151,12 @@ its tooltip says what went wrong. Only the installed app updates, never a develo
 
 ### First run
 
-With no providers and no pipelines, Home shows **Three things before the first shift**:
+With no providers and no pipelines, Home shows **Three things before the first shift**. Above them,
+**AI programs on this computer** lists Claude Code and Codex: a green check with the version when
+it is installed, or "Not installed" with the install steps and an **Install instructions** link.
+Both are optional (an API key alone works), but agent runs on the Anthropic API need Claude Code.
+**Check again** looks again, also finding a program you installed since Night Shift started (the
+same check as `ns programs --fresh`). The three things:
 
 1. **Choose an AI provider** → **Set up a provider** (Settings → AI → Accounts & models). Claude Code or Codex
    signed in on this computer (your Claude or ChatGPT subscription), or an API key for Claude Code,
@@ -1619,8 +1631,9 @@ A job whose later steps aren't just that fallback shows "then N more steps (Per 
 - `codex` (Codex (OpenAI)): runs OpenAI's Codex program on this computer, signed in with your
   ChatGPT plan (Plus, Pro, Business or Enterprise) or an OpenAI API key (**Sign-in method**:
   **ChatGPT subscription** or **OpenAI API key**). It needs Codex on this computer: the Codex
-  desktop app (Night Shift uses the copy of the program it comes with) or the Codex CLI (`npm
-  install -g @openai/codex`). If you're already signed in to the Codex app, Night Shift uses that
+  desktop app (Night Shift uses the copy that app keeps) or the Codex CLI (`npm
+  install -g @openai/codex`), which you install yourself; without it the account's status shows the
+  install steps and a link. If you're already signed in to the Codex app, Night Shift uses that
   sign-in. **Program to run** points at another copy, and **Account folder** keeps a second
   account's sign-in apart (Codex's `CODEX_HOME`). Agent runs and
   structured answers. **Sign in** opens `codex login`, which signs in with your ChatGPT account in
@@ -1643,7 +1656,14 @@ A job whose later steps aren't just that fallback shows "then N more steps (Per 
     nothing on Codex; use its Brave or Tavily backend for Codex runs.
   - No plugin skills yet: a step with **Skills it may use** skips Codex.
 - `anthropic` (Anthropic API): by API key; structured answers and agent runs (no plugin skills
-  yet).
+  yet). Questions and the model list go to the Anthropic API directly. Agent runs start the Claude
+  Code program installed on this computer, given only this key and settings of its own (your Claude
+  Code settings and sign-in are not used), so they need Claude Code installed. Without it only agent
+  runs fail (the step says how to install it; questions still work), and the account's status says
+  "agent runs need Claude Code, which isn't installed". **Claude Code program** points at another
+  copy; leave it empty to use the `claude` program found on your PATH or where Claude Code's
+  installer puts it (`%USERPROFILE%\.local\bin`). After installing Claude Code, press **Check
+  again** on Home (or restart Night Shift).
 - `openai` (OpenAI): by API key; structured answers and image generation; no agent runs.
 - `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
 
@@ -2261,6 +2281,7 @@ ns plugin marketplace add anthropics/claude-plugins-official
 ns plugin install sdlc@my-marketplace   # its skills, for agent steps' Skills it may use
 ns plugin list                          # marketplaces, installed plugins and their skills
 ns limits
+ns programs --fresh              # whether Claude Code and Codex are installed here (works with Night Shift closed)
 ns guide triggers
 ns call <command> '{"json":"args"}'
 ```

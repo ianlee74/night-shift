@@ -286,3 +286,27 @@ table.stage-grid.home-grid .cell .old {
   width: 1%;
   white-space: nowrap;
 }
+
+.home-programs {
+  margin: 12px 0 18px;
+}
+.home-programs h3 {
+  margin: 0 0 4px;
+}
+.home-programs ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+.home-programs li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+.home-programs li b {
+  min-width: 90px;
+}
+.home-program-ok {
+  color: var(--ok);
+}

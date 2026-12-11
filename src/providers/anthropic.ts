@@ -1,23 +1,25 @@
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import Anthropic from "@anthropic-ai/sdk";
+import { retryAfter } from "../connectors/http.js";
 import { defineProvider, type Capability, type ModelInfo, type ProviderRunRequest, type RunResult, type Usage } from "../sdk/index.js";
-import { eventsOf } from "./claude-code.js";
+import { eventsOf, limitOf, runArgs, spawnRun, writeMcpFile } from "./claude-code.js";
 import { perr } from "./http.js";
 import { ANTHROPIC_PRICES_COPY, readAnthropicPrices, withClaudePrices } from "./price-pages.js";
+import { checkPrograms, findClaude, installText, programInfo, resolveEnv } from "./programs.js";
 
 export { withClaudePrices };
 
 /**
  * Anthropic by API key: structured answers through the Messages API (`output_config.format`
- * json_schema) and the model list, with its capabilities, from the Models API. No model ids are
- * built in: the model comes from model routing or this instance's settings.
+ * json_schema) and the model list, with its capabilities, from the Models API, both over plain
+ * HTTP. No model ids are built in: the model comes from model routing or this instance's settings.
  *
- * Agent runs (`run`) go through the Claude Agent SDK with the same key and nothing else: no
- * settings files, no stored sign-in (the SDK gets a config folder of this instance's own), and only
- * the run's tools, permission rules and MCP servers. Calls that would ask for permission are refused.
+ * Agent runs (`run`) start the user's own Claude Code program (`claude -p`, stream-json) with the
+ * same key and nothing else: no settings files (`--setting-sources ""`), no stored sign-in (it gets
+ * a config folder of this instance's own), only the OS variables it needs, and only the run's
+ * tools, permission rules and MCP servers. Calls that would ask for permission are refused.
+ * Night Shift ships no Claude Code; without one, a run fails with install steps.
  */
 
 interface Cfg {
@@ -31,34 +33,28 @@ interface Cfg {
   claudePath?: string;
 }
 
-/** The SDK's `query`, swappable in tests. */
-type Query = (p: { prompt: string; options: Record<string, unknown> }) => AsyncIterable<any> & { close?(): void };
-let loadQuery: () => Promise<Query> = async () => (await import("@anthropic-ai/claude-agent-sdk")).query as unknown as Query;
-export function setAgentQuery(q: Query | null): void {
-  loadQuery = q ? async () => q : async () => (await import("@anthropic-ai/claude-agent-sdk")).query as unknown as Query;
+/** The parts of a Messages API answer used here. */
+interface MessageReply {
+  model?: string;
+  content: { type: string; text?: string }[];
+  stop_reason?: string | null;
+  stop_details?: { explanation?: string } | null;
+  usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
+}
+
+/** One page of the Models API's list. */
+interface ModelsPage {
+  data?: { id: string; display_name: string; created_at?: string; lifecycle?: string; max_input_tokens?: number | null; capabilities?: any }[];
+  has_more?: boolean;
+  last_id?: string | null;
 }
 
 /** OS variables the agent's process needs; nothing else from Night Shift's environment goes in. */
 const ENV_KEEP = /^(path|pathext|systemroot|windir|comspec|systemdrive|temp|tmp|tmpdir|userprofile|homedrive|homepath|home|appdata|localappdata|programdata|programfiles|programfiles\(x86\)|commonprogramfiles|number_of_processors|processor_architecture|os|lang|lc_all|term|shell|user|username|logname)$/i;
 
-/**
- * The SDK's bundled Claude Code binary, outside app.asar when packaged (a native binary can't run
- * from inside it). Undefined lets the SDK find it.
- */
-function bundledBinary(): string | undefined {
-  try {
-    const req = createRequire(import.meta.url);
-    const pkg = req.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`);
-    const bin = path.join(path.dirname(pkg), process.platform === "win32" ? "claude.exe" : "claude").replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
-    return fs.existsSync(bin) ? bin : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The SDK's typed assistant errors that routing reacts to; the rest are plain errors. */
+/** Claude Code's typed assistant errors that routing reacts to; the rest are plain errors. */
 const TYPED: Record<string, "signed_out" | "usage_limit"> = { authentication_failed: "signed_out", billing_error: "usage_limit", rate_limit: "usage_limit", overloaded: "usage_limit" };
-/** Fallback for errors the SDK throws as text (e.g. the process exiting). */
+/** Fallback for errors Claude Code reports as text (e.g. the process exiting). */
 const SIGNED_OUT = /\binvalid api key\b|\bauthentication_error\b/i;
 const LIMITED = /\brate[_ ]limit(ed)?\b|\boverloaded_error\b|\bcredit balance is too low\b/i;
 
@@ -99,29 +95,45 @@ export function capabilitiesOf(m: { capabilities?: any; max_input_tokens?: numbe
   const out: Capability[] = [];
   // Old catalogue entries may have no capabilities object; text models still answer asks.
   if (!caps || caps.structured_outputs?.supported !== false) out.push("ask");
-  // Every chat model can drive an agent run (through the Agent SDK) with this key.
+  // Every chat model can drive an agent run (through Claude Code) with this key.
   out.push("agent");
   if (caps?.image_input?.supported) out.push("vision");
   if ((m.max_input_tokens ?? 0) >= 500_000) out.push("long-context");
   return out;
 }
 
-/** Turns an SDK error into the codes routing understands. Never includes the key. */
+/** What the HTTP helper throws for an answer that wasn't a success, or for no answer at all (`status` 0). */
+export class ApiFailure extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly errorType?: string,
+    readonly errorCode?: string,
+    readonly retryAfterHeader?: string | null,
+  ) {
+    super(message);
+  }
+}
+
+/** Turns the HTTP helper's error into the codes routing understands. Never includes the key. */
 export function mapError(name: string, e: unknown): Error {
-  if (e instanceof Anthropic.APIError) {
-    const msg = e.apiMessage ?? e.message;
-    if (e.status === 401 || e.type === "authentication_error") return perr("signed_out", `${name} refused the API key`);
-    if (e.status === 402 || e.type === "billing_error") return perr("usage_limit", `${name}: ${msg}`);
+  if (e instanceof ApiFailure) {
+    if (e.status === 0) return new Error(`${name} couldn't be reached: ${e.message}`);
+    const msg = e.message;
+    if (e.status === 401 || e.errorType === "authentication_error") return perr("signed_out", `${name} refused the API key`);
+    if (e.status === 402 || e.errorType === "billing_error") return perr("usage_limit", `${name}: ${msg}`);
     if (e.errorCode === "enforced_spend_limit_reached") return perr("usage_limit", `${name}: spend limit reached`);
     if (e.status === 429 || e.status === 529) {
-      const ra = Number(e.headers?.get?.("retry-after"));
-      return perr("usage_limit", `${name}: ${e.status === 529 ? "overloaded" : "rate limited"}`, Number.isFinite(ra) && ra > 0 ? new Date(Date.now() + ra * 1000).toISOString() : new Date(Date.now() + 60_000).toISOString());
+      const ra = retryAfter(e.retryAfterHeader ?? null, 0);
+      return perr("usage_limit", `${name}: ${e.status === 529 ? "overloaded" : "rate limited"}`, new Date(Date.now() + (ra > 0 ? ra : 60) * 1000).toISOString());
     }
-    return new Error(`${name} answered ${e.status ?? "?"}: ${msg}`);
+    return new Error(`${name} answered ${e.status}: ${msg}`);
   }
-  if (e instanceof Anthropic.APIConnectionError) return new Error(`${name} couldn't be reached: ${e.message}`);
   return e as Error;
 }
+
+const RETRY_STATUS = new Set([408, 409, 429, 529]);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default defineProvider({
   kind: "provider",
@@ -175,7 +187,7 @@ export default defineProvider({
         .default(60)
         .describe("How long an agent run may take before it is stopped, in minutes.")
         .meta({ title: "Run time limit (minutes)" }),
-      /** Agent runs: most turns in one run. Unset leaves the SDK's default. */
+      /** Agent runs: most turns in one run. Unset leaves Claude Code's default. */
       maxTurns: z
         .number({ error: "Enter a number" })
         .int({ error: "Enter a whole number" })
@@ -183,26 +195,65 @@ export default defineProvider({
         .optional()
         .describe("The most back-and-forth steps an agent run may take before it stops. Leave empty to use the built-in default.")
         .meta({ title: "Most steps per run" }),
-      /** Agent runs: a Claude Code binary to use instead of the one bundled with the Agent SDK. */
+      /** Agent runs: the Claude Code program to use instead of the one found on this computer. */
       claudePath: z
         .string()
         .optional()
-        .describe("The full path to a Claude Code program to use for agent runs. Leave empty to use the copy that comes with Night Shift.")
+        .describe("The full path to the Claude Code program for agent runs. Leave empty to use the claude program installed on this computer (found on your PATH or where Claude Code's installer puts it).")
         .meta({ title: "Claude Code program" }),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;
-    let client: Anthropic | undefined;
-    let clientKey: string | undefined;
-    const api = async () => {
-      // Checked here so the SDK never falls back to ANTHROPIC_API_KEY or other ambient credentials.
+    /**
+     * One call to the API over plain HTTP. The key comes only from this instance's secret (never
+     * the environment). Network errors and 408/409/429/5xx/529 are retried up to `maxRetries`
+     * times, after `retry-after` (at most a minute) or an exponential wait. Throws `ApiFailure`
+     * (`mapError` turns it into routing codes); the key is never logged or put in a message.
+     */
+    const call = async <T>(urlPath: string, o: { method: "GET" | "POST"; body?: unknown; timeoutMs: number }): Promise<T> => {
       const key = await ctx.secret("apiKey");
       if (!key) throw perr("signed_out", `${ctx.name} needs its apiKey secret`);
-      if (!client || key !== clientKey) {
-        client = new Anthropic({ apiKey: key, baseURL: cfg.baseUrl.replace(/\/+$/, ""), maxRetries: cfg.maxRetries });
-        clientKey = key;
+      const url = `${cfg.baseUrl.replace(/\/+$/, "")}${urlPath}`;
+      for (let attempt = 0; ; attempt++) {
+        const backoff = () => Math.min(0.5 * 2 ** attempt, 8) * (0.75 + Math.random() * 0.5);
+        let res: Response;
+        let text: string;
+        try {
+          res = await fetch(url, {
+            method: o.method,
+            headers: { "x-api-key": key, "anthropic-version": "2023-06-01", accept: "application/json", ...(o.body !== undefined ? { "content-type": "application/json" } : {}) },
+            ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
+            signal: AbortSignal.timeout(o.timeoutMs),
+          });
+          text = await res.text();
+        } catch (e) {
+          if (attempt < cfg.maxRetries) {
+            const wait = backoff();
+            ctx.log(`couldn't reach the service; trying again in ${wait.toFixed(1)}s`);
+            await sleep(wait * 1000);
+            continue;
+          }
+          const why = (e as Error).name === "TimeoutError" ? "timed out" : String((e as Error).cause && ((e as any).cause.code ?? (e as any).cause.message) || (e as Error).message);
+          throw new ApiFailure(0, why);
+        }
+        let body: any;
+        try {
+          body = text ? JSON.parse(text) : undefined;
+        } catch {
+          /* not JSON */
+        }
+        if (res.ok) return body as T;
+        const status = res.status;
+        const ra = res.headers.get("retry-after");
+        if ((RETRY_STATUS.has(status) || status >= 500) && attempt < cfg.maxRetries) {
+          const wait = ra !== null ? Math.min(retryAfter(ra, backoff()), 60) : backoff();
+          ctx.log(`${status === 429 ? "rate limited" : `answered ${status}`}; trying again in ${wait.toFixed(1)}s`);
+          await sleep(wait * 1000);
+          continue;
+        }
+        const err = body?.error;
+        throw new ApiFailure(status, typeof err?.message === "string" ? err.message : text.slice(0, 300), err?.type, err?.details?.error_code, ra);
       }
-      return client;
     };
 
     const usage = (u: any): Usage =>
@@ -240,51 +291,33 @@ export default defineProvider({
     }
 
     async function runOnce(req: ProviderRunRequest, env: Record<string, string>, resume: boolean): Promise<RunResult & { missingSession?: boolean }> {
-      const query = await loadQuery();
       const model = req.model ?? cfg.model;
-      const ac = new AbortController();
-      let timedOut = false;
-      const onAbort = () => ac.abort();
-      if (req.signal.aborted) ac.abort();
-      req.signal.addEventListener("abort", onAbort, { once: true });
-      const timer = setTimeout(() => {
-        timedOut = true;
-        ac.abort();
-      }, cfg.runTimeoutMin * 60_000);
-      const options: Record<string, unknown> = {
-        cwd: req.cwd,
-        ...(model ? { model } : {}),
-        ...(resume ? { resume: req.sessionId } : { sessionId: req.sessionId }),
-        systemPrompt: { type: "preset", preset: "claude_code", ...(req.system ? { append: req.system } : {}) },
-        tools: [...new Set(req.tools.map((t) => t.replace(/\(.*$/, "")))],
-        allowedTools: req.allowedTools,
-        disallowedTools: req.deniedTools ?? [],
-        permissionMode: "dontAsk",
-        settingSources: [],
-        mcpServers: Object.fromEntries(Object.entries(req.mcpServers).map(([k, v]) => [k, { type: "stdio", ...v }])),
-        abortController: ac,
-        env,
-        ...(cfg.maxTurns ? { maxTurns: cfg.maxTurns } : {}),
-        ...((cfg.claudePath ?? bundledBinary()) ? { pathToClaudeCodeExecutable: cfg.claudePath ?? bundledBinary() } : {}),
-      };
-      if (req.dryRun) {
-        const ro = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch"]);
-        options.tools = (options.tools as string[]).filter((t) => ro.has(t));
-        options.allowedTools = req.allowedTools.filter((t) => !/^[A-Z]/.test(t) || ro.has(t.replace(/\(.*$/, "")));
-      }
-      fs.mkdirSync(path.dirname(req.transcriptPath), { recursive: true });
-      const out = fs.createWriteStream(req.transcriptPath, { flags: "a" });
+      // The user's own Claude Code: the configured path, else the one found on this computer.
+      const [file, ...pre] = cfg.claudePath ? [cfg.claudePath] : findClaude(resolveEnv());
+      const args = runArgs(req, resume);
+      // No settings files (an empty value, as Claude Code's own SDK sends), and only the run's MCP servers.
+      args.push("--setting-sources", "", "--strict-mcp-config");
+      const mcpFile = writeMcpFile(req);
+      if (mcpFile) args.push("--mcp-config", mcpFile);
+      if (model) args.push("--model", model);
+      if (cfg.maxTurns) args.push("--max-turns", String(cfg.maxTurns));
+      if (req.system) args.push("--append-system-prompt", req.system);
+
       const turns = new Map<string, any>();
       let result: any = null;
       let sessionId: string | undefined;
       let seenModel: string | undefined;
-      let limited: { resetsAt?: string } | null = null;
+      let limited = null as { resetsAt?: string } | null;
       let apiError: string | undefined;
       let mcpError: string | undefined;
-      let thrown: unknown;
-      try {
-        for await (const m of query({ prompt: req.prompt, options })) {
-          out.write(JSON.stringify(m) + "\n");
+      const o = await spawnRun(
+        file!,
+        pre,
+        args,
+        req,
+        env,
+        cfg.runTimeoutMin * 60_000,
+        (m, kill) => {
           for (const x of eventsOf(m)) req.onEvent(x);
           if (m.type === "system" && m.subtype === "init") {
             sessionId = m.session_id;
@@ -292,7 +325,7 @@ export default defineProvider({
             const bad = (m.mcp_servers ?? []).filter((s: { name: string; status: string }) => req.mcpServers[s.name] && s.status !== "connected");
             if (bad.length) {
               mcpError = `MCP servers didn't connect: ${bad.map((s: any) => `${s.name} (${s.status})`).join(", ")}`;
-              ac.abort();
+              kill();
             }
           }
           if (m.type === "assistant") {
@@ -304,24 +337,28 @@ export default defineProvider({
               req.onEvent({ type: "usage", usage: { inputTokens: sum("input_tokens"), outputTokens: sum("output_tokens"), cacheReadTokens: sum("cache_read_input_tokens"), cacheWriteTokens: sum("cache_creation_input_tokens"), costSource: "vendor" } });
             }
           }
-          if (m.type === "rate_limit_event" && m.rate_limit_info?.status === "rejected")
-            limited = { resetsAt: m.rate_limit_info.resetsAt ? new Date(m.rate_limit_info.resetsAt * 1000).toISOString() : undefined };
+          if (m.type === "rate_limit_event") {
+            try {
+              const w = limitOf(m.rate_limit_info);
+              if (w) req.onEvent({ type: "limits", limits: [w] });
+            } catch {
+              // a bad field must never break a run
+            }
+            if (m.rate_limit_info?.status === "rejected") limited = { resetsAt: m.rate_limit_info.resetsAt ? new Date(m.rate_limit_info.resetsAt * 1000).toISOString() : undefined };
+          }
           if (m.type === "result") result = m;
-        }
-      } catch (e) {
-        thrown = e;
-      } finally {
-        clearTimeout(timer);
-        req.signal.removeEventListener("abort", onAbort);
-        out.write(JSON.stringify({ type: "nightshift_exit", error: thrown ? String((thrown as Error).message ?? thrown).slice(0, 2000) : undefined }) + "\n");
-        await new Promise<void>((r) => out.end(r));
-      }
-      if (req.signal.aborted) throw perr("aborted", "The run was stopped.");
-      if (timedOut) throw new Error(`The run took longer than ${cfg.runTimeoutMin} minutes and was stopped`);
-      const why = [mcpError, apiError, thrown ? String((thrown as Error).message ?? thrown) : "", ...(result?.errors ?? []), result?.is_error ? String(result?.result ?? "") : ""].filter(Boolean).join("; ");
-      if (resume && !result?.session_id && /no conversation found|session .* not found/i.test(why)) return { text: "", missingSession: true };
-      const succeeded = !!result && !result.is_error && result.subtype === "success" && !apiError && !mcpError && !thrown;
-      // A rejected request the SDK retried past doesn't undo a finished run.
+        },
+        mcpFile,
+      );
+      if (o.aborted || req.signal.aborted) throw perr("aborted", "The run was stopped.");
+      if (o.timedOut) throw new Error(`The run took longer than ${cfg.runTimeoutMin} minutes and was stopped`);
+      // Not a sign-in problem, so no code: only this run fails, and asks over the API still work.
+      if (o.code === 127 && !result) throw new Error(`Agent runs on ${ctx.name} need Claude Code on this computer. Install it: ${installText("claude-code")}. Or set **Claude Code program**.`);
+      const exitText = result ? "" : o.stderr.trim();
+      const why = [mcpError, apiError, exitText, ...(result?.errors ?? []), result?.is_error ? String(result?.result ?? "") : ""].filter(Boolean).join("; ");
+      const succeeded = !!result && !result.is_error && result.subtype === "success" && !apiError && !mcpError;
+      if (resume && !succeeded && /no conversation found|session .* not found/i.test(why)) return { text: "", missingSession: true };
+      // A rejected request Claude Code retried past doesn't undo a finished run.
       if (limited && !succeeded) throw perr("usage_limit", `${ctx.name} is rate limited${limited.resetsAt ? ` until ${limited.resetsAt}` : ""}.`, limited.resetsAt);
       if (!succeeded) throw classify(why, apiError) ?? new Error(`${ctx.name}: ${why.slice(0, 300) || "the run ended without a result"}`);
       const mu = Object.values(result.modelUsage ?? {}) as any[];
@@ -363,16 +400,19 @@ export default defineProvider({
         if (!model) throw new Error(`${ctx.name} has no model chosen; pick one on the Models page`);
         const schema = apiSchema(req.jsonSchema);
         if (!schema) throw new Error(`${ctx.name} can't answer with this schema (it has an open map)`);
-        const c = await api();
-        let r: Anthropic.Message;
+        let r: MessageReply;
         try {
-          r = await c.messages.create({
-            model,
-            max_tokens: cfg.maxTokens,
-            ...(req.system ? { system: req.system } : {}),
-            messages: [{ role: "user", content: req.prompt }],
-            output_config: { format: { type: "json_schema", schema }, ...(cfg.effort ? { effort: cfg.effort } : {}) },
-          } as Anthropic.MessageCreateParamsNonStreaming);
+          r = await call<MessageReply>("/v1/messages", {
+            method: "POST",
+            timeoutMs: 600_000,
+            body: {
+              model,
+              max_tokens: cfg.maxTokens,
+              ...(req.system ? { system: req.system } : {}),
+              messages: [{ role: "user", content: req.prompt }],
+              output_config: { format: { type: "json_schema", schema }, ...(cfg.effort ? { effort: cfg.effort } : {}) },
+            },
+          });
         } catch (e) {
           throw mapError(ctx.name, e);
         }
@@ -393,18 +433,23 @@ export default defineProvider({
       },
 
       async listModels(): Promise<ModelInfo[]> {
-        const c = await api();
         const out: ModelInfo[] = [];
         try {
-          for await (const m of c.models.list({ limit: 100 })) {
-            if ((m as any).lifecycle === "retired") continue;
-            out.push({
-              id: m.id,
-              title: m.display_name,
-              capabilities: capabilitiesOf(m as any),
-              released: m.created_at && !m.created_at.startsWith("1970") ? m.created_at.slice(0, 10) : undefined,
-              ...((m as any).lifecycle === "deprecated" ? { description: "Deprecated by Anthropic" } : {}),
-            });
+          let after: string | undefined;
+          for (let pages = 0; pages < 50; pages++) {
+            const page = await call<ModelsPage>(`/v1/models?limit=100${after ? `&after_id=${encodeURIComponent(after)}` : ""}`, { method: "GET", timeoutMs: 60_000 });
+            for (const m of page.data ?? []) {
+              if (m.lifecycle === "retired") continue;
+              out.push({
+                id: m.id,
+                title: m.display_name,
+                capabilities: capabilitiesOf(m),
+                released: m.created_at && !m.created_at.startsWith("1970") ? m.created_at.slice(0, 10) : undefined,
+                ...(m.lifecycle === "deprecated" ? { description: "Deprecated by Anthropic" } : {}),
+              });
+            }
+            if (!page.has_more || !page.last_id) break;
+            after = page.last_id;
           }
         } catch (e) {
           throw mapError(ctx.name, e);
@@ -415,9 +460,10 @@ export default defineProvider({
 
       async status() {
         try {
-          const c = await api();
-          const page = await c.models.list({ limit: 1 });
-          return { ok: true, detail: page.data.length ? "API key accepted" : "no models listed" };
+          const page = await call<ModelsPage>("/v1/models?limit=1", { method: "GET", timeoutMs: 60_000 });
+          if (!page.data?.length) return { ok: true, detail: "no models listed" };
+          const [cc] = await checkPrograms({ only: ["claude-code"] });
+          return { ok: true, detail: cc?.found ? "API key accepted" : `API key accepted; agent runs need Claude Code, which isn't installed (${programInfo("claude-code").installUrl})` };
         } catch (e) {
           const err = mapError(ctx.name, e) as Error & { code?: string };
           return { ok: false, detail: err.message };

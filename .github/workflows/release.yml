@@ -28,6 +28,7 @@ jobs:
         run: npm run release:check -- "$TAG"
       - run: npm run typecheck
       - run: npm test
+      - run: npm run installer:programs
       - run: npx electron-vite build
       - name: Publish
         if: github.event_name == 'push'
@@ -37,6 +38,8 @@ jobs:
       - name: Build without publishing (dry run)
         if: github.event_name != 'push'
         run: npx electron-builder --win --publish never
+      - name: Check the build ships no vendor SDK or program
+        run: npm run installer:check
       - name: Check the release
         if: github.event_name == 'push'
         shell: bash

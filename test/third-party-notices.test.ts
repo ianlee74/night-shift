@@ -31,12 +31,10 @@ describe("third-party notices", () => {
     for (const n of ["react", "react-dom", "scheduler"]) expect(text).toContain(`### ${n} `);
   });
 
-  it("puts the Agent SDK under the proprietary heading", () => {
+  it("lists no vendor SDK and no proprietary section", () => {
     const text = read("THIRD-PARTY-NOTICES.md");
-    const at = text.indexOf("## Proprietary components (not open source)");
-    expect(at).toBeGreaterThan(0);
-    expect(text.indexOf("### @anthropic-ai/claude-agent-sdk ")).toBeGreaterThan(at);
-    expect(text.indexOf("### @anthropic-ai/sdk ")).toBeLessThan(at);
+    expect(text).not.toContain("### @anthropic-ai/");
+    expect(text).not.toContain("Proprietary components");
   });
 
   it("declares the MIT license", () => {

@@ -5,6 +5,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { eventsOf as claudeEventsOf } from "../providers/claude-code.js";
 import { eventsOf as codexEventsOf } from "../providers/codex.js";
+import { checkPrograms } from "../providers/programs.js";
 
 /** Steps from a transcript line of either agent program (Codex lines are "thread.*", "turn.*", "item.*"). */
 const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item)\./.test(j.type) ? codexEventsOf(j) : claudeEventsOf(j));
@@ -577,6 +578,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         s.setSetting(WORKTREE_FOLDER_KEY, f || null);
         return { folder: f || null, dataFolder: path.join(e.home, "workspaces") };
       },
+    },
+    "programs.check": {
+      access: "read",
+      summary: "Checks whether Claude Code and Codex are installed on this computer, and how to install them.",
+      run: (a: { fresh?: boolean }) => checkPrograms({ freshPath: !!a?.fresh }),
     },
     "owner.get": { access: "read", summary: "Who Ask me steps go to, and how they're told a question is waiting.", run: () => e.owner },
     "owner.set": {

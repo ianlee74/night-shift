@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defineProvider, type Capability, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
+import { findCodex, installText, resolveEnv } from "./programs.js";
 
 /**
  * OpenAI's Codex CLI as an AI provider, signed in with a ChatGPT plan or an OpenAI API key: `ask`
@@ -179,7 +180,7 @@ export default defineProvider({
     };
 
     function notFound(): ProviderError {
-      return perr("signed_out", `Codex wasn't found (${program()}). Install the Codex app or the Codex CLI (npm install -g @openai/codex), or set the provider's "Program to run".`);
+      return perr("signed_out", `Codex isn't installed on this computer (${program()} wasn't found). Install it: ${installText("codex")}, or set **Program to run**.`);
     }
 
     function classify(text: string): ProviderError | null {
@@ -546,42 +547,8 @@ function oneLine(v: unknown) {
   return t.length > 160 ? t.slice(0, 157) + "..." : t;
 }
 
-/**
- * The codex program: `codex` on the PATH. On Windows npm installs a `codex.cmd` shim, which can't
- * be spawned without a shell, so the real `codex.exe` is found next to it (in @openai/codex's
- * platform package); failing that, the copy the Codex desktop app keeps in
- * %LOCALAPPDATA%\OpenAI\Codex\bin\<build>\ (the newest, as the app keeps more than one).
- */
-export function defaultCommand(env: NodeJS.ProcessEnv = process.env): string[] {
-  if (process.platform !== "win32") return ["codex"];
-  const dirs = (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean);
-  for (const d of dirs) if (fs.existsSync(path.join(d, "codex.exe"))) return [path.join(d, "codex.exe")];
-  const triple = process.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
-  const pkg = process.arch === "arm64" ? "codex-win32-arm64" : "codex-win32-x64";
-  for (const d of dirs) {
-    if (!fs.existsSync(path.join(d, "codex.cmd"))) continue;
-    const root = path.join(d, "node_modules", "@openai");
-    for (const exe of [
-      path.join(root, pkg, "vendor", triple, "bin", "codex.exe"),
-      path.join(root, "codex", "node_modules", "@openai", pkg, "vendor", triple, "bin", "codex.exe"),
-      path.join(root, "codex", "vendor", triple, "bin", "codex.exe"),
-    ])
-      if (fs.existsSync(exe)) return [exe];
-  }
-  const app = env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, "OpenAI", "Codex", "bin") : null;
-  if (app) {
-    let builds: string[] = [];
-    try {
-      builds = fs.readdirSync(app);
-    } catch {}
-    const found = builds
-      .map((b) => path.join(app, b, "codex.exe"))
-      .filter((exe) => fs.existsSync(exe))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-    if (found[0]) return [found[0]];
-  }
-  return ["codex.exe"];
-}
+/** The codex program and its leading arguments; the resolver lives in programs.ts. */
+export const defaultCommand: (env?: NodeJS.ProcessEnv) => string[] = (env = resolveEnv()) => findCodex(env);
 
 /** Stops a process and its children (on Windows, the MCP servers Codex started). */
 function killTree(pid: number | undefined, fallback: () => void) {

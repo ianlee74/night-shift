@@ -1,5 +1,60 @@
-import { useNav } from "../../lib";
+import { useEffect, useState } from "react";
+import { call, useNav } from "../../lib";
 import "./home.css";
+
+interface ProgramRow {
+  id: string;
+  title: string;
+  found: boolean;
+  version?: string;
+  installUrl: string;
+  installSteps: string[];
+}
+
+/** Whether Claude Code and Codex are installed here. Both are optional; Night Shift never installs them. */
+function Programs() {
+  const [rows, setRows] = useState<ProgramRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const check = async (fresh: boolean) => {
+    setBusy(true);
+    try {
+      setRows(await call<ProgramRow[]>("programs.check", { fresh }));
+    } catch {
+      setRows([]);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    void check(false);
+  }, []);
+  return (
+    <div className="home-programs" data-testid="first-run-programs">
+      <h3>AI programs on this computer</h3>
+      <p className="dim small">Both are optional: you can use Night Shift with an API key alone. Agent runs on the Anthropic API need Claude Code.</p>
+      <ul>
+        {(rows ?? []).map((r) => (
+          <li key={r.id} data-testid={`first-run-program-${r.id}`}>
+            <b>{r.title}</b>
+            {r.found ? (
+              <span className="home-program-ok">✓ {r.version || "installed"}</span>
+            ) : (
+              <span className="dim small">
+                Not installed. {r.installSteps.join(" ")}{" "}
+                <a href={r.installUrl} target="_blank" rel="noreferrer">
+                  Install instructions
+                </a>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <button onClick={() => void check(true)} disabled={busy} data-testid="first-run-check-again">
+        {busy ? "Checking…" : "Check again"}
+      </button>
+    </div>
+  );
+}
 
 /**
  * First run: shown on Home while there is no provider and no pipeline. Three steps, each a link to
@@ -11,6 +66,7 @@ export function FirstRun() {
     <div className="home-first" data-testid="first-run">
       <h2>Three things before the first shift</h2>
       <p className="dim">About ten minutes. Nothing runs on its own until you press Start on a pipeline.</p>
+      <Programs />
       <ol className="home-steps">
         <li>
           <span className="home-step-n mono" aria-hidden="true">
