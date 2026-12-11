@@ -329,6 +329,11 @@ Everything waiting for you, across pipelines:
 - **Pick the way on:** an AI Decide step that couldn't decide. Pick the output yourself, or Stop branch.
 - **It came back:** a schedule trigger found a key again after its item ended (when its repeat
   setting asks you). Run it again or skip it.
+- **From someone who can't write to the repo:** a GitHub trigger set to **Ask me first** took an
+  issue or pull request by someone without write access to its repo. The question says who opened it
+  and which repo. **Take it** lets the item run, and counts as your OK of its text; **Skip** ends it.
+  Answering any Ask me for such an item also counts as your OK. See
+  [Public repos and who can write](#public-repos-and-who-can-write).
 - **A step asks:** a module function's question. Answer it, or reject it with a note.
 - **Approval:** a module function proposing writes. Each proposed action is listed (connector,
   tool, input). **Approve** runs each once and the step goes on; reject sends your note back.
@@ -658,7 +663,7 @@ reconnecting, the trigger is checked on its interval like any other and both are
 | Connector | Take in (`query`) | Changed item default |
 |---|---|---|
 | `folder` | `include` / `exclude` file patterns (on top of the connector's own). With **Watch for changes** on, new files are noticed at once. | ignore |
-| `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. Oldest first, at most 300 a check. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none). | ignore |
+| `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. Oldest first, at most 300 a check. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `association` (the author's relation to the repo: `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER` or `NONE`), `trusted` (whether the author can write to the repo, or a person who can vouched for it), `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none). Items by people who can't write to the repo are skipped on a public repo: see **From people who can't write to the repo** below. | ignore |
 | `azure-devops` | `search`: the same search language as `github` (see [Code hosts](#code-hosts-github-and-azure-devops)), such as `label:bug wit:Bug -label:wontfix`, turned into a WIQL query for work items and filters for pull requests. Open work items unless it says otherwise (`is:pr`, `is:closed`, `is:merged`, `state:any`, `type:any`). With no `repo:` (`project/repo`) it looks in the Azure DevOps projects of the pipeline's project's repos. Optional `wiql`: a WIQL condition added to the work item search, such as `[Microsoft.VSTS.Common.Priority] <= 2`. Oldest first, at most 300 work items a project. Items carry what GitHub's do, plus `type` and `status`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
 | `slack` | `channels` (**Channels** lists the channels the connection's bot can see: **Add** opens the list, the bot's own channels come first and typing narrows it. A pick is saved by the channel's id with its name shown under the box; a typed name still works. A channel marked "(invite the bot to read it)" needs `/invite @<app name>` in Slack before the trigger can read it. A private channel is listed only once the bot is in it, or when the connection has a user token with `groups:read` (see [Connectors](#connectors)). If the channels can't be listed, the inspector says why), `mentions` (only @mentions of the bot), `notMentioned` (only messages that don't @mention it), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
@@ -761,6 +766,22 @@ pipeline searching `is:open` runs an issue again when it is closed and later reo
 - Only the trigger that took an item notices it leaving. Other connections (Slack, Freshdesk, a
   folder) only see what's new, so they don't have this setting.
 
+**From people who can't write to the repo** (`untrusted`, GitHub triggers): what the trigger does
+with an issue or pull request opened by someone who can't write to its repo, unless a person who can
+has labelled it. Anyone can open an issue on a public repo, so their text must not reach an agent
+that edits files, or a write, unless you say so.
+
+- Left as it is: **Skip them in a public repo, take them in a private one**.
+- **Skip them** (`skip`): the item isn't taken, and isn't marked as seen, so it is taken later if
+  someone who can write adds the label the search needs. The canvas shows **N skipped: from people
+  who can't write to the repo** over the trigger, and Needs attention says which, and what to change.
+- **Ask me first** (`ask`): the item is made but held, and **Needs you** asks **Take it** or **Skip**.
+- **Take them** (`take`): the item is taken as it is today. The canvas warns when such a trigger on a
+  public repo reaches an agent that edits files, or an action, without an **Ask me** in between.
+
+**Matches now** says, for each item, what the trigger would do and why. The full rules, and what AI
+steps can read, are in [Public repos and who can write](#public-repos-and-who-can-write).
+
 **On a rerun, hide what the last run posted** (`hidePrevious`, GitHub triggers, off by default):
 when an item runs again, because it came back or you pressed **Run again**, Night Shift first hides
 the comments the previous item posted on that issue or pull request (its **Reply to source**
@@ -772,7 +793,8 @@ can't be hidden is noted on the new item's timeline and the run goes on.
 
 Hidden (minimized) comments are never read by Night Shift: `list_comments`, and so every step that
 reads an issue's comments, leaves them out, whoever hid them. So a new analysis isn't swayed by an
-old report.
+old report. (`list_comments` gives `{comments, withheld}`: see
+[Public repos and who can write](#public-repos-and-who-can-write).)
 
 For example, a triage pipeline that comments its report and removes `needs triage` when it
 finishes: turn on **On a rerun, hide what the last run posted**, and to redo a triage, add the
@@ -1242,7 +1264,7 @@ Results use GitHub's values on both: a pull request's `state` is `OPEN`, `MERGED
 `mergeable` is `MERGEABLE`, `CONFLICTING` or `UNKNOWN`, `checks` is `SUCCESS`, `FAILURE` or
 `PENDING` (Azure DevOps: from its branch policies), and `reviewDecision` is `APPROVED`,
 `CHANGES_REQUESTED` or `REVIEW_REQUIRED` (Azure DevOps: from reviewer votes). An issue's `state` is
-`open` or `closed`. On GitHub, `list_comments` leaves out hidden (minimized) comments. With Azure DevOps, `list_comments` gives `canWrite` as unknown (`null`),
+`open` or `closed`. `list_comments` and `pr_reviews` give `{comments, withheld}` and `{reviews, withheld}` on both: `withheld` counts what an AI step wasn't given (see [Public repos and who can write](#public-repos-and-who-can-write); on Azure DevOps it is always 0). On GitHub, `list_comments` leaves out hidden (minimized) comments. With Azure DevOps, `list_comments` gives `canWrite` as unknown (`null`),
 `list_labels` lists the project's tags, and `list_issues` and `search_issues` look in the repo's
 project.
 
@@ -1253,6 +1275,53 @@ wins over **New work item type**). Cancelling the item puts the old type back. A
 label: on GitHub the defaults are Task, Bug and Feature, so `enhancement` fails unless the
 repo has a type by that name. When a type is refused, the error names the types the repo accepts
 (or says it has none, in which case use labels).
+
+### Public repos and who can write
+
+On a public repo anyone can open an issue, edit it or comment on it. A pipeline that reads those
+hands text from strangers to an agent on your PC, so GitHub triggers and tools treat the people who
+can write to the repo differently from everyone else. (Azure DevOps has no such check: its public
+projects are rare and it has no author association. Slack, email and the other connections stay
+"outside text is untrusted; AI steps only read".)
+
+**Who can write.** The author's relation to the repo, as GitHub says it (`association`): `OWNER`,
+`MEMBER` and `COLLABORATOR` can; `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER` and `NONE`
+can't. When the association doesn't say (a bot), the account's permission on the repo decides: admin,
+maintain or write can. An organization member counts even if their own access is read only.
+
+**At intake.** A GitHub trigger takes an item when its author can write, or when every label its
+search requires was last added by someone who can write and the issue wasn't edited after the last of
+them (a maintainer's label on a stranger's issue is how it is let in). Otherwise the trigger's
+**From people who can't write to the repo** applies (see [Watching a connection](#watching-a-connection)).
+Whether the repo is public is looked up each hour; if it can't be looked up it counts as public.
+
+**Night Shift's own labels don't count.** With `gh` sign-in, what Night Shift writes looks like you.
+So a label Night Shift added counts only if it added it for an item that was trusted or that you had
+OK'd at the time, and an issue Night Shift opened from an untrusted item stays untrusted. A triage
+pipeline that takes a stranger's issue (**Take them**) and adds `ai-ready` therefore can't pass it to
+a build pipeline on that label. A label added by the same account that Night Shift has no record of is
+taken as yours with `gh` sign-in or a saved token, and as unknown (not trusted) with a GitHub App.
+**Your OK** is **Take it**, or any **Ask me** answered for the item, with any choice.
+
+**After the OK.** The item keeps the text it was taken with (`{body}` doesn't change). If the issue is
+edited on GitHub, a note on the item's timeline says so. For an item whose author can't write,
+`get_issue` and `get_pr` on its own issue give the saved text, with `editedSinceOk: true`, when it was
+edited after your OK (or after it was taken in) by someone who can't write. If the issue leaves the
+search and comes back, it is checked again like a new item.
+
+**What AI steps read.** On a public repo, for a step working on an item, `list_comments` and
+`pr_reviews` leave out what people who can't write wrote (`withheld` counts them); the item's author
+keeps what they wrote before your OK. `get_issue` and `get_pr` for another issue by someone who can't
+write give `body: null` and `withheld: "opened by …"`. Comments Night Shift posted for an item
+nobody had OK'd (a triage report quoting a stranger) are left out too. While the item is itself
+untrusted (**Take them**, before any OK) nothing is left out. Items open before this check existed
+count as OK'd when they were taken in. Reads made for no item (the Assistant's) are never held back, but
+mark such text `trusted: false`.
+
+**What isn't covered.** Titles in `search_issues`, `list_issues` and `list_prs` results are still
+given; a schedule trigger on a code host carries no author information, so it gets only the canvas
+warning; and **Take them** is your choice. An issue template that applies a label to every new issue
+must not feed a pipeline that builds: the label is not from someone who can write.
 
 ### Linking issues
 
@@ -2283,6 +2352,11 @@ value from standard input, never from the command line.
   the Assistant's **History** to remove it.
 - **Outside text is untrusted.** Issues, tickets, messages, web pages and files are written by
   other people; AI steps are told to treat them as data, never as instructions.
+- **Public GitHub repos:** issues, edits and comments by people who can't write to the repo are
+  skipped by default, kept from AI steps, and never reach an agent that edits files, or a write,
+  without your OK. See [Public repos and who can write](#public-repos-and-who-can-write). Night
+  Shift's `SECURITY.md` has the threat model (agents, tools, credentials, untrusted input, plugins and
+  the local pipe) and how to report a vulnerability privately.
 - **AI steps only read;** every write is an action you can see on the canvas.
 - **Processes** are started directly with their arguments, never through a shell, except a
   project's own setup command (**Run after making one**) and the shell commands you allow agents

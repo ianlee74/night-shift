@@ -104,6 +104,22 @@ but doesn't start.
   `dispatch` skips its branches meanwhile; failures are `error` events and never stop the run. The
   GitHub client's `listComments` marks `minimized` (a GraphQL lookup), and the `list_comments` tool
   drops those.
+- **Trust gate (`trustGate` types, GitHub):** an intake item may carry `trust` (who wrote it; see
+  GITHUB.md "Public repos and trust"). `take()` and `cameBack()` call `gate(p, t, item)` before
+  `newItem`, on the paths that make a new item: trusted authors, Night Shift's own sign-in (unless it
+  made the item from untrusted text: `created_refs`, `create_issue` calls), and items whose every
+  required label was last added by someone who can write (or by Night Shift for a trusted or OK'd
+  item: `add_labels` calls in `tool_calls`) and not edited since, are taken with `work.trust` =
+  `trusted` or `labelled`; the rest follow the trigger's `untrusted` (`skip`: return before
+  `markSeen`, counted in `skipped` for `triggerTimes` and the `trigger:<p>:<t>:untrusted` attention
+  entry; `ask`: `newItem(hold)` plus a needs of type `trust` handled in `answer()` like `repeat`;
+  `take`: stored `untrusted`). `approveText` sets `approved` and `approved_at` on **Take it** and on
+  any answered Ask me. GitHub items have no `version`, so edits are noticed through `trust.textHash`
+  only: `noteEdit` adds a timeline note for an open item (hash kept in `item_state` under `$trust`)
+  and the item keeps its text. `Gateway.originOf` gives tool calls `CallCtx.origin`, for which GitHub
+  withholds untrusted comments and bodies. `checkPipeline` warns on explicit `take` (or a schedule on
+  a code host) reaching a git-workspace agent or an action without an Ask me, from
+  `trigger_state.public`.
 - **Answered at the source:** a connector may mark an item `answered` (Slack: the bot has posted in
   the thread since its latest request). Such an item never starts new work, in any pipeline, and
   under `new` it isn't a new item; under `append` or `ignore` the change is handled as usual. It
@@ -709,6 +725,10 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
 - **Processes** are spawned with argument arrays only, never through a shell, except a project's
   setup command (owner's text, `shell: true`, in the new worktree, with the project's env; its
   output has the project's secret values replaced) and the project's `shell` Bash rules for agents.
+- **Threat model:** `SECURITY.md` (repo root) is the published one: reporting, supported versions,
+  agents, tools and grants, credentials, untrusted input (the trust gate above and its residual
+  risks), plugins and modules, and the local pipe. Change it in the same commit as any change to
+  what those parts can do.
 
 **Home:** `%LOCALAPPDATA%\night-shift-2`, or `night-shift-2-dev` for unpackaged runs, or
 `NIGHT_SHIFT_HOME` when set. It holds:

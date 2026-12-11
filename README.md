@@ -19,6 +19,7 @@ can see on the canvas.
   prints it, and the Assistant's AI reads it. Keep it up to date with every change (see
   [CLAUDE.md](CLAUDE.md)).
 - [docs/SPEC.md](docs/SPEC.md): how it works.
+- [SECURITY.md](SECURITY.md): how to report a vulnerability privately, supported versions and the threat model.
 - [docs/PIPELINE-GRAPHS.md](docs/PIPELINE-GRAPHS.md): the pipeline graph design.
 - [docs/WRITING-MODULES.md](docs/WRITING-MODULES.md): add a connector, function or provider.
 - [docs/PLAN.md](docs/PLAN.md): the design and what's still planned.

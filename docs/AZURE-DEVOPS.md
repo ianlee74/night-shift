@@ -72,6 +72,10 @@ live organization in CI; the REST paths and bodies follow Microsoft's api-versio
 - **Labels:** `list_labels` lists the project's tags; PR labels through the PR labels API.
 - **No equivalents:** `co_author` is null (no bot e-mail); `list_comments` gives `canWrite: null`;
   `assign` on a pull request is refused.
+- **No trust gate:** Azure DevOps has no author association and its public projects are rare, so its
+  triggers have no **From people who can't write to the repo** setting and nothing is withheld from
+  AI steps (`list_comments` and `pr_reviews` give `withheld: 0`). GitHub's rules are in GITHUB.md,
+  "Public repos and trust".
 
 ## Trigger search
 
