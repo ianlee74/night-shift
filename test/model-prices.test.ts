@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +9,7 @@ import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { withClaudePrices } from "../src/providers/anthropic.js";
-import claudeCode, { claudeCodeModels, setModelsQuery, type ClaudeCodeModel } from "../src/providers/claude-code.js";
+import claudeCode, { claudeCodeModels, LIST_TIMEOUT, setSpawn, type ClaudeCodeModel } from "../src/providers/claude-code.js";
 import {
   ANTHROPIC_PRICES_COPY,
   ANTHROPIC_PRICES_URL,
@@ -93,26 +94,52 @@ describe("Anthropic's price page", () => {
     expect(ms.find((m) => m.id === "claude-haiku-4-5-20251001")).toMatchObject({ family: "haiku", title: "Claude Haiku 4.5", price: { input: 1, output: 5 } });
   });
 
-  it("asks the configured Claude Code program for its models, sending no prompt", async () => {
-    let seen: Record<string, unknown> | undefined;
-    let sent = 0;
-    setModelsQuery(({ prompt, options }) => {
-      seen = options;
-      void (async () => {
-        for await (const _ of prompt) sent++;
-      })();
-      return { supportedModels: async () => CLAUDE_CODE_LIST };
-    });
-    try {
-      const p = (await claudeCode.create({ id: "cc", name: "CC", config: claudeCode.configSchema!(z).parse({}), secret: async () => undefined, log: () => {}, z } as any)) as ProviderImpl;
+  describe("Claude Code's model list over its control protocol", () => {
+    const FAKE = path.join(import.meta.dirname, "fixtures", "fake-claude-cli.mjs");
+    const list = async (plan: object) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-list-"));
+      dirs.push(dir);
+      const rec = path.join(dir, "rec.json");
+      const planFile = path.join(dir, "plan.json");
+      fs.writeFileSync(planFile, JSON.stringify(plan));
+      setSpawn((_file, args, opts) => spawn(process.execPath, [FAKE, ...args], { ...opts, env: { ...opts.env, FAKE_PLAN: planFile, FAKE_REC: rec } }));
+      try {
+        const p = (await claudeCode.create({ id: "cc", name: "CC", config: claudeCode.configSchema!(z).parse({}), secret: async () => undefined, log: () => {}, z } as any)) as ProviderImpl;
+        return { p, calls: () => JSON.parse(fs.readFileSync(rec, "utf8")) as { argv: string[]; stdin: string[] }[] };
+      } catch (e) {
+        setSpawn(null);
+        throw e;
+      }
+    };
+    afterEach(() => setSpawn(null));
+
+    it("asks the configured program to initialize and reads the models, sending no prompt", async () => {
+      const { p, calls } = await list({ models: CLAUDE_CODE_LIST });
       const ms = await p.listModels!();
       expect(ms.find((m) => m.id === "fable")).toMatchObject({ aliasOf: "claude-fable-5-2" });
-      expect(seen).toMatchObject({ settingSources: [] });
-      expect(typeof seen!.spawnClaudeCodeProcess).toBe("function");
-      expect(sent).toBe(0);
-    } finally {
-      setModelsQuery(null);
-    }
+      const [c] = calls();
+      expect(c!.argv).toContain("--input-format");
+      expect(c!.argv[c!.argv.indexOf("--input-format") + 1]).toBe("stream-json");
+      expect(c!.argv[c!.argv.indexOf("--setting-sources") + 1]).toBe("");
+      expect(c!.argv).not.toContain("-p");
+      expect(c!.stdin).toHaveLength(1);
+      expect(JSON.parse(c!.stdin[0]!)).toMatchObject({ type: "control_request", request: { subtype: "initialize" } });
+    });
+
+    it("turns an error response into an error", async () => {
+      const { p } = await list({ error: "Not logged in. Please run /login" });
+      await expect(p.listModels!()).rejects.toMatchObject({ code: "signed_out" });
+    });
+
+    it("gives up when Claude Code never answers", async () => {
+      LIST_TIMEOUT.ms = 300;
+      try {
+        const { p } = await list({ hang: true });
+        await expect(p.listModels!()).rejects.toThrow(/didn't list its models within/);
+      } finally {
+        LIST_TIMEOUT.ms = 60_000;
+      }
+    });
   });
 
   it("prices the API's models by display name, else by id without its date", () => {

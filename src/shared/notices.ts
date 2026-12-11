@@ -32,10 +32,11 @@ export type ReadPkg = (key: string) => PkgFiles;
  */
 export const BUNDLED_DEV_PACKAGES = ["react", "react-dom", "scheduler"];
 
-/** Anthropic's own terms, not an open-source license. They are listed apart from the rest. */
-export const PROPRIETARY = ["@anthropic-ai/claude-agent-sdk", "@anthropic-ai/claude-agent-sdk-win32-x64"];
-
-const SDK = "@anthropic-ai/claude-agent-sdk";
+/**
+ * Packages under a vendor's own terms, not an open-source license, listed apart from the rest.
+ * Night Shift ships none today; the mechanism stays for if one is ever added.
+ */
+export const PROPRIETARY: string[] = [];
 
 /** The license file names to look for, matched case-insensitively. */
 export const LICENSE_FILE = /^(license|licence|copying)([-._].*)?$/i;
@@ -57,8 +58,7 @@ function section(n: string, e: LockEntry, f: PkgFiles | undefined): string {
   if (f?.repository) lines.push(`- Repository: ${f.repository}`);
   lines.push("");
   if (!f) {
-    if (n === SDK + "-win32-x64") lines.push(`Same terms as ${SDK}.`, "");
-    else lines.push(`License text: see the license named above (${e.license ?? "not stated"}).`, "");
+    lines.push(`License text: see the license named above (${e.license ?? "not stated"}).`, "");
     return lines.join("\n");
   }
   if (f.license) lines.push(quote(f.license));
@@ -106,11 +106,11 @@ export function buildNotices(lock: Lock, readPkg: ReadPkg): string {
     out.push(
       "## Proprietary components (not open source)",
       "",
-      "These packages are under Anthropic's terms, not an open-source license. They are not covered by",
+      "These packages are under their vendor's terms, not an open-source license. They are not covered by",
       "Night Shift's MIT license.",
       "",
     );
-    for (const k of closed) out.push(section(name(k), all.get(k)!, name(k) === SDK ? read(k) : undefined));
+    for (const k of closed) out.push(section(name(k), all.get(k)!, undefined));
   }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
