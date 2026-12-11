@@ -111,7 +111,8 @@ Download `Night-Shift-Setup-<version>.exe` from the latest release on the Releas
 installs for your Windows user only, needs no admin rights, and adds the `ns` command to your PATH
 (with tab completion in PowerShell). The installer isn't code-signed yet, so Windows SmartScreen
 warns: press **More info**, then **Run anyway**. Updates come from the same releases (see Update Now
-below).
+below). Night Shift is MIT licensed. The install folder's `resources` folder holds `LICENSE.txt` and
+`THIRD-PARTY-NOTICES.md`, the licenses of the packages it ships with.
 
 ### The window
 

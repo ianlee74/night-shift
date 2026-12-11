@@ -23,8 +23,6 @@ can see on the canvas.
 - [docs/WRITING-MODULES.md](docs/WRITING-MODULES.md): add a connector, function or provider.
 - [docs/PLAN.md](docs/PLAN.md): the design and what's still planned.
 
-Night Shift 1, the GitHub-only web daemon, is kept under `legacy/` for reference.
-
 ## Use
 
 1. Download `Night-Shift-Setup-<version>.exe` from the
@@ -112,3 +110,7 @@ Data lives in one of these folders:
   it runs alongside the normal app.
 
 The CLI talks to the app over a local named pipe, using the install token in that folder.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
