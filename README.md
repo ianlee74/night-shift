@@ -35,6 +35,9 @@ can see on the canvas.
    one, import a file, or draw it from empty. **New pipelines arrive stopped.** Run a test item from a trigger (it stops before
    every action), then Start it.
 
+To report a bug or ask for a feature, type `/report` in the Assistant: it asks for what's needed,
+shows you exactly what will be posted to this repo's issues, and files it when you click.
+
 Everything in the app is also available from the CLI. Run `ns help` for the list, or
 `ns call <command> [json]` for any app command. For example:
 

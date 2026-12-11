@@ -17,7 +17,7 @@ import { defineProvider, type AskRequest } from "../src/sdk/index.js";
  * commands only, makes one AI call through the engine's AI layer, and reports what was recorded.
  */
 
-const st = { asks: [] as AskRequest[], answer: "Two items failed.", changes: undefined as unknown, design: undefined as unknown };
+const st = { asks: [] as AskRequest[], answer: "Two items failed.", changes: undefined as unknown, design: undefined as unknown, report: undefined as unknown };
 const provider = defineProvider({
   kind: "provider",
   type: "as-ai",
@@ -25,6 +25,7 @@ const provider = defineProvider({
   create: () => ({
     ask: async (req) => {
       st.asks.push(req);
+      if (st.report !== undefined) return { value: st.report, model: "as-model-1", usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.001, costSource: "vendor" as const } };
       return { value: { answer: st.answer, ...(st.changes !== undefined ? { changes: st.changes } : {}), design: st.design ?? "" }, model: "as-model-1", usage: { inputTokens: 1200, outputTokens: 80, costUsd: 0.0042, costSource: "vendor" as const } };
     },
   }),
@@ -43,6 +44,7 @@ function setup({ withProvider = true } = {}) {
   st.asks = [];
   st.changes = undefined;
   st.design = undefined;
+  st.report = undefined;
   const logged: string[] = [];
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-assistant-"));
   dirs.push(home);
@@ -276,13 +278,93 @@ describe("standard skill folders", () => {
   });
 });
 
+describe("/report", () => {
+  const bug = { kind: "bug", title: "Canvas freezes", summary: "It freezes on drag", steps: "Drag a trigger", expected: "", actual: "", why: "", extra: "" };
+
+  it("isn't asked as a plain skill", async () => {
+    const t = setup();
+    const r = await t.run("assistant.ask", { text: "x", skill: "report" });
+    expect(r.ok).toBe(false);
+    expect(r.error.code).toBe("bad_args");
+  });
+
+  it("report-draft scrubs the draft, carries it in the prompt, and only says ready when nothing is missing", async () => {
+    const t = setup();
+    st.report = { answer: "Thanks.", draft: { ...bug, summary: `It freezes ghp_${"a".repeat(30)}`, steps: "" }, ready: true };
+    const r = await t.run("assistant.report-draft", { text: "the canvas freezes", draft: { kind: "bug", title: "Earlier", summary: "earlier summary", includeShot: true }, context: "The owner is on the Pipelines page." });
+    expect(r.ok).toBe(true);
+    expect(r.result.draft.summary).toContain("[secret]");
+    expect(r.result.draft.summary).not.toContain("ghp_");
+    expect(r.result.ready).toBe(false);
+    expect(r.result.missing.length).toBeGreaterThan(0);
+    expect(st.asks[0]!.prompt).toContain("report.draft");
+    expect(st.asks[0]!.prompt).toContain("earlier summary");
+    expect(st.asks[0]!.prompt).toContain("Pipelines page");
+    st.report = { answer: "Ready.", draft: bug, ready: true };
+    expect((await t.run("assistant.report-draft", { text: "go on" })).result.ready).toBe(true);
+  });
+
+  it("report-draft refuses secrets and needs a provider", async () => {
+    expect((await setup().run("assistant.report-draft", { text: `my key ghp_${"b".repeat(30)}` })).error.code).toBe("bad_args");
+    expect((await setup({ withProvider: false }).run("assistant.report-draft", { text: "hi" })).error.code).toBe("no_provider");
+  });
+
+  function filing(shotOk = true) {
+    const t = setup();
+    t.e.store.putConfig("connector", { id: "gh", name: "GitHub", type: "github", config: {}, enabled: true } as never);
+    const called: { tool: string; input: any }[] = [];
+    const gw = t.e.gateway as any;
+    gw.callAsOwner = async (_c: string, tool: string, input: any) => {
+      called.push({ tool, input });
+      if (tool === "list_labels") return [{ name: "from-app" }, { name: "bug" }, { name: "ai-ready" }, { name: "triaged" }];
+      if (tool === "list_issue_types") return [{ name: "Bug" }, { name: "Feature" }];
+      return { ref: "ianlee74/night-shift#9", url: "https://github.com/ianlee74/night-shift/issues/9" };
+    };
+    gw.uploadImage = async () => {
+      if (!shotOk) throw new Error("no write access");
+      return "https://raw.githubusercontent.com/x.png";
+    };
+    fs.mkdirSync(path.join(t.home, "reports"), { recursive: true });
+    fs.writeFileSync(path.join(t.home, "reports", "2026-01-01-abcd1234.png"), "png");
+    return { ...t, called };
+  }
+
+  it("report-file creates the issue in the Night Shift repo with allowed labels only", async () => {
+    const t = filing();
+    const r = await t.run("assistant.report-file", { title: "T", body: "B", kind: "bug", shot: "2026-01-01-abcd1234.png" });
+    expect(r.ok).toBe(true);
+    const made = t.called.find((c) => c.tool === "create_issue")!;
+    expect(made.input.repo).toBe("ianlee74/night-shift");
+    expect(made.input.labels).toEqual(["from-app", "bug"]);
+    expect(made.input.type).toBe("Bug");
+    expect(made.input.body).toContain("![Screenshot](https://raw.githubusercontent.com/x.png)");
+    expect(r.result.ref).toBe("ianlee74/night-shift#9");
+  });
+
+  it("report-file still files when the upload fails", async () => {
+    const t = filing(false);
+    const r = await t.run("assistant.report-file", { title: "T", body: "B", kind: "feature", shot: "2026-01-01-abcd1234.png" });
+    expect(r.ok).toBe(true);
+    expect(r.result.shotError).toMatch(/no write access/);
+    expect(t.called.some((c) => c.tool === "create_issue")).toBe(true);
+  });
+
+  it("report-file refuses bad shot names, a missing connection and calls from outside the UI", async () => {
+    const t = filing();
+    expect((await t.run("assistant.report-file", { title: "T", body: "B", kind: "bug", shot: "../x.png" })).error.code).toBe("bad_args");
+    expect((await t.run("assistant.report-file", { title: "T", body: "B", kind: "bug", shot: "a.b.png" })).error.code).toBe("bad_args");
+    expect((await dispatch(t.table, "assistant.report-file", { title: "T", body: "B", kind: "bug" }, { origin: "cli" as never })).ok).toBe(false);
+    expect((await setup().run("assistant.report-file", { title: "T", body: "B", kind: "bug" })).error.code).toBe("no_connector");
+  });
+});
+
 describe("assistant.skills", () => {
   it("lists the built-in skills and the owner's, skipping files that aren't skills with the reason", async () => {
     const { run, home } = setup();
     const before = (await run("assistant.skills")).result;
     expect(before.folder).toBe(path.join(home, "skills"));
     expect(before.folderExists).toBe(false);
-    expect(before.skills.map((s: any) => s.name)).toEqual(["analyze", "ai-analysis", "explain", "design-pipeline", "script-connector"]);
+    expect(before.skills.map((s: any) => s.name)).toEqual(["analyze", "ai-analysis", "explain", "design-pipeline", "script-connector", "report"]);
     expect(before.skills[0]).not.toHaveProperty("prompt");
 
     fs.mkdirSync(before.folder);

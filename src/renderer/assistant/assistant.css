@@ -1,4 +1,11 @@
 /* The Assistant: a panel docked on the right of the shell, or over the main area when expanded. */
+
+/* /report: the issue card */
+.as-report .as-field { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.as-report input[type="text"], .as-report textarea, .as-report select { width: 100%; box-sizing: border-box; }
+.as-report-body { max-height: 260px; overflow: auto; border: 1px solid var(--line, #3334); border-radius: 4px; padding: 6px 8px; }
+.as-shot { display: block; padding: 0; }
+.as-shot img { max-width: 100%; border: 1px solid var(--line, #3334); border-radius: 4px; }
 .assistant {
   flex: none;
   width: 380px;

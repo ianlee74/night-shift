@@ -3,6 +3,7 @@ import { cls, fingerprint, offerChange, onAskInAssistant, onDesignInAssistant, P
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
+import { ALLOWED_LABELS, newIssueUrl, REPORT_REPO, reportBody, reportLabels, reportMissing, type ReportContext, type ReportDraft } from "../../shared/report";
 import { ProjectChoiceField, projectFor, useProjectChoice, type ProjectChoice } from "../pages/pipeline/parts";
 import { analysisReady, analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type AnalysisData, type Named, type SlashCommand } from "./slash";
 import "./assistant.css";
@@ -58,7 +59,7 @@ interface Skill {
   summary: string;
   usage: string;
   source: "built-in" | "yours";
-  kind: "ai" | "opens" | "design";
+  kind: "ai" | "opens" | "design" | "report";
   data: Attach[];
   file?: string;
   problem?: string;
@@ -188,6 +189,12 @@ type Entry = { id: number } & (
   | { kind: "design"; on: boolean; chat?: string }
   /** The designer's reply. */
   | { kind: "designer"; text: string }
+  /** From here on the conversation is an issue report (on), or back to questions (off). `shot` is the screenshot taken when it started. */
+  | { kind: "report"; on: boolean; shot?: string; shotNote?: string }
+  /** The report's AI reply. */
+  | { kind: "reporter"; text: string }
+  /** The report as drafted so far; with `ready` it shows the whole card with File issue. `body` is the owner's own edit. */
+  | { kind: "report-draft"; draft: ReportDraft; ready: boolean; body?: string; edited?: boolean; filed?: { ref: string; url: string; shot?: string; shotError?: string } }
   /** The designer's draft as last checked, and what was imported from it. */
   | { kind: "draft"; chat: string; draft: Draft; imported?: { pipelines: string[]; secrets: DraftSummary["secrets"]; project?: string } }
 );
@@ -339,6 +346,16 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     }
     return false;
   }, [entries]);
+
+  /** Whether the conversation on screen is an issue report, and the screenshot it started with. */
+  const reportMark = useMemo(() => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i]!;
+      if (e.kind === "report") return e;
+    }
+    return null;
+  }, [entries]);
+  const reporting = !!reportMark?.on;
 
   const add = useCallback((e: NewEntry) => {
     const id = ++seq.current;
@@ -574,9 +591,10 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   const startDesign = useCallback(() => {
     setBrowsing(null);
     setPending(null);
+    if (reporting) add({ kind: "report", on: false });
     if (!designing) add({ kind: "design", on: true });
     input.current?.focus();
-  }, [add, designing]);
+  }, [add, designing, reporting]);
   /**
    * The owner asked the Assistant for a new pipeline: the conversation the answer landed in turns
    * into a design, started with the AI's brief. If the owner has moved to another conversation by
@@ -749,6 +767,88 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     );
   };
 
+  // ── reporting an issue ──
+
+  /** What the owner is looking at, named in the report's details: the page, and whether a pipeline or item was open (never which). */
+  const pageName = PAGES.find((x) => x.id === nav.page)?.label ?? String(nav.page);
+  const reportDetails = { page: pageName, ...(viewing?.pipeline ? { open: "A pipeline was open" } : viewing?.work ? { open: "A work item was open" } : {}) };
+
+  /** A screenshot of the page beside the panel, or why there isn't one. */
+  const takeShot = async (): Promise<{ shot?: string; shotNote?: string }> => {
+    if (full) return { shotNote: "No screenshot: the Assistant is full screen. Dock the Assistant to include a screenshot." };
+    const el = document.querySelector("main.main");
+    if (!el) return { shotNote: "No screenshot: the page area wasn't found." };
+    const r = el.getBoundingClientRect();
+    try {
+      const c = await exec<{ shot: string }>("desktop.capture", { rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
+      return { shot: c.shot };
+    } catch (err) {
+      return { shotNote: `No screenshot: ${(err as Error).message}` };
+    }
+  };
+  /** Takes the screenshot again (the Take screenshot button) and keeps it on the report marker. */
+  const retakeShot = async () => {
+    const mine = session.current;
+    const got = await takeShot();
+    change(mine, (xs) => {
+      const i = xs.map((x) => x.kind).lastIndexOf("report");
+      return i < 0 ? xs : xs.map((x, j) => (j === i ? ({ ...x, shot: got.shot, shotNote: got.shotNote } as Entry) : x));
+    });
+  };
+  const patchReport = (id: number, patch: Partial<Extract<Entry, { kind: "report-draft" }>>) => change(session.current, (xs) => xs.map((x) => (x.id === id && x.kind === "report-draft" ? { ...x, ...patch } : x)));
+  const stopReporting = () => {
+    add({ kind: "report", on: false });
+    input.current?.focus();
+  };
+
+  /** Turns the open conversation into an issue report (/report): the screenshot first, before anything changes. */
+  const startReport = async (first: string) => {
+    if (reporting) return note("This conversation is already an issue report: say what happened.");
+    const got = await takeShot();
+    setBrowsing(null);
+    setPending(null);
+    if (designing) add({ kind: "design", on: false });
+    add({ kind: "report", on: true, ...got });
+    input.current?.focus();
+    if (first.trim()) await reportSay(first.trim());
+  };
+
+  /** What's typed while reporting: one AI call that updates the draft, whose card shows when it's ready. */
+  const reportSay = async (msg: string) => {
+    if (asking) return note("The AI is still answering.", "bad");
+    const list = await loadSkills().catch(() => skills);
+    if (list && list.providers === 0) return void add({ kind: "no-provider" });
+    const mine = session.current;
+    asked.current = mine;
+    const waitId = add({ kind: "thinking", label: "The AI is working on your report" });
+    setAsking(true);
+    try {
+      const old = [...mine.entries].reverse().find((x): x is Extract<Entry, { kind: "report-draft" }> => x.kind === "report-draft" && !x.filed);
+      const r = await exec<{ text: string; draft: ReportDraft; ready: boolean }>("assistant.report-draft", {
+        text: msg,
+        draft: old?.draft,
+        history: mine.history.slice(-8),
+        context: `The owner is on the ${pageName} page.`,
+      });
+      mine.history = [...mine.history, { who: "you", text: msg }, { who: "ai", text: r.text }];
+      addTo(mine, { kind: "reporter", text: r.text });
+      const includeShot = old?.draft.includeShot ?? true;
+      change(mine, (xs) => {
+        const id = session.current === mine ? ++seq.current : xs.reduce((n, x) => Math.max(n, x.id), 0) + 1;
+        const keep = old?.edited ? { body: old.body, edited: true } : {};
+        return [...xs.filter((x) => x !== old && !(x.kind === "report-draft" && !x.filed)), { id, kind: "report-draft", draft: { ...r.draft, includeShot }, ready: r.ready, ...keep } as Entry];
+      });
+    } catch (e) {
+      if ((e as Failed).code === "no_provider") addTo(mine, { kind: "no-provider" });
+      else addTo(mine, { kind: "note", ai: true, tone: "bad", text: (e as Error).message, actions: [{ label: "Open AI calls", go: { page: "runs" } }] });
+    } finally {
+      if (session.current === mine) drop(waitId);
+      else change(mine, (xs) => xs.filter((x) => x.kind !== "thinking"));
+      asked.current = null;
+      setAsking(false);
+    }
+  };
+
   const runEngine = async (cmd: string, args: Record<string, unknown>) => {
     const value = await exec(cmd, args);
     add({ kind: "result", title: `${cmd}${showArgs(args)}`, value });
@@ -795,7 +895,9 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
           ? "Uses AI: one call, listed with its cost in AI calls."
           : s.kind === "design"
             ? "Carries on this conversation as a pipeline design: each message you send then is one call to the designer's AI, listed with its cost in AI calls."
-            : "Opens a screen in the app; nothing is asked until you send a message there.",
+            : s.kind === "report"
+              ? "Carries on this conversation as an issue report: each message is one AI call; nothing is posted until you click File issue."
+              : "Opens a screen in the app; nothing is asked until you send a message there.",
         s.data.length ? `Attaches: ${s.data.map((d) => d.cmd).join(", ")}.` : "",
         s.file ? `Your skill, from ${s.file}.` : "",
         s.problem ? `It can't run as written: ${s.problem}` : "",
@@ -910,6 +1012,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     }
     if (s.problem) return note(`/${s.name} can't run: ${s.problem}`, "bad", s.file ? [{ label: "Open the skills folder", exec: "assistant.open-skills" }] : undefined);
     if ((await loadSkills().catch(() => skills))?.providers === 0) return void add({ kind: "no-provider" });
+    if (s.name === "report") return startReport(rest);
     if (s.name === "ai-analysis") {
       let id = viewing?.pipeline ?? "";
       let name = id;
@@ -1147,7 +1250,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     // /clear starts a new conversation; it isn't part of the old one.
     if (!(p.kind === "slash" && p.name === "clear")) add({ kind: "you", text: raw.trim() });
     try {
-      if (p.kind === "question") await (designing ? designSay(p.text) : question(p.text));
+      if (p.kind === "question") await (reporting ? reportSay(p.text) : designing ? designSay(p.text) : question(p.text));
       else await slash(p.name, p.rest);
     } catch (e) {
       note((e as Error).message, "bad");
@@ -1229,6 +1332,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     e.stopPropagation();
     if (options.length) setHidden(true);
     else if (pending) cancel();
+    else if (!browsing && entries.some((x) => x.kind === "report-draft" && x.ready && !x.filed)) change(session.current, (xs) => xs.map((x) => (x.kind === "report-draft" && x.ready && !x.filed ? { ...x, ready: false } : x)));
     else if (browsing) setBrowsing(null);
     else onClose();
   };
@@ -1271,6 +1375,14 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
           Looking at {project.name}
         </p>
       )}
+      {reporting && !browsing && (
+        <p className="as-project small row" data-testid="assistant-reporting">
+          <span className="grow">Reporting an issue to {REPORT_REPO}</span>
+          <button className="link small" data-testid="assistant-stop-reporting" disabled={asking} onClick={stopReporting} title="Back to asking the Assistant questions, in this same conversation">
+            Stop reporting
+          </button>
+        </p>
+      )}
       {designing && !browsing && (
         <p className="as-project small row" data-testid="assistant-designing">
           <span className="grow">Designing a pipeline: what you type goes to the designer.</span>
@@ -1311,6 +1423,14 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
               doing={doing}
               busy={asking || drafting}
               projectName={project.id ? project.name : null}
+              shot={reportMark?.shot}
+              details={reportDetails}
+              onReportPatch={patchReport}
+              onTakeShot={() => void retakeShot()}
+              onReportFiled={(id, filed) => {
+                patchReport(id, { filed, ready: false });
+                add({ kind: "report", on: false });
+              }}
               onDraft={(what, d, into) => {
                 if (drafting) return;
                 setDrafting(true);
@@ -1431,7 +1551,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
           rows={2}
           autoComplete="off"
           spellCheck={false}
-          placeholder={pending?.type === "cancel" ? "Pick Cancel and undo or Cancel and run again; Esc keeps it" : pending ? "Ctrl+Enter runs it, Esc cancels" : designing ? "Say what you want the pipeline to do, or type /" : "Ask a question, or type /"}
+          placeholder={pending?.type === "cancel" ? "Pick Cancel and undo or Cancel and run again; Esc keeps it" : pending ? "Ctrl+Enter runs it, Esc cancels" : reporting ? "Describe the problem or the feature, or type /" : designing ? "Say what you want the pipeline to do, or type /" : "Ask a question, or type /"}
           role="combobox"
           aria-expanded={options.length > 0}
           aria-controls="assistant-options"
@@ -1558,6 +1678,11 @@ function EntryView({
   doing,
   busy,
   projectName,
+  shot,
+  details,
+  onReportPatch,
+  onTakeShot,
+  onReportFiled,
   onDraft,
   onAction,
   onType,
@@ -1566,6 +1691,13 @@ function EntryView({
   onWork,
   onFolder,
 }: {
+  /** The screenshot the open report started with. */
+  shot?: string;
+  /** What the report may say about where the owner is. */
+  details: ReportContext;
+  onReportPatch(id: number, patch: Partial<Extract<Entry, { kind: "report-draft" }>>): void;
+  onTakeShot(): void;
+  onReportFiled(id: number, filed: NonNullable<Extract<Entry, { kind: "report-draft" }>["filed"]>): void;
   e: Entry;
   /** What the designer is doing now, for its thinking line. */
   doing: string | null;
@@ -1758,6 +1890,43 @@ function EntryView({
           <Markdown className="as-answer as-md" text={e.text} breaks />
         </div>
       );
+    case "report":
+      return e.on ? (
+        <div className="as-entry" data-testid="assistant-report">
+          <div className="as-meta">reporting an issue · each message is one AI call</div>
+          <div className="as-card">
+            <div>
+              <b>Say what went wrong, or what you'd like</b>, e.g. "The canvas freezes when I drag a trigger".
+            </div>
+            <div className="small dim">
+              The AI asks for what's missing, a question or two at a time, and never files anything: when the report is ready you see exactly what will be posted to {REPORT_REPO} (a public repo) and click File issue. Don't paste secrets or private names here.
+            </div>
+            {e.shot ? <div className="small dim">A screenshot of this page was taken; you can leave it out before filing.</div> : null}
+            {e.shotNote ? (
+              <div className="small dim" data-testid="assistant-report-noshot">
+                {e.shotNote}{" "}
+                <button className="link small" onClick={onTakeShot}>
+                  Take screenshot
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="as-entry" data-testid="assistant-report-off">
+          {FREE}
+          <div className="small dim">Stopped reporting. What you type now is a question for the Assistant.</div>
+        </div>
+      );
+    case "reporter":
+      return (
+        <div className="as-entry" data-testid="assistant-reporter">
+          <div className="as-meta">issue report · AI</div>
+          <Markdown className="as-answer as-md" text={e.text} breaks />
+        </div>
+      );
+    case "report-draft":
+      return <ReportCard e={e} shot={shot} details={details} busy={busy} onPatch={(p) => onReportPatch(e.id, p)} onFiled={(f) => onReportFiled(e.id, f)} />;
     case "draft":
       return <DraftCard e={e} busy={busy} projectName={projectName} onDraft={onDraft} />;
     case "ai": {
@@ -1799,6 +1968,197 @@ function EntryView({
       );
     }
   }
+}
+
+/**
+ * The issue report: what will be posted, exactly (the body is shown as it is posted), and the
+ * buttons. Nothing is filed except by File issue; Ctrl+Enter does not file it.
+ */
+function ReportCard({ e, shot, details, busy, onPatch, onFiled }: { e: Extract<Entry, { kind: "report-draft" }>; shot?: string; details: ReportContext; busy: boolean; onPatch(p: Partial<Extract<Entry, { kind: "report-draft" }>>): void; onFiled(f: NonNullable<Extract<Entry, { kind: "report-draft" }>["filed"]>): void }) {
+  const d = e.draft;
+  const [ctx, setCtx] = useState<ReportContext>({});
+  const [withDetails, setWithDetails] = useState(true);
+  const [conns, setConns] = useState<{ id: string; name: string }[]>([]);
+  const [conn, setConn] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  const [thumb, setThumb] = useState<string | null>(null);
+  const [full, setFull] = useState<string | null>(null);
+  const [showFull, setShowFull] = useState(false);
+  const useShot = !!shot && d.includeShot;
+
+  useEffect(() => {
+    if (!e.ready || e.filed) return;
+    void exec<{ version: string; os: string; connector: string }>("assistant.report-context")
+      .then((c) => setCtx({ version: c.version, os: c.os }))
+      .catch(() => {});
+    void exec<{ id: string; name: string; type: string; enabled: boolean }[]>("connector.list")
+      .then(async (all) => {
+        const gh = all.filter((c) => c.type === "github" && c.enabled);
+        setConns(gh);
+        const last = await exec<{ connector: string }>("assistant.report-context").then((c) => c.connector, () => "");
+        setConn((cur) => cur || (gh.some((c) => c.id === last) ? last : (gh[0]?.id ?? "")));
+      })
+      .catch(() => {});
+  }, [e.ready, e.filed]);
+  useEffect(() => {
+    if (!shot || !e.ready) return;
+    void exec<{ dataUrl: string }>("assistant.report-shot", { shot, thumb: true })
+      .then((r) => setThumb(r.dataUrl))
+      .catch(() => setThumb(null));
+  }, [shot, e.ready]);
+
+  const labels = reportLabels(d.kind, [...ALLOWED_LABELS]);
+  const shown: ReportContext = withDetails ? { ...ctx, ...details } : {};
+  const built = reportBody(d, withDetails ? shown : undefined);
+  const body = e.edited && e.body !== undefined ? e.body : built;
+  const kindName = d.kind === "bug" ? "Bug" : d.kind === "feature" ? "Feature" : "Question";
+  const missing = reportMissing(d);
+
+  const file = async () => {
+    setWorking(true);
+    setError(null);
+    try {
+      const r = await exec<{ ref: string; url: string; shotError?: string }>("assistant.report-file", { connector: conn || undefined, title: d.title, body, kind: d.kind, shot: useShot ? shot : undefined });
+      onFiled({ ...r, ...(shot && r.shotError ? { shot } : {}) });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  };
+  const inBrowser = async () => {
+    window.open(newIssueUrl(d.title, body, labels), "_blank");
+    if (useShot) {
+      try {
+        await exec("desktop.copy-shot", { shot });
+        setSaid("The screenshot is on your clipboard: paste it into the issue.");
+      } catch (err) {
+        setSaid(`Couldn't copy the screenshot: ${(err as Error).message}`);
+      }
+    }
+  };
+  const seeFull = async () => {
+    if (!shot) return;
+    if (!full) setFull((await exec<{ dataUrl: string }>("assistant.report-shot", { shot })).dataUrl);
+    setShowFull((v) => !v);
+  };
+
+  if (e.filed) {
+    const f = e.filed;
+    return (
+      <div className="as-entry" data-testid="assistant-report-filed">
+        <div className="as-card">
+          <div className="ok-text">Filed {f.ref}</div>
+          {f.shotError ? <div className="small bad as-wrap">The screenshot wasn't added: {f.shotError}</div> : null}
+          <div className="row as-actions">
+            <button className="primary small" onClick={() => window.open(f.url, "_blank")}>
+              Open issue
+            </button>
+            {f.shot && f.shotError ? (
+              <>
+                <button className="small" onClick={() => void exec("desktop.reveal-shot", { shot: f.shot }).catch((err) => setError((err as Error).message))}>
+                  Show the screenshot
+                </button>
+                <button className="small" onClick={() => void exec("desktop.copy-shot", { shot: f.shot }).then(() => setSaid("The screenshot is on your clipboard: paste it into the issue.")).catch((err) => setError((err as Error).message))}>
+                  Copy the screenshot
+                </button>
+              </>
+            ) : null}
+          </div>
+          {said ? <div className="small dim">{said}</div> : null}
+          {error ? <div className="small bad">{error}</div> : null}
+        </div>
+      </div>
+    );
+  }
+
+  if (!e.ready) {
+    return (
+      <div className="as-entry small dim" data-testid="assistant-report-draft">
+        Draft so far: {kindName}{d.title ? ` · ${d.title}` : ""}
+        {missing.length ? ` · still needed: ${missing.join("; ")}` : " · tell the AI when it looks right"}
+      </div>
+    );
+  }
+
+  return (
+    <div className="as-entry" data-testid="assistant-report-card" role="group" aria-label="Issue report">
+      <div className="as-meta">ready to file · {kindName} · {REPORT_REPO}</div>
+      <div className="as-card as-report">
+        <label className="as-field">
+          <span className="small dim">Title</span>
+          <input type="text" value={d.title} maxLength={256} onChange={(ev) => onPatch({ draft: { ...d, title: ev.target.value } })} data-testid="assistant-report-title" />
+        </label>
+        <div className="as-field">
+          <div className="row">
+            <span className="small dim grow">Body, as it will be posted</span>
+            {e.edited ? (
+              <button className="link small" onClick={() => (onPatch({ edited: false, body: undefined }), setEditing(false))}>
+                Rebuild from draft
+              </button>
+            ) : null}
+            <button className="link small" onClick={() => setEditing((v) => !v)}>
+              {editing ? "Preview" : "Edit"}
+            </button>
+          </div>
+          {editing ? <textarea rows={10} value={body} onChange={(ev) => onPatch({ body: ev.target.value, edited: true })} data-testid="assistant-report-body" /> : <Markdown className="as-md as-report-body" text={body} />}
+        </div>
+        <div className="small dim">
+          Labels: {labels.length ? labels.join(", ") : "none"} (only the ones the repo has are set) · Type: {d.kind === "bug" ? "Bug" : d.kind === "feature" ? "Feature" : "none"}
+        </div>
+        <label className="row small">
+          <input type="checkbox" checked={withDetails} onChange={(ev) => setWithDetails(ev.target.checked)} /> Include app details{shown.version || shown.os || shown.page ? ` (${[shown.version && `Night Shift ${shown.version}`, shown.os, shown.page && `${shown.page} page`, shown.open].filter(Boolean).join("; ")})` : ""}
+        </label>
+        {shot ? (
+          <div className="as-field">
+            <label className="row small">
+              <input type="checkbox" checked={d.includeShot} onChange={(ev) => onPatch({ draft: { ...d, includeShot: ev.target.checked } })} /> Include screenshot
+            </label>
+            {thumb && d.includeShot ? (
+              <button className="link as-shot" onClick={() => void seeFull()} title="Click to see it full size">
+                <img src={showFull && full ? full : thumb} alt="Screenshot of the page" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {conns.length > 1 ? (
+          <label className="as-field">
+            <span className="small dim">Connection</span>
+            <select value={conn} onChange={(ev) => setConn(ev.target.value)} data-testid="assistant-report-connection">
+              {conns.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <div className="small bad as-wrap" role="note">
+          This repo is public: anyone can read what's posted, including the screenshot.
+        </div>
+        {error ? (
+          <div className="small bad as-wrap" role="alert">
+            {error}
+          </div>
+        ) : null}
+        {said ? <div className="small dim">{said}</div> : null}
+        <div className="row as-actions">
+          <button className="primary" data-testid="assistant-report-file" disabled={busy || working || !d.title.trim() || !conns.length} title={conns.length ? "Posts this to GitHub" : "No GitHub connection: use Open on GitHub instead"} onClick={() => void file()}>
+            File issue
+          </button>
+          <button data-testid="assistant-report-browser" disabled={working} onClick={() => void inBrowser()}>
+            Open on GitHub instead
+          </button>
+          <button data-testid="assistant-report-keep" disabled={working} onClick={() => onPatch({ ready: false })}>
+            Keep editing
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** The designer's draft: what it would make, whether it passes its check, and Import. */

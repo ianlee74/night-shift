@@ -9,6 +9,15 @@ The connector is one of two **code hosts**: Azure DevOps ([AZURE-DEVOPS.md](AZUR
 the same tools, inputs and result shapes (`src/codehost/tools.ts`), so everything below about git
 workspaces, `git-push`, following PRs and the examples works with an Azure DevOps connection too.
 
+## Reporting from the app (`/report`)
+
+The Assistant's `/report` files an issue in `ianlee74/night-shift` with a `github` connection (via
+`create_issue`, applying only the labels `from-app`, `bug` and `enhancement` that exist). Its
+screenshot is committed by the connector's `uploadImage` (not a tool, so agents can't call it) to
+the `report-screenshots` branch (made from the default branch the first time) at
+`screenshots/<date>-<id>.png`, and linked in the issue. That needs write access to the repo's
+contents; if it fails the issue is still filed without the image.
+
 ## Connector (`github`)
 
 - **Scope:** a connection is one GitHub account (its sign-in, merge method and API address); it

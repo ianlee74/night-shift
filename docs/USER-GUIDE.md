@@ -2098,6 +2098,43 @@ questions in the same conversation; `/clear` or **New** starts a fresh one. A de
 is saved in **History** like any other. Reopen it and carry on: if Night Shift has restarted since,
 the designer is given the conversation and its draft again, and may rewrite that draft.
 
+### Reporting a problem or asking for a feature
+
+`/report` files an issue about Night Shift itself on GitHub, in the public repo `ianlee74/night-shift`
+(it can't be pointed anywhere else). Type `/report`, optionally followed by a first description
+(`/report the canvas freezes when I drag a trigger`). It needs an AI provider.
+
+- A line under the header says **Reporting an issue to ianlee74/night-shift**, with **Stop reporting**
+  (which goes back to plain questions; starting `/design-pipeline` stops it too). Each message you send
+  is one AI call that updates a draft and asks for what's missing, one or two things at a time: for a
+  bug, what happened, what you expected and the steps to reproduce; for a feature, what you want and
+  why. It doesn't invent details.
+- When `/report` starts, it takes a screenshot of the page next to the panel. With the Assistant full
+  screen, or the window minimized, there is none: the note says so; dock the Assistant and click
+  **Take screenshot**.
+- When the draft is complete a card shows exactly what will be posted: the kind (Bug, Feature or
+  Question), an editable **Title**, the **Body** as rendered markdown (**Edit** changes it by hand;
+  **Rebuild from draft** throws your edit away), the labels and type, **Include screenshot** (click the
+  thumbnail to see it full size) and **Include app details**. App details are the Night Shift version,
+  your operating system, the name of the page and whether a pipeline or work item was open, never its
+  name or contents. The **Connection** picker appears when you have several GitHub connections.
+  Anything that looks like a key or token is replaced with `[secret]`, but names you type are not
+  hidden: the repo is public, so anyone can read what's posted, including the screenshot.
+- **File issue** posts it using your GitHub connection, then shows **Filed ianlee74/night-shift#N**
+  with **Open issue**. Nothing is posted until you click it: Ctrl+Enter does not, and Esc is the
+  same as **Keep editing**. Only the labels `from-app`, `bug` and `enhancement` are ever set (and only
+  if the repo has them), and the type Bug or Feature if it exists; never `ai-ready` or `triaged`.
+- The screenshot is saved as a file on the `report-screenshots` branch of that repo and linked in
+  the issue, which needs write access to the repo's contents. If that fails, the issue is still filed
+  without the image, and **Show the screenshot** and **Copy the screenshot** let you paste it in
+  yourself. Screenshots stay in the repo's history even if the issue is deleted.
+- **Open on GitHub instead** opens a pre-filled new issue in your browser (a very long body is cut,
+  ending "…(cut; paste the rest)") and puts the screenshot on the clipboard: paste it into the issue.
+  It's offered when you have no GitHub connection or filing fails.
+
+Screenshots are kept in the `reports` folder of the data folder for 30 days. The conversation is
+saved in **History** with the screenshot's file name, not the image.
+
 ### Conversations and History
 
 Every conversation is saved as you go. **New** (or `/clear`) starts a fresh one; the AI forgets the
@@ -2136,6 +2173,8 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/skills` | Shows the AI skills and where your skills folder is. |
 | `/clear` | Starts a new conversation. The old one stays in History. |
 
+`/report` is a skill, listed under Skills below.
+
 ### Skills
 
 - `/analyze [pipeline | work id | spend]`: looks at the figures and says what stands out. With
@@ -2148,6 +2187,9 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 - `/design-pipeline [what you want]`: designs a pipeline with you in this conversation (see
   [Designing a pipeline with the Assistant](#designing-a-pipeline-with-the-assistant)).
 - `/script-connector`: opens the script connector setup, where the AI helps write the script.
+- `/report [what happened]`: reports a bug or asks for a feature in Night Shift itself (see
+  [Reporting a problem or asking for a feature](#reporting-a-problem-or-asking-for-a-feature)).
+  `report` is a built-in name, so a skill of yours can't use it.
 
 **Your own skills** are folders in the skills folder (`/skills` shows where, with **Open the skills
 folder**), each with a `SKILL.md`: front matter with `name` and `description`, then the

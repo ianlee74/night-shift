@@ -1,4 +1,8 @@
+import path from "node:path";
 import type { Store } from "../core/store.js";
+import { files } from "../shared/home.js";
+import { validShot } from "../shared/report.js";
+import { CommandFailure } from "./commands.js";
 import type { DesktopOp, HostMessage, HostRequest } from "../shared/protocol.js";
 import type { CommandTable } from "./commands.js";
 import { openTarget, revealPath, type FilesDeps } from "./files.js";
@@ -31,8 +35,37 @@ export class DesktopBridge {
 }
 
 /** Desktop commands: start at logon, opening a path with its app, notifications, and what's running (for the quit confirm). */
-export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier; store: Store; workDirs: (id: number) => string[]; filesDeps?: FilesDeps }): CommandTable {
+export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier; store: Store; workDirs: (id: number) => string[]; filesDeps?: FilesDeps; home?: string }): CommandTable {
+  const shotFile = (v: unknown): string => {
+    if (!validShot(v)) throw new CommandFailure("bad_args", "shot is a screenshot's file name, like 2026-01-01-ab12cd34.png.");
+    return path.join(files.reports(d.home ?? ""), v);
+  };
   return {
+    "desktop.capture": {
+      access: "write",
+      summary: 'Takes a screenshot of the app window (or {"rect": {x, y, width, height}} of it) and keeps it in the reports folder; used by /report. Only from the app.',
+      run: async (a: { rect?: unknown }, ctx) => {
+        if (ctx?.origin !== "ui") throw new CommandFailure("refused", "Screenshots are only taken from the app.");
+        try {
+          return await d.desktop.ask<{ shot: string; width: number; height: number }>("window.capture", a?.rect && typeof a.rect === "object" ? { rect: a.rect } : {});
+        } catch (e) {
+          throw new CommandFailure("not_available", (e as Error).message);
+        }
+      },
+    },
+    "desktop.copy-shot": {
+      access: "write",
+      summary: 'Puts a /report screenshot on the clipboard: {"shot": "2026-01-01-ab12cd34.png"}.',
+      run: async (a: { shot?: unknown }) => {
+        shotFile(a?.shot);
+        return d.desktop.ask("clipboard.image", { shot: a.shot });
+      },
+    },
+    "desktop.reveal-shot": {
+      access: "write",
+      summary: 'Shows a /report screenshot in the file manager: {"shot": "2026-01-01-ab12cd34.png"}.',
+      run: async (a: { shot?: unknown }) => revealPath([], shotFile(a?.shot), d.filesDeps),
+    },
     "work.open-path": {
       access: "write",
       summary: 'Opens a path from an item\'s text: folders and document types with their default app, anything else shown in the file manager: {"id": 1, "path": "report.html"}.',

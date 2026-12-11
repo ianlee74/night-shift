@@ -330,6 +330,14 @@ export default defineConnector({
 
       tools: () => codeHostTools(WORDS),
 
+      async uploadImage(repo, branch, filePath, png) {
+        const r = repoOf(repo);
+        const g = await gh();
+        await g.ensureBranch(r.repo, branch);
+        await g.putFile(r.repo, filePath, branch, png.toString("base64"), "Screenshot for an issue filed from the app");
+        return `https://raw.githubusercontent.com/${r.repo}/${branch}/${filePath}`;
+      },
+
       async call(tool, input) {
         const a = (input ?? {}) as Record<string, any>;
         if (NEEDS[tool]) checkAccess(tool, "ref" in a ? refIn(a.ref).repo : repoOf(a.repo).repo, cfg.access, cfg.project);

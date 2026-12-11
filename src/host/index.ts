@@ -106,7 +106,7 @@ async function main() {
       table: () => table,
     }),
     ...engineCommands({ engine, home, modulesDir, reloadModules }),
-    ...desktopCommands({ desktop, notifier, store: engine.store, workDirs: (id) => engine.workDirs(id) }),
+    ...desktopCommands({ desktop, notifier, store: engine.store, workDirs: (id) => engine.workDirs(id), home }),
     ...designCommands(designer),
     ...workCommands({ engine }),
     ...scriptCommands({ engine, home, execPath: process.execPath, electron: !!process.versions.electron }),

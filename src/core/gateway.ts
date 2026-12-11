@@ -254,6 +254,13 @@ ${pipeline}` : id);
     return this.logged({ workId, stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, pipeline).then((i) => i.call(tool, parsed, { workId, worker: "owner" })));
   }
 
+  /** Stores an image through a connector's `uploadImage` (not a tool), logged like a write tool call. */
+  async uploadImage(connector: string, repo: string, branch: string, path: string, png: Buffer): Promise<string> {
+    const i = await this.instance(connector);
+    if (!i.uploadImage) throw new Error(`Connector "${connector}" can't store images`);
+    return this.logged({ connector, tool: "upload_image", access: "write", input: { repo, branch, path, bytes: png.length } }, () => i.uploadImage!(repo, branch, path, png));
+  }
+
   /** Runs a tool call and tells `onCall` what went in and came out. */
   private async logged<T>(c: Omit<ToolCallLog, "result" | "ok" | "error" | "ms">, run: () => Promise<T>): Promise<T> {
     const started = Date.now();

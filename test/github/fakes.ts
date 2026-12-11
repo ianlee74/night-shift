@@ -294,6 +294,12 @@ export class FakeGitHub {
       async deleteBranch(repo, branch) {
         self.writes.push(`delete-branch ${repo} ${branch}`);
       },
+      async ensureBranch(repo, branch) {
+        self.writes.push(`ensure-branch ${repo} ${branch}`);
+      },
+      async putFile(repo, path, branch) {
+        self.writes.push(`put-file ${repo} ${branch} ${path}`);
+      },
       async reopenIssue(repo, n) {
         self.writes.push(`reopen ${repo}#${n}`);
         self.issue(repo, n).state = "open";
