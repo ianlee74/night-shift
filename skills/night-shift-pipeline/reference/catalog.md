@@ -50,6 +50,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `changedItems` (Changed items; one of `"ignore"` (ignore), `"new"` (new), `"append"` (append)): (no description)
 - `whenBack` (When back; one of `"new"` (new), `"ignore"` (ignore)): GitHub and Azure DevOps: an item it took that leaves its search and comes back. new (the default): run it again as a new item; ignore.
 - `hidePrevious` (Hide previous; true or false): GitHub: when an item runs again, first hide the comments the last run posted on it (minimized as outdated).
+- `untrusted` (Untrusted; one of `"skip"` (skip), `"ask"` (ask), `"take"` (take)): GitHub: an item by someone who can't write to the repo, with no label from someone who can. skip: leave it, and take it later if a trusted person labels it. ask: take it but hold it until you say Take it. take: take it. Left out: skip on a public repo, take on a private one.
 - `everySec` (Every sec; whole number, at least 60): (no description)
 - `at` (At; list of string; default `[]`): (no description)
 - `days` (Days; any of `"mon"` (mon), `"tue"` (tue), `"wed"` (wed), `"thu"` (thu), `"fri"` (fri), `"sat"` (sat), `"sun"` (sun); default `[]`): (no description)
@@ -177,6 +178,8 @@ A trigger's `hidePrevious: true` hides what the last run posted on the source it
 
 Each check returns every match, so a trigger notices when an item it took leaves its search and comes back: `whenBack` (`new`, the default, runs it again as a new item; `ignore`).
 
+Its triggers have `untrusted`: what to do with an item by someone who can't write to its repo (owner, member or collaborator) and that no such person labelled. `skip` leaves it (taken later if a trusted person labels it), `ask` takes it held until the owner says Take it, `take` takes it in. Left out: `skip` in a public repo, `take` in a private one.
+
 Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input` is the fields under each):
 - `repos` (reads): Lists the project's repos on this connection: owner/name, short name, default branch and local checkout path. Empty when the project has no repos.
 - `repo_info` (reads): Reads a repo's settings on GitHub: default branch and whether it's private.
@@ -192,7 +195,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `ref` (Ref; text; required)
 - `list_issue_links` (reads): Lists an issue's links to others (blocked_by, parent, child…), each with the other's title and state. blocked is true while one that blocks it is open.
   - `ref` (Ref; text; required)
-- `list_comments` (reads): Lists an issue's or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.
+- `list_comments` (reads): Lists an issue's or PR's conversation comments, oldest first, as { comments, withheld }. With access, says whether each commenter can write to the repo. In a public repo, an AI step doesn't get comments by people who can't write to it (withheld counts them).
   - `ref` (Ref; text; required)
   - `access` (Access; true or false)
 - `list_issues` (reads): Lists issues in a repo, optionally with a label.
@@ -209,7 +212,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `branch` (Branch; text; required)
 - `list_prs` (reads): Lists open pull requests in a repo.
   - `repo` (Repo; text)
-- `pr_reviews` (reads): Lists a pull request's reviews, oldest first.
+- `pr_reviews` (reads): Lists a pull request's reviews, oldest first, as { reviews, withheld }. In a public repo, an AI step doesn't get the text of reviews by people who can't write to it (withheld counts them).
   - `ref` (Ref; text; required)
 - `read_file` (reads): Reads a text file from a repo at a branch or commit (default: the default branch).
   - `repo` (Repo; text)
@@ -321,7 +324,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `ref` (Ref; text; required)
 - `list_issue_links` (reads): Lists an work item's links to others (blocked_by, parent, child…), each with the other's title and state. blocked is true while one that blocks it is open.
   - `ref` (Ref; text; required)
-- `list_comments` (reads): Lists an work item's or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.
+- `list_comments` (reads): Lists an work item's or PR's conversation comments, oldest first, as { comments, withheld }. With access, says whether each commenter can write to the repo. In a public repo, an AI step doesn't get comments by people who can't write to it (withheld counts them).
   - `ref` (Ref; text; required)
   - `access` (Access; true or false)
 - `list_issues` (reads): Lists work items in a repo's project, optionally with a label.
@@ -338,7 +341,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `branch` (Branch; text; required)
 - `list_prs` (reads): Lists open pull requests in a repo.
   - `repo` (Repo; text)
-- `pr_reviews` (reads): Lists a pull request's reviews, oldest first.
+- `pr_reviews` (reads): Lists a pull request's reviews, oldest first, as { reviews, withheld }. In a public repo, an AI step doesn't get the text of reviews by people who can't write to it (withheld counts them).
   - `ref` (Ref; text; required)
 - `read_file` (reads): Reads a text file from a repo at a branch or commit (default: the default branch).
   - `repo` (Repo; text)
@@ -608,6 +611,9 @@ pipelines:
       bugs and features about App A are checked against what's already reported, then fixed now
       (severe ones) or put on the backlog. Anything else gets a polite "sorry". Its project needs
       org/app-a (its local checkout, up to open PR) and org/app-b, and the Slack connection.
+      On a public repo, issues opened by people who can't write to it are skipped unless someone
+      who can labels them "needs-triage"; change "From people who can't write to the repo" on the
+      GitHub trigger to ask you first or to take them.
     triggers:
       - { id: slack, name: "Slack #ask-bot", kind: connector, connector: slack, query: { channels: ["#ask-bot"] }, x: 0, y: 220 }
       - { id: issues, name: New App A issues, kind: connector, connector: github, query: { search: "repo:org/app-a label:needs-triage" }, x: 0, y: 660 }

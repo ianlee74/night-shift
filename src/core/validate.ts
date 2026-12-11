@@ -323,7 +323,8 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
     if ((ctx.repoVisibility?.(p.id, t.id) ?? "unknown") === "private") continue;
     const repos = t.kind === "schedule" ? [String((t.input as { repo?: unknown } | undefined)?.repo ?? "")].filter(Boolean) : reposIn(String((t.query as { search?: unknown } | undefined)?.search ?? ""));
     const where = repos.length ? repos.join(", ") : "the repo";
-    const start = p.edges.filter((e) => e.from === t.id).map((e) => e.to);
+    // An Ask me right after the trigger already stops it (reach never stops at a step it starts from).
+    const start = p.edges.filter((e) => e.from === t.id && steps.get(e.to)?.kind !== "ask").map((e) => e.to);
     for (const id of reach(p, start, (s) => s.kind === "ask")) {
       const s = steps.get(id);
       if (!s) continue;

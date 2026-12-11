@@ -397,3 +397,84 @@ describe("GitHub connector status and token", () => {
     expect(() => (github.configSchema!(z as never) as z.ZodType).parse({ token: "app", appId: "abc" })).toThrow(/App ID is a number/);
   });
 });
+
+describe("GitHub connector: who wrote it", () => {
+  const trustOf = async (poll: (q: unknown) => Promise<IntakeItem[]>, search: string) => (await poll({ search })).map((i) => [i.ref, i.trust!] as const);
+
+  it("says whether the author can write, from the association, falling back to their permission; flags its own login", async () => {
+    const { poll } = await connector();
+    f.addIssue(A, 1, { labels: ["x"], author: "boss", association: "OWNER" });
+    f.addIssue(A, 2, { labels: ["x"], author: "dev", association: "MEMBER" });
+    f.addIssue(A, 3, { labels: ["x"], author: "friend", association: "COLLABORATOR" });
+    f.addIssue(A, 4, { labels: ["x"], author: "past", association: "CONTRIBUTOR" });
+    f.addIssue(A, 5, { labels: ["x"], author: "new", association: "FIRST_TIME_CONTRIBUTOR" });
+    f.addIssue(A, 6, { labels: ["x"], author: "rando", association: "NONE" });
+    f.addIssue(A, 7, { labels: ["x"], author: "helper[bot]", association: "NONE" });
+    f.perms.set("helper[bot]", "write");
+    f.addIssue(A, 8, { labels: ["x"], author: "bot", association: "NONE" });
+    const got = Object.fromEntries(await trustOf(poll, "label:x"));
+    expect(Object.entries(got).map(([ref, t]) => [ref.split("#")[1], t.authorTrusted])).toEqual([["1", true], ["2", true], ["3", true], ["4", false], ["5", false], ["6", false], ["7", true], ["8", true]]);
+    expect(got[`${A}#8`]).toMatchObject({ self: true });
+    expect(got[`${A}#1`]).toMatchObject({ self: false, association: "OWNER", author: "boss", public: true });
+  });
+
+  it("reads label events only for an author who can't write, and only for labels the search needs; caches by last update", async () => {
+    const { poll } = await connector();
+    f.addIssue(A, 1, { labels: ["needs", "other"], author: "boss", association: "OWNER" });
+    f.addIssue(A, 2, { labels: ["needs", "other"], author: "rando", association: "NONE" });
+    f.label(A, 2, "needs", "maintainer", new Date("2026-02-01T00:00:00Z"));
+    f.label(A, 2, "other", "stranger", new Date("2026-02-02T00:00:00Z"));
+    f.perms.set("maintainer", "maintain");
+    f.calls.length = 0;
+    const got = Object.fromEntries(await trustOf(poll, "label:needs"));
+    expect(got[`${A}#1`]!.labels).toEqual([]);
+    expect(got[`${A}#2`]!.labels).toEqual([{ label: "needs", by: "maintainer", at: "2026-02-01T00:00:00.000Z", trusted: true, self: false, group: 0 }]);
+    expect(got[`${A}#2`]!.requiredLabels).toBe(1);
+    expect(f.calls.filter((c) => c === "labelEvents")).toHaveLength(1);
+    // Edits are read only once a trusted person has labelled it.
+    expect(f.calls).toContain("lastEdit");
+    f.calls.length = 0;
+    await poll({ search: "label:needs" });
+    expect(f.calls.filter((c) => c === "labelEvents" || c === "lastEdit")).toEqual([]);
+    // A change to the issue (its updated_at) is read again.
+    f.edit(A, 2, "changed", "rando", new Date("2026-02-03T00:00:00Z"));
+    const again = Object.fromEntries(await trustOf(poll, "label:needs"));
+    expect(f.calls.filter((c) => c === "labelEvents")).toHaveLength(1);
+    expect(again[`${A}#2`]).toMatchObject({ editedAt: "2026-02-03T00:00:00.000Z", editedBy: "rando" });
+  });
+
+  it("makes no label or edit calls for a stranger's issue when the search needs no label, or the label has no trusted adder", async () => {
+    const { poll } = await connector();
+    f.addIssue(A, 2, { labels: ["needs"], author: "rando", association: "NONE" });
+    f.label(A, 2, "needs", "stranger", new Date("2026-02-01T00:00:00Z"));
+    f.calls.length = 0;
+    expect((await trustOf(poll, "is:issue"))[0]![1].labels).toEqual([]);
+    expect(f.calls).not.toContain("labelEvents");
+    expect((await trustOf(poll, "label:needs"))[0]![1].labels).toMatchObject([{ by: "stranger", trusted: false }]);
+    expect(f.calls).not.toContain("lastEdit");
+  });
+
+  it("hashes the text, which changes with the body, and sets no version", async () => {
+    const { poll } = await connector();
+    f.addIssue(A, 1, { labels: ["x"], body: "one" });
+    const [a] = await poll({ search: "label:x" });
+    f.edit(A, 1, "two", "boss");
+    const [b] = await poll({ search: "label:x" });
+    expect(a!.trust!.textHash).toMatch(/^[0-9a-f]{16}$/);
+    expect(b!.trust!.textHash).not.toBe(a!.trust!.textHash);
+    expect(a!.version).toBeUndefined();
+    expect(b!.version).toBeUndefined();
+  });
+
+  it("says whether the repos searched are public, and treats one it can't read as public", async () => {
+    const { impl } = await connector();
+    f.addIssue(A, 1, { labels: ["x"] });
+    expect((await impl.intake!.poll({ search: "label:x" }, null)).public).toBe(true);
+    f.privateRepos.add(A);
+    f.privateRepos.add(B);
+    // Remembered for an hour: the cached answer stands.
+    expect((await impl.intake!.poll({ search: "label:x" }, null)).public).toBe(true);
+    const fresh = await connector();
+    expect((await fresh.impl.intake!.poll({ search: "label:x" }, null)).public).toBe(false);
+  });
+});
