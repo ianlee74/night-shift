@@ -1,0 +1,55 @@
+import type { Block } from "../../src/shared/markdown.js";
+import { esc } from "./html.js";
+
+/**
+ * Renders the blocks of src/shared/markdown.ts to escaped HTML. The same subset as the app (headings,
+ * paragraphs, lists, code, tables, quotes, rules; inline code, bold, italics, links). Unlike the app,
+ * links are followed: `link` maps a link target to its final href (and may throw).
+ */
+export interface RenderOpts {
+  link: (href: string) => string;
+}
+
+const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\(([^)]*)\)/g;
+
+export function inline(text: string, o: RenderOpts): string {
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(INLINE)) {
+    const at = m.index ?? 0;
+    out += esc(text.slice(last, at));
+    last = at + m[0].length;
+    if (m[1] !== undefined) out += `<code>${esc(m[1])}</code>`;
+    else if (m[2] !== undefined) out += `<strong>${inline(m[2], o)}</strong>`;
+    else if (m[3] !== undefined) out += `<em>${inline(m[3], o)}</em>`;
+    else out += `<a href="${esc(o.link(m[5]!))}">${inline(m[4]!, o)}</a>`;
+  }
+  return out + esc(text.slice(last));
+}
+
+export function renderBlocks(blocks: Block[], o: RenderOpts): string {
+  return blocks
+    .map((b): string => {
+      switch (b.t) {
+        case "h": {
+          const level = Math.min(Math.max(b.level, 1), 6);
+          return `<h${level} id="${esc(b.id)}">${inline(b.text, o)}</h${level}>`;
+        }
+        case "p":
+          return `<p>${inline(b.text, o)}</p>`;
+        case "code":
+          return `<pre tabindex="0"><code>${esc(b.text)}</code></pre>`;
+        case "list": {
+          const tag = b.ordered ? "ol" : "ul";
+          return `<${tag}>${b.items.map((i) => `<li>${inline(i.text, o)}${renderBlocks(i.children, o)}</li>`).join("")}</${tag}>`;
+        }
+        case "table":
+          return `<div class="scroll" tabindex="0"><table><thead><tr>${b.head.map((c) => `<th scope="col">${inline(c, o)}</th>`).join("")}</tr></thead><tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c, o)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+        case "quote":
+          return `<blockquote>${renderBlocks(b.blocks, o)}</blockquote>`;
+        case "hr":
+          return "<hr>";
+      }
+    })
+    .join("\n");
+}

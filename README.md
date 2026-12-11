@@ -1,5 +1,7 @@
 # Night Shift
 
+Website: https://ianlee74.github.io/night-shift/
+
 A Windows desktop app that watches where work arrives (a folder, email, Slack, Freshdesk, GitHub,
 Azure DevOps, MCP servers, the web), runs it through pipelines of AI and action steps, and asks you
 before anything is written.

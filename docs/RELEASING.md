@@ -12,7 +12,9 @@ Installed apps update from the GitHub Release.
 3. Optional, before tagging: run the one test that talks to the real Claude Code
    (`$env:CLAUDE_LIVE = "1"; npx vitest run test/claude-live.test.ts`) and `npm run e2e`.
 4. Tag the merged commit on `main`: `git tag vX.Y.Z` and `git push origin vX.Y.Z`.
-5. Watch Actions → Release. Installed apps pick the release up within about 6 hours.
+5. Watch Actions → Release. Installed apps pick the release up within about 6 hours. The last step
+   of the workflow starts Actions → Pages, which rebuilds the website so its Download button shows
+   the new version and file name.
 6. If a release fails before publishing, nothing is public: fix it on `main` and push the tag again
    only if no release exists. If it fails after publishing: delete the release and the tag, fix,
    bump the version, and tag again. Never re-tag a version once installs may have taken it.

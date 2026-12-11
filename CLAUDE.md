@@ -22,6 +22,9 @@ Describe what the code does now; don't document planned features. Keep it plain 
 and keep the pipeline chapter ("Configuring pipelines in depth") complete enough that the Assistant
 can explain how to build a complex pipeline from it.
 
+The website's Guide is generated from `docs/USER-GUIDE.md` (`scripts/site/`), so there is no second
+copy. Changes to the Home copy go in `site/content/home.ts`.
+
 `test/user-guide.test.ts` fails when a built-in connector or provider, example pipeline, slash
 command, Assistant skill, side-menu section, stage, task kind or Settings tab is missing from the
 guide, or a link in it points at a
