@@ -326,8 +326,9 @@ for a day per provider (`models.list --refresh`).
   them off (the end-to-end smoke test).
 - An alias carries `aliasOf` (the version it points to now) and `family`; its versions are listed
   too, with the same `family`. Claude Code's list is the one Claude Code itself gives the
-  instance's sign-in (the Agent SDK's `supportedModels()`, asked of the configured program with no
-  prompt): each alias (`opus`, `fable`, …) pointing at the version Claude Code resolves it to, then
+  instance's sign-in (the configured program is started in stream-json mode and sent one
+  `initialize` control request, whose response carries `models`; no user message is sent, so no turn
+  runs and nothing is billed; see Programs): each alias (`opus`, `fable`, …) pointing at the version Claude Code resolves it to, then
   the versions, priced from the price page. No model names are built in. TypeSafe
   lists its API's names (the aliases) with the models page's alias table, then the page's versions.
 
@@ -434,7 +435,9 @@ for a day per provider (`models.list --refresh`).
     updates).
   - Codex's JSON output doesn't name the model; a call records the model it asked for, or none.
   - `test/codex-live.test.ts` runs against the real Codex when `CODEX_LIVE=1`.
-- **Anthropic API** (`anthropic`), by API key, through the official `@anthropic-ai/sdk`:
+- **Anthropic API** (`anthropic`), by API key. `ask`, the model list and `status` use plain HTTP
+  (`fetch` with `x-api-key` and `anthropic-version: 2023-06-01`); `run` starts the user's own Claude
+  Code. Night Shift bundles no Anthropic SDK or binary:
   - `ask` uses the Messages API with `output_config.format` (JSON schema). Constraints the API
     doesn't support (number ranges, string lengths, item limits) are removed from the schema sent
     and still checked when the answer is validated. Schemas with open maps are refused (`canAsk`).
@@ -443,24 +446,33 @@ for a day per provider (`models.list --refresh`).
   - Models come from the Models API, with capabilities from its metadata: structured outputs →
     `ask`, image input → `vision`, 500k+ input tokens → `long-context`. Retired models are left
     out and deprecated ones are marked.
-  - The key is required before any call, so the SDK never falls back to `ANTHROPIC_API_KEY` or
-    other credentials on the machine. A bad key is `signed_out`; billing errors and spend limits
-    are `usage_limit`; rate limits and overloads are retried, then pause it briefly.
+  - The key is required before any call, so nothing falls back to `ANTHROPIC_API_KEY` or other
+    credentials on the machine. A bad key (401, `authentication_error`) is `signed_out`; billing
+    errors (402) and spend limits are `usage_limit`; network errors and 408/409/429/5xx/529 are
+    retried up to `maxRetries` (after `retry-after`, at most 60 s, else an exponential wait with
+    jitter), then 429/529 are `usage_limit` with a reset time. Messages never contain the key.
+    Messages time out after 10 minutes, model calls after 60 s. Model lists page with `after_id`.
   - Usage includes cache reads and writes, priced from the owner's price (Accounts & models).
-  - `run` (agent runs) goes through the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) with
-    the same key:
+  - `run` (agent runs) spawns Claude Code (`claude -p --output-format stream-json`) with the same
+    key, through the `spawnRun` loop it shares with the `claude-code` provider:
     - The run's process gets only OS variables, this key, the instance's `baseUrl`, and a config
       folder of the instance's own (`providers/<id>/claude` in the home). It loads no settings
-      files (`settingSources: []`), so no stored sign-in or project settings apply.
-    - The run's tools, allow and deny rules and MCP servers are passed as given, with
-      `permissionMode: "dontAsk"`: anything that would ask is refused.
-    - Sessions resume with the same id; a session that was never written starts fresh. They live
-      in the instance's config folder, so a failover to another instance hands off with a summary.
+      files (`--setting-sources ""`; managed policy settings may still apply), so no stored
+      sign-in or project settings apply.
+    - The run's tools, allow and deny rules and MCP servers (`--strict-mcp-config`, from a private
+      temp file) are passed as given, with `--permission-mode dontAsk --permission-prompts none`:
+      anything that would ask is refused.
+    - Sessions use `--session-id`, then `--resume`; a session that was never written starts fresh.
+      They live in the instance's config folder, so a failover to another instance hands off with a
+      summary.
     - Live usage is reported per API message, so budgets can stop a run mid-way; the final cost is
-      the SDK's own figure.
-    - A refused key is `signed_out`; a rate limit or billing error is `usage_limit`.
-    - The SDK's bundled Claude Code binary is unpacked from `app.asar` when packaged; `claudePath`
-      points at another one. `runTimeoutMin` (default 60) and `maxTurns` limit a run.
+      Claude Code's own figure. `rate_limit_event`s become limits events.
+    - A refused key (typed `authentication_failed`, or "Invalid API key" on stderr) is
+      `signed_out`; a rate limit or billing error is `usage_limit`.
+    - The program is `claudePath`, else `findClaude` (Programs). When none is installed the run
+      fails with a plain error holding the install steps: no `signed_out` code, which would hold
+      the account's asks too. `runTimeoutMin` (default 60) and `maxTurns` limit a run.
+    - `status` also checks Claude Code and says when agent runs lack it (the account stays ok).
     - Every model it lists is tagged `agent`.
 - **OpenAI** (`openai`):
   - `ask` uses the Responses API with a strict JSON schema output.
@@ -747,9 +759,51 @@ settings and the disk the transcripts use; CLI: `ns retention [days] [--logs day
   `retention.logDays` days (default 30, 0 keeps them).
 - The engine checks every 6 hours and when a setting is saved.
 
+### Programs (Claude Code and Codex)
+
+Night Shift uses these two programs when the user has installed them, and never installs them.
+`src/providers/programs.ts` (Node built-ins only, so the CLI bundle stays light) is the one
+resolver:
+
+- `findClaude(env)`: `claude.exe` on the PATH, then `%USERPROFILE%\.local\bin\claude.exe` (where
+  Claude Code's own installer puts it), then the real program behind an npm `claude.cmd` shim; else
+  the bare name. `findCodex(env)` is the Codex rule (`codex.exe` on the PATH, the npm package's
+  platform program, the Codex app's copy). `codex.ts` re-exports it as `defaultCommand`.
+- `userPath()` (Windows) merges the process PATH with the user and machine `Path` read with
+  `reg.exe query` (no shell, 5 s limit, `%VAR%` expanded), because a running app's PATH doesn't
+  see a program installed afterwards. The result is cached and used by the providers' resolvers.
+- `checkPrograms({ freshPath })` resolves each program and runs `<program> --version` (10 s limit);
+  it is found only if that exits 0. It returns the id, title, path, version, `installUrl` and
+  `installSteps`. `PROGRAMS` holds the steps and official links (shown, never run).
+- The `claude-code`, `anthropic` and `codex` providers resolve the program on each call unless the
+  user set one. A missing program gives the install steps in the error or status text.
+- Surfaces: the engine command `programs.check` (`{ fresh? }`), Home's first-run block **AI
+  programs on this computer** with **Check again**, `ns programs [--fresh] [--ini FILE]` (run in the
+  CLI process, so it works while the app is closed; the installer uses it), and the installer page.
+- Claude Code's model list uses the stream-json control protocol: spawn
+  `claude --output-format stream-json --verbose --input-format stream-json --setting-sources ""`,
+  write one `{"type":"control_request","request_id":…,"request":{"subtype":"initialize"}}` line,
+  read stdout until a `control_response` with that `request_id`; `response.response.models` is the
+  list and an error response is the error. The protocol is undocumented, so a change in a Claude
+  Code version shows as a failed list (60 s limit); `CLAUDE_LIVE=1` tests check it against the real
+  program. `setSpawn` swaps how programs start, for tests with a fake Claude Code.
+- Terms of use for subscription sign-in through Night Shift: see `docs/VENDOR-TERMS.md`.
+
 ### Packaging
 
-- `npm run dist` builds a per-user NSIS installer into `dist/`.
+- `npm run dist` builds a per-user NSIS installer into `dist/` (after `npm run installer:programs`,
+  which writes `build/programs.nsh` from `src/providers/programs.ts`; a test fails when it is stale).
+  - It bundles no vendor SDK or program: `@anthropic-ai/*` and `@openai/*` aren't dependencies, and
+    there is no `asarUnpack`. `npm run installer:check` (`scripts/check-installer.ts`, run by the
+    release workflow after electron-builder) fails if `dist/win-unpacked` holds a `claude`/`codex`
+    program, an `@anthropic-ai` or `@openai` path, `app.asar.unpacked`, or such a package in `app.asar`.
+  - The installer is an assisted wizard (`oneClick: false`, `perMachine: false`,
+    `allowElevation: false`): Welcome, Install, **AI programs**, Finish. `customInstallMode` forces
+    the current user, so the "all users" page is skipped. The AI programs page (`build/installer.nsh`)
+    runs the installed `ns programs --fresh --ini <file>` and shows what it found, with the install
+    steps and links from `programs.nsh`, and a **Check again** button; it never blocks Next and is
+    skipped for silent installs (`/S`, Update Now, winget) and updates. The installer never downloads
+    or runs a vendor installer.
   - The installer adds `resources\bin` (`ns.cmd`) to the user's PATH and removes it on uninstall.
   - Bundled skills go in `resources\skills`.
   - `LICENSE.txt` and `THIRD-PARTY-NOTICES.md` go in `resources` through `extraResources`. `npm run notices` generates the notices from `package-lock.json` and `node_modules`; `test/third-party-notices.test.ts` fails when they are stale.

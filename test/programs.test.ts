@@ -1,0 +1,90 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { checkPrograms, findClaude, findCodex, parseRegPath, PROGRAMS } from "../src/providers/programs.js";
+
+/** Finding Claude Code and Codex, and checking that they run. */
+
+const win = process.platform === "win32";
+const dirs: string[] = [];
+const tmp = () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "ns-programs-"));
+  dirs.push(d);
+  return d;
+};
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+const touch = (...p: string[]) => {
+  fs.mkdirSync(path.dirname(path.join(...p)), { recursive: true });
+  fs.writeFileSync(path.join(...p), "");
+  return path.join(...p);
+};
+
+describe("programs", () => {
+  it("says how to install each one, and never installs", () => {
+    expect(PROGRAMS.map((p) => p.id)).toEqual(["claude-code", "codex"]);
+    for (const p of PROGRAMS) {
+      expect(p.installUrl).toMatch(/^https:\/\//);
+      expect(p.installSteps.length).toBeGreaterThan(0);
+    }
+  });
+
+  it.skipIf(!win)("finds claude.exe on the PATH, then where Claude Code's installer puts it, else the bare name", () => {
+    const bin = tmp();
+    const exe = touch(bin, "claude.exe");
+    expect(findClaude({ PATH: bin })).toEqual([exe]);
+    const home = tmp();
+    const native = touch(home, ".local", "bin", "claude.exe");
+    expect(findClaude({ PATH: "", USERPROFILE: home })).toEqual([native]);
+    expect(findClaude({ PATH: "", USERPROFILE: tmp() })).toEqual(["claude.exe"]);
+  });
+
+  it.skipIf(!win)("finds the real program behind an npm claude.cmd shim", () => {
+    const bin = tmp();
+    touch(bin, "claude.cmd");
+    const exe = touch(bin, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe");
+    expect(findClaude({ PATH: bin, USERPROFILE: tmp() })).toEqual([exe]);
+  });
+
+  it.skipIf(!win)("finds codex the way the Codex provider always has", () => {
+    const bin = tmp();
+    const exe = touch(bin, "codex.exe");
+    expect(findCodex({ PATH: bin })).toEqual([exe]);
+    expect(findCodex({ PATH: "" })).toEqual(["codex.exe"]);
+  });
+
+  it("checks that a program runs, and says how to install one that doesn't", async () => {
+    const rows = await checkPrograms();
+    expect(rows.map((r) => r.id)).toEqual(["claude-code", "codex"]);
+    for (const r of rows) {
+      expect(r.installUrl).toMatch(/^https:\/\//);
+      if (!r.found) expect(r.path).toBeUndefined();
+    }
+  });
+
+  it.skipIf(!win)("counts a program as found only when --version succeeds, with its version", async () => {
+    const bin = tmp();
+    // A real .exe that prints a version: node itself, copied under the program's name.
+    fs.copyFileSync(process.execPath, path.join(bin, "claude.exe"));
+    const old = process.env.PATH;
+    process.env.PATH = bin;
+    try {
+      const [cc, cx] = await checkPrograms({ only: ["claude-code"] });
+      expect(cx).toBeUndefined();
+      // node prints "v22…" for --version.
+      expect(cc).toMatchObject({ id: "claude-code", found: true, path: path.join(bin, "claude.exe") });
+      expect(cc!.version).toMatch(/^v?\d+\./);
+    } finally {
+      process.env.PATH = old;
+    }
+  });
+
+  it("reads the Path value from `reg query` output and expands %VARS%", () => {
+    const out = "\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    %USERPROFILE%\\.local\\bin;C:\\Tools\r\n\r\n";
+    expect(parseRegPath(out, { USERPROFILE: "C:\\Users\\me" })).toBe("C:\\Users\\me\\.local\\bin;C:\\Tools");
+    expect(parseRegPath("ERROR: The system was unable to find the specified registry key or value.")).toBe("");
+    expect(parseRegPath("    Path    REG_SZ    C:\\A;C:\\B")).toBe("C:\\A;C:\\B");
+  });
+});

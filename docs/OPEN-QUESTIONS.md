@@ -4,16 +4,18 @@ Decisions made while working unattended, for the owner to confirm or change.
 
 ## Anthropic API provider
 
-- **Decided: agent runs through the Claude Agent SDK**, and its models are tagged `agent`. Which
-  provider gets the work, and what happens when one runs out, stays with your routing and failover
-  settings.
-- **Not tested live.** Asks were tested against a fake server and runs against a fake `query`. One
-  live check with a deliberately invalid key confirmed that the bundled binary starts, keeps the
-  session id, and refuses the key, so no stored sign-in was used. No real key was used, and the
-  packaged app hasn't run an agent yet.
+- **Decided: agent runs go through the user's own Claude Code**, not a bundled SDK or binary (the
+  Agent SDK was removed, issue #133), and its models are tagged `agent`. Asks and the model list use
+  plain HTTP. Which provider gets the work, and what happens when one runs out, stays with your
+  routing and failover settings. Without Claude Code installed only agent runs fail, with install
+  steps; asks still work.
+- **Not tested live here.** Asks were tested against a fake server and runs against a fake Claude
+  Code. `test/claude-live.test.ts` (`CLAUDE_LIVE=1`) checks the real program: the model-list
+  handshake and that a bad key gives `signed_out` (so the typed `error` field still arrives). Run
+  it before releasing. No real key was used.
 - **Refusal fallbacks (beta) aren't sent.** The API can retry a refused request on another model
   server-side, but you choose the models, so this is left off and not configurable yet.
-- **Rate limits.** The SDK retries 429 and 529 twice (`maxRetries`), then the provider pauses for
+- **Rate limits.** Night Shift retries 429, 529 and other busy answers (`maxRetries`), then the provider pauses for
   the Retry-After time (a minute if none), so routing moves to the next choice.
 
 ## Verify stage

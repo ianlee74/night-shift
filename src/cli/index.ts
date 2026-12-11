@@ -86,6 +86,8 @@ Usage: ns <command> [--json]
   plugin marketplace update [name] | plugin marketplace remove <name>
   plugin install <plugin@marketplace> | plugin uninstall <plugin@marketplace>
 
+  programs [--fresh] [--ini FILE]  Whether Claude Code and Codex are installed here, and how to install them
+                                   (--fresh re-reads PATH; works with Night Shift closed; the installer uses it)
   completion powershell          Prints the tab completion script
   completion install|uninstall [--documents DIR]   Adds it to (or removes it from) your PowerShell
                                    profiles; the installer does this for you
@@ -441,6 +443,19 @@ async function main(argv: string[]): Promise<number> {
       return EXIT.error;
     }
     process.stdout.write(POWERSHELL_SCRIPT);
+    return EXIT.ok;
+  }
+  if (pos[0] === "programs") {
+    // Runs here, not through the app: the installer calls it while Night Shift isn't running.
+    const { checkPrograms } = await import("../providers/programs.js");
+    const rows = await checkPrograms({ freshPath: !!flags.fresh });
+    if (flags.json) console.log(JSON.stringify(rows, null, 2));
+    else
+      for (const r of rows) console.log(r.found ? `${r.title}  found  ${r.version ?? ""} (${r.path})` : `${r.title}  not installed: ${r.installSteps.join(" ")} ${r.installUrl}`);
+    if (typeof flags.ini === "string") {
+      const ini = rows.map((r) => `[${r.id}]\r\nfound=${r.found ? 1 : 0}\r\npath=${r.path ?? ""}\r\nversion=${r.version ?? ""}\r\n`).join("\r\n");
+      fs.writeFileSync(flags.ini, ini);
+    }
     return EXIT.ok;
   }
   if (pos[0] === "mcp-bridge") {

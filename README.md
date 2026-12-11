@@ -27,8 +27,13 @@ can see on the canvas.
 
 1. Download `Night-Shift-Setup-<version>.exe` from the
    [latest GitHub Release](https://github.com/ianlee74/night-shift/releases/latest) and run it. It's
-   a per-user install and needs no admin rights. It adds `ns` to your PATH. The installer isn't
-   code-signed yet, so Windows SmartScreen warns: press **More info**, then **Run anyway**.
+   a short wizard for a per-user install that needs no admin rights. It adds `ns` to your PATH, and
+   its **AI programs** page checks whether Claude Code and Codex are installed and shows how to
+   install them. Both are optional, and you install them yourself: Night Shift ships no vendor SDK
+   or program and never installs them. (Agent runs on the Anthropic API need Claude Code.) The
+   installer isn't code-signed yet, so Windows SmartScreen warns: press **More info**, then **Run
+   anyway**. Using a subscription sign-in through Night Shift: see
+   [docs/VENDOR-TERMS.md](docs/VENDOR-TERMS.md).
 2. On first start, add a provider: Claude Code or Codex signed in locally (a Claude or ChatGPT
    subscription), or an API key for Claude Code, Codex, the Anthropic API, OpenAI or TypeSafe.ai.
 3. Add a pipeline in Pipelines → New pipeline: describe it to the Assistant, start from an example, copy

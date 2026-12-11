@@ -264,7 +264,7 @@ default.
 - **Anthropic API**, by API key:
   - `ask` uses the Messages API with structured output. This is the cheap, fast path for triage
     classification and verify-rule checks.
-  - `run` uses the Claude Agent SDK with the same key. Connectors come in as MCP servers through
+  - `run` starts the user's own Claude Code (`claude -p`) with the same key. Connectors come in as MCP servers through
     the bridge, and the working directory is the workspace.
   - The model comes from model routing, using the provider's discovered list.
   - Spend per run is recorded from token usage.

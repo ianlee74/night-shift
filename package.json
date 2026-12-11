@@ -20,10 +20,13 @@
     "skill:catalog": "tsx scripts/skill-catalog.ts",
     "release:check": "tsx scripts/release-check.ts",
     "e2e": "electron-vite build && node e2e/graph-smoke.mjs",
-    "dist": "electron-vite build && electron-builder --win --publish never",
-    "dist:dir": "electron-vite build && electron-builder --win --dir --publish never"
+    "installer:programs": "tsx scripts/installer-programs.ts",
+    "installer:check": "tsx scripts/check-installer.ts",
+    "dist": "npm run installer:programs && electron-vite build && electron-builder --win --publish never",
+    "dist:dir": "npm run installer:programs && electron-vite build && electron-builder --win --dir --publish never"
   },
   "devDependencies": {
+    "@electron/asar": "^3.4.1",
     "@types/node": "^24.9.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
