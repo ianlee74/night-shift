@@ -1,0 +1,14 @@
+# Blank issues stay on because the Assistant's /report fallback ("Open on GitHub instead",
+# newIssueUrl in src/shared/report.ts) opens issues/new?title=&body=&labels=. With blank issues off,
+# GitHub may drop that prefilled body. With them on, /issues/new still shows this chooser first.
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question
+    url: https://github.com/ianlee74/night-shift/discussions/categories/q-a
+    about: Questions about using Night Shift go to Discussions, not issues.
+  - name: Suggest an idea or show your pipeline
+    url: https://github.com/ianlee74/night-shift/discussions
+    about: Open-ended ideas, and pipelines you built, go in Discussions.
+  - name: Report a security vulnerability
+    url: https://github.com/ianlee74/night-shift/security/advisories/new
+    about: Report it privately, never in a public issue. See SECURITY.md.

@@ -140,7 +140,7 @@ guide, not the test. Also keep in step: the [README](README.md), [docs/QUICKSTAR
 - Docs are updated (above).
 - Say in the description what you tested.
 
-Issue and pull request templates and a code of conduct are coming (issue #137).
+Open issues from the templates (bug, feature, new connector); ask questions in [Discussions](https://github.com/ianlee74/night-shift/discussions). Pull requests start from a template that asks what changed, how you tested it and whether the user guide is updated. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Screenshots
 
