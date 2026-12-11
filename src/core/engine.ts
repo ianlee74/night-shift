@@ -320,14 +320,19 @@ export class Engine {
     return problems;
   }
 
-  /** Starts or stops a pipeline. A pipeline with errors doesn't start. */
-  setRunning(pipelineId: string, on: boolean) {
+  /** Starts or stops a pipeline. Stopping also lifts its own pause (returns true if it did). A pipeline with errors doesn't start. */
+  setRunning(pipelineId: string, on: boolean): boolean {
     const p = this.mustPipeline(pipelineId);
     if (on) {
       const errors = this.check(p).filter((x) => x.level === "error");
       if (errors.length) throw new Error(`${p.name} has problems to fix first:\n${errors.map((e) => `- ${e.at ? `${e.at}: ` : ""}${e.message}`).join("\n")}`);
     }
     this.store.putConfig("pipeline", { ...p, running: on });
+    if (!on && this.pausedPipelines.includes(p.id)) {
+      this.setPipelinePaused(p.id, false);
+      return true;
+    }
+    return false;
   }
 
   private mustPipeline(id: string) {

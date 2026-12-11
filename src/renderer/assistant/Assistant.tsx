@@ -1083,9 +1083,9 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       case "stop": {
         const p = await onePipeline(rest, `/${name} <pipeline>`);
         if (!p) return;
-        await exec(name === "start" ? "pipeline.start" : "pipeline.stop", { id: p.id });
+        const res = await exec<{ resumed?: boolean }>(name === "start" ? "pipeline.start" : "pipeline.stop", { id: p.id });
         const own = name === "start" ? (await exec<{ pausedPipelines?: string[] }>("app.status")).pausedPipelines?.includes(p.id) : false;
-        return note(name === "start" ? `Started ${p.name}: it now takes in and works by itself.${paused ? " Everything is paused, though, so nothing starts until you /resume." : own ? ` It's paused, though: /resume ${p.name} to run it.` : ""}` : `Stopped ${p.name}: nothing new starts in it. Steps already running finish.`, "ok", [{ label: `Open ${p.name}`, go: { page: "pipelines", params: { id: p.id } } }]);
+        return note(name === "start" ? `Started ${p.name}: it now takes in and works by itself.${paused ? " Everything is paused, though, so nothing starts until you /resume." : own ? ` It's paused, though: /resume ${p.name} to run it.` : ""}` : `Stopped ${p.name}: nothing new starts in it. Steps already running finish.${res?.resumed ? " Its pause is lifted too, so Start runs it." : ""}`, "ok", [{ label: `Open ${p.name}`, go: { page: "pipelines", params: { id: p.id } } }]);
       }
       case "check": {
         const p = await onePipeline(rest, "/check <pipeline>");

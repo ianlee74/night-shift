@@ -144,10 +144,43 @@ describe("pausing one pipeline", () => {
     expect(e.runs.stepRuns(id)).toEqual([]);
   });
 
-  it("stays held when a stopped, paused pipeline is started; resume runs it", async () => {
+  it("Stop lifts the pipeline's pause, so Start runs it", async () => {
     const { e, s, settle, run } = engine();
     e.setPipelinePaused("pw", true);
+    const r = await res(run, "pipeline.stop", { id: "pw" });
+    expect(r.result).toEqual({ id: "pw", running: false, resumed: true });
+    expect(e.pausedPipelines).toEqual([]);
+    expect(e.store.setting<string[]>("pausedPipelines", ["x"])).toEqual([]);
+    await run("pipeline.start", { id: "pw" });
+    await settle();
+    expect(titles(s, "pw")).toEqual(["from one", "from two"]);
+  });
+
+  it("Stop on an unpaused pipeline publishes no app.paused and has no resumed", async () => {
+    const { e, run } = engine();
+    const seen: string[] = [];
+    const orig = (e as any).publish.bind(e);
+    (e as any).publish = (t: string, p: unknown) => (seen.push(t), orig(t, p));
+    const r = await res(run, "pipeline.stop", { id: "pw" });
+    expect(r.result).toEqual({ id: "pw", running: false });
+    expect(seen).not.toContain("app.paused");
+  });
+
+  it("Stop keeps the global and project pauses", async () => {
+    const { e, run } = engine();
+    e.setPaused(true);
+    e.setProjectPaused("web", true);
+    e.setPipelinePaused("pw", true);
+    await run("pipeline.stop", { id: "pw" });
+    expect(e.paused).toBe(true);
+    expect(e.pausedProjects).toContain("web");
+    expect(e.pausedPipelines).toEqual([]);
+  });
+
+  it("a pipeline paused while stopped stays held when started; resume runs it", async () => {
+    const { e, s, settle, run } = engine();
     e.setRunning("pw", false);
+    e.setPipelinePaused("pw", true);
     e.setRunning("pw", true);
     await settle();
     expect(titles(s, "pw")).toEqual([]);
