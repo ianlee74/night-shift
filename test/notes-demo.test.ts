@@ -68,10 +68,10 @@ describe("docs/examples/notes-demo", () => {
   it("offers each note as an item, and reports its folder in status", async () => {
     const dir = tmp();
     const c = await open(dir);
-    expect(await c.intake!.poll({ cursor: null } as never)).toMatchObject({ items: [] });
+    expect(await c.intake!.poll({}, null)).toMatchObject({ items: [] });
     fs.mkdirSync(path.join(dir, "inbox"));
     fs.writeFileSync(path.join(dir, "inbox", "a.txt"), "Hello");
-    const polled = await c.intake!.poll({ cursor: null } as never);
+    const polled = await c.intake!.poll({}, null);
     expect(polled.items).toHaveLength(1);
     expect(polled.items[0]).toMatchObject({ ref: "a.txt", title: "a.txt", body: "Hello" });
     expect(await c.status!()).toMatchObject({ ok: true });
