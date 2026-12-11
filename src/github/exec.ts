@@ -9,7 +9,7 @@ export interface ExecResult {
 /**
  * Runs a program with an argument array, never through a shell, so no text from GitHub can become
  * part of a command line. `gh` and `git` are real executables on every platform, so nothing here
- * needs a shell. Ported from Night Shift 1 (legacy/src/exec.ts) without its cmd.exe fallback.
+ * needs a shell. Ported from Night Shift 1 without its cmd.exe fallback.
  */
 export function run(
   file: string,

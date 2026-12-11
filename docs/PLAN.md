@@ -646,7 +646,6 @@ Designed for dozens to hundreds of items in flight: the home page shows exceptio
    - `node:sqlite` check; empty renderer shell.
    - **New repo** at `C:\Code\ianlee74\night-shift`, for `ianlee74/night-shift`.
      - `apps/night-shift` history is carried over with `git subtree split`.
-     - The old code stays under `legacy/` for reference until milestone 6.
      - The owner creates the GitHub repo and pushes it; I don't.
      - `apps/night-shift` in ai-agents stays as it is (tag `night-shift-web-final`).
 2. **Core:**

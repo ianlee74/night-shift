@@ -20,7 +20,7 @@ import { FakeGitHub } from "./github/fakes.js";
 
 /** A project's workspace: the repos, folders and connections its pipelines may use, and what agent runs start with. */
 
-const project = (workspace?: unknown) => ProjectConfig.parse({ id: "rr", name: "Harbor Lights", ...(workspace ? { workspace } : {}) });
+const project = (workspace?: unknown) => ProjectConfig.parse({ id: "hl", name: "Harbor Lights", ...(workspace ? { workspace } : {}) });
 
 describe("project rules", () => {
   it("limit nothing without a workspace", () => {
@@ -49,8 +49,8 @@ describe("project rules", () => {
     expect(worktreeRoot(at({ where: "folder", folder: "/wt" }), "/home", "/code/app", 7, "build")).toBe(path.join("/wt", "7-build"));
     expect(worktreeRoot(at({ where: "beside" }), "/home", "/code/app", 7, "build")).toBe(path.join(path.resolve("/code"), "app.worktrees", "7-build"));
     // The app's default worktree folder: a folder per project, only for projects left on the default.
-    expect(worktreeRoot(at({}), "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt-root", "rr", "7-build"));
-    expect(worktreeRoot(project(), "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt-root", "rr", "7-build"));
+    expect(worktreeRoot(at({}), "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt-root", "hl", "7-build"));
+    expect(worktreeRoot(project(), "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt-root", "hl", "7-build"));
     expect(worktreeRoot(undefined, "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt-root", "7-build"));
     expect(worktreeRoot(at({}), "/home", "/code/app", 7, "build", "  ")).toBe(path.join("/home", "workspaces", "7", "build"));
     expect(worktreeRoot(at({ where: "folder", folder: "/wt" }), "/home", "/code/app", 7, "build", "/wt-root")).toBe(path.join("/wt", "7-build"));
@@ -78,7 +78,7 @@ describe("project rules", () => {
     expect(v.setup).toBe("npm ci");
     expect(v.may).toEqual(["read", "branch", "push"]);
     expect(v.cwd).toBe(path.join("/home", "workspaces", "<item>", "<step>", "app"));
-    expect(preview(p, "/home", { repo: "org/app", connector: "github", path: "/code/app", defaultBranch: "main" }, [], "/wt-root").cwd).toBe(path.join("/wt-root", "rr", "<item>-<step>", "app"));
+    expect(preview(p, "/home", { repo: "org/app", connector: "github", path: "/code/app", defaultBranch: "main" }, [], "/wt-root").cwd).toBe(path.join("/wt-root", "hl", "<item>-<step>", "app"));
   });
 
   it("runs the setup command with the project's variables, and reports a failure", { timeout: 30_000 }, async () => {
@@ -206,15 +206,15 @@ async function setup() {
     shell: ["npm test:*"],
     ...over,
   });
-  await call("project.put", { config: { id: "rr", name: "Harbor Lights", workspace: workspace() } });
-  await call("secret.set", { scope: "project", id: "rr", name: "TOKEN", value: "s3cret" });
+  await call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: workspace() } });
+  await call("secret.set", { scope: "project", id: "hl", name: "TOKEN", value: "s3cret" });
   await call(
     "pipeline.put",
     {
       config: PipelineConfig.parse({
         id: "fix",
         name: "Fix",
-        project: "rr",
+        project: "hl",
         running: true,
         retries: [],
         triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
@@ -252,14 +252,14 @@ describe("a project's workspace in the engine", () => {
     const needs = t.s.listNeeds({ open: true, workId: id });
     expect(needs.map((n) => n.question).join("\n")).toMatch(/lets its steps branch in org\/app, and push a branch needs push/);
     // The open worktree is listed for the project, and the preview shows secrets by name only.
-    expect((await t.call("project.worktrees", { id: "rr" })).map((w: any) => w.dir)).toEqual([run!.cwd]);
-    expect((await t.call("project.preview", { id: "rr" })).env).toEqual(["MODE=test", "TOKEN=•••• (secret)"]);
+    expect((await t.call("project.worktrees", { id: "hl" })).map((w: any) => w.dir)).toEqual([run!.cwd]);
+    expect((await t.call("project.preview", { id: "hl" })).env).toEqual(["MODE=test", "TOKEN=•••• (secret)"]);
   });
 
   it("asks when a git step makes no change, sends a written answer back to the agent, and goes on when told to", async () => {
     const t = await setup();
     // No setup command: its file would be a change.
-    await t.call("project.put", { config: { id: "rr", name: "Harbor Lights", workspace: t.workspace({ worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/" } }) } });
+    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/" } }) } });
     const p = t.s.getConfig("pipeline", "fix")!;
     await t.call("pipeline.put", { config: { ...p, steps: p.steps.map((x: any) => (x.id === "build" ? { ...x, prompt: "Only read the code" } : x)) } });
     const id = t.e.testItem("fix", undefined, { title: "Research" });
@@ -289,7 +289,7 @@ describe("a project's workspace in the engine", () => {
 
   it("builds after a no-change question when the answer says what to do", async () => {
     const t = await setup();
-    await t.call("project.put", { config: { id: "rr", name: "Harbor Lights", workspace: t.workspace({ worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/" } }) } });
+    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/" } }) } });
     const p = t.s.getConfig("pipeline", "fix")!;
     await t.call("pipeline.put", { config: { ...p, steps: p.steps.map((x: any) => (x.id === "build" ? { ...x, prompt: "Only read the code" } : x)) } });
     const id = t.e.testItem("fix", undefined, { title: "Research" });
@@ -305,7 +305,7 @@ describe("a project's workspace in the engine", () => {
   it("reads the project's local checkout with no worktree, writes only in a scratch folder and asks nothing about changes", async () => {
     const t = await setup();
     // Even a project that requires worktrees makes none for a read-only step.
-    await t.call("project.put", { config: { id: "rr", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "read", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/", required: true } }) } });
+    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "read", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/", required: true } }) } });
     const p = t.s.getConfig("pipeline", "fix")!;
     await t.call("pipeline.put", {
       config: { ...p, steps: [{ ...p.steps[0], prompt: "Only read the code", workspace: { type: "repo", connector: "github" } }], edges: [{ from: "in", to: "build" }] },
@@ -335,7 +335,7 @@ describe("a project's workspace in the engine", () => {
 
   it("holds a new worktree while the project has its most open", async () => {
     const t = await setup();
-    const p = t.s.getConfig("project", "rr")!;
+    const p = t.s.getConfig("project", "hl")!;
     await t.call("project.put", { config: { ...p, workspace: { ...p.workspace, worktrees: { ...p.workspace!.worktrees, max: 1 } } } });
     const a = t.e.testItem("fix", undefined, { title: "first" });
     const b = t.e.testItem("fix", undefined, { title: "second" });
@@ -351,7 +351,7 @@ describe("a project's workspace in the engine", () => {
       config: PipelineConfig.parse({
         id: "watch",
         name: "Watch",
-        project: "rr",
+        project: "hl",
         running: false,
         triggers: [{ id: "in", kind: "connector", connector: "chat", intervalSec: 60 }],
         steps: [{ id: "w", name: "Wait", kind: "wait", waitSec: 1 }],
@@ -361,7 +361,7 @@ describe("a project's workspace in the engine", () => {
     const problems = await t.call("pipeline.check", { id: "watch" });
     expect(problems.map((x: any) => x.message)).toContain("The project Harbor Lights can't use Chat. Add it to the project in Settings → Projects, or move the pipeline to another project.");
     await expect(t.call("pipeline.start", { id: "watch" })).rejects.toThrow(/can't use Chat/);
-    const p = t.s.getConfig("project", "rr")!;
+    const p = t.s.getConfig("project", "hl")!;
     await t.call("project.put", { config: { ...p, workspace: { ...p.workspace, connectors: ["chat"] } } });
     await t.call("pipeline.start", { id: "watch" });
     await t.settle(2);
@@ -378,12 +378,12 @@ describe("a project's workspace in the engine", () => {
 
   it("gives every agent run a worktree when the project requires one, shared by the item's steps, and pushes it", async () => {
     const t = await setup();
-    await t.call("project.put", { config: { id: "rr", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "push", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/", required: true } }) } });
+    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "push", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/", required: true } }) } });
     await t.call("pipeline.put", {
       config: PipelineConfig.parse({
         id: "plain",
         name: "Plain",
-        project: "rr",
+        project: "hl",
         running: true,
         retries: [],
         triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
@@ -402,7 +402,7 @@ describe("a project's workspace in the engine", () => {
     expect(path.dirname(path.dirname(runs[0]!.cwd))).toBe(path.join(t.home, "wt"));
     const branch = git(runs[0]!.cwd, "rev-parse", "--abbrev-ref", "HEAD");
     expect(branch).toMatch(/^ns\/\d+-test-shared-tree$/);
-    expect((await t.call("project.worktrees", { id: "rr" })).filter((w: any) => w.workId === id).length).toBe(1);
+    expect((await t.call("project.worktrees", { id: "hl" })).filter((w: any) => w.workId === id).length).toBe(1);
     t.e.release({ pipeline: "plain", step: "push" });
     await t.settle(3);
     expect(git(t.checkout, "ls-remote", "origin", branch)).toContain(branch);
@@ -410,7 +410,7 @@ describe("a project's workspace in the engine", () => {
 
   it("lets a plain agent step work in the worktree a git step made, when the project requires one", async () => {
     const t = await setup();
-    const p = t.s.getConfig("project", "rr")!;
+    const p = t.s.getConfig("project", "hl")!;
     await t.call("project.put", { config: { ...p, workspace: { ...p.workspace, worktrees: { ...p.workspace!.worktrees, required: true } } } });
     const g = t.s.getConfig("pipeline", "fix")!;
     await t.call("pipeline.put", {
@@ -428,14 +428,14 @@ describe("a project's workspace in the engine", () => {
 
   it("says before it starts that a project requiring worktrees needs a repo", async () => {
     const t = await setup();
-    await t.call("project.put", { config: { id: "rr", name: "Harbor Lights", workspace: t.workspace({ repos: [], connectors: ["github"], worktrees: { required: true } }) } });
+    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [], connectors: ["github"], worktrees: { required: true } }) } });
     const problems = await t.call("pipeline.check", { id: "fix" });
     expect(problems.map((x: any) => x.message)).toContain("Harbor Lights requires a worktree for every agent run, and has no repos. Add one in Settings → Projects → Code.");
   });
 
   it("tries a worktree: made where the project's go, setup run, then removed", async () => {
     const t = await setup();
-    const r = await t.call("project.try-worktree", { id: "rr", repo: "org/app" });
+    const r = await t.call("project.try-worktree", { id: "hl", repo: "org/app" });
     expect(r.ok).toBe(true);
     expect(r.dir.startsWith(path.join(t.home, "wt"))).toBe(true);
     expect(fs.existsSync(r.dir)).toBe(false);

@@ -3,7 +3,7 @@ import { AppTokens } from "./app-auth.js";
 import { run } from "./exec.js";
 
 /**
- * GitHub client, ported from Night Shift 1 (legacy/src/github.ts): per-bucket concurrency,
+ * GitHub client, ported from Night Shift 1: per-bucket concurrency,
  * rate-limit cooldowns, conditional GETs (ETag cache) and write spacing. The token lives only in
  * this object's closure: it is never written to disk, logged, or put in an error message.
  * Everything else depends on the `GitHub` interface only, so tests use an in-memory fake.

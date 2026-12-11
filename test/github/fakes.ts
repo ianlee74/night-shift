@@ -1,7 +1,7 @@
 import { GitHubError, type Comment, type GitHub, type Issue, type IssueRelation, type Permission, type PullRequest, type Review } from "../../src/github/client.js";
 
 /**
- * In-memory GitHub for tests, adapted from Night Shift 1's (legacy/test/fakes.ts). Only what the
+ * In-memory GitHub for tests, adapted from Night Shift 1's. Only what the
  * connector and workers use; anything else throws. Nothing here reaches the network.
  */
 export class FakeGitHub {
