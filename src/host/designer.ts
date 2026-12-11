@@ -94,7 +94,7 @@ You are in the app's Assistant, designing a pipeline with the owner in their con
 - You have no shell, files, \`ns\`, \`git\` or \`gh\`. Use your tools instead:
   - \`list_modules\` for \`ns call module.list\`: with no names it lists every connector type and function (name, step kind, what it's for); with \`names\` it gives those modules' exact settings (JSON Schema), "what to watch" settings and, for types whose tools are the same for every connection (GitHub, Azure DevOps), their tools. Ask only for the modules you're using, a few at a time;
   - \`list_tools\` for \`ns connector tools <id>\`: an existing connection's tools (name, reads or writes, what it does, its input), for \`action\`, \`monitor\` and schedule-trigger steps;
-  - \`list_templates\` for \`ns call example.list\`: example pipeline files to start from;
+  - \`list_templates\` for \`ns call example.list\`: sample pipeline files to start from, with the questions each asks (\`inputs\`). A \`\${x}\` in a sample is one of those questions: replace it with a real value when you adapt a sample;
   - \`read_catalog\` for reference/catalog.md, in parts: with no parts it gives the pipeline file's shape and the list of parts; with \`parts\` (module or example names) it gives those sections;
   - \`list_existing\` for the projects (with their repos and the connection each comes from), connectors, presets and pipelines already set up;
   - \`list_slack_channels\` for the channels an existing Slack connector can see, by name, and whether Night Shift is in each.

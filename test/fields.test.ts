@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { EXAMPLES } from "../src/core/examples.js";
+import { filledSamples } from "./helpers/sample-answers.js";
 import { ITEM_FIELDS, PipelineConfig } from "../src/core/graph.js";
 import { ancestors, normalize, writesOf } from "../src/core/validate.js";
 import { fieldsBefore, writesOfStep } from "../src/renderer/pages/pipeline/fields.js";
@@ -55,9 +55,9 @@ describe("fieldsBefore", () => {
 });
 
 describe("parity with the validator", () => {
-  for (const ex of EXAMPLES) {
+  for (const ex of filledSamples()) {
     it(`${ex.id}: offers every field core accepts`, () => {
-      for (const raw of parse(ex.yaml).pipelines as unknown[]) {
+      for (const raw of ex.doc.pipelines as unknown[]) {
         const core = normalize(PipelineConfig.parse(raw));
         for (const s of core.steps) {
           expect(writesOfStep(s as never).sort()).toEqual(writesOf(s).sort());

@@ -22,7 +22,11 @@ import { addWorktree, removeWorktree, safeBranch } from "../github/worktrees.js"
 import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
-import { EXAMPLES } from "../core/examples.js";
+import { fillSample, SAMPLES } from "../core/samples.js";
+import { atLeast } from "../core/projects.js";
+import { freeId } from "../shared/ids.js";
+import type { SampleAdded, SampleInfo } from "../shared/samples.js";
+import { seedWorkspace, type SeedPipeline, type Workspace } from "../shared/workspace.js";
 import type { Capability, Price, ToolDef } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
 import { workItemTypes } from "../azure-devops/work-item-types.js";
@@ -181,6 +185,39 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
 
   /** A pipeline's problems (errors and warnings), from the graph checker. */
   const problemsOf = (p: PipelineConfig) => e.check(p);
+
+  /**
+   * Imports a parsed pipeline file: its pipelines (arriving stopped, in `project`), connections and
+   * presets that aren't here yet, and versions. A dry run checks and saves nothing. `checkAs` is the
+   * project the pipelines are checked against, when it isn't saved yet.
+   */
+  const importDoc = (doc: any, o: { project?: string; dryRun?: boolean; checkAs?: ProjectConfig }) => {
+    const arr = (v: unknown) => (Array.isArray(v) ? v : []);
+    const pipelines = arr(doc.pipelines).map((p: any) => validate("pipeline", { ...p, ...(o.project ? { project: o.project } : {}), running: false }) as PipelineConfig);
+    if (!o.dryRun) for (const p of pipelines) needProject(p);
+    const taken = pipelines.filter((p) => s.getConfig("pipeline", p.id)).map((p) => p.id);
+    if (taken.length) throw bad(`Already exists: pipeline ${taken.join(", ")}. Change the ids in the file, or remove the existing ones.`);
+    const newConnectors = arr(doc.connectors).filter((c: any) => c?.id && !s.getConfig("connector", c.id)).map((c: any) => validate("connector", c));
+    const presets = arr(doc.presets).filter((x: any) => x?.id && !s.getConfig("preset", x.id)).map((x: any) => validate("preset", x));
+    const secrets = arr(doc.secrets).filter((x: any) => x && typeof x.scope === "string" && typeof x.id === "string" && typeof x.name === "string");
+    if (!o.dryRun)
+      s.tx(() => {
+        for (const c of newConnectors) s.putConfig("connector", c);
+        for (const x of presets) s.putConfig("preset", x);
+        for (const p of pipelines) {
+          s.putConfig("pipeline", p);
+          const given = parseVersion(doc.versions?.[p.id]);
+          e.runs.saveVersion(p, "import", given?.major !== undefined ? { major: given.major, minor: given.minor } : {});
+        }
+      });
+    return {
+      dryRun: !!o.dryRun,
+      pipelines: pipelines.map((p) => ({ id: p.id, name: p.name, problems: e.check(p, newConnectors, o.checkAs ? { project: o.checkAs } : {}) })),
+      connectors: newConnectors.map((c: any) => c.id),
+      presets: presets.map((x: any) => x.id),
+      secrets,
+    };
+  };
 
   /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
   const putPipeline = async (raw: unknown, restoredNote?: string) => {
@@ -1097,32 +1134,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           throw bad(`Not valid YAML: ${(err as Error).message}`);
         }
         if (!doc || doc.nightShift !== 2) throw bad(doc?.nightShift === 1 ? "This is a Night Shift pipeline file from before pipelines were graphs; it can't be imported. Make the pipeline again on the canvas." : "Not a Night Shift pipeline file (no `nightShift: 2`).");
-        const arr = (v: unknown) => (Array.isArray(v) ? v : []);
-        const into = a.project ? resolve("project", a.project) : undefined;
-        const pipelines = arr(doc.pipelines).map((p: any) => validate("pipeline", { ...p, ...(into ? { project: into } : {}), running: false }) as PipelineConfig);
-        if (!a.dryRun) for (const p of pipelines) needProject(p);
-        const taken = pipelines.filter((p) => s.getConfig("pipeline", p.id)).map((p) => p.id);
-        if (taken.length) throw bad(`Already exists: pipeline ${taken.join(", ")}. Change the ids in the file, or remove the existing ones.`);
-        const newConnectors = arr(doc.connectors).filter((c: any) => c?.id && !s.getConfig("connector", c.id)).map((c: any) => validate("connector", c));
-        const presets = arr(doc.presets).filter((x: any) => x?.id && !s.getConfig("preset", x.id)).map((x: any) => validate("preset", x));
-        const secrets = arr(doc.secrets).filter((x: any) => x && typeof x.scope === "string" && typeof x.id === "string" && typeof x.name === "string");
-        if (!a.dryRun)
-          s.tx(() => {
-            for (const c of newConnectors) s.putConfig("connector", c);
-            for (const x of presets) s.putConfig("preset", x);
-            for (const p of pipelines) {
-              s.putConfig("pipeline", p);
-              const given = parseVersion(doc.versions?.[p.id]);
-              e.runs.saveVersion(p, "import", given?.major !== undefined ? { major: given.major, minor: given.minor } : {});
-            }
-          });
-        return {
-          dryRun: !!a.dryRun,
-          pipelines: pipelines.map((p) => ({ id: p.id, name: p.name, problems: e.check(p, newConnectors) })),
-          connectors: newConnectors.map((c: any) => c.id),
-          presets: presets.map((x: any) => x.id),
-          secrets,
-        };
+        return importDoc(doc, { project: a.project ? resolve("project", a.project) : undefined, dryRun: a.dryRun });
       },
     },
     "pipeline.check-now": {
@@ -1232,8 +1244,113 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "example.list": {
       access: "read",
-      summary: "Example pipelines to start from, as pipeline files.",
-      run: () => EXAMPLES.map(({ id, title, description, yaml }) => ({ id, title, description, yaml })),
+      summary: "Sample pipelines to start from: {id, title, description, team, order, advanced, needs, inputs (the questions each asks), yaml}. Add one with example.add.",
+      run: (): SampleInfo[] => SAMPLES.map(({ id, title, description, team, order, advanced, needs, inputs, yaml }) => ({ id, title, description, team, order, advanced, needs, inputs, yaml })),
+    },
+    "example.add": {
+      access: "write",
+      summary:
+        "Adds a sample pipeline, with its questions answered: {id, answers: {question: answer}, project: a project id or {name}, dryRun?}. It arrives stopped, with ids that aren't taken, and a project with a boundary gets the repo and connections it needs. Returns {pipeline: {id, name, yaml}, problems, answerErrors, connectors, projectChange}. A dry run writes nothing.",
+      run: async (a: { id: string; answers?: Record<string, unknown>; project?: string | { name: string }; dryRun?: boolean }): Promise<SampleAdded> => {
+        const sample = SAMPLES.find((x) => x.id === a.id) ?? SAMPLES.find((x) => x.id.startsWith(String(a.id ?? "\0")));
+        if (!sample) throw bad(`No sample "${a.id}". Samples: ${SAMPLES.map((x) => x.id).join(", ")}.`);
+        const answers: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(a.answers ?? {})) answers[k] = typeof v === "string" ? v.trim() : v;
+        if (!a.project) throw bad("Which project does it go in?");
+        const all = s.listConfig("project");
+        let projectId: string | undefined;
+        let newName: string | undefined;
+        if (typeof a.project === "object") {
+          const name = String(a.project.name ?? "").trim();
+          if (!name) throw bad("Name the new project.");
+          const same = all.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+          if (same) projectId = same.id;
+          else {
+            newName = name;
+            projectId = freeId(name === "" ? "project" : name, all.map((p) => p.id));
+          }
+        } else projectId = resolve("project", a.project);
+        const existing = newName ? undefined : all.find((p) => p.id === projectId)!;
+
+        const filled = fillSample(sample, answers, { pipelineTaken: (id) => !!s.getConfig("pipeline", id), connectorTaken: (id) => !!s.getConfig("connector", id) });
+        const answerErrors = { ...filled.errors };
+        const given = (id: string) => (typeof answers[id] === "string" ? (answers[id] as string) : "");
+        for (const i of sample.inputs) {
+          const v = given(i.id);
+          if (!v || answerErrors[i.id]) continue;
+          if (i.kind === "connection") {
+            const c = s.getConfig("connector", v);
+            if (!c) answerErrors[i.id] = "There is no such connection.";
+            else if (i.codeHost ? !e.registry.connectors.get(c.type)?.codeHost : !i.types?.includes(c.type)) answerErrors[i.id] = `${c.name} isn't a ${i.codeHost ? "GitHub or Azure DevOps" : (i.types ?? []).join(" or ")} connection.`;
+          } else if (i.kind === "folder") {
+            if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) answerErrors[i.id] = "That folder doesn't exist.";
+          } else if (i.kind === "checkout") {
+            if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) answerErrors[i.id] = "That folder doesn't exist.";
+            else {
+              const r = await run("git", ["-C", v, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 20_000 });
+              if (r.code !== 0 || r.stdout.trim() !== "true") answerErrors[i.id] = "That isn't a git checkout: pick the folder the repo was cloned into.";
+            }
+          }
+        }
+
+        // The project change: a boundary gets the repo and connections; a project without one gets one
+        // only when the sample needs a repo with its checkout (worktrees can't be made without).
+        const pipeline = filled.doc.pipelines[0];
+        const repoInputs = sample.inputs.filter((i) => i.kind === "repo" && given(i.id));
+        const hasCheckout = sample.inputs.some((i) => i.kind === "checkout");
+        const chosen = sample.inputs.filter((i) => i.kind === "connection" && given(i.id)).map((i) => given(i.id));
+        const wantRepos = repoInputs.map((i) => ({
+          connector: given(i.connection!),
+          repo: given(i.id),
+          access: i.access!,
+          path: given(sample.inputs.find((c) => c.kind === "checkout" && c.repo === i.id)?.id ?? "") || undefined,
+        }));
+        const wantConnectors = [...new Set([...chosen, ...filled.connectorIds])];
+        let workspace: ProjectConfig["workspace"];
+        let projectChange: SampleAdded["projectChange"] = null;
+        if (existing?.workspace || (hasCheckout && repoInputs.length)) {
+          const base: Workspace = existing?.workspace
+            ? (JSON.parse(JSON.stringify(existing.workspace)) as Workspace)
+            : seedWorkspace(
+                [...(existing ? s.listConfig("pipeline").filter((p) => p.project === existing.id) : []), pipeline] as SeedPipeline[],
+                s.setting<Record<string, { path?: string; defaultBranch?: string }>>("github.checkouts", {}),
+              );
+          const joined: string[] = [];
+          for (const c of wantConnectors) if (!base.connectors.includes(c) && !base.repos.some((r) => r.connector === c)) (base.connectors.push(c), joined.push(c));
+          for (const r of wantRepos) {
+            const have = base.repos.find((x) => x.connector === r.connector && x.repo.toLowerCase() === r.repo.toLowerCase());
+            if (!have) base.repos.push({ connector: r.connector, repo: r.repo, access: r.access, ...(r.path ? { path: r.path } : {}) });
+            else {
+              if (!atLeast(have.access, r.access)) have.access = r.access;
+              if (r.path && !have.path) have.path = r.path;
+            }
+          }
+          workspace = base;
+          projectChange = { boundary: existing?.workspace ? "kept" : "added", repos: wantRepos.map(({ connector, repo, path: p }) => ({ connector, repo, ...(p ? { path: p } : {}) })), connectors: existing?.workspace ? joined : base.connectors };
+        }
+        const planned: ProjectConfig = { ...(existing ?? { id: projectId!, name: newName! }), ...(workspace ? { workspace } : {}) };
+
+        const dry = !!a.dryRun || Object.keys(answerErrors).length > 0;
+        const into = dry && newName ? undefined : projectId;
+        const checkAs = workspace || newName ? planned : undefined;
+        const result = dry
+          ? importDoc(filled.doc, { project: into, dryRun: true, checkAs })
+          : s.tx(() => {
+              // The new project first, then the pipeline and its connections, then the project's boundary (which names them).
+              if (newName) s.putConfig("project", validate("project", { id: projectId, name: newName }) as ProjectConfig);
+              const r = importDoc(filled.doc, { project: into, checkAs });
+              if (workspace) s.putConfig("project", validate("project", { ...planned, workspace }) as ProjectConfig);
+              return r;
+            });
+        if (!dry) await e.gateway.resetPipeline(filled.pipelineId);
+        return {
+          pipeline: { id: filled.pipelineId, name: pipeline.name, yaml: stringifyYaml(filled.doc) },
+          problems: result.pipelines.flatMap((p) => p.problems) as SampleAdded["problems"],
+          answerErrors,
+          connectors: result.connectors,
+          projectChange,
+        };
+      },
     },
     "connector.test": {
       access: "read",

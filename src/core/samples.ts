@@ -1,0 +1,180 @@
+import path from "node:path";
+import { parse } from "yaml";
+import { SAMPLE_TEAMS, type SampleInput, type SampleTeam } from "../shared/samples.js";
+import { SAMPLE_FILES } from "./samples.generated.js";
+
+/**
+ * Sample pipelines: one YAML file each in samples/ (see samples/README.md), bundled into
+ * samples.generated.ts by `npm run samples`. A sample is an ordinary pipeline file plus a `sample:`
+ * block with its title and the questions it asks; `${id}` in its strings is filled from the answers.
+ */
+
+export type { SampleInput };
+
+export interface Sample {
+  id: string;
+  title: string;
+  description: string;
+  team: SampleTeam;
+  order: number;
+  advanced: boolean;
+  inputs: SampleInput[];
+  /** The file's text. */
+  yaml: string;
+  /** The file, parsed. */
+  doc: any;
+  /** What it needs, worked out from the pipeline and its questions. */
+  needs: string[];
+}
+
+const KINDS = ["connection", "channel", "repo", "checkout", "folder", "text"] as const;
+const ACCESS = ["read", "branch", "push", "pr", "merge"];
+const TYPE_NAME: Record<string, string> = { slack: "Slack", github: "GitHub", freshdesk: "Freshdesk", "azure-devops": "Azure DevOps", email: "Email" };
+
+const fail = (id: string, m: string): never => {
+  throw new Error(`samples/${id}.yaml: ${m}`);
+};
+const text = (id: string, v: unknown, what: string): string => (typeof v === "string" && v.trim() ? v : fail(id, `${what} is needed`));
+
+/** Reads a sample file; throws, naming the file, when its `sample:` block or pipeline is wrong. */
+export function parseSample(id: string, yaml: string): Sample {
+  let doc: any;
+  try {
+    doc = parse(yaml);
+  } catch (err) {
+    return fail(id, `not valid YAML: ${(err as Error).message}`);
+  }
+  if (!doc || doc.nightShift !== 2) fail(id, "missing `nightShift: 2`");
+  const pipelines = Array.isArray(doc.pipelines) ? doc.pipelines : [];
+  if (pipelines.length !== 1) fail(id, "a sample holds exactly one pipeline");
+  if (pipelines[0].id !== id) fail(id, `its pipeline's id is "${pipelines[0].id}"; it must equal the file name`);
+  const m = doc.sample;
+  if (!m || typeof m !== "object") return fail(id, "missing the `sample:` block");
+  const title = text(id, m.title, "sample.title");
+  const description = text(id, m.description, "sample.description");
+  if (!SAMPLE_TEAMS.includes(m.team)) fail(id, `sample.team must be one of ${SAMPLE_TEAMS.join(", ")}`);
+  if (typeof m.order !== "number") fail(id, "sample.order must be a number");
+  const inputs: SampleInput[] = [];
+  for (const raw of Array.isArray(m.inputs) ? m.inputs : []) {
+    const i = raw as SampleInput;
+    const at = `input "${i?.id}"`;
+    if (!i || typeof i.id !== "string" || !/^[A-Za-z][\w-]*$/.test(i.id)) fail(id, `an input needs an id (letters, digits, - and _)`);
+    if (inputs.some((x) => x.id === i.id)) fail(id, `${at} is listed twice`);
+    if (!KINDS.includes(i.kind)) fail(id, `${at}: kind must be one of ${KINDS.join(", ")}`);
+    text(id, i.label, `${at}: label`);
+    text(id, i.help, `${at}: help`);
+    if (i.kind === "connection" && !(i.codeHost || i.types?.length)) fail(id, `${at}: a connection input needs types or codeHost`);
+    if (i.kind === "channel" && !i.connection) fail(id, `${at}: a channel input names its Slack connection input`);
+    if (i.kind === "repo" && (!i.connection || !ACCESS.includes(i.access ?? ""))) fail(id, `${at}: a repo input needs connection and access (${ACCESS.join(", ")})`);
+    if (i.kind === "checkout" && !i.repo) fail(id, `${at}: a checkout input names its repo input`);
+    inputs.push(i);
+  }
+  for (const i of inputs) {
+    const ref = i.kind === "channel" || i.kind === "repo" ? i.connection : i.kind === "checkout" ? i.repo : undefined;
+    if (ref && !inputs.some((x) => x.id === ref)) fail(id, `input "${i.id}" refers to "${ref}", which isn't an input`);
+  }
+  return { id, title, description, team: m.team, order: m.order, advanced: !!m.advanced, inputs, yaml, doc, needs: needsOf(doc, inputs) };
+}
+
+const stepsOf = (doc: any): any[] => doc.pipelines?.[0]?.steps ?? [];
+
+function needsOf(doc: any, inputs: SampleInput[]): string[] {
+  const out: string[] = [];
+  const steps = stepsOf(doc);
+  if (steps.some((s) => (s.kind === "decision" && s.method === "ai") || s.kind === "build")) out.push("An AI provider");
+  for (const i of inputs) {
+    if (i.kind === "connection") out.push(i.codeHost ? "A GitHub or Azure DevOps connection" : `A ${(i.types ?? []).map((t) => TYPE_NAME[t] ?? t).join(" or ")} connection`);
+    if (i.kind === "folder") out.push("A folder");
+  }
+  if (steps.some((s) => s.workspace?.type === "git")) out.push("A repo with its local checkout");
+  return out;
+}
+
+export const SAMPLES: Sample[] = SAMPLE_FILES.map((f) => parseSample(f.id, f.text)).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+
+const CHANNEL = /^(#[^\s#]+|[CGD][A-Z0-9]{6,})$/;
+const REPO = /^[^/\\\s]+\/[^/\\\s]+$/;
+
+/** What's wrong with each answer, by input id. Only checks the shape; whether a folder exists is the host's to check. */
+export function checkAnswers(sample: Sample, answers: Record<string, unknown>): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const i of sample.inputs) {
+    const v = answers[i.id];
+    const given = typeof v === "string" ? v.trim() : "";
+    if (!given) {
+      if (!i.optional && i.default === undefined) errors[i.id] = "This is needed.";
+      continue;
+    }
+    if ((i.kind === "folder" || i.kind === "checkout") && !path.isAbsolute(given)) errors[i.id] = "Write the full path, e.g. C:\\Users\\you\\Documents\\Inbox.";
+    else if (i.kind === "channel" && !CHANNEL.test(given)) errors[i.id] = "Write it as #name, or a channel id like C0123ABCD.";
+    else if (i.kind === "repo" && !REPO.test(given)) errors[i.id] = "Write it as owner/name.";
+  }
+  return errors;
+}
+
+const PLACEHOLDER = /\$\{([A-Za-z][\w-]*)\}/g;
+
+/** Fills `${id}` in every string of a parsed document. A string that is only a placeholder becomes the answer itself. */
+function substitute(v: unknown, values: Record<string, unknown>): unknown {
+  if (typeof v === "string") {
+    const whole = /^\$\{([A-Za-z][\w-]*)\}$/.exec(v);
+    if (whole && whole[1]! in values) return values[whole[1]!];
+    return v.replace(PLACEHOLDER, (all, k: string) => (k in values ? String(values[k]) : all));
+  }
+  if (Array.isArray(v)) return v.map((x) => substitute(x, values));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, substitute(x, values)]));
+  return v;
+}
+
+export interface Filled {
+  doc: any;
+  pipelineId: string;
+  /** The ids of the sample's own connections, as they were given here. */
+  connectorIds: string[];
+  /** Answers that are wrong, by input id. */
+  errors: Record<string, string>;
+}
+
+/**
+ * The sample as a pipeline file with its questions answered: placeholders filled, the pipeline and
+ * the sample's own connections given ids that aren't taken (and every reference to them rewritten),
+ * and the `sample:` block dropped. With wrong answers, `errors` says which, and the document is still filled as far as it can be.
+ */
+export function fillSample(sample: Sample, answers: Record<string, unknown>, taken: { pipelineTaken(id: string): boolean; connectorTaken(id: string): boolean }): Filled {
+  const errors = checkAnswers(sample, answers);
+  const values: Record<string, unknown> = {};
+  for (const i of sample.inputs) {
+    const v = typeof answers[i.id] === "string" ? (answers[i.id] as string).trim() : "";
+    values[i.id] = v || i.default || "";
+  }
+  const { sample: _meta, ...rest } = substitute(sample.doc, values) as any;
+  const doc = rest;
+
+  const pick = (base: string, isTaken: (id: string) => boolean, used: Set<string>) => {
+    let free = base;
+    for (let n = 2; isTaken(free) || used.has(free); n++) free = `${base}-${n}`;
+    used.add(free);
+    return free;
+  };
+  const pipeline = doc.pipelines[0];
+  const pipelineId = pick(pipeline.id, taken.pipelineTaken, new Set());
+  pipeline.id = pipelineId;
+
+  const renamed = new Map<string, string>();
+  const usedConnectors = new Set<string>();
+  for (const c of doc.connectors ?? []) {
+    const id = pick(c.id, taken.connectorTaken, usedConnectors);
+    if (id !== c.id) renamed.set(c.id, id);
+    c.id = id;
+  }
+  const fix = (o: { connector?: string } | undefined) => {
+    if (o?.connector && renamed.has(o.connector)) o.connector = renamed.get(o.connector)!;
+  };
+  for (const t of pipeline.triggers ?? []) fix(t);
+  for (const s of pipeline.steps ?? []) {
+    fix(s);
+    for (const g of s.grants ?? []) fix(g);
+    fix(s.workspace);
+  }
+  return { doc, pipelineId, connectorIds: (doc.connectors ?? []).map((c: { id: string }) => c.id), errors };
+}

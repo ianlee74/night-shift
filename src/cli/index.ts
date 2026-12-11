@@ -68,7 +68,9 @@ Usage: ns <command> [--json]
   project try-worktree <id> <repo>    Makes a test worktree, runs the setup, removes it (no AI)
   work step <run id>                  One step run in full: input, output, AI and tool calls
   work release <branch id>            Lets a branch paused before a step go on
-  example list                        Example pipeline files (\`ns call example.list --json\` has the YAML)
+  example list                        Sample pipelines and what each needs (\`ns call example.list --json\` has the YAML)
+  example show <id>                   The questions a sample asks
+  example add <id> --project <p> [--set name=value]… [--dry-run]  Adds a sample, stopped, with its questions answered
   retention [days] [--logs days] How long transcripts (and full step logs) are kept (0 = forever)
   worktree-folder [path|--clear] The app's default worktree folder (a folder per project in it)
   owner                          Who Ask me questions are sent to
@@ -136,7 +138,7 @@ function parse(argv: string[]) {
     if (a.startsWith("--")) {
       const k = a.slice(2);
       const next = argv[i + 1];
-      if (k !== "json" && k !== "all" && k !== "active" && next !== undefined && !next.startsWith("--")) (flags[k] = next), i++;
+      if (k !== "json" && k !== "all" && k !== "active" && k !== "dry-run" && next !== undefined && !next.startsWith("--")) (flags[k] = k === "set" && typeof flags[k] === "string" ? `${flags[k]}\n${next}` : next), i++;
       else flags[k] = true;
     } else pos.push(a);
   }
@@ -218,7 +220,40 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
     case "overview":
       return { cmd: "pipeline.overview", text: (r) => table(r, ["id", "name", "running", "inFlight", "needsYou", "today", "errors"]) };
     case "example":
-      return { cmd: "example.list", text: (r) => table(r, ["id", "title", "description"]) };
+      if (b === "show") {
+        const id = need(c, "sample id");
+        return {
+          cmd: "example.list",
+          text: (r: any[]) => {
+            const x = r.find((s) => s.id === id) ?? r.find((s) => s.id.startsWith(id));
+            if (!x) throw new Usage(`No sample "${id}". Run \`ns example list\`.`);
+            const rows = x.inputs.map((i: any) => ({ id: i.id, kind: i.kind, label: i.label, asked: i.default !== undefined ? `default ${i.default}` : i.optional ? "optional" : "required" }));
+            return [`${x.title}: ${x.description}`, `Needs: ${x.needs.join("; ") || "nothing else"}`, "", table(rows, ["id", "kind", "label", "asked"])].join("\n");
+          },
+        };
+      }
+      if (b === "add") {
+        const answers: Record<string, string> = {};
+        for (const kv of typeof flags.set === "string" ? flags.set.split("\n") : []) {
+          const at = kv.indexOf("=");
+          if (at < 1) throw new Usage(`--set takes name=value, not "${kv}".`);
+          answers[kv.slice(0, at)] = kv.slice(at + 1);
+        }
+        return {
+          cmd: "example.add",
+          args: { id: need(c, "sample id"), answers, project: need(str(flags.project), "--project <id>"), dryRun: !!flags["dry-run"] },
+          text: (r: any) => {
+            const missing = Object.entries(r.answerErrors as Record<string, string>);
+            if (missing.length) throw new Usage(`Not added. Answer these with --set name=value:\n${missing.map(([k, m]) => `  ${k}: ${m}`).join("\n")}`);
+            const lines = [`${flags["dry-run"] ? "Would add" : "Added"} ${r.pipeline.id} (stopped).`];
+            if (r.connectors.length) lines.push(`Connections: ${r.connectors.join(", ")}.`);
+            if (r.projectChange) lines.push(`Project: ${r.projectChange.boundary === "added" ? "gets a boundary, " : "boundary kept, "}with ${r.projectChange.repos.map((x: any) => x.repo).join(", ") || "no repos"}.`);
+            for (const p of r.problems) lines.push(`${p.level}: ${p.at ? `${p.at}: ` : ""}${p.message}`);
+            return lines.join("\n");
+          },
+        };
+      }
+      return { cmd: "example.list", text: (r) => table(r.map((x: any) => ({ ...x, needs: x.needs.join("; ") })), ["id", "title", "needs"]) };
     case "worktree-folder":
       return b === undefined && !flags.clear
         ? { cmd: "worktrees.get", args: {}, text: (r) => (r.folder ? `Worktrees go in ${r.folder} (a folder per project).` : `Worktrees go in Night Shift's data folder (${r.dataFolder}).`) }
@@ -498,7 +533,13 @@ async function main(argv: string[]): Promise<number> {
     console.error(r.error.message);
     return r.error.code === "unauthorized" || r.error.code === "not_allowed" ? EXIT.notAllowed : EXIT.error;
   }
-  console.log(json || !p.text ? JSON.stringify(r.result, null, 2) : p.text(r.result));
+  try {
+    console.log(json || !p.text ? JSON.stringify(r.result, null, 2) : p.text(r.result));
+  } catch (e) {
+    if (!(e instanceof Usage)) throw e;
+    console.error(e.message);
+    return EXIT.error;
+  }
   return EXIT.ok;
 }
 

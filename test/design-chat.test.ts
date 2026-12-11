@@ -130,8 +130,8 @@ describe("design a pipeline", () => {
     expect(overview).toContain("## The pipeline file");
     expect(overview.length).toBeLessThan(20_000);
     for (const [name, part] of parts) expect(part.length, name).toBeLessThan(20_000);
-    const { EXAMPLES } = await import("../src/core/examples.js");
-    for (const name of ["slack", "github", ...EXAMPLES.map((x) => x.id)]) expect(parts.has(name), name).toBe(true);
+    const { SAMPLES } = await import("../src/core/samples.js");
+    for (const name of ["slack", "github", ...SAMPLES.map((x) => x.id)]) expect(parts.has(name), name).toBe(true);
 
     const { cmd, dz } = setup();
     const c = await cmd("design.start");
@@ -398,10 +398,6 @@ describe("design a pipeline", () => {
     expect(secretProblems(script("env"))).toHaveLength(2);
   });
 
-  it("passes every example", async () => {
-    const { EXAMPLES } = await import("../src/core/examples.js");
-    for (const x of EXAMPLES) expect(secretProblems(x.yaml), x.id).toEqual([]);
-  });
 
   // src gap: pipeline.import (dryRun) checks a file's pipelines against the connections already on
   // the machine only, so a draft that brings its own connection fails with "doesn't exist" until

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { EXAMPLES } from "../src/core/examples.js";
+import { filledSamples } from "./helpers/sample-answers.js";
 import { boxHeight, entryY, inside, portIndex, portY, routeEdges, samples, W, type Placed, type Pt, type Route } from "../src/renderer/pages/pipeline/geometry.js";
 import { autoArrange } from "../src/renderer/pages/pipeline/layout.js";
 import { outputsOf, type Pipeline } from "../src/renderer/pages/pipeline/types.js";
@@ -58,9 +58,9 @@ const pipe = (triggers: string[], steps: Partial<Pipeline["steps"][number]>[], e
   ({ id: "p", name: "p", running: false, retries: [], triggers: triggers.map((id) => ({ id, kind: "connector", connector: "c" })), steps: steps.map((s) => ({ name: s.id, ...s })), edges }) as Pipeline;
 
 describe("auto-arrange", () => {
-  for (const ex of EXAMPLES) {
+  for (const ex of filledSamples()) {
     it(`lays out ${ex.id} with no box on another and no line through a box`, () => {
-      for (const p of parse(ex.yaml).pipelines as Pipeline[]) checkClean(p);
+      for (const p of ex.doc.pipelines as Pipeline[]) checkClean(p);
     });
   }
 
@@ -135,8 +135,8 @@ describe("auto-arrange", () => {
   });
 
   it("crosses no more lines in the examples than their hand-placed layouts do", () => {
-    for (const ex of EXAMPLES)
-      for (const p of parse(ex.yaml).pipelines as Pipeline[]) {
+    for (const ex of filledSamples())
+      for (const p of ex.doc.pipelines as Pipeline[]) {
         const hand: Placed[] = [
           ...p.triggers.map((t) => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? 0, outs: [""] })),
           ...p.steps.map((s) => ({ id: s.id, trigger: false, x: s.x ?? 0, y: s.y ?? 0, outs: outputsOf(s) })),
@@ -158,7 +158,7 @@ describe("auto-arrange", () => {
   });
 
   it("gives the same layout each time and handles an empty pipeline", () => {
-    const p = parse(EXAMPLES[0]!.yaml).pipelines[0] as Pipeline;
+    const p = filledSamples()[0]!.doc.pipelines[0] as Pipeline;
     expect(autoArrange(p)).toEqual(autoArrange(structuredClone(p)));
     expect(autoArrange(pipe([], [], []))).toEqual({});
   });
