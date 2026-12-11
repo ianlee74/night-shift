@@ -41,3 +41,11 @@ with any change to Install, First run or the Folder summarizer sample (`samples/
 
 `test/doc-links.test.ts` fails when a relative link between docs, or a `#anchor` in one, points at
 something that doesn't exist.
+
+## Typecheck before you push
+
+`npm test` runs vitest, which strips types without checking them, so a change can pass every test
+and still fail CI. CI runs `npm run typecheck` (both `tsconfig.node.json` and `tsconfig.web.json`)
+before the tests. **Run `npm run typecheck` and `npm test` before every commit you push, and fix
+any type errors first.** Common errors: a relative import without its `.js` extension, a call that
+doesn't match an SDK signature, and a test object missing a required field.
