@@ -286,7 +286,7 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
   whole run, version pinning, provider holds, full logging (step input/output, AI request and
   response, tool calls, cost per step), log retention, Ask me chat/preview/open session.
 - Step functions replace worker modules (`FunctionModule` in the SDK, `registry.functions`);
-  `src/workers/*` removed. Built-in actions `reply-to-source` and `git-push`; agent builds can use a
+  `src/workers/*` removed. Built-in actions `reply-to-source`, `git-push` and `mark-blocked`; agent builds can use a
   git worktree (`src/core/git-workspace.ts`, ported from the code builder).
 - Connectors: `replyable` + `reply()` for Slack, GitHub, Azure DevOps and Freshdesk; write tools declare
   `creates` and `undo` (GitHub create_issue/create_pr/comment, Slack reply/post, Freshdesk note).

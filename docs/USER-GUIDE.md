@@ -817,6 +817,26 @@ re-saved file.
 
 Left at **The connection's default**, the table above applies.
 
+#### Blocked items
+
+An issue that stays in a trigger's search is taken once. To have one run again when what blocks it
+is done, put a **Mark blocked** action (see [Action: one write](#action-one-write)) where the pipeline finds it is
+blocked. The item ends, so it holds no place, and Night Shift keeps a "blocked" marker on the issue.
+Each time the trigger that took it finds it in its search, at most every 5 minutes (or the trigger's
+interval, if longer; 20 issues per check), Night Shift reads its blocked-by links. Once every
+blocker is closed, the issue runs again as a new item from the first step, with notes on both
+timelines (**hide previous** applies, and the author's trust is asked again). Details:
+
+- A blocker is an open blocked-by link at the source (a GitHub issue dependency; an Azure DevOps
+  Predecessor link). Labels aren't blockers.
+- The search must keep returning the issue: if it excludes a label the pipeline adds, or closed
+  issues, the issue is never rechecked.
+- A failed link read counts as still blocked. An issue that leaves the search while blocked and
+  comes back doesn't run again until it is unblocked (the blocker wins over `whenBack`).
+- **Run again** and **Cancel** on the item clear the marker. A new run is marked again only if it
+  finds an open blocker again.
+- No trigger setting is needed; using the step is the opt-in.
+
 **When an item comes back** (`whenBack`, GitHub and Azure DevOps triggers): what happens when an
 item this trigger took leaves its search and later matches it again. Once a pipeline has taken an
 issue it never takes it again just for still matching, so this is how the people who manage the
@@ -1060,9 +1080,18 @@ An action is the only kind of step that writes. **Does**:
   that isn't, is fine. It's allowed only when every trigger that can reach it is a Slack trigger.
 - **Push the AI work branch** (`function: git-push`): see
   [Git workspaces](#git-workspaces-and-git-push).
+- **Mark blocked** (`function: mark-blocked`): for an item a GitHub or Azure DevOps trigger took. It
+  reads the issue's blocked-by links; if any blocker is still open it marks the item as blocked
+  and leaves by **blocked**, otherwise by **not blocked**. The item ends there (done, outcome
+  `<step> → blocked`), and its trigger runs the issue again as a new item once every blocker is
+  closed (see [Blocked items](#blocked-items)). **Blocked by (optional)** (`input: {on: ...}`)
+  lists issues (templates allowed, e.g. `{blockers}`) to link as blocking this one first; left
+  empty, it uses the links as they are. Cancelling the item takes the links it added off again. On
+  any other item the step takes its error output; on a test item it takes **blocked** and marks
+  nothing.
 - A function from an installed module.
 
-An action leaves by `done`. **Rules** can pick another output from its result (for example
+An action leaves by `done` (Mark blocked: by `blocked` or `not blocked`). **Rules** can pick another output from its result (for example
 `created` or `similar exists`); list those under **Outputs**.
 
 What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
@@ -1444,9 +1473,11 @@ field `blocker` with a ref such as `owner/name#12`. The relation says what `to` 
   issue outside the project's repos is still listed as a link, without its title.
 - Cancelling the item takes off the links it added and puts back the ones it removed or replaced. A
   link that was already there is left alone.
-- **To hold work until its blockers are done,** use a monitor step on `list_issue_links` with the
-  rule `result.blocked == false` → `done`. Night Shift doesn't wait for blockers by itself: the
-  links only change the issues.
+- **To stop work on an item until its blockers are closed,** end the pipeline with a **Mark
+  blocked** step: the item ends and runs again by itself later (see [Blocked items](#blocked-items)).
+  To keep the item open instead (with its worktree), use a monitor step on `list_issue_links` with
+  the rule `result.blocked == false` → `done`. Links added with `link_issues` don't make Night
+  Shift wait by themselves.
 - GitHub marks an issue as a duplicate by closing it, so `link_issues` doesn't offer that there.
 
 ### Which repos a code host reaches

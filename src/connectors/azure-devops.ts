@@ -193,6 +193,7 @@ export default defineConnector({
   secretWhen: { token: { token: "secret" }, clientSecret: { token: "app" } },
   changedItems: "ignore",
   wholeResults: true,
+  blockable: true,
   itemData: {
     kind: "issue (a work item) or pr.",
     repo: "The repo, project/repo. For a work item: the project's repo the search looked in.",
@@ -928,6 +929,12 @@ export default defineConnector({
       async reply(this: { call(tool: string, input: unknown): Promise<unknown> }, origin: { ref: string }, text: string) {
         const r = (await this.call("comment", { ref: origin.ref, body: text })) as { id: number; ref: string; url: string };
         return { ref: `${r.ref}#comment-${r.id}`, url: r.url, undo: { tool: "delete_comment", input: { ref: r.ref, id: r.id }, summary: `Delete the reply on ${r.ref}` } };
+      },
+
+      async blockers(ref) {
+        const r = await listIssueLinks(linkHost, ref);
+        const by = r.links.filter((l) => l.relation === "blocked_by").map((l) => ({ ref: l.ref, title: l.title, state: l.state }));
+        return { blocked: by.some((l) => l.state !== "closed"), by };
       },
 
       intake: {

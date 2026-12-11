@@ -178,6 +178,8 @@ A trigger's `hidePrevious: true` hides what the last run posted on the source it
 
 Each check returns every match, so a trigger notices when an item it took leaves its search and comes back: `whenBack` (`new`, the default, runs it again as a new item; `ignore`).
 
+Items from it can be marked with the `mark-blocked` action (input `on`: issues to link as blocking it first). It ends on `blocked`, and its trigger runs it again as a new item once every blocked-by link is closed.
+
 Its triggers have `untrusted`: what to do with an item by someone who can't write to its repo (owner, member or collaborator) and that no such person labelled. `skip` leaves it (taken later if a trusted person labels it), `ask` takes it held until the owner says Take it, `take` takes it in. Left out: `skip` in a public repo, `take` in a private one.
 
 Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input` is the fields under each):
@@ -308,6 +310,8 @@ Items from it can be answered with the `reply-to-source` action.
 When a taken item changes, by default: `ignore`.
 
 Each check returns every match, so a trigger notices when an item it took leaves its search and comes back: `whenBack` (`new`, the default, runs it again as a new item; `ignore`).
+
+Items from it can be marked with the `mark-blocked` action (input `on`: issues to link as blocking it first). It ends on `blocked`, and its trigger runs it again as a new item once every blocked-by link is closed.
 
 Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input` is the fields under each):
 - `repos` (reads): Lists the project's repos on this connection: project/repo, short name, default branch and local checkout path. Empty when the project has no repos.
@@ -582,6 +586,7 @@ Built in:
 - `reply-to-source` (action): Reply to source.
 - `react-to-source` (action): React to source.
 - `git-push` (action): Push the AI work branch.
+- `mark-blocked` (action): Mark blocked.
 
 ## Provider types
 

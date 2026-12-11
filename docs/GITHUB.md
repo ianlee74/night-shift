@@ -9,6 +9,10 @@ The connector is one of two **code hosts**: Azure DevOps ([AZURE-DEVOPS.md](AZUR
 the same tools, inputs and result shapes (`src/codehost/tools.ts`), so everything below about git
 workspaces, `git-push`, following PRs and the examples works with an Azure DevOps connection too.
 
+The connector type is `blockable`: its instance has `blockers(ref)` (the issue's open `blocked_by`
+links), so the built-in **Mark blocked** action can end an item and have its trigger run it again once
+its blockers are closed (see the user guide, "Blocked items").
+
 ## Reporting from the app (`/report`)
 
 The Assistant's `/report` files an issue in `ianlee74/night-shift` with a `github` connection (via

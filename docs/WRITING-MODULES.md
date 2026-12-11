@@ -44,6 +44,7 @@ export const notes = {
   secretHelp: {},                     // e.g. { apiKey: "From Example → Settings → API keys." }
   secretWhen: {},                     // e.g. { apiKey: { auth: "key" } }: shown only while auth is "key"
   changedItems: "ignore",             // default for items that change after intake: ignore | new | append
+  blockable: false,                    // true: the instance has blockers(ref); Mark blocked works on its items
   wholeResults: false,                // true: each poll returns every match (a search), with `complete`
   hideable: false,                    // true: the instance has hide(link), for a trigger's hidePrevious
   trustGate: false,                   // true: intake items carry `trust` (who wrote them), and a trigger's `untrusted` decides what to do with strangers' (see GITHUB.md)

@@ -96,6 +96,16 @@ but doesn't start.
   event is added and the row is marked back (no rerun later); else under `whenBack: new` (the
   default for `wholeResults` types) a new item is made from the item as polled now, `seen` points
   at it, and both timelines name each other; under `ignore` the row is just marked back.
+- **Blocked items (`mark-blocked`):** `seen.blocked_by` (JSON list of open blockers; `[]` once
+  cleared) and `seen.blocked_checked` mark an item whose pipeline ended it on `blocked`
+  (`store.markBlocked`, only while `work_id` matches and the item isn't cancelled). `markSeen` keeps
+  them only for the same `work_id`; `cancel` clears them. Before each poll's take loop,
+  `engine.recheckBlocked` reads `impl.blockers(ref)` for the returned items the same trigger took,
+  whose item has ended (not cancelled) and whose `blocked_checked` is older than
+  `max(interval, BLOCKED_RECHECK_MS)`, oldest first, at most `BLOCKED_PER_POLL`; a failed read
+  counts as still blocked; writes are conditional on the marker. In `take`, a cleared marker goes
+  to `engine.rerun` (shared with `cameBack`: trust gate, space, new item, notes, `hidePrevious`);
+  a non-empty one with `left_at` is only marked back.
 - **Hide previous (`hidePrevious`):** when `cameBack` or `runAgain` makes a new item from a trigger
   with `hidePrevious`, `engine.hidePrevious` takes the previous item's links that were `created`,
   not `undone`, on the origin connector, and whose ref is under the origin ref (`<origin>#…`), and
@@ -132,7 +142,7 @@ but doesn't start.
 |---|---|---|
 | `decision` (shown as Decide) | Picks an output. `method: ai` (an LLM prompt chooses from `outputs`, and fills `writes`; task `understand`), `decider` (an AI Decision Maker such as Jev picks one of `outputs` through `ai.decide`, task `decide`; the `prompt` is its question, the item its context; no `writes` or `grants`), `rule` (`rules` of `{if, then}` and an `else`), or `code` (a module function, or a script). | Its `outputs` (rule: each `then` and `else`) |
 | `build` | Shown as **AI Work** in the app. `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`, or any agent step when its project's `worktrees.required` is set: the item's `repo` field or the project's first repo, one worktree shared by the item's such steps), or read only in the project's local checkout of a repo (`workspace: {type: repo, connector, repo?}`: no worktree; Edit/Write reach only a scratch folder of its own outside the repo, the run request's `scratchDir`; git status/diff/log/show/blame allowed; no project shell commands; never asks about making no change). An agent step with `writes` is told to end its reply with those fields as JSON (except those the engine fills in); a reply without them is asked for once more in the same session, then the step fails, and a retry resumes that session. Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
-| `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source` or `git-push`, or a module `function`. `save` keeps fields from the result. | `done`, plus `rules` and `outputs` |
+| `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source`, `git-push` or `mark-blocked`, or a module `function`. `save` keeps fields from the result. | `done` (`mark-blocked`: `blocked` and `not blocked`), plus `rules` and `outputs` |
 | `monitor` | Calls a read `tool` (or a module function) every `everySec` (default 600) until a rule picks an output. | Its `rules` and `outputs` |
 | `ask` | Ask me: a `question` to the owner, with an optional `checklist`, `preview` command and the build `session` to chat with or open. `questions` names a field of type `questions` (a list of `{question, options, multiple?}` an AI step wrote); `askMe` tidies it (drops entries with fewer than 2 options, trims, dedupes; at most 10 questions of 8 options) and keeps it with `goOn` in the `ask:<branch>` step state, or logs that it couldn't be read and asks without. The card takes the `goOn` output after a 5 second countdown once every question is answered. `answer` takes `answers: string[][]` (one entry per question, checked against the saved questions) and sets the item fields `answers` and `feedback` (`<question>` newline `→ <a, b>` blocks, then the note). | Its `outputs` are your choices |
 | `join` | Waits for branches. `active`: the ones still running; `all`: every incoming edge (else `incomplete`). | `done`, `incomplete` |
@@ -638,6 +648,7 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
 | `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
 | `git-push` | action | Pushes the branch a git build made, never forcing. |
+| `mark-blocked` | action | For items a `blockable` connector's trigger took: optionally `link_issues` (`blocked_by`), then reads `impl.blockers(ref)`; open blockers set the `seen` marker and output `blocked`, else `not blocked`. |
 
 **Samples** (`samples/*.yaml`, `src/core/samples.ts`, `ns example list|show|add`): one pipeline file
 each, plus a `sample:` block with its title, team and the questions it asks. `${question}` in its

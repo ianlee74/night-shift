@@ -636,7 +636,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                   <Field label="Does">
                     <select
                       value={s.function ? `fn:${s.function}` : "tool"}
-                      onChange={(e) => (e.target.value === "tool" ? set({ function: undefined }) : set({ function: e.target.value.slice(3), connector: undefined, tool: undefined, ...(e.target.value === "fn:react-to-source" ? { input: { emoji: "eyes" } } : e.target.value === "fn:reply-to-source" ? { input: { text: "" } } : {}) }))}
+                      onChange={(e) => (e.target.value === "tool" ? set({ function: undefined }) : set({ function: e.target.value.slice(3), connector: undefined, tool: undefined, ...(e.target.value === "fn:react-to-source" ? { input: { emoji: "eyes" } } : e.target.value === "fn:reply-to-source" ? { input: { text: "" } } : e.target.value === "fn:mark-blocked" ? { input: {} } : {}) }))}
                       data-testid="action-does"
                     >
                       <option value="tool">Call a connection's tool</option>
@@ -681,7 +681,12 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     </Field>
                   </>
                 )}
-                {s.function && s.function !== "reply-to-source" && s.function !== "react-to-source" && s.function !== "git-push" && (
+                {s.function === "mark-blocked" && (
+                  <Field label="Blocked by (optional)" help="Issues to link as blocking this one first. Left empty, its blocked-by links as they are now.">
+                    <FieldText value={Array.isArray((s.input as { on?: unknown } | undefined)?.on) ? ((s.input as { on: string[] }).on).join(", ") : String((s.input as { on?: string } | undefined)?.on ?? "")} onChange={(on) => set({ input: on.trim() ? { on } : {} })} offers={fields.offered} known={fields.known} testid="blocked-by" />
+                  </Field>
+                )}
+                {s.function && s.function !== "reply-to-source" && s.function !== "react-to-source" && s.function !== "git-push" && s.function !== "mark-blocked" && (
                   <Field label="Settings">
                     <JsonField value={s.config ?? {}} onChange={(config) => set({ config })} rows={4} label="Settings" />
                   </Field>

@@ -243,7 +243,8 @@ export function outputsOf(s: Step): string[] {
     case "action":
       rules();
       outs();
-      add("done");
+      if (s.function === "mark-blocked") (add("blocked"), add("not blocked"));
+      else add("done");
       break;
     case "monitor":
       rules();

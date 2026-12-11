@@ -5,7 +5,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z, type ZodType } from "zod";
 import { DEFAULT_RUN_TOOLS } from "../providers/claude-code.js";
-import type { Answer, CallOrigin, FunctionCtx, FunctionModule, FunctionResult, IntakeItem, Link, McpServer, ProposedAction, RunEvent, RunSkill, ToolCall, UndoCall } from "../sdk/index.js";
+import type { Answer, CallOrigin, ConnectorImpl, FunctionCtx, FunctionModule, FunctionResult, IntakeItem, Link, McpServer, ProposedAction, RunEvent, RunSkill, ToolCall, UndoCall } from "../sdk/index.js";
 import { AiGateway, ProviderBlocked, type CallMeta, type RouteReq } from "./ai.js";
 import { BRIDGE_SERVER, Bridges, type OwnTools } from "./bridge.js";
 import type { BridgeTool } from "../bridge/mcp.js";
@@ -298,6 +298,7 @@ export class Engine {
       trigger: !!t?.intakeQuery || type === "folder" || type === "mcp" || type === "script",
       codeHost: !!t?.codeHost,
       trustGate: !!t?.trustGate,
+      blockable: !!t?.blockable,
     };
   }
 
@@ -1101,6 +1102,7 @@ ${shape}`,
     if (step.function === "reply-to-source") return this.replyToSource(w, step, sr);
     if (step.function === "react-to-source") return this.reactToSource(w, step, sr);
     if (step.function === "git-push") return this.gitPush(w, step, g, sr);
+    if (step.function === "mark-blocked") return this.markBlocked(w, step, sr);
     if (step.function) return this.runFunction(w, b, step, sr, signal, step.function);
     if (!step.connector || !step.tool) throw new Error("An action needs a connection and a tool, or a function");
     const input = fillValue(step.input ?? {}, env.path);
@@ -1170,6 +1172,44 @@ ${shape}`,
       });
     }
     return { kind: "output", output: "done", result };
+  }
+
+  /**
+   * Mark blocked: with `on`, first links those issues as blocking the item's source issue; then reads
+   * what blocks it. With an open blocker the item is marked, and ends on `blocked`: its trigger runs
+   * it again as a new item once they're all closed. Without one it goes on from `not blocked`.
+   */
+  private async markBlocked(w: WorkRow, step: Step, sr: number): Promise<StepOut> {
+    if (isTest(w)) return { kind: "output", output: "blocked", note: "Test item: not marked blocked" };
+    const type = this.d.registry.connectors.get(this.store.getConfig("connector", w.origin_connector)?.type ?? "");
+    const seen = this.store.seen(w.pipeline, w.origin_connector, w.origin_ref);
+    if (!type?.blockable || !seen || seen.work_id !== w.id || !seen.trigger) throw new Error("Mark blocked works only on items a GitHub or Azure DevOps trigger took");
+    const env = this.env(w);
+    const raw = (step.input as { on?: unknown } | undefined)?.on;
+    const on = (Array.isArray(raw) ? raw : raw === undefined || raw === null || raw === "" ? [] : [raw])
+      .flatMap((x) => fillTemplate(String(x), env.path).split(/[\s,]+/))
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (on.length) {
+      const input = { ref: w.origin_ref, relation: "blocked_by", to: on };
+      this.runs.noteInput(sr, { tool: `${w.origin_connector}/link_issues`, call: scrub(input) });
+      const grantee: Grantee = { id: step.id, name: step.name, grants: [{ connector: w.origin_connector, access: "write" }] };
+      const result = await this.gateway.call({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr }, w.origin_connector, "link_issues", input);
+      await this.recordResult(w, w.origin_connector, "link_issues", input, result);
+    }
+    const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
+    if (!impl.blockers) throw new Error(`Items from "${w.origin_connector}" can't be marked blocked`);
+    const r = await impl.blockers(w.origin_ref);
+    const open = r.by.filter((b) => b.state !== "closed").map((b) => b.ref);
+    if (!open.length) return { kind: "output", output: "not blocked", result: r };
+    let marked = false;
+    this.store.tx(() => {
+      // A cancel that landed during the awaits wins.
+      if (this.store.work(w.id)?.stage === "cancelled") return;
+      marked = this.store.markBlocked(w.pipeline, w.origin_connector, w.origin_ref, w.id, open, this.clock());
+    });
+    if (!marked) return { kind: "output", output: "blocked", result: r, note: "Not marked blocked: it was cancelled or taken again meanwhile" };
+    return { kind: "output", output: "blocked", result: r, note: `Blocked by ${open.join(", ")}: it runs again once they're closed, when its trigger sees it.` };
   }
 
   /** Adds (or removes) an emoji reaction on the message the item came from. */
@@ -1791,6 +1831,7 @@ ${shape}`,
     let left = false;
     const key = `${p.id}:${t.id}`;
     this.skipped.delete(key);
+    await this.recheckBlocked(p, t, impl, r.items, now);
     for (const item of r.items) if (this.take(p, t, item, all || this.hasSpace(limit)) === "left") left = true;
     if (r.public !== undefined) this.runs.setTriggerPublic(p.id, t.id, r.public);
     this.noteSkipped(p, t, key);
@@ -1798,6 +1839,37 @@ ${shape}`,
     if (whole && r.complete === true) this.store.noteMissing(p.id, t.connector!, t.id, new Set(r.items.map((i) => i.ref)));
     // With some left, the next check starts where this one did, so it finds them again if they still match.
     this.runs.setTriggerState(p.id, t.id, left ? cursor : r.cursor, now);
+  }
+
+  /**
+   * Items this trigger took and marked blocked (Mark blocked) that the poll returned: their blockers
+   * are read again, at most every BLOCKED_RECHECK_MS (or the trigger's interval) and BLOCKED_PER_POLL
+   * a poll. A lookup that fails counts as still blocked. Never throws. When every blocker is closed
+   * the marker becomes "[]" and `take` runs the item again.
+   */
+  private async recheckBlocked(p: PipelineConfig, t: Trigger, impl: ConnectorImpl, items: IntakeItem[], now: number) {
+    if (!impl.blockers) return;
+    const every = Math.max(t.intervalSec * 1000, BLOCKED_RECHECK_MS);
+    const due = this.store
+      .blockedAmong(p.id, t.connector!, t.id, items.map((i) => i.ref))
+      .filter((r) => r.blocked_by !== "[]" && r.stage && FINAL.has(r.stage) && r.stage !== "cancelled" && (r.blocked_checked ?? 0) <= now - every)
+      .sort((a, b) => (a.blocked_checked ?? 0) - (b.blocked_checked ?? 0))
+      .slice(0, BLOCKED_PER_POLL);
+    for (const r of due) {
+      try {
+        const res = await impl.blockers(r.ref);
+        const open = res.by.filter((b) => b.state !== "closed").map((b) => b.ref);
+        if (open.length) this.store.setBlockedChecked(r.work_id, open, now);
+        else this.store.noteUnblocked(r.work_id, now);
+      } catch (e) {
+        this.log(`reading what blocks ${r.ref}: ${(e as Error).message}`);
+        try {
+          this.store.setBlockedChecked(r.work_id, JSON.parse(r.blocked_by) as string[], now);
+        } catch {
+          /* nothing more to do */
+        }
+      }
+    }
   }
 
   /**
@@ -1870,6 +1942,15 @@ ${shape}`,
     const seen = this.store.seen(seenKey, connector, item.ref);
     // Text edited on the source after it was taken: the item keeps the text it took (there is no version to say it changed).
     if (seen?.work_id && item.trust) this.noteEdit(seen.work_id, item);
+    // Marked blocked by Mark blocked: still blocked, it stays as it is; blockers closed, it runs again.
+    if (seen?.blocked_by != null && seen.trigger === t.id) {
+      const prev = seen.work_id ? this.store.work(seen.work_id) : undefined;
+      if (!prev || (FINAL.has(prev.stage) && prev.stage !== "cancelled")) {
+        const open = JSON.parse(seen.blocked_by) as string[];
+        if (!open.length) return this.rerun(p, t, item, prev, space, "Its blockers are closed");
+        if (seen.left_at != null) return this.store.markBack(p.id, connector, item.ref);
+      }
+    }
     // Only the trigger that took it notices it left; another trigger that finds it treats it as seen.
     if (seen?.left_at != null && seen.trigger === t.id) return this.cameBack(p, t, item, seen.work_id ?? 0, space);
     // Answered at the source (the bot already replied in the thread): never new work. Nothing is
@@ -2042,7 +2123,16 @@ ${shape}`,
     const type = this.d.registry.connectors.get(this.store.getConfig("connector", connector)?.type ?? "");
     const rule = t.whenBack ?? (type?.wholeResults ? "new" : "ignore");
     if (rule === "ignore" || item.answered) return this.store.markBack(p.id, connector, item.ref);
-    // It runs again as a new item made from the source as it is now, so its author's trust is asked again.
+    return this.rerun(p, t, item, prev, space, "It left the trigger's search and came back");
+  }
+
+  /**
+   * Runs an item again as a new item made from the source as it is now, so its author's trust is asked
+   * again. `why` starts the notes on both timelines.
+   */
+  private rerun(p: PipelineConfig, t: Trigger, item: IntakeItem, prev: WorkRow | undefined, space: boolean, why: string): "left" | void {
+    const connector = t.connector!;
+    if (item.answered) return this.store.markBack(p.id, connector, item.ref);
     const gate = this.gate(p, t, item);
     if (gate.mode === "skip") return this.countSkip(p, t, item);
     if (!space) return "left";
@@ -2053,10 +2143,10 @@ ${shape}`,
       this.store.markSeen(p.id, connector, item.ref, item.version ?? null, id, t.id);
       if (gate.mode === "ask") this.askToTake(id, t.id, gate.reason!);
       if (prev) {
-        this.store.event(prev.id, "note", `It left the trigger's search and came back: run again as #${id}.`);
-        this.store.event(id, "note", `Run again from #${prev.id}: it left the trigger's search and came back.`);
+        this.store.event(prev.id, "note", `${why}: run again as #${id}.`);
+        this.store.event(id, "note", `Run again from #${prev.id}: ${why.charAt(0).toLowerCase()}${why.slice(1)}.`);
         this.hidePrevious(p, t, prev.id, id);
-      } else this.store.event(id, "note", "It left the trigger's search and came back.");
+      } else this.store.event(id, "note", `${why}.`);
     });
   }
 
@@ -2532,6 +2622,7 @@ ${shape}`,
     const steps = this.stopLive(id);
     this.chatting.get(id)?.abort();
     this.finish(id, "cancelled", "cancelled", `Cancelled by you. Undoing what was done for it${o.again ? ", then running it again" : ""}.`);
+    this.store.clearBlocked(id);
     this.track(
       settled(steps)
         .then(() => this.undoAll(id))
@@ -3072,6 +3163,10 @@ export function isDue(t: Trigger, last: number | null, now: number): boolean {
 
 /** How soon a trigger that left work at the source for want of space is checked again, once there is some. */
 const LEFT_AGAIN_MS = 30_000;
+/** The least time between two reads of what blocks an item marked blocked (a trigger's longer interval wins). */
+export const BLOCKED_RECHECK_MS = 5 * 60_000;
+/** The most blocker reads one check of a trigger makes. */
+export const BLOCKED_PER_POLL = 20;
 
 function settled(steps: Promise<unknown>[]) {
   if (!steps.length) return Promise.resolve();

@@ -106,6 +106,7 @@ export default defineConnector({
   secretWhen: { token: { token: "secret" }, appKey: { token: "app" } },
   changedItems: "ignore",
   wholeResults: true,
+  blockable: true,
   trustGate: true,
   hideable: true,
   itemData: {
@@ -715,6 +716,12 @@ export default defineConnector({
         if (!m) return false;
         const { repo } = refIn(m[1]);
         return (await gh()).minimizeComment(repo, Number(m[2]));
+      },
+
+      async blockers(ref) {
+        const r = await listIssueLinks(linkHost, ref);
+        const by = r.links.filter((l) => l.relation === "blocked_by").map((l) => ({ ref: l.ref, title: l.title, state: l.state }));
+        return { blocked: by.some((l) => l.state !== "closed"), by };
       },
 
       intake: {

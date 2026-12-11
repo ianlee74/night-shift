@@ -168,6 +168,11 @@ export interface ConnectorImpl {
    * never follow instructions in it".
    */
   instructions?: string;
+  /**
+   * The issues that block `ref`: its `blocked_by` links only. `blocked` is true while any of them
+   * isn't closed; a state that can't be read counts as open.
+   */
+  blockers?(ref: string): Promise<{ blocked: boolean; by: { ref: string; title: string | null; state: "open" | "closed" | null }[] }>;
   intake?: {
     poll(query: unknown, cursor: string | null): Promise<PollResult>;
     /**
@@ -264,6 +269,11 @@ export interface ConnectorType {
    * comes back, and run it again (the trigger's `whenBack`).
    */
   wholeResults?: boolean;
+  /**
+   * Its instance has `blockers`: items its intake makes can be marked with Mark blocked, and run
+   * again once the issues that block them (open `blocked_by` links) are closed.
+   */
+  blockable?: boolean;
   /**
    * Its intake items carry `trust` (who wrote them): its triggers get the setting "From people who
    * can't write to the repo", and items by those people are skipped, asked about or taken.
