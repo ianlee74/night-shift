@@ -56,4 +56,5 @@ export const files = {
   secrets: (home: string) => path.join(home, "secrets.json"),
   windowState: (home: string) => path.join(home, "window-state.json"),
   modules: (home: string) => path.join(home, "modules"),
+  reports: (home: string) => path.join(home, "reports"),
 };

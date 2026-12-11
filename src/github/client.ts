@@ -182,6 +182,10 @@ export interface GitHub {
     opts: { method: "merge" | "squash" | "rebase"; subject: string; sha: string },
   ): Promise<{ sha: string }>;
   deleteBranch(repo: string, branch: string): Promise<void>;
+  /** Makes the branch from the default branch's head if it isn't there. */
+  ensureBranch(repo: string, branch: string): Promise<void>;
+  /** Creates a file on a branch (content is base64). */
+  putFile(repo: string, path: string, branch: string, base64: string, message: string): Promise<void>;
   createIssue(repo: string, o: { title: string; body: string; labels?: string[]; type?: string }): Promise<Issue>;
   createPR(repo: string, o: { head: string; base: string; title: string; body: string; draft?: boolean }): Promise<{ number: number; url: string }>;
   /** The open PR from a branch of the same repo, or null. */
@@ -826,6 +830,19 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     },
     async submitReview(repo, n, o) {
       await json("POST", `/repos/${repo}/pulls/${n}/reviews`, { event: o.event, ...(o.body ? { body: o.body } : {}) });
+    },
+    async ensureBranch(repo, branch) {
+      const enc = branch.split("/").map(encodeURIComponent).join("/");
+      const res = await request("GET", `/repos/${repo}/git/ref/heads/${enc}`);
+      if (res.ok) return;
+      if (res.status !== 404) throw new GitHubError(`GitHub ${res.status} looking for branch ${branch}`, res.status);
+      const info = await json<RepoInfo>("GET", `/repos/${repo}`);
+      const base = await json<{ object: { sha: string } }>("GET", `/repos/${repo}/git/ref/heads/${info.default_branch.split("/").map(encodeURIComponent).join("/")}`);
+      await json("POST", `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: base.object.sha });
+    },
+    async putFile(repo, path, branch, base64, message) {
+      const encoded = path.split("/").map(encodeURIComponent).join("/");
+      await json("PUT", `/repos/${repo}/contents/${encoded}`, { message, content: base64, branch });
     },
     async deleteBranch(repo, branch) {
       const res = await request("DELETE", `/repos/${repo}/git/refs/heads/${branch.split("/").map(encodeURIComponent).join("/")}`);

@@ -26,7 +26,7 @@ export type HostRequest =
   | { type: "desktopReply"; id: number; ok: boolean; result?: unknown; error?: string };
 
 /** Things only main can do (the OS login item, opening a file with its app), asked for by the host's desktop commands. */
-export type DesktopOp = "login.get" | "login.set" | "open.path";
+export type DesktopOp = "login.get" | "login.set" | "open.path" | "window.capture" | "clipboard.image";
 
 export type SecretOp = "get" | "set" | "delete" | "list";
 

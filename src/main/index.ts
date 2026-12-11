@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification, screen, shell, utilityProcess, type UtilityProcess } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Notification, screen, shell, utilityProcess, type UtilityProcess } from "electron";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,6 +69,40 @@ async function desktopRequest(m: Extract<HostMessage, { type: "desktop" }>): Pro
       const on = !!(m.args as { on?: boolean } | undefined)?.on;
       app.setLoginItemSettings({ openAtLogin: on, args: LOGIN_ARGS });
       return { type: "desktopReply", id: m.id, ok: true, result: { on } };
+    }
+    if (m.op === "window.capture") {
+      if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) throw new Error("The window is minimized or hidden.");
+      const [cw = 1, ch = 1] = win.getContentSize();
+      const r = (m.args as { rect?: { x?: number; y?: number; width?: number; height?: number } } | undefined)?.rect;
+      const x = Math.max(0, Math.min(cw - 1, Math.round(Number(r?.x ?? 0))));
+      const y = Math.max(0, Math.min(ch - 1, Math.round(Number(r?.y ?? 0))));
+      const rect = { x, y, width: Math.max(1, Math.min(cw - x, Math.round(Number(r?.width ?? cw)))), height: Math.max(1, Math.min(ch - y, Math.round(Number(r?.height ?? ch)))) };
+      const img = await win.webContents.capturePage(rect);
+      const dir = files.reports(home);
+      fs.mkdirSync(dir, { recursive: true });
+      const shot = `${new Date().toISOString().slice(0, 10)}-${randomBytes(4).toString("hex")}.png`;
+      fs.writeFileSync(path.join(dir, shot), img.toPNG());
+      const size = img.getSize();
+      fs.writeFileSync(path.join(dir, shot.replace(/\.png$/, ".thumb.png")), (size.width > 480 ? img.resize({ width: 480 }) : img).toPNG());
+      // Screenshots older than 30 days are deleted.
+      const old = Date.now() - 30 * 24 * 3600_000;
+      for (const f of fs.readdirSync(dir)) {
+        try {
+          const fp = path.join(dir, f);
+          if (/\.png$/.test(f) && fs.statSync(fp).mtimeMs < old) fs.rmSync(fp);
+        } catch {
+          /* leave it */
+        }
+      }
+      return { type: "desktopReply", id: m.id, ok: true, result: { shot, width: size.width, height: size.height } };
+    }
+    if (m.op === "clipboard.image") {
+      const shot = (m.args as { shot?: unknown } | undefined)?.shot;
+      if (typeof shot !== "string" || !/^[A-Za-z0-9_-]+\.png$/.test(shot)) throw new Error("Not a screenshot name");
+      const file = path.join(files.reports(home), shot);
+      if (!fs.existsSync(file)) throw new Error("That screenshot isn't there any more");
+      await clipboard.write([new ClipboardItem({ "image/png": new Blob([fs.readFileSync(file)], { type: "image/png" }) })]);
+      return { type: "desktopReply", id: m.id, ok: true, result: { shot } };
     }
     throw new Error(`unknown desktop op ${m.op}`);
   } catch (e) {

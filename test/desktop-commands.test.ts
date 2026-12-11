@@ -30,6 +30,28 @@ function setup(reply: { ok: boolean; error?: string } = { ok: true }) {
 }
 const run = (t: ReturnType<typeof setup>, p: string) => t.table["work.open-path"]!.run({ id: 1, path: p }, {} as never) as Promise<{ path: string; opened: string }>;
 
+describe("/report screenshots", () => {
+  const ui = { origin: "ui" } as never;
+  it("desktop.capture forwards window.capture and returns its result", async () => {
+    const posted: HostMessage[] = [];
+    const bridge: DesktopBridge = new DesktopBridge((m) => {
+      posted.push(m);
+      if (m.type === "desktop") queueMicrotask(() => bridge.reply({ type: "desktopReply", id: m.id, ok: true, result: { shot: "2026-01-01-abcd1234.png", width: 10, height: 5 } }));
+    });
+    const table = desktopCommands({ desktop: bridge, notifier: {} as never, store: {} as never, workDirs: () => [], home: dir });
+    const rect = { x: 0, y: 0, width: 10, height: 5 };
+    expect(await table["desktop.capture"]!.run({ rect }, ui)).toEqual({ shot: "2026-01-01-abcd1234.png", width: 10, height: 5 });
+    expect(posted).toEqual([{ type: "desktop", id: 1, op: "window.capture", args: { rect } }]);
+    await expect(table["desktop.capture"]!.run({}, { origin: "cli" } as never)).rejects.toThrow(/only taken from the app/);
+  });
+  it("rejects bad screenshot names", async () => {
+    const t = setup();
+    for (const cmd of ["desktop.copy-shot", "desktop.reveal-shot"]) {
+      for (const shot of ["../x.png", "a/b.png", "a.b.png", "x"]) await expect(t.table[cmd]!.run({ shot }, ui)).rejects.toThrow(/screenshot's file name/);
+    }
+  });
+});
+
 describe("work.open-path", () => {
   it("opens a document with its app", async () => {
     fs.writeFileSync(path.join(dir, "r.html"), "x");

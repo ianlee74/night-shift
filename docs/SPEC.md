@@ -842,6 +842,19 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   carries `pipeline.analysis-data`, `models.prices` (compact price list, async) and `models.routing`,
   plus `editor`, so one combined change is offered; when the editor config can't be sent
   (too large, secret-shaped) the answer has `changesOff` instead.
+- **Reporting an issue** (`/report`, a skill of kind `report`) is another mode, exclusive with
+  designing. Each message is one `assistant.report-draft` call (write; one AI call, stage
+  `assistant`, task `default`, sharing `ask`'s lock) that returns a scrubbed structured draft and
+  `ready` (the AI's word, and `reportReady`). The AI still never writes: filing is
+  `assistant.report-file`, run only from the card's File issue button (it refuses any origin but
+  `ui`). It uses a `github` connection through `callAsOwner` (`list_labels`, `list_issue_types`,
+  `create_issue` on the fixed repo `REPORT_REPO`), keeps only `ALLOWED_LABELS` (`src/shared/report.ts`),
+  and uploads the screenshot with the connector's non-tool `uploadImage` (logged by the gateway as
+  `upload_image`) to the `report-screenshots` branch; an upload failure doesn't stop the filing.
+  Screenshots come from `desktop.capture` (main's `window.capture`, `capturePage` of the page area,
+  PNG plus a thumbnail in `<home>/reports`, pruned after 30 days); `desktop.copy-shot` and
+  `desktop.reveal-shot` serve the fallbacks. `assistant.report-context` and `assistant.report-shot`
+  are reads (the latter is never attached to an ask).
 - **Designing a pipeline** is a mode of an Assistant conversation, started by `/design-pipeline`
   (a skill of kind `design`) in the open conversation; by Pipelines → New pipeline → Describe it to the Assistant
   (`designInAssistant` in `lib.ts`, which the shell and the panel listen for) in a new one, unless
