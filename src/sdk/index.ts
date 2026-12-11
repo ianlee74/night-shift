@@ -313,7 +313,7 @@ export interface ProposedAction {
   connector: string;
   tool: string;
   input: unknown;
-  /** One line, shown on the approval: "Create issue 'Login fails' in reckless-realms". */
+  /** One line, shown on the approval: "Create issue 'Login fails' in harbor-lights". */
   summary: string;
   /** Add the tool's result (`{ref, url?, title?}`) to the work's links, with this role. */
   /** `undo` says how to reverse it on cancel; its input gets the result's `ref` unless it sets one. */

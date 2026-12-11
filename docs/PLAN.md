@@ -599,7 +599,7 @@ Designed for dozens to hundreds of items in flight: the home page shows exceptio
   - Five steps: **Watch → Understand → Do the work → Deliver → Follow up**. Each step's card reads as
     one sentence, and a generated summary of the whole pipeline sits at the top.
   - Clicking a step opens only its settings, with a one-line explanation.
-  - Routes read as "If it needs a code change in Reckless Realms → Code · RR builds it". The
+  - Routes read as "If it needs a code change in Harbor Lights → Code · HL builds it". The
     internal `type`/`target` names stay hidden; each kind of work comes from what builders
     describe.
   - Expected times sit under Advanced, with defaults.
@@ -646,7 +646,6 @@ Designed for dozens to hundreds of items in flight: the home page shows exceptio
    - `node:sqlite` check; empty renderer shell.
    - **New repo** at `C:\Code\ianlee74\night-shift`, for `ianlee74/night-shift`.
      - `apps/night-shift` history is carried over with `git subtree split`.
-     - The old code stays under `legacy/` for reference until milestone 6.
      - The owner creates the GitHub repo and pushes it; I don't.
      - `apps/night-shift` in ai-agents stays as it is (tag `night-shift-web-final`).
 2. **Core:**
@@ -682,7 +681,7 @@ Designed for dozens to hundreds of items in flight: the home page shows exceptio
 
 ## Standing rules kept
 - No pushes.
-- No writes to Reckless-Software repos while testing; imported workers start with automation off.
+- No writes to Example-Studio repos while testing; imported workers start with automation off.
 - Secrets and tokens are never logged.
 - Processes are spawned with argument arrays only.
 - The app stays generic: project rules live in connector or worker config or in the source system.

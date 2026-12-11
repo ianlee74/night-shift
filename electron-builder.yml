@@ -21,6 +21,11 @@ extraResources:
   - from: skills
     to: skills
     filter: ["**/*"]
+  # Night Shift's license and the third-party notices (npm run notices).
+  - from: LICENSE
+    to: LICENSE.txt
+  - from: THIRD-PARTY-NOTICES.md
+    to: THIRD-PARTY-NOTICES.md
 win:
   # The logo: build/icon.svg, rendered by scripts/render-icon.cjs and scripts/make-ico.py.
   icon: build/icon.ico

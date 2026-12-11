@@ -9,7 +9,7 @@ import { addWorktree, removeWorktree, repoDirName, safeBranch } from "../../src/
 import { makePR } from "./fakes.js";
 
 /**
- * The GitHub helpers ported from Night Shift 1, with their tests ported from legacy/test
+ * The GitHub helpers ported from Night Shift 1, with their tests ported too
  * (pure, ratelimit, worktrees).
  */
 
