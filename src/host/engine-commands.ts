@@ -892,8 +892,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.stop": {
       access: "write",
-      summary: "Stops a pipeline: nothing new comes in, and its items wait where they are.",
-      run: (a: { id: string }) => (e.setRunning(resolve("pipeline", a.id), false), { id: resolve("pipeline", a.id), running: false }),
+      summary: "Stops a pipeline: nothing new comes in, and its items wait where they are. It also lifts the pipeline's own pause, so Start alone runs it again.",
+      run: (a: { id: string }) => {
+        const id = resolve("pipeline", a.id);
+        const resumed = e.setRunning(id, false);
+        return { id, running: false, ...(resumed ? { resumed: true } : {}) };
+      },
     },
     "pipeline.pause": {
       access: "write",
