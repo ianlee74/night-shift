@@ -5,6 +5,8 @@ can do: decide, write somewhere, or check something) or a **provider** (a new AI
 are plain objects described by the SDK in [`src/sdk/index.ts`](../src/sdk/index.ts). How pipelines
 use them is in [PIPELINE-GRAPHS.md](PIPELINE-GRAPHS.md).
 
+New to this? Start with the tutorial [Write your first connector](tutorials/first-connector.md).
+
 ## Where modules live
 
 - **Folder modules:** `<home>\modules\<name>\index.mjs` (or `.js`, or `package.json`'s `main`).

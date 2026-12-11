@@ -1,7 +1,8 @@
-# Night Shift 2: specification
+# Night Shift: specification
 
-This describes how Night Shift 2 works as built. The design and its reasoning are in
-[PLAN.md](PLAN.md) and, for pipelines as graphs, [PIPELINE-GRAPHS.md](PIPELINE-GRAPHS.md). Where
+This describes how Night Shift works as built. A one-page overview is in
+[ARCHITECTURE.md](ARCHITECTURE.md); the design and its reasoning for pipelines as graphs are in
+[PIPELINE-GRAPHS.md](PIPELINE-GRAPHS.md). Where
 they differ, this file describes the code, and [Not built yet](#not-built-yet) lists the planned
 parts that are missing.
 
@@ -457,7 +458,9 @@ for a day per provider (`models.list --refresh`).
   - `ask` uses the Messages API with `output_config.format` (JSON schema). Constraints the API
     doesn't support (number ranges, string lengths, item limits) are removed from the schema sent
     and still checked when the answer is validated. Schemas with open maps are refused (`canAsk`).
-  - Refusals and answers cut off at `maxTokens` (default 16000) are reported as errors.
+  - Refusals and answers cut off at `maxTokens` (default 16000) are reported as errors. The
+    API's beta refusal fallbacks (retrying a refused request on another model server-side) aren't
+    sent: you choose the models through routing.
   - Optional `effort`. No thinking setting is sent, so each model uses its default.
   - Models come from the Models API, with capabilities from its metadata: structured outputs →
     `ask`, image input → `vision`, 500k+ input tokens → `long-context`. Retired models are left

@@ -1,8 +1,8 @@
-// An example notification channel for Night Shift 2: posts notices to an ntfy topic
+// An example notification channel for Night Shift: posts notices to an ntfy topic
 // (https://ntfy.sh or your own ntfy server), which pushes them to your phone.
 //
-// Any connector with a write tool `send` taking { text, title? } is a notification channel: it
-// appears in Settings → Notifications with a "Send test" button, and notice rules can use it.
+// Any connector with a write tool `send` taking { text, title? } is a notification channel: a
+// pipeline's action step can call it to send a notice.
 // Copy this folder into <Night Shift home>/modules/ and trust it with `ns module trust notify-channel`.
 
 /** Connector: one ntfy topic. The topic is a secret, because anyone who knows it can read it. */

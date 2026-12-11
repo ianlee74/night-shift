@@ -1,12 +1,12 @@
 # Night Shift: pipelines as graphs (design)
 
-Status: design talked through on 2026-12-06, not built. Points marked *(proposed)* weren't
-decided in that talk and are open to change. When it's built, [SPEC.md](SPEC.md)
-is rewritten to match and this file is folded into [PLAN.md](PLAN.md).
+Status: the design behind the graph engine, which is built; [SPEC.md](SPEC.md) describes the code
+as it is. The open points at the end are still to decide. Points marked *(proposed)* weren't
+decided and are open to change.
 
 ## Why
 
-Night Shift 2 moves every item through fixed stages: intake → triage → builder → outlet →
+The stage engine moved every item through fixed stages: intake → triage → builder → outlet →
 monitor. That is too rigid. Real work branches (a Slack mention may be a joke, a bug or nonsense),
 loops (rework), fans out (reply on Slack and send an email), and reuses the same work from
 different paths (bugs and features both need "implement a change"). Workers are also configured in
@@ -186,7 +186,7 @@ notifications for Needs you and failures stay as app behaviour.
 
 Pipelines export and import as YAML: triggers, steps (kind, function, config, fields, outputs),
 and edges. Secrets are listed by name, never value. The `night-shift-pipeline` skill is rewritten
-to design graphs. Existing Night Shift 2 pipelines aren't converted: we start fresh.
+to design graphs. Existing stage-engine pipelines aren't converted: we start fresh.
 
 A short example (part of the `ask-the-bot` sample in `samples/ask-the-bot.yaml`; the whole file is
 in the skill's catalog):
@@ -440,9 +440,7 @@ Still open:
       and modules can't add trigger kinds.
     - b. Records a function makes with `ctx.created` aren't echo-guarded (connector-tool actions
       are).
-    - c. `docs/examples/notes-demo` still exports a `kind: "worker"` module (now rejected) and
-      `docs/examples/notify-channel` points at Settings → Notifications.
-    - d. The catalog lists an `author` item field that isn't in `ITEM_FIELDS`.
+    - c. The catalog lists an `author` item field that isn't in `ITEM_FIELDS`.
 9. **Connectors and providers from folder modules** still run inside the app with full access.
    Sandboxing them too means running their intake and tools in a process of their own. Worth it?
 10. **Sandbox in the installed app:** the runner imports zod from the app's files. That works from
