@@ -563,8 +563,10 @@ const typeOfS = (s: JsonSchema) => (Array.isArray(s.type) ? s.type.find((t) => t
 function ListField({ label, help, items, value, fallback, onChange }: { label: string; help?: string; items: JsonSchema; value: unknown; fallback: unknown; onChange(v: unknown): void }) {
   const suggestions = useContext(Suggestions)[(items.suggest ?? unwrap(items).suggest) as string] ?? [];
   const fo = useContext(FieldOffers);
-  const set = Array.isArray(value);
-  const list = (set ? value : Array.isArray(fallback) ? fallback : []) as unknown[];
+  // One value saved on its own (a tool that takes one or several) is a list of one.
+  const given = Array.isArray(value) ? value : typeof value === "string" && value ? [value] : null;
+  const set = !!given;
+  const list = (given ? given : Array.isArray(fallback) ? fallback : []) as unknown[];
   const num = typeOfS(unwrap(items)) !== "string";
   const save = (xs: unknown[]) => onChange(xs.length || set ? xs : undefined);
   // The row an Add click just made: its box opens its suggestions at once. Cleared when it loses focus.

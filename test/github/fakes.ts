@@ -30,6 +30,8 @@ export class FakeGitHub {
   issueTypes = new Map<string, { name: string; description: string }[]>();
   /** Links between issues, each from the one the other is a parent of, blocks or is related to. */
   links: { relation: IssueRelation; from: string; to: string }[] = [];
+  /** Linking to this issue fails. */
+  failLink: string | null = null;
   /** Every call made through asGitHub(), by method name. */
   calls: string[] = [];
 
@@ -183,6 +185,7 @@ export class FakeGitHub {
       },
       async linkIssues(relation, from, to, replaceParent) {
         const [a, b] = [`${from.repo}#${from.number}`, `${to.repo}#${to.number}`];
+        if (b === self.failLink) throw new GitHubError("GitHub 422: Validation failed", 422);
         self.writes.push(`link ${a} ${relation} ${b}`);
         if (relation === "parent" && self.links.some((l) => l.relation === "parent" && l.from === a)) {
           if (!replaceParent) throw new GitHubError("GitHub 422: Sub-issue may only have one parent", 422);
