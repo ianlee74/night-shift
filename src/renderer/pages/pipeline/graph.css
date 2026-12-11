@@ -168,9 +168,9 @@
 .pc-sum .on {
   color: var(--accent);
 }
-.gc-live .run,
 .pc-sum .run,
-.pc-sum .ok {
+.pc-sum .ok,
+.gc-live .run {
   color: var(--ok);
   background: var(--ok-bg);
 }
