@@ -239,11 +239,13 @@ e.g. `result.state == 'MERGED'` → `merged`. While no rule holds, it checks aga
 A rework only carries your note from an Ask me (`{feedback}`), so a review asking for changes
 should go through an Ask me before it goes back to the build.
 
-## Example pipelines
+## Sample pipelines
 
-`ns example list` lists them; the YAML is in `ns call example.list --json`, or start from one on
-the Pipelines page. Both name their connections
-`github` (and `slack`), so make those first or change the ids.
+`ns example list` lists the samples and what each needs; `ns example show <id>` lists its
+questions and `ns example add <id> --project <p> --set name=value …` adds one. The YAML is in
+`ns call example.list --json`, or start from one on the Pipelines page (**Start from a sample**).
+They ask which connection, repo and checkout to use, so nothing is edited by hand. Two of them
+use GitHub: `issue-to-pr` and `ask-the-bot`; `stuck-prs` works with GitHub or Azure DevOps.
 
 - **`ask-the-bot`:** Slack questions and new GitHub issues (`{label: needs-triage}`). An AI triage with a
   read grant on GitHub checks App A reports against open issues and rates their severity. Severe

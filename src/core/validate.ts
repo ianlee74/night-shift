@@ -150,7 +150,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
   for (const t of p.triggers) {
     const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
     if (!t.connector && (t.kind === "connector" || t.tool)) err(`Trigger "${t.id}" needs a connection.`, t.id);
-    else if (!c) err(`Trigger "${t.id}" uses connection "${t.connector}", which doesn't exist.`, t.id);
+    else if (t.connector && !c) err(`Trigger "${t.id}" uses connection "${t.connector}", which doesn't exist.`, t.id);
     if (t.kind === "connector" && c && !c.trigger) err(`"${t.connector}" can't bring work in on its own; use a schedule trigger with one of its read tools.`, t.id);
     if (t.kind === "schedule") {
       if (!t.everySec && !t.at.length) err(`Schedule "${t.id}" needs "every" seconds or "at" times.`, t.id);

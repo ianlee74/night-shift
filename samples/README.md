@@ -1,0 +1,49 @@
+# Sample pipelines
+
+Each file here is one sample: an ordinary Night Shift pipeline file (`nightShift: 2`, `pipelines:`, an
+optional `connectors:`) plus a `sample:` block. The app lists them under Pipelines → New pipeline →
+**Start from a sample**, `ns example list` shows them, and the website can list them from these files.
+
+To add one: write `samples/<id>.yaml`, then run `npm run samples` (it bundles the files into
+`src/core/samples.generated.ts`; a test fails when that is out of date). `npm test` checks every sample.
+
+```yaml
+nightShift: 2
+sample:
+  title: Folder summarizer
+  description: New files in a folder get a short summary; you choose whether to save it next to the file.
+  team: everyone            # everyone | support | operations | development
+  order: 10                 # gallery order
+  advanced: false           # true puts it under Advanced, last
+  inputs:
+    - id: folder
+      kind: folder          # connection | channel | repo | checkout | folder | text
+      label: Folder to watch
+      help: A folder on this PC or a shared drive.
+connectors:
+  - { id: summaries-folder, name: "Folder to summarize", type: folder, enabled: true, config: { dir: "${folder}" } }
+pipelines:
+  - id: folder-summarizer
+    name: Folder summarizer
+    ...
+```
+
+## Rules
+
+- The sample's id is its file name, and equals `pipelines[0].id`. One pipeline per file; its `name` is the sample's title.
+- **Inputs** (the questions), each with `id`, `kind`, `label`, `help`, and optionally `optional`:
+  - `connection`: `types: [slack]`, or `codeHost: true` (GitHub or Azure DevOps). The answer is an existing connection's id.
+  - `channel`: `connection: <input id>` naming a Slack connection input. The answer is `#name` or a channel id.
+  - `repo`: `connection: <input id>` and `access: read|branch|push|pr|merge`, the access the pipeline needs. The answer is `owner/name`.
+  - `checkout`: `repo: <input id>`. The answer is the absolute path of that repo's local checkout. It goes into the project beside the repo, so it need not appear in the pipeline.
+  - `folder`: the absolute path of an existing folder.
+  - `text`: may have a `default`.
+- **Placeholders** are written `${input-id}`. They are filled in on the parsed document, in string values only, so paths and colons need no escaping. A string that is exactly `${x}` becomes the answer itself. Inside a flow mapping (`{ a: b }`), quote a value that has a placeholder. They avoid `{x}`, which is the item-field template.
+- Every `${x}` names a declared input, and every input is used (a checkout is used by the project). Nothing is hard-coded: every connection, repo, channel and `repo:` search term comes from an input or from the sample's own `connectors:`. Connections the sample makes get ids that aren't taken, with every reference rewritten.
+- **What it needs** is worked out from the pipeline: an AI step needs an AI provider, a `connection` input a connection of that type, a `folder` input a folder, a git workspace a repo with its checkout.
+- **Every action has an Ask me before it, on every path.** `test/samples.test.ts` walks the graph and fails otherwise. Writing a file into a watched folder counts as an action.
+- Prompts treat outside text as data. Leave `untrusted` unset, so public repos skip items from strangers.
+- Give every trigger and step `x` and `y`, so the canvas is tidy.
+- Quote a `help` or `description` that has `: ` or ` #` in it; YAML would read them as syntax.
+
+`test/e2e-samples.test.ts` runs the samples against fakes (a fake Slack and AI, Freshdesk and GitHub over local fakes): add a case there for a new one.

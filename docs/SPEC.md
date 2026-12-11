@@ -636,13 +636,23 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
 | `git-push` | action | Pushes the branch a git build made, never forcing. |
 
-**Examples** (`src/core/examples.ts`, `ns example list`): `ask-the-bot` (Slack and GitHub: jokes,
-duplicate checks, fixes and backlog tickets) and `stuck-prs` (a weekday schedule for PRs with
-merge conflicts).
+**Samples** (`samples/*.yaml`, `src/core/samples.ts`, `ns example list|show|add`): one pipeline file
+each, plus a `sample:` block with its title, team and the questions it asks. `${question}` in its
+strings is filled from the answers on the parsed document (`fillSample`), which also gives the
+pipeline and the sample's own connections ids that aren't taken. `npm run samples` bundles the files
+into `src/core/samples.generated.ts` (a test checks it is current; the host builds under Vite and
+`ns` runs under tsx, so neither reads the files at run time). `example.add` checks the answers (on
+disk too), works out the change to the project (a boundary gains the repo and connections; a project
+without one gets one only when the sample needs a repo's checkout for worktrees), checks the pipeline
+against the project as it would be, and imports through the same code as `pipeline.import`
+(`importDoc`) in one transaction; `dryRun` writes nothing. Every sample puts an Ask me before each
+action; `test/samples.test.ts` enforces it and `test/e2e-samples.test.ts` runs each against fakes.
+The format is in `samples/README.md`: `ask-the-bot`, `stuck-prs`, `folder-summarizer`,
+`support-reply-drafts`, `request-routing`, `weekly-digest` and `issue-to-pr`.
 
 ## 6. GitHub and Azure DevOps (code hosts)
 
-The GitHub connector, git workspaces, `git-push` and the examples are described in
+The GitHub connector, git workspaces, `git-push` and the samples are described in
 [GITHUB.md](GITHUB.md); the Azure DevOps connector in [AZURE-DEVOPS.md](AZURE-DEVOPS.md).
 
 Both are **code hosts** (`codeHost` on the connector type): one contract in

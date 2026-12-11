@@ -188,7 +188,7 @@ Pipelines export and import as YAML: triggers, steps (kind, function, config, fi
 and edges. Secrets are listed by name, never value. The `night-shift-pipeline` skill is rewritten
 to design graphs. Existing Night Shift 2 pipelines aren't converted: we start fresh.
 
-A short example (part of the `ask-the-bot` example in `src/core/examples.ts`; the whole file is
+A short example (part of the `ask-the-bot` sample in `samples/ask-the-bot.yaml`; the whole file is
 in the skill's catalog):
 
 ```yaml

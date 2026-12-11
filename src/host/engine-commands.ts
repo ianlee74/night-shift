@@ -1281,7 +1281,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           if (i.kind === "connection") {
             const c = s.getConfig("connector", v);
             if (!c) answerErrors[i.id] = "There is no such connection.";
-            else if (i.codeHost ? !e.registry.connectors.get(c.type)?.codeHost : !i.types?.includes(c.type)) answerErrors[i.id] = `${c.name} isn't a ${i.codeHost ? "GitHub or Azure DevOps" : (i.types ?? []).join(" or ")} connection.`;
+            else if (i.codeHost ? !e.registry.connectors.get(c.type)?.codeHost : !i.types?.includes(c.type)) answerErrors[i.id] = `${c.name} isn't a ${i.codeHost ? "GitHub or Azure DevOps" : (i.types ?? []).map((t) => e.registry.connectors.get(t)?.title ?? t).join(" or ")} connection.`;
           } else if (i.kind === "folder") {
             if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) answerErrors[i.id] = "That folder doesn't exist.";
           } else if (i.kind === "checkout") {
@@ -1330,7 +1330,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         }
         const planned: ProjectConfig = { ...(existing ?? { id: projectId!, name: newName! }), ...(workspace ? { workspace } : {}) };
 
-        const dry = !!a.dryRun || Object.keys(answerErrors).length > 0;
+        // With wrong answers nothing is checked or made: the answers come first.
+        if (Object.keys(answerErrors).length) return { pipeline: { id: filled.pipelineId, name: pipeline.name, yaml: stringifyYaml(filled.doc) }, problems: [], answerErrors, connectors: [], projectChange };
+        const dry = !!a.dryRun;
         const into = dry && newName ? undefined : projectId;
         const checkAs = workspace || newName ? planned : undefined;
         const result = dry
