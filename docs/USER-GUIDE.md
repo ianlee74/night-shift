@@ -457,7 +457,7 @@ Clicking an empty part without dragging clears the selection.
 
 #### Live
 
-Live shows where items are now: counts on each step (running, waiting, paused, needs you) and on
+Live shows where items are now: counts on each step (running in green, waiting in blue, paused and needs you in amber) and on
 each line. Hover a count over a step to see which items are there: each item's number and
 title, oldest first (up to 10, then "and N more"). The count is of branches, so an item that
 reached a Join along two lines counts twice and shows "×2". Select a step to see, under **Now**, what is at it, and over the last 30 days its
