@@ -239,13 +239,16 @@ export class Runs {
     data?: unknown;
     fields: Record<string, unknown>;
     first: { step: string; via: string }[];
+    /** How much its source text was trusted (see WorkRow.trust), and since when a person or a trusted label vouched for it. */
+    trust?: WorkRow["trust"];
+    approvedAt?: number | null;
   }): number {
     return this.store.tx(() => {
       const now = this.now();
       const r = this.db
         .prepare(
-          `INSERT INTO work (pipeline, origin_connector, origin_ref, origin_url, origin_data, title, description, stage, links, created_at, updated_at, stage_since, graph_version, fields, trigger, visits)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, '{}')`,
+          `INSERT INTO work (pipeline, origin_connector, origin_ref, origin_url, origin_data, title, description, stage, links, created_at, updated_at, stage_since, graph_version, fields, trigger, visits, trust, approved_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
         )
         .run(
           o.pipeline,
@@ -262,6 +265,8 @@ export class Runs {
           o.version,
           JSON.stringify(o.fields),
           o.trigger,
+          o.trust ?? null,
+          o.approvedAt ?? null,
         );
       const id = Number(r.lastInsertRowid);
       this.db.prepare("INSERT INTO stage_events (work_id, pipeline, stage, entered_at) VALUES (?, ?, 'running', ?)").run(id, o.pipeline, now);
@@ -396,6 +401,58 @@ export class Runs {
   }
   madeHere(pipeline: string, connector: string, ref: string): boolean {
     return !!this.db.prepare("SELECT 1 FROM created_refs WHERE pipeline = ? AND connector = ? AND ref = ?").get(pipeline, connector, ref);
+  }
+
+  // ── trust: where text came from ──
+
+  /** Records a person's OK (or a label's) for an item: it counts as vouched for from now on. */
+  setTrust(workId: number, trust: NonNullable<WorkRow["trust"]>, approvedAt: number | null) {
+    this.db.prepare("UPDATE work SET trust = ?, approved_at = ? WHERE id = ?").run(trust, approvedAt, workId);
+  }
+
+  /** The items whose actions made this ref, in any pipeline (what `created_refs` holds), with how trusted each was. */
+  madeFor(ref: string): { workId: number; trust: WorkRow["trust"]; approvedAt: number | null }[] {
+    const rows = this.db
+      .prepare("SELECT DISTINCT c.work_id AS workId, w.trust AS trust, w.approved_at AS approvedAt FROM created_refs c LEFT JOIN work w ON w.id = c.work_id WHERE c.ref = ?")
+      .all(ref) as { workId: number | null; trust: WorkRow["trust"]; approvedAt: number | null }[];
+    return rows.filter((r) => r.workId !== null) as { workId: number; trust: WorkRow["trust"]; approvedAt: number | null }[];
+  }
+
+  /**
+   * Successful calls of these tools whose result holds `"key":value` (the logged result is JSON), with
+   * when each was made and how trusted the item it was made for was. Calls made for no item have
+   * `workId: null` (the Assistant, a person acting).
+   */
+  callsMaking(tools: string[], key: string, value: string | number): { at: number; workId: number | null; trust: WorkRow["trust"]; approvedAt: number | null; input: string | null }[] {
+    const needle = `%${JSON.stringify(key)}:${JSON.stringify(value).replace(/([%_\\])/g, "\\$1")}%`;
+    return this.db
+      .prepare(
+        `SELECT t.at AS at, t.work_id AS workId, w.trust AS trust, w.approved_at AS approvedAt, t.input AS input
+         FROM tool_calls t LEFT JOIN work w ON w.id = t.work_id
+         WHERE t.ok = 1 AND t.tool IN (${tools.map(() => "?").join(",")}) AND t.result LIKE ? ESCAPE '\\' ORDER BY t.at`,
+      )
+      .all(...tools, needle) as { at: number; workId: number | null; trust: WorkRow["trust"]; approvedAt: number | null; input: string | null }[];
+  }
+
+  /** Night Shift's own `add_labels` calls that added this label to this ref (the ref as the tool gives it back, in full). */
+  labelledByUs(ref: string, label: string): { at: number; workId: number | null; trust: WorkRow["trust"]; approvedAt: number | null }[] {
+    return this.callsMaking(["add_labels"], "ref", ref).filter((c) => {
+      try {
+        const labels = (JSON.parse(c.input ?? "{}") as { labels?: unknown }).labels;
+        return Array.isArray(labels) && labels.includes(label);
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  /** Whether the trigger's last check searched a public repo; null before one did. */
+  triggerPublic(pipeline: string, trigger: string): boolean | null {
+    const r = this.db.prepare("SELECT public FROM trigger_state WHERE pipeline = ? AND trigger = ?").get(pipeline, trigger) as { public: number | null } | undefined;
+    return r?.public == null ? null : r.public === 1;
+  }
+  setTriggerPublic(pipeline: string, trigger: string, pub: boolean) {
+    this.db.prepare("INSERT INTO trigger_state (pipeline, trigger, public) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET public = excluded.public").run(pipeline, trigger, pub ? 1 : 0);
   }
 
   // ── numbers for the canvas and the overview ──

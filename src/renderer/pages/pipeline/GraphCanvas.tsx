@@ -270,10 +270,17 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
 function Countdown({ id, clocks }: { id: string; clocks: NonNullable<CanvasProps["clocks"]> }) {
   const now = useNow(1000);
   const c = countdown(clocks.triggers[id], { running: clocks.running, paused: clocks.paused, now });
-  if (!c) return null;
+  const sk = clocks.triggers[id]?.skipped;
+  if (!c && !sk?.count) return null;
   return (
     <div className="gc-live gc-clock" data-testid={`clock-${id}`} title={clocks.triggers[id]?.last ? `Last checked ${new Date(clocks.triggers[id]!.last!).toLocaleTimeString()}` : "Not checked yet"}>
-      <span className={c.tone || undefined}>{c.text}</span>
+      {c && <span className={c.tone || undefined}>{c.text}</span>}
+      {sk?.count ? (
+        <span className="warn" data-testid={`skipped-${id}`} title={sk.sample.map((x) => `${x.ref} by ${x.author}`).join("\n")}>
+          {c ? " · " : ""}
+          {sk.count} skipped: from people who can't write to the repo
+        </span>
+      ) : null}
     </div>
   );
 }

@@ -107,7 +107,7 @@ describe("Azure DevOps connector tools", () => {
     const c = (await impl.call("comment", { ref: "#7", body: "Looking <now>\nsoon" })) as { id: number; ref: string };
     expect(c.ref).toBe("Game#7");
     expect(f.items.find((w) => w.id === 7)!.comments[0]!.text).toBe("Looking &lt;now&gt;<br>soon");
-    expect(((await impl.call("list_comments", { ref: "Game#7" })) as { body: string }[])[0]!.body).toBe("Looking <now>\nsoon");
+    expect(((await impl.call("list_comments", { ref: "Game#7" })) as { comments: { body: string }[] }).comments[0]!.body).toBe("Looking <now>\nsoon");
     await impl.call("delete_comment", { ref: "Game#7", id: c.id });
     expect(f.items.find((w) => w.id === 7)!.comments).toEqual([]);
 
@@ -230,7 +230,7 @@ describe("Azure DevOps connector tools", () => {
     });
     const listed = (await impl.call("list_prs", { repo: "app" })) as { mergeable: string }[];
     expect(listed.map((p) => p.mergeable)).toEqual(["CONFLICTING"]);
-    expect(await impl.call("pr_reviews", { ref: `${A}#5` })).toEqual([{ id: 1, user: "rev@example.com", state: "APPROVED", body: "", submitted_at: null }]);
+    expect(await impl.call("pr_reviews", { ref: `${A}#5` })).toEqual({ reviews: [{ id: 1, user: "rev@example.com", state: "APPROVED", body: "", submitted_at: null }], withheld: 0 });
   });
 
   it("opens a pull request once, comments on it, approves, merges and deletes the branch", async () => {
@@ -241,9 +241,9 @@ describe("Azure DevOps connector tools", () => {
     expect(((await impl.call("create_pr", { head: "feature", title: "Fix", body: "" })) as { existing: boolean }).existing).toBe(true);
 
     const c = (await impl.call("comment", { ref: r.ref, body: "Ready" })) as { id: number };
-    expect(((await impl.call("list_comments", { ref: r.ref })) as { id: number; body: string }[]).map((x) => [x.id, x.body])).toEqual([[c.id, "Ready"]]);
+    expect(((await impl.call("list_comments", { ref: r.ref })) as { comments: { id: number; body: string }[] }).comments.map((x) => [x.id, x.body])).toEqual([[c.id, "Ready"]]);
     await impl.call("delete_comment", { ref: r.ref, id: c.id });
-    expect(await impl.call("list_comments", { ref: r.ref })).toEqual([]);
+    expect(await impl.call("list_comments", { ref: r.ref })).toEqual({ comments: [], withheld: 0 });
 
     await impl.call("approve_pr", { ref: r.ref });
     expect(f.prs.at(-1)!.reviewers).toEqual([{ id: "me-id", uniqueName: "bot@example.com", vote: 10 }]);

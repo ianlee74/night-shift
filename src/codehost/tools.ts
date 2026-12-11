@@ -120,7 +120,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "list_comments",
       access: "read",
-      description: `Lists an ${issue}'s or PR's conversation comments, oldest first. With access, says whether each commenter can write to the repo.`,
+      description: `Lists an ${issue}'s or PR's conversation comments, oldest first, as { comments, withheld }. With access, says whether each commenter can write to the repo. In a public repo, an AI step doesn't get comments by people who can't write to it (withheld counts them).`,
       input: (z) => z.object({ ref: z.string().min(3), access: z.boolean().optional() }),
     },
     {
@@ -138,7 +138,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     { name: "get_pr", access: "read", description: "Reads a pull request: branch, base, mergeability, checks, review decision.", input: (z) => z.object({ ref: z.string().min(3) }) },
     { name: "find_pr", access: "read", description: "Finds the open pull request from a branch of the repo.", input: (z) => z.object({ repo: z.string().optional(), branch: z.string().min(1) }) },
     { name: "list_prs", access: "read", description: "Lists open pull requests in a repo.", input: (z) => z.object({ repo: z.string().optional() }) },
-    { name: "pr_reviews", access: "read", description: "Lists a pull request's reviews, oldest first.", input: (z) => z.object({ ref: z.string().min(3) }) },
+    { name: "pr_reviews", access: "read", description: "Lists a pull request's reviews, oldest first, as { reviews, withheld }. In a public repo, an AI step doesn't get the text of reviews by people who can't write to it (withheld counts them).", input: (z) => z.object({ ref: z.string().min(3) }) },
     {
       name: "read_file",
       access: "read",

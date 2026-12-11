@@ -202,6 +202,14 @@ export const MIGRATIONS: string[] = [
                                                  (SELECT w.graph_version FROM work w WHERE w.id = tool_calls.work_id));
   CREATE INDEX IF NOT EXISTS graph_versions_hash ON graph_versions(pipeline, hash);
   `,
+  // 13: public repos. How much an item's source text was trusted when it was taken in (trusted,
+  // labelled, approved, untrusted; NULL: not checked, or taken before this), and when a person's OK
+  // (or a trusted person's label) vouched for it. Whether a trigger's last check searched a public repo.
+  `
+  ALTER TABLE work ADD COLUMN trust TEXT;
+  ALTER TABLE work ADD COLUMN approved_at INTEGER;
+  ALTER TABLE trigger_state ADD COLUMN public INTEGER;
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -314,6 +322,10 @@ export interface WorkRow {
   /** 1 while it counts toward its pipeline's `maxItems`: from a step starting until it waits only on the owner, or ends. */
   slot: number;
   cleaned: number;
+  /** How much its source text was trusted when taken in: trusted, labelled, approved, untrusted; null when not checked (or taken before the check existed). */
+  trust: "trusted" | "labelled" | "approved" | "untrusted" | null;
+  /** When a person's OK, or a trusted person's label, vouched for it. */
+  approved_at: number | null;
   created_at: number;
   updated_at: number;
   stage_since: number;

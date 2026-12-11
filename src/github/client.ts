@@ -64,6 +64,23 @@ export interface Issue {
   isPR?: boolean;
   /** The issue's type (Bug, Task, Feature…), or null with none. Only organizations' repos have types. */
   type?: string | null;
+  /** GitHub's `author_association`: the author's relation to the repo (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, FIRST_TIME_CONTRIBUTOR, FIRST_TIMER, NONE…). */
+  association?: string;
+  /** When it last changed (search results and the issues API give it). */
+  updated_at?: string;
+}
+
+/** Who added a label, and when: one `labeled` event of an issue or PR. */
+export interface LabelEvent {
+  label: string;
+  by: string;
+  at: string;
+}
+
+/** When the issue's or PR's text (title or body) was last edited on GitHub, and by whom. */
+export interface LastEdit {
+  editedAt: string | null;
+  editor: string | null;
 }
 
 /** The links Night Shift makes between issues, from the one that is blocked, the sub-issue, or either of two related. */
@@ -90,6 +107,8 @@ export interface Comment {
   user: string;
   /** Hidden in the thread (minimized as outdated, off-topic, resolved…). */
   minimized?: boolean;
+  /** GitHub's `author_association` for the commenter. */
+  association?: string;
 }
 
 export interface PullRequest {
@@ -122,6 +141,8 @@ export interface PullRequest {
 export interface Review {
   id: number;
   user: string;
+  /** GitHub's `author_association` for the reviewer. */
+  association?: string;
   state: string;
   body: string;
   submitted_at: string | null;
@@ -173,6 +194,10 @@ export interface GitHub {
   closePR(repo: string, n: number): Promise<void>;
   deleteComment(repo: string, id: number): Promise<void>;
   permission(repo: string, login: string): Promise<Permission>;
+  /** Who added each label on an issue or PR, newest event per label (from its events). */
+  labelEvents(repo: string, n: number): Promise<LabelEvent[]>;
+  /** When an issue's or PR's title or body was last edited, and by whom (GraphQL `lastEditedAt`, `editor`). */
+  lastEdit(repo: string, n: number): Promise<LastEdit>;
 
   listOpenPRs(repo: string): Promise<PullRequest[]>;
   getPR(repo: string, n: number): Promise<PullRequest>;
@@ -327,6 +352,8 @@ interface RestIssue {
   /** Search results: https://api.github.com/repos/owner/name */
   repository_url?: string;
   type?: { name: string } | null;
+  author_association?: string;
+  updated_at?: string;
 }
 
 function repoFromUrl(u: string | undefined): string | null {
@@ -349,6 +376,8 @@ function toIssue(repo: string, i: RestIssue): Issue {
     author: i.user?.login ?? "ghost",
     ...(i.pull_request ? { isPR: true } : {}),
     type: i.type?.name ?? null,
+    ...(i.author_association ? { association: i.author_association } : {}),
+    ...(i.updated_at ? { updated_at: i.updated_at } : {}),
   };
 }
 
@@ -667,7 +696,7 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       return toIssue(repo, await json<RestIssue>("GET", `/repos/${repo}/issues/${n}`));
     },
     async listComments(repo, n) {
-      const all = await paged<{ id: number; body: string; created_at: string; updated_at: string; user: { login: string } | null }>(
+      const all = await paged<{ id: number; body: string; created_at: string; updated_at: string; user: { login: string } | null; author_association?: string }>(
         `/repos/${repo}/issues/${n}/comments`,
       );
       if (!all.length) return [];
@@ -701,6 +730,7 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
         updated_at: c.updated_at,
         user: c.user?.login ?? "ghost",
         minimized: hidden.has(c.id),
+        ...(c.author_association ? { association: c.author_association } : {}),
       }));
     },
     async minimizeComment(repo, id) {
@@ -767,6 +797,33 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       permCache.set(key, { p, at: Date.now() });
       return p;
     },
+    async labelEvents(repo, n) {
+      // The newest `labeled` event per label says who added it last (a label taken off and put back counts from the put back).
+      const events = await paged<{ event: string; created_at: string; actor?: { login: string } | null; label?: { name: string } | null }>(`/repos/${repo}/issues/${n}/events`, 10);
+      const last = new Map<string, LabelEvent>();
+      for (const e of events) {
+        if (!e.label?.name) continue;
+        if (e.event === "labeled") last.set(e.label.name, { label: e.label.name, by: e.actor?.login ?? "ghost", at: e.created_at });
+        else if (e.event === "unlabeled") last.delete(e.label.name);
+      }
+      return [...last.values()];
+    },
+    async lastEdit(repo, n) {
+      const [owner, name] = split(repo);
+      const d = await gql<{ repository: { issueOrPullRequest: { lastEditedAt: string | null; editor: { login: string } | null } | null } | null }>(
+        `query($owner: String!, $name: String!, $n: Int!) {
+          repository(owner: $owner, name: $name) {
+            issueOrPullRequest(number: $n) {
+              ... on Issue { lastEditedAt editor { login } }
+              ... on PullRequest { lastEditedAt editor { login } }
+            }
+          }
+        }`,
+        { owner, name, n },
+      );
+      const x = d.repository?.issueOrPullRequest;
+      return { editedAt: x?.lastEditedAt ?? null, editor: x?.editor?.login ?? null };
+    },
 
     async listOpenPRs(repo) {
       const [owner, name] = split(repo);
@@ -825,8 +882,8 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       return d.repository.pullRequests.nodes.map((p) => toPR(repo, p)).find((p) => !p.isCrossRepository) ?? null;
     },
     async listReviews(repo, n) {
-      const all = await paged<{ id: number; user: { login: string } | null; state: string; body: string | null; submitted_at: string | null }>(`/repos/${repo}/pulls/${n}/reviews`, 3);
-      return all.map((r) => ({ id: r.id, user: r.user?.login ?? "ghost", state: r.state, body: r.body ?? "", submitted_at: r.submitted_at }));
+      const all = await paged<{ id: number; user: { login: string } | null; state: string; body: string | null; submitted_at: string | null; author_association?: string }>(`/repos/${repo}/pulls/${n}/reviews`, 3);
+      return all.map((r) => ({ id: r.id, user: r.user?.login ?? "ghost", state: r.state, body: r.body ?? "", submitted_at: r.submitted_at, ...(r.author_association ? { association: r.author_association } : {}) }));
     },
     async submitReview(repo, n, o) {
       await json("POST", `/repos/${repo}/pulls/${n}/reviews`, { event: o.event, ...(o.body ? { body: o.body } : {}) });

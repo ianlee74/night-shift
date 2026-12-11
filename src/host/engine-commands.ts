@@ -12,7 +12,7 @@ const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item
 import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js";
 import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
-import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step } from "../core/graph.js";
+import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step, type Trigger } from "../core/graph.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import type { WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
@@ -301,7 +301,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const moduleTypes = () => {
     const r = e.registry;
     return [
-      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), itemData: m.itemData ?? null, pipelineSchema: schemaOf(m.pipelineSchema), codeHost: m.codeHost ?? null, wholeResults: !!m.wholeResults, hideable: !!m.hideable, tools: m.toolList ? m.toolList().map(toolInfo) : null })),
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), itemData: m.itemData ?? null, pipelineSchema: schemaOf(m.pipelineSchema), codeHost: m.codeHost ?? null, wholeResults: !!m.wholeResults, trustGate: !!m.trustGate, hideable: !!m.hideable, tools: m.toolList ? m.toolList().map(toolInfo) : null })),
       ...[...r.functions.values()].map((m) => ({ kind: "function" as const, name: m.name, title: m.title, description: m.description, step: m.step, outputs: m.outputs, writes: m.writes ?? {}, secrets: [] as string[], secretHelp: {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];
@@ -1132,7 +1132,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const id = resolve("pipeline", a.id);
         const before = s.listWork({ pipeline: id, limit: 1 })[0]?.id ?? 0;
         await e.checkNow(id);
-        const problem = [...e.attention.entries()].find(([k]) => k.startsWith(`trigger:${id}:`))?.[1]?.text;
+        // Items skipped for who wrote them (`:untrusted`) are a note, not a failed check.
+        const problem = [...e.attention.entries()].find(([k]) => k.startsWith(`trigger:${id}:`) && !k.endsWith(":untrusted"))?.[1]?.text;
         if (problem) throw new CommandFailure("failed", problem);
         return { new: s.listWork({ pipeline: id }).filter((w) => w.id > before).length };
       },
@@ -1255,15 +1256,23 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "trigger.preview": {
       access: "read",
-      summary: "What a connection trigger would take in now, without taking anything: {connector, query, pipeline?} gives {count, items} (the first few). Uses the pipeline's project limits when it's saved.",
-      run: async (a: { connector: string; query?: unknown; pipeline?: string; limit?: number }) => {
+      summary: "What a connection trigger would take in now, without taking anything: {connector, query, pipeline?, untrusted?} gives {count, items} (the first few). Uses the pipeline's project limits when it's saved. Each item says what the trigger would do with it (take, skip or ask), and why, when its author can't write to the repo.",
+      run: async (a: { connector: string; query?: unknown; pipeline?: string; limit?: number; untrusted?: "skip" | "ask" | "take" }) => {
         const id = resolve("connector", a.connector);
         const pipeline = a.pipeline && s.getConfig("pipeline", a.pipeline) ? a.pipeline : undefined;
         const impl = await e.gateway.instance(id, pipeline);
         if (!impl.intake) throw bad("This connection can't be watched.");
         const r = await impl.intake.poll(a.query ?? {}, null);
-        const items = r.items.slice(0, Math.min(a.limit ?? 8, 50)).map((i) => ({ ref: i.ref, title: i.title, url: i.url ?? null, data: i.data ?? null }));
-        return { count: r.items.length, items };
+        const t = { untrusted: a.untrusted } as Trigger;
+        const gates = r.items.map((i) => e.gate({} as PipelineConfig, t, i));
+        const items = r.items.slice(0, Math.min(a.limit ?? 8, 50)).map((i, n) => ({
+          ref: i.ref,
+          title: i.title,
+          url: i.url ?? null,
+          data: i.data ?? null,
+          ...(i.trust ? { wouldDo: gates[n]!.mode, ...(gates[n]!.reason && gates[n]!.mode !== "take" ? { because: gates[n]!.reason } : {}) } : {}),
+        }));
+        return { count: r.items.length, skipped: gates.filter((g) => g.mode === "skip").length, items };
       },
     },
     "connector.test-message": {

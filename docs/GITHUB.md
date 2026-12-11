@@ -79,7 +79,7 @@ contents; if it fails the issue is still filed without the image.
   (at most 300 a search). A poll says it is `complete` only when no search was cut off (300
   matches, or GitHub's `incomplete_results`); the type has `wholeResults`, so a trigger can run an
   issue again when it leaves its search and comes back (`whenBack`, see SPEC). Items carry `data` with `kind` (`issue` or `pr`), `repo`, `number`,
-  `labels`, `assignees`, `author`, `state` and, for an issue, `type` (the module's `itemData` describes them; the trigger
+  `labels`, `assignees`, `author`, `association`, `trusted`, `state` and, for an issue, `type` (the module's `itemData` describes them; the trigger
   panel and the rule editor list them). They are a snapshot from when the item was taken in, so a
   rule can sort on `data.labels contains '…'` instead of one trigger per label.
   A trigger still saved with the old `queue` or `prs: "maintenance"` stops with an error saying
@@ -125,7 +125,55 @@ contents; if it fails the issue is still filed without the image.
   the PR closed, the comment deleted. `create_pr` returns a PR that's already open for the branch
   instead of making a second one; that one isn't undone.
 - **Untrusted text:** issue and PR text is written by outsiders. Prompts get it as item fields
-  marked as data, not instructions.
+  marked as data, not instructions. On public repos there is more: see the next section.
+
+## Public repos and trust
+
+On a public repo anyone can open, edit or comment on an issue. The connector (`trustGate: true`)
+tells the engine who wrote each item; the engine decides (`trustOf`/`gate` in `src/core/engine.ts`,
+generic: any connection type with `trustGate` that returns `trust` gets it). Azure DevOps sets
+neither, so nothing changes there. SECURITY.md has the user-facing threat model; the user guide's
+"Public repos and who can write" has the rules in plain words.
+
+- **Facts per item** (`IntakeItem.trust`, `src/connectors/github.ts` `trustOf`): `public` (`GET
+  /repos/{repo}` → `private`, cached an hour; a repo that can't be read counts as public),
+  `author`, `authorTrusted` (the issues API's `author_association` is `OWNER`, `MEMBER` or
+  `COLLABORATOR`; otherwise `permission()` is admin, maintain or write), `self` (the author is the
+  connection's own login: `viewer()`, or the App's `<slug>[bot]`), `association`, `textHash`
+  (sha256 of title and body, short), `actsAsOwner` (not a GitHub App sign-in).
+  For an author who can't write, and a search that needs labels (the `label:` conditions, read with
+  `parseSearch`), it also reads `GET /repos/{repo}/issues/{n}/events` for who added each required
+  label last (`labelEvents`), cached per issue and `updated_at`, and, when one is by someone who can
+  write (or the connection itself), the last edit (`lastEdit`: GraphQL `lastEditedAt` and
+  `editor`). If events or the edit can't be read, labels never make an item trusted. Items have no
+  `version`: edits are noticed only through `textHash`, and `changedItems` stays inert.
+- **The decision** (`gate`): an item is trusted when (1) its author can write and isn't the
+  connection itself; (2) it is by the connection itself and Night Shift didn't make it from untrusted
+  text (`created_refs` and the `create_issue` calls in `tool_calls`); or (3) every label the search
+  requires was last added by someone who can write, or by Night Shift's own sign-in for an item that
+  was trusted or OK'd when it did (`add_labels` calls in `tool_calls`, joined to `work.trust` and
+  `approved_at`; no call on record is the owner's hand with `gh` or a token, unknown with an App), and
+  the issue wasn't edited after the last of those labels. Otherwise the trigger's `untrusted`
+  (`skip`, `ask`, `take`; unset: `skip` when `trust.public`, else `take`) applies. `skip` returns
+  before `markSeen`, so the item is taken later if labelled. `ask` makes the item held with a needs
+  of type `trust` (**Take it** / **Skip**).
+- **Stored:** `work.trust` (`trusted`, `labelled`, `approved`, `untrusted`, or NULL: not checked or
+  taken before this) and `work.approved_at`. A person's OK (**Take it**, or any Ask me answered for
+  the item) sets `approved`. `trigger_state.public` records what the last check saw, for the canvas
+  warning (`checkPipeline` warns on an explicit `take`, or a schedule on a code host, that reaches an
+  agent with a git workspace or an action without an Ask me).
+- **Tool reads** get `CallCtx.origin` (the Gateway fills it from the work id): the snapshot title and
+  body, `trust`, `approvedAt`, `takenAt`, and `tainted()` for Night Shift's own comments and issues.
+  On a public repo, with an origin that isn't itself `untrusted`: `list_comments` and `pr_reviews`
+  drop what people who can't write wrote (`{comments, withheld}`, `{reviews, withheld}`), `get_issue`
+  and `get_pr` give no body for another issue by such a person, and give the saved text with
+  `editedSinceOk` for the item's own issue edited after the OK. Without an origin nothing is
+  withheld and such text is marked `trusted: false`. Titles in list and search results are not held
+  back.
+- **Issue templates** (#137): a template must not auto-apply a label that feeds a build pipeline.
+  GitHub applies it as the author or its own automation, not as a person who can write.
+- **Provenance depends on the logs.** `tool_calls` and `created_refs` aren't pruned. If retention ever
+  does, move this to a table written by the gateway on `add_labels`.
 
 ## Git workspaces (agent builds)
 

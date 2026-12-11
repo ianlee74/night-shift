@@ -131,3 +131,39 @@ describe("validator", () => {
     expect(graphHash(a)).toBe(graphHash(b));
   });
 });
+
+describe("text from people who can't write to a public repo", () => {
+  const gctx = (vis: "public" | "private" | "unknown"): CheckContext => ({
+    connectors: new Map([["gh", { type: "github", replyable: true, trigger: true, codeHost: true, trustGate: true }]]),
+    functions: new Map(),
+    repoVisibility: () => vis,
+  });
+  const AGENT = { id: "fix", name: "Fix", kind: "build", mode: "agent", prompt: "fix {body}", workspace: { type: "git", connector: "gh", repo: "o/app" } };
+  const WRITE = { id: "lab", name: "Label", kind: "action", connector: "gh", tool: "add_labels", input: { ref: "{ref}", labels: ["x"] } };
+  const ASK = { id: "ok", name: "OK?", kind: "ask", question: "Go?", outputs: ["yes"] };
+  const make = (trigger: Record<string, unknown>, steps: unknown[], edges: { from: string; output?: string; to: string }[]) =>
+    PipelineConfig.parse({ id: "p", name: "P", triggers: [{ id: "in", kind: "connector", connector: "gh", query: { search: "repo:o/app label:x" }, ...trigger }], steps, edges });
+  const warns = (p: PipelineConfig, c: CheckContext) => checkPipeline(p, c).filter((x) => x.level === "warning" && /can't write to/.test(x.message));
+
+  it("warns where an explicit Take them reaches an agent that edits files, or a write, with no Ask me", () => {
+    const p = make({ untrusted: "take" }, [AGENT, WRITE], [{ from: "in", to: "fix" }, { from: "fix", output: "done", to: "lab" }]);
+    const w = warns(p, gctx("public"));
+    expect(w.map((x) => x.at)).toEqual(expect.arrayContaining(["fix", "lab"]));
+    expect(w.find((x) => x.at === "fix")!.message).toMatch(/can come from people who can't write to o\/app, and reach this agent, which edits files, without an Ask me/);
+    expect(w.find((x) => x.at === "lab")!.message).toMatch(/this action, which writes,/);
+    expect(warns(p, gctx("unknown")).length).toBe(2);
+  });
+
+  it("doesn't warn behind an Ask me, with Skip or Ask first, left unset, or on a private repo", () => {
+    const behind = make({ untrusted: "take" }, [ASK, AGENT], [{ from: "in", to: "ok" }, { from: "ok", output: "yes", to: "fix" }]);
+    expect(warns(behind, gctx("public"))).toEqual([]);
+    for (const untrusted of ["skip", "ask", undefined]) expect(warns(make({ untrusted }, [AGENT], [{ from: "in", to: "fix" }]), gctx("public"))).toEqual([]);
+    expect(warns(make({ untrusted: "take" }, [AGENT], [{ from: "in", to: "fix" }]), gctx("private"))).toEqual([]);
+  });
+
+  it("warns for a schedule on a code host that reads issue text, not for one that lists repos", () => {
+    const sched = (tool: string) => make({ kind: "schedule", everySec: 3600, tool, items: "", key: "{number}" }, [AGENT], [{ from: "in", to: "fix" }]);
+    expect(warns(sched("list_issues"), gctx("unknown")).map((x) => x.at)).toEqual(["fix"]);
+    expect(warns(sched("account_repos"), gctx("unknown"))).toEqual([]);
+  });
+});

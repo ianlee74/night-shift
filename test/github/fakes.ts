@@ -1,4 +1,4 @@
-import { GitHubError, type Comment, type GitHub, type Issue, type IssueRelation, type Permission, type PullRequest, type Review } from "../../src/github/client.js";
+import { GitHubError, type Comment, type LabelEvent, type GitHub, type Issue, type IssueRelation, type Permission, type PullRequest, type Review } from "../../src/github/client.js";
 
 /**
  * In-memory GitHub for tests, adapted from Night Shift 1's. Only what the
@@ -34,6 +34,14 @@ export class FakeGitHub {
   failLink: string | null = null;
   /** Every call made through asGitHub(), by method name. */
   calls: string[] = [];
+  /** Repos that are private (the others are public). */
+  privateRepos = new Set<string>();
+  /** `labeled` events by issue, oldest first. addLabels adds one by the signed-in login (or `labelActor`). */
+  events = new Map<string, LabelEvent[]>();
+  /** The last edit of an issue's text. */
+  edits = new Map<string, { editedAt: string; editor: string }>();
+  /** Who the next addLabels calls are, in the events. Left out: the signed-in login. */
+  labelActor: string | null = null;
 
   constructor(readonly login = "bot") {
     this.perms.set(login, "admin");
@@ -52,6 +60,8 @@ export class FakeGitHub {
       url: `https://github.com/${repo}/issues/${number}`,
       body: `Body of ${number}`,
       author: "reporter",
+      association: "OWNER",
+      updated_at: new Date(Date.UTC(2026, 0, number)).toISOString(),
       ...o,
     };
     this.issues.set(`${repo}#${number}`, i);
@@ -64,12 +74,34 @@ export class FakeGitHub {
     return pr;
   }
 
-  /** Adds a comment as `user` at `at` (defaults: the bot, now). */
-  comment(repo: string, n: number, body: string, user = this.login, at = this.clock()): Comment {
-    const c: Comment = { id: this.nextId++, body, created_at: at.toISOString(), updated_at: at.toISOString(), user };
+  /** Adds a comment as `user` at `at` (defaults: the bot, now), with the commenter's association (default OWNER). */
+  comment(repo: string, n: number, body: string, user = this.login, at = this.clock(), association = "OWNER"): Comment {
+    const c: Comment = { id: this.nextId++, body, created_at: at.toISOString(), updated_at: at.toISOString(), user, association };
     const k = `${repo}#${n}`;
     this.comments.set(k, [...(this.comments.get(k) ?? []), c]);
     return c;
+  }
+
+  /** Someone adds a label: a `labeled` event by `by` at `at`. */
+  label(repo: string, n: number, label: string, by: string, at = this.clock()) {
+    const k = `${repo}#${n}`;
+    const i = this.issues.get(k);
+    if (i) {
+      i.labels = [...new Set([...i.labels, label])];
+      i.updated_at = at.toISOString();
+    }
+    const pr = this.pr(repo, n);
+    if (pr) pr.labels = [...new Set([...pr.labels, label])];
+    this.events.set(k, [...(this.events.get(k) ?? []), { label, by, at: at.toISOString() }]);
+  }
+
+  /** Someone edits an issue's body (and so its updated_at). */
+  edit(repo: string, n: number, body: string, by: string, at = this.clock()) {
+    const k = `${repo}#${n}`;
+    const i = this.issues.get(k)!;
+    i.body = body;
+    i.updated_at = at.toISOString();
+    this.edits.set(k, { editedAt: at.toISOString(), editor: by });
   }
 
   bodies(repo: string, n: number): string[] {
@@ -99,6 +131,7 @@ export class FakeGitHub {
         body: p.body,
         author: p.author,
         isPR: true,
+        association: "OWNER",
       };
     }
     throw new Error(`no issue ${repo}#${n}`);
@@ -117,7 +150,7 @@ export class FakeGitHub {
         return self.app ? { name: `${self.app}[bot]`, email: `41+${self.app}[bot]@users.noreply.github.com` } : null;
       },
       async repo(repo) {
-        return { full_name: repo, default_branch: "main", private: false, permissions: { admin: true, push: true, pull: true } };
+        return { full_name: repo, default_branch: "main", private: self.privateRepos.has(repo), permissions: { admin: true, push: true, pull: true } };
       },
       async fileText(repo, p, ref) {
         return self.files.get(`${repo}@${ref}:${p}`) ?? null;
@@ -213,6 +246,10 @@ export class FakeGitHub {
       },
       async addLabels(repo, n, labels) {
         self.writes.push(`label+ ${repo}#${n} ${labels.join(",")}`);
+        const had = self.issues.get(`${repo}#${n}`)?.labels ?? self.pr(repo, n)?.labels ?? [];
+        for (const l of labels) if (!had.includes(l)) self.events.set(`${repo}#${n}`, [...(self.events.get(`${repo}#${n}`) ?? []), { label: l, by: self.labelActor ?? self.login, at: self.clock().toISOString() }]);
+        const touched = self.issues.get(`${repo}#${n}`);
+        if (touched) touched.updated_at = self.clock().toISOString();
         const i = self.issues.get(`${repo}#${n}`);
         if (i) i.labels = [...new Set([...i.labels, ...labels])];
         const pr = self.pr(repo, n);
@@ -249,6 +286,15 @@ export class FakeGitHub {
       async permission(_repo, login) {
         return self.perms.get(login) ?? "none";
       },
+      async labelEvents(repo, n) {
+        const last = new Map<string, LabelEvent>();
+        for (const e of self.events.get(`${repo}#${n}`) ?? []) last.set(e.label, e);
+        return [...last.values()].filter((e) => self.issue(repo, n).labels.includes(e.label));
+      },
+      async lastEdit(repo, n) {
+        const e = self.edits.get(`${repo}#${n}`);
+        return { editedAt: e?.editedAt ?? null, editor: e?.editor ?? null };
+      },
       async listOpenPRs(repo) {
         return self.prs.filter((p) => p.repo === repo && p.state === "OPEN").map((p) => structuredClone(p));
       },
@@ -277,7 +323,7 @@ export class FakeGitHub {
       async submitReview(repo, n, o) {
         self.writes.push(`review ${repo}#${n} ${o.event}`);
         const k = `${repo}#${n}`;
-        self.reviews.set(k, [...(self.reviews.get(k) ?? []), { id: self.nextId++, user: self.login, state: o.event === "APPROVE" ? "APPROVED" : "COMMENTED", body: o.body ?? "", submitted_at: self.clock().toISOString() }]);
+        self.reviews.set(k, [...(self.reviews.get(k) ?? []), { id: self.nextId++, user: self.login, state: o.event === "APPROVE" ? "APPROVED" : "COMMENTED", body: o.body ?? "", submitted_at: self.clock().toISOString(), association: "OWNER" }]);
         const pr = self.pr(repo, n);
         if (pr && o.event === "APPROVE") pr.reviewDecision = "APPROVED";
       },
