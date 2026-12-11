@@ -33,3 +33,11 @@ is regenerated with `npm run skill:catalog`; a test fails when it is stale.
 Other docs to keep in step: `docs/SPEC.md` (how it works, for developers),
 `docs/PIPELINE-GRAPHS.md` (the graph design), `docs/GITHUB.md`, `docs/WRITING-MODULES.md`,
 `README.md`.
+
+## Typecheck before you push
+
+`npm test` runs vitest, which strips types without checking them, so a change can pass every test
+and still fail CI. CI runs `npm run typecheck` (both `tsconfig.node.json` and `tsconfig.web.json`)
+before the tests. **Run `npm run typecheck` and `npm test` before every commit you push, and fix
+any type errors first.** Common errors: a relative import without its `.js` extension, a call that
+doesn't match an SDK signature, and a test object missing a required field.
