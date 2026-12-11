@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { releaseTagProblem } from "../src/shared/release.js";
+import { changelogSection, plainVersionProblem, releaseTagProblem } from "../src/shared/release.js";
 
 const root = path.join(import.meta.dirname, "..");
 const read = (f: string) => fs.readFileSync(path.join(root, f), "utf8");
@@ -31,6 +31,29 @@ describe("releaseTagProblem", () => {
   });
 });
 
+describe("changelogSection", () => {
+  const log = "# Changelog\n\n## [2.0.1] - 2026-02-01\n\nFixed it.\n\n## [2.0.0]\n\nFirst.\n- a\n\n## [1.0.0]\n\nOld.\n\n## [3.0.0]\n";
+  it("finds a section, with or without a date, and stops at the next heading", () => {
+    expect(changelogSection(log, "2.0.0")).toBe("First.\n- a");
+    expect(changelogSection(log, "2.0.1")).toBe("Fixed it.");
+  });
+  it("returns null for a missing section and empty for an empty one", () => {
+    expect(changelogSection(log, "9.9.9")).toBeNull();
+    expect(changelogSection(log, "3.0.0")).toBe("");
+  });
+  it("has notes for the package.json version", () => {
+    const v = JSON.parse(read("package.json")).version as string;
+    expect(changelogSection(read("CHANGELOG.md"), v)).toBeTruthy();
+  });
+});
+
+describe("plainVersionProblem", () => {
+  it("accepts plain X.Y.Z", () => expect(plainVersionProblem("1.99.0")).toBeNull());
+  it("rejects anything else", () => {
+    for (const v of ["", "v1.99.0", "1.99", "1.99.0-beta.1", "01.0.0"]) expect(plainVersionProblem(v), v).not.toBeNull();
+  });
+});
+
 describe("workflows", () => {
   it("CI runs typecheck and tests on PRs and main, on Windows", () => {
     const w = workflow(".github/workflows/ci.yml");
@@ -50,9 +73,41 @@ describe("workflows", () => {
     const build = s.findIndex((x) => /electron-(vite|builder)/.test(x.run ?? ""));
     expect(check).toBeGreaterThanOrEqual(0);
     expect(check).toBeLessThan(build);
-    const always = s.filter((x) => x.run?.includes("--publish always"));
-    expect(always).toHaveLength(1);
-    expect(always[0]!.if).toContain("== 'push'");
+    expect(s.filter((x) => x.run?.includes("--publish always"))).toHaveLength(0);
+    const create = s.filter((x) => x.run?.includes("gh release create") && x.if?.includes("== 'push'"));
+    expect(create).toHaveLength(1);
+    const at = s.indexOf(create[0]!);
+    expect(at).toBeGreaterThan(s.findIndex((x) => x.run?.includes("release:signatures")));
+    expect(at).toBeGreaterThan(s.findIndex((x) => x.run?.includes("release:smoke")));
+  });
+
+  it("Release is signed, scoped to the release environment and keeps no npm cache", () => {
+    const w = workflow(".github/workflows/release.yml");
+    const job = Object.values<any>(w.jobs)[0];
+    expect(job.environment).toBe("release");
+    expect(w.permissions["id-token"]).toBe("write");
+    const s = steps(w);
+    const node = s.find((x) => x.uses?.startsWith("actions/setup-node@")) as any;
+    expect(node.with.cache).toBeUndefined();
+    const build = s.find((x) => x.run?.includes("electron-builder"))!;
+    expect(build.run).toContain("forceCodeSigning=true");
+    expect(build.run).toContain("azureSignOptions.publisherName");
+    expect(w.on.workflow_dispatch.inputs.target.options).toEqual(["dry-run", "unsigned", "test-feed"]);
+    // GH_TOKEN only on the steps that upload or check
+    for (const x of s as any[]) if (x.env?.GH_TOKEN) expect(x.run).toMatch(/gh release/);
+  });
+
+  it("every action is pinned to a commit SHA", () => {
+    for (const f of fs.readdirSync(path.join(root, ".github/workflows")).filter((n) => /\.ya?ml$/.test(n))) {
+      for (const s of steps(workflow(`.github/workflows/${f}`))) {
+        if (s.uses) expect(s.uses, `${f}: ${s.uses}`).toMatch(/@[0-9a-f]{40}$/);
+      }
+    }
+  });
+
+  it("Dependabot keeps the actions fresh", () => {
+    const d = parse(read(".github/dependabot.yml"));
+    expect(d.updates.map((u: any) => u["package-ecosystem"])).toContain("github-actions");
   });
 
   it("nothing else publishes", () => {

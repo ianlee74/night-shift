@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to Night Shift. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and versions are plain `X.Y.Z`. Add a line under the next version for every change a user can see.
+
+## [2.0.0]
+
+The first public release.
+
+### Added
+
+- **Pipelines as graphs.** Draw triggers, steps and lines on a canvas; steps sort, build, write,
+  watch, ask you, wait or join, and every write is an action step you can see.
+- **Connectors** for a folder, Freshdesk, Slack, GitHub, Azure DevOps, email, MCP servers and the web.
+- **AI providers**, with model choice and cost records.
+- **Sample pipelines**, starting with the Folder summarizer.
+- **Setup wizard** in the installer, with an AI programs page that checks for Claude Code and Codex
+  and never installs them for you.
+- **`ns` command line** for everything the app does, on your PATH after install.
+- **Update Now**: installed apps check GitHub Releases and update on your say-so.
+- **Trust gate**: new pipelines arrive stopped, test items stop before every action, and failed steps
+  and approvals come to you.
+- **Code-signed installer.** Releases are signed and checked before they are published.

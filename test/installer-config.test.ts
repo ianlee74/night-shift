@@ -56,6 +56,17 @@ describe("installer", () => {
     expect(code).not.toMatch(/inetc|NSISdl|download|install\.ps1|npm install|ExecWait|ExecShellWait/i);
   });
 
+  it("stays unsigned in the config: signing is release-only, from the workflow", () => {
+    const text = read("electron-builder.yml");
+    expect(text).not.toMatch(/azureSignOptions|signtoolOptions|forceCodeSigning/);
+  });
+
+  it("pins the build tools to exact versions", () => {
+    const pkg = JSON.parse(read("package.json")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
+    const all = { ...pkg.dependencies, ...pkg.devDependencies };
+    for (const n of ["electron-builder", "electron-vite", "electron-updater"]) expect(all[n], n).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
   it("has programs.nsh up to date (run `npm run installer:programs`)", () => {
     expect(read("build/programs.nsh")).toBe(programsNsh().replace(/\r\n/g, "\n"));
   });

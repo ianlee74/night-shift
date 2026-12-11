@@ -1,60 +1,114 @@
 # Releasing Night Shift
 
 For the maintainer. Releases are published only by `.github/workflows/release.yml`, when a `vX.Y.Z`
-tag is pushed. Installed apps update from the GitHub Release.
+tag is pushed. The workflow builds and signs the installer, verifies it, and only then uploads it.
+Installed apps update from the GitHub Release.
 
-## Before releasing
+## Every release
 
-- Run the one test that talks to the real Claude Code. It isn't part of `npm test`: it checks the
-  model-list handshake and that a bad key gives `signed_out`.
-
-  ```powershell
-  $env:CLAUDE_LIVE = "1"; npx vitest run test/claude-live.test.ts
-  ```
-
-- Run `npm run e2e`: it builds the app and drives it with Playwright.
-
-## Steps
-
-1. Set the version: `npm version 2.0.0 --no-git-tag-version`. Commit it, then open and merge the PR.
-2. Tag the merged commit on `main`: `git tag v2.0.0` and `git push origin v2.0.0`.
-3. Watch Actions → Release. It checks the tag, typechecks, tests, builds and publishes the GitHub
-   Release with the installer, blockmap and `latest.yml`. Installed apps pick it up within about
-   6 hours.
-4. To try the build without publishing, run Actions → Release → **Run workflow**. The installer is
-   attached to the run as an artifact.
-5. The first release from `2.0.0-dev.*`: dev builds don't update to it by themselves, so install it
-   by hand once.
-6. If a release fails after publishing: delete the release and the tag, fix, bump the version, and
-   tag again. Never re-tag the same version once installs may have taken it.
+1. Add the notes to `CHANGELOG.md` under `## [X.Y.Z]` (optionally ` - YYYY-MM-DD`). They become the
+   release body. `npm run release:check -- vX.Y.Z` fails without them.
+2. Set the version: `npm version X.Y.Z --no-git-tag-version`. Commit it, then open and merge the PR.
+3. Optional, before tagging: run the one test that talks to the real Claude Code
+   (`$env:CLAUDE_LIVE = "1"; npx vitest run test/claude-live.test.ts`) and `npm run e2e`.
+4. Tag the merged commit on `main`: `git tag vX.Y.Z` and `git push origin vX.Y.Z`.
+5. Watch Actions → Release. Installed apps pick the release up within about 6 hours.
+6. If a release fails before publishing, nothing is public: fix it on `main` and push the tag again
+   only if no release exists. If it fails after publishing: delete the release and the tag, fix,
+   bump the version, and tag again. Never re-tag a version once installs may have taken it.
+7. Dev builds (`2.0.0-dev.*`) don't update to 2.0.0 by themselves: install it by hand once.
 
 ## What the workflow does
 
-On a `v*` tag it runs, in order, on `windows-latest`:
+On a `v*` tag, on `windows-latest`, in the `release` environment:
 
-1. **Tag check:** `npm run release:check -- vX.Y.Z` fails unless the tag matches `package.json`'s
-   version. You can run it yourself first.
-2. `npm run typecheck` and `npm test`.
-3. `npm run installer:programs`, then the electron-vite build.
-4. **Publish:** `electron-builder --win --publish always` uploads the installer
-   (`Night-Shift-Setup-<version>.exe`), its blockmap and `latest.yml`.
-5. **`npm run installer:check`:** confirms no vendor SDK or program (Claude Code, Codex) is shipped
-   in the installer.
-6. **Release check:** the release must have all three assets and must not be a draft or a
-   prerelease.
+1. `npm ci`, then `npm run release:check -- vX.Y.Z`: plain tag, equals the `package.json` version,
+   non-empty changelog section.
+2. **Check signing is set up:** fails with a plain message if a repository variable is missing.
+3. Typecheck, tests, `npm run installer:programs`, `electron-vite build`.
+4. `azure/login` (OIDC), then `electron-builder --win --publish never` with the signing overrides and
+   `forceCodeSigning=true`. An unsigned build fails.
+5. `npm run installer:check`: no vendor SDK or program, and `resources/app-update.yml` has the feed
+   and the `publisherName`.
+6. `npm run release:signatures`: every `.exe` in `dist/win-unpacked` and the installer is Valid,
+   signed by `SIGN_PUBLISHER` and timestamped.
+7. `npm run release:smoke`: silent install, files, PATH, signatures, silent uninstall.
+8. `gh release create --verify-tag` with the installer, blockmap, `latest.yml` and the changelog
+   notes, then a check that the release has all three and isn't a draft or prerelease.
 
-**Run workflow** (`workflow_dispatch`) does the same without publishing and uploads the installer as
-the `night-shift-installer` artifact, kept 14 days.
+**Run workflow** (Actions → Release → Run workflow) has a `target`:
 
-## Local builds
+| Target | Does |
+| --- | --- |
+| `dry-run` (default) | Signed build and all checks. No upload. The installer is an artifact for 14 days. |
+| `unsigned` | No signing, no signature checks, no upload. Exercises the build, `installer:check` and the smoke install. Works before the signing account exists. |
+| `test-feed` | Signed, built as the plain `version` input (like `1.99.0`), and uploaded to `ianlee74/night-shift-test-feed`. |
 
-- `npm run dist`: the installer into `dist/`.
-- `npm run dist:dir`: an unpacked app into `dist/`, faster.
+Locally, `npm run dist` builds unsigned into `dist/` and never publishes; `npm run dist:dir` is the
+faster unpacked build.
 
-Neither ever publishes.
+## One-time setup
 
-## Not signed yet
+The signing service is **Azure Trusted Signing** (now called Artifact Signing), which electron-builder
+supports natively. Check Microsoft's current pages for eligibility, pricing, the exact role name and
+how certificates renew; this file doesn't repeat them.
 
-The installer isn't code-signed, so Windows SmartScreen warns on first run. Signing is tracked in
-issue #138; remove this note and the SmartScreen lines in the README and the quick start when it's
-done.
+1. **Account and identity.** Create a Trusted Signing account in Azure and complete identity
+   validation (it can take days). Create a certificate profile. Note the account endpoint, account
+   name, profile name and the certificate subject's **CN exactly as issued**.
+2. **App registration.** In Microsoft Entra ID create an app registration with a federated
+   credential for GitHub Actions: organization `ianlee74`, repository `night-shift`, entity type
+   Environment, name `release` (subject `repo:ianlee74/night-shift:environment:release`). Assign it
+   Microsoft's certificate-profile signer role on the Trusted Signing account.
+3. **GitHub environment.** Settings → Environments → `release`. Deployment branches and tags: `main`
+   and tag pattern `v*` only.
+4. **Repository variables** (Settings → Secrets and variables → Actions → Variables; none are
+   secrets): `SIGN_ENDPOINT`, `SIGN_ACCOUNT`, `SIGN_PROFILE`, `SIGN_PUBLISHER` (the CN),
+   `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`.
+5. **Test feed.** Create the public repo `ianlee74/night-shift-test-feed` with one commit (a README),
+   and a fine-grained personal access token with **Contents: write** on that repo only. Save it as
+   the `release` environment secret `TEST_FEED_TOKEN`.
+
+If the first signed dry run shows the OIDC login can't sign (the TrustedSigning module needs an
+environment credential), add the app's client secret as the `release` environment secret
+`AZURE_CLIENT_SECRET` and pass it, with `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`, as `env` on the
+**Build and sign** step only.
+
+## First release checklist
+
+All runs are from `main` (the environment allows nothing else), so fixes land as follow-up PRs.
+
+1. Run `target: unsigned`. Fix anything that breaks (build, `installer:check`, smoke install).
+2. Finish setup above. Run `target: dry-run`. Watch three things: the TrustedSigning module install,
+   that the OIDC session signs, and the `publisherName` in `app-update.yml`.
+3. Run `test-feed` with `1.99.0`. On a clean Windows machine (Windows Sandbox or a fresh VM) check:
+   SmartScreen and the publisher; the wizard pages (Welcome, Install, AI programs, Finish) with
+   neither, one or both programs installed; first run and the program check; the Folder summarizer
+   sample; `ns status` in a new terminal; PowerShell tab completion. Confirm the file name,
+   `latest.yml` and the installed app's version all say `1.99.0`.
+4. Run `test-feed` with `1.99.1`. On the same machine restart the app, confirm **Update Now**
+   appears and the update installs and relaunches. Then uninstall and check the folder, the PATH
+   entry and the shortcuts are gone while app data is kept.
+5. In a small PR, add the publisher's name to the README and user guide, decide whether to keep the
+   SmartScreen sentence, and optionally add the date to the changelog heading.
+6. Tag `v2.0.0` on `main` and push it. Confirm the release has the signed `.exe`, the `.blockmap` and
+   `latest.yml`, and that `releases/latest` works.
+
+Test-feed releases don't affect real installs; delete them or leave them.
+
+## Supply chain
+
+- Every action is pinned to a commit SHA; Dependabot proposes updates weekly.
+- `electron-builder`, `electron-vite` and `electron-updater` are exact versions.
+- The `TrustedSigning` PowerShell module is installed by electron-builder at build time and can't be
+  pinned that way (`-MinimumVersion -Force` takes the latest). This is an accepted risk. To close it,
+  switch to a `win.signtoolOptions.sign` hook that calls a module saved with
+  `Save-Module -RequiredVersion`.
+
+## Keep the publisher the same
+
+`publisherName` is the certificate CN only, set from `SIGN_PUBLISHER`. Installed apps accept an
+update only if it's validly signed with that CN, so renewals keep working as long as the CN stays
+the same. **Changing the signing identity or CN later breaks updates for every existing install**:
+they would have to reinstall by hand. If you must change it, ship a release signed with the old
+identity that still accepts the new one first, or tell users to reinstall.
