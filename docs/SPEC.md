@@ -348,6 +348,18 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
 No model ids are built into the core. Providers list their models at run time; the list is cached
 for a day per provider (`models.list --refresh`).
 
+- **Project accounts** (`workspace.providers`, `AiGateway.restrict`): the project of a call is its
+  pipeline's, else `meta.project`. When the project lists accounts, `route()` drops candidates
+  outside the list before trying any (not added to `skipped`, so no failover mark, no daily cap,
+  no wait). With an override (step model, worker provider) naming only outside accounts it
+  throws; otherwise fallbacks are filtered too. With no override and nothing left, the project's
+  accounts (in listed order, default models) are used, except for a job turned off or an opt-in
+  job (`advisor`). Held accounts make the work wait; nothing falls back outside the project.
+  Resumed sessions are pinned only to an owner the project allows. `chainFor(task, project)`
+  gives the advisor check its restricted chain. `Engine.check` reports a step Model outside the
+  project as an error. Calls with no project (provider test, script writer, Assistant without a
+  project, `ai.decide`) stay global. A removed account stays in the list (fail closed).
+
 - **Prices and versions** (`src/providers/price-pages.ts`): the vendors' model endpoints carry no
   prices, so `listModels` also reads the vendor's price page (Anthropic's pricing page; TypeSafe's
   models page) and sets `price` and `priceFrom: "vendor"`. When the page can't be read (or has no

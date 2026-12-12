@@ -41,6 +41,21 @@ export function notAllowedMessage(p: ProjectConfig, connectorName: string) {
   return `The project ${p.name} can't use ${connectorName}. Add it to the project in Settings → Projects, or move the pipeline to another project.`;
 }
 
+/** The AI accounts a project is limited to, or null when it isn't limited (no workspace, or an empty list). */
+export function allowedProviders(p: ProjectConfig | undefined): string[] | null {
+  const l = p?.workspace?.providers;
+  return l && l.length ? l : null;
+}
+
+export function providerAllowed(p: ProjectConfig | undefined, id: string): boolean {
+  const l = allowedProviders(p);
+  return !l || l.includes(id);
+}
+
+export function providerNotAllowedMessage(p: ProjectConfig, name: string, allowedNames: string[]) {
+  return `The project ${p.name} can't use ${name}: its AI accounts are ${allowedNames.join(", ")}. Change the step's Model, or the project's AI accounts in Settings → Projects.`;
+}
+
 /** What a project's pipelines use of a connection that can be narrowed (GitHub: its repos and their access). */
 export function connectorUse(p: ProjectConfig | undefined, connector: string): { repos: { repo: string; access: RepoAccess; path?: string; defaultBranch?: string }[] } | undefined {
   if (!p?.workspace) return undefined;

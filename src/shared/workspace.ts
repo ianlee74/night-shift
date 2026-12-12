@@ -5,6 +5,8 @@ export interface Workspace {
   repos: { connector: string; repo: string; access: Access; path?: string; defaultBranch?: string }[];
   folders: { path: string; write: boolean }[];
   connectors: string[];
+  /** AI accounts the project's work may use. Empty or missing: any. */
+  providers?: string[];
   worktrees: { where: "data" | "beside" | "folder"; folder?: string; branchPrefix?: string; setup?: string; max?: number; keepFailedDays?: number; required?: boolean };
   env: Record<string, string>;
   shell: string[];
@@ -40,5 +42,5 @@ export function seedWorkspace(pipelines: SeedPipeline[], known: KnownCheckouts =
     for (const s of p.steps ?? [])
       if ((s.workspace?.type === "git" || s.workspace?.type === "repo") && s.workspace.connector && s.workspace.repo && !repos.some((r) => r.connector === s.workspace!.connector && r.repo.toLowerCase() === (s.workspace as { repo: string }).repo.toLowerCase()))
         repos.push({ connector: s.workspace.connector, repo: s.workspace.repo, access: merges.has(s.workspace.connector) ? "merge" : s.workspace.type === "repo" ? "read" : "pr", ...known[s.workspace.repo.toLowerCase()] });
-  return { repos, folders: [], connectors: [...used], worktrees: { where: "data" }, env: {}, shell: [] };
+  return { repos, folders: [], connectors: [...used], providers: [], worktrees: { where: "data" }, env: {}, shell: [] };
 }

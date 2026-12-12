@@ -90,6 +90,7 @@ Codex processes that reach connector tools through the MCP bridge. See
 - AI steps only read. Every write is an action step you can see on the canvas, usually with an
   Ask me before it.
 - A step can use only the connections it is granted, and a read grant can't call a write tool.
+- AI calls go only to the project's AI accounts, when it lists any.
 
 See [SPEC §1](SPEC.md#1-model), [§8](SPEC.md#8-processes-cli-and-security) and
 [SECURITY.md](../SECURITY.md).

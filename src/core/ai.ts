@@ -4,7 +4,8 @@ import path from "node:path";
 import { z, type ZodType } from "zod";
 import { BudgetBook, fmtUsd, periodStart, type BudgetState } from "./budgets.js";
 import type { AskResult, Capability, ImageRequest, ImageResult, LimitWindow, ModelInfo, ModelPref, Price, ProviderError, ProviderImpl, ProviderRunRequest, ProviderStatus, RunEvent, RunResult, SchemaFactory, Usage } from "../sdk/index.js";
-import type { ProviderConfig } from "./config.js";
+import type { ProjectConfig, ProviderConfig } from "./config.js";
+import { allowedProviders, providerNotAllowedMessage } from "./projects.js";
 import { switchBackOf, migrateChains, type ChainStep } from "./chains.js";
 import { secretName, type Secrets } from "./gateway.js";
 import type { Registry } from "./modules.js";
@@ -22,6 +23,11 @@ import type { Store } from "./store.js";
  * ones were held (limit, budget, sign-in) stands in for the first held one: the call is marked as
  * failover for it, and the step's daily cap applies. An override that's held falls back to the
  * job's chain the same way.
+ *
+ * A project that lists AI accounts (workspace.providers) filters the candidates first: accounts it
+ * can't use are dropped (not held, so no failover marks), and nothing falls back outside it. If the
+ * job's chain has none of them, the project's accounts are used with their default models (never
+ * for a job turned off or an opt-in job). An override naming an outside account is an error.
  *
  * When a provider reports a usage limit, the provider instance is paused (persisted) until the
  * reset time, and calls fail fast until then. A sign-in problem holds calls until a status check
@@ -134,6 +140,13 @@ export type Choice = ChainStep;
 /** A candidate: a chain step, or (`fallback`) one of the job's steps after an override, used only while the override is held. */
 interface Cand extends ChainStep {
   fallback?: boolean;
+}
+
+/** The candidates of a project-limited call, and a note when they are the project's own accounts. */
+interface Restricted {
+  list: Cand[];
+  note?: string;
+  project?: ProjectConfig;
 }
 
 /** Who asks, for routing: the owner's overrides and the module's preference. */
@@ -619,6 +632,41 @@ export class AiGateway {
     return !!list && list.length === 0;
   }
 
+  /** The project a call is made for: its pipeline's, else the one the call names. */
+  private projectOf(meta: CallMeta): ProjectConfig | undefined {
+    const id = meta.pipeline ? this.store.getConfig("pipeline", meta.pipeline)?.project : meta.project;
+    return id ? this.store.getConfig("project", id) : undefined;
+  }
+
+  /** A job's chain as the project sees it: only the project's accounts (the whole chain when it lists none). */
+  chainFor(task: string, project?: string): Choice[] {
+    const p = project ? this.store.getConfig("project", project) : undefined;
+    const allowed = allowedProviders(p);
+    const c = this.chain(task);
+    return allowed ? c.filter((x) => allowed.includes(x.provider)) : c;
+  }
+
+  /** `candidates`, limited to the project's AI accounts (see the routing note at the top). */
+  private restrict(task: string, r: RouteReq, meta: CallMeta): Restricted {
+    const project = this.projectOf(meta);
+    const allowed = allowedProviders(project);
+    const list = this.candidates(task, r);
+    if (!allowed || !project) return { list };
+    const name = (id: string) => this.store.getConfig("provider", id)?.name ?? id;
+    const ok = (c: Cand) => allowed.includes(c.provider);
+    const overridden = !!r.provider || (r.overrides ?? []).some((o) => (o?.[task] ?? o?.default)?.length);
+    if (overridden) {
+      const own = list.filter((c) => !c.fallback);
+      const bad = own.find((c) => !ok(c));
+      if (own.length && !own.some(ok)) throw new Error(providerNotAllowedMessage(project, name(bad!.provider), allowed.map(name)));
+      return { list: list.filter(ok), project };
+    }
+    const kept = list.filter(ok);
+    if (kept.length || this.isOff(task) || OPT_IN_TASKS.includes(task)) return { list: kept, project };
+    const own = allowed.filter((id) => this.store.getConfig("provider", id));
+    return { list: own.map((id) => ({ provider: id })), note: "the project's account; no job choice is in the project", project };
+  }
+
   /** The ranked candidates for a call, before availability checks. */
   candidates(task: string, r: RouteReq = {}): Cand[] {
     const providers = new Set(this.store.listConfig("provider").map((p) => p.id));
@@ -662,9 +710,10 @@ export class AiGateway {
   private async route(kind: CallKind, task: string, r: RouteReq, meta: CallMeta, jsonSchema?: object, skills = false): Promise<Picked & { reason: string }> {
     const scope = this.scopeBlocked(meta.pipeline, meta.project);
     if (scope) throw scope;
-    const list = this.candidates(task, r);
+    const { list, note, project } = this.restrict(task, r, meta);
     if (!list.length) {
       if (this.isOff(task)) throw new Error(`"${task}" is turned off in Settings → AI`);
+      if (project && allowedProviders(project)) throw new Error(`No AI account of the project ${project.name} can do "${task}": none of its accounts is set up, or the job has none of them. Check the project's AI accounts in Settings → Projects and the job's choice in Settings → AI.`);
       const all = this.store.listConfig("provider");
       throw new Error(all.length ? `No account is chosen for "${task}": choose one for Most work in Settings → AI` : "No AI provider is set up");
     }
@@ -685,7 +734,8 @@ export class AiGateway {
       if (!got) continue;
       const failoverFrom = heldBy && heldBy !== got.cfg.id ? heldBy : undefined;
       const label = `${got.cfg.name}${got.model ? ` / ${got.model}` : ""}`;
-      return { ...got, ...(failoverFrom ? { failoverFrom } : {}), reason: failoverFrom ? `${label}, failing over because ${why()}` : skipped.length ? `${label}, because ${why()}` : `${label} (first choice)` };
+      const tag = note ? ` (${note})` : "";
+      return { ...got, ...(failoverFrom ? { failoverFrom } : {}), reason: failoverFrom ? `${label}${tag}, failing over because ${why()}` : skipped.length ? `${label}${tag}, because ${why()}` : note ? `${label}${tag}` : `${label} (first choice)` };
     }
     // Held choices make the step wait (no retry is used up); the soonest one to clear sets when.
     const blocks = skipped.flatMap((s) => (s.block ? [s.block] : []));
@@ -858,7 +908,13 @@ export class AiGateway {
     let pinned = false;
     if (owner?.failoverFrom && !this.blocked(owner.provider)) {
       const task = meta.task ?? "build";
-      const stay = this.candidates(task, rr).find((s) => s.provider === owner.provider);
+      let cands: Cand[] = [];
+      try {
+        cands = this.restrict(task, rr, meta).list;
+      } catch {
+        // an override outside the project: route() below reports it
+      }
+      const stay = cands.find((s) => s.provider === owner.provider);
       // Kept on its stand-in: that step's account and model, nothing else.
       if (!switchBackOf(stay ? [stay] : [], owner.provider)) {
         routeReq = { overrides: [{ [task]: [{ provider: stay!.provider, ...(stay!.model ? { model: stay!.model } : {}) }] }], only: true };
