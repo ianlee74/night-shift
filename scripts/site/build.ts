@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import crypto from "node:crypto";
 import path from "node:path";
 import { SAMPLES } from "../../src/core/samples.js";
 import { guidePages, readGuide } from "./guide.js";
@@ -23,7 +24,9 @@ export function transcript(vtt: string): string {
 function mediaOf(dir: string): Media {
   const has = (f: string) => fs.existsSync(path.join(dir, f));
   const vtt = has("demo.vtt") ? transcript(fs.readFileSync(path.join(dir, "demo.vtt"), "utf8")) : "";
-  return { video: has("demo.mp4") || has("demo.webm"), mp4: has("demo.mp4"), webm: has("demo.webm"), captions: vtt, poster: has("demo-poster.png") };
+  const videoFile = has("demo.webm") ? "demo.webm" : has("demo.mp4") ? "demo.mp4" : null;
+  const videoVersion = videoFile ? crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, videoFile))).digest("hex").slice(0, 12) : "";
+  return { video: !!videoFile, mp4: has("demo.mp4"), webm: has("demo.webm"), videoVersion, captions: vtt, poster: has("demo-poster.png"), controlShot: has("shots/needs-you.png") };
 }
 
 const write = (out: string, file: string, text: string | Buffer) => {

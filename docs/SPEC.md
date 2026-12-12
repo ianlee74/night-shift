@@ -677,8 +677,9 @@ into `src/core/samples.generated.ts` (a test checks it is current; the host buil
 disk too), works out the change to the project (a boundary gains the repo and connections; a project
 without one gets one only when the sample needs a repo's checkout for worktrees), checks the pipeline
 against the project as it would be, and imports through the same code as `pipeline.import`
-(`importDoc`) in one transaction; `dryRun` writes nothing. Every sample puts an Ask me before each
-action; `test/samples.test.ts` enforces it and `test/e2e-samples.test.ts` runs each against fakes.
+(`importDoc`) in one transaction; `dryRun` writes nothing. Every sample except Folder organizer
+puts an Ask me before each action. Folder organizer moves clear matches automatically and asks
+when uncertain; `test/samples.test.ts` checks this and `test/e2e-samples.test.ts` runs each against fakes.
 The format is in `samples/README.md`: `ask-the-bot`, `stuck-prs`, `folder-summarizer`,
 `support-reply-drafts`, `request-routing`, `weekly-digest` and `issue-to-pr`.
 
@@ -920,7 +921,7 @@ resolver:
   `WINGET_TOKEN` (a classic PAT) to open a PR in `microsoft/winget-pkgs`. The manifest is
   `nullsoft`, user scope, default `/S` switches, so a winget install shows no pages and doesn't start
   the app. winget and the updater agree on the version because the uninstall key
-  (`HKCU\...\Uninstall\<UUIDv5(appId)>`) never changes and every install, including an in-app
+  (`HKCU\...\Uninstall\<UUIDv5(appId)>`, DisplayName `Night Shift` from `nsis.uninstallDisplayName`) never changes and every install, including an in-app
   update, rewrites its `DisplayVersion`. `winget upgrade` closes a running app (the installer's
   `/SD IDOK` prompt) and doesn't restart it. `release:smoke` checks exit code 0, `DisplayVersion`
   against `latest.yml`, and prints the `ProductCode` for the manifest.

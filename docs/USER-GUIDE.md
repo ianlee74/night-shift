@@ -97,8 +97,9 @@ live branch is at.
   either: it only asks the Advisor job's model a question.
 - **Every write is an action step:** a reply, a comment, a new issue, a push, a pull request, a
   message. You can see each one on the canvas.
-- **Every sample puts an Ask me before each action**, on every path, so nothing is written outside
-  Night Shift until a person says so (see [Making a pipeline](#making-a-pipeline)).
+- **Most samples put an Ask me before each action**, on every path. Folder organizer moves clear
+  matches automatically within its chosen folder and asks when the AI is uncertain (see
+  [Making a pipeline](#making-a-pipeline)).
 - A monitor's connection is read only too.
 
 So the canvas shows every place a pipeline can change something. Put an **Ask me** step before
@@ -422,13 +423,20 @@ The starting points:
   again gives the second copy its own id (`stuck-prs-2`) and its own connections, so a second
   **Folder summarizer** watches its own folder.
 
-  Every sample puts an **Ask me** before each action that writes outside Night Shift (a reply, a
-  post, a ticket, a file, a push), on every path. The samples:
+  Every sample except Folder organizer puts an **Ask me** before each action that writes outside
+  Night Shift (a reply, a post, a ticket, a file, a push), on every path. Folder organizer moves
+  clear matches automatically within its chosen folder and asks when the AI is uncertain.
+  The samples:
   - `folder-summarizer` (**Folder summarizer**, Everyone): asks for **Folder to watch** and makes a
     Folder connection for it. Each file in the folder gets a five-point summary by an AI Work step; an
     Ask me shows it ("Save this summary next to …?"), and only on **save** is it written next to the
     file as its name plus `.summary.md`. Needs only an AI provider. At Start it takes in every file
     already in the folder, so use an empty or small folder.
+  - `folder-organizer` (**Folder organizer**, Everyone): asks for **Folder to organize**. Files at the
+    top of that folder go through an AI Decide step and clear matches move automatically into Documents, Spreadsheets, or
+    Notes. An uncertain file opens an Ask me with those destinations or **leave**. It needs an AI provider, never
+    overwrites an existing file, and its trigger only watches the folder's top level. Start with a
+    small folder so you can review the first run.
   - `support-reply-drafts` (**Support reply drafts**, Support): asks for a **Freshdesk connection**
     and **Which tickets** (a Freshdesk search, default `status:2`, the open tickets; Freshdesk turns
     support email into tickets). An AI Work step drafts a reply, reading the ticket's earlier

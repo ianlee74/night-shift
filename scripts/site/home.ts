@@ -11,8 +11,10 @@ export interface Media {
   video: boolean;
   webm: boolean;
   mp4: boolean;
+  videoVersion: string;
   captions: string;
   poster: boolean;
+  controlShot: boolean;
 }
 
 function dial(): string {
@@ -51,7 +53,7 @@ ${a.chats.map((c, i) => `<div class="asst" id="ask-p${i}" role="tabpanel" aria-l
 
 function video(m: Media): string {
   if (!m.video) return "";
-  return `<section aria-labelledby="demo"><div class="wrap"><h2 id="demo">${esc(HOME.demo.title)}</h2><figure class="card demo"><video controls preload="metadata" ${m.poster ? 'poster="media/demo-poster.png"' : ""}>${m.webm ? '<source src="media/demo.webm" type="video/webm">' : ""}${m.mp4 ? '<source src="media/demo.mp4" type="video/mp4">' : ""}${m.captions ? '<track kind="captions" src="media/demo.vtt" srclang="en" label="English" default>' : ""}</video><figcaption>${esc(HOME.demo.caption)}</figcaption>${m.captions ? `<details class="transcript"><summary>Read the transcript</summary><p>${esc(m.captions)}</p></details>` : ""}</figure></div></section>`;
+  return `<section aria-labelledby="demo"><div class="wrap"><h2 id="demo">${esc(HOME.demo.title)}</h2><figure class="card demo"><video controls preload="metadata" ${m.poster ? 'poster="media/demo-poster.png"' : ""}>${m.webm ? `<source src="media/demo.webm?v=${m.videoVersion}" type="video/webm">` : ""}${m.mp4 ? `<source src="media/demo.mp4?v=${m.videoVersion}" type="video/mp4">` : ""}${m.captions ? '<track kind="captions" src="media/demo.vtt" srclang="en" label="English">' : ""}</video><figcaption>${esc(HOME.demo.caption)}</figcaption>${m.captions ? `<details class="transcript"><summary>Read the transcript</summary><p>${esc(m.captions)}</p></details>` : ""}</figure></div></section>`;
 }
 
 export function homePage(release: Release, media: Media): Page {
@@ -75,7 +77,7 @@ export function homePage(release: Release, media: Media): Page {
 ${assistant()}
 <section aria-labelledby="how"><div class="wrap"><div class="eyebrow">${esc(HOME.how.eyebrow)}</div><h2 id="how">${esc(HOME.how.title)}</h2><ol class="steps">${HOME.how.steps.map((s) => `<li><span class="pill" aria-hidden="true">${esc(s.n)}</span><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></li>`).join("")}</ol></div></section>
 <section aria-labelledby="control"><div class="wrap feed"><div><div class="eyebrow">${esc(HOME.control.eyebrow)}</div><h2 id="control">${esc(HOME.control.title)}</h2><ul class="ticks">${HOME.control.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>
-<div><h3>${esc(HOME.log.title)}</h3><p class="note">${esc(HOME.log.lead)}</p><div class="log" role="table" aria-label="Example activity log (made up)">${HOME.log.rows.map((r) => `<div role="row"><time role="cell">${esc(r.time)}</time><span role="cell">${esc(r.what)} <span class="muted">· ${esc(r.kind)}</span></span><span role="cell">${tag(r.ai)}</span></div>`).join("")}</div></div></div></section>
+<div>${media.controlShot ? '<figure class="control-shot"><img src="media/shots/needs-you.png" alt="Night Shift asks where to move an uncertain file" loading="lazy"><figcaption>A sample run with made-up files.</figcaption></figure>' : `<h3>${esc(HOME.log.title)}</h3><p class="note">${esc(HOME.log.lead)}</p><div class="log" role="table" aria-label="Example activity log (made up)">${HOME.log.rows.map((r) => `<div role="row"><time role="cell">${esc(r.time)}</time><span role="cell">${esc(r.what)} <span class="muted">· ${esc(r.kind)}</span></span><span role="cell">${tag(r.ai)}</span></div>`).join("")}</div>`}</div></div></section>
 ${video(media)}
 <section aria-labelledby="cost"><div class="wrap"><div class="eyebrow">${esc(HOME.cost.eyebrow)}</div><h2 id="cost">${esc(HOME.cost.title)}</h2><p class="lead">${esc(HOME.cost.lead)}</p><div class="meter">${HOME.cost.tiles.map((t) => `<div>${tag(t.ai)}<b>${esc(t.name)}</b>${esc(t.text)}</div>`).join("")}</div></div></section>
 <section aria-labelledby="teams"><div class="wrap"><h2 id="teams">${esc(HOME.teams.title)}</h2><p class="lead">${esc(HOME.teams.lead)}</p>
