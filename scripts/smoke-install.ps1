@@ -35,7 +35,9 @@ if (-not (Test-Path $installer)) { Fail "$installer not found" }
 if (FindInstall) { Fail 'Night Shift is already installed on this machine; run this on a clean runner.' }
 
 Write-Host "Installing $installer"
-Start-Process -FilePath $installer -ArgumentList '/S' -Wait
+# winget relies on the exit code, so it must be 0.
+$proc = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait
+if ($proc.ExitCode -ne 0) { Fail "silent install exited with $($proc.ExitCode)" }
 $dir = $null
 WaitFor 'the install to finish' { $script:dir = FindInstall; $script:dir -and (Test-Path (Join-Path $script:dir 'Night Shift.exe')) }
 Write-Host "Installed to $dir"
@@ -43,6 +45,16 @@ Write-Host "Installed to $dir"
 foreach ($rel in 'Night Shift.exe', 'resources\bin\ns.cmd', 'resources\app-update.yml') {
   WaitFor $rel { Test-Path (Join-Path $dir $rel) } 30
 }
+
+# winget and the in-app updater both read this entry: its version must match this build.
+$wanted = ((Get-Content (Join-Path $dist 'latest.yml') | Where-Object { $_ -match '^version:' } | Select-Object -First 1) -replace '^version:\s*', '').Trim().Trim('"', "'")
+$entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'Night Shift' } | Select-Object -First 1
+if (-not $entry) { Fail 'no uninstall entry for Night Shift' }
+$shown = (Get-ItemProperty $entry.PSPath).DisplayVersion
+if ($shown -ne $wanted) { Fail "uninstall entry DisplayVersion is '$shown', latest.yml says '$wanted'" }
+Write-Host "ProductCode: $($entry.PSChildName)"
+if (Get-Process -Name 'Night Shift' -ErrorAction SilentlyContinue) { Fail 'the silent install started Night Shift' }
+
 $bin = Join-Path $dir 'resources\bin'
 if (-not (OnPath $bin)) { Fail "user PATH doesn't contain $bin" }
 
@@ -58,7 +70,8 @@ Start-Sleep -Seconds 2
 
 Write-Host 'Uninstalling'
 # The uninstaller can return before it finishes, so poll for the result.
-Start-Process -FilePath (Join-Path $dir 'Uninstall Night Shift.exe') -ArgumentList '/S' -Wait
+$un = Start-Process -FilePath (Join-Path $dir 'Uninstall Night Shift.exe') -ArgumentList '/S' -PassThru -Wait
+if ($un.ExitCode -ne 0) { Fail "silent uninstall exited with $($un.ExitCode)" }
 WaitFor 'the uninstall to finish' { -not (FindInstall) -and -not (Test-Path (Join-Path $dir 'Night Shift.exe')) } 90
 if (OnPath $bin) { Fail 'PATH entry still present after uninstall' }
 
