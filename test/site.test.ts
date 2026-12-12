@@ -7,7 +7,9 @@ import { guidePages, linkRewriter, splitGuide } from "../scripts/site/guide.js";
 import { esc } from "../scripts/site/html.js";
 import { renderBlocks } from "../scripts/site/markdown-html.js";
 import { fromApi, LATEST_URL, NO_RELEASE, type Release } from "../scripts/site/release.js";
+import { boxesOf, pipelineDiagram } from "../scripts/site/diagram.js";
 import { grouped } from "../scripts/site/samples.js";
+import { W, heightOf } from "../src/renderer/pages/pipeline/geometry.js";
 import { SAMPLES } from "../src/core/samples.js";
 import { headings, parse } from "../src/shared/markdown.js";
 import { SAMPLE_TEAMS } from "../src/shared/samples.js";
@@ -122,6 +124,60 @@ describe("samples", () => {
     const order = grouped().map((g) => g.key);
     expect(order.filter((k) => k !== "advanced")).toEqual(SAMPLE_TEAMS.filter((t) => order.includes(t)));
     if (order.includes("advanced")) expect(order.at(-1)).toBe("advanced");
+  });
+});
+
+describe("sample diagrams", () => {
+  const pl = (s: (typeof SAMPLES)[number]) => s.doc.pipelines[0] as { triggers?: any[]; steps?: any[]; edges?: { from: string; to: string }[] };
+
+  it("draws one labelled diagram per page, with the file in an expander", () => {
+    for (const s of SAMPLES) {
+      const html = read(withRelease, `samples/${s.id}.html`);
+      const p = pl(s);
+      const nodes = [...(p.triggers ?? []), ...(p.steps ?? [])];
+      const ids = new Set(nodes.map((n) => String(n.id)));
+      // The header logo is an <svg> on every page too; count only the diagram.
+      expect((html.match(/<svg class="diagram-svg"/g) ?? []).length, s.id).toBe(1);
+      const start = html.indexOf('<svg class="diagram-svg"');
+      const svg = html.slice(start, html.indexOf("</svg>", start));
+      expect(svg.length, s.id).toBeGreaterThan(0);
+      expect(svg).toContain('role="img"');
+      expect(svg).toContain("<title");
+      expect(svg).toContain("<desc");
+      expect((svg.match(/class="d-box/g) ?? []).length, s.id).toBe(nodes.length);
+      expect((svg.match(/<path class="d-wire/g) ?? []).length, s.id).toBe((p.edges ?? []).filter((e) => ids.has(e.from) && ids.has(e.to)).length);
+      for (const n of nodes) expect(svg, `${s.id} ${n.id}`).toContain(esc(String(n.name ?? n.id)).slice(0, 20));
+      expect(html).toContain('<details class="file">');
+      expect(html.indexOf("<pre")).toBeGreaterThan(html.indexOf('<details class="file">'));
+      expect(html).not.toContain("<h2>The file</h2>");
+      expect(html).toContain(`href="${s.id}.yaml" download`);
+    }
+  });
+
+  it("leaves no two boxes overlapping", () => {
+    for (const s of SAMPLES) {
+      const boxes = boxesOf(s);
+      for (const [i, a] of boxes.entries())
+        for (const b of boxes.slice(i + 1)) {
+          const apart = a.x + W <= b.x || b.x + W <= a.x || a.y + heightOf(a.outs.length) <= b.y || b.y + heightOf(b.outs.length) <= a.y;
+          expect(apart, `${s.id}: ${a.id} and ${b.id}`).toBe(true);
+        }
+    }
+  });
+
+  const tiny = (steps: any[], edges: any[]) =>
+    ({ id: "t", title: "T", doc: { pipelines: [{ triggers: [{ id: "in", name: "In <b>", connector: "folder" }], steps, edges }] } }) as any;
+
+  it("escapes names, skips edges to missing nodes, defaults x/y, shows error only when wired", () => {
+    const step = { id: "a", name: "A & B", kind: "build" };
+    const svg = pipelineDiagram(tiny([step], [{ from: "in", to: "a" }, { from: "a", to: "ghost" }]));
+    expect(svg).toContain("A &amp; B");
+    expect(svg).toContain("In &lt;b&gt;");
+    expect(svg).not.toContain("<b>");
+    expect((svg.match(/<path class="d-wire/g) ?? []).length).toBe(1);
+    expect(boxesOf(tiny([step], [])).find((b) => b.id === "a")).toMatchObject({ x: 240, y: 0 });
+    expect(svg).not.toContain(">error<");
+    expect(pipelineDiagram(tiny([step, { id: "b", kind: "wait" }], [{ from: "a", to: "b", output: "error" }]))).toContain(">error<");
   });
 });
 

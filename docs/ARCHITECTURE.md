@@ -68,7 +68,8 @@ run in a sandboxed runner. See [SPEC §3](SPEC.md#3-modules-and-the-sdk), and
 
 `site/` and `scripts/site/` build the static website (Home, Samples, Guide) with `npm run site`. The
 Guide comes from `docs/USER-GUIDE.md` and the Samples from `samples/*.yaml`; `pages.yml` deploys it to
-GitHub Pages.
+GitHub Pages. Each sample page draws its pipeline as an SVG diagram at build time
+(`scripts/site/diagram.ts`), reusing the editor's geometry (`src/renderer/pages/pipeline/geometry.ts`).
 
 ## Pipelines and the engine
 

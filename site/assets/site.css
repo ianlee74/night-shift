@@ -210,6 +210,22 @@ section { padding: 56px 0; }
 .sample .two { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
 .sample dt { font-weight: 700; margin-top: 8px; }
 .sample dd { margin: 0 0 6px; color: var(--muted); }
+.diagram { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 12px; margin: 8px 0 24px; }
+.diagram:focus-visible, details.file summary:focus-visible { outline: 2px solid var(--free); outline-offset: 2px; }
+.diagram svg { display: block; width: 100%; height: auto; }
+.d-rect { fill: var(--card-solid); stroke: var(--free); stroke-width: 1.5; }
+.d-step .d-rect { fill: var(--free-bg); }
+.d-ai .d-rect { stroke: var(--ai); fill: var(--ai-bg); }
+.d-ask .d-rect { stroke: var(--text); stroke-width: 2.5; }
+.d-trigger .d-rect { stroke: var(--text); stroke-dasharray: 5 3; }
+.d-name { font-size: 13px; font-weight: 700; fill: var(--text); }
+.d-sub, .d-port { font-size: 10.5px; fill: var(--muted); }
+.d-dot { fill: var(--muted); }
+.d-wire { stroke: var(--muted); stroke-width: 1.6; }
+.d-wire.bad { stroke-dasharray: 5 4; }
+.d-arrow { fill: var(--muted); }
+details.file { margin: 16px 0; }
+details.file summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 .kindtag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
 
 /* Docs */
