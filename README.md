@@ -31,9 +31,9 @@ Download `Night-Shift-Setup-<version>.exe` from the
 [latest release](https://github.com/ianlee74/night-shift/releases/latest) and run it. It's a short
 wizard for a per-user install that needs no admin rights. Its **AI programs** page checks whether
 Claude Code and Codex are installed and shows how to install them; both are optional, and Night
-Shift never installs them for you. Releases are code-signed. To check, right-click the downloaded
-file, choose **Properties**, then **Digital Signatures**. If Windows SmartScreen still warns about a
-new release, press **More info**, check the publisher it shows, then press **Run anyway**. Using a subscription sign-in through Night Shift: see
+Shift never installs them for you. The installer isn't code-signed yet, so Windows SmartScreen may
+warn that it doesn't know the publisher: press **More info**, then **Run anyway**. Using a
+subscription sign-in through Night Shift: see
 [docs/VENDOR-TERMS.md](docs/VENDOR-TERMS.md). More in the user guide's
 [Install](docs/USER-GUIDE.md#install).
 

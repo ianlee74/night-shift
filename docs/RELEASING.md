@@ -1,8 +1,21 @@
 # Releasing Night Shift
 
 For the maintainer. Releases are published only by `.github/workflows/release.yml`, when a `vX.Y.Z`
-tag is pushed. The workflow builds and signs the installer, verifies it, and only then uploads it.
-Installed apps update from the GitHub Release.
+tag is pushed. The workflow builds the installer, signs it if signing is set up, verifies it, and
+only then uploads it. Installed apps update from the GitHub Release.
+
+## Signed or unsigned
+
+Releases are **unsigned** until signing is set up. A tag push signs once any `SIGN_*` repository
+variable exists (and then fails unless all of them do); with none, it builds unsigned, shows a
+warning in the run and adds a SmartScreen note to the release notes. Users then see "Windows
+protected your PC" and press **More info → Run anyway**. Updates still work: an unsigned install
+has no `publisherName`, so it accepts the next update whether it is signed or not.
+
+To start signing later, do the signing parts of [One-time setup](#one-time-setup) and run
+`dry-run` once; the next tag is signed. From then on, keep the same CN (see
+[Keep the publisher the same](#keep-the-publisher-the-same)). When you do, put the signing
+sentences back in the README, user guide, QUICKSTART, SECURITY.md and website note.
 
 ## Every release
 
@@ -48,14 +61,16 @@ On a `v*` tag, on `windows-latest`, in the `release` environment:
 
 1. `npm ci`, then `npm run release:check -- vX.Y.Z`: plain tag, equals the `package.json` version,
    non-empty changelog section.
-2. **Check signing is set up:** fails with a plain message if a repository variable is missing.
+2. **Check signing is set up** (signed runs only): fails with a plain message if a repository
+   variable is missing.
 3. Typecheck, tests, `npm run installer:programs`, `electron-vite build`.
-4. `azure/login` (OIDC), then `electron-builder --win --publish never` with the signing overrides and
-   `forceCodeSigning=true`. An unsigned build fails.
+4. On a signed run, `azure/login` (OIDC), then `electron-builder --win --publish never` with the
+   signing overrides and `forceCodeSigning=true`, so a build that can't sign fails. On an unsigned
+   run, the same build without them.
 5. `npm run installer:check`: no vendor SDK or program, and `resources/app-update.yml` has the feed
    and the `publisherName`.
-6. `npm run release:signatures`: every `.exe` in `dist/win-unpacked` and the installer is Valid,
-   signed by `SIGN_PUBLISHER` and timestamped.
+6. `npm run release:signatures` (signed runs only): every `.exe` in `dist/win-unpacked` and the
+   installer is Valid, signed by `SIGN_PUBLISHER` and timestamped.
 7. `npm run release:smoke`: silent install, files, PATH, signatures, silent uninstall.
 8. `gh release create --verify-tag` with the installer, blockmap, `latest.yml` and the changelog
    notes, then a check that the release has all three and isn't a draft or prerelease.
@@ -72,12 +87,15 @@ On a `v*` tag, on `windows-latest`, in the `release` environment:
 | --- | --- |
 | `dry-run` (default) | Signed build and all checks. No upload. The installer is an artifact for 14 days. |
 | `unsigned` | No signing, no signature checks, no upload. Exercises the build, `installer:check` and the smoke install. Works before the signing account exists. |
-| `test-feed` | Signed, built as the plain `version` input (like `1.99.0`), and uploaded to `ianlee74/night-shift-test-feed`. |
+| `test-feed` | Signed once signing is set up (otherwise unsigned), built as the plain `version` input (like `1.99.0`), and uploaded to `ianlee74/night-shift-test-feed`. |
 
 Locally, `npm run dist` builds unsigned into `dist/` and never publishes; `npm run dist:dir` is the
 faster unpacked build.
 
 ## One-time setup
+
+For an unsigned release you need only step 3 (the `release` environment). Steps 1, 2 and 4 are for
+signing; step 5 for the test feed; step 6 for winget.
 
 The signing service is **Azure Trusted Signing** (now called Artifact Signing), which electron-builder
 supports natively. Check Microsoft's current pages for eligibility, pricing, the exact role name and
@@ -133,6 +151,8 @@ environment credential), add the app's client secret as the `release` environmen
 ## First release checklist
 
 All runs are from `main` (the environment allows nothing else), so fixes land as follow-up PRs.
+For an unsigned first release, skip step 2 and the signing checks in steps 3 to 5 (SmartScreen will
+show "Unknown publisher").
 
 1. Run `target: unsigned`. Fix anything that breaks (build, `installer:check`, smoke install).
 2. Finish setup above. Run `target: dry-run`. Watch three things: the TrustedSigning module install,

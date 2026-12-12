@@ -11,4 +11,7 @@ if (!notes) {
   process.exit(1);
 }
 const publisher = process.env.SIGN_PUBLISHER;
-console.log(notes + (publisher ? `\n\nThe installer is code-signed by ${publisher}.` : ""));
+const signing = publisher
+  ? `The installer is code-signed by ${publisher}.`
+  : "The installer isn't code-signed. Windows SmartScreen may warn that it doesn't know the publisher: press **More info**, then **Run anyway**.";
+console.log(`${notes}\n\n${signing}`);

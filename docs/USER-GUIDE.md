@@ -119,10 +119,9 @@ says how to install it and has an **Install instructions** link to the vendor's 
 looks again, so you can install one while the page is open. Both are optional: you can use Night
 Shift with an API key alone. Night Shift never downloads or installs Claude Code or Codex itself,
 and it ships no vendor SDK or program. A silent install (`Night-Shift-Setup.exe /S`) and **Update
-Now** show no pages. Releases are code-signed. To check, right-click the downloaded file, choose
-**Properties**, then **Digital Signatures**. If Windows SmartScreen still warns about a new release,
-press **More info**, check the publisher it shows, then press **Run anyway**. Updates come from the same releases (see Update Now
-below). Night Shift is MIT licensed. The install folder's `resources` folder holds `LICENSE.txt` and
+Now** show no pages. The installer isn't code-signed yet, so Windows SmartScreen may warn that it
+doesn't know the publisher: press **More info**, then **Run anyway**. Download it only from the
+project's Releases page or website. Updates come from the same releases (see Update Now below). Night Shift is MIT licensed. The install folder's `resources` folder holds `LICENSE.txt` and
 `THIRD-PARTY-NOTICES.md`, the licenses of the packages it ships with.
 
 ### The window

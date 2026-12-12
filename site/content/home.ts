@@ -159,7 +159,7 @@ export const HOME = {
   download: {
     title: "Night Shift for Windows",
     button: "Download for Windows",
-    note: "Code-signed, and needs no admin rights.",
+    note: "Needs no admin rights. Not code-signed yet, so Windows may ask you to confirm.",
     /** Shown once winget support (#140) ships. Leave empty until then. */
     winget: "",
   },
