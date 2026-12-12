@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { cls, NavContext, onAskInAssistant, onDesignInAssistant, PAGES, ProjectContext, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
 import { SideNav } from "./SideNav";
 import { Help } from "./pages/Help";
@@ -170,6 +171,7 @@ export function App() {
                 ))}
               </div>
             )}
+            <ErrorBoundary key={key} onHome={() => nav.go("overview")}>
             {p === "overview" ? (
               <Overview key={key} />
             ) : p === "work" || p === "needs" ? (
@@ -183,6 +185,7 @@ export function App() {
             ) : (
               <Settings key={key} status={status} />
             )}
+            </ErrorBoundary>
           </main>
           <Assistant open={palette} onClose={() => setPalette(false)} paused={paused} viewing={viewing} />
         </div>

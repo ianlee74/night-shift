@@ -1898,3 +1898,20 @@ li.working {
 .suggest-list li.group:first-child {
   padding-top: 2px;
 }
+
+.page-error {
+  padding: 24px;
+  max-width: 900px;
+  overflow-wrap: anywhere;
+}
+.page-error pre {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.page-error .row {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}

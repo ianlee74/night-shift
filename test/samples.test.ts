@@ -282,4 +282,11 @@ describe("example.add", () => {
     expect(list[0]).toMatchObject({ id: "folder-summarizer", team: "everyone", advanced: false, needs: ["An AI provider", "A folder"] });
     expect(list[0].inputs[0]).toMatchObject({ id: "folder", kind: "folder" });
   });
+
+  it("has one connection input for every \"… connection\" need", () => {
+    for (const s of SAMPLES) {
+      const needs = s.needs.filter((n) => n.endsWith(" connection")).length;
+      expect(needs, s.id).toBe(s.inputs.filter((i) => i.kind === "connection").length);
+    }
+  });
 });

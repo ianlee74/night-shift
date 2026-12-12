@@ -113,6 +113,30 @@ try {
       await page.screenshot({ path: path.join(shots, `page-${section}.png`) });
     }
 
+    // New pipeline → Start from a sample, with two connections that fit no connection input (#182
+    // blanked the app here). The gallery shows, and Esc closes the wizard.
+    const extra = fs.mkdtempSync(path.join(os.tmpdir(), "ns-e2e-extra-"));
+    await call("connector.put", { config: { id: "more-docs", name: "More docs", type: "folder", config: { dir: extra, settleMs: 0 }, enabled: true } });
+    const errorsBefore = consoleErrors.length;
+    await nav("Pipelines");
+    await page.locator("main h1", { hasText: "Pipelines" }).waitFor();
+    await page.getByRole("button", { name: "New pipeline" }).first().click();
+    await page.getByTestId("new-pipeline-wizard").waitFor();
+    await page.getByTestId("start-example").click();
+    const projectName = page.getByTestId("new-project-name");
+    if (await projectName.count()) await projectName.fill("Sample test");
+    else if (await page.getByTestId("new-project").count()) await page.getByTestId("new-project").selectOption({ index: 1 });
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByTestId("example-folder-summarizer").waitFor();
+    await page.getByTestId("example-folder-summarizer").click();
+    await page.getByTestId("sample-questions").waitFor();
+    assert.equal(await page.getByTestId("page-error").count(), 0, "no error panel in the sample gallery");
+    assert.deepEqual(consoleErrors.slice(errorsBefore), [], "no console errors in the sample gallery");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("new-pipeline-wizard").waitFor({ state: "detached" });
+    await call("connector.remove", { id: "more-docs" }).catch(() => {});
+    fs.rmSync(extra, { recursive: true, force: true });
+
     // Home: one row per pipeline.
     await nav("Home");
     await page.getByTestId("ov-notes").waitFor();
