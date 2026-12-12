@@ -66,6 +66,10 @@ describe("installer", () => {
     expect(text).not.toMatch(/azureSignOptions|signtoolOptions|forceCodeSigning/);
   });
 
+  it("names the installer without spaces, as latest.yml and the docs do", () => {
+    expect(read("electron-builder.yml")).toMatch(/^ {2}artifactName: Night-Shift-Setup-\$\{version\}\.\$\{ext\}$/m);
+  });
+
   it("pins the build tools to exact versions", () => {
     const pkg = JSON.parse(read("package.json")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
     const all = { ...pkg.dependencies, ...pkg.devDependencies };
