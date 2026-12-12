@@ -1,5 +1,6 @@
 import { SAMPLES, type Sample } from "../../src/core/samples.js";
 import { SAMPLE_TEAMS, TEAM_LABEL, type SampleTeam } from "../../src/shared/samples.js";
+import { pipelineDiagram } from "./diagram.js";
 import { esc, type Page } from "./html.js";
 
 /** The sample gallery and one page per sample, from the same files the app's "Start from a sample" reads. */
@@ -87,11 +88,12 @@ export function samplePages(samples: Sample[] = SAMPLES): { pages: Page[]; files
       title: `${s.title} | Night Shift sample`,
       description: s.description,
       main: `<div class="wrap sample"><p><a href="index.html">← All samples</a></p><div class="team">${esc(teamOf(s))}</div><h1>${esc(s.title)}</h1><p class="lead">${esc(s.description)}</p>
+<h2 id="pipeline">The pipeline</h2>${pipelineDiagram(s)}
 <div class="two"><div><h2>What it needs</h2><ul>${(s.needs.length ? s.needs : ["Nothing else"]).map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
 ${s.inputs.length ? `<h2>It asks you for</h2><dl>${s.inputs.map((i) => `<dt>${esc(i.label)}</dt><dd>${esc(i.help)}</dd>`).join("")}</dl>` : ""}</div>
-<div><h2>The steps</h2>${miniGraph(s)}<ol>${steps.map((n) => `<li>${esc(n.name)} <span class="kindtag">${KIND_LABEL[n.kind]}</span></li>`).join("")}</ol></div></div>
+<div><h2>The steps</h2><ol>${steps.map((n) => `<li>${esc(n.name)} <span class="kindtag">${KIND_LABEL[n.kind]}</span></li>`).join("")}</ol></div></div>
 <h2>Use it</h2><p>In Night Shift, Pipelines → New pipeline → Start from a sample → ${esc(s.title)}. It arrives stopped, so you can try a test item first. Or <a href="${s.id}.yaml" download>download the file</a>.</p>
-<h2>The file</h2><pre tabindex="0"><code>${esc(s.yaml)}</code></pre></div>`,
+<details class="file"><summary>View the file (${esc(s.id)}.yaml)</summary><p><a href="${s.id}.yaml" download>Download it</a></p><pre tabindex="0"><code>${esc(s.yaml)}</code></pre></details></div>`,
     });
   }
   return { pages, files };
