@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Access, CallCtx, CallOrigin, ConnectorHandle, ConnectorImpl, ToolDef, UndoHint } from "../sdk/index.js";
 import type { ConnectorConfig } from "./config.js";
 import type { Registry } from "./modules.js";
+import { SharedCalls } from "./shared-calls.js";
 
 /**
  * The one door to connectors. Worker code, approved actions and (from milestone 3) the MCP bridge
@@ -73,6 +74,8 @@ export class Gateway {
   private live = new Map<string, Promise<ConnectorImpl>>();
   /** The instances already made, by the same keys, for questions that can't wait (`liveIntake`). */
   private made = new Map<string, ConnectorImpl>();
+  /** Calls the instances of one connection share (see `ctx.shared`). */
+  readonly shared = new SharedCalls();
 
   constructor(
     private readonly registry: Registry,
@@ -151,6 +154,16 @@ ${pipeline}` : id);
     }
   }
 
+  /** The key a poll for `query` would be shared under for this pipeline's instance, or null (see `intake.shareKey`). */
+  async shareKey(id: string, pipeline: string, query: unknown): Promise<string | null> {
+    try {
+      const i = await this.instance(id, pipeline);
+      return i.intake?.shareKey?.(query) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /** What the pipeline uses of this connector, when the connector's type takes such a setting and one is set. */
   private useFor(id: string, pipeline: string): unknown {
     const c = this.getConnector(id);
@@ -174,11 +187,13 @@ ${pipeline}` : id);
       log: (m) => this.log(`[${c.id}] ${m}`),
       z,
       changed: () => this.onChanged(c.id),
+      shared: this.shared.for(c.id),
     });
   }
 
   /** Drops a connector's running instances (the shared one and each pipeline's) after its config changes. */
   async reset(id: string) {
+    this.shared.clear(id);
     await this.drop((key) => key === id || key.startsWith(`${id}\n`));
   }
 
@@ -188,6 +203,7 @@ ${pipeline}` : id);
   }
 
   async closeAll() {
+    this.shared.clearAll();
     await this.drop(() => true);
   }
 
