@@ -906,7 +906,7 @@ resolver:
   `WINGET_TOKEN` (a classic PAT) to open a PR in `microsoft/winget-pkgs`. The manifest is
   `nullsoft`, user scope, default `/S` switches, so a winget install shows no pages and doesn't start
   the app. winget and the updater agree on the version because the uninstall key
-  (`HKCU\...\Uninstall\<UUIDv5(appId)>`) never changes and every install, including an in-app
+  (`HKCU\...\Uninstall\<UUIDv5(appId)>`, DisplayName `Night Shift` from `nsis.uninstallDisplayName`) never changes and every install, including an in-app
   update, rewrites its `DisplayVersion`. `winget upgrade` closes a running app (the installer's
   `/SD IDOK` prompt) and doesn't restart it. `release:smoke` checks exit code 0, `DisplayVersion`
   against `latest.yml`, and prints the `ProductCode` for the manifest.

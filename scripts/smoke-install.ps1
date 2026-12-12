@@ -11,10 +11,16 @@ function WaitFor($what, [scriptblock]$test, $seconds = 120) {
   while ((Get-Date) -lt $end) { if (& $test) { return } Start-Sleep -Seconds 2 }
   Fail "timed out waiting for $what"
 }
+# The install folder, from the uninstall entry. electron-builder writes no InstallLocation there, so
+# it comes from UninstallString: "C:\...\Uninstall Night Shift.exe" /currentuser.
+function InstallDirFrom($uninstallString) {
+  if ($uninstallString -match '^\s*"([^"]+)"') { return Split-Path -Parent $Matches[1] }
+  return $null
+}
 function FindInstall {
   foreach ($k in Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue) {
     $p = Get-ItemProperty $k.PSPath
-    if ($p.DisplayName -eq 'Night Shift' -and $p.InstallLocation) { return $p.InstallLocation.Trim('"') }
+    if ($p.DisplayName -eq 'Night Shift' -and $p.UninstallString) { return InstallDirFrom $p.UninstallString }
   }
   return $null
 }
