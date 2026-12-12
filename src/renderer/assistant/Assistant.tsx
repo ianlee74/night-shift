@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { cls, fingerprint, offerChange, onAskInAssistant, onDesignInAssistant, PAGES, pipelineEditor, useCall, useNav, useProject, when, type AskAbout, type PageId, type Params, type Viewing } from "../lib";
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
+import { AssistantIcon } from "../icons";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
 import { ALLOWED_LABELS, newIssueUrl, REPORT_REPO, reportBody, reportLabels, reportMissing, type ReportContext, type ReportDraft } from "../../shared/report";
 import { ProjectChoiceField, projectFor, useProjectChoice, type ProjectChoice } from "../pages/pipeline/parts";
@@ -1355,7 +1356,10 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         />
       )}
       <header className="as-head">
-        <h2>Assistant</h2>
+        <h2>
+          <AssistantIcon size={16} />
+          Assistant
+        </h2>
         <span className="grow" />
         <button className="ghost small" data-testid="assistant-new" onClick={() => (startNew(), input.current?.focus())} title="Start a new conversation (/clear). This one stays in History.">
           New

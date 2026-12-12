@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import logo from "../../build/icon-small.svg?url";
 import type { UpdateState } from "../shared/update";
+import { AssistantIcon } from "./icons";
 
 /**
  * The window's title bar, drawn by the page because the window has no Windows frame: the logo and
@@ -31,7 +32,7 @@ export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolea
         title={`${assistantOpen ? "Hide" : "Show"} the Assistant (Ctrl+K)`}
         data-testid="assistant-toggle"
       >
-        <PanelIcon open={assistantOpen} />
+        <AssistantIcon size={16} filled={assistantOpen} />
       </button>
       {!mac && (
         <div className="tb-controls">
@@ -96,16 +97,5 @@ function UpdateButton() {
     >
       {label}
     </button>
-  );
-}
-
-/** A window with a panel on its right: the panel is filled while the Assistant is showing. */
-function PanelIcon({ open }: { open: boolean }) {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2">
-      <rect x="1.6" y="2.6" width="12.8" height="10.8" rx="2" />
-      <path d="M10 2.6v10.8" />
-      {open && <rect x="10.6" y="3.2" width="3.2" height="9.6" rx="1.2" fill="currentColor" stroke="none" />}
-    </svg>
   );
 }

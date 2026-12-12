@@ -5,6 +5,10 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
+### Changed
+
+- **Assistant button**: the title-bar button that shows and hides the Assistant now has an Assistant icon (a speech bubble with a sparkle) instead of a sidebar icon.
+
 ## [2.0.0]
 
 The first public release.

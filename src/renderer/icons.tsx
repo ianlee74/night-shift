@@ -1,5 +1,5 @@
 import type { JSX, ReactNode } from "react";
-import type { NavIcon } from "../shared/nav";
+import type { NavIcon } from "../shared/nav.js";
 
 /** Hand-drawn outline icons for the menu: 24×24, drawn with the text colour, never read out. */
 function Svg({ size = 18, children }: { size?: number; children: ReactNode }) {
@@ -10,6 +10,14 @@ function Svg({ size = 18, children }: { size?: number; children: ReactNode }) {
   );
 }
 type P = { size?: number };
+
+/** The Assistant: a speech bubble with a sparkle. Filled softly while the Assistant is open. */
+export const AssistantIcon = ({ size, filled }: { size?: number; filled?: boolean }) => (
+  <Svg size={size}>
+    <path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7.5L7 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z" fill={filled ? "currentColor" : "none"} fillOpacity={filled ? 0.18 : undefined} />
+    <path d="M12 7.5l1.1 2.4 2.4 1.1-2.4 1.1L12 14.5l-1.1-2.4L8.5 11l2.4-1.1z" fill={filled ? "currentColor" : "none"} />
+  </Svg>
+);
 
 export const HomeIcon = (p: P) => (
   <Svg {...p}>

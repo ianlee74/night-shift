@@ -8,6 +8,7 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "types": ["node"],
+    "jsx": "react-jsx",
     "noEmit": true
   },
   "include": ["src/main", "src/core", "src/sdk", "src/bridge", "src/providers", "src/host", "src/preload", "src/cli", "src/shared", "test", "scripts/site", "site/content", "electron.vite.config.ts", "vitest.config.ts"]
