@@ -1,5 +1,7 @@
 import { GitHubError, type Comment, type LabelEvent, type GitHub, type Issue, type IssueRelation, type Permission, type PullRequest, type Review } from "../../src/github/client.js";
 
+import { priorityOf, type Priority } from "../../src/shared/priority.js";
+
 /**
  * In-memory GitHub for tests, adapted from Night Shift 1's. Only what the
  * connector and workers use; anything else throws. Nothing here reaches the network.
@@ -34,6 +36,14 @@ export class FakeGitHub {
   failLink: string | null = null;
   /** Every call made through asGitHub(), by method name. */
   calls: string[] = [];
+  /** GitHub's Priority field by node id (`n<repo>#<number>`): set with setPriority. */
+  priorities = new Map<string, Priority>();
+  /** issuePriorities throws. */
+  failPriorities = false;
+  setPriority(repo: string, number: number, name: string, position?: number) {
+    this.issues.get(`${repo}#${number}`)!.node_id = `n${repo}#${number}`;
+    this.priorities.set(`n${repo}#${number}`, priorityOf(name, position));
+  }
   /** Repos that are private (the others are public). */
   privateRepos = new Set<string>();
   /** `labeled` events by issue, oldest first. addLabels adds one by the signed-in login (or `labelActor`). */
@@ -190,6 +200,10 @@ export class FakeGitHub {
           })
           .map((i) => structuredClone(i));
         return Object.assign(found, { complete: !self.searchIncomplete });
+      },
+      async issuePriorities(ids) {
+        if (self.failPriorities) throw new Error("no access");
+        return new Map(ids.map((id) => [id, self.priorities.get(id) ?? null]));
       },
       async listLabels(repo) {
         const names = new Set([...self.issues.values()].filter((i) => i.repo === repo).flatMap((i) => i.labels));

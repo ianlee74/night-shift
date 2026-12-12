@@ -89,7 +89,10 @@ but doesn't start.
   complete poll, `store.noteMissing` counts the trigger's seen items that weren't returned
   (`missing`), but only those whose item has ended (a running item may take itself out of the
   search and back); after `LEFT_AFTER` (2) polls in a row they get `left_at`. A failed or incomplete
-  poll marks nothing. When the trigger's scope (a hash of its connection, query and the project's
+  poll marks nothing. Intake order is the order of `r.items`; a GitHub query's `sort` (oldest, newest,
+  updated, priority) reorders the merged items once, after fetching, and the scope hash leaves out
+  the order-only query keys `sort` and `priorityLabels` (`scopeQuery`), so changing them doesn't
+  reset tracking. When the trigger's scope (a hash of its connection, query and the project's
   repos for the connection, in `trigger_state.scope`) changes, `forgetLeft` clears `missing` and
   `left_at` for it before the poll's items are taken, and that poll marks nothing. When the trigger
   that took a left item finds it again (`engine.cameBack`): if its item is still open, an `origin`

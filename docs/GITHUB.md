@@ -79,11 +79,18 @@ contents; if it fails the issue is still filed without the image.
   `connector.read` calls a read tool (the label list comes from `list_labels`). A search naming
   no `repo:`, `org:` or `user:` runs once per project repo; in a project with no repos it must name one. In
   a project, a `repo:` outside it is an error and results from other repos are dropped. Old
-  triggers' `{label, repos}` are read as `label:"…"` in those repos. Results come in oldest first
-  (at most 300 a search). A poll says it is `complete` only when no search was cut off (300
+  triggers' `{label, repos}` are read as `label:"…"` in those repos. Results are fetched oldest first
+  (at most 300 a search). The query's optional `sort` then orders what was fetched, once over all
+  repos together: `oldest` (the default: oldest first within each repo, repo after repo), `newest`,
+  `updated` (recently updated first) or `priority` (most urgent first, none last, ties oldest first). A
+  priority comes from GitHub's Priority issue field, read with one GraphQL `nodes` query per 100
+  issues (cached by issue and last update, read only when sorting by priority; if it can't be read
+  it is logged once and treated as none). `priorityLabels` (most to least urgent) ranks issues with
+  no GitHub priority. The sort applies to the oldest 300 matches. The engine leaves `sort` and
+  `priorityLabels` out of the hash that notices a changed search. A poll says it is `complete` only when no search was cut off (300
   matches, or GitHub's `incomplete_results`); the type has `wholeResults`, so a trigger can run an
   issue again when it leaves its search and comes back (`whenBack`, see SPEC). Items carry `data` with `kind` (`issue` or `pr`), `repo`, `number`,
-  `labels`, `assignees`, `author`, `association`, `trusted`, `state` and, for an issue, `type` (the module's `itemData` describes them; the trigger
+  `labels`, `assignees`, `author`, `association`, `trusted`, `state` and, for an issue, `type` and `priority` (the module's `itemData` describes them; the trigger
   panel and the rule editor list them). They are a snapshot from when the item was taken in, so a
   rule can sort on `data.labels contains '…'` instead of one trigger per label.
   A trigger still saved with the old `queue` or `prs: "maintenance"` stops with an error saying
