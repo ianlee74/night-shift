@@ -485,11 +485,7 @@ for a day per provider (`models.list --refresh`).
   - Models come from `codex debug models` (hidden ones left out), marked partial.
   - Connector `runTools` (the web-search native backend's WebSearch/WebFetch) have no Codex
     equivalent and are dropped, with a log line.
-  - The program is looked up on each call: `codex` on the PATH. On Windows the npm shim
-    (`codex.cmd`) can't be spawned without a shell, so the real `codex.exe` is found in
-    `@openai/codex`'s platform package; failing that, the newest `codex.exe` the Codex desktop app
-    keeps under `%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\` (the folder changes when the app
-    updates).
+  - Unless configured explicitly, Codex uses the newest compatible CLI found by `findCodex`.
   - Codex's JSON output doesn't name the model; a call records the model it asked for, or none.
   - `test/codex-live.test.ts` runs against the real Codex when `CODEX_LIVE=1`.
 - **Anthropic API** (`anthropic`), by API key. `ask`, the model list and `status` use plain HTTP
@@ -842,8 +838,10 @@ resolver:
 
 - `findClaude(env)`: `claude.exe` on the PATH, then `%USERPROFILE%\.local\bin\claude.exe` (where
   Claude Code's own installer puts it), then the real program behind an npm `claude.cmd` shim; else
-  the bare name. `findCodex(env)` is the Codex rule (`codex.exe` on the PATH, the npm package's
-  platform program, the Codex app's copy). `codex.ts` re-exports it as `defaultCommand`.
+  the bare name. `findCodex(env)` probes PATH entries and, on Windows, npm, local desktop builds
+  and the registered Codex Store app. The highest CLI version supporting `debug models --help`
+  wins, with discovery order breaking ties. A configured command overrides discovery. Saved
+  Codex accounts show the chosen executable and version in provider settings.
 - `userPath()` (Windows) merges the process PATH with the user and machine `Path` read with
   `reg.exe query` (no shell, 5 s limit, `%VAR%` expanded), because a running app's PATH doesn't
   see a program installed afterwards. The result is cached and used by the providers' resolvers.

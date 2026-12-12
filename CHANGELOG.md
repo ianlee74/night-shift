@@ -11,6 +11,10 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
   for a destination. The website walkthrough shows Assistant setup, AI Decide, narration and
   optional captions.
 
+### Changed
+
+- Codex accounts use the newest compatible CLI by default and show its version and path in settings.
+
 ## [2.0.0]
 
 The first public release.

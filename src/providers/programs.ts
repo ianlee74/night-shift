@@ -65,16 +65,11 @@ export function findClaude(env: NodeJS.ProcessEnv = process.env): string[] {
   return ["claude.exe"];
 }
 
-/**
- * The codex program: `codex` on the PATH. On Windows npm installs a `codex.cmd` shim, which can't
- * be spawned without a shell, so the real `codex.exe` is found next to it (in @openai/codex's
- * platform package); failing that, the copy the Codex desktop app keeps in
- * %LOCALAPPDATA%\OpenAI\Codex\bin\<build>\ (the newest, as the app keeps more than one).
- */
-export function findCodex(env: NodeJS.ProcessEnv = process.env): string[] {
-  if (process.platform !== "win32") return ["codex"];
-  const dirs = dirsOf(env);
-  for (const d of dirs) if (fs.existsSync(path.join(d, "codex.exe"))) return [path.join(d, "codex.exe")];
+/** Preserve PATH order for equal versions and as a last resort for unrecognized builds. */
+function codexCandidates(env: NodeJS.ProcessEnv): string[] {
+  const dirs = dirsOf(env).filter(d => path.isAbsolute(d));
+  const files = dirs.map(d => path.join(d, process.platform === "win32" ? "codex.exe" : "codex")).filter(f => fs.existsSync(f));
+  if (process.platform !== "win32") return files;
   const triple = process.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
   const pkg = process.arch === "arm64" ? "codex-win32-arm64" : "codex-win32-x64";
   for (const d of dirs) {
@@ -85,7 +80,7 @@ export function findCodex(env: NodeJS.ProcessEnv = process.env): string[] {
       path.join(root, "codex", "node_modules", "@openai", pkg, "vendor", triple, "bin", "codex.exe"),
       path.join(root, "codex", "vendor", triple, "bin", "codex.exe"),
     ])
-      if (fs.existsSync(exe)) return [exe];
+      if (fs.existsSync(exe)) files.push(exe);
   }
   const app = env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, "OpenAI", "Codex", "bin") : null;
   if (app) {
@@ -95,16 +90,78 @@ export function findCodex(env: NodeJS.ProcessEnv = process.env): string[] {
     } catch {}
     const found = builds
       .map((b) => path.join(app, b, "codex.exe"))
-      .filter((exe) => fs.existsSync(exe))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-    if (found[0]) return [found[0]];
+      .flatMap(file => {
+        try {
+          return [{ file, modified: fs.statSync(file).mtimeMs }];
+        } catch {
+          return [];
+        }
+      })
+      .sort((a, b) => b.modified - a.modified)
+      .map(build => build.file);
+    files.push(...found);
   }
-  return ["codex.exe"];
+  if (env.CODEX_ELECTRON_RESOURCES_PATH) files.push(path.join(env.CODEX_ELECTRON_RESOURCES_PATH, "codex.exe"));
+  return files;
 }
 
-function regQuery(key: string): Promise<string> {
+// The Store app bundles its own CLI, independent of the older LocalAppData copies.
+async function packagedCodex(): Promise<string[]> {
+  const key = String.raw`HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages`;
+  const names = (await regQuery(key, [])).split(/\r?\n/).map(line => line.split("\\").pop()!)
+    .filter(name => /^OpenAI\.Codex_[\d.]+_\w+__2p2nqsd0c76g0$/i.test(name));
+  const roots = await Promise.all(names.map(name => regQuery(key + "\\" + name, ["/v", "PackageRootFolder"])));
+  return roots.flatMap(out => {
+    const root = /^\s*PackageRootFolder\s+REG_SZ\s+(.+)$/im.exec(out)?.[1]?.trim();
+    return root ? [path.join(root, "app", "resources", "codex.exe")] : [];
+  });
+}
+
+const probes = new Map<string, { stamp: string; result: Promise<string | null> }>();
+async function probeCodex(file: string, env: NodeJS.ProcessEnv) {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile()) return null;
+  const stamp = stat.mtimeMs + ":" + stat.size;
+  const cached = probes.get(file);
+  if (cached?.stamp === stamp) return cached.result;
+  const result = (async () => {
+    const v = await version(file, [], env);
+    if (!v) return null;
+    return new Promise<string | null>(resolve => {
+      execFile(file, ["debug", "models", "--help"], { timeout: 5000, windowsHide: true, env }, err => resolve(err ? null : v));
+    });
+  })();
+  probes.set(file, { stamp, result });
+  if (!(await result) && probes.get(file)?.result === result) probes.delete(file);
+  return result;
+}
+
+export function newestCodex(rows: { file: string; version: string | null }[]) {
+  const parts = (v: string) => /\b(\d+\.\d+\.\d+)(?:-([\w.-]+))?/.exec(v);
+  const compare = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+  return rows.filter(r => r.version).sort((a, b) => {
+    const x = parts(a.version!), y = parts(b.version!);
+    if (!x || !y) return Number(!!y) - Number(!!x);
+    return compare(y[1]!, x[1]!) || Number(!!x[2]) - Number(!!y[2]) || compare(y[2] ?? "", x[2] ?? "");
+  })[0];
+}
+
+export async function detectCodex(command?: string[], env = resolveEnv()) {
+  if (command?.length) return { file: command[0]!, version: await version(command[0]!, command.slice(1), env) };
+  const files = codexCandidates(env);
+  if (process.platform === "win32" && env.SystemRoot) files.push(...(await packagedCodex()));
+  const unique = new Map(files.map(f => [process.platform === "win32" ? f.toLowerCase() : f, f]));
+  const rows = await Promise.all([...unique.values()].map(async file => ({ file, version: await probeCodex(file, env).catch(() => null) })));
+  return newestCodex(rows) ?? { file: files[0] ?? (process.platform === "win32" ? "codex.exe" : "codex"), version: null };
+}
+
+export async function findCodex(env = resolveEnv()): Promise<string[]> {
+  return [(await detectCodex(undefined, env)).file];
+}
+
+function regQuery(key: string, args = ["/v", "Path"]): Promise<string> {
   return new Promise((resolve) => {
-    execFile("reg.exe", ["query", key, "/v", "Path"], { timeout: 5000, windowsHide: true, encoding: "utf8" }, (err, stdout) => resolve(err ? "" : String(stdout)));
+    execFile("reg.exe", ["query", key, ...args], { timeout: 5000, windowsHide: true, encoding: "utf8" }, (err, stdout) => resolve(err ? "" : String(stdout)));
   });
 }
 
@@ -170,8 +227,9 @@ export async function checkPrograms(o: { freshPath?: boolean; only?: ProgramInfo
   const rows: ProgramStatus[] = [];
   for (const p of PROGRAMS) {
     if (o.only && !o.only.includes(p.id)) continue;
-    const [file, ...pre] = p.id === "claude-code" ? findClaude(env) : findCodex(env);
-    const v = await version(file!, pre, env);
+    const codex = p.id === "codex" ? await detectCodex(undefined, env) : null;
+    const [file, ...pre] = codex ? [codex.file] : findClaude(env);
+    const v = codex ? codex.version : await version(file!, pre, env);
     const base = { id: p.id, title: p.title, installUrl: p.installUrl, installSteps: p.installSteps };
     rows.push(v === null ? { ...base, found: false } : { ...base, found: true, path: file, version: v.replace(/\s*\(Claude Code\)\s*$/i, "") });
   }

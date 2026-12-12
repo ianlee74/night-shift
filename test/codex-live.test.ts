@@ -57,7 +57,7 @@ describe.skipIf(!process.env.CODEX_LIVE)("Codex provider, live", () => {
   });
 
   it("finds codex, is signed in and lists models", async () => {
-    console.log("codex:", defaultCommand().join(" "));
+    console.log("codex:", (await defaultCommand()).join(" "));
     const st = (await engine.ai.checkStatus(true, "cx")).cx;
     console.log("status:", st);
     expect(st).toMatchObject({ ok: true });

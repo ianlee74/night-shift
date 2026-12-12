@@ -1859,10 +1859,12 @@ boundary); job choices and chains stay global.
 - `codex` (Codex (OpenAI)): runs OpenAI's Codex program on this computer, signed in with your
   ChatGPT plan (Plus, Pro, Business or Enterprise) or an OpenAI API key (**Sign-in method**:
   **ChatGPT subscription** or **OpenAI API key**). It needs Codex on this computer: the Codex
-  desktop app (Night Shift uses the copy that app keeps) or the Codex CLI (`npm
+  desktop app or the Codex CLI (`npm
   install -g @openai/codex`), which you install yourself; without it the account's status shows the
   install steps and a link. If you're already signed in to the Codex app, Night Shift uses that
-  sign-in. **Program to run** points at another copy, and **Account folder** keeps a second
+  sign-in. Night Shift chooses the newest compatible Codex CLI it finds. Open the saved account
+  in **Settings → AI → Accounts & models** to see the version and path. Set **Program to run**
+  to use a particular copy. **Account folder** keeps a second
   account's sign-in apart (Codex's `CODEX_HOME`). Agent runs and
   structured answers. **Sign in** opens `codex login`, which signs in with your ChatGPT account in
   the browser. Like Claude Code, a usage limit pauses it until the time Codex gives, and a sign-in
