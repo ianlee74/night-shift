@@ -1,0 +1,48 @@
+name: Version
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - id: decide
+        run: npm run version:bump -- --before "$BEFORE" --after "$AFTER"
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+      - if: steps.decide.outputs.bump == 'true'
+        run: |
+          for try in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            npm version patch --no-git-tag-version --ignore-scripts
+            new=$(node -p "require('./package.json').version")
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -am "Bump version to $new [skip ci]"
+            if git push origin HEAD:main 2>push.log; then
+              cat push.log
+              exit 0
+            fi
+            cat push.log
+            if grep -qE "GH006|protected branch" push.log; then
+              echo "::error::main is protected: allow github-actions[bot] to push (docs/RELEASING.md, One-time setup)."
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "::error::Couldn't push the version bump after 5 tries."
+          exit 1
