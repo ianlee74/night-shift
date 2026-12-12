@@ -144,6 +144,7 @@ export const Step = z
     until: z.string().optional().describe("Wait: a time, or a {field} holding one."),
 
     // ── every step ──
+    disabled: z.boolean().optional().describe("Turned off: items skip this step (one output of its own) or wait in Needs you for you to pick an output."),
     pauseBefore: z.boolean().default(false).describe("Items stop before this step until you release them."),
     retries: z.array(z.number().int().min(0)).optional().describe("Seconds before each retry; the pipeline's when left out."),
     preset: z.object({ id, hash: z.string() }).optional(),
@@ -237,7 +238,7 @@ export const PresetConfig = z.object({
   id,
   name: z.string().min(1).max(80),
   description: z.string().max(500).optional(),
-  step: Step.omit({ id: true, x: true, y: true, preset: true }),
+  step: Step.omit({ id: true, x: true, y: true, preset: true, disabled: true }),
 });
 export type PresetConfig = z.infer<typeof PresetConfig>;
 
@@ -281,9 +282,15 @@ export function outputsOf(s: Step): string[] {
   return [...own, ...BUILT_IN_OUTPUTS];
 }
 
+/** Ask me and Join can't be turned off. */
+export const canDisable = (s: Step) => s.kind !== "ask" && s.kind !== "join";
+
+/** A step's outputs without the built-in ones. A step that's turned off skips when it has exactly one. */
+export const offOutputs = (s: Step) => outputsOf(s).filter((o) => !(BUILT_IN_OUTPUTS as readonly string[]).includes(o));
+
 /** A stable hash of a step's settings (presets: "has it changed since it was copied?"). */
 export function stepHash(s: Omit<Step, "id" | "x" | "y" | "preset">): string {
-  const { id: _i, x: _x, y: _y, preset: _p, ...rest } = s as Step;
+  const { id: _i, x: _x, y: _y, preset: _p, disabled: _d, ...rest } = s as Step;
   return createHash("sha256").update(stableJson(rest)).digest("hex").slice(0, 12);
 }
 

@@ -568,6 +568,8 @@ export class Engine {
       this.runs.setBranch(b.id, { status: "failed", reason: `Step "${b.step}" isn't in the graph this item runs on.` });
       return this.settle(w.id);
     }
+    // A step that's turned off runs nothing: it's skipped, or waits for you to pick an output. Ask me and Join ignore it.
+    if (step.disabled && step.kind !== "ask" && step.kind !== "join") return this.skipOrAsk(w, b, step);
     // Test items stop before every action, so trying a pipeline never writes anywhere by surprise.
     const testHold = isTest(w) && step.kind === "action";
     if ((step.pauseBefore || testHold) && !b.released) {
@@ -580,6 +582,24 @@ export class Engine {
     if (p?.maxItems && !w.slot && !forced && this.store.itemsInProgress(p.id) >= p.maxItems)
       return this.note(b, `Waiting its turn: ${p.name} works on at most ${p.maxItems} ${p.maxItems === 1 ? "item" : "items"} at once.`);
     this.start(w, b, step, g);
+  }
+
+  /** A step that's turned off: one output of its own → follow it; otherwise wait in Needs you for a pick. */
+  private skipOrAsk(w: WorkRow, b: BranchRow, step: Step) {
+    const own = this.ownOutputs(step);
+    this.store.tx(() => {
+      const sr = this.runs.startStep({ workId: w.id, branchId: b.id, pipeline: w.pipeline, step: step.id, kind: step.kind, attempt: b.attempts + 1, version: w.graph_version, input: { disabled: true } });
+      if (own.length === 1) {
+        this.runs.endStep(sr, { status: "skipped", output: own[0], result: { disabled: true } });
+        this.store.event(w.id, "step", `${step.name} is turned off → ${own[0]} (skipped)`);
+        this.route(w, b, step, own[0]!);
+      } else {
+        this.runs.endStep(sr, { status: "needs_you", output: NEEDS_YOU, result: { disabled: true } });
+        this.runs.setBranch(b.id, { token: null, attempts: 0 });
+        this.toNeeds(w, b, step, "decide", `${step.name} is turned off. Which way should this item go?`, [...own, STOP]);
+      }
+    });
+    this.settle(w.id);
   }
 
   private note(b: BranchRow, reason: string) {

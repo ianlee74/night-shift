@@ -5,7 +5,7 @@ import { fieldsBefore, groupLabel, type FieldOffer } from "./fields";
 import { call, money, ms, useAction, useCall } from "../../lib";
 import { SlackChannels } from "../settings/shared";
 import { GitHubSearch } from "./GitHubSearch";
-import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Tool, type Trigger } from "./types";
+import { canDisable, ERROR, NEEDS_YOU, offOutputs, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Tool, type Trigger } from "./types";
 
 /**
  * The selected step's or trigger's settings, its wiring (which step each output goes to) and, in
@@ -499,6 +499,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
           <JsonField value={s} onChange={(v) => v && typeof v === "object" && onChange(v as Step)} rows={18} label="Step" />
         ) : (
           <>
+            {s.disabled && canDisable(s) && <p className="muted" style={{ margin: "0 0 8px" }}>Turned off.</p>}
             <Field label="Name">
               <input value={s.name} onChange={(e) => set({ name: e.target.value })} data-testid="step-name" />
             </Field>
@@ -801,6 +802,15 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
               </Field>
             )}
             <Toggle on={!!s.pauseBefore} onChange={(pauseBefore) => set({ pauseBefore })} label="Pause before this step (items wait until you let them go on)" />
+            {canDisable(s) && (
+              <>
+                <Toggle on={!!s.disabled} onChange={(on) => set({ disabled: on || undefined })} label="Turn off this step" />
+                <p className="muted" style={{ fontSize: 12, margin: "2px 0 8px" }}>
+                  {offOutputs(s).length === 1 ? `Items skip it and go on by "${offOutputs(s)[0]}"; it runs nothing and writes no fields.` : "Items wait in Needs you here for you to pick an output."} Items already under way keep the version they started on; use Retry from… to move them.
+                  {s.disabled && s.pauseBefore ? " Pause before has no effect while the step is off." : ""}
+                </p>
+              </>
+            )}
           </>
         )}
       </fieldset>

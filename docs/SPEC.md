@@ -233,6 +233,10 @@ question) always comes to Needs you; only a function or script that returns the 
   there.
 - **Pause before:** a step with `pauseBefore` stops items before it until you release them (`ns
   work release <branch>`, or Release in Live).
+- **Disabled:** a step with `disabled` (never stored as `false`; not on Ask me or Join) is handled
+  in `dispatch()` before Pause before: with one own output (`offOutputs`) it records a `skipped`
+  step run and routes on; otherwise it records a `needs_you` run and asks a `decide` question
+  (outputs + Stop branch). Part of the graph, so toggling it makes a new version.
 - **Test items** (`ns pipeline test`, Test item on a trigger) run even while the pipeline is
   stopped, and **stop before every action** until released, so trying a pipeline never writes by
   surprise.
