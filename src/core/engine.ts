@@ -339,7 +339,8 @@ export class Engine {
         for (const st of p.steps) {
           const model = (st as { model?: string }).model;
           if (!model || model === "auto") continue;
-          const acct = model.split("/")[0];
+          const [acct] = model.split("/");
+          if (!acct) continue;
           if (providerAllowed(project, acct) || !this.store.getConfig("provider", acct)) continue;
           problems.push({ level: "error", at: st.id, message: `${st.name} uses ${this.store.getConfig("provider", acct)!.name}, which isn't one of the project ${project.name}'s AI accounts. Pick another model, or add the account in Settings → Projects.` });
         }

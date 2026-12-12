@@ -5,8 +5,8 @@ export interface Workspace {
   repos: { connector: string; repo: string; access: Access; path?: string; defaultBranch?: string }[];
   folders: { path: string; write: boolean }[];
   connectors: string[];
-  /** AI accounts the project's work may use. Empty or missing: any. */
-  providers?: string[];
+  /** AI accounts the project's work may use. Empty: any. */
+  providers: string[];
   worktrees: { where: "data" | "beside" | "folder"; folder?: string; branchPrefix?: string; setup?: string; max?: number; keepFailedDays?: number; required?: boolean };
   env: Record<string, string>;
   shell: string[];
