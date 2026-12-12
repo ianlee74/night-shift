@@ -1190,7 +1190,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const p = s.getConfig("pipeline", resolve("pipeline", a.pipeline))!;
         const st = p.steps.find((x) => x.id === a.step);
         if (!st) throw bad(`${p.name} has no step "${a.step}".`);
-        const { id: _i, x: _x, y: _y, preset: _p, ...step } = st;
+        const { id: _i, x: _x, y: _y, preset: _p, disabled: _d, ...step } = st;
         const v = validate("preset", { id: a.id, name: a.name ?? st.name, description: a.description ?? st.description, step }) as PresetConfig;
         s.putConfig("preset", v);
         // The step now follows the preset it was saved as.
@@ -1232,7 +1232,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         if (!st?.preset) throw bad(`"${a.step}" wasn't placed from a preset.`);
         const pr = s.getConfig("preset", st.preset.id);
         if (!pr) throw bad(`The preset "${st.preset.id}" is gone.`);
-        return putPipeline({ ...p, steps: p.steps.map((x) => (x.id === st.id ? { ...pr.step, id: st.id, x: st.x, y: st.y, preset: { id: pr.id, hash: stepHash(pr.step as Step) } } : x)) });
+        return putPipeline({ ...p, steps: p.steps.map((x) => (x.id === st.id ? { ...pr.step, id: st.id, x: st.x, y: st.y, disabled: st.disabled, preset: { id: pr.id, hash: stepHash(pr.step as Step) } } : x)) });
       },
     },
     "function.list": {

@@ -19,6 +19,8 @@
     "notices": "tsx scripts/third-party-notices.ts",
     "skill:catalog": "tsx scripts/skill-catalog.ts",
     "samples": "tsx scripts/samples.ts",
+    "version:bump": "tsx scripts/version-bump.ts",
+    "release:prepare": "tsx scripts/release-prepare.ts",
     "release:check": "tsx scripts/release-check.ts",
     "release:notes": "tsx scripts/release-notes.ts",
     "release:signatures": "tsx scripts/check-signatures.ts",

@@ -9,6 +9,6 @@ contact_links:
   - name: Suggest an idea or show your pipeline
     url: https://github.com/ianlee74/night-shift/discussions
     about: Open-ended ideas, and pipelines you built, go in Discussions.
-  - name: Report a security vulnerability
-    url: https://github.com/ianlee74/night-shift/security/advisories/new
-    about: Report it privately, never in a public issue. See SECURITY.md.
+# No security link here: GitHub adds its own "Report a security vulnerability" entry (shield)
+# because private vulnerability reporting is on. If that setting is turned off, the entry goes
+# away; add a contact link to /security/advisories/new again then. See SECURITY.md.

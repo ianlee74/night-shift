@@ -488,6 +488,8 @@
 .wk-dot { justify-self: center; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--panel, var(--bg)); position: relative; z-index: 1; }
 .wk-dot.bad { background: var(--bad); }
 .wk-dot.warn { background: var(--warn-text); }
+.wk-dot.skip { background: var(--border); }
+.badge.skip { opacity: 0.7; }
 .wk-dot.mixed { background: linear-gradient(90deg, var(--bad) 50%, var(--ok) 50%); }
 .wk-dot.run { background: var(--accent); animation: wk-pulse 1.6s ease-in-out infinite; }
 .wk-subs { list-style: none; margin: 0 0 6px 22px; padding: 0 0 0 10px; border-left: 1px solid var(--border); }

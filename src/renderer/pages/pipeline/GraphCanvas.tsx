@@ -3,7 +3,7 @@ import { cls, useNow } from "../../lib";
 import { countdown } from "./countdown";
 import { PILL_TONE, pillTip } from "./live-tip";
 import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
-import { ERROR, NEEDS_YOU, outputsOf, STEP_KINDS, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
+import { canDisable, ERROR, NEEDS_YOU, offOutputs, outputsOf, STEP_KINDS, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import "./graph.css";
 
 /**
@@ -27,6 +27,10 @@ interface Box {
   title: string;
   sub: string;
   outs: string[];
+  /** Turned off: items skip it or wait for you here. */
+  disabled: boolean;
+  /** True when it has exactly one output of its own, so items skip it. */
+  skips?: boolean;
 }
 
 function boxes(p: Pipeline): Box[] {
@@ -41,8 +45,8 @@ function boxes(p: Pipeline): Box[] {
           : kindLabel(s.kind);
   const tsub = (t: Trigger) => (t.kind === "schedule" ? `Schedule${t.connector ? ` · ${t.connector}/${t.tool ?? "?"}` : ""}` : `Trigger · ${t.connector ?? "?"}`);
   return [
-    ...p.triggers.map((t, i) => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""] })),
-    ...p.steps.map((s, i) => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s) })),
+    ...p.triggers.map((t, i) => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""], disabled: false })),
+    ...p.steps.map((s, i) => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s), disabled: !!s.disabled && canDisable(s), skips: offOutputs(s).length === 1 })),
   ];
 }
 
@@ -226,7 +230,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
           return (
             <div
               key={b.id}
-              className={cls("gc-box", b.trigger && "trigger", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", drag?.id === b.id && drag.moved && "dragging")}
+              className={cls("gc-box", b.trigger && "trigger", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", b.disabled && "off", drag?.id === b.id && drag.moved && "dragging")}
               style={{ left: b.x + ox, top: b.y + oy, width: W, height: heightOf(b) }}
               data-node={b.id}
               data-testid={`node-${b.id}`}
@@ -236,6 +240,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
                 <span className="gc-title" data-node={b.id}>
                   {b.title}
                 </span>
+                {b.disabled && (
+                  <span className="gc-offtag" data-node={b.id} title={b.skips ? "Turned off: items skip it" : "Turned off: items wait for you here"}>
+                    off
+                  </span>
+                )}
                 <span className="gc-sub" data-node={b.id}>
                   {b.sub}
                 </span>

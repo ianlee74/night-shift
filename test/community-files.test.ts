@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { ALLOWED_LABELS } from "../src/shared/report.js";
 
 /** The issue forms, PR template and code of conduct that GitHub's Community Standards looks for. */
 
@@ -28,7 +27,12 @@ describe("issue forms", () => {
         description: string;
         type?: string;
         labels?: string[];
-        body: { type: string; id?: string; attributes?: { options?: unknown[] } }[];
+        body: {
+          type: string;
+          id?: string;
+          attributes?: { options?: unknown[] };
+          validations?: { required?: boolean };
+        }[];
       };
 
       it("parses with a name, description and body", () => {
@@ -55,14 +59,33 @@ describe("issue forms", () => {
         }
       });
 
-      it("template labels must never feed a pipeline (SECURITY.md): only bug or enhancement", () => {
-        const safe = ALLOWED_LABELS.filter((l) => l !== "from-app");
-        expect(safe).toEqual(["bug", "enhancement"]);
-        for (const l of form.labels ?? []) expect(safe).toContain(l);
+      it("sets no labels: the issue type classifies it, and template labels must never feed a pipeline (SECURITY.md)", () => {
+        expect(form.labels ?? []).toEqual([]);
       });
 
-      it("has type Bug or Feature, if any", () => {
-        if (form.type !== undefined) expect(["Bug", "Feature"]).toContain(form.type);
+      it("has type Bug or Feature", () => {
+        expect(["Bug", "Feature"]).toContain(form.type);
+        expect(form.type).toBe(f === "bug.yml" ? "Bug" : "Feature");
+      });
+
+      it("follows GitHub's form rules (invalid forms are hidden silently)", () => {
+        expect(form.name).toBeTruthy();
+        expect(form.description).toBeTruthy();
+        expect(form.body).toBeTruthy();
+        if ((form as { title?: string }).title !== undefined) expect(form.name).toBeTruthy();
+        for (const b of form.body) {
+          if (b.type !== "dropdown") continue;
+          const opts = (b.attributes?.options ?? []) as unknown[];
+          expect(opts.length).toBeGreaterThan(0);
+          for (const o of opts) {
+            expect(typeof o).toBe("string");
+            expect((o as string).length).toBeGreaterThan(0);
+          }
+          expect(new Set(opts).size).toBe(opts.length);
+          if (b.validations?.required !== true) {
+            for (const o of opts) expect((o as string).toLowerCase()).not.toBe("none");
+          }
+        }
       });
 
       it("has no relative markdown links", () => {
@@ -81,10 +104,10 @@ describe("issue chooser config", () => {
     expect(raw).toMatch(/#.*newIssueUrl/);
   });
 
-  it("links to Discussions and private security reporting", () => {
+  it("links to Discussions, and leaves the security entry to GitHub", () => {
     const urls = cfg.contact_links.map((c) => c.url);
     expect(urls.some((u) => u.includes("/discussions"))).toBe(true);
-    expect(urls.some((u) => u.includes("/security/advisories/new"))).toBe(true);
+    expect(urls.some((u) => u.includes("/security/advisories/new"))).toBe(false);
   });
 });
 

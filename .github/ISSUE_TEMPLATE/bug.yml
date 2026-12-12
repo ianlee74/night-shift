@@ -2,7 +2,6 @@ name: Bug report
 description: Something isn't working as it should
 title: "[Bug]: "
 type: Bug
-labels: [bug]
 body:
   - type: markdown
     attributes:
@@ -61,7 +60,7 @@ body:
         - Anthropic API
         - OpenAI
         - TypeSafe.ai
-        - None
+        - Not using AI
   - type: textarea
     id: logs
     attributes:

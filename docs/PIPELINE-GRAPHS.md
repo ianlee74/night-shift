@@ -89,6 +89,9 @@ takes it today.
 - **Testing:** any step can be set to **pause before this step**: items stop there until you
   release them (one at a time or all *(proposed)*). A trigger has **Run a test item**, which
   takes sample input you type or one of its recent items *(proposed)*.
+- **Turning a step off:** any step except Ask me and Join can be turned off (`disabled`). Items
+  skip it when it has one output of its own, and otherwise wait in Needs you to pick an output.
+  It is part of the graph, so toggling it makes a new version.
 - New and imported pipelines arrive stopped (unchanged).
 
 ## Triggers

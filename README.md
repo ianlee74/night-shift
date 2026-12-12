@@ -78,9 +78,10 @@ see [SECURITY.md](SECURITY.md). Questions and ideas: [Discussions](https://githu
 
 ## Release
 
-Add the release notes to [CHANGELOG.md](CHANGELOG.md) under `## [X.Y.Z]`, set the version, merge,
-then push the tag `vX.Y.Z` from `main`: the Release workflow signs, checks and publishes the
-installer. Never re-tag a version. Dev builds (`2.0.0-dev.*`) don't update to a release by
+The patch version goes up by itself on every merge to `main`; it never releases anything. Add notes
+to [CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]`. To release, run `npm run release:prepare`,
+merge that PR, then push the tag `vX.Y.Z` on its merge commit: the Release workflow signs, checks
+and publishes the installer. Never re-tag a version. Dev builds (`2.0.0-dev.*`) don't update to a release by
 themselves: install it by hand once. The full steps are in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## License

@@ -70,6 +70,7 @@ export interface Step {
   waitSec?: number;
   until?: string;
   pauseBefore?: boolean;
+  disabled?: boolean;
   retries?: number[];
   preset?: { id: string; hash: string };
   x?: number;
@@ -265,6 +266,12 @@ export function outputsOf(s: Step): string[] {
   own.delete(NEEDS_YOU);
   return [...own, ERROR, NEEDS_YOU];
 }
+
+/** Ask me and Join can't be turned off (graph.ts `canDisable`). */
+export const canDisable = (s: Step) => s.kind !== "ask" && s.kind !== "join";
+
+/** A step's outputs without error and needs you (graph.ts `offOutputs`). A step that's turned off skips when it has exactly one. */
+export const offOutputs = (s: Step) => outputsOf(s).filter((o) => o !== ERROR && o !== NEEDS_YOU);
 
 /** A fresh id for a new step: the kind, numbered. */
 export function freshId(p: Pipeline, base: string): string {

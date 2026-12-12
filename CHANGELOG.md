@@ -1,7 +1,9 @@
 # Changelog
 
 All notable changes to Night Shift. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and versions are plain `X.Y.Z`. Add a line under the next version for every change a user can see.
+and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every change a user can see.
+
+## [Unreleased]
 
 ## [2.0.0]
 

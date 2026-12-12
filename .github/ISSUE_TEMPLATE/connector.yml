@@ -2,7 +2,6 @@ name: New connector
 description: Ask for, or offer to build, a connector to a new system
 title: "[Connector]: "
 type: Feature
-labels: [enhancement]
 body:
   - type: markdown
     attributes:

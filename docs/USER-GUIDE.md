@@ -79,9 +79,9 @@ live branch is at.
   its steps start, **not even Start now or test items**. Steps already running finish. Other
   pipelines carry on. It differs from **Stop**: Stop is saved in the pipeline (and exported and
   copied with it) and still lets Start now and test items run; Pause is not saved in the pipeline,
-  holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline
-  shows "⏸ Paused" on its canvas and "Running · Paused" or "Stopped · Paused" on Home, and a
-  "<pipeline> paused · Resume" button at the top. **Stop** also lifts the pipeline's own pause, so
+  holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline's
+  **Pause** button turns yellow and reads **Resume** on its canvas, on its Home row and in the
+  Pipelines list, and Home shows "Running · Paused" or "Stopped · Paused". **Stop** also lifts the pipeline's own pause, so
   after Stop a single **Start** runs it again. Pausing a pipeline that is already stopped holds it:
   Start then starts it, but it stays paused until **Resume**. Stop doesn't lift Pause all or a
   project's pause. A copy of a paused pipeline isn't paused, and deleting a
@@ -184,7 +184,8 @@ same check as `ns programs --fresh`). The three things:
    did, and press **Let it go on** when an action is right.
 4. Press **Start**. The pipeline now watches its triggers and runs real items.
 5. For extra care, set **Pause before this step** on a step: real items stop there until you let
-   them go on.
+   them go on. To switch a step off without deleting it, use **Turn off this step** (see
+   [Turning a step off](#turning-a-step-off)).
 6. Watch the first items in Work: their path, step runs, AI calls and cost.
 
 ## Home
@@ -495,7 +496,7 @@ project with no boundary, so they reach what they did before); rename it or move
 ### The canvas
 
 The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
-**Start**/**Stop** and **Pause**/**Resume** (Live; a paused pipeline shows "⏸ Paused" instead of Running or Stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
+**Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
 **Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
@@ -561,6 +562,7 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   the inspector. **Discard** brings it back.
 - **Edit a step or trigger** in the inspector on the right: **Name** and **Id** first, then its settings by kind (below), **Fields it
   writes**, **Connections it may read** and **Model** for AI steps, **Pause before this step**,
+  **Turn off this step** (not on Ask me or Join; see [Turning a step off](#turning-a-step-off)),
   and **Where it goes** (which step each output leads to). **Edit as JSON** shows the whole step;
   **Delete step** removes it with its lines.
 - **Rename** a step or trigger by changing its **Id**: its lines and an Ask me step's chat step follow. `visits('old-id')` and `source == 'old-id'` in rules do not, so fix them by hand. Ids must be unique. Renaming a saved trigger restarts its check timer and keys, and items it made earlier can't **Run again**.
@@ -1618,6 +1620,29 @@ taking anything in). `query.args` lets one script feed several pipelines.
 A schedule trigger with a read tool and a filter, a key so each thing is handled once, and an Ask
 me offering what to do, like the `stuck-prs` sample.
 
+### Turning a step off
+
+Set **Turn off this step** in a step's inspector (`disabled: true` in the pipeline file) to
+switch it off without deleting it or its lines. The step is blurred and dimmed in the designer,
+with an **off** tag. Ask me and Join steps can't be turned off: an Ask me is a safety gate, and a
+Join does no work of its own (the checker warns if the file sets it).
+
+When an item reaches a step that is turned off:
+
+- If the step has exactly one output of its own (an AI Work, Wait or Action step with no extra
+  outputs, or a Decide or Monitor step with a single output), the item **skips** it and follows
+  that output. Nothing runs, no fields are written and nothing is written to any service. The run
+  log shows the step as **skipped (turned off)**.
+- Otherwise (two or more outputs, for example a Decide step or Mark blocked) the item **waits in
+  Needs you** at that step. The question is "Which way should this item go?" with the step's
+  outputs and **Stop branch** as choices. Pick one and the item goes that way.
+- **Pause before** has no effect on a step that is turned off.
+
+A step downstream that reads a field only the turned-off step writes gets an empty value; the
+checker warns about it. Turning a step on or off makes a new version of the pipeline. Items
+already under way keep the version they started on; use **Retry from…** or **Run again** to move
+them to the new one.
+
 ### The pipeline file
 
 A pipeline file is YAML with `nightShift: 2`:
@@ -1935,7 +1960,7 @@ top of the side menu and Home, Work, Pipelines and Spend show only that project 
 with **Show all projects**). Every pipeline belongs to a project: new pipelines, samples,
 imports and designer drafts go into the project you are looking at, or the one you pick when
 making them. With a project chosen, **Pause all** asks whether to pause that project
-or everything (with a pipeline open it also offers **Pause <pipeline> only**); a paused project shows "<project> paused · Resume" at the top, and a paused pipeline "<pipeline> paused · Resume". Providers (AI
+or everything (with a pipeline open it also offers **Pause <pipeline> only**); a paused project shows "<project> paused · Resume" at the top. Providers (AI
 accounts) are always shared.
 
 **The page:** the projects are cards along the top, with **+ New project** (a name, then **Add
