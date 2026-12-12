@@ -167,3 +167,38 @@ describe("text from people who can't write to a public repo", () => {
     expect(warns(sched("account_repos"), gctx("unknown"))).toEqual([]);
   });
 });
+
+describe("turned-off steps", () => {
+  const mk = (extra: Record<string, unknown> = {}, askOff = false) =>
+    PipelineConfig.parse({
+      id: "p",
+      name: "P",
+      triggers: [{ id: "in", kind: "schedule", everySec: 3600, tool: "t", connector: "slack" }],
+      steps: [
+        { id: "w", name: "Writer", kind: "build", mode: "text", prompt: "x", writes: { note: "text" }, ...extra },
+        { id: "r", name: "Reader", kind: "build", mode: "text", prompt: "uses {note}" },
+        { id: "a", name: "Gate", kind: "ask", question: "ok?", outputs: ["yes"], ...(askOff ? { disabled: true } : {}) },
+      ],
+      edges: [
+        { from: "in", to: "w" },
+        { from: "w", to: "r" },
+        { from: "r", to: "a" },
+      ],
+    });
+  const msgs = (p: PipelineConfig) => checkPipeline(p, ctx).filter((x) => x.level === "warning").map((x) => x.message);
+
+  it("warns when a field is only written by a step that's turned off", () => {
+    expect(msgs(mk({ disabled: true })).some((m) => m.includes(`which only "Writer" writes, and "Writer" is turned off`))).toBe(true);
+    expect(msgs(mk()).some((m) => m.includes("turned off"))).toBe(false);
+  });
+
+  it("warns that turning off an Ask me has no effect", () => {
+    expect(msgs(mk({}, true)).some((m) => m.includes("turning it off has no effect"))).toBe(true);
+  });
+
+  it("normalize drops disabled: false, so hashes stay as they were", () => {
+    const on = mk({ disabled: false });
+    expect(normalize(on).steps[0]).not.toHaveProperty("disabled");
+    expect(graphHash(normalize(on))).toBe(graphHash(normalize(mk())));
+  });
+});

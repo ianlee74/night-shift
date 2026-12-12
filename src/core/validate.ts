@@ -45,7 +45,13 @@ export function normalize(p: PipelineConfig): PipelineConfig {
     const own = outputsOf(s).filter((o) => !(BUILT_IN_OUTPUTS as readonly string[]).includes(o));
     return own.length === 1 ? { ...e, output: own[0] } : e;
   });
-  return { ...p, edges };
+  // "Turned off" is stored only when on, so graph hashes of existing pipelines stay as they were.
+  const clean = (s: Step): Step => {
+    if (s.disabled !== false) return s;
+    const { disabled: _d, ...rest } = s;
+    return rest as Step;
+  };
+  return { ...p, steps: p.steps.some((s) => s.disabled === false) ? p.steps.map(clean) : p.steps, edges };
 }
 
 /**
@@ -250,6 +256,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         if (p.edges.filter((e) => e.to === s.id).length < 2) warn(`"${s.name}" joins fewer than two lines.`, s.id);
         break;
     }
+    if (s.disabled && (s.kind === "ask" || s.kind === "join")) warn(`"${s.name}" is an Ask me (or a Join); turning it off has no effect.`, s.id);
     for (const g of s.grants) if (!ctx.connectors.has(g.connector)) err(`"${s.name}" may read "${g.connector}", which doesn't exist.`, s.id);
     if (s.connector && !ctx.connectors.has(s.connector)) err(`"${s.name}" uses connection "${s.connector}", which doesn't exist.`, s.id);
     const r = readsOf(s);
@@ -262,13 +269,20 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
   for (const s of p.steps) {
     const up = ancestors(p, s.id);
     const known = new Set<string>(Object.keys(ITEM_FIELDS));
+    const offWriters = new Map<string, string>();
     for (const a of up) {
       const t = triggers.get(a);
       if (t) Object.keys(TRIGGER_FIELDS(t)).forEach((f) => known.add(f));
       const st = steps.get(a);
-      if (st) writesOf(st).forEach((f) => known.add(f));
+      if (!st) continue;
+      if (st.disabled && st.kind !== "ask" && st.kind !== "join") writesOf(st).forEach((f) => offWriters.set(f, st.name));
+      else writesOf(st).forEach((f) => known.add(f));
     }
-    for (const f of readsOf(s).fields) if (!known.has(f)) warn(`"${s.name}" reads {${f}}, which nothing before it writes.`, s.id);
+    for (const f of readsOf(s).fields) {
+      if (known.has(f)) continue;
+      const d = offWriters.get(f);
+      warn(d ? `"${s.name}" reads {${f}}, which only "${d}" writes, and "${d}" is turned off.` : `"${s.name}" reads {${f}}, which nothing before it writes.`, s.id);
+    }
   }
 
   // ── no parallel writes: branches that can run at once may not write the same field ──

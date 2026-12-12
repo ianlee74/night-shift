@@ -82,6 +82,25 @@
 .gc-box.busy {
   box-shadow: 0 0 0 2px var(--flash-in);
 }
+.gc-box.off {
+  opacity: 0.55;
+  filter: blur(1.2px) grayscale(0.6);
+}
+.gc-box.off .gc-head {
+  filter: contrast(1.4);
+}
+.gc-box.off.sel {
+  filter: none;
+}
+.gc-offtag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--muted, inherit);
+}
 .gc.edit .gc-box {
   cursor: grab;
 }

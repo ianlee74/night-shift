@@ -749,9 +749,9 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
 const n0 = (open: { worker: string }[]) => (open.some((n) => n.worker.startsWith("error:")) ? "A step failed" : "Question");
 
 /** How a run ended, as a colour class shared by the step bar, the balls and the pills. */
-const tone = (status: string) => (status === "error" ? "bad" : status === "running" ? "run" : status === "needs_you" || status === "waiting" ? "warn" : "ok");
-const pillClass = (status: string) => (status === "error" ? "red" : status === "ok" ? "ok" : status === "needs_you" || status === "waiting" ? "amber" : status === "running" ? "run" : "");
-const pillText = (r: StepRun) => r.output ?? r.status.replace("_", " ");
+const tone = (status: string) => (status === "error" ? "bad" : status === "running" ? "run" : status === "needs_you" || status === "waiting" ? "warn" : status === "skipped" ? "skip" : "ok");
+const pillClass = (status: string) => (status === "error" ? "red" : status === "ok" ? "ok" : status === "needs_you" || status === "waiting" ? "amber" : status === "running" ? "run" : status === "skipped" ? "skip" : "");
+const pillText = (r: StepRun) => (r.status === "skipped" ? "skipped (turned off)" : (r.output ?? r.status.replace("_", " ")));
 
 /** The summary card: stage, what the item has cost, how long its steps have run, and the attempt when it is retrying. */
 function Summary({ w, now, since, final }: { w: Detail; now: number; since: number | undefined; final: boolean }) {

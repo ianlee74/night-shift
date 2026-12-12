@@ -1445,3 +1445,45 @@ describe("most items at once (maxItems)", () => {
     expect(started(t)).toEqual(["1", "2"]);
   });
 });
+
+describe("a step that's turned off", () => {
+  const off = (id: string, extra: Record<string, unknown> = {}) => ({ ...SLACK, steps: SLACK.steps.map((s) => (s.id === id ? { ...s, disabled: true, ...extra } : s)) });
+
+  it("is skipped when it has one output: nothing runs and no fields are written", async () => {
+    const t = setup(off("punch"));
+    let calls = 0;
+    st.ai = (req) => (JSON.stringify(req.jsonSchema).includes("punchline") ? (calls++, { punchline: "x" }) : { output: "joke", reason: "" });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    expect(calls).toBe(0);
+    // The reply needs {punchline}, which the skipped step would have written, so it stops there.
+    expect(t.path(t.item().id).slice(0, 2)).toEqual(["kind:joke", "punch:done"]);
+    expect(t.e.runs.stepRuns(t.item().id).some((r) => r.step === "laugh")).toBe(true);
+    expect(t.e.runs.stepRuns(t.item().id).find((r) => r.step === "punch")!.status).toBe("skipped");
+    expect(t.e.itemFields(t.item()).punchline).toBeUndefined();
+  });
+
+  it("with several outputs waits in Needs you; the pick routes on, Stop branch stops", async () => {
+    const t = setup(off("kind"));
+    st.ai = () => ({ output: "joke", reason: "" });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    const n = t.s.listNeeds({ open: true })[0]!;
+    expect(n.question).toContain("is turned off");
+    expect(JSON.parse(n.choices!)).toEqual(["joke", "feature", "bug", "other", "Stop branch"]);
+    t.e.answer(n.id, { choice: "other" });
+    await t.settle();
+    expect(st.replies).toHaveLength(1);
+    expect(t.path(t.item().id)).toContain("kind:other");
+  });
+
+  it("is skipped even with Pause before", async () => {
+    const t = setup(off("sorry", { pauseBefore: true }));
+    st.ai = () => ({ output: "other", reason: "" });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    expect(st.replies).toHaveLength(0);
+    expect(t.e.runs.liveCounts("p")).toEqual({});
+    expect(t.item().stage).toBe("done");
+  });
+});

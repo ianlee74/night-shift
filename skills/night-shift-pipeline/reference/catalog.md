@@ -114,6 +114,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `join` (Join; one of `"active"` (active), `"all"` (all); default `"active"`): active: wait for the branches still running. all: every incoming line must arrive.
 - `waitSec` (Wait sec; whole number, at least 1): (no description)
 - `until` (Until; text): Wait: a time, or a {field} holding one.
+- `disabled` (Disabled; true or false): Turned off: items skip this step (one output of its own) or wait in Needs you for you to pick an output.
 - `pauseBefore` (Pause before; true or false; default `false`): Items stop before this step until you release them.
 - `retries` (Retries; list of integer): Seconds before each retry; the pipeline's when left out.
 - `preset` (Preset; object): (no description)

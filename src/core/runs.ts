@@ -66,7 +66,7 @@ export interface StepRunRow {
   graph_version: number | null;
   started_at: number;
   ended_at: number | null;
-  status: "running" | "ok" | "error" | "needs_you" | "waiting" | "stopped";
+  status: "running" | "ok" | "error" | "needs_you" | "waiting" | "stopped" | "skipped";
   output: string | null;
   input: string | null;
   result: string | null;
