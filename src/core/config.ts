@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { TASK_KINDS } from "./ai.js";
 import { PipelineConfig, PresetConfig } from "./graph.js";
 
 export { PipelineConfig, PresetConfig };
@@ -108,6 +107,8 @@ export const ModelOverrides = z
   .record(z.string(), z.array(z.object({ provider: z.string().min(1), model: z.string().min(1).optional() })))
   .describe("The owner's model choices by task kind, in order. Leave out to use the app's settings.");
 
+const FAILOVER_TASK_KINDS = new Set(["understand", "build", "quick", "deliver", "monitor", "summarize", "decide", "image", "advisor"]);
+
 /**
  * Where a provider's calls go while it's held (usage limit or budget), in order. With none left,
  * calls wait until it resets.
@@ -118,7 +119,7 @@ export const FailoverEntry = z.object({
   /** A model on it; its default otherwise (the held provider's model isn't carried over). */
   model: z.string().optional(),
   /** Task kinds it applies to (e.g. ["understand"]); empty for all. */
-  tasks: z.array(z.enum(TASK_KINDS.filter((k) => k !== "default") as [string, ...string[]])).default([]),
+  tasks: z.array(z.string().refine((t) => FAILOVER_TASK_KINDS.has(t), "unknown task kind")).default([]),
   /** Only while today's failover spend on it is under this. */
   maxDailyUsd: z.number().positive().optional(),
   /** A session moved here goes back (a second handoff) once the original is free. */
