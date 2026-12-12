@@ -128,6 +128,7 @@ export function PipelineRows() {
                 {r.running ? "Stop" : "Start"}
               </button>{" "}
               <button
+                className={r.paused ? "pause on" : ""}
                 disabled={toggle.busy}
                 title={r.paused ? "Resume: lift the pause so its triggers and steps run again." : "Pause: nothing new starts in this pipeline, not even Start now. Running steps finish."}
                 data-testid={`ov-pause-${r.id}`}

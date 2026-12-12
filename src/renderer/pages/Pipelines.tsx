@@ -167,8 +167,8 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
           ← Pipelines
         </button>
         <h2>{p.name}</h2>
-        <span className={live.data?.pausedBy === "pipeline" ? "warn small" : saved.data?.running ? "ok small" : "dim small"} data-testid="canvas-state">
-          {live.data?.pausedBy === "pipeline" ? "⏸ Paused" : saved.data?.running ? "● Running" : "○ Stopped"}
+        <span className={saved.data?.running ? "ok small" : "dim small"} data-testid="canvas-state">
+          {saved.data?.running ? "● Running" : "○ Stopped"}
         </span>
         {live.data?.version && (
           <span className="dim small" data-testid="canvas-version">
@@ -206,7 +206,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
           ))}
         {mode === "live" &&
           (live.data?.pausedBy === "pipeline" ? (
-            <button disabled={act.busy} title="Resume: lift the pause so its triggers and steps run again." onClick={() => void act.run(() => call("pipeline.resume", { id })).then(() => live.reload())} data-testid="resume-pipeline">
+            <button className="pause on" disabled={act.busy} title="Resume: lift the pause so its triggers and steps run again." onClick={() => void act.run(() => call("pipeline.resume", { id })).then(() => live.reload())} data-testid="resume-pipeline">
               Resume
             </button>
           ) : (

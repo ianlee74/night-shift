@@ -48,9 +48,8 @@ export function App() {
   // Projects paused on their own. Removed ones are left out.
   const pausedProjects = (status?.pausedProjects ?? []).flatMap((id) => project.projects.filter((x) => x.id === id));
   const herePaused = !!project.id && pausedProjects.some((x) => x.id === project.id);
-  // Pipelines paused on their own, in the chosen project. Removed ones are left out.
+  // Pipeline names, for the Pause all menu.
   const pipelineNames = useCall<{ id: string; name: string }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
-  const pausedPipelines = (status?.pausedPipelines ?? []).flatMap((id) => (pipelineNames.data ?? []).filter((x) => x.id === id && project.has(id)));
   const openPipeline = (pipelineNames.data ?? []).find((x) => x.id === viewing?.pipeline);
   const openCanPause = !!openPipeline && !(status?.pausedPipelines ?? []).includes(openPipeline.id);
   const [askPause, setAskPause] = useState(false);
@@ -63,7 +62,6 @@ export function App() {
     setAskPause(false);
     void window.nightShift.call("pipeline.pause", { id });
   };
-  const resumePipeline = (id: string) => void window.nightShift.call("pipeline.resume", { id });
   // With a project chosen or a pipeline open, Pause all asks first: the pipeline, this project, or everything.
   const canAsk = !!project.id || openCanPause;
   const togglePause = () => (paused ? resume() : herePaused ? resume(project.id!) : canAsk ? setAskPause((v) => !v) : pause());
@@ -129,12 +127,6 @@ export function App() {
                       {x.name} paused · Resume
                     </button>
                   ))}
-              {!paused &&
-                pausedPipelines.map((x) => (
-                  <button key={x.id} className="pause on" onClick={() => resumePipeline(x.id)} title={`${x.name} is paused: nothing new starts in it. Click to resume it.`} data-testid={`resume-pipeline-${x.id}`}>
-                    {x.name} paused · Resume
-                  </button>
-                ))}
               <span className="pause-wrap">
                 <button
                   className={paused || herePaused ? "pause on" : "pause"}
