@@ -2,7 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { changelogSection, plainVersionProblem, releaseTagProblem } from "../src/shared/release.js";
+import {
+  bumpDecision,
+  changelogSection,
+  compareVersions,
+  latestReleasedVersion,
+  nextVersion,
+  plainVersionProblem,
+  prepareChangelog,
+  releaseTagProblem,
+} from "../src/shared/release.js";
 
 const root = path.join(import.meta.dirname, "..");
 const read = (f: string) => fs.readFileSync(path.join(root, f), "utf8");
@@ -43,9 +52,56 @@ describe("changelogSection", () => {
     expect(changelogSection(log, "9.9.9")).toBeNull();
     expect(changelogSection(log, "3.0.0")).toBe("");
   });
-  it("has notes for the package.json version", () => {
+  it("has an Unreleased section and no released version newer than package.json", () => {
     const v = JSON.parse(read("package.json")).version as string;
-    expect(changelogSection(read("CHANGELOG.md"), v)).toBeTruthy();
+    const log = read("CHANGELOG.md");
+    expect(log).toMatch(/^## \[Unreleased\]/m);
+    expect(plainVersionProblem(v)).toBeNull();
+    expect(compareVersions(latestReleasedVersion(log)!, v)).toBeLessThanOrEqual(0);
+  });
+});
+
+describe("versions", () => {
+  it("compareVersions orders plain versions and throws on others", () => {
+    expect(compareVersions("2.0.10", "2.0.9")).toBe(1);
+    expect(compareVersions("2.0.0", "2.0.0")).toBe(0);
+    expect(compareVersions("1.9.9", "2.0.0")).toBe(-1);
+    expect(() => compareVersions("v2.0.0", "2.0.0")).toThrow();
+    expect(() => compareVersions("2.0", "2.0.0")).toThrow();
+  });
+  it("nextVersion", () => {
+    expect(nextVersion("2.0.9", "patch")).toBe("2.0.10");
+    expect(nextVersion("2.3.4", "minor")).toBe("2.4.0");
+    expect(nextVersion("2.3.4", "major")).toBe("3.0.0");
+  });
+  it("bumpDecision", () => {
+    expect(bumpDecision("2.0.0", "2.0.0")).toEqual({ kind: "bump" });
+    expect(bumpDecision(null, "2.0.0").kind).toBe("skip");
+    expect(bumpDecision("2.0.0", "2.1.0").kind).toBe("skip");
+    expect(bumpDecision("2.0.5", "2.0.1")).toEqual({
+      kind: "error",
+      message: "package.json went from 2.0.5 to 2.0.1. Versions must only go up (updater, winget).",
+    });
+    expect(bumpDecision("2.0.0", "2.0.0-dev.1")).toEqual({
+      kind: "error",
+      message: "package.json version must be plain X.Y.Z on main.",
+    });
+  });
+  it("prepareChangelog renames Unreleased and adds a new one", () => {
+    const log = "# Changelog\n\n## [Unreleased]\n\n- Did a thing.\n\n## [2.0.0]\n\nFirst.\n";
+    const r = prepareChangelog(log, "2.0.1", "2026-12-12");
+    if (!("text" in r)) throw new Error("expected text");
+    expect(r.text).toContain("## [Unreleased]\n\n## [2.0.1] - 2026-12-12\n\n- Did a thing.");
+    expect(changelogSection(r.text, "2.0.1")).toBe("- Did a thing.");
+    expect(changelogSection(r.text, "Unreleased")).toBe("");
+  });
+  it("prepareChangelog reports a missing or empty Unreleased", () => {
+    expect(prepareChangelog("# C\n\n## [2.0.0]\n\nx\n", "2.0.1", "d")).toHaveProperty("problem");
+    expect(prepareChangelog("# C\n\n## [Unreleased]\n\n## [2.0.0]\n\nx\n", "2.0.1", "d")).toHaveProperty("problem");
+  });
+  it("latestReleasedVersion skips Unreleased", () => {
+    expect(latestReleasedVersion("## [Unreleased]\n\n## [2.0.1] - d\n\n## [2.0.0]\n")).toBe("2.0.1");
+    expect(latestReleasedVersion("## [Unreleased]\n")).toBeNull();
   });
 });
 
@@ -97,6 +153,22 @@ describe("workflows", () => {
     expect(w.on.workflow_dispatch.inputs.target.options).toEqual(["dry-run", "unsigned", "test-feed"]);
     // GH_TOKEN only on the steps that upload, check or start a workflow
     for (const x of steps(w) as any[]) if (x.env?.GH_TOKEN) expect(x.run).toMatch(/gh release|gh workflow run/);
+  });
+
+  it("Version bumps on main only and never tags or releases", () => {
+    const w = workflow(".github/workflows/version.yml");
+    expect(w.on.push.branches).toEqual(["main"]);
+    expect(w.on.pull_request).toBeUndefined();
+    expect(w.on.push.tags).toBeUndefined();
+    expect(w.permissions.contents).toBe("read");
+    const job = Object.values<any>(w.jobs)[0];
+    expect(job.permissions.contents).toBe("write");
+    expect(JSON.stringify(w)).not.toMatch(/id-token|"environment"|"actions":"write"/);
+    const run = steps(w).map((s) => s.run ?? "").join("\n");
+    for (const s of ["--no-git-tag-version", "--ignore-scripts", "HEAD:main"]) expect(run).toContain(s);
+    for (const s of ["git tag", "gh release", "--tags", "--follow-tags", "secrets."]) {
+      expect(JSON.stringify(w)).not.toContain(s);
+    }
   });
 
   it("every action is pinned to a commit SHA", () => {
