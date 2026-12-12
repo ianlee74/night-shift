@@ -17,7 +17,7 @@ import { Backups, projectFiles, runBackup } from "./backup.js";
 import { migrateGitHubRepos } from "./migrate-github.js";
 import { migrateLoosePipelines } from "./migrate-projects.js";
 import { reposIn } from "../shared/github-search.js";
-import { branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, repoAccess, runAccess, runEnv, scratchAccess, runSetup, worktreeRoot } from "./projects.js";
+import { allowedProviders, providerAllowed, branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, repoAccess, runAccess, runEnv, scratchAccess, runSetup, worktreeRoot } from "./projects.js";
 import { ERROR, NEEDS_YOU, outputsOf, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { pruneTranscripts, retentionDays } from "./retention.js";
@@ -333,6 +333,16 @@ export class Engine {
         if (outside.length)
           problems.push({ level: "warning", at: t.id, message: `Its search names ${outside.join(", ")}, which ${outside.length === 1 ? "isn't" : "aren't"} in the project ${project.name}, so it takes nothing from ${outside.length === 1 ? "it" : "them"}. Change the search, or add the repo in Settings → Projects.` });
       }
+      // A step's Model naming an AI account outside the project is an error, never a silent switch.
+      const accounts = allowedProviders(project);
+      if (accounts)
+        for (const st of p.steps) {
+          const model = (st as { model?: string }).model;
+          if (!model || model === "auto") continue;
+          const acct = model.split("/")[0];
+          if (providerAllowed(project, acct) || !this.store.getConfig("provider", acct)) continue;
+          problems.push({ level: "error", at: st.id, message: `${st.name} uses ${this.store.getConfig("provider", acct)!.name}, which isn't one of the project ${project.name}'s AI accounts. Pick another model, or add the account in Settings → Projects.` });
+        }
       if (project.workspace.worktrees.required && !project.workspace.repos.length && p.steps.some((st) => st.kind === "build" && st.mode === "agent"))
         problems.push({ level: "error", message: `${project.name} requires a worktree for every agent run, and has no repos. Add one in Settings → Projects → Code.` });
     }
@@ -1082,7 +1092,7 @@ ${shape}`,
    * ADVISOR_MAX_CALLS times a run.
    */
   private advisorTool(w: WorkRow, step: Step, sr: number): OwnTools["own"] | null {
-    if (!this.ai.chain("advisor").length) return null;
+    if (!this.ai.chainFor("advisor", this.projectOf(w.pipeline)?.id).length) return null;
     let used = 0;
     const tools: BridgeTool[] = [
       {

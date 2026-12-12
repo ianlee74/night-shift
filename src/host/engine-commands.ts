@@ -170,6 +170,13 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         if (r.path && !path.isAbsolute(r.path)) throw bad(`${r.path} isn't a full path.`);
       }
       for (const c of v.workspace.connectors) if (!s.getConfig("connector", c)) throw bad(`Connection "${c}" doesn't exist.`);
+      // A removed account stays in the list (fail closed), so saving asks you to take it out.
+      const accounts = new Set<string>();
+      for (const a of v.workspace.providers) {
+        if (!s.getConfig("provider", a)) throw bad(`AI account "${a}" doesn't exist.`);
+        if (accounts.has(a)) throw bad(`${a} is in the project twice.`);
+        accounts.add(a);
+      }
       if (v.workspace.worktrees.where === "folder" && !v.workspace.worktrees.folder?.trim()) throw bad("Say which folder worktrees go in.");
       for (const f of v.workspace.folders) if (!path.isAbsolute(f.path)) throw bad(`${f.path} isn't a full path.`);
     }

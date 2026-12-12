@@ -1232,7 +1232,8 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **Connections it may read** (`grants`): read only, whatever the file says. A step with grants
   runs as an agent with only those connections' read tools, so it costs an agent run rather than
   a single answer.
-- **Model** (`model`): a dropdown. **Auto (the app chooses)** (the default) lets Night Shift
+- **Model** (`model`): a dropdown. In a project that limits its AI accounts, a model of an account
+  outside it is an error in the pipeline check. **Auto (the app chooses)** (the default) lets Night Shift
   choose: its job's chain (see [Jobs and their chains](#jobs-and-their-chains)). Below it, grouped by AI provider, are every provider's models as
   its vendor lists them (the same lists as Settings → AI → **Accounts & models**, without the ones turned off), each provider headed by
   **"<provider>: its default model"**. An AI Work agent, or a step with **Connections it may read**,
@@ -1824,6 +1825,9 @@ A job whose later steps aren't just that fallback shows "then N more steps (Per 
 
 ### Accounts & models
 
+A project can limit which of these accounts its work uses (Settings → Projects, **AI** in the
+boundary); job choices and chains stay global.
+
 **Add account…** opens a gallery; pick a service, then its settings and key:
 
 - `claude-code` (Claude Code): uses your Claude Code subscription sign-in on this computer, or an
@@ -1966,8 +1970,9 @@ top of the side menu and Home, Work, Pipelines and Spend show only that project 
 with **Show all projects**). Every pipeline belongs to a project: new pipelines, samples,
 imports and designer drafts go into the project you are looking at, or the one you pick when
 making them. With a project chosen, **Pause all** asks whether to pause that project
-or everything (with a pipeline open it also offers **Pause <pipeline> only**); a paused project shows "<project> paused · Resume" at the top. Providers (AI
-accounts) are always shared.
+or everything (with a pipeline open it also offers **Pause <pipeline> only**); a paused project shows "<project> paused · Resume" at the top. A project can
+limit which AI accounts its work uses (see **AI** under
+[The project boundary](#the-project-boundary-its-workspace)); budgets and accounts themselves are set up once, in Settings → AI.
 
 **The page:** the projects are cards along the top, with **+ New project** (a name, then **Add
 project**). The chosen one opens below with its **Project name** and **What it is**, the pipelines
@@ -1981,7 +1986,7 @@ Changes take effect when you press **Save**.
 A project can also be a workspace, like an environment: what its pipelines may reach and what
 every agent run starts with. A project with no boundary ("No boundary: reaches everything") limits
 nothing. **Set a boundary** starts one with the connections its pipelines use now and the repos
-their git steps name, so nothing stops working; **Take the boundary away** removes it. The boundary has four groups of
+their git steps name, so nothing stops working; **Take the boundary away** removes it. The boundary has five groups of
 tiles; pick a tile to change it in the panel beside them:
 
 - **Code** (**+ Repo**): the git repos its steps may work on. **+ Repo** picks a code connection (GitHub
@@ -2004,6 +2009,26 @@ tiles; pick a tile to change it in the panel beside them:
   step whose git workspace names a repo outside the project is an **error** (the pipeline can't be
   started), and a GitHub trigger whose search names one (`repo:`) gets a **warning**, since it
   takes nothing from that repo.
+- **AI** ("AI accounts its work may use", **+ Account**): which AI accounts (Settings → AI →
+  **Accounts & models**) the project's work may use. **+ Account** opens **Account to add**
+  ("Pick an account…"). With none listed, the tile reads **Any account (Settings → AI)** ("Not
+  limited: the app's jobs choose."), and the project uses the global accounts and chains as usual.
+  Once one is listed, every AI call for the project (pipeline steps, agent runs and their handoff
+  summaries, the advisor, the decider, the Assistant with the project chosen and the pipeline
+  designer) goes only to the listed accounts. A job's chain (Settings → AI) is still the global
+  one, with the accounts the project can't use left out; they are skipped, not held, so nothing
+  counts as failover. When the chain names none of the project's accounts, the project's accounts
+  are used in the order listed, each with its default model (not for a job turned off, nor for
+  the Advisor, which the project then simply doesn't have). When all its accounts are paused,
+  signed out or over budget, work waits; it never moves to an account outside the project. A
+  step whose **Model** names an account outside the project is an **error** in the pipeline
+  check, so the pipeline can't start. A listed account that was later removed shows **missing**
+  and still limits the project (saving asks you to **Take out of project**). The account's panel
+  ("account in <project>") has **Take out of project**. Calls with no project stay global:
+  the provider **Test**, the connector script writer, the Assistant with no project chosen
+  and the bug report draft, and `ai.decide`. To keep an account for one project, list it there
+  and leave it out of the global chains; an account in a global chain can still be used by
+  projects that don't limit their accounts.
 - **Folders** (**+ Folder**, a full path): folders agent runs are given in place, never copied.
   **Read only** (the default) or **Read and write**. An agent run may change files only in its
   own worktree and the folders marked **Read and write**. Its file tools can still read outside

@@ -45,6 +45,7 @@ export const ProjectWorkspace = z.object({
     .default([])
     .describe("Folders agent runs are given, read only or read and write."),
   connectors: z.array(id).default([]).describe("Other connections its pipelines may use (a repo's connection is always allowed)."),
+  providers: z.array(id).default([]).describe("AI accounts (Settings → AI) its work may use. Empty: any, as the app's jobs choose."),
   worktrees: z
     .object({
       where: z.enum(["data", "beside", "folder"]).default("data").describe("data: the app's default worktree folder (Settings → App; a folder per project in it), or Night Shift's data folder when none is set; beside: next to each checkout; folder: the folder below."),
