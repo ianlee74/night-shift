@@ -75,7 +75,9 @@ GitHub Pages. Each sample page draws its pipeline as an SVG diagram at build tim
 
 A pipeline is a graph: triggers bring items in, steps each do one thing, and lines carry an item
 from a step's output to the next step. The engine owns the queue, retries and restarts. See
-[SPEC §2](SPEC.md#2-pipelines-and-runs) and [PIPELINE-GRAPHS.md](PIPELINE-GRAPHS.md).
+[SPEC §2](SPEC.md#2-pipelines-and-runs) and [PIPELINE-GRAPHS.md](PIPELINE-GRAPHS.md). Triggers on
+one connection share their upstream calls through a per-connection shared-call service in the
+gateway (`ctx.shared`), so identical reads and merged GitHub searches are made once.
 
 ## AI providers and routing
 

@@ -53,7 +53,7 @@ describe("every page", () => {
         if (/^(https?:|mailto:)/.test(ref)) continue;
         expect(ref.startsWith("/"), `${name}: ${ref}`).toBe(false);
         const [file, hash] = ref.split("#");
-        const target = file ? path.join(path.dirname(f), file) : f;
+        const target = file ? path.join(path.dirname(f), file.split("?")[0]!) : f;
         expect(fs.existsSync(target), `${name}: ${ref}`).toBe(true);
         if (hash && target.endsWith(".html")) expect(ids(fs.readFileSync(target, "utf8")).has(hash), `${name}: ${ref}`).toBe(true);
       }

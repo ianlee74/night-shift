@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { defineConnector, type CallCtx, type CallOrigin, type ConnectorImpl, type IntakeItem, type IntakeTrust } from "../sdk/index.js";
+import { defineConnector, type CallCtx, type CallOrigin, type ConnectorImpl, type ConnectorInstanceCtx, type IntakeItem, type IntakeTrust } from "../sdk/index.js";
+import { SharedStore } from "../core/shared-calls.js";
+import { mergeKey, searchUnion, splitFor, uniqueRepos } from "../github/search-merge.js";
 import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type LabelEvent, type LastEdit, type PullRequest } from "../github/client.js";
 import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/pr.js";
 import type { Priority } from "../shared/priority.js";
@@ -59,8 +61,26 @@ const WRITE = new Set(["admin", "maintain", "write"]);
 const TRUSTED_ASSOCIATION = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 /** How long a repo's visibility is remembered. */
 const VISIBILITY_MS = 60 * 60_000;
-/** Label-event lookups kept (by issue and its last update). */
-const FACTS_MAX = 500;
+/** How long label events, last edits and priorities are kept (by issue and its last update). */
+const FACTS_TTL_MS = 60 * 60_000;
+/** How long an identical search is reused by other triggers of the connection. */
+const SEARCH_REUSE_MS = 20_000;
+/**
+ * How long a write-permission read is reused. Short on purpose: a collaborator who was removed
+ * must stop being trusted at intake as fast as before; this only covers triggers checking together.
+ */
+const PERMISSION_REUSE_MS = 20_000;
+
+type Shared = NonNullable<ConnectorInstanceCtx["shared"]>;
+/** Without a shared store (a hand-built context) the instance keeps its own, which gathers nothing (no wait) and so shares with no one. */
+const privateStore = (): Shared => new SharedStore(undefined, 0, undefined, false);
+/** What the connection keeps beside its shared store: priorities by node, and when a merge was last logged. */
+const sideCaches = new WeakMap<object, { prio: Map<string, { p: Priority | null; at: number }>; logged: Map<string, number> }>();
+const sideOf = (s: object) => {
+  let c = sideCaches.get(s);
+  if (!c) sideCaches.set(s, (c = { prio: new Map(), logged: new Map() }));
+  return c;
+};
 
 const textHash = (title: string, body: string) => createHash("sha256").update(`${title}\n${body}`).digest("hex").slice(0, 16);
 
@@ -191,7 +211,10 @@ export default defineConnector({
     const cfg = normaliseConfig(ctx.config);
     let client: Promise<GitHub> | null = null;
     let login: Promise<string> | null = null;
-    const branches = new Map<string, string>();
+    const shared: Shared = ctx.shared ?? privateStore();
+    const side = sideOf(shared);
+    /** Names this instance to the shared store, so a short reuse never hands it its own earlier answer. */
+    const reader = {};
 
     const gh = (): Promise<GitHub> => {
       client ??= (async () => {
@@ -240,12 +263,8 @@ export default defineConnector({
     };
     const defaultBranch = async (r: RepoEntry) => {
       if (r.defaultBranch) return r.defaultBranch;
-      let b = branches.get(r.repo);
-      if (!b) {
-        b = (await (await gh()).repo(r.repo)).default_branch;
-        branches.set(r.repo, b);
-      }
-      return b;
+      const g = await gh();
+      return shared.once(`branch:${r.repo.toLowerCase()}`, VISIBILITY_MS, async () => (await g.repo(r.repo)).default_branch);
     };
     const issueSummary = (i: Issue) => ({
       ref: refOf(i.repo, i.number),
@@ -300,44 +319,30 @@ export default defineConnector({
 
     // ───────────── who wrote it ─────────────
 
-    const visibility = new Map<string, { pub: boolean; at: number }>();
-    /** Whether a repo is public. Remembered for an hour; when GitHub can't say, it counts as public. */
+    /** Whether a repo is public. Remembered for an hour (by every trigger of the connection); when GitHub can't say, it counts as public. */
     const isPublic = async (g: GitHub, repo: string): Promise<boolean> => {
-      const key = repo.toLowerCase();
-      const hit = visibility.get(key);
-      if (hit && Date.now() - hit.at < VISIBILITY_MS) return hit.pub;
-      let pub = true;
       try {
-        pub = !(await g.repo(repo)).private;
+        return await shared.once(`vis:${repo.toLowerCase()}`, VISIBILITY_MS, async () => !(await g.repo(repo)).private);
       } catch (e) {
         ctx.log(`couldn't tell whether ${repo} is public (treating it as public): ${(e as Error).message}`);
         return true;
       }
-      visibility.set(key, { pub, at: Date.now() });
-      return pub;
     };
     /** Whether someone can write to the repo: their association says so, or (when it doesn't) their permission does. */
     const canWrite = async (g: GitHub, repo: string, login: string, association?: string): Promise<boolean> => {
       if (association && TRUSTED_ASSOCIATION.has(association)) return true;
       if (!login || login === "ghost") return false;
       try {
-        return WRITE.has(await g.permission(repo, login));
+        return WRITE.has(await shared.once(`perm:${repo.toLowerCase()}:${login.toLowerCase()}`, PERMISSION_REUSE_MS, () => g.permission(repo, login), reader));
       } catch {
         return false;
       }
     };
-    /** Label events and the last edit of an issue, by issue and its last update. */
-    const facts = new Map<string, { events: LabelEvent[] | null; edit?: LastEdit | null }>();
-    const factsFor = (ref: string, updated: string | undefined) => {
-      const key = `${ref}@${updated ?? ""}`;
-      let f = facts.get(key);
-      if (!f) {
-        if (facts.size >= FACTS_MAX) facts.delete(facts.keys().next().value!);
-        f = { events: null };
-        facts.set(key, f);
-      }
-      return { key, f };
-    };
+    /** Label events and the last edit of an issue, read once for every trigger of the connection (by issue and its last update). */
+    const eventsOf = (g: GitHub, ref: string, repo: string, n: number, updated: string | undefined): Promise<LabelEvent[]> =>
+      shared.once(`events:${ref.toLowerCase()}@${updated ?? ""}`, FACTS_TTL_MS, () => g.labelEvents(repo, n).catch((e) => (ctx.log(`label events of ${ref}: ${(e as Error).message}`), [] as LabelEvent[])));
+    const editOf = (g: GitHub, ref: string, repo: string, n: number, updated: string | undefined): Promise<LastEdit | null> =>
+      shared.once(`edit:${ref.toLowerCase()}@${updated ?? ""}`, FACTS_TTL_MS, () => g.lastEdit(repo, n).catch((e) => (ctx.log(`last edit of ${ref}: ${(e as Error).message}`), null)));
 
     /** What a check knows about who wrote an issue or PR, and who vouched for it with a label. */
     async function trustOf(g: GitHub, issue: Issue, pub: boolean, me: string, groups: string[][]): Promise<IntakeTrust> {
@@ -361,9 +366,7 @@ export default defineConnector({
       // Who vouched for it with a label: only worth asking when the author can't, and the search needs labels.
       if (authorTrusted || self || !groups.length) return t;
       const ref = refOf(issue.repo, issue.number);
-      const { f } = factsFor(ref, issue.updated_at);
-      if (!f.events) f.events = await g.labelEvents(issue.repo, issue.number).catch((e) => (ctx.log(`label events of ${ref}: ${(e as Error).message}`), [] as LabelEvent[]));
-      const events = f.events;
+      const events = await eventsOf(g, ref, issue.repo, issue.number, issue.updated_at);
       groups.forEach((group, i) => {
         for (const want of group) {
           const e = events.find((x) => x.label.toLowerCase() === want.toLowerCase());
@@ -376,10 +379,10 @@ export default defineConnector({
       }
       // An edit after the labels voids them: only worth reading when someone who can vouch labelled it.
       if (t.labels.some((l) => l.trusted || l.self)) {
-        if (f.edit === undefined) f.edit = await g.lastEdit(issue.repo, issue.number).catch((e) => (ctx.log(`last edit of ${ref}: ${(e as Error).message}`), null));
+        const edit = await editOf(g, ref, issue.repo, issue.number, issue.updated_at);
         // When GitHub can't say, it counts as just edited.
-        t.editedAt = f.edit ? f.edit.editedAt : new Date().toISOString();
-        t.editedBy = f.edit?.editor ?? null;
+        t.editedAt = edit ? edit.editedAt : new Date().toISOString();
+        t.editedBy = edit?.editor ?? null;
       }
       return t;
     }
@@ -427,6 +430,26 @@ export default defineConnector({
     /** Priorities read, by issue and its last update (null: none). */
     const priorities = new Map<string, Priority | null>();
     let priorityWarned = false;
+    const PRIORITY_MAX = 500;
+
+    /** Priorities for issues (by node id and last update): one GraphQL read for every trigger asking at once, remembered per node. */
+    const readPriorities = (g: GitHub, nodes: { nodeId: string; updatedAt: string }[]): Promise<Map<string, Priority | null>> =>
+      shared.batch<{ nodeId: string; updatedAt: string }[], Map<string, Priority | null>>("prio", nodes, async (reqs) => {
+        const now = Date.now();
+        const want = new Map<string, string>();
+        for (const n of reqs.flat()) {
+          const hit = side.prio.get(`${n.nodeId}@${n.updatedAt}`);
+          if (!hit || now - hit.at >= FACTS_TTL_MS) want.set(n.nodeId, `${n.nodeId}@${n.updatedAt}`);
+        }
+        if (want.size) {
+          const got = await g.issuePriorities([...want.keys()]);
+          for (const [id, key] of want) {
+            if (side.prio.size >= PRIORITY_MAX) side.prio.delete(side.prio.keys().next().value!);
+            side.prio.set(key, { p: got.get(id) ?? null, at: now });
+          }
+        }
+        return reqs.map((r) => new Map(r.map((n) => [n.nodeId, side.prio.get(`${n.nodeId}@${n.updatedAt}`)?.p ?? null])));
+      });
 
     /** Puts the merged items in the chosen order (stable: ties keep their oldest-first order). Sets each issue's priority when sorting by it. */
     async function sortItems(g: GitHub, items: IntakeItem[], issues: Map<string, Issue>, sort: NonNullable<GitHubQuery["sort"]>, priorityLabels: string[]) {
@@ -439,9 +462,12 @@ export default defineConnector({
         const need = [...issues.values()].filter((i) => !i.isPR && !i.priority && i.node_id && !priorities.has(key(i)));
         if (need.length) {
           try {
-            const got = await g.issuePriorities(need.map((i) => i.node_id!));
+            const got = await readPriorities(
+              g,
+              need.map((i) => ({ nodeId: i.node_id!, updatedAt: i.updated_at ?? "" })),
+            );
             for (const i of need) {
-              if (priorities.size >= FACTS_MAX) priorities.delete(priorities.keys().next().value!);
+              if (priorities.size >= PRIORITY_MAX) priorities.delete(priorities.keys().next().value!);
               priorities.set(key(i), got.get(i.node_id!) ?? null);
             }
           } catch (e) {
@@ -475,6 +501,9 @@ export default defineConnector({
       }
     }
 
+    /** A trigger's search text. Old triggers watched a label, in some of the connection's repos. */
+    const searchOf = (q: GitHubQuery) => [q.search?.trim(), q.label ? `label:"${q.label}"` : ""].filter(Boolean).join(" ");
+
     /**
      * The issues (and pull requests, if the search asks for them) matching a trigger's search.
      * A search that names no repo, org or user looks in the project's repos. In a project, only
@@ -489,10 +518,8 @@ export default defineConnector({
         .map((c) => splitList(c.value));
       let anyPublic = false;
       const q = triggerQuery(search);
-      let runs: { query: string; repo?: string }[];
-      if (scopeOf(q)) runs = [{ query: q }];
-      else if (repos.length) runs = repos.map((r) => ({ query: `repo:${r.repo} ${q}`, repo: r.repo }));
-      else throw new Error("Say where to look: add a repo, org or user to the trigger's search (or add repos to the pipeline's project).");
+      const own = scopeOf(q);
+      if (!own && !repos.length) throw new Error("Say where to look: add a repo, org or user to the trigger's search (or add repos to the pipeline's project).");
       if (scoped) {
         const outside = reposIn(q).filter((r) => !cfg.repos.some((x) => x.repo.toLowerCase() === r));
         if (outside.length) throw new Error(`The search names ${outside.join(", ")}, which isn't in the project${inProject}. Add it in Settings → Projects.`);
@@ -501,31 +528,48 @@ export default defineConnector({
       const items: IntakeItem[] = [];
       const seen = new Set<string>();
       const issues = new Map<string, Issue>();
-      let complete = true;
-      for (const run of runs) {
-        const found = await g.searchIssues(run.query, run.repo);
-        if (!found.complete) complete = false;
-        for (const issue of found.sort((a, b) => a.created_at.localeCompare(b.created_at))) {
-          const ref = refOf(issue.repo, issue.number);
-          if (seen.has(ref) || !allowed(issue.repo)) continue;
-          seen.add(ref);
-          issues.set(ref, issue);
-          const pub = await isPublic(g, issue.repo);
-          if (pub) anyPublic = true;
-          items.push({
-            ref,
-            url: issue.url,
-            title: issue.title,
-            body: issue.body ?? "",
-            data: { kind: issue.isPR ? "pr" : "issue", repo: issue.repo, number: issue.number, labels: issue.labels, assignees: issue.assignees, author: issue.author, association: issue.association ?? null, state: issue.state, ...(issue.isPR ? {} : { type: issue.type ?? null, priority: issue.priority?.name ?? null }) },
-            trust: await trustOf(g, issue, pub, me, groups),
-          });
-        }
+      // What the search found: its own scope, as written (shared by exact text), or the project's repos
+      // (shared with every trigger of the connection that searches the same thing in some repos).
+      let found: { issues: Issue[]; complete: boolean };
+      if (own) {
+        const got = await shared.once(`search:${q}`, SEARCH_REUSE_MS, () => g.searchIssues(q), reader);
+        found = { issues: got.map((i) => ({ ...i })), complete: got.complete };
+      } else {
+        const mine = repos.map((r) => r.repo);
+        found = await shared.batch<string[], { issues: Issue[]; complete: boolean }>(`search:${mergeKey(q)}`, mine, async (reqs) => {
+          const union = await searchUnion((query, repo) => g.searchIssues(query, repo), q, uniqueRepos(reqs));
+          if (reqs.length > 1) {
+            const k = `search:${mergeKey(q)}`;
+            if (Date.now() - (side.logged.get(k) ?? 0) > 60 * 60_000) {
+              side.logged.set(k, Date.now());
+              ctx.log(`one search for ${reqs.length} checks (${union.size} repos)`);
+            }
+          }
+          return reqs.map((r) => splitFor(union, r));
+        });
+      }
+      const complete = found.complete;
+      // Oldest first across all the repos.
+      for (const issue of [...found.issues].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+        const ref = refOf(issue.repo, issue.number);
+        if (seen.has(ref) || !allowed(issue.repo)) continue;
+        seen.add(ref);
+        issues.set(ref, issue);
+        const pub = await isPublic(g, issue.repo);
+        if (pub) anyPublic = true;
+        items.push({
+          ref,
+          url: issue.url,
+          title: issue.title,
+          body: issue.body ?? "",
+          data: { kind: issue.isPR ? "pr" : "issue", repo: issue.repo, number: issue.number, labels: issue.labels, assignees: issue.assignees, author: issue.author, association: issue.association ?? null, state: issue.state, ...(issue.isPR ? {} : { type: issue.type ?? null, priority: issue.priority?.name ?? null }) },
+          trust: await trustOf(g, issue, pub, me, groups),
+        });
       }
       if (sort && sort !== "oldest") await sortItems(g, items, issues, sort, priorityLabels);
       // A search that found nothing still says whether the repos it names are public (the canvas warns on that).
       // Every repo searched counts, not just those with a match: a private repo with a result mustn't hide a public one without.
-      const searched = new Set<string>([...runs.flatMap((r) => (r.repo ? [r.repo] : [])), ...reposIn(q)]);
+      const searched = new Set<string>([...(own ? [] : repos.map((r) => r.repo)), ...reposIn(q)]);
       let known = items.length > 0;
       for (const r of searched) {
         known = true;
@@ -802,11 +846,25 @@ export default defineConnector({
           const old = query as { queue?: unknown; prs?: unknown } | null;
           if (old?.queue !== undefined || old?.prs !== undefined)
             throw new Error('GitHub triggers no longer have queues or "prs: maintenance": use a search instead (for PRs, add is:pr to it)');
-          // Old triggers watched a label, in some of the connection's repos.
-          const search = [q.search?.trim(), q.label ? `label:"${q.label}"` : ""].filter(Boolean).join(" ");
+          const search = searchOf(q);
           if (!search) throw new Error("A GitHub trigger needs a search");
           const repos = q.repos?.length ? q.repos.map(repoOf) : cfg.repos;
           return { ...(await pollSearch(search, repos, q.sort, q.priorityLabels)), cursor: null };
+        },
+        /** Triggers that search the same thing share one call (in different repos, one merged search). */
+        shareKey(query) {
+          try {
+            const q = (query ?? {}) as GitHubQuery & { queue?: unknown; prs?: unknown };
+            if (q.queue !== undefined || q.prs !== undefined) return null;
+            const search = searchOf(q);
+            if (!search) return null;
+            const t = triggerQuery(search);
+            if (scopeOf(t)) return `search:${t}`;
+            const repos = q.repos?.length ? q.repos.map(repoOf) : cfg.repos;
+            return repos.length ? `search:${mergeKey(t)}` : null;
+          } catch {
+            return null;
+          }
         },
       },
 

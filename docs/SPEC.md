@@ -57,6 +57,17 @@ but doesn't start.
 - **Connector triggers** poll a connector's intake every `intervalSec` (default 300) with a `query`
   in the connector's own shape, and make an item per new ref. A connector can ask for a poll
   sooner (`ctx.changed()`).
+- **Shared trigger calls:** the gateway owns a `SharedCalls` (`src/core/shared-calls.ts`), one
+  store per connection id, handed to the connector as `ctx.shared` (`once`: single-flight plus
+  short reuse, LRU of 500; `batch`: requests with one key within 150 ms run together). `reset(id)`
+  and `closeAll` clear it. `intake.shareKey(query)` gives the key a poll's main call would share.
+  In `tick`, after the normal `pollDue` pass records the keys of the connector checks it started
+  (by connection), a second pass (`pollDue(…, early)`) starts triggers of any running, unpaused
+  pipeline that aren't due but are `isDueSoon` (within `min(interval/2, ALIGN_MAX_MS = 120 s)`),
+  have the same key (`Gateway.shareKey`, which needs the instance already made and the connection
+  not refused), aren't checking and aren't `heldByLimit`. `earlyAt` marks them: a trigger whose last
+  check was early isn't pulled early again. The early check sets `last_poll` like any check (so it
+  counts towards `LEFT_AFTER`). Forced checks pull nothing in.
 - **Schedule triggers** fire every `everySec`, or at `at` times (`"09:00"`) on `days`. With a
   `tool` (read only) they call it, take the list at `items`, keep results that pass `filter` (a
   rule), and make an item per result, titled by `title`. A `key` (a template, e.g. `{ref}`) allows
@@ -678,8 +689,9 @@ into `src/core/samples.generated.ts` (a test checks it is current; the host buil
 disk too), works out the change to the project (a boundary gains the repo and connections; a project
 without one gets one only when the sample needs a repo's checkout for worktrees), checks the pipeline
 against the project as it would be, and imports through the same code as `pipeline.import`
-(`importDoc`) in one transaction; `dryRun` writes nothing. Every sample puts an Ask me before each
-action; `test/samples.test.ts` enforces it and `test/e2e-samples.test.ts` runs each against fakes.
+(`importDoc`) in one transaction; `dryRun` writes nothing. Every sample except Folder organizer
+puts an Ask me before each action. Folder organizer moves clear matches automatically and asks
+when uncertain; `test/samples.test.ts` checks this and `test/e2e-samples.test.ts` runs each against fakes.
 The format is in `samples/README.md`: `ask-the-bot`, `stuck-prs`, `folder-summarizer`,
 `support-reply-drafts`, `request-routing`, `weekly-digest` and `issue-to-pr`.
 
@@ -921,7 +933,7 @@ resolver:
   `WINGET_TOKEN` (a classic PAT) to open a PR in `microsoft/winget-pkgs`. The manifest is
   `nullsoft`, user scope, default `/S` switches, so a winget install shows no pages and doesn't start
   the app. winget and the updater agree on the version because the uninstall key
-  (`HKCU\...\Uninstall\<UUIDv5(appId)>`) never changes and every install, including an in-app
+  (`HKCU\...\Uninstall\<UUIDv5(appId)>`, DisplayName `Night Shift` from `nsis.uninstallDisplayName`) never changes and every install, including an in-app
   update, rewrites its `DisplayVersion`. `winget upgrade` closes a running app (the installer's
   `/SD IDOK` prompt) and doesn't restart it. `release:smoke` checks exit code 0, `DisplayVersion`
   against `latest.yml`, and prints the `ProductCode` for the manifest.

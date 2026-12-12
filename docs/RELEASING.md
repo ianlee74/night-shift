@@ -22,8 +22,9 @@ sentences back in the README, user guide, QUICKSTART, SECURITY.md and website no
 1. On a branch from current `main`, run `npm run release:prepare` (or `-- minor`, `-- major` or
    `-- X.Y.Z`). It sets the version and turns `## [Unreleased]` in `CHANGELOG.md` into
    `## [X.Y.Z] - date`, which becomes the release body. It changes nothing if Unreleased is empty.
-   Review the notes, then open and merge the PR. If `main` has moved and `package.json` conflicts,
-   rebase and run it again.
+   Review the notes. On Windows, recreate and review the [website demo](WEBSITE-DEMO.md) against
+   this release checkout. Commit the video, captions, poster and screenshots with the release PR,
+   then merge it. If `main` has moved and `package.json` conflicts, rebase and run it again.
 2. Optional, before tagging: run the one test that talks to the real Claude Code
    (`$env:CLAUDE_LIVE = "1"; npx vitest run test/claude-live.test.ts`) and `npm run e2e`.
 3. Tag the commit where `package.json` became X.Y.Z. That is the PR's merge commit, even if later

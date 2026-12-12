@@ -27,12 +27,12 @@ async function connector() {
 const refs = (items: IntakeItem[]) => items.map((i) => i.ref);
 
 describe("GitHub connector sorting", () => {
-  it("keeps oldest first per repo by default and for oldest", async () => {
+  it("keeps oldest first across the repos by default and for oldest", async () => {
     const { poll } = await connector();
     f.addIssue(A, 3, { labels: ["x"] });
     f.addIssue(B, 2, { labels: ["x"] });
     f.addIssue(A, 1, { labels: ["x"] });
-    const want = [`${A}#1`, `${A}#3`, `${B}#2`];
+    const want = [`${A}#1`, `${B}#2`, `${A}#3`];
     expect(refs(await poll({ search: "label:x" }))).toEqual(want);
     expect(refs(await poll({ search: "label:x", sort: "oldest" }))).toEqual(want);
   });
