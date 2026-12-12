@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defineProvider, type Capability, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
-import { findCodex, installText, resolveEnv } from "./programs.js";
+import { findCodex, installText } from "./programs.js";
 
 /**
  * OpenAI's Codex CLI as an AI provider, signed in with a ChatGPT plan or an OpenAI API key: `ask`
@@ -60,7 +60,7 @@ export default defineProvider({
         .array(z.string().describe("One part of the command: the program first, then each extra argument on its own line."))
         .min(1, { error: "Add the program to run, or leave this empty" })
         .optional()
-        .describe("The Codex program to run, followed by any extra arguments, one per line. Leave empty to use the codex program found on your PATH.")
+        .describe("The Codex program to run, followed by any extra arguments, one per line. Leave empty to use the newest compatible Codex installation.")
         .meta({ title: "Program to run" }),
       auth: z
         .enum(["subscription", "api_key"], { error: "Choose a ChatGPT subscription or an OpenAI API key" })
@@ -93,7 +93,6 @@ export default defineProvider({
     const cfg = ctx.config as Cfg;
     /** The program and its leading arguments, looked up on each call (the Codex app's copy moves when it updates). */
     const command = () => cfg.command ?? defaultCommand();
-    const program = () => command()[0]!;
 
     async function env(): Promise<NodeJS.ProcessEnv> {
       const e: NodeJS.ProcessEnv = { ...process.env };
@@ -162,9 +161,9 @@ export default defineProvider({
       return found;
     };
 
-    function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+    async function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+      const [file, ...pre] = await command();
       return new Promise((resolve) => {
-        const [file, ...pre] = command();
         const child = execFile(file!, [...pre, ...args], { cwd, env: e, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) => {
           const x = err as (NodeJS.ErrnoException & { code?: number | string }) | null;
           resolve({ code: x ? (typeof x.code === "number" ? x.code : x.code === "ENOENT" ? 127 : 1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
@@ -180,7 +179,7 @@ export default defineProvider({
     };
 
     function notFound(): ProviderError {
-      return perr("signed_out", `Codex isn't installed on this computer (${program()} wasn't found). Install it: ${installText("codex")}, or set **Program to run**.`);
+      return perr("signed_out", `Codex isn't installed on this computer (${cfg.command?.[0] ?? "codex"} wasn't found). Install it: ${installText("codex")}, or set **Program to run**.`);
     }
 
     function classify(text: string): ProviderError | null {
@@ -205,8 +204,8 @@ export default defineProvider({
         const t = threadOf(req.sessionId);
         if (!t || !/^[A-Za-z0-9_-]{1,128}$/.test(t.thread)) throw new Error("Codex has no session for this work");
         const e = await env();
+        const [file, ...pre] = await command();
         await new Promise<void>((resolve, reject) => {
-          const [file, ...pre] = command();
           const child = spawn(file!, [...pre, ...FILE_STORE, "resume", t.thread], { cwd: req.cwd, env: e, stdio: "ignore", detached: true, windowsHide: false });
           child.once("error", (err) => reject((err as NodeJS.ErrnoException).code === "ENOENT" ? notFound() : err));
           child.once("exit", () => resolve());
@@ -217,8 +216,8 @@ export default defineProvider({
         ? {
             async signIn() {
               const e = await env();
+              const [file, ...pre] = await command();
               await new Promise<void>((resolve, reject) => {
-                const [file, ...pre] = command();
                 const child = spawn(file!, [...pre, ...FILE_STORE, "login"], { cwd: neutralDir(), env: e, stdio: "ignore", detached: true, windowsHide: false });
                 child.once("error", (err) => reject((err as NodeJS.ErrnoException).code === "ENOENT" ? notFound() : err));
                 child.once("exit", () => resolve());
@@ -314,7 +313,7 @@ export default defineProvider({
       return { text: r.text, usage: r.totals ? usageOf(r.totals, prior?.thread === r.thread ? prior?.totals : undefined) : undefined, ...(model ? { model } : {}) };
     }
 
-    function runOnce(req: ProviderRunRequest, e: NodeJS.ProcessEnv, prior: Thread | null): Promise<RunOutcome> {
+    async function runOnce(req: ProviderRunRequest, e: NodeJS.ProcessEnv, prior: Thread | null): Promise<RunOutcome> {
       const tools = req.tools.map((t) => t.replace(/\(.*$/, ""));
       const writes = !req.dryRun && tools.some((t) => !READ_ONLY_TOOLS.has(t));
       if (tools.some((t) => t === "WebSearch" || t === "WebFetch")) ctx.log("Codex runs don't get Claude Code's WebSearch/WebFetch; use a web-search connection with the Brave or Tavily backend");
@@ -335,7 +334,7 @@ export default defineProvider({
 
       fs.mkdirSync(path.dirname(req.transcriptPath), { recursive: true });
       const out = fs.createWriteStream(req.transcriptPath, { flags: "a" });
-      const [file, ...pre] = command();
+      const [file, ...pre] = await command();
       const child = spawn(file!, [...pre, ...args], { cwd: req.cwd, env: e, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       const st: RunOutcome = { code: -1, stderr: "", text: "", completed: false, aborted: false, timedOut: false, missingSession: false };
       const kill = () => killTree(child.pid, () => child.kill());
@@ -548,13 +547,13 @@ function oneLine(v: unknown) {
 }
 
 /** The codex program and its leading arguments; the resolver lives in programs.ts. */
-export const defaultCommand: (env?: NodeJS.ProcessEnv) => string[] = (env = resolveEnv()) => findCodex(env);
+export const defaultCommand = findCodex;
 
 /** Stops a process and its children (on Windows, the MCP servers Codex started). */
 function killTree(pid: number | undefined, fallback: () => void) {
   if (!pid) return fallback();
   if (process.platform === "win32") {
-    execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, (err) => {
+    execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, timeout: 2000 }, (err) => {
       if (err) fallback();
     });
   } else fallback();

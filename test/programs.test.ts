@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkPrograms, findClaude, findCodex, parseRegPath, PROGRAMS } from "../src/providers/programs.js";
+import { checkPrograms, detectCodex, newestCodex, findClaude, findCodex, parseRegPath, PROGRAMS } from "../src/providers/programs.js";
 
 /** Finding Claude Code and Codex, and checking that they run. */
 
@@ -23,6 +23,24 @@ const touch = (...p: string[]) => {
 };
 
 describe("programs", () => {
+  it("prefers the newest compatible Codex, keeping discovery order for ties", () => {
+    const rows = [
+      { file: "old", version: "codex-cli 0.99.9" },
+      { file: "broken", version: null },
+      { file: "alpha", version: "codex-cli 0.177.3-alpha.9" },
+      { file: "later", version: "codex-cli 0.177.3-alpha.10" },
+    ];
+    expect(newestCodex(rows)?.file).toBe("later");
+    rows.push({ file: "stable", version: "codex-cli 0.177.3" }, { file: "tie", version: "0.177.3" });
+    expect(newestCodex(rows)?.file).toBe("stable");
+    expect(newestCodex([{ file: "broken", version: null }])).toBeUndefined();
+  });
+
+  it("probes an explicit program with its leading arguments", async () => {
+    const cli = await detectCodex([process.execPath, "-e", "console.log('codex-cli 1.0.0')", "--"]);
+    expect(cli).toEqual({ file: process.execPath, version: "codex-cli 1.0.0" });
+  });
+
   it("says how to install each one, and never installs", () => {
     expect(PROGRAMS.map((p) => p.id)).toEqual(["claude-code", "codex"]);
     for (const p of PROGRAMS) {
@@ -48,11 +66,11 @@ describe("programs", () => {
     expect(findClaude({ PATH: bin, USERPROFILE: tmp() })).toEqual([exe]);
   });
 
-  it.skipIf(!win)("finds codex the way the Codex provider always has", () => {
+  it.skipIf(!win)("finds codex the way the Codex provider always has", async () => {
     const bin = tmp();
     const exe = touch(bin, "codex.exe");
-    expect(findCodex({ PATH: bin })).toEqual([exe]);
-    expect(findCodex({ PATH: "" })).toEqual(["codex.exe"]);
+    expect(await findCodex({ PATH: bin })).toEqual([exe]);
+    expect(await findCodex({ PATH: "" })).toEqual(["codex.exe"]);
   });
 
   it("checks that a program runs, and says how to install one that doesn't", async () => {

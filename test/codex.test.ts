@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
+import { dispatch } from "../src/host/commands.js";
+import { engineCommands } from "../src/host/engine-commands.js";
 import { startPipeServer } from "../src/host/pipe.js";
 import codex, { defaultCommand, dropOptionalNulls, eventsOf, hasOpenMap, resetOf, strictSchema, toml } from "../src/providers/codex.js";
 import { defineConnector } from "../src/sdk/index.js";
@@ -268,6 +270,15 @@ describe("Codex provider", () => {
     expect(t.s.work(id)!.stage).toBe("done");
   }, 60_000);
 
+  it("reports the saved account's CLI version to provider settings", async () => {
+    const command = [process.execPath, "-e", "console.log('codex-cli 0.177.3')", "--"];
+    const { engine, home } = await setup({ providerCfg: { command } });
+    const commands = engineCommands({ engine, home, modulesDir: "", reloadModules: async () => {} });
+    expect(await dispatch(commands, "provider.codexCli", { name: "cx" }, { origin: "ui" })).toMatchObject({
+      ok: true, result: { file: process.execPath, version: "codex-cli 0.177.3" },
+    });
+  });
+
   it("reads its sign-in and lists the models Codex offers", async () => {
     const t = await setup();
     expect((await t.engine.ai.checkStatus(true, "cx")).cx).toMatchObject({ ok: true, detail: "Logged in using ChatGPT" });
@@ -304,7 +315,7 @@ describe("Codex helpers", () => {
     expect(resetOf("You’ve hit your usage limit. Try again later.", now)).toBeUndefined();
   });
 
-  it.skipIf(process.platform !== "win32")("finds the Codex app's newest codex.exe when codex isn't on the PATH", () => {
+  it.skipIf(process.platform !== "win32")("finds the Codex app's newest codex.exe when codex isn't on the PATH", async () => {
     const local = fs.mkdtempSync(path.join(os.tmpdir(), "ns-codex-app-"));
     dirs.push(local);
     const bin = path.join(local, "OpenAI", "Codex", "bin");
@@ -316,13 +327,13 @@ describe("Codex helpers", () => {
       fs.utimesSync(exe, t, t);
     }
     fs.mkdirSync(path.join(bin, "empty333"));
-    expect(defaultCommand({ PATH: "", LOCALAPPDATA: local })).toEqual([path.join(bin, "new222", "codex.exe")]);
-    // One on the PATH wins.
+    expect(await defaultCommand({ PATH: "", LOCALAPPDATA: local })).toEqual([path.join(bin, "new222", "codex.exe")]);
+    // With no runnable builds, preserve the PATH fallback.
     const onPath = path.join(local, "path");
     fs.mkdirSync(onPath);
     fs.writeFileSync(path.join(onPath, "codex.exe"), "");
-    expect(defaultCommand({ PATH: onPath, LOCALAPPDATA: local })).toEqual([path.join(onPath, "codex.exe")]);
-    expect(defaultCommand({ PATH: "" })).toEqual(["codex.exe"]);
+    expect(await defaultCommand({ PATH: onPath, LOCALAPPDATA: local })).toEqual([path.join(onPath, "codex.exe")]);
+    expect(await defaultCommand({ PATH: "" })).toEqual(["codex.exe"]);
   });
 
   it("quotes TOML strings", () => {
