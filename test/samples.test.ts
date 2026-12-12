@@ -32,8 +32,8 @@ describe("the sample files", () => {
     expect(SAMPLE_FILES.map((f) => f.id)).toEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".yaml")).map((f) => f.replace(/\.yaml$/, "")).sort());
   });
 
-  it("ships the seven samples, with Ask the bot last as the advanced one", () => {
-    expect(SAMPLES.map((s) => s.id)).toEqual(["folder-summarizer", "support-reply-drafts", "request-routing", "weekly-digest", "issue-to-pr", "stuck-prs", "ask-the-bot"]);
+  it("ships the eight samples, with Ask the bot last as the advanced one", () => {
+    expect(SAMPLES.map((s) => s.id)).toEqual(["folder-summarizer", "folder-organizer", "support-reply-drafts", "request-routing", "weekly-digest", "issue-to-pr", "stuck-prs", "ask-the-bot"]);
     expect(SAMPLES.filter((s) => s.advanced).map((s) => s.id)).toEqual(["ask-the-bot"]);
   });
 
@@ -106,13 +106,29 @@ describe("the sample files", () => {
         if (seen.has(id)) return;
         seen.add(id);
         if (kind.get(id) === "ask") return;
-        expect(kind.get(id), `${s.id}: ${id} is reached without an Ask me`).not.toBe("action");
+        if (s.id !== "folder-organizer") expect(kind.get(id), `${s.id}: ${id} is reached without an Ask me`).not.toBe("action");
         for (const e of p.edges) if (e.from === id) walk(e.to);
       };
       for (const t of p.triggers) for (const e of p.edges) if (e.from === t.id) walk(e.to);
       for (const st of p.steps) expect(typeof st.x === "number" && typeof st.y === "number", `${s.id}: ${st.id} has a place`).toBe(true);
       for (const t of p.triggers) expect(typeof t.x === "number" && typeof t.y === "number", `${s.id}: ${t.id} has a place`).toBe(true);
       expect(JSON.stringify(p), s.id).not.toContain("untrusted");
+    }
+  });
+
+  it("the organizer uses AI for top-level files and asks when uncertain", () => {
+    const p = SAMPLES.find((s) => s.id === "folder-organizer")!.doc.pipelines[0];
+    expect(p.triggers[0].query?.include).toEqual(["*"]);
+    const sort = p.steps.find((s: any) => s.id === "sort")!;
+    expect(sort.method).toBe("ai");
+    expect(sort.outputs).toEqual(["documents", "spreadsheets", "notes", "uncertain"]);
+    expect(p.edges).toContainEqual({ from: "sort", output: "uncertain", to: "ask" });
+    for (const step of p.steps.filter((s: any) => s.kind === "action")) {
+      expect(step.connector).toBe("organizer-folder");
+      expect(step.tool).toBe("move");
+      expect(step.input?.from).toBe("{data.path}");
+      expect(step.input?.to).toMatch(/^(Documents|Spreadsheets|Notes)\/\{data\.path\}$/);
+      expect(step.input?.overwrite).toBe(false);
     }
   });
 

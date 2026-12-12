@@ -1,0 +1,31 @@
+WEBVTT
+
+00:00:00.500 --> 00:00:04.600
+From the Pipelines overview, I click New pipeline.
+
+00:00:05.200 --> 00:00:07.600
+I select Describe it to the Assistant.
+
+00:00:10.000 --> 00:00:17.500
+I ask it to organize new files automatically, and ask me when a destination is unclear.
+
+00:00:18.000 --> 00:00:27.500
+The Assistant drafts the flow. I ask it to add AI Decide.
+
+00:00:28.000 --> 00:00:32.500
+I import the checked draft and open AI Decide.
+
+00:00:33.000 --> 00:00:40.500
+Its prompt names the destinations. The Uncertain output leads to Ask me.
+
+00:00:41.000 --> 00:00:48.500
+Now I start the pipeline.
+
+00:00:49.000 --> 00:01:00.500
+Three ordinary files arrive. The AI routes each one and the move actions finish automatically.
+
+00:01:01.000 --> 00:01:09.500
+This archive is ambiguous, so the pipeline stops and asks where it should go.
+
+00:01:10.000 --> 00:01:15.500
+I choose Documents. The last file moves, and all four items are done.
