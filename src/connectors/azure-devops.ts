@@ -1,4 +1,5 @@
-import { defineConnector, type ConnectorImpl, type IntakeItem } from "../sdk/index.js";
+import { defineConnector, type ConnectorImpl, type ConnectorInstanceCtx, type IntakeItem } from "../sdk/index.js";
+import { SharedStore } from "../core/shared-calls.js";
 import { baseOf, sharedAzureDevOps, type AzureDevOps } from "../azure-devops/client.js";
 import { planSearch, prStatus, wiqlFor, type PrFacts } from "../azure-devops/search.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type IssueLink, type LinkHost, type LinkInput } from "../codehost/links.js";
@@ -179,6 +180,11 @@ const LINK_TYPES: Record<string, string> = {
   affected_by: "Microsoft.VSTS.Common.Affects-Reverse",
 };
 
+/** How long a search or listing is reused by other triggers of the connection. */
+const SEARCH_REUSE_MS = 20_000;
+/** How long a project's work item states are remembered. */
+const CLOSED_MS = 60 * 60_000;
+
 export default defineConnector({
   kind: "connector",
   type: "azure-devops",
@@ -267,8 +273,8 @@ export default defineConnector({
     const cfg = normaliseConfig(ctx.config);
     let client: Promise<AzureDevOps> | null = null;
     let me: Promise<{ id: string; login: string }> | null = null;
-    const closedCache = new Map<string, Promise<string[]>>();
-    const statesCache = new Map<string, Promise<{ name: string; category: string }[]>>();
+    // What every instance of this connection reads once (see `ctx.shared`); an instance without a shared store keeps its own.
+    const shared: NonNullable<ConnectorInstanceCtx["shared"]> = ctx.shared ?? new SharedStore(undefined, 0, undefined, false);
     const branches = new Map<string, string>();
 
     const ado = (): Promise<AzureDevOps> => {
@@ -370,37 +376,33 @@ export default defineConnector({
       if (scoped && !projects().includes(w.project.toLowerCase())) throw new Error(`Work item ${id} is in ${w.project}, which none of the project${inProject}'s repos are in. Add one of its repos in Settings → Projects.`);
       return w;
     };
+    /**
+     * Work items by id. Every instance asking at once is answered by one fetch of the union of ids
+     * (the closure uses only the connection's client). Each instance reads the items itself.
+     */
     const getWIs = async (ids: number[]): Promise<WorkItem[]> => {
-      const out: WorkItem[] = [];
-      for (let i = 0; i < ids.length; i += 200) {
-        const r = await req("POST", "/_apis/wit/workitemsbatch", { ids: ids.slice(i, i + 200), $expand: "Links" });
-        out.push(...((r?.value ?? []) as any[]).map(readWI));
-      }
-      return out;
+      const raw = await shared.batch<number[], any[]>("wis", ids, async (reqs) => {
+        const all = [...new Set(reqs.flat())];
+        const byId = new Map<number, any>();
+        for (let i = 0; i < all.length; i += 200) {
+          const r = await req("POST", "/_apis/wit/workitemsbatch", { ids: all.slice(i, i + 200), $expand: "Links" });
+          for (const j of (r?.value ?? []) as any[]) if (j) byId.set(j.id, j);
+        }
+        return reqs.map((r) => r.flatMap((id) => (byId.has(id) ? [byId.get(id)] : [])));
+      });
+      return raw.map(readWI);
     };
-    const typeStates = (project: string, type: string) => {
-      const k = `${project}\n${type}`.toLowerCase();
-      let p = statesCache.get(k);
-      if (!p) {
-        p = req("GET", `/${enc(project)}/_apis/wit/workitemtypes/${enc(type)}/states`).then((j: any) => (j?.value ?? []).map((s: any) => ({ name: String(s.name), category: String(s.category ?? "") })));
-        statesCache.set(k, p);
-        p.catch(() => statesCache.delete(k));
-      }
-      return p;
-    };
+    const typeStates = (project: string, type: string) =>
+      shared.once(`states:${project}\n${type}`.toLowerCase(), CLOSED_MS, () =>
+        req("GET", `/${enc(project)}/_apis/wit/workitemtypes/${enc(type)}/states`).then((j: any) => (j?.value ?? []).map((s: any) => ({ name: String(s.name), category: String(s.category ?? "") })) as { name: string; category: string }[]),
+      );
     /** The project's closed states: every type's Completed and Removed states. */
-    const closedStates = (project: string) => {
-      const k = project.toLowerCase();
-      let p = closedCache.get(k);
-      if (!p) {
-        p = req("GET", `/${enc(project)}/_apis/wit/workitemtypes`).then((j: any) => [
+    const closedStates = (project: string) =>
+      shared.once(`closed:${project.toLowerCase()}`, CLOSED_MS, () =>
+        req("GET", `/${enc(project)}/_apis/wit/workitemtypes`).then((j: any) => [
           ...new Set(((j?.value ?? []) as any[]).flatMap((t) => (t.states ?? []).filter((s: any) => s.category === "Completed" || s.category === "Removed").map((s: any) => String(s.name)))),
-        ]);
-        closedCache.set(k, p);
-        p.catch(() => closedCache.delete(k));
-      }
-      return p;
-    };
+        ] as string[]),
+      );
     const isOpen = async (w: WorkItem) => !(await closedStates(w.project)).includes(w.status);
     const issueSummary = async (w: WorkItem): Promise<IssueSummary> => ({
       ref: wiRef(w),
@@ -468,9 +470,13 @@ export default defineConnector({
         if (ops.length) await patchWI(from.id, ops);
       },
     };
+    /** The ids a WIQL query matches. Pipelines with the same query in the same Azure DevOps project share it for a few seconds. */
     const queryIds = async (project: string, wiql: string, top = 300): Promise<number[]> => {
-      const r = await req("POST", `/${enc(project)}/_apis/wit/wiql?$top=${top}`, { query: wiql });
-      return ((r?.workItems ?? []) as { id: number }[]).map((x) => x.id);
+      const ids = await shared.once(`wiql:${project.toLowerCase()}:${top}:${wiql}`, SEARCH_REUSE_MS, async () => {
+        const r = await req("POST", `/${enc(project)}/_apis/wit/wiql?$top=${top}`, { query: wiql });
+        return ((r?.workItems ?? []) as { id: number }[]).map((x) => x.id);
+      });
+      return [...ids];
     };
 
     const readPR = (j: any, repoHint?: string): PR => {
@@ -501,11 +507,13 @@ export default defineConnector({
       };
     };
     const getPR = async (repo: string, n: number) => readPR(await req("GET", `${repoPath(repo)}/pullrequests/${n}`), repo);
-    const listPRs = async (repo: string, status: string, source?: string): Promise<PR[]> => {
+    const listPRs = async (repo: string, status: string, source?: string, share = false): Promise<PR[]> => {
       const q = new URLSearchParams({ "searchCriteria.status": status, $top: "300" });
       if (source) q.set("searchCriteria.sourceRefName", `refs/heads/${source}`);
-      const r = await req("GET", `${repoPath(repo)}/pullrequests?${q}`);
-      return ((r?.value ?? []) as any[]).map((j) => readPR(j, repo));
+      const read = async () => ((await req("GET", `${repoPath(repo)}/pullrequests?${q}`))?.value ?? []) as any[];
+      // Checks share the raw reply (each instance reads it with its own spelling of the repo); tools always read fresh.
+      const raw = share ? await shared.once(`prs:${repo.toLowerCase()}:${status}`, SEARCH_REUSE_MS, read) : await read();
+      return raw.map((j) => readPR(j, repo));
     };
     /** Branch policies as checks. Reading them fails quietly (no checks) unless `strict`: the merge gate never guesses. */
     const prChecks = async (p: PR, strict = false) => {
@@ -602,7 +610,7 @@ export default defineConnector({
         // Without the signed-in login, @me conditions match nothing: some matches may be missing.
         if (!who) complete = false;
         for (const r of where) {
-          const listed = await listPRs(r.repo, prStatus(plan.state));
+          const listed = await listPRs(r.repo, prStatus(plan.state), undefined, true);
           if (listed.length >= 300) complete = false;
           const prs = listed.filter((p) => (plan.state === "closed" ? p.state !== "OPEN" : true) && plan.prMatches(p, who));
           for (const p of prs.sort((a, b) => a.created_at.localeCompare(b.created_at))) {
@@ -943,6 +951,24 @@ export default defineConnector({
           const search = q.search?.trim();
           if (!search && !q.wiql?.trim()) throw new Error("An Azure DevOps trigger needs a search");
           return { ...(await pollSearch(search || "is:issue", q.wiql, cfg.repos)), cursor: null };
+        },
+        /** Triggers with the same search in the same Azure DevOps project share one query. */
+        shareKey(query) {
+          try {
+            const q = (query ?? {}) as AzureDevOpsQuery;
+            const search = q.search?.trim() || "is:issue";
+            const plan = planSearch(search);
+            if (plan.kind === "pr") return null;
+            let where: RepoEntry[];
+            if (plan.repos.length) {
+              if (scoped && plan.repos.some((r) => !cfg.repos.some((x) => x.repo.toLowerCase() === r))) return null;
+              where = plan.repos.map((r) => repoOf(r));
+            } else where = cfg.repos;
+            if (!where.length) return null;
+            return `wiql:${projectOf(where[0]!.repo).toLowerCase()}:${search.replace(/\s+/g, " ")}:${(q.wiql ?? "").trim()}`;
+          } catch {
+            return null;
+          }
         },
       },
 

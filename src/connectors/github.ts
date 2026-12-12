@@ -73,7 +73,7 @@ const PERMISSION_REUSE_MS = 20_000;
 
 type Shared = NonNullable<ConnectorInstanceCtx["shared"]>;
 /** Without a shared store (a hand-built context) the instance keeps its own, which gathers nothing (no wait) and so shares with no one. */
-const privateStore = (): Shared => new SharedStore(undefined, 0);
+const privateStore = (): Shared => new SharedStore(undefined, 0, undefined, false);
 /** What the connection keeps beside its shared store: priorities by node, and when a merge was last logged. */
 const sideCaches = new WeakMap<object, { prio: Map<string, { p: Priority | null; at: number }>; logged: Map<string, number> }>();
 const sideOf = (s: object) => {

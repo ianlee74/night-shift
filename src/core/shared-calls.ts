@@ -44,6 +44,8 @@ export class SharedStore implements SharedApi {
     private readonly clock: SharedClock = realClock,
     private readonly windowMs = BATCH_WINDOW_MS,
     private readonly max = SHARED_MAX,
+    /** false: results kept under a minute aren't reused (calls made at once still share one run). For a store only one instance uses. */
+    private readonly reuseShort = true,
   ) {}
 
   get size() {
@@ -66,7 +68,7 @@ export class SharedStore implements SharedApi {
       .then(
         (v) => {
           entry.settled = true;
-          entry.until = this.clock.now() + maxAgeMs;
+          entry.until = this.clock.now() + (!this.reuseShort && maxAgeMs < 60_000 ? 0 : maxAgeMs);
           return v;
         },
         (err) => {
