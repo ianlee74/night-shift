@@ -51,6 +51,11 @@ describe("installer", () => {
     expect(nsh).toContain('"--updated"');
   });
 
+  it("silent installs never wait for a click: every MessageBox has /SD", () => {
+    const boxes = nsh.split("\n").filter((l) => !l.trim().startsWith(";") && /MessageBox/i.test(l));
+    for (const l of boxes) expect(l, l).toMatch(/\/SD\b/);
+  });
+
   it("never downloads or runs a vendor installer", () => {
     const code = nsh.split("\n").filter((l) => !l.trim().startsWith(";")).join("\n");
     expect(code).not.toMatch(/inetc|NSISdl|download|install\.ps1|npm install|ExecWait|ExecShellWait/i);

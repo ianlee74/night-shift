@@ -888,6 +888,17 @@ resolver:
     (signed, built as the plain `version` input with `-c.publish.repo=night-shift-test-feed`, and
     uploaded to `ianlee74/night-shift-test-feed` with `TEST_FEED_TOKEN`). The test feed lets an
     installed app update between two test versions without touching the real feed.
+- winget (`winget` job, after `release`; `needs.release.outputs.exe` is the installer name from
+  `latest.yml`): runs only on a tag push with the repository variable `WINGET_PACKAGE_ID` set, on
+  `windows-latest`, with no checkout and no npm. It downloads `wingetcreate.exe` from a versioned
+  URL, checks a SHA-256 written in the workflow, and runs `wingetcreate update` with the secret
+  `WINGET_TOKEN` (a classic PAT) to open a PR in `microsoft/winget-pkgs`. The manifest is
+  `nullsoft`, user scope, default `/S` switches, so a winget install shows no pages and doesn't start
+  the app. winget and the updater agree on the version because the uninstall key
+  (`HKCU\...\Uninstall\<UUIDv5(appId)>`) never changes and every install, including an in-app
+  update, rewrites its `DisplayVersion`. `winget upgrade` closes a running app (the installer's
+  `/SD IDOK` prompt) and doesn't restart it. `release:smoke` checks exit code 0, `DisplayVersion`
+  against `latest.yml`, and prints the `ProductCode` for the manifest.
 - electron-builder takes the release tag from the `package.json` version, not the pushed ref, so the
   tag check must pass before anything builds.
 - The local scripts (`npm run dist`) keep `--publish never`.

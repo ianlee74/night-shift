@@ -27,6 +27,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     environment: release
+    outputs:
+      exe: ${{ steps.check-release.outputs.exe }}
     env:
       TARGET: ${{ github.event_name == 'push' && 'release' || inputs.target }}
       VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
@@ -135,6 +137,7 @@ jobs:
             --notes "Test build $VERSION. Not a Night Shift release." \
             "dist/$exe" "dist/$exe.blockmap" dist/latest.yml
       - name: Check the release
+        id: check-release
         if: github.event_name == 'push'
         shell: bash
         env:
@@ -143,6 +146,7 @@ jobs:
         run: |
           exe=$(grep '^path:' dist/latest.yml | head -1 | sed 's/^path: *//' | tr -d '\r"'"'"' ')
           [ -n "$exe" ] || { echo "No path: line in dist/latest.yml"; exit 1; }
+          echo "exe=$exe" >> "$GITHUB_OUTPUT"
           gh release view "$TAG" --json assets,isDraft,isPrerelease > release.json
           node -e '
             const r = JSON.parse(require("fs").readFileSync("release.json", "utf8"));
@@ -177,3 +181,36 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh workflow run pages.yml --ref main
+  # Its own job so a winget failure never touches the published release, and so the winget token is
+  # only here. No checkout and no npm: no repository code runs while the token is set. The tool is
+  # pinned by version and SHA-256. Skipped until the repository variable WINGET_PACKAGE_ID is set,
+  # which happens once the first manifest is merged in microsoft/winget-pkgs (docs/RELEASING.md).
+  winget:
+    needs: release
+    if: github.event_name == 'push' && vars.WINGET_PACKAGE_ID != ''
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Submit the release to winget
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          EXE: ${{ needs.release.outputs.exe }}
+          PACKAGE_ID: ${{ vars.WINGET_PACKAGE_ID }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:WINGET_TOKEN) { throw 'The release environment secret WINGET_TOKEN is empty. See docs/RELEASING.md (One-time setup, winget).' }
+          if (-not $env:EXE) { throw 'The release job did not report the installer name.' }
+          $tool = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
+          Invoke-WebRequest -Uri 'https://github.com/microsoft/winget-create/releases/download/v1.9.14.0/wingetcreate.exe' -OutFile $tool
+          $expected = '0000000000000000000000000000000000000000000000000000000000000000'
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $tool).Hash
+          if ($actual -ne $expected) { throw "wingetcreate.exe has SHA-256 $actual, expected $expected. Update the pinned version and hash (docs/RELEASING.md)." }
+          $v = $env:TAG.Substring(1)
+          $url = "https://github.com/ianlee74/night-shift/releases/download/$($env:TAG)/" + [uri]::EscapeDataString($env:EXE)
+          & $tool update $env:PACKAGE_ID --version $v --urls $url --release-notes-url "https://github.com/ianlee74/night-shift/releases/tag/$($env:TAG)" --submit --token $env:WINGET_TOKEN
+          if ($LASTEXITCODE -ne 0) { throw "wingetcreate exited with $LASTEXITCODE" }

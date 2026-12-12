@@ -14,7 +14,8 @@ Installed apps update from the GitHub Release.
 4. Tag the merged commit on `main`: `git tag vX.Y.Z` and `git push origin vX.Y.Z`.
 5. Watch Actions → Release. Installed apps pick the release up within about 6 hours. The last step
    of the workflow starts Actions → Pages, which rebuilds the website so its Download button shows
-   the new version and file name.
+   the new version and file name. Then watch the `winget` job. If it fails, check winget-pkgs for an
+   open PR for that version (a re-run can open a duplicate), then re-run it.
 6. If a release fails before publishing, nothing is public: fix it on `main` and push the tag again
    only if no release exists. If it fails after publishing: delete the release and the tag, fix,
    bump the version, and tag again. Never re-tag a version once installs may have taken it.
@@ -37,6 +38,12 @@ On a `v*` tag, on `windows-latest`, in the `release` environment:
 7. `npm run release:smoke`: silent install, files, PATH, signatures, silent uninstall.
 8. `gh release create --verify-tag` with the installer, blockmap, `latest.yml` and the changelog
    notes, then a check that the release has all three and isn't a draft or prerelease.
+9. Two later jobs run only after that. `website` starts Actions → Pages. `winget` submits the release
+   to winget: only on a tag push and only when the repository variable `WINGET_PACKAGE_ID` is set,
+   on `windows-latest` with no checkout and no npm. It downloads a pinned `wingetcreate.exe`,
+   checks its SHA-256, and runs `wingetcreate update` to open a PR in `microsoft/winget-pkgs` for
+   the installer name the release job reported. It is separate, so a winget failure never changes
+   the published release; re-run just that job.
 
 **Run workflow** (Actions → Release → Run workflow) has a `target`:
 
@@ -70,6 +77,29 @@ how certificates renew; this file doesn't repeat them.
 5. **Test feed.** Create the public repo `ianlee74/night-shift-test-feed` with one commit (a README),
    and a fine-grained personal access token with **Contents: write** on that repo only. Save it as
    the `release` environment secret `TEST_FEED_TOKEN`.
+6. **winget.** The package is `ianlee74.NightShift` (moniker `night-shift`). The identifier is
+   permanent once merged, so confirm it before the first submission.
+   1. Create a classic personal access token with the `public_repo` scope and save it as the
+      `release` environment secret `WINGET_TOKEN`. `wingetcreate` forks `microsoft/winget-pkgs` into
+      your account and opens the PR from the fork. Rotate it when it expires.
+   2. Pin the tool: in `release.yml` set the `wingetcreate.exe` URL to a release of
+      `microsoft/winget-create` and `$expected` to the SHA-256 of that file
+      (`Get-FileHash -Algorithm SHA256 wingetcreate.exe`). The job fails until the hash is right.
+   3. After `v2.0.0` is public, submit the first version by hand:
+      `wingetcreate new <installer URL> --token <PAT>`. Use PackageName `Night Shift`, Publisher =
+      `SIGN_PUBLISHER`, License `MIT`, PackageUrl and PublisherUrl
+      `https://github.com/ianlee74/night-shift`, the description from the website, `Commands: [ns]`,
+      installer type `nullsoft`, `Scope: user`, `Architecture: x64`,
+      `InstallModes: [silent, silentWithProgress]`, `UpgradeBehavior: install`, no custom switches
+      and no dependencies. Add `AppsAndFeaturesEntries` with `DisplayName: Night Shift` and the
+      `ProductCode` that `npm run release:smoke` prints (`ProductCode: <guid>`).
+   4. `winget validate <dir>`. Then on a clean VM: `winget settings --enable LocalManifestFiles` and
+      `winget install --manifest <dir>`. Check no wizard pages, exit code 0, the app isn't started,
+      and `ns status` works in a new terminal.
+   5. Submit, and wait for the moderators. Once merged, set the repository variable
+      `WINGET_PACKAGE_ID=ianlee74.NightShift` to turn on automatic submissions. Then add the
+      `winget install` command to the README, user guide, QUICKSTART and website
+      (`site/content/home.ts` `download.winget`, and the matching line in `test/site.test.ts`).
 
 If the first signed dry run shows the OIDC login can't sign (the TrustedSigning module needs an
 environment credential), add the app's client secret as the `release` environment secret
@@ -114,3 +144,7 @@ update only if it's validly signed with that CN, so renewals keep working as lon
 the same. **Changing the signing identity or CN later breaks updates for every existing install**:
 they would have to reinstall by hand. If you must change it, ship a release signed with the old
 identity that still accepts the new one first, or tell users to reinstall.
+
+The winget package identifier (`ianlee74.NightShift`) and the installer's `ProductCode` are permanent
+too. The uninstall key comes from `appId` (or `nsis.guid`); **changing either makes winget see a
+different app** and breaks its tracking as well as in-app updates.

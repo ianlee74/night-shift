@@ -10,7 +10,9 @@ type Step = { run?: string; uses?: string; if?: string };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const workflow = (f: string) => parse(read(f)) as any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const steps = (w: any): Step[] => Object.values<any>(w.jobs)[0].steps;
+const steps = (w: any): Step[] => Object.values<any>(w.jobs).flatMap((j) => j.steps ?? []);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const firstJobSteps = (w: any): Step[] => Object.values<any>(w.jobs)[0].steps;
 
 describe("releaseTagProblem", () => {
   it("accepts a matching plain tag", () => expect(releaseTagProblem("v2.0.0", "2.0.0")).toBeNull());
@@ -68,7 +70,7 @@ describe("workflows", () => {
     expect(w.on.push.tags).toEqual(["v*"]);
     expect("workflow_dispatch" in w.on).toBe(true);
     expect(w.permissions.contents).toBe("write");
-    const s = steps(w);
+    const s = firstJobSteps(w);
     const check = s.findIndex((x) => x.run?.includes("release:check"));
     const build = s.findIndex((x) => /electron-(vite|builder)/.test(x.run ?? ""));
     expect(check).toBeGreaterThanOrEqual(0);
@@ -86,15 +88,15 @@ describe("workflows", () => {
     const job = Object.values<any>(w.jobs)[0];
     expect(job.environment).toBe("release");
     expect(w.permissions["id-token"]).toBe("write");
-    const s = steps(w);
+    const s = firstJobSteps(w);
     const node = s.find((x) => x.uses?.startsWith("actions/setup-node@")) as any;
     expect(node.with.cache).toBeUndefined();
     const build = s.find((x) => x.run?.includes("electron-builder"))!;
     expect(build.run).toContain("forceCodeSigning=true");
     expect(build.run).toContain("azureSignOptions.publisherName");
     expect(w.on.workflow_dispatch.inputs.target.options).toEqual(["dry-run", "unsigned", "test-feed"]);
-    // GH_TOKEN only on the steps that upload or check
-    for (const x of s as any[]) if (x.env?.GH_TOKEN) expect(x.run).toMatch(/gh release/);
+    // GH_TOKEN only on the steps that upload, check or start a workflow
+    for (const x of steps(w) as any[]) if (x.env?.GH_TOKEN) expect(x.run).toMatch(/gh release|gh workflow run/);
   });
 
   it("every action is pinned to a commit SHA", () => {
@@ -103,6 +105,26 @@ describe("workflows", () => {
         if (s.uses) expect(s.uses, `${f}: ${s.uses}`).toMatch(/@[0-9a-f]{40}$/);
       }
     }
+  });
+
+  it("Release submits to winget only after a published release", () => {
+    const w = workflow(".github/workflows/release.yml");
+    const job = w.jobs.winget;
+    expect(job.needs).toContain("release");
+    expect(job.if).toContain("github.event_name == 'push'");
+    expect(job.if).toContain("vars.WINGET_PACKAGE_ID");
+    expect(job.environment).toBe("release");
+    for (const [name, j] of Object.entries<any>(w.jobs)) {
+      if (name !== "winget") expect(JSON.stringify(j), name).not.toContain("secrets.WINGET_TOKEN");
+    }
+    expect(JSON.stringify(job)).toContain("secrets.WINGET_TOKEN");
+    const run = (job.steps as Step[]).map((x) => x.run ?? "").join("\n");
+    expect(run).toContain("Get-FileHash -Algorithm SHA256");
+    expect(run).toMatch(/\$expected = '[0-9A-Fa-f]{64}'/);
+    expect(run).not.toContain("aka.ms/wingetcreate/latest");
+    expect(run).toMatch(/microsoft\/winget-create\/releases\/download\/v\d+(\.\d+)+\/wingetcreate\.exe/);
+    expect(JSON.stringify(job)).not.toContain("actions/checkout");
+    expect(run).not.toMatch(/\bnpm\b/);
   });
 
   it("Dependabot keeps the actions fresh", () => {

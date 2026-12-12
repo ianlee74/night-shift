@@ -17,6 +17,7 @@ The first public release.
 - **Setup wizard** in the installer, with an AI programs page that checks for Claude Code and Codex
   and never installs them for you.
 - **`ns` command line** for everything the app does, on your PATH after install.
+- **winget**: each release is submitted to the Windows Package Manager.
 - **Update Now**: installed apps check GitHub Releases and update on your say-so.
 - **Trust gate**: new pipelines arrive stopped, test items stop before every action, and failed steps
   and approvals come to you.
