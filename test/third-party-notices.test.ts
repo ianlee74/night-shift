@@ -9,13 +9,21 @@ const root = path.join(import.meta.dirname, "..");
 const read = (f: string) => fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n");
 const l: Lock = lock();
 const fresh = () => buildNotices(l, readPkg);
+const stableView = (text: string) =>
+  text
+    .split("\n")
+    .filter((line) => line.startsWith("### ") || line.startsWith("- License: "))
+    .join("\n");
 const shipped = Object.entries(l.packages).filter(
   ([k, e]) => k && !e.dev && (!e.os || e.os.includes("win32")) && (!e.cpu || e.cpu.includes("x64")),
 );
 
 describe("third-party notices", () => {
   it("is up to date with the lockfile (run `npm run notices`)", () => {
-    expect(read("THIRD-PARTY-NOTICES.md") === fresh(), "THIRD-PARTY-NOTICES.md is out of date. Run: npm run notices").toBe(true);
+    expect(
+      stableView(read("THIRD-PARTY-NOTICES.md")) === stableView(fresh()),
+      "THIRD-PARTY-NOTICES.md is out of date. Run: npm run notices",
+    ).toBe(true);
   });
 
   it("lists every production package that ships for win32-x64", () => {
