@@ -41,6 +41,8 @@ nsis:
   deleteAppDataOnUninstall: false
   include: build/installer.nsh
   shortcutName: Night Shift
+  # No spaces: latest.yml always names the installer with dashes, so the file must match it.
+  artifactName: Night-Shift-Setup-${version}.${ext}
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
 publish:
