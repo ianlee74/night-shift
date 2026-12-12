@@ -60,9 +60,15 @@ body.as-resizing {
   min-width: 0;
 }
 .as-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+}
+.as-head h2 svg {
+  color: var(--dim);
 }
 .as-head .mono {
   overflow: hidden;

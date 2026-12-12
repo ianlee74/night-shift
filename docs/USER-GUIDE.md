@@ -12,7 +12,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 
 - **Help** in the side menu: the contents are down the side, and the search box keeps only the
   sections that mention every word you type.
-- **The Assistant** (Ctrl+K, or the panel button at the top right): type a question in plain words, such as "how do I send bugs and
+- **The Assistant** (Ctrl+K, or the Assistant button (a speech bubble) at the top right): type a question in plain words, such as "how do I send bugs and
   questions down different paths?". The AI is given this guide with every question. `/guide
   <topic>` opens Help at a topic without using AI.
 - **The command line:** `ns guide` prints it, and `ns guide triggers` prints only the sections
@@ -128,8 +128,8 @@ project's Releases page or website. Updates come from the same releases (see Upd
 
 The window has no Windows frame. Its title bar shows the Night Shift logo and name on the left;
 drag the empty part to move the window, and double-click it to maximize or restore. On the right
-are an **Update Now** button (only when a newer version is available; see below), the **Show the Assistant** / **Hide the Assistant** button (a window with a panel on its
-right, filled in while the Assistant is open), then **Minimize**, **Maximize** (**Restore** when
+are an **Update Now** button (only when a newer version is available; see below), the **Show the Assistant** / **Hide the Assistant** button (a speech bubble with a sparkle,
+filled in while the Assistant is open; the Assistant's own header shows the same icon), then **Minimize**, **Maximize** (**Restore** when
 maximized) and **Close**. Close quits Night Shift, and asks first when steps are running. Below
 the title bar is the side menu, a narrow rail with an icon and a small label for each section. At
 the top is the round **Project** avatar (the chosen project's initials, or a stack of folders for
@@ -2195,7 +2195,7 @@ Notices to channels aren't a setting: they are action steps in a pipeline (see
 
 ## The Assistant
 
-Press **Ctrl+K** or the panel button at the right of the title bar (**Show the Assistant**; the
+Press **Ctrl+K** or the speech-bubble button at the right of the title bar (**Show the Assistant**; the
 same button hides it). Slash commands run in the app without AI and cost
 nothing. Anything else you type is a question for the AI, sent straight away when you send it (one AI call
 each). If no AI provider is set up, the Assistant says so and points you to **Settings → AI
