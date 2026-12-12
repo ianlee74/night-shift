@@ -5,6 +5,12 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
+### Added
+
+- **Folder organizer sample and website demo**: clear files move automatically; uncertain files ask
+  for a destination. The website walkthrough shows Assistant setup, AI Decide, narration and
+  optional captions.
+
 ## [2.0.0]
 
 The first public release.

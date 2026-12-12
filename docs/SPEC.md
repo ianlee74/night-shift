@@ -666,8 +666,9 @@ into `src/core/samples.generated.ts` (a test checks it is current; the host buil
 disk too), works out the change to the project (a boundary gains the repo and connections; a project
 without one gets one only when the sample needs a repo's checkout for worktrees), checks the pipeline
 against the project as it would be, and imports through the same code as `pipeline.import`
-(`importDoc`) in one transaction; `dryRun` writes nothing. Every sample puts an Ask me before each
-action; `test/samples.test.ts` enforces it and `test/e2e-samples.test.ts` runs each against fakes.
+(`importDoc`) in one transaction; `dryRun` writes nothing. Every sample except Folder organizer
+puts an Ask me before each action. Folder organizer moves clear matches automatically and asks
+when uncertain; `test/samples.test.ts` checks this and `test/e2e-samples.test.ts` runs each against fakes.
 The format is in `samples/README.md`: `ask-the-bot`, `stuck-prs`, `folder-summarizer`,
 `support-reply-drafts`, `request-routing`, `weekly-digest` and `issue-to-pr`.
 

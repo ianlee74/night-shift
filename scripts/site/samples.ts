@@ -76,7 +76,7 @@ export function samplePages(samples: Sample[] = SAMPLES): { pages: Page[]; files
     nav: "samples",
     title: "Sample pipelines | Night Shift",
     description: "Ready-made Night Shift pipelines for support, operations and development teams. Start from one in the app, or download its file.",
-    main: `<div class="wrap"><h1>Sample pipelines</h1><p class="lead">Every sample is an ordinary pipeline file. In Night Shift, go to Pipelines → New pipeline → Start from a sample. Each one asks you before every action, and arrives stopped.</p>${grouped(samples)
+    main: `<div class="wrap"><h1>Sample pipelines</h1><p class="lead">Every sample is an ordinary pipeline file. In Night Shift, go to Pipelines → New pipeline → Start from a sample. Each arrives stopped. Folder organizer moves clear matches automatically and asks about uncertain files; the other samples ask before actions.</p>${grouped(samples)
       .map((g) => `<section aria-labelledby="g-${g.key}"><h2 id="g-${g.key}">${esc(g.label)}</h2><div class="cards">${g.samples.map((s) => sampleCard(s, "samples/")).join("")}</div></section>`)
       .join("")}</div>`,
   });

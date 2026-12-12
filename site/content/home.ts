@@ -29,9 +29,9 @@ export interface Chat {
 
 export const HOME = {
   title: "Night Shift: your team's work queue, handled overnight",
-  description: "Night Shift watches where work arrives, runs it through pipelines of AI and action steps, and asks you before anything is written. A free, single-user Windows app.",
-  pitch: "Your team's work queue, handled overnight, with your approval before anything goes out.",
-  sub: "Night Shift watches where work arrives, runs it through pipelines of AI and action steps, and asks you before anything is written.",
+  description: "Night Shift watches where work arrives and runs it through pipelines of AI and action steps. Choose what runs automatically and what needs your approval. A free, single-user Windows app.",
+  pitch: "Your team's work queue, handled overnight, with your approval where it matters.",
+  sub: "Night Shift watches where work arrives and runs it through pipelines of AI and action steps. Choose what runs automatically and what needs your approval.",
   facts: "Windows · Free · Your own AI provider",
   honesty: {
     title: "What it is, and what it costs",
@@ -115,10 +115,10 @@ export const HOME = {
   },
   control: {
     eyebrow: "How you stay in control",
-    title: "Nothing goes out without you",
+    title: "You decide what runs automatically",
     items: [
       "AI steps only read. Every write (a reply, a comment, a push, a pull request) is an action step you can see on the canvas.",
-      "Every sample asks you before every action.",
+      "Most samples ask before an action. Folder organizer moves clear matches automatically and asks about uncertain files.",
       "New pipelines arrive stopped.",
       "A test item stops before every action.",
       "Budgets and a cost record for every step.",
@@ -165,7 +165,7 @@ export const HOME = {
   },
   demo: {
     title: "See it work",
-    caption: "A short demo with made-up data.",
+    caption: "A short demo with made-up files and simulated AI responses.",
   },
 };
 
