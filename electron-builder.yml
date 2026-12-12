@@ -43,6 +43,8 @@ nsis:
   shortcutName: Night Shift
   # No spaces: latest.yml always names the installer with dashes, so the file must match it.
   artifactName: Night-Shift-Setup-${version}.${ext}
+  # Apps & features and winget match on this name, so it carries no version (DisplayVersion has it).
+  uninstallDisplayName: ${productName}
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
 publish:

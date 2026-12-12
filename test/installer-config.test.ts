@@ -70,6 +70,11 @@ describe("installer", () => {
     expect(read("electron-builder.yml")).toMatch(/^ {2}artifactName: Night-Shift-Setup-\$\{version\}\.\$\{ext\}$/m);
   });
 
+  it("names the uninstall entry Night Shift with no version, as winget and the smoke test expect", () => {
+    expect(read("electron-builder.yml")).toMatch(/^ {2}uninstallDisplayName: \$\{productName\}$/m);
+    expect(read("scripts/smoke-install.ps1")).toContain("DisplayName -eq 'Night Shift'");
+  });
+
   it("pins the build tools to exact versions", () => {
     const pkg = JSON.parse(read("package.json")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
     const all = { ...pkg.dependencies, ...pkg.devDependencies };
