@@ -1,7 +1,9 @@
 name: Release
-# Tag push vX.Y.Z: build, sign, verify, then publish the GitHub Release.
+# Tag push vX.Y.Z: build, sign if signing is set up, verify, then publish the GitHub Release.
 # Run workflow: target dry-run (signed, no upload), unsigned (no signing, no upload) or
-# test-feed (signed, uploaded to the separate test-feed repo as `version`). See docs/RELEASING.md.
+# test-feed (signed if set up, uploaded to the separate test-feed repo as `version`).
+# Signing is set up when any SIGN_* repository variable is set; then all of them must be.
+# See docs/RELEASING.md.
 on:
   push:
     tags: ['v*']
@@ -32,6 +34,9 @@ jobs:
     env:
       TARGET: ${{ github.event_name == 'push' && 'release' || inputs.target }}
       VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+      # 'true' or 'false'. dry-run always signs; unsigned never does; a tag push and test-feed sign
+      # only once signing is set up.
+      SIGNED: ${{ inputs.target == 'dry-run' || (inputs.target != 'unsigned' && (vars.SIGN_ENDPOINT != '' || vars.SIGN_ACCOUNT != '' || vars.SIGN_PROFILE != '' || vars.SIGN_PUBLISHER != '')) }}
       # Signing settings are repository variables, not secrets. Empty on an unsigned run.
       SIGN_PUBLISHER: ${{ inputs.target == 'unsigned' && '' || vars.SIGN_PUBLISHER }}
     steps:
@@ -52,7 +57,7 @@ jobs:
         shell: bash
         run: npm run release:check -- --plain "$VERSION"
       - name: Check signing is set up
-        if: inputs.target != 'unsigned'
+        if: env.SIGNED == 'true'
         shell: bash
         env:
           SIGN_ENDPOINT: ${{ vars.SIGN_ENDPOINT }}
@@ -76,14 +81,13 @@ jobs:
       - run: npx electron-vite build
       # Logged in right before the build, so no dependency install script ever ran with an Azure session.
       - name: Sign in to Azure
-        if: inputs.target != 'unsigned'
+        if: env.SIGNED == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Build and sign
-        if: inputs.target != 'unsigned'
+      - name: Build
         shell: bash
         env:
           SIGN_ENDPOINT: ${{ vars.SIGN_ENDPOINT }}
@@ -92,24 +96,24 @@ jobs:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
         run: |
-          extra=()
+          args=(--win --publish never)
           if [ "$TARGET" = "test-feed" ]; then
-            extra+=("-c.extraMetadata.version=$VERSION" "-c.publish.repo=night-shift-test-feed")
+            args+=("-c.extraMetadata.version=$VERSION" "-c.publish.repo=night-shift-test-feed")
           fi
-          npx electron-builder --win --publish never \
-            -c.forceCodeSigning=true \
-            "-c.win.azureSignOptions.endpoint=$SIGN_ENDPOINT" \
-            "-c.win.azureSignOptions.codeSigningAccountName=$SIGN_ACCOUNT" \
-            "-c.win.azureSignOptions.certificateProfileName=$SIGN_PROFILE" \
-            "-c.win.azureSignOptions.publisherName=$SIGN_PUBLISHER" \
-            "${extra[@]}"
-      - name: Build without signing
-        if: inputs.target == 'unsigned'
-        run: npx electron-builder --win --publish never
+          if [ "$SIGNED" = "true" ]; then
+            args+=(-c.forceCodeSigning=true
+              "-c.win.azureSignOptions.endpoint=$SIGN_ENDPOINT"
+              "-c.win.azureSignOptions.codeSigningAccountName=$SIGN_ACCOUNT"
+              "-c.win.azureSignOptions.certificateProfileName=$SIGN_PROFILE"
+              "-c.win.azureSignOptions.publisherName=$SIGN_PUBLISHER")
+          else
+            echo "::warning::Building unsigned: signing isn't set up (docs/RELEASING.md)."
+          fi
+          npx electron-builder "${args[@]}"
       - name: Check the build ships no vendor SDK or program, and has its update feed
         run: npm run installer:check
       - name: Check the signatures
-        if: inputs.target != 'unsigned'
+        if: env.SIGNED == 'true'
         run: npm run release:signatures
       - name: Smoke test the installer (install, check, uninstall)
         run: npm run release:smoke

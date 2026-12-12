@@ -13,7 +13,8 @@ Please don't test against other people's repositories, Slack workspaces or accou
 
 Before the first release, only `main` is supported. After it, only the latest release. Updates reach
 installed copies through **Update Now**, which appears in the title bar when a newer version is available. Release installers
-are Authenticode-signed; report an unsigned or differently signed download as a vulnerability.
+aren't code-signed yet: download them only from this repository's Releases page or the project
+website, and report a download from anywhere else that claims to be Night Shift.
 
 ## What Night Shift is
 

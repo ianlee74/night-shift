@@ -865,18 +865,25 @@ resolver:
     `vX.Y.Z`, equals `v` + the `package.json` version and `CHANGELOG.md` has notes under
     `## [X.Y.Z]`. Then a signing-variables check, typecheck, tests, `electron-vite build`,
     `azure/login` (OIDC, right before the build), and `electron-builder --win --publish never`.
+    The signing steps run only when the job's `SIGNED` is `true`: always for `dry-run`, never for
+    `unsigned`, and for a tag push or `test-feed` once any `SIGN_*` repository variable is set
+    (then the check needs all of them). Until then a release is built and published unsigned, with
+    a warning in the run and a SmartScreen note in the release notes.
   - Signing is release-only: `electron-builder.yml` has none, so `npm run dist` and CI build
     unsigned. The workflow passes Azure Trusted Signing settings as `-c.win.azureSignOptions.*`
     overrides from repository variables (`SIGN_ENDPOINT`, `SIGN_ACCOUNT`, `SIGN_PROFILE`,
-    `SIGN_PUBLISHER`, `AZURE_*`) plus `-c.forceCodeSigning=true`, so an unsigned build fails.
+    `SIGN_PUBLISHER`, `AZURE_*`) plus `-c.forceCodeSigning=true`, so a signed run that can't sign
+    fails.
     electron-builder installs the `TrustedSigning` PowerShell module at build time, unpinned
     (an accepted risk).
   - `publisherName` is the certificate's CN only. It is written to `resources/app-update.yml`, and
     electron-updater requires an installed app's update to be validly signed with that CN. Changing
-    the identity breaks updates for existing installs.
+    the identity breaks updates for existing installs. An unsigned build has no `publisherName`, so
+    its installs accept any update, and moving from unsigned to signed later keeps updates working.
   - Checks before anything is public: `npm run installer:check` (no vendor code; `app-update.yml`
     has the feed and the `publisherName`), `npm run release:signatures` (every `.exe` in
-    `dist/win-unpacked` and the installer: Status Valid, CN equals `SIGN_PUBLISHER`, timestamped)
+    `dist/win-unpacked` and the installer: Status Valid, CN equals `SIGN_PUBLISHER`, timestamped;
+    signed runs only)
     and `npm run release:smoke` (`scripts/smoke-install.ps1`: silent install, files and PATH,
     signatures, silent uninstall).
   - Only then `gh release create --verify-tag` uploads the `.exe`, its `.blockmap` and `latest.yml`
@@ -885,7 +892,7 @@ resolver:
     or prerelease) and has all three assets.
   - **Run workflow** (`workflow_dispatch`) takes `target`: `dry-run` (signed, no upload, installer
     attached as an artifact), `unsigned` (no signing or signature checks, no upload) or `test-feed`
-    (signed, built as the plain `version` input with `-c.publish.repo=night-shift-test-feed`, and
+    (signed once signing is set up, built as the plain `version` input with `-c.publish.repo=night-shift-test-feed`, and
     uploaded to `ianlee74/night-shift-test-feed` with `TEST_FEED_TOKEN`). The test feed lets an
     installed app update between two test versions without touching the real feed.
 - winget (`winget` job, after `release`; `needs.release.outputs.exe` is the installer name from
@@ -905,8 +912,8 @@ resolver:
 - A published release reaches installed apps through the updater above within about 6 hours.
   Builds at `2.0.0-dev.*` use electron-updater's `dev` channel and never see a plain release, so the
   first release must be installed by hand.
-- Releases are code-signed (see above). SmartScreen may still warn about a new identity until it
-  builds reputation. The owner runbook is `docs/RELEASING.md`.
+- Releases are unsigned until signing is set up (see above), so SmartScreen warns about them. Once
+  signed, SmartScreen may still warn about a new identity until it builds reputation. The owner runbook is `docs/RELEASING.md`.
 
 ## 9. UI
 

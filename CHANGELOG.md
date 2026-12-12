@@ -21,4 +21,5 @@ The first public release.
 - **Update Now**: installed apps check GitHub Releases and update on your say-so.
 - **Trust gate**: new pipelines arrive stopped, test items stop before every action, and failed steps
   and approvals come to you.
-- **Code-signed installer.** Releases are signed and checked before they are published.
+- **Checked installer.** Every release is built, test-installed and uninstalled before it is
+  published. The installer isn't code-signed yet, so Windows SmartScreen may warn about it.

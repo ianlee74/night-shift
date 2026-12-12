@@ -6,7 +6,7 @@ import { changelogSection, plainVersionProblem, releaseTagProblem } from "../src
 
 const root = path.join(import.meta.dirname, "..");
 const read = (f: string) => fs.readFileSync(path.join(root, f), "utf8");
-type Step = { run?: string; uses?: string; if?: string };
+type Step = { name?: string; run?: string; uses?: string; if?: string };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const workflow = (f: string) => parse(read(f)) as any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -83,7 +83,7 @@ describe("workflows", () => {
     expect(at).toBeGreaterThan(s.findIndex((x) => x.run?.includes("release:smoke")));
   });
 
-  it("Release is signed, scoped to the release environment and keeps no npm cache", () => {
+  it("Release signs once signing is set up, is scoped to the release environment and keeps no npm cache", () => {
     const w = workflow(".github/workflows/release.yml");
     const job = Object.values<any>(w.jobs)[0];
     expect(job.environment).toBe("release");
@@ -94,6 +94,15 @@ describe("workflows", () => {
     const build = s.find((x) => x.run?.includes("electron-builder"))!;
     expect(build.run).toContain("forceCodeSigning=true");
     expect(build.run).toContain("azureSignOptions.publisherName");
+    expect(build.run).toContain('if [ "$SIGNED" = "true" ]');
+    // dry-run always signs, unsigned never; a tag push signs once any SIGN_* variable is set
+    const signed = job.env.SIGNED as string;
+    expect(signed).toContain("inputs.target == 'dry-run'");
+    expect(signed).toContain("inputs.target != 'unsigned'");
+    for (const v of ["SIGN_ENDPOINT", "SIGN_ACCOUNT", "SIGN_PROFILE", "SIGN_PUBLISHER"]) expect(signed).toContain(`vars.${v} != ''`);
+    for (const name of ["Check signing is set up", "Sign in to Azure", "Check the signatures"]) {
+      expect(s.find((x) => x.name === name)?.if, name).toBe("env.SIGNED == 'true'");
+    }
     expect(w.on.workflow_dispatch.inputs.target.options).toEqual(["dry-run", "unsigned", "test-feed"]);
     // GH_TOKEN only on the steps that upload, check or start a workflow
     for (const x of steps(w) as any[]) if (x.env?.GH_TOKEN) expect(x.run).toMatch(/gh release|gh workflow run/);
