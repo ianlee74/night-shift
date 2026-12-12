@@ -3,6 +3,7 @@ import { Field, SuggestInput, Suggestions, type Offer } from "../../components";
 import { cls, useCall } from "../../lib";
 import { SAMPLE_TEAMS, TEAM_LABEL, type SampleInfo, type SampleInput } from "../../../shared/samples";
 import type { Workspace } from "../../../shared/workspace";
+import { sampleChips } from "./sample-needs";
 import { SlackChannels, useModules } from "../settings/shared";
 
 /**
@@ -42,29 +43,20 @@ export function SamplePicker(props: {
   const modules = useModules();
   const sample = samples.find((s) => s.id === picked);
   const list = (conns.data ?? []).filter((c) => c.enabled !== false);
-  const isHost = (type: string) => type === "github" || !!modules.data?.types.find((t) => t.kind === "connector" && t.name === type)?.codeHost;
+  const isHost = (type: string) => type === "github" || !!modules.data?.types?.find((t) => t.kind === "connector" && t.name === type)?.codeHost;
   const fits = (i: SampleInput, c: Conn) => (i.codeHost ? isHost(c.type) : !!i.types?.includes(c.type));
-  const typeName = (i: SampleInput) => (i.codeHost ? "GitHub or Azure DevOps" : (i.types ?? []).map((t) => modules.data?.types.find((m) => m.name === t)?.title ?? t).join(" or "));
+  const typeName = (i: SampleInput) => (i.codeHost ? "GitHub or Azure DevOps" : (i.types ?? []).map((t) => modules.data?.types?.find((m) => m.name === t)?.title ?? t).join(" or "));
 
-  /** A sample's needs as chips, ✓ when met. A connection's need is met by a connection of its type. */
-  const chips = (s: SampleInfo) => {
-    const conn = s.inputs.filter((i) => i.kind === "connection");
-    let k = 0;
-    return s.needs.map((text) => {
-      if (text === "An AI provider") return { text, met: (providers.data?.length ?? 0) > 0 };
-      if (text.endsWith(" connection")) return { text, met: list.some((c) => fits(conn[k++]!, c)) };
-      return { text, met: null as boolean | null };
-    });
-  };
-
-  const tile = (s: SampleInfo) => (
+  const tile = (s: SampleInfo) => {
+    const needs = sampleChips(s, { hasProvider: (providers.data?.length ?? 0) > 0, connections: list, fits });
+    return (
     <button key={s.id} role="radio" aria-checked={picked === s.id} className={cls("tile", picked === s.id && "on")} onClick={() => props.onPick(s.id)} data-testid={`example-${s.id}`}>
       <b>{s.title}</b>
       <span className="dim small">{s.description}</span>
       <span className="np-needs small" data-testid={`needs-${s.id}`}>
         <span className="dim">Needs:</span>{" "}
-        {chips(s).length ? (
-          chips(s).map((c) => (
+        {needs.length ? (
+          needs.map((c) => (
             <span key={c.text} className={cls("np-chip", c.met === true && "met", c.met === false && "unmet")}>
               {c.met === true ? "✓ " : c.met === false ? "○ " : ""}
               {c.text}
@@ -75,7 +67,8 @@ export function SamplePicker(props: {
         )}
       </span>
     </button>
-  );
+    );
+  };
 
   const ordinary = samples.filter((s) => !s.advanced);
   const advanced = samples.filter((s) => s.advanced);

@@ -2321,6 +2321,11 @@ the designer is given the conversation and its draft again, and may rewrite that
 (it can't be pointed anywhere else). Type `/report`, optionally followed by a first description
 (`/report the canvas freezes when I drag a trigger`). It needs an AI provider.
 
+If a page fails to show, Night Shift shows "Something went wrong on this page." with the error
+(the details are folded away) and the buttons **Try again**, **Go to Home** and **Reload**. The title
+bar, the side menu and the Assistant keep working, and opening another page clears the message. Use
+`/report` and include the error text.
+
 - A line under the header says **Reporting an issue to ianlee74/night-shift**, with **Stop reporting**
   (which goes back to plain questions; starting `/design-pipeline` stops it too). Each message you send
   is one AI call that updates a draft and asks for what's missing, one or two things at a time: for a
