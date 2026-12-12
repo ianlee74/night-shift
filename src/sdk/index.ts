@@ -187,6 +187,12 @@ export interface ConnectorImpl {
      * it leaves what there's no space for, to be found again later. Left out: the same as `live`.
      */
     onePass?(): boolean;
+    /**
+     * The key the main call of a poll for `query` would be shared under, or null when it can't be
+     * shared. Night Shift checks triggers with the same key on one connection together (a little
+     * early) so that call is made once.
+     */
+    shareKey?(query: unknown): string | null;
   };
   /**
    * Replies to an item this connector's intake made (Reply to source): in the Slack thread, as a
@@ -232,6 +238,26 @@ export interface ConnectorInstanceCtx {
    * of truth; this only makes them sooner.
    */
   changed?(): void;
+  /**
+   * Calls shared by every instance of this connection (one per pipeline that narrows it). Use it
+   * for reads that other instances make too, so Night Shift asks upstream once.
+   *
+   * The closure you pass serves every caller of the key, so it may use only connection-level state
+   * (your shared client) and the request values, never one instance's config or scope. Filter the
+   * result to your own scope afterwards: the service only holds what the connection's credentials
+   * could read. Absent in hand-built contexts: call the API directly then.
+   */
+  shared?: {
+    /**
+     * One call for every instance of this connection asking the same key within maxAgeMs; failures
+     * aren't kept. With a `reader` (an object of yours, e.g. one per instance), a result already
+     * given to that reader isn't given again: it gets a fresh call, so a short reuse is only ever
+     * for other instances, never a stale answer to the instance that made the call.
+     */
+    once<T>(key: string, maxAgeMs: number, run: () => Promise<T>, reader?: object): Promise<T>;
+    /** Gathers requests with the same key made within a short window and runs them together; each caller gets the result at its own index. */
+    batch<Req, Res>(key: string, req: Req, run: (reqs: Req[]) => Promise<Res[]>): Promise<Res>;
+  };
 }
 
 export interface ConnectorType {

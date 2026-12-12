@@ -50,6 +50,7 @@ export class AppTokens {
   private current: { token: string; expires: number } | null = null;
   private pending: Promise<string> | null = null;
   private slug: Promise<string> | null = null;
+  private found: Promise<string> | null = null;
 
   constructor(private readonly o: AppAuthOptions) {
     if (!/^\d+$/.test(String(o.appId ?? "").trim())) throw new GitHubError("The GitHub App id is a number (the app's settings page shows it as App ID)", 400);
@@ -99,6 +100,13 @@ export class AppTokens {
     return (await res.json()) as T;
   }
 
+  /** The installation this app acts as: the one given, or found from the repos (once). */
+  installationId(): Promise<string> {
+    this.found ??= this.installation ? Promise.resolve(this.installation) : this.findInstallation().then((id) => (this.installation = id));
+    this.found.catch(() => (this.found = null));
+    return this.found;
+  }
+
   private async findInstallation(): Promise<string> {
     for (const repo of this.o.repos ?? []) {
       try {
@@ -114,7 +122,7 @@ export class AppTokens {
   }
 
   private async fetchToken(): Promise<string> {
-    this.installation ??= await this.findInstallation();
+    await this.installationId();
     const r = await this.asApp<{ token: string; expires_at: string }>("POST", `/app/installations/${this.installation}/access_tokens`);
     const expires = Date.parse(r.expires_at);
     this.current = { token: r.token, expires: Number.isFinite(expires) ? expires : this.now() + 60 * 60_000 };
