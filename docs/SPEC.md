@@ -903,6 +903,15 @@ resolver:
   update, rewrites its `DisplayVersion`. `winget upgrade` closes a running app (the installer's
   `/SD IDOK` prompt) and doesn't restart it. `release:smoke` checks exit code 0, `DisplayVersion`
   against `latest.yml`, and prints the `ProductCode` for the manifest.
+- Version numbers: `.github/workflows/version.yml` runs on every push to `main` (contents: write on
+  its one job, `npm ci --ignore-scripts`, no secrets, no concurrency group). `npm run version:bump`
+  reads `package.json` at the push's before and after commits and asks `bumpDecision`
+  (`src/shared/release.ts`): unchanged is a bump, raised or no previous version is a skip, lowered or
+  non-plain is an error. On a bump it loops up to five times: reset to `origin/main`,
+  `npm version patch --no-git-tag-version`, commit `[skip ci]`, push `HEAD:main`. It never tags or
+  releases. `CHANGELOG.md` keeps an `## [Unreleased]` section; `npm run release:prepare` sets the
+  next version (`nextVersion`) and renames Unreleased to `## [X.Y.Z] - date` (`prepareChangelog`), so
+  that PR's merge commit is ready to tag. `release:check` is unchanged.
 - electron-builder takes the release tag from the `package.json` version, not the pushed ref, so the
   tag check must pass before anything builds.
 - The local scripts (`npm run dist`) keep `--publish never`.

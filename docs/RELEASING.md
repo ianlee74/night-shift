@@ -6,22 +6,43 @@ Installed apps update from the GitHub Release.
 
 ## Every release
 
-1. Add the notes to `CHANGELOG.md` under `## [X.Y.Z]` (optionally ` - YYYY-MM-DD`). They become the
-   release body. `npm run release:check -- vX.Y.Z` fails without them.
-2. Set the version: `npm version X.Y.Z --no-git-tag-version`. Commit it, then open and merge the PR.
-3. Optional, before tagging: run the one test that talks to the real Claude Code
+1. On a branch from current `main`, run `npm run release:prepare` (or `-- minor`, `-- major` or
+   `-- X.Y.Z`). It sets the version and turns `## [Unreleased]` in `CHANGELOG.md` into
+   `## [X.Y.Z] - date`, which becomes the release body. It changes nothing if Unreleased is empty.
+   Review the notes, then open and merge the PR. If `main` has moved and `package.json` conflicts,
+   rebase and run it again.
+2. Optional, before tagging: run the one test that talks to the real Claude Code
    (`$env:CLAUDE_LIVE = "1"; npx vitest run test/claude-live.test.ts`) and `npm run e2e`.
-4. Tag the merged commit on `main`: `git tag vX.Y.Z` and `git push origin vX.Y.Z`.
-5. Watch Actions → Release. Installed apps pick the release up within about 6 hours. The last step
+3. Tag the commit where `package.json` became X.Y.Z. That is the PR's merge commit, even if later
+   merges have already bumped `main`: `git tag vX.Y.Z <sha>`, then `git push origin vX.Y.Z`.
+4. Watch Actions → Release. Installed apps pick the release up within about 6 hours. The last step
    of the workflow starts Actions → Pages, which rebuilds the website so its Download button shows
    the new version and file name. Then watch the `winget` job. If it fails, check winget-pkgs for an
    open PR for that version (a re-run can open a duplicate), then re-run it.
-6. If a release fails before publishing, nothing is public: fix it on `main` and push the tag again
+5. If a release fails before publishing, nothing is public: fix it on `main` and push the tag again
    only if no release exists. If it fails after publishing: delete the release and the tag, fix,
    bump the version, and tag again. Never re-tag a version once installs may have taken it.
-7. Dev builds (`2.0.0-dev.*`) don't update to 2.0.0 by themselves: install it by hand once.
+6. Dev builds (`2.0.0-dev.*`) don't update to 2.0.0 by themselves: install it by hand once.
+
+## Version numbers
+
+`.github/workflows/version.yml` (Version) raises the patch number in `package.json` and
+`package-lock.json` by one on every push to `main`: 2.0.0, then 2.0.1, and so on. Nobody bumps it
+by hand, and PRs shouldn't change `version`.
+
+- A bump never creates a tag or a release. Only the `vX.Y.Z` tag you push does that, so published
+  versions can skip numbers (2.0.0 then 2.0.8). The updater and winget only need versions to go up.
+- Minor and major are set with `npm run release:prepare -- minor` (or `major`, or `X.Y.Z`).
+- A push that already changed the version is not bumped again, which also stops the bot's own commit
+  from looping. A push that lowers the version fails the run and nothing is pushed.
+- Every user-visible change goes under `## [Unreleased]` in `CHANGELOG.md`.
 
 ## What the workflow does
+
+(`version.yml` is separate: on a push to `main` it runs `npm run version:bump`, which uses
+`bumpDecision` to decide, then commits `Bump version to X.Y.Z [skip ci]` with the default
+`GITHUB_TOKEN`, retrying up to five times from the latest `main`. It uses `npm ci --ignore-scripts`
+and has no secrets.)
 
 On a `v*` tag, on `windows-latest`, in the `release` environment:
 
@@ -100,6 +121,9 @@ how certificates renew; this file doesn't repeat them.
       `WINGET_PACKAGE_ID=ianlee74.NightShift` to turn on automatic submissions. Then add the
       `winget install` command to the README, user guide, QUICKSTART and website
       (`site/content/home.ts` `download.winget`, and the matching line in `test/site.test.ts`).
+
+7. **Version bumps.** If `main` is protected, add `github-actions[bot]` (or a GitHub App) to the
+   bypass list, or the Version workflow fails with "main is protected". Re-run it after.
 
 If the first signed dry run shows the OIDC login can't sign (the TrustedSigning module needs an
 environment credential), add the app's client secret as the `release` environment secret
