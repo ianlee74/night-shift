@@ -154,11 +154,14 @@ ${pipeline}` : id);
     }
   }
 
-  /** The key a poll for `query` would be shared under for this pipeline's instance, or null (see `intake.shareKey`). */
-  async shareKey(id: string, pipeline: string, query: unknown): Promise<string | null> {
+  /** The key a poll for `query` would be shared under for this pipeline's instance (made already), or null (see `intake.shareKey`). */
+  shareKey(id: string, pipeline: string, query: unknown): string | null {
     try {
-      const i = await this.instance(id, pipeline);
-      return i.intake?.shareKey?.(query) ?? null;
+      if (this.refuse?.(pipeline, id)) return null;
+      const use = this.useFor(id, pipeline);
+      // Only an instance already made can say; a connection not used yet is checked once first.
+      const i = this.made.get(use !== undefined ? `${id}\n${pipeline}` : id);
+      return i?.intake?.shareKey?.(query) ?? null;
     } catch {
       return null;
     }
