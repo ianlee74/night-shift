@@ -5,10 +5,6 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
-### Changed
-
-- **Assistant button**: the title-bar button that shows and hides the Assistant now has an Assistant icon (a speech bubble with a sparkle) instead of a sidebar icon.
-
 ## [2.0.0]
 
 The first public release.
@@ -29,3 +25,7 @@ The first public release.
   and approvals come to you.
 - **Checked installer.** Every release is built, test-installed and uninstalled before it is
   published. The installer isn't code-signed yet, so Windows SmartScreen may warn about it.
+
+### Changed
+
+- **Assistant button**: the title-bar button that shows and hides the Assistant now has an Assistant icon (a speech bubble with a sparkle) instead of a sidebar icon.
