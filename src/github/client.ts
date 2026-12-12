@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { AppTokens } from "./app-auth.js";
 import { run } from "./exec.js";
+import { priorityOf, type Priority } from "../shared/priority.js";
 
 /**
  * GitHub client, ported from Night Shift 1: per-bucket concurrency,
@@ -68,6 +69,10 @@ export interface Issue {
   association?: string;
   /** When it last changed (search results and the issues API give it). */
   updated_at?: string;
+  /** GitHub's GraphQL id, for reading fields REST doesn't carry. */
+  node_id?: string;
+  /** The issue's priority (a lower rank is more urgent), or null with none. Read only when asked (`issuePriorities`). */
+  priority?: Priority | null;
 }
 
 /** Who added a label, and when: one `labeled` event of an issue or PR. */
@@ -165,6 +170,11 @@ export interface GitHub {
    * cap) or GitHub says the search timed out with partial results.
    */
   searchIssues(query: string, repo?: string): Promise<SearchResult>;
+  /**
+   * GitHub's Priority issue field for issues, by their GraphQL ids (100 to a query). An id maps to
+   * null with no priority. Throws when GitHub can't give the field (no access, an older server).
+   */
+  issuePriorities(nodeIds: string[]): Promise<Map<string, Priority | null>>;
   /** A repo's labels. */
   listLabels(repo: string): Promise<{ name: string; color: string; description: string }[]>;
   /** The issue types a repo accepts (enabled ones). Empty when GitHub gives the repo none. */
@@ -378,6 +388,7 @@ function toIssue(repo: string, i: RestIssue): Issue {
     type: i.type?.name ?? null,
     ...(i.author_association ? { association: i.author_association } : {}),
     ...(i.updated_at ? { updated_at: i.updated_at } : {}),
+    ...(i.node_id ? { node_id: i.node_id } : {}),
   };
 }
 
@@ -597,6 +608,29 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
         if (r.items.length < 100) break;
       }
       return Object.assign(out, { complete: !partial && out.length >= total && out.length < 300 });
+    },
+    async issuePriorities(nodeIds) {
+      const out = new Map<string, Priority | null>();
+      type Val = { name?: string; field?: { name?: string; options?: { name: string }[] } } | null;
+      for (let n = 0; n < nodeIds.length; n += 100) {
+        const ids = nodeIds.slice(n, n + 100);
+        // The shape of GitHub's issue fields in GraphQL is not verified; an error here makes the caller fall back to labels.
+        const r = await gql<{ nodes: ({ id?: string; issueFieldValues?: { nodes: Val[] } } | null)[] }>(
+          `query($ids:[ID!]!){nodes(ids:$ids){... on Issue{id issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name options{name}}}}}}}}}`,
+          { ids },
+        );
+        for (const node of r.nodes ?? []) {
+          if (!node?.id) continue;
+          const v = node.issueFieldValues?.nodes?.find((x) => x?.name && x.field?.name?.toLowerCase() === "priority");
+          if (!v?.name) {
+            out.set(node.id, null);
+            continue;
+          }
+          const at = v.field?.options?.findIndex((o) => o.name === v.name) ?? -1;
+          out.set(node.id, priorityOf(v.name, at >= 0 ? at : undefined));
+        }
+      }
+      return out;
     },
     async listLabels(repo) {
       return (await paged<{ name: string; color: string; description: string | null }>(`/repos/${repo}/labels`, 5)).map((l) => ({ name: l.name, color: l.color, description: l.description ?? "" }));

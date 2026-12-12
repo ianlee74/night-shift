@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { defineConnector, type CallCtx, type CallOrigin, type ConnectorImpl, type IntakeItem, type IntakeTrust } from "../sdk/index.js";
 import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type LabelEvent, type LastEdit, type PullRequest } from "../github/client.js";
 import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/pr.js";
+import type { Priority } from "../shared/priority.js";
 import { parseSearch, reposIn, scopeOf, splitList, triggerQuery } from "../shared/github-search.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type LinkHost, type LinkInput } from "../codehost/links.js";
 import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
@@ -47,6 +48,10 @@ export interface GitHubQuery {
   label?: string;
   /** Old triggers: only these of the project's repos. */
   repos?: string[];
+  /** The order items are taken in: oldest (default), newest, updated or priority. */
+  sort?: "oldest" | "newest" | "updated" | "priority";
+  /** With sort priority: labels from most to least urgent, for issues with no GitHub priority. */
+  priorityLabels?: string[];
 }
 
 const WRITE = new Set(["admin", "maintain", "write"]);
@@ -119,6 +124,7 @@ export default defineConnector({
     association: "The author's relation to the repo, as GitHub says it: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, FIRST_TIME_CONTRIBUTOR, FIRST_TIMER or NONE.",
     trusted: "true when the author can write to the repo, or a person who can vouched for it (a label they added, or your OK); false for an item taken from someone who can't.",
     state: "open or closed.",
+    priority: "The issue's priority from GitHub (e.g. Urgent, High), or null with none.",
     type: "An issue's type (Bug, Task, Feature…), or null with none (pull requests and a user's repos have none).",
   },
   // A pipeline in a project with a workspace reaches only the project's repos, each as far as the project allows.
@@ -168,6 +174,18 @@ export default defineConnector({
           "The GitHub search for what to take in, e.g. is:issue is:open label:bug -label:wontfix. Open issues unless it says otherwise (is:pr, is:closed). A search that names no repo, org or user looks in the project's repos. @today-14d is the date 14 days before each check.",
         )
         .meta({ title: "Search", widget: "code-search" }),
+      sort: z
+        .enum(["oldest", "newest", "updated", "priority"])
+        .optional()
+        .describe(
+          "The order matches are taken in. Highest priority first uses the issue's GitHub priority (most urgent first, none last); ties go oldest first. With more than 300 matches the order applies to the oldest 300.",
+        )
+        .meta({ title: "Sort", options: { oldest: "Oldest first", newest: "Newest first", updated: "Recently updated first", priority: "Highest priority first" } }),
+      priorityLabels: z
+        .array(z.string())
+        .optional()
+        .describe("Labels from most to least urgent, e.g. P0, P1, P2. Used for issues that have no GitHub priority.")
+        .meta({ title: "Priority labels", showWhen: { sort: "priority" } }),
     }),
   create(ctx) {
     const cfg = normaliseConfig(ctx.config);
@@ -406,12 +424,63 @@ export default defineConnector({
 
     // ───────────── intake ─────────────
 
+    /** Priorities read, by issue and its last update (null: none). */
+    const priorities = new Map<string, Priority | null>();
+    let priorityWarned = false;
+
+    /** Puts the merged items in the chosen order (stable: ties keep their oldest-first order). Sets each issue's priority when sorting by it. */
+    async function sortItems(g: GitHub, items: IntakeItem[], issues: Map<string, Issue>, sort: NonNullable<GitHubQuery["sort"]>, priorityLabels: string[]) {
+      const at = (r: string, k: "created_at" | "updated_at") => issues.get(r)?.[k] ?? issues.get(r)?.created_at ?? "";
+      const oldest = (a: IntakeItem, b: IntakeItem) => at(a.ref, "created_at").localeCompare(at(b.ref, "created_at"));
+      if (sort === "newest") items.sort((a, b) => -oldest(a, b));
+      else if (sort === "updated") items.sort((a, b) => at(b.ref, "updated_at").localeCompare(at(a.ref, "updated_at")) || oldest(a, b));
+      else if (sort === "priority") {
+        const key = (i: Issue) => `${refOf(i.repo, i.number)}@${i.updated_at ?? ""}`;
+        const need = [...issues.values()].filter((i) => !i.isPR && !i.priority && i.node_id && !priorities.has(key(i)));
+        if (need.length) {
+          try {
+            const got = await g.issuePriorities(need.map((i) => i.node_id!));
+            for (const i of need) {
+              if (priorities.size >= FACTS_MAX) priorities.delete(priorities.keys().next().value!);
+              priorities.set(key(i), got.get(i.node_id!) ?? null);
+            }
+          } catch (e) {
+            if (!priorityWarned) {
+              priorityWarned = true;
+              ctx.log(`Couldn't read issue priorities, so Sort uses the Priority labels: ${(e as Error).message}`);
+            }
+          }
+        }
+        const rank = new Map<string, number>();
+        for (const [ref, i] of issues) {
+          const p = i.priority ?? priorities.get(key(i)) ?? null;
+          if (p && !i.priority) i.priority = p;
+          let r = p?.rank;
+          if (r === undefined) {
+            const idx = priorityLabels.findIndex((l) => i.labels.some((x) => x.toLowerCase() === l.toLowerCase()));
+            r = idx >= 0 ? idx : Infinity;
+          }
+          rank.set(ref, r);
+        }
+        items.sort((a, b) => {
+          const x = rank.get(a.ref)!;
+          const y = rank.get(b.ref)!;
+          return x === y ? oldest(a, b) : x < y ? -1 : 1;
+        });
+        for (const it of items) {
+          const p = issues.get(it.ref)?.priority;
+          const d = it.data as Record<string, unknown> | undefined;
+          if (p && d?.kind === "issue") d.priority = p.name;
+        }
+      }
+    }
+
     /**
      * The issues (and pull requests, if the search asks for them) matching a trigger's search.
      * A search that names no repo, org or user looks in the project's repos. In a project, only
      * the project's repos are taken, whatever the search names.
      */
-    async function pollSearch(search: string, repos: RepoEntry[]): Promise<{ items: IntakeItem[]; complete: boolean; public?: boolean }> {
+    async function pollSearch(search: string, repos: RepoEntry[], sort: GitHubQuery["sort"] = "oldest", priorityLabels: string[] = []): Promise<{ items: IntakeItem[]; complete: boolean; public?: boolean }> {
       const g = await gh();
       const me = await viewer();
       // The labels the search requires (each condition's labels are "any of"); a trusted person's label on one is what vouches for a stranger's issue.
@@ -431,6 +500,7 @@ export default defineConnector({
       const allowed = (repo: string) => !scoped || cfg.repos.some((x) => x.repo.toLowerCase() === repo.toLowerCase());
       const items: IntakeItem[] = [];
       const seen = new Set<string>();
+      const issues = new Map<string, Issue>();
       let complete = true;
       for (const run of runs) {
         const found = await g.searchIssues(run.query, run.repo);
@@ -439,6 +509,7 @@ export default defineConnector({
           const ref = refOf(issue.repo, issue.number);
           if (seen.has(ref) || !allowed(issue.repo)) continue;
           seen.add(ref);
+          issues.set(ref, issue);
           const pub = await isPublic(g, issue.repo);
           if (pub) anyPublic = true;
           items.push({
@@ -446,11 +517,12 @@ export default defineConnector({
             url: issue.url,
             title: issue.title,
             body: issue.body ?? "",
-            data: { kind: issue.isPR ? "pr" : "issue", repo: issue.repo, number: issue.number, labels: issue.labels, assignees: issue.assignees, author: issue.author, association: issue.association ?? null, state: issue.state, ...(issue.isPR ? {} : { type: issue.type ?? null }) },
+            data: { kind: issue.isPR ? "pr" : "issue", repo: issue.repo, number: issue.number, labels: issue.labels, assignees: issue.assignees, author: issue.author, association: issue.association ?? null, state: issue.state, ...(issue.isPR ? {} : { type: issue.type ?? null, priority: issue.priority?.name ?? null }) },
             trust: await trustOf(g, issue, pub, me, groups),
           });
         }
       }
+      if (sort && sort !== "oldest") await sortItems(g, items, issues, sort, priorityLabels);
       // A search that found nothing still says whether the repos it names are public (the canvas warns on that).
       // Every repo searched counts, not just those with a match: a private repo with a result mustn't hide a public one without.
       const searched = new Set<string>([...runs.flatMap((r) => (r.repo ? [r.repo] : [])), ...reposIn(q)]);
@@ -734,7 +806,8 @@ export default defineConnector({
           const search = [q.search?.trim(), q.label ? `label:"${q.label}"` : ""].filter(Boolean).join(" ");
           if (!search) throw new Error("A GitHub trigger needs a search");
           const repos = q.repos?.length ? q.repos.map(repoOf) : cfg.repos;
-          return { ...(await pollSearch(search, repos)), cursor: null };        },
+          return { ...(await pollSearch(search, repos, q.sort, q.priorityLabels)), cursor: null };
+        },
       },
 
       async status() {

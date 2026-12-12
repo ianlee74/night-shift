@@ -1905,7 +1905,7 @@ ${shape}`,
     const type = this.d.registry.connectors.get(this.store.getConfig("connector", connector)?.type ?? "");
     if (!type?.wholeResults) return false;
     const scope = createHash("sha256")
-      .update(JSON.stringify([connector, t.query ?? null, connectorUse(this.projectOf(p.id), connector)?.repos.map((r) => r.repo).sort() ?? null]))
+      .update(JSON.stringify([connector, scopeQuery(t.query),connectorUse(this.projectOf(p.id), connector)?.repos.map((r) => r.repo).sort() ?? null]))
       .digest("hex")
       .slice(0, 16);
     if (this.runs.triggerScope(p.id, t.id) === scope) return true;
@@ -2986,6 +2986,16 @@ ${shape}`,
 }
 
 // ───────────────────────── helpers ─────────────────────────
+
+/** Query keys that only set the order items are taken in. Changing them doesn't change which items match, so they stay out of the scope hash. */
+const ORDER_KEYS = ["sort", "priorityLabels"];
+
+/** A trigger's query as the scope hash sees it: without the order-only keys. A query without them is returned as is, so it hashes as before. */
+export function scopeQuery(query: unknown): unknown {
+  if (query === null || typeof query !== "object" || Array.isArray(query)) return query ?? null;
+  if (!ORDER_KEYS.some((k) => k in query)) return query;
+  return Object.fromEntries(Object.entries(query).filter(([k]) => !ORDER_KEYS.includes(k)));
+}
 
 function fieldSchema(t: FieldType): ZodType {
   if (typeof t === "object") return z.enum(t.enum as [string, ...string[]]);
