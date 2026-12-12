@@ -1,5 +1,5 @@
 import type { JSX, ReactNode } from "react";
-import type { NavIcon } from "../shared/nav";
+import type { NavIcon } from "../shared/nav.js";
 
 /** Hand-drawn outline icons for the menu: 24×24, drawn with the text colour, never read out. */
 function Svg({ size = 18, children }: { size?: number; children: ReactNode }) {
