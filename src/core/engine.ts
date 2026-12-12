@@ -114,6 +114,8 @@ export class Engine {
   private lastPrune = 0;
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly polling = new Set<string>();
+  /** Triggers ("pipeline:trigger") checked early to share a call, and when: such a trigger isn't pulled early again until it has had a check of its own. */
+  private readonly earlyAt = new Map<string, number>();
   /** Items run again whose last run's posts are being hidden: their steps wait until that's done. */
   private readonly hiding = new Set<number>();
   private readonly approving = new Set<number>();
@@ -531,7 +533,11 @@ export class Engine {
     }
     const woken = new Set(this.woken);
     this.woken.clear();
-    for (const p of this.store.listConfig("pipeline")) if (p.running && !this.onHold(p)) this.pollDue(p, now, false, woken);
+    // What the checks started now would ask their connections for, so triggers about to be due that ask the same can go with them.
+    const asked = new Map<string, Set<string>>();
+    const pipelines = this.store.listConfig("pipeline").filter((p) => p.running && !this.onHold(p));
+    for (const p of pipelines) this.pollDue(p, now, false, woken, undefined, undefined, asked);
+    if (asked.size) for (const p of pipelines) this.pollDue(p, now, false, undefined, undefined, asked);
     if (now - this.lastPrune >= PRUNE_EVERY_MS) {
       this.lastPrune = now;
       this.prune();
@@ -1725,11 +1731,28 @@ ${shape}`,
 
   // ───────────────────────── triggers ─────────────────────────
 
-  private pollDue(p: PipelineConfig, now: number, force: boolean, woken?: Set<string>, only?: string): Promise<unknown>[] {
+  /**
+   * Starts the checks of a pipeline's triggers that are due (or all of them, with `force`, or one with
+   * `only`). With `early` (the share keys of calls other checks started this tick, by connection), it
+   * starts instead the triggers that aren't due yet but will be within half their interval (at most
+   * ALIGN_MS) and would make one of those calls, so the call is made once. `record` collects the
+   * share keys of the connector checks started.
+   */
+  private pollDue(p: PipelineConfig, now: number, force: boolean, woken?: Set<string>, only?: string, early?: Map<string, Set<string>>, record?: Map<string, Set<string>>): Promise<unknown>[] {
     const started: Promise<unknown>[] = [];
     for (const t of p.triggers) {
       if (only !== undefined && t.id !== only) continue;
       const key = `${p.id}:${t.id}`;
+      if (early) {
+        if (t.kind !== "connector" || !t.connector || this.polling.has(key)) continue;
+        const st = this.runs.triggerState(p.id, t.id);
+        if (!isDueSoon(t, st.last_poll, now) || this.earlyAt.get(key) === st.last_poll) continue;
+        const k = this.gateway.shareKey(t.connector, p.id, t.query);
+        if (!k || !early.get(t.connector)?.has(k) || this.heldByLimit(p, t)) continue;
+        this.earlyAt.set(key, now);
+        started.push(this.startCheck(p, t, st.cursor, now, key));
+        continue;
+      }
       const wake = t.kind === "connector" && !!t.connector && (woken?.has(t.connector) ?? false);
       if (this.polling.has(key)) {
         if (wake) this.woken.add(t.connector!);
@@ -1747,21 +1770,29 @@ ${shape}`,
         if (wake) this.setLeft(key, this.leftBehind[key] ?? now);
         continue;
       }
-      this.polling.add(key);
-      this.publish("trigger.checked", { pipeline: p.id, trigger: t.id, checking: true });
-      const run = this.track(
-        (t.kind === "schedule" ? this.fireSchedule(p, t, now) : this.pollConnector(p, t, st.cursor, now))
-          .then(() => this.attention.delete(`trigger:${key}`))
-          .catch((e) => {
-            this.attention.set(`trigger:${key}`, { at: this.clock(), text: `${p.name}: ${t.name ?? t.id}: ${(e as Error).message}` });
-            this.runs.setTriggerState(p.id, t.id, st.cursor, now);
-            this.log(`trigger ${key}: ${(e as Error).message}`);
-          })
-          .finally(() => (this.polling.delete(key), this.publish("trigger.checked", { pipeline: p.id, trigger: t.id }))),
-      );
-      started.push(run);
+      if (record && !force && t.kind === "connector" && t.connector) {
+        const k = this.gateway.shareKey(t.connector, p.id, t.query);
+        if (k) (record.get(t.connector) ?? record.set(t.connector, new Set()).get(t.connector)!).add(k);
+      }
+      started.push(this.startCheck(p, t, st.cursor, now, key));
     }
     return started;
+  }
+
+  /** Starts one trigger's check, and tells the app it's checking. */
+  private startCheck(p: PipelineConfig, t: Trigger, cursor: string | null, now: number, key: string): Promise<unknown> {
+    this.polling.add(key);
+    this.publish("trigger.checked", { pipeline: p.id, trigger: t.id, checking: true });
+    return this.track(
+      (t.kind === "schedule" ? this.fireSchedule(p, t, now) : this.pollConnector(p, t, cursor, now))
+        .then(() => this.attention.delete(`trigger:${key}`))
+        .catch((e) => {
+          this.attention.set(`trigger:${key}`, { at: this.clock(), text: `${p.name}: ${t.name ?? t.id}: ${(e as Error).message}` });
+          this.runs.setTriggerState(p.id, t.id, cursor, now);
+          this.log(`trigger ${key}: ${(e as Error).message}`);
+        })
+        .finally(() => (this.polling.delete(key), this.publish("trigger.checked", { pipeline: p.id, trigger: t.id }))),
+    );
   }
 
   /** Checks a pipeline's triggers now, whatever their intervals. */
@@ -3189,6 +3220,16 @@ export function isDue(t: Trigger, last: number | null, now: number): boolean {
   if (last === null) return false;
   const slot = lastSlot(t, now);
   return slot !== null && slot > last;
+}
+
+/** The most a trigger is checked early so its call can be shared with another trigger's. */
+export const ALIGN_MAX_MS = 120_000;
+
+/** Whether a polling trigger isn't due yet but will be within half its interval (at most ALIGN_MAX_MS). */
+export function isDueSoon(t: Trigger, last: number | null, now: number): boolean {
+  if (t.kind !== "connector" || last === null || isDue(t, last, now)) return false;
+  const every = t.intervalSec * 1000;
+  return now >= last + every - Math.min(every / 2, ALIGN_MAX_MS);
 }
 
 /** How soon a trigger that left work at the source for want of space is checked again, once there is some. */

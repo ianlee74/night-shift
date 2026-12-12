@@ -54,7 +54,7 @@ describe("GitHub connector intake", () => {
     f.addIssue("o/elsewhere", 8, { labels: ["bug"] });
 
     const items = await poll({ search: "label:bug" });
-    expect(items.map((i) => i.ref)).toEqual([`${A}#1`, `${A}#3`, `${B}#2`]);
+    expect(items.map((i) => i.ref)).toEqual([`${A}#1`, `${B}#2`, `${A}#3`]);
     expect(items[0]).toMatchObject({
       title: "Issue 1",
       body: "Body of 1",
@@ -62,7 +62,7 @@ describe("GitHub connector intake", () => {
       data: { kind: "issue", repo: A, number: 1, labels: ["bug"], author: "reporter", state: "open" },
     });
     expect(items[0]!.version).toBeUndefined();
-    expect(f.searches).toEqual([`repo:${A} is:issue is:open label:bug`, `repo:${B} is:issue is:open label:bug`]);
+    expect(f.searches).toEqual([`repo:${A} repo:${B} is:issue is:open label:bug`]);
     expect(f.writes).toEqual([]); // intake never writes
   });
 
@@ -97,7 +97,7 @@ describe("GitHub connector intake", () => {
   it("fills in relative dates each check", async () => {
     const { poll } = await connector();
     await poll({ search: "updated:>=@today-7d" });
-    expect(f.searches[0]).toMatch(new RegExp(`^repo:${A} is:issue is:open updated:>=\\d{4}-\\d{2}-\\d{2}$`));
+    expect(f.searches[0]).toMatch(new RegExp(`^repo:${A} repo:${B} is:issue is:open updated:>=\\d{4}-\\d{2}-\\d{2}$`));
   });
 
   it("reads old triggers that watched a label in some repos, says queues were removed, and refuses an empty one", async () => {

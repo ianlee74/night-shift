@@ -986,22 +986,47 @@ export function tokenKey(token: string, apiBase = "https://api.github.com"): str
 ${token}`).digest("hex").slice(0, 16);
 }
 
+/** The installation found for an app and repo set, so the lookup is made once. Failures aren't kept. */
+const installations = new Map<string, Promise<string>>();
+
+/**
+ * The shared client for a GitHub App installation. Every project on the same installation gets the
+ * same client, so they share its rate-limit pauses, ETag cache and search slot. Without an
+ * installation id it's found from the repos first (once per app and repo set).
+ */
+export async function sharedAppClient(app: NonNullable<SharedAuth["app"]>, apiBase?: string, make?: (a: typeof app, installationId: string) => GitHub | Promise<GitHub>): Promise<GitHub> {
+  let installation = app.installationId?.trim();
+  if (!installation) {
+    const ik = tokenKey(`inst:${app.appId}:${[...(app.repos ?? [])].map((r) => r.toLowerCase()).sort().join(",")}:${app.privateKey}`, apiBase);
+    let p = installations.get(ik);
+    if (!p) {
+      p = new AppTokens({ ...app, apiBase }).installationId();
+      installations.set(ik, p);
+      p.catch(() => installations.delete(ik));
+    }
+    installation = await p;
+  }
+  const key = tokenKey(`app:${app.appId}:${installation}:${app.privateKey}`, apiBase);
+  let gh = shared.get(key);
+  if (!gh) {
+    const id = installation;
+    gh = Promise.resolve().then(() => (make ?? ((a, i) => makeAppClient(a, i, apiBase)))({ ...app, installationId: id }, id));
+    shared.set(key, gh);
+    gh.catch(() => shared.delete(key));
+  }
+  return gh;
+}
+
+function makeAppClient(a: NonNullable<SharedAuth["app"]>, id: string, apiBase?: string): Promise<GitHub> {
+  const tokens = new AppTokens({ ...a, installationId: id, apiBase });
+  return createGitHub({ apiBase, auth: { token: () => tokens.token(), invalidate: () => tokens.invalidate(), login: () => tokens.botLogin() } });
+}
+
 /** The shared client for a token (from `gh auth token` when none is given), or for a GitHub App installation. */
 export async function sharedGitHub(o: SharedAuth = {}): Promise<GitHub> {
   if (override) return override(o);
   if (process.env.VITEST) throw new GitHubError("Refusing to reach GitHub from a test: install a fake with setGitHubFactoryForTests.", 500);
-  if (o.app) {
-    const app = o.app;
-    const key = tokenKey(`app:${app.appId}:${app.installationId ?? (app.repos ?? []).join(",")}:${app.privateKey}`, o.apiBase);
-    let gh = shared.get(key);
-    if (!gh) {
-      const tokens = new AppTokens({ ...app, apiBase: o.apiBase });
-      gh = createGitHub({ apiBase: o.apiBase, auth: { token: () => tokens.token(), invalidate: () => tokens.invalidate(), login: () => tokens.botLogin() } });
-      shared.set(key, gh);
-      gh.catch(() => shared.delete(key));
-    }
-    return gh;
-  }
+  if (o.app) return sharedAppClient(o.app, o.apiBase);
   const token = o.token ?? (await ghToken());
   const key = tokenKey(token, o.apiBase);
   let gh = shared.get(key);
