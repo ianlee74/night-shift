@@ -136,8 +136,11 @@ describe("sample diagrams", () => {
       const p = pl(s);
       const nodes = [...(p.triggers ?? []), ...(p.steps ?? [])];
       const ids = new Set(nodes.map((n) => String(n.id)));
-      expect((html.match(/<svg/g) ?? []).length, s.id).toBe(1);
-      const svg = html.slice(html.indexOf('<svg class="diagram-svg"'), html.indexOf("</svg>"));
+      // The header logo is an <svg> on every page too; count only the diagram.
+      expect((html.match(/<svg class="diagram-svg"/g) ?? []).length, s.id).toBe(1);
+      const start = html.indexOf('<svg class="diagram-svg"');
+      const svg = html.slice(start, html.indexOf("</svg>", start));
+      expect(svg.length, s.id).toBeGreaterThan(0);
       expect(svg).toContain('role="img"');
       expect(svg).toContain("<title");
       expect(svg).toContain("<desc");
