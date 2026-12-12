@@ -24,6 +24,8 @@
     "release:signatures": "tsx scripts/check-signatures.ts",
     "release:smoke": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-install.ps1",
     "e2e": "electron-vite build && node e2e/graph-smoke.mjs",
+    "site": "tsx scripts/site/build.ts",
+    "site:demo": "electron-vite build && node scripts/site/record-demo.mjs",
     "installer:programs": "tsx scripts/installer-programs.ts",
     "installer:check": "tsx scripts/check-installer.ts",
     "dist": "npm run installer:programs && electron-vite build && electron-builder --win --publish never",

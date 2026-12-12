@@ -109,7 +109,8 @@ any action you want to approve first.
 ### Install
 
 Download `Night-Shift-Setup-<version>.exe` from the latest release on the Releases page of
-`ianlee74/night-shift` (https://github.com/ianlee74/night-shift/releases/latest) and run it. It is a
+`ianlee74/night-shift` (https://github.com/ianlee74/night-shift/releases/latest) and run it. The
+website (https://ianlee74.github.io/night-shift/) has the same download button. It is a
 short wizard: **Welcome**, **Install**, **AI programs**, then **Finish** (which starts Night Shift).
 It installs for your Windows user only, needs no admin rights (there is no "all users" choice), and
 adds the `ns` command to your PATH (with tab completion in PowerShell). The **AI programs** page

@@ -162,3 +162,18 @@ jobs:
             dist/*.blockmap
             dist/latest.yml
           retention-days: 14
+  # A release made with GITHUB_TOKEN doesn't trigger other workflows, but a dispatch does.
+  # Its own job, so only this token can start workflows and the release job's token only touches releases.
+  website:
+    needs: release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Redeploy the website (its Download button shows the new version)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --ref main

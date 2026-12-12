@@ -120,6 +120,7 @@ Afterwards, `node_modules/electron/path.txt` should exist. If the download fails
 | `docs/` | The guides and specs; `docs/examples/` example modules. |
 | `test/`, `e2e/` | Vitest tests and the Playwright smoke run. |
 | `scripts/`, `build/` | Generators, release checks and installer assets. |
+| `site/`, `scripts/site/` | The website and its build. |
 | `.github/workflows` | CI and the release workflow. |
 
 ## Keep the docs current
@@ -149,6 +150,18 @@ README images (at most four: Home, a pipeline canvas, an item's Work page, Needs
 you want from `<home>/shots` into `docs/images/`. The e2e run doesn't cover every picture, so for
 the others start `npm run app` with a throwaway `NIGHT_SHIFT_HOME`, set up the screen and capture it
 by hand. Then link them from the README with alt text.
+
+## The website
+
+The website (Home, Samples, Guide) lives in `site/` (CSS, JS, the Home copy in
+`site/content/home.ts`, media in `site/media/`) and is built by `scripts/site/`. Its Guide and Samples
+are generated from `docs/USER-GUIDE.md` and `samples/*.yaml`, so there is no second copy to edit.
+Preview it with `npm run site`, then open `site/dist/index.html`, or serve it with
+`npx serve site/dist`. `.github/workflows/pages.yml` deploys it when `main` changes.
+
+Screenshots and the demo video use made-up data only: a temporary `NIGHT_SHIFT_HOME`, the fake AI
+and invented files (for example Acme Bikes tickets). `npm run site:demo` records them against such
+a home; review every frame before you commit the files in `site/media/`.
 
 ## Security
 

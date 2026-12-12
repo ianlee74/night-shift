@@ -64,6 +64,12 @@ run in a sandboxed runner. See [SPEC §3](SPEC.md#3-modules-and-the-sdk), and
 [WRITING-MODULES.md](WRITING-MODULES.md) or the tutorial
 [Write your first connector](tutorials/first-connector.md) to write one.
 
+## The website
+
+`site/` and `scripts/site/` build the static website (Home, Samples, Guide) with `npm run site`. The
+Guide comes from `docs/USER-GUIDE.md` and the Samples from `samples/*.yaml`; `pages.yml` deploys it to
+GitHub Pages.
+
 ## Pipelines and the engine
 
 A pipeline is a graph: triggers bring items in, steps each do one thing, and lines carry an item
