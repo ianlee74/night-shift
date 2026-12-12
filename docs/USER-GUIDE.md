@@ -79,9 +79,9 @@ live branch is at.
   its steps start, **not even Start now or test items**. Steps already running finish. Other
   pipelines carry on. It differs from **Stop**: Stop is saved in the pipeline (and exported and
   copied with it) and still lets Start now and test items run; Pause is not saved in the pipeline,
-  holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline
-  shows "⏸ Paused" on its canvas and "Running · Paused" or "Stopped · Paused" on Home, and a
-  "<pipeline> paused · Resume" button at the top. **Stop** also lifts the pipeline's own pause, so
+  holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline's
+  **Pause** button turns yellow and reads **Resume** on its canvas, on its Home row and in the
+  Pipelines list, and Home shows "Running · Paused" or "Stopped · Paused". **Stop** also lifts the pipeline's own pause, so
   after Stop a single **Start** runs it again. Pausing a pipeline that is already stopped holds it:
   Start then starts it, but it stays paused until **Resume**. Stop doesn't lift Pause all or a
   project's pause. A copy of a paused pipeline isn't paused, and deleting a
@@ -496,7 +496,7 @@ project with no boundary, so they reach what they did before); rename it or move
 ### The canvas
 
 The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
-**Start**/**Stop** and **Pause**/**Resume** (Live; a paused pipeline shows "⏸ Paused" instead of Running or Stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
+**Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
 **Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
@@ -1936,7 +1936,7 @@ top of the side menu and Home, Work, Pipelines and Spend show only that project 
 with **Show all projects**). Every pipeline belongs to a project: new pipelines, samples,
 imports and designer drafts go into the project you are looking at, or the one you pick when
 making them. With a project chosen, **Pause all** asks whether to pause that project
-or everything (with a pipeline open it also offers **Pause <pipeline> only**); a paused project shows "<project> paused · Resume" at the top, and a paused pipeline "<pipeline> paused · Resume". Providers (AI
+or everything (with a pipeline open it also offers **Pause <pipeline> only**); a paused project shows "<project> paused · Resume" at the top. Providers (AI
 accounts) are always shared.
 
 **The page:** the projects are cards along the top, with **+ New project** (a name, then **Add
