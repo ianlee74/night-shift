@@ -213,6 +213,8 @@ export default defineConnector({
     let login: Promise<string> | null = null;
     const shared: Shared = ctx.shared ?? privateStore();
     const side = sideOf(shared);
+    /** Names this instance to the shared store, so a short reuse never hands it its own earlier answer. */
+    const reader = {};
 
     const gh = (): Promise<GitHub> => {
       client ??= (async () => {
@@ -331,7 +333,7 @@ export default defineConnector({
       if (association && TRUSTED_ASSOCIATION.has(association)) return true;
       if (!login || login === "ghost") return false;
       try {
-        return WRITE.has(await shared.once(`perm:${repo.toLowerCase()}:${login.toLowerCase()}`, PERMISSION_REUSE_MS, () => g.permission(repo, login)));
+        return WRITE.has(await shared.once(`perm:${repo.toLowerCase()}:${login.toLowerCase()}`, PERMISSION_REUSE_MS, () => g.permission(repo, login), reader));
       } catch {
         return false;
       }
@@ -530,7 +532,7 @@ export default defineConnector({
       // (shared with every trigger of the connection that searches the same thing in some repos).
       let found: { issues: Issue[]; complete: boolean };
       if (own) {
-        const got = await shared.once(`search:${q}`, SEARCH_REUSE_MS, () => g.searchIssues(q));
+        const got = await shared.once(`search:${q}`, SEARCH_REUSE_MS, () => g.searchIssues(q), reader);
         found = { issues: got.map((i) => ({ ...i })), complete: got.complete };
       } else {
         const mine = repos.map((r) => r.repo);

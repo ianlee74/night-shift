@@ -9,8 +9,12 @@ export const BATCH_WINDOW_MS = 150;
 export const SHARED_MAX = 500;
 
 export interface SharedApi {
-  /** One call for every instance of this connection asking the same key within maxAgeMs; failures aren't kept. */
-  once<T>(key: string, maxAgeMs: number, run: () => Promise<T>): Promise<T>;
+  /**
+   * One call for every instance of this connection asking the same key within maxAgeMs; failures
+   * aren't kept. With a `reader` (an object of yours, e.g. one per instance), a result already given
+   * to that reader isn't given again: it gets a fresh call, so reuse is only ever for others.
+   */
+  once<T>(key: string, maxAgeMs: number, run: () => Promise<T>, reader?: object): Promise<T>;
   /** Gathers requests with the same key made within a short window and runs them together; each caller gets its own result. */
   batch<Req, Res>(key: string, req: Req, run: (reqs: Req[]) => Promise<Res[]>): Promise<Res>;
 }
@@ -27,6 +31,8 @@ interface Entry {
   /** When the result stops being reused (set once it settles). */
   until: number;
   settled: boolean;
+  /** Readers already given this result. */
+  served: WeakSet<object>;
 }
 
 interface Pending {
@@ -52,17 +58,20 @@ export class SharedStore implements SharedApi {
     return this.entries.size;
   }
 
-  once<T>(key: string, maxAgeMs: number, run: () => Promise<T>): Promise<T> {
+  once<T>(key: string, maxAgeMs: number, run: () => Promise<T>, reader?: object): Promise<T> {
     const now = this.clock.now();
     const e = this.entries.get(key);
-    if (e && (!e.settled || e.until > now)) {
+    // A reader that was already given this result gets a fresh one: reuse is for other readers.
+    if (e && (!e.settled || e.until > now) && !(reader && e.settled && e.served.has(reader))) {
       // Touch for the LRU.
       this.entries.delete(key);
       this.entries.set(key, e);
+      if (reader) e.served.add(reader);
       return e.p as Promise<T>;
     }
     if (e) this.entries.delete(key);
-    const entry: Entry = { p: undefined as unknown as Promise<unknown>, until: 0, settled: false };
+    const entry: Entry = { p: undefined as unknown as Promise<unknown>, until: 0, settled: false, served: new WeakSet() };
+    if (reader) entry.served.add(reader);
     entry.p = Promise.resolve()
       .then(run)
       .then(

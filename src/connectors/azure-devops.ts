@@ -275,6 +275,8 @@ export default defineConnector({
     let me: Promise<{ id: string; login: string }> | null = null;
     // What every instance of this connection reads once (see `ctx.shared`); an instance without a shared store keeps its own.
     const shared: NonNullable<ConnectorInstanceCtx["shared"]> = ctx.shared ?? new SharedStore(undefined, 0, undefined, false);
+    /** Names this instance to the shared store, so a short reuse never hands it its own earlier answer. */
+    const reader = {};
     const branches = new Map<string, string>();
 
     const ado = (): Promise<AzureDevOps> => {
@@ -475,7 +477,7 @@ export default defineConnector({
       const ids = await shared.once(`wiql:${project.toLowerCase()}:${top}:${wiql}`, SEARCH_REUSE_MS, async () => {
         const r = await req("POST", `/${enc(project)}/_apis/wit/wiql?$top=${top}`, { query: wiql });
         return ((r?.workItems ?? []) as { id: number }[]).map((x) => x.id);
-      });
+      }, reader);
       return [...ids];
     };
 
@@ -512,7 +514,7 @@ export default defineConnector({
       if (source) q.set("searchCriteria.sourceRefName", `refs/heads/${source}`);
       const read = async () => ((await req("GET", `${repoPath(repo)}/pullrequests?${q}`))?.value ?? []) as any[];
       // Checks share the raw reply (each instance reads it with its own spelling of the repo); tools always read fresh.
-      const raw = share ? await shared.once(`prs:${repo.toLowerCase()}:${status}`, SEARCH_REUSE_MS, read) : await read();
+      const raw = share ? await shared.once(`prs:${repo.toLowerCase()}:${status}`, SEARCH_REUSE_MS, read, reader) : await read();
       return raw.map((j) => readPR(j, repo));
     };
     /** Branch policies as checks. Reading them fails quietly (no checks) unless `strict`: the merge gate never guesses. */

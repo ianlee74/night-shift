@@ -119,6 +119,24 @@ connector like this (its README still describes the old notification settings).
 - **`itemData`** (on the type) describes what your items carry in `data`, field → one line, e.g.
   `{ labels: "Its labels when it was taken in, a list: data.labels contains 'bug'." }`. The trigger
   panel and the rule editor list it, so people can sort items with a rule instead of a trigger per value.
+- **Shared calls:** `ctx.shared` (optional: leave a fallback for a hand-built context) lets the
+  instances of one connection (one per pipeline that narrows it) make a read once.
+  `shared.once(key, maxAgeMs, run)` makes one call for everyone asking the same key within
+  `maxAgeMs` (failures aren't kept; at most 500 keys); `shared.batch(key, req, run)` gathers the
+  requests made with the same key within about 150 ms and runs them together with
+  `run(reqs) → results` (one per request, same order), each caller getting its own. Rules:
+  - The closure of the first caller serves everyone, so it may use only connection-level state
+    (your client) and the request values, never one instance's config or scope. Each request
+    carries what `run` needs.
+  - Filter to your own scope after a shared call: the store only holds what the connection's
+    credentials could read, never what one pipeline may see. Check scope before asking, and
+    keep trust and permission decisions per instance.
+  - Keep reuse short for anything that gates trust (a permission read is shared for 20 seconds).
+    Pass a `reader` (any object, one per instance) as the fourth argument of `once` for short
+    reuse: an instance is never handed its own earlier answer, only another instance's.
+  - `intake.shareKey(query)` returns the key a poll's main call would share, or null. Night Shift
+    checks triggers on one connection with the same key together (up to half their interval, at
+    most 2 minutes, early) so the call is made once.
 - **Push:** if the system can tell you when something changes (a file watcher, a socket), call
   `ctx.changed()` and Night Shift polls soon. `poll` stays the source of truth. Add
   `intake.live()`, true while those notices are actually arriving (the socket is connected, the

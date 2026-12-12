@@ -41,6 +41,18 @@ describe("SharedStore.once", () => {
     expect(await s.once("k", 1000, run)).toBe(2);
   });
 
+  it("never hands a reader its own earlier result, but shares it with other readers", async () => {
+    const s = new SharedStore(fakeClock().clock);
+    const a = {};
+    const b = {};
+    let runs = 0;
+    const run = async () => ++runs;
+    expect(await s.once("k", 1000, run, a)).toBe(1);
+    expect(await s.once("k", 1000, run, b)).toBe(1);
+    expect(await s.once("k", 1000, run, a)).toBe(2);
+    expect(await s.once("k", 1000, run, b)).toBe(2);
+  });
+
   it("doesn't keep a failure", async () => {
     const s = new SharedStore(fakeClock().clock);
     await expect(s.once("k", 1000, async () => Promise.reject(new Error("no")))).rejects.toThrow("no");

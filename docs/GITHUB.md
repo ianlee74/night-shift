@@ -66,7 +66,18 @@ contents; if it fails the issue is still filed without the image.
   (`src/github/client.ts`):
   - rate-limit cooldowns;
   - conditional GETs with ETags;
-  - spaced-out writes.
+  - spaced-out writes;
+  - the search slot (one search at a time).
+
+  A GitHub App client is keyed by `apiBase + appId + installation + key hash` (`sharedAppClient`).
+  Without an `installationId` the installation is found first (`AppTokens.installationId()`, from
+  the repos, cached per app and repo set), so projects with different repo lists on one
+  installation get the same client and share its rate-limit view.
+- **Shared calls:** a connection's instances (one per pipeline that narrows it) get `ctx.shared`
+  (`src/core/shared-calls.ts`, see WRITING-MODULES). Repo visibility, default branches, label
+  events and last edits (by issue and `updated_at`) and issue priorities are read once for all of
+  them. Write permission is shared for 20 seconds only (single-flight), so a removed collaborator
+  stops being trusted as fast as before. `guardText`'s edited-since-OK read stays direct.
 - **Triggers** (`kind: connector`, `query: {search}`): a GitHub issue search
   (`src/shared/github-search.ts`). Open issues unless it says otherwise: `is:issue` and `is:open`
   are added when it picks no kind (`is:pr`, `type:`) or state (`is:closed`, `state:`,
@@ -80,8 +91,19 @@ contents; if it fails the issue is still filed without the image.
   no `repo:`, `org:` or `user:` runs once per project repo; in a project with no repos it must name one. In
   a project, a `repo:` outside it is an error and results from other repos are dropped. Old
   triggers' `{label, repos}` are read as `label:"…"` in those repos. Results are fetched oldest first
-  (at most 300 a search). The query's optional `sort` then orders what was fetched, once over all
-  repos together: `oldest` (the default: oldest first within each repo, repo after repo), `newest`,
+  (at most 300 a search). **Merged searches** (`src/github/search-merge.ts`): a search with no
+  scope of its own goes through `ctx.shared.batch("search:<query>")`, so triggers of one
+  connection that differ only in repos (any project) are answered by one search over the union
+  (`repo:a repo:b … q`, chunks of at most `REPOS_PER_SEARCH` = 10 repos and `MAX_QUERY_LEN` = 1000
+  characters: GitHub's documented limits are 256 characters outside qualifiers and five
+  AND/OR/NOT operators; repeated `repo:` qualifiers are neither). The results are split back per
+  request and each issue is stamped with that request's configured repo spelling (GitHub
+  returns its canonical casing, or the new name after a rename), so refs never change. A chunk
+  that was cut off (`complete: false`), was refused (422 or any error but a rate limit), or
+  returned a repo nobody asked for is searched again repo by repo, so `complete` means what it
+  did. A search with its own `repo:`, `org:` or `user:` is shared only by exact text
+  (`ctx.shared.once`, 20 seconds). Each instance still filters to its own repos. The query's optional `sort` then orders what was fetched, once over all
+  repos together: `oldest` (the default: oldest first across all the repos), `newest`,
   `updated` (recently updated first) or `priority` (most urgent first, none last, ties oldest first). A
   priority comes from GitHub's Priority issue field, read with one GraphQL `nodes` query per 100
   issues (cached by issue and last update, read only when sorting by priority; if it can't be read
