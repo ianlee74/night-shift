@@ -220,6 +220,17 @@ function ProviderEditor({
   const [confirm, setConfirm] = useState(false);
   const [openFamilies, setOpenFamilies] = useState<Set<string>>(new Set());
   const toggleFamily = (f: string) => setOpenFamilies((s) => (s.has(f) ? new Set([...s].filter((x) => x !== f)) : new Set([...s, f])));
+  const [cli, setCli] = useState<{ file: string; version: string | null } | null>(null);
+  useEffect(() => {
+    if (isNew || p.type !== "codex" || refresh.busy || check.busy) return;
+    let active = true;
+    setCli(null);
+    call<{ file: string; version: string | null }>("provider.codexCli", { name: p.id }).then(
+      result => { if (active) setCli(result); },
+      () => { if (active) setCli({ file: "", version: null }); },
+    );
+    return () => { active = false; };
+  }, [isNew, p.id, p.type, JSON.stringify(p.config), refresh.busy, check.busy]);
   const listed = models?.[p.id];
   const own = { models: isNew ? [] : (listed?.models ?? []), empty: isNew ? "save the account to list its models" : !models ? "loading its models…" : listed?.error ? "its models can't be listed" : "it lists no models" };
   useEffect(() => setV(p), [p]);
@@ -246,6 +257,12 @@ function ProviderEditor({
           </button>
         </div>
         {type?.description && <p className="dim">{type.description}</p>}
+        {!isNew && p.type === "codex" && (
+          <div className="small" style={{ overflowWrap: "anywhere" }}>
+            <strong>Codex CLI</strong> {cli ? cli.version ?? "Version unavailable" : "Detecting..."}
+            {cli?.file && <div className="mono dim">{cli.file}</div>}
+          </div>
+        )}
         <Err error={act.error} />
         {act.done && !dirty && <p className="ok-text small">{act.done}</p>}
         {problem && <p className="bad-box">{problem}</p>}
