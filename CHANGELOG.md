@@ -7,6 +7,9 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **More on the Work page**: the list loads the newest 100 items, and **More** loads the next 100.
+  Active and waiting items older than that are still listed. `work.list` and `work.ledger` take a
+  `project` filter (and `work.ledger` an `active` one).
 - **Reference on each work item**: the GitHub issue or PR number, release tag, Azure DevOps
   number or Freshdesk ticket shows as **Ref** on the Work page, approval cards, the item's header
   and `ns work list`. Search `ref:1234` (or `ns work list --ref 1234`) to find all work for it.
