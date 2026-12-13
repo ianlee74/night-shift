@@ -7,6 +7,10 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **Pipeline diagrams in the Assistant**: a flow the Assistant or designer suggests is shown as a
+  read-only sketch ("not saved · not checked", with Show as YAML and Enlarge); the Draft card draws
+  each pipeline; and change buttons show the pipeline after the change with new and changed steps
+  marked.
 - **Folder organizer sample and website demo**: clear files move automatically; uncertain files ask
   for a destination. The website walkthrough shows Assistant setup, AI Decide, narration and
   optional captions.

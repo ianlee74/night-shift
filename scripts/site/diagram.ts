@@ -1,114 +1,36 @@
 import type { Sample } from "../../src/core/samples.js";
-import { W, heightOf, portY, routeEdges, type Placed } from "../../src/renderer/pages/pipeline/geometry.js";
-import { ERROR, NEEDS_YOU, STEP_KINDS, outputsOf } from "../../src/renderer/pages/pipeline/types.js";
+import { W, heightOf, portY } from "../../src/renderer/pages/pipeline/geometry.js";
+import { diagramOf, describeDiagram, subOf, trunc, type Box } from "../../src/renderer/pages/pipeline/diagram-model.js";
+import { ERROR, NEEDS_YOU } from "../../src/renderer/pages/pipeline/types.js";
 import { esc } from "./html.js";
 
-/** A sample's pipeline drawn as a static SVG, with the app editor's geometry. */
+/** A sample's pipeline drawn as a static SVG, with the app editor's geometry (the model is shared with the app). */
 
-interface Edge {
-  from: string;
-  to: string;
-  output?: string;
-}
+export { subOf, trunc, type Box };
 
-export interface Box extends Placed {
-  name: string;
-  sub: string;
-  cls: "d-trigger" | "d-ai" | "d-ask" | "d-step";
-  glyph: string;
-}
+const pipelineOf = (s: Sample) => (s.doc.pipelines[0] ?? {}) as { triggers?: any[]; steps?: any[]; edges?: { from: string; to: string; output?: string }[] };
 
-const pipelineOf = (s: Sample) => (s.doc.pipelines[0] ?? {}) as { triggers?: any[]; steps?: any[]; edges?: Edge[] };
+/** The model of a sample's first pipeline: stored positions, with a plain grid where there are none. */
+const modelOf = (s: Sample) => diagramOf(pipelineOf(s), { arrange: "stored" });
 
-export const trunc = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
-
-const kindOf = (k: string) => STEP_KINDS.find((x) => x.kind === k);
-
-/** A plain description of what a box is, with no ${...} placeholders. */
-export function subOf(t: any, trigger: boolean): string {
-  if (trigger) return t.connector ? "Trigger" : "Schedule";
-  switch (t.kind) {
-    case "decision":
-      return `Decide · ${t.method === "ai" ? "AI" : t.method === "rule" ? "rule" : t.method === "code" ? "code" : "AI Decision Maker"}`;
-    case "build":
-      return "AI Work";
-    case "action":
-      return t.function ? `Action · ${t.function}` : "Action";
-    default:
-      return kindOf(t.kind)?.label ?? String(t.kind ?? "Step");
-  }
-}
-
-/** The boxes: triggers then steps, at their x/y or the app's default positions, with the outputs shown. */
+/** The boxes: triggers then steps, at their x/y or the grid's default positions, with the outputs shown. */
 export function boxesOf(s: Sample): Box[] {
-  const p = pipelineOf(s);
-  const edges = p.edges ?? [];
-  const used = (id: string, o: string) => edges.some((e) => e.from === id && e.output === o);
-  const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
-  const triggers = (p.triggers ?? []).map((t, i): Box => ({
-    id: String(t.id),
-    trigger: true,
-    x: num(t.x, 0),
-    y: num(t.y, i * 120),
-    outs: [""],
-    name: String(t.name ?? t.id),
-    sub: subOf(t, true),
-    cls: "d-trigger",
-    glyph: "↯",
-  }));
-  const steps = (p.steps ?? []).map((t, i): Box => {
-    const outs = outputsOf(t).filter((o) => (o !== ERROR && o !== NEEDS_YOU) || used(String(t.id), o));
-    const ai = t.kind === "build" || (t.kind === "decision" && t.method !== "rule" && t.method !== "code");
-    return {
-      id: String(t.id),
-      trigger: false,
-      x: num(t.x, 240 + (i % 4) * 240),
-      y: num(t.y, Math.floor(i / 4) * 160),
-      outs,
-      name: String(t.name ?? t.id),
-      sub: subOf(t, false),
-      cls: t.kind === "ask" ? "d-ask" : ai ? "d-ai" : "d-step",
-      glyph: kindOf(t.kind)?.glyph ?? "•",
-    };
-  });
-  return [...triggers, ...steps];
+  return modelOf(s).boxes;
 }
 
 /** The wiring as text, for the diagram's description. */
 export function describe(s: Sample): string {
-  const boxes = boxesOf(s);
-  const name = new Map(boxes.map((b) => [b.id, b.name]));
-  const edges = (pipelineOf(s).edges ?? []).filter((e) => name.has(e.from) && name.has(e.to));
-  return edges.map((e) => `${name.get(e.from)}${e.output ? `: ${e.output}` : ""} → ${name.get(e.to)}.`).join(" ");
+  return describeDiagram(modelOf(s));
 }
 
 const n1 = (n: number) => String(Math.round(n * 10) / 10);
 
 export function pipelineDiagram(s: Sample): string {
-  const boxes = boxesOf(s);
-  const edges = (pipelineOf(s).edges ?? []) as Edge[];
-  const routes = routeEdges(boxes, edges);
-  let x0 = Infinity;
-  let y0 = Infinity;
-  let x1 = -Infinity;
-  let y1 = -Infinity;
-  const grow = (x: number, y: number) => {
-    x0 = Math.min(x0, x);
-    y0 = Math.min(y0, y);
-    x1 = Math.max(x1, x);
-    y1 = Math.max(y1, y);
-  };
-  for (const b of boxes) {
-    grow(b.x, b.y);
-    grow(b.x + W, b.y + heightOf(b.outs.length));
-  }
-  for (const r of routes) for (const c of r.curves) for (const [x, y] of c) grow(x, y);
-  if (!boxes.length) [x0, y0, x1, y1] = [0, 0, W, 60];
-  const PAD = 20;
-  const vx = x0 - PAD;
-  const vy = y0 - PAD;
-  const vw = x1 - x0 + PAD * 2;
-  const vh = y1 - y0 + PAD * 2;
+  const { boxes, routes, view } = modelOf(s);
+  const vx = view.x;
+  const vy = view.y;
+  const vw = view.w;
+  const vh = view.h;
   const minW = Math.min(640, Math.round(vw * 0.6));
   const uid = esc(s.id);
 

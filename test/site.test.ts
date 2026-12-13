@@ -8,6 +8,7 @@ import { esc } from "../scripts/site/html.js";
 import { renderBlocks } from "../scripts/site/markdown-html.js";
 import { fromApi, LATEST_URL, NO_RELEASE, type Release } from "../scripts/site/release.js";
 import { boxesOf, pipelineDiagram } from "../scripts/site/diagram.js";
+import { pipelineDiagramBefore } from "./fixtures/site-diagram-before.js";
 import { grouped } from "../scripts/site/samples.js";
 import { W, heightOf } from "../src/renderer/pages/pipeline/geometry.js";
 import { SAMPLES } from "../src/core/samples.js";
@@ -152,6 +153,10 @@ describe("sample diagrams", () => {
       expect(html).not.toContain("<h2>The file</h2>");
       expect(html).toContain(`href="${s.id}.yaml" download`);
     }
+  });
+
+  it("draws every sample exactly as before it was built on the shared diagram model", () => {
+    for (const s of SAMPLES) expect(pipelineDiagram(s), s.id).toBe(pipelineDiagramBefore(s));
   });
 
   it("leaves no two boxes overlapping", () => {

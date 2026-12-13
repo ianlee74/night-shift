@@ -2290,7 +2290,13 @@ it is in the editor, including changes you haven't saved, plus your connections,
 tools (what it can read and write) and your functions. A connection whose tools can't be listed
 (say its secret isn't set) is sent with the reason instead.
 Under its answer it shows a button for each change it offers (usually one, at most three), named
-for what it does. Clicking one puts that change on the canvas in **Edit** mode, opening the
+for what it does. Above the buttons a small diagram shows the pipeline as it would be after the
+change, titled "After:" and the change's name. Hover or focus another button and the diagram switches
+to that change. Steps and triggers the change adds are outlined green and tagged **NEW**, ones it
+alters (settings, outputs or lines) are outlined amber, and a line under the diagram names any it
+removes ("Removes: Notify"). Steps named in a button's problems are outlined red. The diagram is
+display only; click it, or its **Enlarge** button (⤢), to see it full size, and press Esc to close
+it. Clicking a change button puts that change on the canvas in **Edit** mode, opening the
 pipeline if you've moved away. It is **not saved**: a line above the canvas says so. Check it, then
 click **Save** to keep it or **Discard** to drop it. A button that would leave errors says how many
 problems; they show on the canvas as usual.
@@ -2301,6 +2307,23 @@ pipeline is open with unsaved changes, save or discard them first. A change the 
 isn't a valid pipeline isn't offered; a line under the answer says why. The AI can only use
 connections that already exist; when a change needs a new one or a secret, it tells you what to
 set up first.
+
+### Sketches of a suggested flow
+
+Whenever the Assistant or the designer proposes or explains a specific flow, its answer includes a
+small diagram of it, drawn with the canvas's boxes and lines (triggers, steps and the lines from
+their outputs). It is captioned "sketch · not saved · not checked": nothing has been written,
+checked or changed. **Show as YAML** under it opens the YAML it was drawn from, with a copy button.
+**Enlarge** (⤢) shows it full size (Esc closes). A diagram wider than the panel shrinks to fit and
+then scrolls sideways. It is display only; use the Draft card or a change button to make
+anything.
+
+For the Assistant's reference: a sketch is a fenced code block whose language is
+`night-shift-pipeline`, holding the YAML (or JSON) of one pipeline in the same shape as the pipeline
+file: `name`, `triggers`, `steps` and `edges` (`from`, `to` and an optional `output`), each trigger
+and step with an `id`. `x` and `y` are optional; without them the boxes are laid out as
+**Auto-arrange** would. Use real step kinds, outputs and names. A block that doesn't parse shows as
+plain code, and a sketch of more than 40 boxes isn't drawn.
 
 ### AI Analysis
 
@@ -2369,7 +2392,14 @@ folder in the data folder and checks it with a dry run. While it works, a line s
 **Stop** (next to **Send**) stops its reply. Each message you send to the designer is one AI call, routed like the
 Assistant's (task kind `default`).
 
-The **Draft** card in the conversation shows what the draft would make (its pipelines and steps,
+Before it writes the first draft, and whenever the flow changes shape, the designer shows the flow
+it proposes as a **sketch** (see "Sketches of a suggested flow" below) and asks you to confirm or
+adjust it; it writes the draft once you agree.
+
+The **Draft** card in the conversation shows a diagram of each pipeline in the draft (one per
+pipeline, from the checked file, so it is what **Import** would bring in; a draft that doesn't pass
+yet is still drawn when its file could be read, with the steps its errors name outlined red), then
+what the draft would make (its pipelines and steps,
 new connectors and presets, the secrets to set) and whether it passes its check. **Check again**
 checks the file again (e.g. after you edited it by hand). **Import** makes it, Stopped, in the
 project you are looking at (with all projects shown, the card asks for **Project** first); a line then offers **Open** for each pipeline and **Set secrets…**. If
