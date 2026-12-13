@@ -216,6 +216,14 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE seen ADD COLUMN blocked_by TEXT;
   ALTER TABLE seen ADD COLUMN blocked_checked INTEGER;
   `,
+  // 15: the project log. Entries written by "Write to the project log" steps (and `ns project log-write`).
+  `
+  CREATE TABLE project_log (
+    id INTEGER PRIMARY KEY, project TEXT NOT NULL, at INTEGER NOT NULL, level TEXT NOT NULL,
+    title TEXT, text TEXT NOT NULL, pipeline TEXT, work_id INTEGER, step TEXT, step_run INTEGER, test INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX project_log_at ON project_log (project, at);
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -365,6 +373,21 @@ export interface ActionRow {
   error: string | null;
 }
 
+/** One entry of a project's log. */
+export interface ProjectLogRow {
+  id: number;
+  project: string;
+  at: number;
+  level: string;
+  title: string | null;
+  text: string;
+  pipeline: string | null;
+  workId: number | null;
+  step: string | null;
+  stepRun: number | null;
+  test: boolean;
+}
+
 export class Store {
   /** Called after every stage move (for push topics). */
   onMove: (id: number, stage: Stage, from: Stage) => void = () => {};
@@ -427,6 +450,39 @@ export class Store {
     const gone = Number(this.db.prepare("DELETE FROM config WHERE kind = ? AND id = ?").run(kind, id).changes) > 0;
     if (gone) this.onConfig(kind, id);
     return gone;
+  }
+
+  // ── project log ──
+  addProjectLog(r: { project: string; level: string; title?: string | null; text: string; pipeline?: string | null; workId?: number | null; step?: string | null; stepRun?: number | null; test?: boolean }): number {
+    const res = this.db
+      .prepare("INSERT INTO project_log (project, at, level, title, text, pipeline, work_id, step, step_run, test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(r.project, this.now(), r.level, r.title ?? null, r.text, r.pipeline ?? null, r.workId ?? null, r.step ?? null, r.stepRun ?? null, r.test ? 1 : 0);
+    return Number(res.lastInsertRowid);
+  }
+  /** A project's log entries, newest first; `before` is an entry id to page from. */
+  projectLog(o: { project: string; before?: number; limit: number; level?: string; pipeline?: string; q?: string }): ProjectLogRow[] {
+    const where = ["project = ?"];
+    const args: (string | number)[] = [o.project];
+    if (o.before) (where.push("id < ?"), args.push(o.before));
+    if (o.level) (where.push("level = ?"), args.push(o.level));
+    if (o.pipeline) (where.push("pipeline = ?"), args.push(o.pipeline));
+    if (o.q) {
+      const like = `%${o.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push("(title LIKE ? ESCAPE '\\' OR text LIKE ? ESCAPE '\\')");
+      args.push(like, like);
+    }
+    const rows = this.db.prepare(`SELECT * FROM project_log WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args, o.limit) as unknown as {
+      id: number; project: string; at: number; level: string; title: string | null; text: string; pipeline: string | null; work_id: number | null; step: string | null; step_run: number | null; test: number;
+    }[];
+    return rows.map((r) => ({ id: r.id, project: r.project, at: r.at, level: r.level, title: r.title, text: r.text, pipeline: r.pipeline, workId: r.work_id, step: r.step, stepRun: r.step_run, test: !!r.test }));
+  }
+  deleteProjectLog(project: string): number {
+    return Number(this.db.prepare("DELETE FROM project_log WHERE project = ?").run(project).changes);
+  }
+  /** Drops entries older than `days` (0: keeps all). */
+  pruneProjectLog(days: number, now: number): number {
+    if (!(days > 0)) return 0;
+    return Number(this.db.prepare("DELETE FROM project_log WHERE at < ?").run(now - days * 86_400_000).changes);
   }
 
   // ── work ──

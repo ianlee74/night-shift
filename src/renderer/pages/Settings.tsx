@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SETTINGS_TABS } from "../../shared/nav";
 import type { AppStatus } from "../../shared/protocol";
 import { Err, Field, Tabs, Toggle } from "../components";
@@ -10,11 +10,10 @@ import { ConnectorsTab } from "./settings/Connectors";
 import { ModulesTab } from "./settings/Modules";
 import { OwnerCard } from "./settings/Owner";
 import { PluginsTab } from "./settings/Plugins";
-import { ProjectsTab } from "./settings/Projects";
 import "./settings/settings.css";
 
 /**
- * Settings: the generic things pipelines use (connectors, AI accounts and models, budgets, projects,
+ * Settings: the generic things pipelines use (connectors, AI accounts and models, budgets,
  * modules, plugins) and the app itself (you, theme, starting, pause, steps at once, worktree folder, retention). Everything about one
  * pipeline is on its canvas.
  */
@@ -31,6 +30,11 @@ export function Settings({ status }: { status: AppStatus | null }) {
   const view = old === "providers" ? "accounts" : old === "models" ? "jobs" : nav.params.view;
   const first = TABS.some((t) => t.id === asked) ? (asked as Tab) : "connectors";
   const [tab, setTab] = useState<Tab>(first);
+  // Projects has its own page now; old links to its Settings tab go there.
+  useEffect(() => {
+    if (old === "projects") nav.go("projects", { ...(nav.params.id ? { id: nav.params.id } : {}), tab: "settings" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // An id from a link applies to the tab it was opened with only.
   const id = tab === first ? nav.params.id : undefined;
   return (
@@ -39,7 +43,6 @@ export function Settings({ status }: { status: AppStatus | null }) {
       {tab === "connectors" && <ConnectorsTab initial={id} add={nav.params.add} />}
       {tab === "ai" && <AiTab view={tab === first ? view : undefined} initial={id} />}
       {tab === "budgets" && <BudgetsTab />}
-      {tab === "projects" && <ProjectsTab />}
       {tab === "modules" && <ModulesTab />}
       {tab === "plugins" && <PluginsTab />}
       {tab === "app" && <AppTab status={status} />}
@@ -183,7 +186,7 @@ function WorktreeFolder() {
     <section className="card" data-testid="worktree-folder">
       <h2>Worktrees</h2>
       <p className="dim">
-        Where git worktrees go for projects that leave <b>Where they're made</b> on the app's default (Settings → Projects → Worktrees). Each project gets its own folder inside it. Empty: Night Shift's
+        Where git worktrees go for projects that leave <b>Where they're made</b> on the app's default (Projects → Settings → Worktrees). Each project gets its own folder inside it. Empty: Night Shift's
         data folder. Worktrees already made stay where they are.
       </p>
       <div className="row">
@@ -213,16 +216,17 @@ function WorktreeFolder() {
 
 /** How long transcripts and full logs of finished work are kept, and the disk transcripts use. */
 function Retention() {
-  const r = useCall<{ transcriptDays: number; logDays: number; disk: { bytes: number; items: number } }>("retention.get", {}, []);
+  const r = useCall<{ transcriptDays: number; logDays: number; projectLogDays: number; disk: { bytes: number; items: number } }>("retention.get", {}, []);
   const act = useAction();
   const [days, setDays] = useState<string | null>(null);
   const [logs, setLogs] = useState<string | null>(null);
+  const [plog, setPlog] = useState<string | null>(null);
   return (
     <section className="card" data-testid="retention">
       <h2>Data retention</h2>
       <p className="dim">
         Each item's path through its pipeline, and its cost and timing, are kept forever. Transcripts of finished work, and the full step and AI logs, are removed after the days below; 0 keeps
-        them.
+        them. The project log keeps its entries forever unless you set days here.
       </p>
       <div className="row">
         <Field label="Keep transcripts (days)">
@@ -231,9 +235,12 @@ function Retention() {
         <Field label="Keep full logs (days)">
           <input type="number" className="mono" min={0} value={logs ?? String(r.data?.logDays ?? "")} onChange={(e) => setLogs(e.target.value)} data-testid="log-days" />
         </Field>
+        <Field label="Keep project log (days)">
+          <input type="number" className="mono" min={0} value={plog ?? String(r.data?.projectLogDays ?? "")} onChange={(e) => setPlog(e.target.value)} data-testid="project-log-days" />
+        </Field>
         <button
           className="primary"
-          disabled={(days === null && logs === null) || act.busy}
+          disabled={(days === null && logs === null && plog === null) || act.busy}
           onClick={() =>
             void act
               .run(
@@ -241,10 +248,11 @@ function Retention() {
                   call("retention.set", {
                     ...(days !== null ? { transcriptDays: Number(days) } : {}),
                     ...(logs !== null ? { logDays: Number(logs) } : {}),
+                    ...(plog !== null ? { projectLogDays: Number(plog) } : {}),
                   }),
                 "Saved.",
               )
-              .then((x) => x && (setDays(null), setLogs(null), r.reload()))
+              .then((x) => x && (setDays(null), setLogs(null), setPlog(null), r.reload()))
           }
         >
           Save

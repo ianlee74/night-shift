@@ -15,7 +15,7 @@ export type { RepoEntry };
  * GitHub connector: one GitHub account.
  *
  * - The connection is only the account: how it signs in. Which repos a pipeline works in, their
- *   local checkouts and base branches belong to its project (Settings → Projects), and what a
+ *   local checkouts and base branches belong to its project (Projects → Settings), and what a
  *   trigger takes in is its search.
  * - Every GitHub connector on this machine that uses the same token shares one client, so the
  *   rate-limit cooldowns, write spacing and conditional-GET cache cover everything sent with it.
@@ -274,9 +274,9 @@ export default defineConnector({
     const repoOf = (name: unknown): RepoEntry => {
       const s = String(name ?? "").trim();
       if (scoped) {
-        if (!cfg.repos.length) throw new Error(`The project${inProject} has no repos from this connection. Add one in Settings → Projects.`);
+        if (!cfg.repos.length) throw new Error(`The project${inProject} has no repos from this connection. Add one in Projects → Settings.`);
         const r = s ? cfg.repos.find((x) => x.repo.toLowerCase() === s.toLowerCase() || x.short === s) : cfg.repos.find((x) => x.default);
-        if (!r) throw new Error(`"${s}" isn't in the project${inProject} (it has ${cfg.repos.map((x) => x.repo).join(", ")}). Change it in Settings → Projects.`);
+        if (!r) throw new Error(`"${s}" isn't in the project${inProject} (it has ${cfg.repos.map((x) => x.repo).join(", ")}). Change it in Projects → Settings.`);
         return r;
       }
       if (!s) throw new Error("Say which repo, as owner/name. (In a project with repos, its first repo is used when none is named.)");
@@ -550,7 +550,7 @@ export default defineConnector({
       if (!own && !repos.length) throw new Error("Say where to look: add a repo, org or user to the trigger's search (or add repos to the pipeline's project).");
       if (scoped) {
         const outside = reposIn(q).filter((r) => !cfg.repos.some((x) => x.repo.toLowerCase() === r));
-        if (outside.length) throw new Error(`The search names ${outside.join(", ")}, which isn't in the project${inProject}. Add it in Settings → Projects.`);
+        if (outside.length) throw new Error(`The search names ${outside.join(", ")}, which isn't in the project${inProject}. Add it in Projects → Settings.`);
       }
       const allowed = (repo: string) => !scoped || cfg.repos.some((x) => x.repo.toLowerCase() === repo.toLowerCase());
       const items: IntakeItem[] = [];

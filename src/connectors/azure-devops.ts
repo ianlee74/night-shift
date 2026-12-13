@@ -320,9 +320,9 @@ export default defineConnector({
     const repoOf = (name: unknown): RepoEntry => {
       const s = String(name ?? "").trim();
       if (scoped) {
-        if (!cfg.repos.length) throw new Error(`The project${inProject} has no repos from this connection. Add one in Settings → Projects.`);
+        if (!cfg.repos.length) throw new Error(`The project${inProject} has no repos from this connection. Add one in Projects → Settings.`);
         const r = s ? cfg.repos.find((x) => x.repo.toLowerCase() === s.toLowerCase() || x.short === s) : cfg.repos.find((x) => x.default);
-        if (!r) throw new Error(`"${s}" isn't in the project${inProject} (it has ${cfg.repos.map((x) => x.repo).join(", ")}). Change it in Settings → Projects.`);
+        if (!r) throw new Error(`"${s}" isn't in the project${inProject} (it has ${cfg.repos.map((x) => x.repo).join(", ")}). Change it in Projects → Settings.`);
         return r;
       }
       if (!s) throw new Error("Say which repo, as project/repo. (In a project with repos, its first repo is used when none is named.)");
@@ -375,7 +375,7 @@ export default defineConnector({
     /** A work item, checked to be in the pipeline's project's Azure DevOps projects. */
     const getWI = async (id: number): Promise<WorkItem> => {
       const w = readWI(await req("GET", `/_apis/wit/workitems/${id}?$expand=links`));
-      if (scoped && !projects().includes(w.project.toLowerCase())) throw new Error(`Work item ${id} is in ${w.project}, which none of the project${inProject}'s repos are in. Add one of its repos in Settings → Projects.`);
+      if (scoped && !projects().includes(w.project.toLowerCase())) throw new Error(`Work item ${id} is in ${w.project}, which none of the project${inProject}'s repos are in. Add one of its repos in Projects → Settings.`);
       return w;
     };
     /**
@@ -578,7 +578,7 @@ export default defineConnector({
       if (plan.repos.length) {
         if (scoped) {
           const outside = plan.repos.filter((r) => !cfg.repos.some((x) => x.repo.toLowerCase() === r));
-          if (outside.length) throw new Error(`The search names ${outside.join(", ")}, which isn't in the project${inProject}. Add it in Settings → Projects.`);
+          if (outside.length) throw new Error(`The search names ${outside.join(", ")}, which isn't in the project${inProject}. Add it in Projects → Settings.`);
         }
         where = plan.repos.map((r) => repoOf(r));
       } else if (repos.length) where = repos;

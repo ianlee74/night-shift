@@ -828,7 +828,31 @@ settings and the disk the transcripts use; CLI: `ns retention [days] [--logs day
   removed, never one whose work has a step running.
 - **Full logs** (step inputs and outputs, AI requests and responses, tool calls) are removed after
   `retention.logDays` days (default 30, 0 keeps them).
+- **Project log** entries (`project_log`, below) are removed after `retention.projectLogDays` days
+  (default 0: kept forever). Removing a project deletes its entries.
 - The engine checks every 6 hours and when a setting is saved.
+
+### Project log and the Projects page
+
+- **Table** `project_log` (migration 15): `id`, `project`, `at`, `level` (`info`, `success`,
+  `warning`, `error`), `title`, `text`, `pipeline`, `work_id`, `step`, `step_run`, `test`; index
+  `(project, at)`. The project is the one the pipeline was in when the entry was written, so a
+  pipeline moved later leaves its old entries behind. `Store.addProjectLog`, `projectLog` (keyset
+  on `id`, `q` is an escaped `LIKE` on title and text), `deleteProjectLog`, `pruneProjectLog`.
+- **Function** `project-log` ("Write to the project log", in `BUILT_IN_FUNCTIONS`; `Engine.projectLog`).
+  Input `{text, title?, level?}`; `text` and `title` are filled with `fillTemplate`, scrubbed with
+  `scrub()` and clipped to 20 000 and 300 characters. It needs no Ask me: nothing leaves the PC, so
+  `checkPipeline`'s public-repo warning skips it (and only it). It notes `{log}` as the step input,
+  logs a `night-shift/project-log` tool call, publishes `project.log.changed {project, id}` and leaves
+  by `done`. Test items write too (`test = 1`); cancel doesn't undo it.
+- **Commands:** `project.log` ({id, before?, limit?, level?, pipeline?, q?} → `{entries, more}`),
+  `project.log-write` ({id, text, title?, level?}; no pipeline or item), `project.summary`
+  ({id, from?, to?}; `projectSummary` in `reports.ts` reads `work` and `ai_calls` for the project's
+  pipelines, with the Spend project rule, and `project_log`). CLI: `ns project log | log-write | summary`.
+- **Page** `projects` (side-menu section after Home): cards, then tabs Summary, Log and Settings
+  (`tab`, `id` and `add` params). `src/renderer/pages/Projects.tsx`, `projects/Summary.tsx`,
+  `projects/Log.tsx`; the settings editor is `settings/Projects.tsx` (`ProjectSettings`,
+  `ProjectCards`). Settings' old `tab: "projects"` links redirect.
 
 ### Programs (Claude Code and Codex)
 

@@ -62,6 +62,9 @@ Usage: ns <command> [--json]
   pipeline restore <id> <version>     Rolls back: saves that version's settings as a new build
   pipeline compare <id> [version…] [--by build|minor|major]  Cost and time across versions
   project worktrees <id>              Its items' open git worktrees
+  project log <id> [--level x] [--limit n]  Its log, newest first
+  project log-write <id> <text> [--title t] [--level x]  Writes an entry to its log
+  project summary <id> [--days n]     What was done: totals and a breakdown by pipeline (all time without --days)
   project backup <id>                 Backs it up to its repo now (commit or pull request)
   project backup-status <id>          The last backup, and whether one is waiting
   project preview <id> [repo]         What an agent step in it starts with (secrets by name only)
@@ -369,6 +372,40 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
     if (a === "pipeline" && (b === "pause" || b === "resume")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${b === "pause" ? "paused" : "resumed"}.` };
     if (a === "project" && b === "worktrees")
       return { cmd: "project.worktrees", args: { id: need(c, "id") }, text: (r: any[]) => (r.length ? table(r.map((x) => ({ item: x.workId, stage: x.stage, branch: x.branch, dir: x.dir })), ["item", "stage", "branch", "dir"]) : "No worktrees open.") };
+    if (a === "project" && b === "log")
+      return {
+        cmd: "project.log",
+        args: { id: need(c, "id"), ...(typeof flags.level === "string" ? { level: flags.level } : {}), ...(typeof flags.limit === "string" ? { limit: Number(flags.limit) } : {}) },
+        text: (r: any) =>
+          r.entries.length
+            ? table(
+                r.entries.map((x: any) => ({ time: new Date(x.at).toLocaleString(), level: x.level, pipeline: x.pipelineName ?? "", item: x.workId ? `#${x.workId}` : "", entry: [x.title, x.text].filter(Boolean).join(": ").replace(/\s+/g, " ").slice(0, 120) })),
+                ["time", "level", "pipeline", "item", "entry"],
+              ) + (r.more ? "\n(more: use --limit)" : "")
+            : "Nothing logged yet.",
+      };
+    if (a === "project" && b === "log-write")
+      return {
+        cmd: "project.log-write",
+        args: { id: need(c, "id"), text: need(rest[0], "text"), ...(typeof flags.title === "string" ? { title: flags.title } : {}), ...(typeof flags.level === "string" ? { level: flags.level } : {}) },
+        text: (r: any) => `Logged (entry ${r.id}).`,
+      };
+    if (a === "project" && b === "summary") {
+      const days = typeof flags.days === "string" ? Number(flags.days) : 0;
+      return {
+        cmd: "project.summary",
+        args: { id: need(c, "id"), ...(days > 0 ? { from: Date.now() - days * 86_400_000 } : {}) },
+        text: (r: any) => {
+          const t = r.totals;
+          return [
+            `Done ${t.done}, failed ${t.failed}, cancelled ${t.cancelled}; active now ${t.active}; waiting on you ${t.needsYou}.`,
+            `Success rate ${t.successRate === null ? "—" : `${Math.round(t.successRate * 100)}%`}; median time to done ${t.medianDoneMs === null ? "—" : `${Math.round(t.medianDoneMs / 60_000)} min`}.`,
+            `AI cost $${t.costUsd.toFixed(2)} over ${t.aiCalls} call(s); log entries ${t.logCount} (${t.logWarnings} warning/error).`,
+            ...(r.byPipeline.length ? ["", table(r.byPipeline.map((x: any) => ({ pipeline: x.name, done: x.done, failed: x.failed, active: x.active, cost: `$${x.costUsd.toFixed(2)}` })), ["pipeline", "done", "failed", "active", "cost"])] : []),
+          ].join("\n");
+        },
+      };
+    }
     if (a === "project" && b === "backup")
       return {
         cmd: "project.backup",

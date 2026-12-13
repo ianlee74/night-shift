@@ -37,7 +37,7 @@ describe("project rules", () => {
     expect(repoAccess(p, "github", "ORG/app")).toBe("branch");
     expect(repoAccess(p, "github", "org/other")).toBeNull();
     expect(() => needAccess(p, "github", "org/app", "branch", "work")).not.toThrow();
-    expect(() => needAccess(p, "github", "org/app", "push", "push a branch")).toThrow(/lets its steps branch in org\/app, and push a branch needs push. Change it in Settings → Projects/);
+    expect(() => needAccess(p, "github", "org/app", "push", "push a branch")).toThrow(/lets its steps branch in org\/app, and push a branch needs push. Change it in Projects → Settings/);
     expect(() => needAccess(p, "github", "org/other", "read", "read it")).toThrow(/org\/other isn't in the project Harbor Lights/);
     expect(connectorAllowed(p, "github")).toBe(true); // a repo's connection
     expect(connectorAllowed(p, "discord")).toBe(true);
@@ -105,7 +105,7 @@ describe("GitHub in a project", () => {
 
   it("reaches only the project's repos", async () => {
     const g = await make("merge");
-    await expect(g.call("list_prs", { repo: "org/other" })).rejects.toThrow(/"org\/other" isn't in the project Harbor Lights \(it has org\/app\)\. Change it in Settings → Projects\./);
+    await expect(g.call("list_prs", { repo: "org/other" })).rejects.toThrow(/"org\/other" isn't in the project Harbor Lights \(it has org\/app\)\. Change it in Projects → Settings\./);
   });
 
   it("refuses PRs and merges the project doesn't allow", async () => {
@@ -359,7 +359,7 @@ describe("a project's workspace in the engine", () => {
       }),
     });
     const problems = await t.call("pipeline.check", { id: "watch" });
-    expect(problems.map((x: any) => x.message)).toContain("The project Harbor Lights can't use Chat. Add it to the project in Settings → Projects, or move the pipeline to another project.");
+    expect(problems.map((x: any) => x.message)).toContain("The project Harbor Lights can't use Chat. Add it to the project in Projects → Settings, or move the pipeline to another project.");
     await expect(t.call("pipeline.start", { id: "watch" })).rejects.toThrow(/can't use Chat/);
     const p = t.s.getConfig("project", "hl")!;
     await t.call("project.put", { config: { ...p, workspace: { ...p.workspace, connectors: ["chat"] } } });
@@ -430,7 +430,7 @@ describe("a project's workspace in the engine", () => {
     const t = await setup();
     await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [], connectors: ["github"], worktrees: { required: true } }) } });
     const problems = await t.call("pipeline.check", { id: "fix" });
-    expect(problems.map((x: any) => x.message)).toContain("Harbor Lights requires a worktree for every agent run, and has no repos. Add one in Settings → Projects → Code.");
+    expect(problems.map((x: any) => x.message)).toContain("Harbor Lights requires a worktree for every agent run, and has no repos. Add one in Projects → Settings → Code.");
   });
 
   it("tries a worktree: made where the project's go, setup run, then removed", async () => {

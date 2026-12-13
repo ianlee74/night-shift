@@ -252,9 +252,9 @@ export function checkAccess(tool: string, repo: string, access: Record<string, P
   const need = NEEDS[tool];
   if (!need) return;
   const inProject = project ? ` ${project}` : "";
-  if (!access) throw new Error(`${tool} works only in a project's repos: add ${repo} to this pipeline's project, and let its steps ${LEVEL_LABEL[need]} there (Settings → Projects → Code).`);
+  if (!access) throw new Error(`${tool} works only in a project's repos: add ${repo} to this pipeline's project, and let its steps ${LEVEL_LABEL[need]} there (Projects → Settings → Code).`);
   const have = access[repo.toLowerCase()] ?? "read";
-  if (LEVELS.indexOf(have) < LEVELS.indexOf(need)) throw new Error(`The project${inProject} lets its steps ${LEVEL_LABEL[have]} in ${repo}, and ${tool} needs ${LEVEL_LABEL[need]}. Change it in Settings → Projects.`);
+  if (LEVELS.indexOf(have) < LEVELS.indexOf(need)) throw new Error(`The project${inProject} lets its steps ${LEVEL_LABEL[have]} in ${repo}, and ${tool} needs ${LEVEL_LABEL[need]}. Change it in Projects → Settings.`);
 }
 
 /** The pipeline-schema every code host shares: the project's repos and how far its steps may go in each. */

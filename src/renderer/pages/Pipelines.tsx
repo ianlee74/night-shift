@@ -421,7 +421,7 @@ function TestItem({ p, dirty, onClose, onStarted }: { p: Pipeline; dirty: boolea
 function ProjectPick({ value, onChange }: { value?: string; onChange(v: string | undefined): void }) {
   const project = useProject();
   return (
-    <Field label="Project" help="Every pipeline belongs to a project: its repos, folders and limits apply (Settings → Projects).">
+    <Field label="Project" help="Every pipeline belongs to a project: its repos, folders and limits apply (Projects → Settings).">
       <select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
         {!value && (
           <option value="" disabled>

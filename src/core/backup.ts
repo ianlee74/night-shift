@@ -157,7 +157,7 @@ export async function runBackup(env: BackupEnv, project: ProjectConfig): Promise
 
 async function backupOnce(env: BackupEnv, project: ProjectConfig, b: ProjectBackup, state: BackupState): Promise<BackupState> {
   const checkout = b.path;
-  if (!fs.existsSync(checkout) || (await git(checkout, ["rev-parse", "--git-dir"])).code !== 0) throw new Fail(`${checkout} isn't a git checkout. Set where ${b.repo} is checked out in Settings → Projects.`);
+  if (!fs.existsSync(checkout) || (await git(checkout, ["rev-parse", "--git-dir"])).code !== 0) throw new Fail(`${checkout} isn't a git checkout. Set where ${b.repo} is checked out in Projects → Settings.`);
   const folder = backupFolder(project);
   for (const x of [b.branch, b.prBranch]) if (x && !safeBranch(x)) throw new Fail(`"${x}" isn't a branch name Night Shift will use.`);
 

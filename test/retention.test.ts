@@ -127,7 +127,7 @@ describe("transcript retention", () => {
     const { dir, clock, item, has, cmd } = setup();
     const a = item("done");
     item("running");
-    expect(await cmd("retention.get")).toEqual({ transcriptDays: 90, logDays: 30, disk: { bytes: 2000, items: 2 } });
+    expect(await cmd("retention.get")).toEqual({ transcriptDays: 90, logDays: 30, projectLogDays: 0, disk: { bytes: 2000, items: 2 } });
     clock.now += 10 * DAY;
     const r = await cmd("retention.set", { transcriptDays: 7 });
     expect(r).toMatchObject({ transcriptDays: 7, logDays: 30, pruned: { transcripts: { removed: 1, bytes: 1000 } } });

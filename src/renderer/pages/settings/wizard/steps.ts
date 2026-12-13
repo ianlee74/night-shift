@@ -103,7 +103,7 @@ export const WIZARDS: Record<string, WizardDef> = {
       },
     ],
     test: "Signs in to GitHub and says who it signed in as.",
-    done: "Which repos it works in is set per project: add them in Settings → Projects, with each one's local checkout. What to take in is a trigger's search: in a pipeline, add a trigger on this connection and design its search.",
+    done: "Which repos it works in is set per project: add them in Projects → Settings, with each one's local checkout. What to take in is a trigger's search: in a pipeline, add a trigger on this connection and design its search.",
   },
 
   "azure-devops": {
@@ -148,7 +148,7 @@ export const WIZARDS: Record<string, WizardDef> = {
       },
     ],
     test: "Signs in to Azure DevOps and says who it signed in as.",
-    done: "Which repos it works in is set per project: add them in Settings → Projects (as project/repo), with each one's local checkout. What to take in is a trigger's search: in a pipeline, add a trigger on this connection and design its search. Pipelines made for GitHub work here by switching their steps to this connection.",
+    done: "Which repos it works in is set per project: add them in Projects → Settings (as project/repo), with each one's local checkout. What to take in is a trigger's search: in a pipeline, add a trigger on this connection and design its search. Pipelines made for GitHub work here by switching their steps to this connection.",
   },
 
   freshdesk: {

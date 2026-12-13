@@ -26,7 +26,7 @@ export function repoAccess(p: ProjectConfig | undefined, connector: string, repo
 export function needAccess(p: ProjectConfig | undefined, connector: string, repo: string, need: RepoAccess, what: string) {
   const have = repoAccess(p, connector, repo);
   if (have && atLeast(have, need)) return;
-  const fix = "Change it in Settings → Projects.";
+  const fix = "Change it in Projects → Settings.";
   if (!have) throw new Error(`${repo} isn't in the project ${p!.name}, so its steps can't ${what}. ${fix}`);
   throw new Error(`The project ${p!.name} lets its steps ${ACCESS_LABEL[have]} in ${repo}, and ${what} needs ${ACCESS_LABEL[need]}. ${fix}`);
 }
@@ -38,7 +38,7 @@ export function connectorAllowed(p: ProjectConfig | undefined, connector: string
 }
 
 export function notAllowedMessage(p: ProjectConfig, connectorName: string) {
-  return `The project ${p.name} can't use ${connectorName}. Add it to the project in Settings → Projects, or move the pipeline to another project.`;
+  return `The project ${p.name} can't use ${connectorName}. Add it to the project in Projects → Settings, or move the pipeline to another project.`;
 }
 
 /** The AI accounts a project is limited to, or null when it isn't limited (no workspace, or an empty list). */
@@ -53,7 +53,7 @@ export function providerAllowed(p: ProjectConfig | undefined, id: string): boole
 }
 
 export function providerNotAllowedMessage(p: ProjectConfig, name: string, allowedNames: string[]) {
-  return `The project ${p.name} can't use ${name}: its AI accounts are ${allowedNames.join(", ")}. Change the step's Model, or the project's AI accounts in Settings → Projects.`;
+  return `The project ${p.name} can't use ${name}: its AI accounts are ${allowedNames.join(", ")}. Change the step's Model, or the project's AI accounts in Projects → Settings.`;
 }
 
 /** What a project's pipelines use of a connection that can be narrowed (GitHub: its repos and their access). */

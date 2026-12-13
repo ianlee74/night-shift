@@ -38,9 +38,9 @@ export function pickRepo(all: RepoInfo[], repo?: string): RepoInfo {
   if (!r)
     throw new Error(
       !all.length
-        ? `Working on code needs the repo${repo ? ` ${repo}` : ""} in the pipeline's project, with its local checkout. Add it in Settings → Projects.`
+        ? `Working on code needs the repo${repo ? ` ${repo}` : ""} in the pipeline's project, with its local checkout. Add it in Projects → Settings.`
         : repo
-          ? `${repo} isn't in the pipeline's project. Add it in Settings → Projects.`
+          ? `${repo} isn't in the pipeline's project. Add it in Projects → Settings.`
           : "Say which repo to check out: the project has several",
     );
   return r;
@@ -60,7 +60,7 @@ export function branchName(prefix: string, id: number, title: string): string {
 
 /** Makes (or reuses) the item's worktree. */
 export async function prepareGitWorkspace(o: { info: RepoInfo; root: string; branch: string; existing: boolean }): Promise<GitWorkspace> {
-  if (!o.info.path) throw new Error(`Set where ${o.info.repo} is checked out on this computer: its local checkout, on the repo in Settings → Projects`);
+  if (!o.info.path) throw new Error(`Set where ${o.info.repo} is checked out on this computer: its local checkout, on the repo in Projects → Settings`);
   const dir = path.join(o.root, repoDirName(o.info.repo));
   if (!fs.existsSync(dir)) await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, ...(o.existing ? { branch: o.branch } : { newBranch: o.branch }) });
   return { repo: o.info.repo, branch: o.branch, base: o.info.defaultBranch, dir, checkout: o.info.path };

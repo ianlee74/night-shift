@@ -11,8 +11,15 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
   for a destination. The website walkthrough shows Assistant setup, AI Decide, narration and
   optional captions.
 
+- **Projects page and project log**: a Projects section in the side menu, with a Summary of the
+  work done in each project (totals over a range, a breakdown by pipeline, recently finished
+  items), a Log, and the project's settings. Pipelines write to the Log with a new **Write to the
+  project log** action, like a notice to Discord or Slack. **Keep project log (days)** is in Data
+  retention. `ns project log`, `log-write` and `summary`, and `/projects` in the Assistant.
+
 ### Changed
 
+- Project settings moved from Settings → Projects to Projects → Settings; old links still open them.
 - Codex accounts use the newest compatible CLI by default and show its version and path in settings.
 
 ## [2.0.0]
