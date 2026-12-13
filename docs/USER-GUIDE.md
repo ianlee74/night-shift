@@ -264,6 +264,9 @@ shows **Let it go on**.
 
 **Actions:**
 
+- **Research:** on every item (highlighted when it is Failed or Needs you). Opens the Assistant in a
+  new conversation and runs `/research` for this item: one AI call that looks into the item and the
+  problems it ran into and says what to do (see [The Assistant](#the-assistant)).
 - **Retry:** runs a failed item's stopped branches again with the version it started with, or a step now instead of waiting for the next retry.
 - **Retry from…:** on a failed, Needs you or running item. Carries it on **as the same item** from a
   step you pick, so the work it already did isn't done (or paid for) again. In the dialog, **Start at**
@@ -1759,7 +1762,8 @@ are listed by `ns connector tools <id>`.
 
 Ask the Assistant `/explain <work id>` for an AI explanation of one item's path, or `/analyze
 <pipeline>` for what stands out in a pipeline's figures. With the item or the pipeline open, just
-`/explain` or `/analyze` is enough.
+`/explain` or `/analyze` is enough. To find out what went wrong with an item and how to fix it, press
+**Research** in its side panel or ask `/research <work id>`.
 
 ## Connectors
 
@@ -2562,7 +2566,21 @@ model, tokens and cost; **Spend → AI calls** lists them all.
   faster settings, with a button to put them in the editor (see [AI Analysis](#ai-analysis)).
   `/analyze <pipeline>` is the quick look across all versions, with no button.
 - `/explain [work id]`: explains why a work item ended up where it is. Without an id, it explains
-  the item you have open in Work.
+  the item you have open in Work. It tells the story of the item's timeline.
+- `/research [work id]`: researches a work item and the problems it ran into. Without an id, it
+  researches the item you have open in Work (the **Research** button in the item's side panel does
+  the same). It is one AI call, with no tools, that reads the item's failures first (failed step
+  runs, AI call errors, open questions, timeline and the end of the AI's transcript), the pipeline
+  as the item ran it and, when the item's connection can read them (GitHub, Azure DevOps), the
+  source issue or pull request and its comments; if those can't be read it goes on without them. The
+  answer says where the item is and why, the likely cause (the item, the pipeline, a connection, the
+  AI, or something passing) and what to change and where. For an item that is Failed or Needs you, it
+  also offers up to three fixes as buttons: Retry, Retry from a step, Start now, Let it go on, Run
+  again, Cancel, or opening the item's question or its pipeline. Night Shift checks each fix against
+  the item as it is now, and every change asks you to confirm first; the AI never acts itself.
+  Changes to pipeline settings, AI routing or secrets are only described. A running, done or
+  cancelled item gets a summary. Use `/explain` for the story of the timeline and `/research` to
+  diagnose and fix.
 - `/design-pipeline [what you want]`: designs a pipeline with you in this conversation (see
   [Designing a pipeline with the Assistant](#designing-a-pipeline-with-the-assistant)).
 - `/script-connector`: opens the script connector setup, where the AI helps write the script.

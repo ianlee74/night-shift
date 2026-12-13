@@ -175,6 +175,24 @@ export function onAskInAssistant(f: (a: AskAbout) => void): () => void {
   return () => window.removeEventListener(ASK_EVENT, h);
 }
 
+/**
+ * Types a line into the Assistant for the owner and sends it, in a new conversation (or the open
+ * one, if nothing has been typed in it). The shell opens the panel.
+ */
+const RUN_EVENT = "ns:run-in-assistant";
+export function runInAssistant(text: string) {
+  window.dispatchEvent(new CustomEvent<{ text: string }>(RUN_EVENT, { detail: { text } }));
+}
+export function onRunInAssistant(f: (text: string) => void): () => void {
+  const h = (e: Event) => f((e as CustomEvent<{ text: string }>).detail.text);
+  window.addEventListener(RUN_EVENT, h);
+  return () => window.removeEventListener(RUN_EVENT, h);
+}
+/** Work → an item's side panel → Research: the Assistant researches the item. */
+export function researchInAssistant(id: number) {
+  runInAssistant(`/research ${id}`);
+}
+
 /** The canvas registers itself while it's open, and takes a change left for it. */
 export function useEditorHandle(h: PipelineEditor) {
   const ref = useRef(h);
