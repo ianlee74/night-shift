@@ -5,6 +5,10 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
+### Fixed
+
+- The "On a rerun, hide what the last run posted" and "Take it away instead" checkboxes now sit before their text.
+
 ### Changed
 
 - **Pipeline rows (Home and Pipelines)**: the description shows under the name, the "Running / Stopped"
