@@ -32,7 +32,7 @@ import { seedWorkspace, type SeedPipeline, type Workspace } from "../shared/work
 import type { Capability, Price, ToolDef } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
 import { workItemTypes } from "../azure-devops/work-item-types.js";
-import { projectSummary, runsList, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
+import { projectSummary, runsList, workScope, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 import { loadImage, revealPath } from "./files.js";
 
@@ -781,9 +781,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "work.list": {
       access: "read",
-      summary: "Lists work items (filters: pipeline, stage, active, ref).",
-      run: (a: { pipeline?: string; stage?: string; active?: boolean; limit?: number; ref?: string }) =>
-        s.listWork({ pipeline: a.pipeline ? resolve("pipeline", a.pipeline) : undefined, stage: a.stage, active: a.active, limit: a.limit, ref: a.ref ? normRef(String(a.ref)) : undefined }).map((w) => ({
+      summary: "Lists work items (filters: pipeline, project, stage, active, limit, ref).",
+      run: (a: { pipeline?: string; project?: string; stage?: string; active?: boolean; limit?: number; ref?: string }) =>
+        s.listWork({ ...workScope(e, a.pipeline ? resolve("pipeline", a.pipeline) : undefined, a.project ? resolve("project", a.project) : undefined), stage: a.stage, active: a.active, limit: a.limit, ref: a.ref ? normRef(String(a.ref)) : undefined }).map((w) => ({
           id: w.id,
           ref: itemRef({ connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url, data: safeJson(w.origin_data) }),
           pipeline: w.pipeline,

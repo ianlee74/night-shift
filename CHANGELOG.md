@@ -7,6 +7,9 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **More on the Work page**: the list loads the newest 100 items, and **More** loads the next 100.
+  Active and waiting items older than that are still listed. `work.list` and `work.ledger` take a
+  `project` filter (and `work.ledger` an `active` one).
 - **Pipeline diagrams in the Assistant**: a flow the Assistant or designer suggests is shown as a
   read-only sketch ("not saved · not checked", with Show as YAML and Enlarge); the Draft card draws
   each pipeline; and change buttons show the pipeline after the change with new and changed steps
