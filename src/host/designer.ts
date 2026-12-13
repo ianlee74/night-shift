@@ -35,6 +35,8 @@ const MAX_YAML = 200_000;
 /** The conversation so far that a new chat is given: at most this many turns, each cut to this length. */
 const MAX_SEED_TURNS = 40;
 const MAX_SEED_CHARS = 4_000;
+/** Existing pipelines whose files a new chat is given. */
+const MAX_SEED_PIPELINES = 3;
 /** Chats kept in memory; past this, the oldest that isn't replying goes (its conversation can start a new one). */
 const MAX_CHATS = 20;
 
@@ -97,7 +99,9 @@ You are in the app's Assistant, designing a pipeline with the owner in their con
   - \`list_templates\` for \`ns call example.list\`: sample pipeline files to start from, with the questions each asks (\`inputs\`). A \`\${x}\` in a sample is one of those questions: replace it with a real value when you adapt a sample;
   - \`read_catalog\` for reference/catalog.md, in parts: with no parts it gives the pipeline file's shape and the list of parts; with \`parts\` (module or example names) it gives those sections;
   - \`list_existing\` for the projects (with their repos and the connection each comes from), connectors, presets and pipelines already set up;
+  - \`read_pipeline\` for \`ns pipeline export <id>\`: an existing pipeline's whole file (its triggers, steps with their prompts, tools, models and settings, lines, retries, and the connections it uses), in the same shape \`write_draft\` takes;
   - \`list_slack_channels\` for the channels an existing Slack connector can see, by name, and whether Night Shift is in each.
+- When the owner or the conversation refers to a pipeline that already exists (to copy, split, extend or base a new one on), read it with \`read_pipeline\` before you plan anything, and copy what you keep from it word for word. Never ask the owner to paste or export a pipeline: you can read every one \`list_existing\` lists.
 - Never guess a module, setting, tool or key name: look it up with \`list_modules\` (names), \`list_tools\` or \`read_catalog\` (parts) first. A tool of a type whose tools \`list_modules\` doesn't give needs a connection of that type: use \`list_tools\` on one that exists, or say the tool must be checked once the connection is set up.
 - Write Slack channels by name (\`#support\`), never by ID: Night Shift looks the name up in Slack. Don't ask the owner for channel IDs. When a Slack connector already exists, check the names with \`list_slack_channels\`; a channel Night Shift isn't in yet must be added to it (in Slack: \`/invite @the app's name\` in the channel), so list that under what must exist.
 - Show the flow before you write it. Before the first \`write_draft\` in a chat, and whenever the flow changes shape, show the proposed flow as a fenced code block with the language \`night-shift-pipeline\`: the YAML of one pipeline (\`name\`, \`triggers\`, \`steps\`, \`edges\`; x and y are optional), using real step kinds, outputs and names. The app draws it as a diagram labelled "sketch · not saved · not checked". Then ask the owner to confirm or adjust it, and write the draft once they agree. Don't say the sketch is saved or checked.
@@ -168,7 +172,13 @@ const TOOLS: BridgeTool[] = [
     description: "An existing connection's tools: name, whether it reads or writes, what it does and its input (JSON Schema). For action, monitor and schedule-trigger steps. Give the connection's id (from list_existing).",
     inputSchema: { type: "object", properties: { connector: { type: "string", description: "A connection's id." } }, required: ["connector"] },
   },
-  { name: "list_existing", description: "The projects (with their repos: owner/name or project/repo, the connection each comes from, and how far steps may go), connectors, presets and pipelines already set up (ids, names, types). A file may refer to these by id; new ids must not clash with them.", inputSchema: { type: "object", properties: {} } },
+  { name: "list_existing", description: "The projects (with their repos: owner/name or project/repo, the connection each comes from, and how far steps may go), connectors, presets and pipelines already set up (ids, names, types). A file may refer to these by id; new ids must not clash with them. Read a pipeline's whole file with read_pipeline.", inputSchema: { type: "object", properties: {} } },
+  {
+    name: "read_pipeline",
+    description:
+      "An existing pipeline's whole file, as YAML in the shape write_draft takes: its triggers, steps (prompts, tools, models, settings), lines, retries and the connections it uses. Secret names are listed; values never are. Give its id (from list_existing). Read it before copying, splitting or changing a pipeline that already exists.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "A pipeline's id." } }, required: ["id"] },
+  },
   {
     name: "list_slack_channels",
     description: "The channels each Slack connector already set up can see, by name: whether each is private and whether Night Shift is in it (it can only read channels it's in). Give a connector id, or none for every Slack connector.",
@@ -262,8 +272,8 @@ interface Chat {
   createdAt: number;
   /** The project the chat was started in: its AI calls are recorded for it. */
   project?: string;
-  /** Given to the AI with the first message: the conversation before this chat, and the draft it may rewrite. */
-  seed?: { history: { who: "you" | "ai"; text: string }[]; draft?: string };
+  /** Given to the AI with the first message: the conversation before this chat, the draft it may rewrite, and the existing pipelines the conversation is about. */
+  seed?: { history: { who: "you" | "ai"; text: string }[]; draft?: string; pipelines?: string[]; onScreen?: string; editing?: string };
 }
 
 export interface StartOptions {
@@ -272,6 +282,12 @@ export interface StartOptions {
   history?: unknown;
   /** The id of a draft written earlier in this conversation (<id>.night-shift.yml): the chat may rewrite it. */
   draft?: unknown;
+  /** Existing pipelines the conversation is about (ids): their files are given to the AI with the first message. */
+  pipelines?: unknown;
+  /** The pipeline the owner has open on its canvas, if any: its file goes too, as context only unless it is also one of `pipelines`. */
+  onScreen?: unknown;
+  /** The id of the pipeline open in the editor with unsaved changes: the AI is told its file is the saved version. */
+  editing?: unknown;
 }
 
 export interface DesignerDeps {
@@ -345,7 +361,12 @@ export class Designer {
         c.wrote.add(file);
       }
     }
-    if (history.length || draft) c.seed = { history, ...(draft ? { draft } : {}) };
+    const known = new Set(this.d.engine.store.listConfig("pipeline").map((p) => p.id));
+    const pipelines = [...new Set((Array.isArray(o.pipelines) ? o.pipelines : []).filter((x): x is string => typeof x === "string" && known.has(x)))].slice(0, MAX_SEED_PIPELINES);
+    const onScreen = typeof o.onScreen === "string" && known.has(o.onScreen) && (pipelines.includes(o.onScreen) || pipelines.length < MAX_SEED_PIPELINES) ? o.onScreen : undefined;
+    const editing = typeof o.editing === "string" && (pipelines.includes(o.editing) || o.editing === onScreen) ? o.editing : undefined;
+    if (history.length || draft || pipelines.length || onScreen)
+      c.seed = { history, ...(draft ? { draft } : {}), ...(pipelines.length ? { pipelines } : {}), ...(onScreen ? { onScreen } : {}), ...(editing ? { editing } : {}) };
     this.chats.set(c.id, c);
     // Earlier chats stay, so a conversation can go back to its own; past MAX_CHATS the oldest idle ones go.
     for (const [id, old] of this.chats) {
@@ -361,7 +382,7 @@ export class Designer {
   }
 
   /** The first message of a chat that was started with the conversation so far, or a draft. */
-  private seeded(c: Chat, msg: string): string {
+  private async seeded(c: Chat, msg: string): Promise<string> {
     const s = c.seed;
     if (!s) return msg;
     const parts: string[] = [];
@@ -378,6 +399,16 @@ export class Designer {
       }
       if (yaml && yaml.length <= MAX_YAML && !looksSecret(yaml))
         parts.push(`The draft written earlier in this conversation is ${s.draft}.night-shift.yml; you may rewrite it with write_draft (same id). As it is now:\n\`\`\`yaml\n${yaml.trimEnd()}\n\`\`\``);
+    }
+    const about = s.pipelines ?? [];
+    for (const id of s.onScreen && !about.includes(s.onScreen) ? [s.onScreen, ...about] : about) {
+      const file = await this.pipelineFile(id);
+      if (typeof file !== "string") continue;
+      const unsaved = s.editing === id ? " It is open in the editor with unsaved changes; this is the saved version, so ask the owner about anything that may differ." : "";
+      const what = about.includes(id)
+        ? `The conversation is about the existing pipeline ${id}${id === s.onScreen ? ", which the owner has open on its canvas" : ""}.`
+        : `The owner has the existing pipeline ${id} open on its canvas; it hasn't come up in the conversation. Don't base the new pipeline on it unless the owner says to (they may mean "this pipeline").`;
+      parts.push(`${what} Its whole file, as read_pipeline gives it (read it again with read_pipeline if it may have changed):${unsaved}\n\`\`\`yaml\n${file.trimEnd()}\n\`\`\``);
     }
     parts.push(`The owner's message:\n${msg}`);
     return parts.join("\n\n");
@@ -435,27 +466,29 @@ export class Designer {
     this.note(c, "you", msg);
     this.changed(c);
     const names = TOOLS.map((t) => `mcp__${BRIDGE_SERVER}__${t.name}`);
-    const reply = e.ai
-      .run(
-        {},
-        {
-          prompt: c.started ? msg : this.seeded(c, msg),
-          cwd,
-          system: DESIGN_SYSTEM,
-          sessionId: c.sessionId,
-          resume: c.started,
-          tools: [],
-          allowedTools: names,
-          mcpServers: { [BRIDGE_SERVER]: { ...launcher, env: { ...launcher.env, NIGHT_SHIFT_BRIDGE_TOKEN: token } } },
-          transcriptPath: path.join(cwd, "transcript.jsonl"),
-          dryRun: false,
-          signal: ac.signal,
-          onEvent: (ev) => {
-            c.started = true;
-            this.d.publish("design.event", { chat: c.id, ...ev });
+    const reply = (c.started ? Promise.resolve(msg) : this.seeded(c, msg))
+      .then((prompt) =>
+        e.ai.run(
+          {},
+          {
+            prompt,
+            cwd,
+            system: DESIGN_SYSTEM,
+            sessionId: c.sessionId,
+            resume: c.started,
+            tools: [],
+            allowedTools: names,
+            mcpServers: { [BRIDGE_SERVER]: { ...launcher, env: { ...launcher.env, NIGHT_SHIFT_BRIDGE_TOKEN: token } } },
+            transcriptPath: path.join(cwd, "transcript.jsonl"),
+            dryRun: false,
+            signal: ac.signal,
+            onEvent: (ev) => {
+              c.started = true;
+              this.d.publish("design.event", { chat: c.id, ...ev });
+            },
           },
-        },
-        { task: DESIGN_TASK, stage: "design", ...(c.project ? { project: c.project } : {}) },
+          { task: DESIGN_TASK, stage: "design", ...(c.project ? { project: c.project } : {}) },
+        ),
       )
       .then((r) => {
         c.started = true;
@@ -547,11 +580,26 @@ export class Designer {
         }
         return out;
       }
+      case "read_pipeline": {
+        const id = (args as { id?: unknown } | null)?.id;
+        if (typeof id !== "string" || !id) throw new Error("Give a pipeline's id (list_existing lists them).");
+        const file = await this.pipelineFile(id);
+        return typeof file === "string" ? { id, yaml: file } : file;
+      }
       case "write_draft":
         return this.writeDraft(c, args);
       default:
         throw new Error(`No tool "${name}"`);
     }
+  }
+
+  /** An existing pipeline's file (pipeline.export), anything that looks like a key masked; or why it can't be read. */
+  private async pipelineFile(id: string): Promise<string | { error: string }> {
+    const r = await dispatch(this.d.table(), "pipeline.export", { id }, { origin: "ui" });
+    if (!r.ok) return { error: `Couldn't read pipeline ${id}: ${r.error.message}` };
+    const yaml = (r.result as { yaml: string }).yaml;
+    if (yaml.length > MAX_YAML) return { error: `Pipeline ${id}'s file is too long to read here.` };
+    return scrubSecrets(yaml);
   }
 
   private draftPath(id: string) {
@@ -687,7 +735,7 @@ export function designCommands(dz: Designer): CommandTable {
   return {
     "design.start": {
       access: "write",
-      summary: "Starts a pipeline design chat (the AI side of an Assistant conversation that is designing a pipeline): {project?, history?: [{who, text}], draft?}. project: its AI calls are recorded for that project. history: the conversation so far, given to the AI with the first message. draft: the id of a draft written earlier in the conversation, which it may rewrite.",
+      summary: "Starts a pipeline design chat (the AI side of an Assistant conversation that is designing a pipeline): {project?, history?: [{who, text}], draft?, pipelines?: [id], onScreen?, editing?}. project: its AI calls are recorded for that project. history: the conversation so far, given to the AI with the first message. draft: the id of a draft written earlier in the conversation, which it may rewrite. pipelines: existing pipelines the conversation is about; their whole files go with the first message. onScreen: the pipeline open on its canvas (its file goes too, as context). editing: which of them is open in the editor with unsaved changes.",
       run: (a: StartOptions) => dz.start(a ?? {}),
     },
     "design.show": { access: "read", summary: "A design chat (the newest when no id): messages, the checked draft, and whether a provider is set up.", run: (a: { id?: string }) => dz.show(a.id) },

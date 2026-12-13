@@ -217,7 +217,7 @@ Home (the **Overview** view) is the at-a-glance page.
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
 - **Pipelines:** one row per pipeline: a dot (green running, amber paused, red stopped), its name with
-  its description under it (cut short with … if long; hover for all of it) and "N problems to fix" when it
+  its description under it (cut short with … where the column ends; hover for all of it) and "N problems to fix" when it
   has any, its **Start**/**Stop** and **Pause**/**Resume** buttons (Pause is disabled while stopped), a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
   **In flight**, **Needs you**, **Today** (today's runs), **Avg cost** (average AI cost of a
@@ -2423,6 +2423,11 @@ calls, and which step or trigger you have selected, so you can ask "why is this 
 "what does this pipeline do?" without naming it. With a work item open in Work, its details go
 instead. On any other page, the AI is told which page you're on. **Sent with** lists what went.
 
+The AI also remembers which pipelines the conversation has been about, and notices pipelines you
+name. Name a pipeline (by its name or id) from any page, or ask a follow-up from another page ("now
+split it in two"), and the settings of up to two of those pipelines go with your question too, so
+"it" still means that pipeline. A pipeline deleted since is left out.
+
 ### Making changes to a pipeline
 
 With a pipeline open on its canvas, ask the Assistant to change it ("add a step that replies to the
@@ -2524,7 +2529,15 @@ first and then start designing.
 
 The designer can look up what's installed and set up: every connector type and function with its
 settings, the tools of each connection you have (and of GitHub and Azure DevOps before you have
-one), your projects with their repos, and your connections, presets and pipelines. It can't see a
+one), your projects with their repos, and your connections, presets and pipelines. It can read
+any existing pipeline's whole file (its triggers, steps with their prompts, tools and models, lines
+and retries, as **Export** gives it), so you can ask it to copy, split or build on a pipeline you
+already have without pasting anything. When you start designing from a conversation about one or more
+pipelines, or one you named, it's given their files at the start. With a pipeline open on its
+canvas, it's given that one's file too, but builds on it only if you say so ("split this
+pipeline"). If the
+pipeline open on its canvas has unsaved changes, the designer gets the saved version and is told
+so. It can't see a
 connection's tools until that connection exists; it then says which tools to check once it's set
 up.
 

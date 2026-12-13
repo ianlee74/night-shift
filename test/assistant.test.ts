@@ -316,6 +316,9 @@ describe("/research", () => {
     expect(st.asks[0]!.prompt).toContain("unavailable");
     const bad = await t.run("assistant.ask", { text: "q", attach: [{ cmd: "work.show", args: { id: 999 } }] });
     expect(bad.error.message).toMatch(/Couldn't gather/);
+    // A pipeline from earlier in the conversation that has since been deleted doesn't stop the question.
+    const gone = await t.run("assistant.ask", { text: "q", attach: [{ cmd: "pipeline.show", args: { id: "deleted-since" }, optional: true }] });
+    expect(gone.ok, JSON.stringify(gone.error)).toBe(true);
   });
 
   it("still refuses a write command marked optional, and runs nothing", async () => {
