@@ -11,6 +11,9 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
   read-only sketch ("not saved · not checked", with Show as YAML and Enlarge); the Draft card draws
   each pipeline; and change buttons show the pipeline after the change with new and changed steps
   marked.
+- **Reference on each work item**: the GitHub issue or PR number, release tag, Azure DevOps
+  number or Freshdesk ticket shows as **Ref** on the Work page, approval cards, the item's header
+  and `ns work list`. Search `ref:1234` (or `ns work list --ref 1234`) to find all work for it.
 - **Folder organizer sample and website demo**: clear files move automatically; uncertain files ask
   for a destination. The website walkthrough shows Assistant setup, AI Decide, narration and
   optional captions.

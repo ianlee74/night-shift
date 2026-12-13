@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { parseRefQuery, refStringMatches } from "../../shared/reference";
 import { STAGE_LABELS } from "../../shared/ui";
 import { Empty, Err } from "../components";
 import { age, cls, money, useCall, useNav, useNow, useProject, useViewing, when, type Nav } from "../lib";
@@ -68,10 +69,19 @@ export function Work() {
 
   const pipelines = useCall<PipelineLite[]>("pipeline.list", {}, ["config.changed"]);
   const status = useCall<{ paused: boolean; pausedProjects?: string[]; pausedPipelines?: string[] }>("app.status", {}, ["app.status", "app.ready", "app.paused"]);
-  const list = useCall<WorkItem[]>("work.list", { pipeline: pipeline || undefined, limit: 500 });
+  // `ref:<value>` searches the whole history in the engine; the value is debounced before it goes into the call.
+  const refQuery = parseRefQuery(q);
+  const [refArg, setRefArg] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (refQuery === null) return setRefArg(undefined);
+    const t = setTimeout(() => setRefArg(refQuery), 300);
+    return () => clearTimeout(t);
+  }, [refQuery]);
+  const refOn = refQuery !== null;
+  const list = useCall<WorkItem[]>("work.list", { pipeline: pipeline || undefined, limit: 500, ref: refArg });
   const needs = useCall<Need[]>("needs.list", {});
   // Step and cost columns come from an extra command; without it the ledger shows the rest.
-  const extra = useCall<LedgerExtra[]>("work.ledger", { pipeline: pipeline || undefined, limit: 500 });
+  const extra = useCall<LedgerExtra[]>("work.ledger", { pipeline: pipeline || undefined, limit: 500, ref: refArg });
   const now = useNow();
 
   const names = useMemo(() => new Map((pipelines.data ?? []).map((p) => [p.id, p.name])), [pipelines.data]);
@@ -92,8 +102,10 @@ export function Work() {
     const made = new Map<number, WorkItem>();
     for (const n of openNeeds) {
       if (have.has(n.work_id) || made.has(n.work_id)) continue;
+      if (refArg !== undefined && !refStringMatches(n.workRef?.full ?? "", undefined, refArg)) continue;
       made.set(n.work_id, {
         id: n.work_id,
+        ref: n.workRef ?? null,
         pipeline: n.pipeline ?? "",
         stage: "needs_you",
         title: n.workTitle ?? n.question,
@@ -107,7 +119,7 @@ export function Work() {
       });
     }
     return [...rows, ...made.values()].sort((a, b) => b.id - a.id);
-  }, [list.data, openNeeds, project]);
+  }, [list.data, openNeeds, project, refArg]);
 
   const match = (c: Chip, w: WorkItem) => {
     const mine = w.stage === "needs_you" || needIds.has(w.id);
@@ -129,11 +141,11 @@ export function Work() {
     }
   };
   const counts = Object.fromEntries(CHIPS.map((c) => [c.id, items.filter((w) => match(c.id, w)).length])) as Record<Chip, number>;
-  const text = q.trim().toLowerCase();
+  const text = refOn ? "" : q.trim().toLowerCase();
   // With all projects shown, a row names its pipeline's project, so the text filter finds it too.
   const projectLabel = useProjectLabel();
   const rows = items.filter(
-    (w) => match(chip ?? "all", w) && (!stage || w.stage === stage) && (!text || `#${w.id} ${w.title} ${w.type ?? ""} ${names.get(w.pipeline) ?? w.pipeline} ${projectLabel(w.pipeline) ?? ""} ${extras.get(w.id)?.worker ?? ""}`.toLowerCase().includes(text)),
+    (w) => match(chip ?? "all", w) && (!stage || w.stage === stage) && (!text || `#${w.id} ${w.title} ${w.type ?? ""} ${w.ref?.label ?? ""} ${w.ref?.full ?? ""} ${names.get(w.pipeline) ?? w.pipeline} ${projectLabel(w.pipeline) ?? ""} ${extras.get(w.id)?.worker ?? ""}`.toLowerCase().includes(text)),
   );
   const groups = chip === "needs" ? approvalGroups(openNeeds) : [];
   const hasExtra = !!extra.data;
@@ -177,7 +189,7 @@ export function Work() {
           ))}
         </div>
         <div className="wk-tools">
-          <input className="grow" type="search" placeholder="Filter by title, id, kind or step" aria-label="Search work" value={q} onChange={(e) => setQ(e.target.value)} data-testid="work-search" />
+          <input className="grow" type="search" placeholder="Filter by title, id, ref, kind or step; ref:123 searches all work" aria-label="Search work" value={q} onChange={(e) => setQ(e.target.value)} data-testid="work-search" />
           <label>
             <span className="dim small">Pipeline</span>
             <select value={pipeline} onChange={(e) => setPipeline(e.target.value)} data-testid="work-pipeline">
@@ -217,12 +229,13 @@ export function Work() {
           {!list.data || chip === null ? (
             <p className="dim">Loading…</p>
           ) : !rows.length ? (
-            <Empty>{chip === "needs" ? "Nothing needs you right now." : project.id && !items.length ? `No work in ${project.name} yet.` : "No work matches."}</Empty>
+            <Empty>{chip === "needs" ? "Nothing needs you right now." : refOn ? "No work has that reference." : project.id && !items.length ? `No work in ${project.name} yet.` : "No work matches."}</Empty>
           ) : (
             <table className="wk-table">
               <thead>
                 <tr>
                   <th>#</th>
+                  <th title="The number or tag it has in its source: issue or PR number, release tag, ticket id">Ref</th>
                   <th>Title</th>
                   <th>Pipeline</th>
                   <th>Stage</th>
@@ -248,6 +261,16 @@ export function Work() {
                   return (
                     <tr key={w.id} className={cls(w.id === selected && "sel", w.id === tabId && "cur")} onClick={() => open(w.id)} data-testid={`work-row-${w.id}`}>
                       <td className="mono dim">{w.id}</td>
+                      <td className="mono wk-ref" title={w.ref?.full} data-testid={`work-ref-${w.id}`}>
+                        {w.ref &&
+                          (w.ref.url ? (
+                            <a href={w.ref.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+                              {w.ref.label}
+                            </a>
+                          ) : (
+                            w.ref.label
+                          ))}
+                      </td>
                       <td className="wk-title">
                         <button
                           className="link"
@@ -297,7 +320,7 @@ export function Work() {
             </table>
           )}
         </div>
-        {(list.data?.length ?? 0) >= 500 && <p className="dim small">Showing the newest 500{project.id ? " across all projects" : ""}. Pick a pipeline to see further back.</p>}
+        {!refOn && (list.data?.length ?? 0) >= 500 && <p className="dim small">Showing the newest 500{project.id ? " across all projects" : ""}. Pick a pipeline to see further back.</p>}
       </section>
 
       {selected !== null && (

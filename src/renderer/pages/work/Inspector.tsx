@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { itemRef } from "../../../shared/reference";
 import { STAGE_LABELS } from "../../../shared/ui";
 import { Err, Loading, Modal, Toggle } from "../../components";
 import { age, call, cls, copy, LIVE, money, ms, tokens, useAction, useCall, useNow, when } from "../../lib";
@@ -146,6 +147,7 @@ export function Inspector({
     { id: "raw", label: "Raw" },
   ];
   const tab = picked && tabs.some((t) => t.id === picked) ? picked : tabs[0]!.id;
+  const headRef = w.origin?.connector ? itemRef(w.origin) : null;
 
   return (
     <>
@@ -153,6 +155,18 @@ export function Inspector({
       <div>
         <div className="mono dim">
           #{w.id}
+          {headRef && (
+            <>
+              {" · "}
+              {headRef.url ? (
+                <a href={headRef.url} target="_blank" rel="noreferrer" title={headRef.full}>
+                  {headRef.label}
+                </a>
+              ) : (
+                <span title={headRef.full}>{headRef.label}</span>
+              )}
+            </>
+          )}
           {w.origin?.connector ? ` · ${w.origin.connector}:${w.origin.ref}` : ""}
           {w.type ? ` · ${w.type}${w.target ? ` (${w.target})` : ""}` : ""}
         </div>

@@ -103,7 +103,9 @@ connector like this (its README still describes the old notification settings).
 ### Intake
 
 - **`ref`** is the item's stable id in the source system. Night Shift remembers the refs each
-  pipeline has taken in, so the same ref isn't offered twice.
+  pipeline has taken in, so the same ref isn't offered twice. It also gives the item its **Ref**
+  on the Work page: set `data.number`, or end the ref in `#N` or `!N`, or use a bare number, and
+  the item shows `#N` (or `!N`) and is found by `ref:N`. Other refs show nothing.
 - **`version`** changes when the item changes (a hash, or `updated_at`). The trigger's
   `changedItems` setting (or the type's default) decides what then happens. Leave your own
   bot's posts out of it, or each reply you make looks like a change.
