@@ -81,7 +81,7 @@ interface Preview {
   may: string[];
 }
 
-type Pick = { kind: "repo"; key: string } | { kind: "folder"; i: number } | { kind: "connector"; id: string } | { kind: "variables" } | { kind: "shell" } | { kind: "worktrees" };
+type Pick = { kind: "repo"; key: string } | { kind: "folder"; i: number } | { kind: "connector"; id: string } | { kind: "provider"; id: string } | { kind: "variables" } | { kind: "shell" } | { kind: "worktrees" };
 
 const CONFIG = ["config.changed", "app.ready"];
 
@@ -100,6 +100,7 @@ export function slug(name: string, taken: string[]) {
 
 const short = (repo: string) => repo.slice(repo.indexOf("/") + 1);
 /** Every connection in a workspace, once: the ones its repos come from, then the others. */
+type Account = { id: string; name: string; type: string };
 const services = (ws: Workspace) => [...new Set([...ws.repos.map((r) => r.connector), ...ws.connectors])];
 type NewRepo = { connector: string; repo: string; path?: string; defaultBranch?: string };
 /** A repo added to a workspace: "Open PR" access, with the checkout Night Shift knows. */
@@ -114,6 +115,7 @@ export function ProjectsTab() {
   const projects = useCall<Project[]>("project.list", {}, CONFIG);
   const pipelines = useCall<{ id: string; name: string; project?: string; steps?: never[]; triggers?: never[] }[]>("pipeline.list", {}, CONFIG);
   const connectors = useCall<Connector[]>("connector.list", {}, CONFIG);
+  const accounts = useCall<Account[]>("provider.list", {}, CONFIG);
   const status = useCall<{ pausedProjects?: string[] }>("app.status", {}, ["app.status", "app.ready"]);
   const list = projects.data ?? [];
   const [picked, setPicked] = useState<string | null>(nav.params.id ?? null);
@@ -131,7 +133,7 @@ export function ProjectsTab() {
         onMade={(id) => setPicked(id)}
       />
       {current ? (
-        <ProjectEditor key={current.id} p={current} pipelines={(pipelines.data ?? []).filter((x) => x.project === current.id)} connectors={connectors.data ?? []} onRemoved={() => setPicked(null)} />
+        <ProjectEditor key={current.id} p={current} pipelines={(pipelines.data ?? []).filter((x) => x.project === current.id)} connectors={connectors.data ?? []} accounts={accounts.data ?? []} onRemoved={() => setPicked(null)} />
       ) : (
         <p className="quiet dim">No projects yet. Everything is shown together until you add one.</p>
       )}
@@ -166,7 +168,7 @@ function ProjectCards(props: { projects: Project[]; pipelines: { project?: strin
               <span className="grow" />
               <span className={cls("small", paused ? "pj-warn" : "pj-ok")}>{paused ? "paused" : "running"}</span>
             </span>
-            <span className="small dim">{ws ? `${ws.repos.length} repo${ws.repos.length === 1 ? "" : "s"} · ${ws.folders.length} folder${ws.folders.length === 1 ? "" : "s"} · ${services(ws).length} connection${services(ws).length === 1 ? "" : "s"}` : "No boundary: reaches everything"}</span>
+            <span className="small dim">{ws ? `${ws.repos.length} repo${ws.repos.length === 1 ? "" : "s"} · ${ws.folders.length} folder${ws.folders.length === 1 ? "" : "s"} · ${services(ws).length} connection${services(ws).length === 1 ? "" : "s"}${ws.providers?.length ? ` · ${ws.providers.length} AI account${ws.providers.length === 1 ? "" : "s"}` : ""}` : "No boundary: reaches everything"}</span>
             <span className="small mono dim">
               {pls} pipeline{pls === 1 ? "" : "s"}
             </span>
@@ -203,7 +205,7 @@ function ProjectCards(props: { projects: Project[]; pipelines: { project?: strin
   );
 }
 
-function ProjectEditor(props: { p: Project; pipelines: { id: string; name: string; steps?: never[]; triggers?: never[] }[]; connectors: Connector[]; onRemoved(): void }) {
+function ProjectEditor(props: { p: Project; pipelines: { id: string; name: string; steps?: never[]; triggers?: never[] }[]; connectors: Connector[]; accounts: Account[]; onRemoved(): void }) {
   const { p } = props;
   const nav = useNav();
   const scope = useProject();
@@ -285,13 +287,13 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
       ) : (
         <div className="pj-body">
           <div className="pj-main">
-            <Boundary ws={ws} connectors={props.connectors} isHost={isHost} worktrees={worktrees.data ?? []} pick={pick} onPick={setPick} set={set} />
+            <Boundary ws={ws} connectors={props.connectors} accounts={props.accounts} isHost={isHost} worktrees={worktrees.data ?? []} pick={pick} onPick={setPick} set={set} />
             <button className="link small" onClick={() => setDraft({ ...draft, workspace: undefined })}>
               Take the boundary away
             </button>
           </div>
           <aside className="pj-side" aria-label="Selected">
-            <Panel pick={pick} p={draft} ws={ws} set={set} byId={byId} isHost={isHost} worktrees={worktrees.data ?? []} onPick={setPick} />
+            <Panel pick={pick} p={draft} ws={ws} set={set} byId={byId} accounts={props.accounts} isHost={isHost} worktrees={worktrees.data ?? []} onPick={setPick} />
             <StepPreview p={p} repo={pick.kind === "repo" ? ws.repos.find((r) => repoKey(r) === pick.key)?.repo : undefined} dirty={dirty} />
           </aside>
         </div>
@@ -517,9 +519,9 @@ function RepoAdder(props: { github: Connector[]; taken: Workspace["repos"]; onAd
   );
 }
 
-function Boundary(props: { ws: Workspace; connectors: Connector[]; isHost(type?: string): boolean; worktrees: Worktree[]; pick: Pick; onPick(p: Pick): void; set(w: Partial<Workspace>): void }) {
+function Boundary(props: { ws: Workspace; connectors: Connector[]; accounts: Account[]; isHost(type?: string): boolean; worktrees: Worktree[]; pick: Pick; onPick(p: Pick): void; set(w: Partial<Workspace>): void }) {
   const { ws, connectors } = props;
-  const [adding, setAdding] = useState<null | "repo" | "folder" | "connector">(null);
+  const [adding, setAdding] = useState<null | "repo" | "folder" | "connector" | "provider">(null);
   const [text, setText] = useState("");
   const on = (p: Pick) => JSON.stringify(p) === JSON.stringify(props.pick);
   const isHost = props.isHost;
@@ -535,6 +537,12 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; isHost(type?:
     props.onPick({ kind: "connector", id });
   };
   const envCount = Object.keys(ws.env).length;
+  const listed = ws.providers ?? [];
+  const outsideAccounts = props.accounts.filter((a) => !listed.includes(a.id));
+  const bringAccount = (id: string) => {
+    props.set({ providers: [...listed, id] });
+    props.onPick({ kind: "provider", id });
+  };
 
   return (
     <>
@@ -661,6 +669,46 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; isHost(type?:
 
         <div className="pj-group">
           <div className="pj-group-head">
+            <h3 className="cap">AI</h3>
+            <span className="small dim">AI accounts its work may use</span>
+            <span className="grow" />
+            <button className="link" onClick={() => setAdding(adding === "provider" ? null : "provider")} disabled={!outsideAccounts.length}>
+              + Account
+            </button>
+          </div>
+          {adding === "provider" && (
+            <div className="row pj-adder">
+              <select aria-label="Account to add" defaultValue="" onChange={(e) => (e.target.value && bringAccount(e.target.value), setAdding(null))}>
+                <option value="">Pick an account…</option>
+                {outsideAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="pj-tiles">
+            {!listed.length && (
+              <div className="pj-tile">
+                <span>Any account (Settings → AI)</span>
+                <span className="small dim">Not limited: the app's jobs choose.</span>
+              </div>
+            )}
+            {listed.map((id) => {
+              const a = props.accounts.find((x) => x.id === id);
+              return (
+                <button key={id} className={cls("pj-tile", on({ kind: "provider", id }) && "on")} aria-pressed={on({ kind: "provider", id })} onClick={() => props.onPick({ kind: "provider", id })} data-testid={`account-${id}`}>
+                  <span>{a?.name ?? id}</span>
+                  <span className={cls("small", a ? "dim" : "pj-warn")}>{a ? a.type : "missing"}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pj-group">
+          <div className="pj-group-head">
             <h3 className="cap">Runs with</h3>
             <span className="small dim">what every agent run starts with</span>
           </div>
@@ -707,7 +755,7 @@ function Boundary(props: { ws: Workspace; connectors: Connector[]; isHost(type?:
   );
 }
 
-function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Workspace>): void; byId(id: string): Connector | undefined; isHost(type?: string): boolean; worktrees: Worktree[]; onPick(p: Pick): void }) {
+function Panel(props: { pick: Pick; p: Project; ws: Workspace; accounts: Account[]; set(w: Partial<Workspace>): void; byId(id: string): Connector | undefined; isHost(type?: string): boolean; worktrees: Worktree[]; onPick(p: Pick): void }) {
   const { pick, ws, set } = props;
   const nav = useNav();
   if (pick.kind === "repo") {
@@ -826,6 +874,26 @@ function Panel(props: { pick: Pick; p: Project; ws: Workspace; set(w: Partial<Wo
             </button>
           </div>
         )}
+      </div>
+    );
+  }
+  if (pick.kind === "provider") {
+    const a = props.accounts.find((x) => x.id === pick.id);
+    return (
+      <div className="pj-panel">
+        <div>
+          <span className="mono small dim">account in {props.p.name}</span>
+          <h2 className="pj-panel-title">{a?.name ?? pick.id}</h2>
+          <span className="small dim">{a?.type ?? "This account doesn't exist any more."}</span>
+        </div>
+        <p className="small dim">
+          Its work may use only the accounts listed here. A job whose chain (Settings → AI) names none of them uses these, each with its default model. When they're all paused or over budget, work waits; it never moves to an account outside the project.
+        </p>
+        <div className="row">
+          <button className="danger" onClick={() => (set({ providers: (ws.providers ?? []).filter((x) => x !== pick.id) }), props.onPick({ kind: "worktrees" }))}>
+            Take out of project
+          </button>
+        </div>
       </div>
     );
   }

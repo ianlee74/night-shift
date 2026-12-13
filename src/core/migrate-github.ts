@@ -79,7 +79,7 @@ export function migrateGitHubRepos(store: Store, log: (m: string) => void = () =
         ...(r.defaultBranch ? { defaultBranch: r.defaultBranch } : {}),
       })),
     );
-    return { repos, folders: [], connectors: [...all].filter((id) => typeOf(id) !== "github"), worktrees: { where: "data" }, env: {}, shell: [] };
+    return { repos, folders: [], connectors: [...all].filter((id) => typeOf(id) !== "github"), providers: [], worktrees: { where: "data" }, env: {}, shell: [] };
   };
 
   for (const p of store.listConfig("project")) {
