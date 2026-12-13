@@ -11,6 +11,7 @@ import { analysisReady, analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, ma
 import { diffMarks } from "../pages/pipeline/diagram-model";
 import { errorMarks, PipelineDiagram } from "./PipelineDiagram";
 import { SKETCH_LANG, sketchBlock } from "./PipelineSketch";
+import { discussedPipelines, mentionedPipelines } from "./context";
 import "./assistant.css";
 
 /** Fenced blocks the Assistant draws itself: a pipeline sketch becomes a diagram. */
@@ -62,6 +63,10 @@ interface EngineCommand {
   access: "read" | "write";
   summary: string;
 }
+/** What the host attaches to one question at most (assistant.ts MAX_ATTACH). */
+const MAX_ATTACH = 8;
+/** Pipelines from earlier in a conversation sent again with a follow-up question. */
+const MAX_EARLIER_PIPELINES = 2;
 interface Attach {
   cmd: string;
   args?: unknown;
@@ -706,7 +711,14 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     // A draft whose import was deleted since can be imported again, so the new chat takes it up.
     const have = last?.imported ? new Set((await pipelines().catch(() => [] as Named[])).map((p) => p.id)) : null;
     const open = last && (!last.imported || !last.imported.pipelines.some((id) => have!.has(id)));
-    const c = await exec<DesignChat>("design.start", { project: project.id ?? undefined, history: s.history, draft: open ? last.draft.id : undefined });
+    // The pipeline on screen and the ones the conversation was about: the designer gets their whole files.
+    const ed = pipelineEditor();
+    const all = await pipelines().catch(() => [] as Named[]);
+    const named = mentionedPipelines(s.history.filter((h) => h.who === "you").map((h) => h.text).join("\n"), all);
+    const about = [...new Set([...discussedPipelines(s.entries), ...named])].filter((id) => all.some((p) => p.id === id));
+    const onScreen = viewing?.pipeline && all.some((p) => p.id === viewing.pipeline) ? viewing.pipeline : undefined;
+    const editing = ed && (ed.pipeline === onScreen || about.includes(ed.pipeline)) && ed.dirty() ? ed.pipeline : undefined;
+    const c = await exec<DesignChat>("design.start", { project: project.id ?? undefined, history: s.history, draft: open ? last.draft.id : undefined, pipelines: about, onScreen, editing });
     s.chat = c.id;
     // Kept on the conversation's latest design marker, so reopening it from History goes back to this chat.
     change(s, (xs) => {
@@ -1180,7 +1192,18 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     const editor = ed && ed.pipeline === viewing?.pipeline && ed.current() ? { pipeline: ed.pipeline, config: ed.current() } : undefined;
     const shown = new Set(here.attach.filter((a) => a.cmd === "work.show").map((a) => (a.args as { id: number }).id));
     const attach: Attach[] = [...here.attach.filter((a) => !(editor && a.cmd === "pipeline.show")), { cmd: "engine.summary" }, { cmd: "engine.attention" }, ...ids.filter((id) => !shown.has(id)).map((id) => ({ cmd: "work.show", args: { id } }))];
-    const context = [here.context, editor ? "It is open in the editor; its config there, with any unsaved changes, is attached as editor.pipeline." : "", await projectContext()].filter(Boolean).join(" ") || undefined;
+    // Pipelines named in the question, then ones this conversation was about, that aren't on screen
+    // go too, whole, so "it" still has its settings from another page. Only ones that still exist;
+    // one place is kept for the host's editor fallback.
+    const all = await pipelines().catch(() => [] as Named[]);
+    const named = mentionedPipelines(q, all);
+    const earlier = [...new Set([...named, ...discussedPipelines(session.current.entries)])]
+      .filter((id) => id !== viewing?.pipeline && all.some((p) => p.id === id))
+      .slice(0, Math.max(0, Math.min(MAX_EARLIER_PIPELINES, MAX_ATTACH - 1 - attach.length)));
+    attach.splice(here.attach.length ? 1 : 0, 0, ...earlier.map((id) => ({ cmd: "pipeline.show", args: { id }, optional: true })));
+    const label = (id: string) => `"${all.find((p) => p.id === id)?.name ?? id}" (id ${id})`;
+    const earlierLine = earlier.length ? `The settings of ${earlier.map(label).join(" and ")}, ${earlier.every((id) => named.includes(id)) ? "named in the question" : "named in the question or discussed earlier in this conversation"}, are attached as pipeline.show.` : "";
+    const context = [here.context, editor ? "It is open in the editor; its config there, with any unsaved changes, is attached as editor.pipeline." : "", earlierLine, await projectContext()].filter(Boolean).join(" ") || undefined;
     await handOff(await askAi({ text: q, attach, context, editor }));
   };
 

@@ -383,6 +383,47 @@ describe("design a pipeline", () => {
     await expect(cmd("design.start", { draft: "../x" })).rejects.toThrow(/draft is a draft's id/);
   });
 
+  it("gives the AI the whole file of the pipelines the conversation is about, and reads any other", async () => {
+    const { dz, cmd } = setup();
+    await cmd("pipeline.import", { yaml: stringifyYaml(goodDoc()), dryRun: false, project: "docs-work" });
+
+    const c = await cmd("design.start", { history: [{ who: "you", text: "Split this pipeline in two" }], pipelines: ["dz", "nope"], editing: "dz" });
+    st.script = [
+      { tool: "read_pipeline", args: { id: "dz" } },
+      { tool: "read_pipeline", args: { id: "nope" } },
+    ];
+    await cmd("design.say", { id: c.id, text: "go" });
+    await dz.idle();
+    const first = st.runs.at(-1)!.prompt;
+    // Steps, prompts and settings, not just the id and name.
+    expect(first).toContain("existing pipeline dz");
+    expect(first).toContain("What is it? {body}");
+    expect(first).toContain("Write the doc: {body}");
+    expect(first).toContain("unsaved changes");
+    expect(first).not.toContain("existing pipeline nope");
+    expect(first.endsWith("The owner's message:\ngo")).toBe(true);
+    const [read, missing] = st.results.map((r) => r.value) as any[];
+    expect(read.id).toBe("dz");
+    expect(read.yaml).toContain("nightShift: 2");
+    expect(read.yaml).toContain("What is it? {body}");
+    expect(missing.error).toMatch(/Couldn't read pipeline nope/);
+
+    // Only on screen: given as context, with a warning not to build on it unasked.
+    const seen = await cmd("design.start", { onScreen: "dz" });
+    await cmd("design.say", { id: seen.id, text: "watch my support channel" });
+    await dz.idle();
+    const screen = st.runs.at(-1)!.prompt;
+    expect(screen).toContain("open on its canvas; it hasn't come up in the conversation");
+    expect(screen).toContain("What is it? {body}");
+    expect(screen).not.toContain("The conversation is about");
+
+    // Started without a pipeline, the conversation stays as it was.
+    const plain = await cmd("design.start");
+    await cmd("design.say", { id: plain.id, text: "hi" });
+    await dz.idle();
+    expect(st.runs.at(-1)!.prompt).toBe("hi");
+  });
+
   it("won't overwrite a file it didn't write", async () => {
     const { dz, home, cmd } = setup();
     fs.mkdirSync(path.join(home, "pipelines"), { recursive: true });

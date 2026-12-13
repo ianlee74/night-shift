@@ -1055,7 +1055,11 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   looking at: pages report the pipeline open on its canvas (and the selected step or trigger) or
   the work item in the inspector through `useViewing`, and the Assistant attaches that pipeline's
   `pipeline.show`, `pipeline.live`, `work.list` and `runs.list`, or the item's `work.show`, with a
-  note naming it. Each ask's provider, model, tokens and cost are written to the host log.
+  note naming it. A plain question also attaches `pipeline.show` (optional, so a pipeline deleted
+  since doesn't fail the ask) for up to two pipelines not on screen: ones named in the question by
+  name or id (`mentionedPipelines`), then ones the conversation's earlier answers were about
+  (`discussedPipelines`, read from each answer's `attached`, `editing` and `item`), both in
+  `src/renderer/assistant/context.ts`, within the attach limit. Each ask's provider, model, tokens and cost are written to the host log.
   With a pipeline's canvas open, the canvas registers itself (`useEditorHandle` in `lib.ts`) and a
   plain question sends `editor: {pipeline, config}`, the config as it is in the editor (unsaved
   changes included), in place of `pipeline.show`. The host then attaches it as `editor.pipeline`
@@ -1134,11 +1138,15 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   instead of `assistant.ask`. That chat is the night-shift-pipeline skill run as an agent with only
   Night Shift's own tools over the MCP bridge (read modules, examples and the catalog; list an
   existing connection's tools (`list_tools`, i.e. `connector.tools`) and the projects (with their
-  repos), connectors, presets and pipelines set up (`list_existing`); write one
+  repos), connectors, presets and pipelines set up (`list_existing`); read an existing pipeline's
+  whole file (`read_pipeline`, i.e. `pipeline.export`, key-shaped values masked); write one
   draft file into `<home>/pipelines`, checked at once with a dry-run `pipeline.import`). The panel
-  calls `design.start` lazily with `{project, history, draft}` (the conversation so far, and the
-  id of a draft written earlier in it, which the new chat may rewrite); the history and the
-  draft's YAML go with its first message, later ones resume the AI session. `design.say` returns
+  calls `design.start` lazily with `{project, history, draft, pipelines, onScreen, editing}` (the
+  conversation so far; the id of a draft written earlier in it, which the new chat may rewrite;
+  the pipelines the conversation's answers were about or the owner named, at most 3; the one open
+  on its canvas, whose file goes as context only unless it is also one of those; and which has
+  unsaved changes in the editor); the history, the draft's YAML and those pipelines' exported files
+  go with its first message, later ones resume the AI session. `design.say` returns
   at once; the panel follows `design.changed` / `design.show` until the reply ends, then adds the
   reply and any notes as entries and the turns to the conversation's AI history. The draft shows
   as a `draft` entry (moved under the reply that checked it); its Import calls `design.import`
