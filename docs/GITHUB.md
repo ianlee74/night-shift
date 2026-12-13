@@ -286,6 +286,12 @@ branch records it, so cancelling the item deletes the branch. It writes `branch`
 and `base` for the steps after it, e.g. an action that calls `create_pr` with
 `head: "{branch}"`.
 
+A branch with no commits that `origin/<base>` doesn't have (the build was told **Go on with no
+change**) isn't pushed: the timeline says "nothing to push" and that branch of the item ends at
+`git-push`, so no `create_pr` runs for it. If `create_pr` is still called for such a branch, it
+fails with "There's nothing to open a pull request for", without retries. Failed GitHub calls
+include the `errors` GitHub sends with a 422, not only its "Validation Failed".
+
 When the build's GitHub connection signs in as a GitHub App, `git-push` first adds
 `Co-authored-by: <app>[bot] <id+<app>[bot]@users.noreply.github.com>` to each commit the remote
 doesn't have yet, so GitHub shows the app beside you. Author, committer and dates stay yours;

@@ -14,9 +14,22 @@ export class GitHubError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** False when trying again can't help (Night Shift then asks you at once instead of retrying). */
+    readonly retry?: boolean,
   ) {
     super(message);
   }
+}
+
+/** GitHub's reason for a failed request: its `message`, plus the `errors` a 422 "Validation Failed" puts the real reason in. */
+export function errorDetail(j: { message?: unknown; errors?: unknown }): string {
+  const why = Array.isArray(j.errors)
+    ? j.errors
+        .map((e) => (typeof e === "string" ? e : e && typeof e === "object" ? ((e as { message?: string }).message ?? [(e as { field?: string }).field, (e as { code?: string }).code].filter(Boolean).join(" ")) : ""))
+        .filter(Boolean)
+    : [];
+  const message = typeof j.message === "string" ? j.message : "";
+  return [message, why.length ? `(${why.join("; ")})` : ""].filter(Boolean).join(" ").slice(0, 400);
 }
 
 /** GitHub's rate limits are split by API: search, GraphQL, and the rest of REST ("core"). */
@@ -545,8 +558,8 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     if (!res.ok) {
       let detail = "";
       try {
-        const j = (await res.json()) as { message?: string };
-        if (j.message) detail = `: ${j.message.slice(0, 200)}`;
+        const why = errorDetail((await res.json()) as { message?: unknown; errors?: unknown });
+        if (why) detail = `: ${why}`;
       } catch {}
       throw new GitHubError(`GitHub ${res.status} for ${method} ${path.split("?")[0]}${detail}`, res.status);
     }
@@ -943,6 +956,11 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
         title: o.title,
         body: o.body,
         draft: !!o.draft,
+      }).catch((e: unknown) => {
+        // A branch with nothing on it that the base doesn't have: no retry will change that.
+        if (e instanceof GitHubError && e.status === 422 && /no commits between/i.test(e.message))
+          throw new GitHubError(`There's nothing to open a pull request for: ${o.head} has no commits that ${o.base} doesn't have (${e.message})`, 422, false);
+        throw e;
       });
       return { number: pr.number, url: pr.html_url };
     },

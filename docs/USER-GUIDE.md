@@ -1243,6 +1243,10 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **Retries:** a failing step waits and runs again: the step's `retries` if set, else the
   pipeline's **Retries** (default 60 then 600 seconds). After the last, it takes its `error`
   output, with the reason in `{error}`. An empty list means no retries.
+- **Errors a retry can't fix** skip the retries and take `error` at once. Today that is a pull
+  request from a branch with no commits the base doesn't have.
+- **GitHub's reason:** a failed GitHub call shows the reason GitHub gave, e.g. "Validation Failed
+  (No commits between main and night-shift/12-fix)", not just "Validation Failed".
 - A provider that is out of quota, signed out, paused or held by a budget is **not** a failure:
   the step waits and tries again later without using a retry.
 - **Unwired `error`:** the item comes to Needs you (**Retry** or **Stop branch**).
@@ -1328,6 +1332,10 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 git workspace (or a worktree the project required) in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
 as an action calling `create_pr` with `head: "{branch}"`. Cancelling the item deletes a branch the
 push created. Pushing uses this PC's own git credentials, so the commits are yours.
+When the branch has no commits its base doesn't have (you chose **Go on with no change**, or a
+worktree the project required changed nothing), there's nothing to push or open a pull request
+for: `git-push` pushes nothing, the timeline says "nothing to push", and that branch of the item
+ends there, without following any line. With no other branch still going, the item is done.
 
 **Following a pull request:** use a monitor on `get_pr` (see Monitor above). **Merging** is a
 `merge_pr` action; put an Ask me before it to approve each merge. `merge_pr` merges only when
@@ -2135,7 +2143,8 @@ tiles; pick a tile to change it in the panel beside them:
     without a git workspace of its own still gets a worktree (except one that reads the repo's local
     checkout), of the item's repo (its `repo` field)
     or else the project's first repo. All such steps of one item share that worktree and its
-    branch, a step that makes no change goes on, and `git-push` pushes it. It needs a repo under
+    branch, a step that makes no change goes on, and `git-push` pushes it (or, with no commits,
+    ends the branch: see [Git workspaces](#git-workspaces-and-git-push)). It needs a repo under
     **Code** with at least **Branch** access; with no repos, the pipeline check says so. Off, only
     steps with a git workspace get a worktree and other agent runs get an empty folder.
     **Where they're made**: **In the app's default folder** (the default; it shows where that

@@ -85,6 +85,13 @@ export async function commitLeftovers(ws: GitWorkspace, message: string): Promis
   return { head, ahead, conflicts };
 }
 
+/** How many commits the branch has that the base doesn't, or null when git can't tell (no remote base to compare with). */
+export async function aheadOfBase(ws: GitWorkspace): Promise<number | null> {
+  const r = await run("git", ["-C", ws.dir, "rev-list", "--count", `origin/${ws.base}..HEAD`], { timeoutMs: 60_000 });
+  const n = Number(r.stdout.trim());
+  return r.code === 0 && Number.isFinite(n) ? n : null;
+}
+
 export interface CoAuthor {
   name: string;
   email: string;

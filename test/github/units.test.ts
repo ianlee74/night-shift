@@ -105,6 +105,22 @@ describe("GitHub releases", () => {
   });
 });
 
+describe("GitHub errors", () => {
+  it("say the reason a 422 gives in its errors, and a pull request from a branch with no commits isn't worth retrying", async () => {
+    const { gh } = client(() => json({ message: "Validation Failed", errors: [{ resource: "PullRequest", code: "custom", message: "No commits between main and ns/1-fix" }] }, 422));
+    const e = await (await gh).createPR(R, { head: "ns/1-fix", base: "main", title: "Fix", body: "" }).catch((x) => x);
+    expect(e.message).toBe("There's nothing to open a pull request for: ns/1-fix has no commits that main doesn't have (GitHub 422 for POST /repos/o/game/pulls: Validation Failed (No commits between main and ns/1-fix))");
+    expect(e.retry).toBe(false);
+  });
+
+  it("keep other 422s retryable, naming the field and code when there's no message", async () => {
+    const { gh } = client(() => json({ message: "Validation Failed", errors: [{ resource: "PullRequest", field: "head", code: "invalid" }] }, 422));
+    const e = await (await gh).createPR(R, { head: "ns/1-fix", base: "main", title: "Fix", body: "" }).catch((x) => x);
+    expect(e.message).toBe("GitHub 422 for POST /repos/o/game/pulls: Validation Failed (head invalid)");
+    expect(e.retry).toBeUndefined();
+  });
+});
+
 describe("GitHub client limits", () => {
   it("runs search calls one at a time", async () => {
     let active = 0;

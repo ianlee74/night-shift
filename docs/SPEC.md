@@ -229,6 +229,8 @@ question) always comes to Needs you; only a function or script that returns the 
 - **Retries:** each failure waits `retries[i]` seconds (the step's, else the pipeline's; default
   60, then 600) and runs again; after the last, the item takes the step's `error` output, with the
   reason in `{error}`.
+  - An error with `retry: false` (a `GitHubError` from `create_pr` when GitHub says there are no
+    commits between base and head) skips the retries and takes `error` at once.
   - A provider that is blocked (`usage_limit`, `signed_out`, paused, or over a budget) is not a
     failure. The step is held and tried again later.
 - **Needs you** holds one branch:
@@ -673,7 +675,7 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `claude-code`, `codex`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
 | `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
-| `git-push` | action | Pushes the branch a git build made, never forcing. |
+| `git-push` | action | Pushes the branch a git build made, never forcing. A branch with no commits beyond `origin/<base>` isn't pushed: the step returns `{kind: "end"}` and that branch of the item ends without following a line. |
 | `mark-blocked` | action | For items a `blockable` connector's trigger took: optionally `link_issues` (`blocked_by`), then reads `impl.blockers(ref)`; open blockers set the `seen` marker and output `blocked`, else `not blocked`. |
 
 **Samples** (`samples/*.yaml`, `src/core/samples.ts`, `ns example list|show|add`): one pipeline file

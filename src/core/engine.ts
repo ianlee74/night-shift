@@ -10,7 +10,7 @@ import { AiGateway, ProviderBlocked, type CallMeta, type RouteReq } from "./ai.j
 import { BRIDGE_SERVER, Bridges, type OwnTools } from "./bridge.js";
 import type { BridgeTool } from "../bridge/mcp.js";
 import { runSandboxed } from "./sandbox.js";
-import { commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, prepareGitWorkspace, pushBranch, removeGitWorkspace, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
+import { aheadOfBase, commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, prepareGitWorkspace, pushBranch, removeGitWorkspace, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
 import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
 import type { ProjectConfig } from "./config.js";
 import { Backups, projectFiles, runBackup } from "./backup.js";
@@ -84,7 +84,9 @@ const LIVE = ["ready", "running", "paused", "needs_you", "joined"];
 type StepOut =
   | { kind: "output"; output: string; fields?: Record<string, unknown>; result?: unknown; note?: string }
   | { kind: "wait"; sec: number; result?: unknown; reason?: string }
-  | { kind: "needs"; type: NeedsType; question: string; choices?: string[]; actions?: ProposedAction[]; result?: unknown };
+  | { kind: "needs"; type: NeedsType; question: string; choices?: string[]; actions?: ProposedAction[]; result?: unknown }
+  /** The branch ends here, without following any line (`git-push` with nothing to push). */
+  | { kind: "end"; note: string; result?: unknown };
 
 /** Whose question it is: an Ask me step, an AI that couldn't decide, an error, a module function, a returning schedule key. */
 type NeedsType = "ask" | "decide" | "error" | "fn" | "repeat" | "trust";
@@ -1314,6 +1316,11 @@ ${shape}`,
     const conn = ws && holder ? { connector: ws.connector ?? (holder.workspace as { connector: string } | undefined)?.connector } : undefined;
     if (!ws || !conn?.connector) throw new Error("There's no git branch to push: an AI Work step with a git workspace has to run first");
     needAccess(this.projectOf(w.pipeline), conn.connector!, ws.repo, "push", "push a branch");
+    // The AI work made no commit (you chose "Go on with no change"): there's nothing to push or open a pull request for.
+    if ((await aheadOfBase(ws)) === 0) {
+      this.runs.noteInput(sr, { push: { repo: ws.repo, branch: ws.branch, dir: ws.dir } });
+      return { kind: "end", note: `nothing to push: ${ws.branch} has no commits that ${ws.base} doesn't have, so this branch ends here`, result: { pushed: false, branch: ws.branch, base: ws.base } };
+    }
     this.runs.noteInput(sr, { push: { repo: ws.repo, branch: ws.branch, dir: ws.dir } });
     // Signed in as a GitHub App: commits stay yours, crediting the app's bot as co-author.
     const co = (await this.gateway.callAsOwner(conn.connector!, "co_author", {}, w.id, w.pipeline, sr).catch(() => null)) as CoAuthor | null;
@@ -1544,6 +1551,16 @@ ${shape}`,
     }
     const b = this.runs.branch(branchId)!;
     const w = this.store.work(b.work_id)!;
+    if (out.kind === "end") {
+      this.store.tx(() => {
+        this.runs.endStep(sr, { status: "ok", result: out.result });
+        this.store.event(w.id, "step", `${step.name}: ${out.note}`);
+        this.store.consumeAnswers(w.id, `branch:${branchId}` as Stage);
+        this.runs.setBranch(branchId, { status: "done", token: null, reason: null });
+      });
+      this.settle(w.id);
+      return;
+    }
     if (out.kind === "wait") {
       this.store.tx(() => {
         this.runs.endStep(sr, { status: "waiting", result: out.result });
@@ -1643,7 +1660,8 @@ ${shape}`,
       });
       return;
     }
-    const delays = step.retries ?? g.retries ?? [60, 600];
+    // An error that says trying again can't help (a pull request from a branch with no commits) comes to you at once.
+    const delays = (e as { retry?: boolean }).retry === false ? [] : (step.retries ?? g.retries ?? [60, 600]);
     const attempts = b.attempts + 1;
     this.store.tx(() => {
       if (attempts <= delays.length) {
@@ -1653,7 +1671,7 @@ ${shape}`,
       } else {
         this.runs.setBranch(branchId, { token: null, attempts, reason: msg });
         this.runs.setFields(w.id, { error: msg });
-        this.store.event(w.id, "error", `${step.name} failed after ${attempts} tries: ${msg}`);
+        this.store.event(w.id, "error", attempts === 1 ? `${step.name} failed: ${msg}` : `${step.name} failed after ${attempts} tries: ${msg}`);
         this.route(w, this.runs.branch(branchId)!, step, ERROR);
       }
     });

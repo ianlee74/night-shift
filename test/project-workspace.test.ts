@@ -256,10 +256,10 @@ describe("a project's workspace in the engine", () => {
     expect((await t.call("project.preview", { id: "hl" })).env).toEqual(["MODE=test", "TOKEN=•••• (secret)"]);
   });
 
-  it("asks when a git step makes no change, sends a written answer back to the agent, and goes on when told to", async () => {
+  it("asks when a git step makes no change, sends a written answer back to the agent, and goes on when told to; push then ends the branch", async () => {
     const t = await setup();
     // No setup command: its file would be a change.
-    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/" } }) } });
+    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "push", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt"), branchPrefix: "ns/" } }) } });
     const p = t.s.getConfig("pipeline", "fix")!;
     await t.call("pipeline.put", { config: { ...p, steps: p.steps.map((x: any) => (x.id === "build" ? { ...x, prompt: "Only read the code" } : x)) } });
     const id = t.e.testItem("fix", undefined, { title: "Research" });
@@ -285,6 +285,14 @@ describe("a project's workspace in the engine", () => {
     const open = t.s.listNeeds({ open: true, workId: id }).map((n) => n.question).join("\n");
     expect(open).not.toMatch(/made no change/);
     expect(t.s.timeline(id).map((e: any) => e.text)).toContain("Build → done");
+
+    // With no commit there's nothing to push or open a pull request for: the branch ends at the push and the item is done.
+    const branch = git(runs[0]!.cwd, "rev-parse", "--abbrev-ref", "HEAD");
+    t.e.release({ pipeline: "fix", step: "push" });
+    await t.settle(3);
+    expect(t.s.timeline(id).map((e: any) => e.text).join("\n")).toMatch(/Push: nothing to push: ns\/\d+-test-research has no commits that main doesn't have/);
+    expect(git(t.checkout, "ls-remote", "origin", branch)).toBe("");
+    expect(t.s.work(id)!.stage).toBe("done");
   });
 
   it("builds after a no-change question when the answer says what to do", async () => {
