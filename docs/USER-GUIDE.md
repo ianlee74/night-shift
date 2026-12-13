@@ -223,9 +223,15 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
 
 - Filter chips: **All**, **Active**, **Needs you**, **Running** (a step is running for it now),
   **Waiting** (active, but queued, held, paused or waiting a while), **Failed**, **Done**.
-- The search box matches title, id, kind and step. **Pipeline** and **Stage** dropdowns narrow
-  further.
-- Columns: **#**, **Title**, **Pipeline**, **Stage**, **Step** (the step it is at, or the last one
+- The search box matches title, id, reference, kind and step in the rows the page has loaded (the
+  newest 500). Type `ref:1234` to find work by its reference instead: it matches exactly (`1234`
+  or `#1234` finds issue or PR 1234, `ref:v1.2.3` a release tag, `ref:owner/repo#1234` the full
+  reference), never a Night Shift id, and it searches all history, including items that link to
+  that reference. **Pipeline** and **Stage** dropdowns narrow further.
+- Columns: **#**, **Ref** (the number people know it by in its source: the GitHub issue or pull
+  request number, the release tag, the Azure DevOps work item `#N` or pull request `!N`, the
+  Freshdesk ticket number; it links to the source, and is empty for scheduled, Slack, folder and
+  test items), **Title**, **Pipeline**, **Stage**, **Step** (the step it is at, or the last one
   it ran), **Age** (time in its current state), **Run time** (how long its steps have run, added
   up; it keeps counting while a step runs, and time waiting on you or on a timer doesn't count) and
   **Cost** (what its AI calls have cost so far).
@@ -233,7 +239,8 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
 
 ### An item's page
 
-The header shows its id, where it came from and its title. A dim line under it names its pipeline
+The header shows its id, its reference in the source (a link to it, like `#204`), where it came
+from and its title. A dim line under it names its pipeline
 and project, the time it has been in its stage ("6m so far", or "waiting on you") and where each
 live branch is ("at implement (running)").
 
@@ -2508,6 +2515,7 @@ Everything in the app is also available as `ns`. `ns help` lists the commands; t
 ns status
 ns overview
 ns work list --active
+ns work list --ref 1234          # work for issue or PR 1234 (or a release tag), in all history
 ns work show 42
 ns work step 310                 # one step run in full
 ns work release 77               # let a paused branch go on

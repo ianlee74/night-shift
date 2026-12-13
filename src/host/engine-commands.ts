@@ -25,6 +25,7 @@ import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
 import { fillSample, SAMPLES } from "../core/samples.js";
 import { atLeast } from "../core/projects.js";
 import { freeId } from "../shared/ids.js";
+import { itemRef, normRef, safeJson } from "../shared/reference.js";
 import type { SampleAdded, SampleInfo } from "../shared/samples.js";
 import { seedWorkspace, type SeedPipeline, type Workspace } from "../shared/workspace.js";
 import type { Capability, Price, ToolDef } from "../sdk/index.js";
@@ -734,10 +735,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "work.list": {
       access: "read",
-      summary: "Lists work items (filters: pipeline, stage, active).",
-      run: (a: { pipeline?: string; stage?: string; active?: boolean; limit?: number }) =>
-        s.listWork({ pipeline: a.pipeline ? resolve("pipeline", a.pipeline) : undefined, stage: a.stage, active: a.active, limit: a.limit }).map((w) => ({
+      summary: "Lists work items (filters: pipeline, stage, active, ref).",
+      run: (a: { pipeline?: string; stage?: string; active?: boolean; limit?: number; ref?: string }) =>
+        s.listWork({ pipeline: a.pipeline ? resolve("pipeline", a.pipeline) : undefined, stage: a.stage, active: a.active, limit: a.limit, ref: a.ref ? normRef(String(a.ref)) : undefined }).map((w) => ({
           id: w.id,
+          ref: itemRef({ connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url, data: safeJson(w.origin_data) }),
           pipeline: w.pipeline,
           stage: w.stage,
           title: w.title,
@@ -888,7 +890,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: (a: { all?: boolean }) =>
         s.listNeeds({ open: !a.all }).map((n) => {
           const w = s.work(n.work_id);
-          return { ...n, kind: n.worker.split(":")[0], step: n.worker.split(":").slice(1).join(":"), choices: n.choices ? JSON.parse(n.choices) : null, workTitle: w?.title, pipeline: w?.pipeline, ask: n.status === "open" ? e.askDetails(n.id) : null, actions: s.actions(n.id).map((x) => ({ ...x, input: JSON.parse(x.input) })) };
+          return { ...n, kind: n.worker.split(":")[0], step: n.worker.split(":").slice(1).join(":"), choices: n.choices ? JSON.parse(n.choices) : null, workTitle: w?.title, workRef: w ? itemRef({ connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url, data: safeJson(w.origin_data) }) : null, pipeline: w?.pipeline, ask: n.status === "open" ? e.askDetails(n.id) : null, actions: s.actions(n.id).map((x) => ({ ...x, input: JSON.parse(x.input) })) };
         }),
     },
     "needs.answer": {

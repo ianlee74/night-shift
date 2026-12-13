@@ -8,6 +8,7 @@ import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { dispatch } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
+import { workCommands } from "../src/host/work-commands.js";
 import { PipelineConfig } from "../src/core/graph.js";
 import { defineConnector, defineFunction, defineProvider } from "../src/sdk/index.js";
 import type { RunsList, UsageSummary, WorkGrid } from "../src/shared/ui.js";
@@ -220,5 +221,48 @@ describe("work.list", () => {
     work("a", "building", HOUR);
     const [w] = await call<{ stageSince: number; createdAt: number }[]>("work.list");
     expect(w!.stageSince).toBe(T0 - HOUR);
+  });
+
+  const mk = (s: ReturnType<typeof setup>["s"], pipeline: string, title: string, ref: string, data?: unknown, url?: string) =>
+    s.createWork({ pipeline, origin: { connector: "github", ref, url, data }, title, triageWorker: "" });
+
+  it("returns the reference and filters by it across the whole history", async () => {
+    const { call, s, e, table } = setup();
+    const a = mk(s, "main", "old", "o/r#1234", { kind: "issue", number: 1234 }, "https://x/1234");
+    mk(s, "main", "other", "o/r#12345", { kind: "issue", number: 12345 });
+    mk(s, "main", "sched", "daily@170000");
+    const b = mk(s, "side", "pr", "o/r#7", { kind: "pr", number: 7 });
+    s.addLink(b, { connector: "github", ref: "o/r#1234", role: "related" } as never);
+    const rel = mk(s, "main", "rel", "o/r/releases/9", { kind: "release", tag: "v1.2.3" });
+    const all = await call<{ id: number; ref: { label: string; url?: string } | null }[]>("work.list");
+    expect(all.find((x) => x.id === a)!.ref).toMatchObject({ label: "#1234", url: "https://x/1234" });
+    expect(all.filter((x) => x.ref === null)).toHaveLength(1);
+    // limit 2 would hide the oldest item, but the filter runs first.
+    const found = await call<{ id: number }[]>("work.list", { ref: "#1234", limit: 2 });
+    expect(found.map((x) => x.id).sort()).toEqual([a, b].sort());
+    expect((await call<{ id: number }[]>("work.list", { ref: "v1.2.3" })).map((x) => x.id)).toEqual([rel]);
+    expect((await call<{ id: number }[]>("work.list", { ref: "1234", pipeline: "side" })).map((x) => x.id)).toEqual([b]);
+    // A Night Shift id is not a reference; wildcards mean nothing.
+    expect(await call("work.list", { ref: "2" })).toHaveLength(0);
+    expect(await call("work.list", { ref: "%" })).toHaveLength(0);
+    expect(await call("work.list", { ref: "12_4" })).toHaveLength(0);
+    const led = await dispatch({ ...table, ...workCommands({ engine: e }) }, "work.ledger", { ref: "1234" }, { origin: "ui" });
+    expect(led.ok && (led.result as { id: number }[]).map((x) => x.id).sort()).toEqual([a, b].sort());
+  });
+
+  it("survives a row with invalid links JSON", async () => {
+    const { call, s } = setup();
+    const a = mk(s, "main", "x", "o/r#5", { number: 5 });
+    s.db.prepare("UPDATE work SET links = 'not json', origin_data = '{bad' WHERE id = ?").run(a);
+    expect(await call("work.list", { ref: "99" })).toHaveLength(0);
+    expect((await call<{ id: number }[]>("work.list", { ref: "5" })).map((x) => x.id)).toEqual([a]);
+  });
+
+  it("needs.list returns the work reference", async () => {
+    const { call, s } = setup();
+    const a = mk(s, "main", "x", "o/r#5", { number: 5 });
+    s.db.prepare("INSERT INTO needs (work_id, stage, worker, question, status, created_at) VALUES (?, 'needs_you', 'approval:x', 'ok?', 'open', ?)").run(a, T0);
+    const [n] = await call<{ workRef: { label: string } | null }[]>("needs.list");
+    expect(n!.workRef?.label).toBe("#5");
   });
 });

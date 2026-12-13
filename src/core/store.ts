@@ -463,9 +463,27 @@ export class Store {
     return this.db.prepare("SELECT * FROM work WHERE id = ?").get(id) as WorkRow | undefined;
   }
 
-  listWork(f: { pipeline?: string; stage?: string; active?: boolean; limit?: number } = {}): WorkRow[] {
+  listWork(f: { pipeline?: string; stage?: string; active?: boolean; limit?: number; ref?: string } = {}): WorkRow[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
+    if (f.ref) {
+      const v = f.ref;
+      const digits = /^\d+$/.test(v);
+      // The same rules as refStringMatches, on a column expression; every value is a bound parameter.
+      const tests = (col: string, tag: string | null) => {
+        const parts = [`lower(${col}) = ?`];
+        const a: string[] = [v];
+        if (digits) (parts.push(`lower(substr(${col}, -length(?) - 1)) IN ('#' || ?, '!' || ?)`), a.push(v, v, v));
+        if (tag) (parts.push(`lower(${tag}) = ?`), a.push(v));
+        return { sql: parts.join(" OR "), a };
+      };
+      const o = tests("origin_ref", "CASE WHEN json_valid(origin_data) THEN json_extract(origin_data, '$.tag') END");
+      const l = tests("json_extract(CASE WHEN json_valid(l.value) THEN l.value ELSE '{}' END, '$.ref')", null);
+      where.push(
+        `((${o.sql}) OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(links) THEN links ELSE '[]' END) l WHERE ${l.sql}))`,
+      );
+      args.push(...o.a, ...l.a);
+    }
     if (f.pipeline) (where.push("pipeline = ?"), args.push(f.pipeline));
     if (f.stage) (where.push("stage = ?"), args.push(f.stage));
     if (f.active) where.push("stage NOT IN ('done','failed','cancelled')");
