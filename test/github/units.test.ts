@@ -81,6 +81,30 @@ function client(handler: Handler, clock = { t: 1_000_000 }) {
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
+describe("GitHub releases", () => {
+  const release = {
+    id: 1, tag_name: "v1", name: null, body: null, html_url: "https://gh.test/v1", published_at: "2026-01-01T00:00:00Z",
+    draft: false, prerelease: false, author: { login: "maintainer" },
+    assets: [{ name: "app.zip", browser_download_url: "https://gh.test/app.zip", size: 123 }],
+  };
+
+  it("filters drafts and prereleases across pages and sorts by publication", async () => {
+    const { gh } = client((url) => json(url.endsWith("&page=1")
+      ? Array(100).fill({ ...release, draft: true })
+      : [release, { ...release, id: 2, prerelease: true, published_at: "2026-02-01T00:00:00Z" }, { ...release, published_at: null }]));
+    expect((await (await gh).listReleases(R, false)).map((r) => r.id)).toEqual([1]);
+    expect((await (await gh).listReleases(R, true)).map((r) => r.id)).toEqual([2, 1]);
+  });
+
+  it("queries latest or an encoded tag and maps notes and downloads", async () => {
+    const { gh, seen } = client(() => json(release));
+    const g = await gh;
+    expect(await g.getRelease(R)).toMatchObject({ title: "v1", body: "", assets: [{ name: "app.zip", url: "https://gh.test/app.zip", size: 123 }] });
+    await g.getRelease(R, "build/v1+2");
+    expect(seen.map((s) => s.url)).toEqual(["https://gh.test/repos/o/game/releases/latest", "https://gh.test/repos/o/game/releases/tags/build%2Fv1%2B2"]);
+  });
+});
+
 describe("GitHub client limits", () => {
   it("runs search calls one at a time", async () => {
     let active = 0;

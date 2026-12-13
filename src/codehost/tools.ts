@@ -12,8 +12,8 @@ import type { ToolDef } from "../sdk/index.js";
  * - Refs name an issue or a pull request; each host has its own forms and reads them back.
  *
  * The engine relies on `repos`, `repo_info`, `account_repos`, `co_author` and `delete_branch`
- * (git workspaces, `git-push`, the Projects page); `CODE_HOST_TOOLS` is the whole list, and a test
- * checks that every code host has exactly these tools with these inputs.
+ * (git workspaces, `git-push`, the Projects page); `CODE_HOST_TOOLS` lists the common tools, and a test
+ * checks that every code host has these tools with these inputs.
  */
 
 /** How far a project's steps may go in one of its repos. Each level includes the ones before it. */

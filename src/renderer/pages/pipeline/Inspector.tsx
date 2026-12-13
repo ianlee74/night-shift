@@ -866,6 +866,8 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
             ? "It's checking now."
             : null;
   // A connector whose query has a search designer (a code host) gets it in place of the plain form.
+  const githubMode = conn?.type === "github" && qs?.properties?.mode;
+  const releases = githubMode && (t.query as { mode?: string } | undefined)?.mode === "releases";
   const searchKey = Object.entries(qs?.properties ?? {}).find(([, p]) => p.widget === "code-search" || p.widget === "github-search")?.[0] ?? null;
   // Older triggers named one `label` and a `repos` list beside the search: they fold into the
   // search, and the old `queue`/`prs` switches (no longer read) go, the first time it's edited.
@@ -928,9 +930,16 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
             <ConnectorSelect value={t.connector} connectors={ctx.connectors} onChange={(connector) => set({ connector, query: undefined })} />
           </Field>
         )}
+        {t.kind === "connector" && githubMode && (
+          <SchemaForm
+            schema={{ type: "object", properties: { mode: githubMode } }}
+            value={t.query ?? {}}
+            onChange={(query) => set({ query })}
+          />
+        )}
       </fieldset>
       {/* Outside the fieldset, so Matches now can be checked in Live too; the designer itself is read-only there. */}
-      {t.kind === "connector" && conn && searchKey && (
+      {t.kind === "connector" && conn && searchKey && !releases && (
         <GitHubSearch
           key={`${t.id}:${t.connector}`}
           value={searchOf(t.query)}
@@ -951,7 +960,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
             {conn && searchKey && qs?.properties && Object.keys(qs.properties).length > 1 && (
               // The query's other settings, beside the search designer (e.g. Azure DevOps' WIQL condition).
               <SchemaForm
-                schema={{ ...qs, properties: Object.fromEntries(Object.entries(qs.properties).filter(([k]) => k !== searchKey)) }}
+                schema={{ ...qs, properties: Object.fromEntries(Object.entries(qs.properties).filter(([k]) => k !== searchKey && !(githubMode && k === "mode") && (!releases || (k !== "sort" && k !== "priorityLabels")))) }}
                 value={withoutLegacy(t.query)}
                 onChange={(rest) => set({ query: { ...(rest as object), [searchKey]: searchOf(t.query) } })}
               />
@@ -975,15 +984,17 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                 </select>
               </Field>
             )}
-            <Field label="When an item it took changes">
-              <select value={t.changedItems ?? ""} onChange={(e) => set({ changedItems: (e.target.value || undefined) as Trigger["changedItems"] })}>
-                <option value="">The connection's default</option>
-                <option value="ignore">Ignore it</option>
-                <option value="new">Start a new item</option>
-                <option value="append">Add it to the item</option>
-              </select>
-            </Field>
-            {conn && ctx.wholeResults?.(conn.type) && (
+            {!releases && (
+              <Field label="When an item it took changes">
+                <select value={t.changedItems ?? ""} onChange={(e) => set({ changedItems: (e.target.value || undefined) as Trigger["changedItems"] })}>
+                  <option value="">The connection's default</option>
+                  <option value="ignore">Ignore it</option>
+                  <option value="new">Start a new item</option>
+                  <option value="append">Add it to the item</option>
+                </select>
+              </Field>
+            )}
+            {conn && !releases && ctx.wholeResults?.(conn.type) && (
               <Field label="When an item comes back" help="An item this trigger took that leaves its search (for two checks in a row) and later matches it again, e.g. after its label is removed and added back.">
                 <select value={t.whenBack ?? "new"} onChange={(e) => set({ whenBack: e.target.value === "new" ? undefined : (e.target.value as Trigger["whenBack"]) })}>
                   <option value="new">Run it again as a new item</option>
@@ -991,7 +1002,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                 </select>
               </Field>
             )}
-            {conn && ctx.trustGate?.(conn.type) && (
+            {conn && !releases && ctx.trustGate?.(conn.type) && (
               <Field label="From people who can't write to the repo" help="An item opened by someone without write access to its repo, and not labelled by someone who has it. Left as it is, they are skipped in a public repo and taken in a private one. A skipped item is taken later if a person who can write labels it.">
                 <select value={t.untrusted ?? ""} onChange={(e) => set({ untrusted: (e.target.value || undefined) as Trigger["untrusted"] })} data-testid="untrusted">
                   <option value="">Skip them in a public repo, take them in a private one</option>

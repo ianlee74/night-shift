@@ -34,6 +34,41 @@ async function connector(config: Record<string, unknown> = {}, secrets: Record<s
   return { impl, logs, poll: async (q: unknown) => (await impl.intake!.poll(q, null)).items as IntakeItem[] };
 }
 
+describe("GitHub release intake and actions", () => {
+  const release = (id: number) => ({
+    id, repo: A, title: "Build " + id, tag: "v" + id, url: "https://example.org/" + id, body: "notes",
+    author: "dev", prerelease: false, assets: [], published_at: "2026-01-01T00:00:00Z",
+  });
+
+  it("baselines each scope, delivers new IDs oldest first and ignores edits", async () => {
+    let rows = [release(1)];
+    setGitHubFactoryForTests(() => ({ ...f.asGitHub(), listReleases: async () => [...rows] }));
+    const { impl } = await connector();
+    const q = { mode: "releases", repo: A };
+    const first = await impl.intake!.poll(q, null);
+    expect(first.items).toEqual([]);
+    rows = [release(3), release(2), { ...release(1), body: "edited" }];
+    const next = await impl.intake!.poll(q, first.cursor);
+    expect(next.items.map((i) => i.ref)).toEqual(["o/app/releases/2", "o/app/releases/3"]);
+    expect(next.items[0]).toMatchObject({ body: "notes", data: { kind: "release", repo: A, tag: "v2" } });
+    expect((await impl.intake!.poll(q, next.cursor)).items).toEqual([]);
+    expect((await impl.intake!.poll({ ...q, includePrereleases: true }, first.cursor)).items).toEqual([]);
+    await expect(impl.intake!.poll({ ...q, repo: "else/where" }, null)).rejects.toThrow(/project/);
+  });
+
+  it("uses the default repository, forwards query options and respects project boundaries", async () => {
+    setGitHubFactoryForTests(() => ({
+      ...f.asGitHub(),
+      listReleases: async (repo, include) => repo === A && include ? [release(2), release(1)] : [],
+      getRelease: async (repo, tag) => ({ ...release(1), repo, tag: tag ?? "latest" }),
+    }));
+    const { impl } = await connector();
+    expect(await impl.call("list_releases", { includePrereleases: true, limit: 1 })).toEqual([release(2)]);
+    expect(await impl.call("get_release", { repo: B, tag: "v2" })).toMatchObject({ repo: B, tag: "v2" });
+    for (const tool of ["list_releases", "get_release"]) await expect(impl.call(tool, { repo: "else/where" })).rejects.toThrow(/project/);
+  });
+});
+
 describe("GitHub connector intake", () => {
   it("says a check is complete only when no repo's search was cut off", async () => {
     const { impl } = await connector();

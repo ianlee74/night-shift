@@ -6,12 +6,42 @@ built-in `git-push` action, and two example pipelines. They replace the old GitH
 Repos, labels and prompts are all config.
 
 The connector is one of two **code hosts**: Azure DevOps ([AZURE-DEVOPS.md](AZURE-DEVOPS.md)) has
-the same tools, inputs and result shapes (`src/codehost/tools.ts`), so everything below about git
+the same core tools, inputs and result shapes (`src/codehost/tools.ts`), so everything below about git
 workspaces, `git-push`, following PRs and the examples works with an Azure DevOps connection too.
 
 The connector type is `blockable`: its instance has `blockers(ref)` (the issue's open `blocked_by`
 links), so the built-in **Mark blocked** action can end an item and have its trigger run it again once
 its blockers are closed (see the user guide, "Blocked items").
+
+## Published releases
+
+In a **Watch a connection** trigger, select GitHub, then choose **Published releases** under
+**Watch for**. Enter a repository as `owner/name` or use the project's default.
+
+```yaml
+kind: connector
+id: published
+connector: github
+query: { mode: releases, repo: ianlee74/night-shift, includePrereleases: false }
+intervalSec: 300
+```
+
+The first successful check records existing release IDs. Later checks create one item per
+newly published release, oldest first. Changing the repository or prerelease setting starts a
+fresh baseline. Edits to release notes do not start new work. Drafts never qualify. Publication
+is the signal, so assets added later may be missing. Use `get_release` to refresh the details.
+
+The item has the release title (or tag), notes as its body, and the GitHub release URL.
+Use `{data.tag}`, `{data.repo}`, `{data.published_at}` and `{data.prerelease}` in later steps.
+Each entry in `data.assets` has a name, download URL (`url`) and size in bytes. Release items
+cannot receive issue replies or use issue blockers.
+
+Two GitHub-specific read actions use the same repository scope and require Contents read access.
+
+- `list_releases` accepts `repo`, optional `includePrereleases` and optional `limit` (1–2,000).
+  It returns published releases newest first. Both listing and polling scan up to 2,000 API entries.
+- `get_release` accepts `repo` and an optional exact `tag`. Omit the tag for GitHub's latest stable
+  release, which can differ from the most recently published one.
 
 ## Reporting from the app (`/report`)
 

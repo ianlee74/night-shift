@@ -1385,9 +1385,24 @@ looked up once the connector is saved; a type missing from some projects says wh
 **Merge method** (`merge`, `squash` or `rebase`). Pushing from a git workspace uses this PC's git
 credentials, as with GitHub; `co_author` is always empty, so `git-push` adds no co-author.
 
+### GitHub releases
+
+To start a pipeline when a release is published, choose **Watch a connection**, select GitHub,
+then set **Watch for** to **Published releases**. Enter the repository as `owner/name` or
+leave it blank for the project's default repository. The connection needs Contents read access.
+
+The first check records existing releases. Later checks start one item per new release with
+the release notes as its body. Use `{data.tag}` and `{url}` in a notification. Drafts are always
+excluded. Turn on **Include prereleases** to watch preview builds too. Changing that option
+or the repository resets the baseline. Publication can happen before all downloads are ready.
+
+For an on-demand lookup, use **get_release** with a tag or leave it blank for GitHub's latest
+stable release. Use **list_releases** for a list ordered by publication date, newest first.
+Both return release notes and download links. See [GitHub](GITHUB.md#published-releases).
+
 ### Code hosts: GitHub and Azure DevOps
 
-GitHub and Azure DevOps connections are both **code hosts**: they have the same tools, with the
+GitHub and Azure DevOps connections are both **code hosts**: they share core tools, with the
 same inputs and the same result fields, and both can be a project's repos and a git workspace's
 connection. A pipeline built on one moves to the other by pointing its triggers, actions, grants
 and git workspaces at the other connection (and its repos at the other host's repos); rules on

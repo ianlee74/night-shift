@@ -157,7 +157,7 @@ Its tools depend on the connection's settings: list them with `ns connector tool
 
 ### `github`: GitHub
 
-A GitHub account: issues matching a search as intake, and issue and pull request tools in the repos it can reach.
+A GitHub account: watch searches or published releases and use issue, pull request and release tools in the repos it can reach.
 
 Secrets (set in the app after import, never in the file): `token` (A GitHub personal access token (a fine-grained one is best).), `appKey` (The GitHub App's private key, the .pem file GitHub gave you (Generate a private key on the app's settings page). Paste the whole file.).
 
@@ -169,6 +169,9 @@ Settings (`config`):
 - `mergeMethod` (Merge method; one of `"merge"` (Merge commit), `"squash"` (Squash into one commit), `"rebase"` (Rebase onto the branch); default `"merge"`): How pull requests are merged when Night Shift merges them.
 
 Take in (a connector trigger's `query`). Checking it uses no AI:
+- `mode` (Watch for; one of `"search"` (Issues and pull requests), `"releases"` (Published releases); default `"search"`): (no description)
+- `repo` (Release repository; text): Use owner/name or leave blank for the project's default repo. The first check records existing releases. Later checks take only new ones.
+- `includePrereleases` (Include prereleases; true or false): (no description)
 - `search` (Search; text): The GitHub search for what to take in, e.g. is:issue is:open label:bug -label:wontfix. Open issues unless it says otherwise (is:pr, is:closed). A search that names no repo, org or user looks in the project's repos. @today-14d is the date 14 days before each check.
 - `sort` (Sort; one of `"oldest"` (Oldest first), `"newest"` (Newest first), `"updated"` (Recently updated first), `"priority"` (Highest priority first)): The order matches are taken in. Highest priority first uses the issue's GitHub priority (most urgent first, none last); ties go oldest first. With more than 300 matches the order applies to the oldest 300.
 - `priorityLabels` (Priority labels; list of string): Labels from most to least urgent, e.g. P0, P1, P2. Used for issues that have no GitHub priority.
@@ -288,6 +291,13 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `delete_branch` (writes): Deletes a branch in a configured repo. Never the default branch.
   - `repo` (Repo; text)
   - `branch` (Branch; text; required)
+- `list_releases` (reads): Lists published releases by publication date, newest first. Excludes prereleases by default. Scans up to 2,000 entries.
+  - `repo` (Repo; text)
+  - `includePrereleases` (Include prereleases; true or false)
+  - `limit` (Limit; whole number, at least 1, at most 2000)
+- `get_release` (reads): Reads a published release by tag, including notes and assets. Omit tag for GitHub's latest stable release.
+  - `repo` (Repo; text)
+  - `tag` (Tag; text)
 
 ### `azure-devops`: Azure DevOps
 
