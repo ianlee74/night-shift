@@ -75,15 +75,17 @@ live branch is at.
 - **Pause all** (top right of each page) stops new steps everywhere; steps already running finish. With a
   project chosen you can pause just that project.
 - **Pause** on a pipeline (its canvas, its Home row, or **Pause all** → **Pause <pipeline> only**
-  while its canvas is open) puts that one pipeline on hold: its triggers aren't checked and none of
+  while its canvas is open), while it is running, puts that one pipeline on hold: its triggers aren't checked and none of
   its steps start, **not even Start now or test items**. Steps already running finish. Other
   pipelines carry on. It differs from **Stop**: Stop is saved in the pipeline (and exported and
   copied with it) and still lets Start now and test items run; Pause is not saved in the pipeline,
   holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline's
   **Pause** button turns yellow and reads **Resume** on its canvas, on its Home row and in the
-  Pipelines list, and Home shows "Running · Paused" or "Stopped · Paused". **Stop** also lifts the pipeline's own pause, so
-  after Stop a single **Start** runs it again. Pausing a pipeline that is already stopped holds it:
-  Start then starts it, but it stays paused until **Resume**. Stop doesn't lift Pause all or a
+  Pipelines list. A row's dot is green when the pipeline is running, amber when it is paused and red
+  when it is stopped. **Stop** also lifts the pipeline's own pause, so
+  after Stop a single **Start** runs it again. **Pause** is disabled while the pipeline is stopped (on its
+  row, its canvas and in **Pause all**). A pipeline paused while stopped (with `ns pipeline pause` or the
+  Assistant's `/pause`) shows an amber dot, keeps **Resume**, and stays paused after Start until **Resume**. Stop doesn't lift Pause all or a
   project's pause. A copy of a paused pipeline isn't paused, and deleting a
   pipeline forgets its pause. After Resume each trigger is checked when it is next due, or with **Check now**.
 
@@ -200,7 +202,9 @@ Home (the **Overview** view) is the at-a-glance page.
     read, a usage limit, a model that disappeared, a budget past its warning level;
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
-- **Pipelines:** one row per pipeline with its **Start**/**Stop** button, a strip of the last hour
+- **Pipelines:** one row per pipeline: a dot (green running, amber paused, red stopped), its name with
+  its description under it (cut short with … if long; hover for all of it) and "N problems to fix" when it
+  has any, its **Start**/**Stop** and **Pause**/**Resume** buttons (Pause is disabled while stopped), a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
   **In flight**, **Needs you**, **Today** (today's runs), **Avg cost** (average AI cost of a
   finished item) and **Avg run time** (how long a finished item's steps ran, added up, on average;
@@ -375,7 +379,7 @@ Everything waiting for you, across pipelines:
 
 ## Pipelines
 
-The Pipelines section lists every pipeline (the same rows as Home), with a **New pipeline** button
+The Pipelines section lists every pipeline (the same rows as Home: a state dot, the name, the description from its info panel, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
 at the top right of the list. Click a pipeline to open its canvas.
 
 ### Making a pipeline
@@ -517,7 +521,7 @@ project with no boundary, so they reach what they did before); rename it or move
 ### The canvas
 
 The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
-**Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
+**Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
 **Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
