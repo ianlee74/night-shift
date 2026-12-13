@@ -7,6 +7,10 @@ runs the user's own installed, already signed-in program (Claude Code, Codex) on
 machine, one run at a time, and only starts it when a pipeline step needs the AI. Night Shift ships
 no vendor SDK or program, and never downloads or installs one (issue #133).
 
+Running Night Shift unattended (`ns run`, headless) doesn't change that: it is the same program
+started by the same pipeline steps, but it may run with no one watching, so check each vendor's terms
+for unattended use of a subscription before relying on it. Treat that as **unclear** too.
+
 The review below could not be done when this was written: the author of the change had no web
 access, and the conclusions must not be written from memory. Until someone reads the current terms
 and fills in the sections, treat every conclusion as **unclear**. If a vendor's terms forbid it, the

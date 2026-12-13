@@ -1281,8 +1281,10 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         const p = await onePipeline(rest, `/${name} <pipeline>`);
         if (!p) return;
         const res = await exec<{ resumed?: boolean }>(name === "start" ? "pipeline.start" : "pipeline.stop", { id: p.id });
-        const own = name === "start" ? (await exec<{ pausedPipelines?: string[] }>("app.status")).pausedPipelines?.includes(p.id) : false;
-        return note(name === "start" ? `Started ${p.name}: it now takes in and works by itself.${paused ? " Everything is paused, though, so nothing starts until you /resume." : own ? ` It's paused, though: /resume ${p.name} to run it.` : ""}` : `Stopped ${p.name}: nothing new starts in it. Steps already running finish.${res?.resumed ? " Its pause is lifted too, so Start runs it." : ""}`, "ok", [{ label: `Open ${p.name}`, go: { page: "pipelines", params: { id: p.id } } }]);
+        const st = name === "start" ? await exec<{ pausedPipelines?: string[]; focus?: string[] | null }>("app.status") : null;
+        const own = st?.pausedPipelines?.includes(p.id);
+        const focusHeld = !!st?.focus && !st.focus.includes(p.id);
+        return note(name === "start" ? `Started ${p.name}: it now takes in and works by itself.${paused ? " Everything is paused, though, so nothing starts until you /resume." : own ? ` It's paused, though: /resume ${p.name} to run it.` : focusHeld ? " It's held, though: Night Shift is running only some pipelines (ns run --only). Run all (the banner) or `ns pipeline focus --clear` lifts it." : ""}` : `Stopped ${p.name}: nothing new starts in it. Steps already running finish.${res?.resumed ? " Its pause is lifted too, so Start runs it." : ""}`, "ok", [{ label: `Open ${p.name}`, go: { page: "pipelines", params: { id: p.id } } }]);
       }
       case "check": {
         const p = await onePipeline(rest, "/check <pipeline>");

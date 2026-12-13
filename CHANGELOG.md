@@ -13,6 +13,13 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **Run pipelines headless**: `ns run <pipeline>…` starts Night Shift without its window (or attaches
+  to a running one), starts the pipelines and shows a live terminal dashboard (plain event lines
+  without a terminal, `--json` for NDJSON). `--only` holds every other pipeline for the session (a
+  **Running only** banner with **Run all**, and `ns pipeline focus --clear`), `--detach` leaves it
+  running, and `--until-idle` exits when the work is done (0 done, 1 failed, 4 waiting on you, a new
+  exit code). Approvals stay with you. It works on Windows computers and virtual machines; Linux and
+  macOS builds and containers wait for issue #141.
 - **Export and import a project**: Settings → Projects → **Export…** writes the project, the
   pipelines you pick and the connections they use to one file with no secret values (refused if a
   setting looks like a key). **+ Import project…** walks through File, Project, Pipelines,

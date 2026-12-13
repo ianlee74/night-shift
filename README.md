@@ -21,8 +21,8 @@ can see on the canvas.
 
 ## Today: a single-user Windows app
 
-One person installs Night Shift on their Windows PC and runs it for the team. It isn't a server or a
-multi-user service. macOS and Linux aren't supported yet: see
+One person installs Night Shift on their Windows PC and runs it for the team. It can run without its
+window (`ns run`), but it's still a single-user app. macOS and Linux aren't supported yet: see
 [issue #141](https://github.com/ianlee74/night-shift/issues/141).
 
 ## Install

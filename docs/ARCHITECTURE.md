@@ -43,6 +43,9 @@ flowchart LR
 
 ## Processes
 
+Main may run without a window (`Night Shift.exe --headless`, started by `ns run`): the engine, the
+pipe and the secrets are the same, with no renderer and no updater.
+
 The renderer shows the UI and has no direct access to the machine; it talks to Main through the
 preload bridge, `window.nightShift`. Main owns the window, the secrets (encrypted with Electron's
 safeStorage), the updater and Windows notifications. The engine and the store run in the host, a

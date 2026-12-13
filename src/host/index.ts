@@ -29,6 +29,7 @@ import { ensureToken } from "./token.js";
 const home = process.env.NIGHT_SHIFT_HOME!;
 const dev = process.env.NIGHT_SHIFT_DEV === "1";
 const version = process.env.NIGHT_SHIFT_VERSION ?? "0.0.0";
+const headless = process.env.NIGHT_SHIFT_HEADLESS === "1";
 const port = process.parentPort;
 const TICK_MS = 2000;
 
@@ -67,7 +68,16 @@ async function main() {
   const bridgeScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge.js");
   const bridge = () =>
     fs.existsSync(bridgeScript) ? { command: process.execPath, args: [bridgeScript], env: { ELECTRON_RUN_AS_NODE: "1", NIGHT_SHIFT_PIPE: pipe } } : null;
-  const engine = new Engine({ db: storage.db, home, registry, secrets, log, publish, bridge });
+  // Main keeps the focus (`ns run --only`) across host restarts: it hands it back here, and every change is posted to it.
+  const publishAndKeepFocus = (topic: string, data: unknown) => {
+    publish(topic, data);
+    if (topic === "app.paused" && data && typeof data === "object" && "focus" in data) post({ type: "focus", ids: (data as { focus: string[] | null }).focus });
+  };
+  const engine = new Engine({ db: storage.db, home, registry, secrets, log, publish: publishAndKeepFocus, bridge });
+  try {
+    const ids = JSON.parse(process.env.NIGHT_SHIFT_FOCUS ?? "null") as unknown;
+    if (Array.isArray(ids) && ids.length) engine.setFocus(ids.map(String));
+  } catch {}
   const modulesDir = files.modules(home);
   const reloadModules = () => registry.loadFolder(modulesDir, (n, h) => engine.store.trusted(n, h), log);
   await reloadModules();
@@ -90,6 +100,8 @@ async function main() {
     pausedProjects: engine.pausedProjects,
     pausedPipelines: engine.pausedPipelines,
     storage: storage.info,
+    headless,
+    focus: engine.focusIds,
   });
   const designer = new Designer({ engine, home, table: () => table, publish, bridge });
   const table: CommandTable = {
@@ -130,6 +142,7 @@ async function main() {
     });
   } catch (e) {
     log(`pipe failed: ${(e as Error).message}`);
+    if (headless) post({ type: "fatal", message: `Night Shift can't serve its command pipe: ${(e as Error).message}` });
   }
 
   const tick = setInterval(() => {

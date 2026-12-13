@@ -19,6 +19,8 @@ export interface OverviewRow {
   running: boolean;
   /** Paused on its own (not Start/Stop). */
   paused?: boolean;
+  /** What holds it (`focus`: not in this session's `ns run --only`); absent from older engines. */
+  heldBy?: "all" | "project" | "pipeline" | "focus" | null;
   steps: number;
   errors: number;
   inFlight: number;
@@ -32,8 +34,9 @@ export interface OverviewRow {
   ends: { at: number; stage: string }[];
 }
 
-const stateOf = (r: OverviewRow): "paused" | "running" | "stopped" => (r.paused ? "paused" : r.running ? "running" : "stopped");
-const stateLabel = (r: OverviewRow) => (r.paused ? (r.running ? "Paused" : "Paused (stopped)") : r.running ? "Running" : "Stopped");
+const focusHeld = (r: OverviewRow) => r.heldBy === "focus" && !r.paused;
+const stateOf = (r: OverviewRow): "paused" | "running" | "stopped" => (r.paused || focusHeld(r) ? "paused" : r.running ? "running" : "stopped");
+const stateLabel = (r: OverviewRow) => (focusHeld(r) ? "Held (ns run --only)" : r.paused ? (r.running ? "Paused" : "Paused (stopped)") : r.running ? "Running" : "Stopped");
 
 export function PipelineRows() {
   const rows = useCall<OverviewRow[]>("pipeline.overview", {}, ["work.changed", "needs.changed", "config.changed", "app.ready", "app.paused"], 30_000);
@@ -95,7 +98,7 @@ export function PipelineRows() {
           <tr key={r.id} className={cls("ov-row", pulse[r.id] && `pulse-${pulse[r.id]}`)} data-testid={`ov-${r.id}`} onClick={() => nav.go("pipelines", { id: r.id })}>
             <td>
               <span
-                className={cls("ov-dot", r.paused ? "paused" : r.running ? "on" : "off")}
+                className={cls("ov-dot", r.paused || focusHeld(r) ? "paused" : r.running ? "on" : "off")}
                 role="img"
                 aria-label={stateLabel(r)}
                 title={stateLabel(r)}
@@ -145,6 +148,11 @@ export function PipelineRows() {
               >
                 {r.running ? "Stop" : "Start"}
               </button>{" "}
+              {focusHeld(r) ? (
+                <span className="small dim" data-testid={`ov-focus-${r.id}`} title="Not in this session's `ns run --only`. Run all (the banner) lifts it.">
+                  Held (ns run --only)
+                </span>
+              ) : (
               <button
                 className={r.paused ? "pause on" : ""}
                 disabled={toggle.busy || (!r.running && !r.paused)}
@@ -154,6 +162,7 @@ export function PipelineRows() {
               >
                 {r.paused ? "Resume" : "Pause"}
               </button>
+              )}
               {toggling === r.id && <Err error={toggle.error} />}
             </td>
           </tr>

@@ -88,6 +88,10 @@ live branch is at.
   Assistant's `/pause`) shows an amber dot, keeps **Resume**, and stays paused after Start until **Resume**. Stop doesn't lift Pause all or a
   project's pause. A copy of a paused pipeline isn't paused, and deleting a
   pipeline forgets its pause. After Resume each trigger is checked when it is next due, or with **Check now**.
+- **Held (focus):** `ns run --only` holds every pipeline outside the ones it names, as Pause does,
+  for this session only (see "Running without the window"). The app shows **Running only: …** with
+  **Run all**, and the held pipelines read **Held (ns run --only)** instead of Pause or Resume.
+  Nothing is saved; **Run all** or `ns pipeline focus --clear` lifts it, and so does quitting Night Shift.
 
 ### Only actions write
 
@@ -1591,7 +1595,8 @@ Modules screen says so. Trust only code you've read.
 - There is no direct pipeline-to-pipeline hand-off. Hand work on through something a trigger
   watches (an issue, a file, a message): see the echo guard above.
 - Night Shift doesn't claim items in the source system. **Two computers watching the same source
-  will both take its items**, so run each pipeline on one computer.
+  will both take its items**, so run each pipeline on one computer. That includes a headless
+  Night Shift (`ns run`) and a desktop one.
 
 ### Recipes
 
@@ -2684,6 +2689,9 @@ ns pipeline test support "A test title" --body "..."
 ns pipeline start support
 ns pipeline pause support        # nothing in it starts, not even Start now
 ns pipeline resume support
+ns pipeline focus support        # run only this pipeline this session (--clear lifts it)
+ns run support                   # run it without the window, with a live dashboard (see Running without the window)
+ns run support --until-idle      # a batch run; exit 0 done, 1 failed, 4 waiting on you
 ns pipeline export support > support.yml
 ns pipeline import support.yml --dry-run
 ns pipeline import support.yml --project my-game
@@ -2719,8 +2727,83 @@ ns guide triggers
 ns call <command> '{"json":"args"}'
 ```
 
-Exit codes: 0 ok, 1 error, 2 not allowed, 3 Night Shift isn't running. `ns secret set` reads the
+Exit codes: 0 ok, 1 error, 2 not allowed, 3 Night Shift isn't running (or went away during `ns run`),
+4 `ns run --until-idle` ended with items waiting on your answer. `ns secret set` reads the
 value from standard input, never from the command line.
+
+### Running without the window
+
+`ns run` runs pipelines from the command line, with no window. It starts Night Shift **headless**
+(the same app and engine, just without its window), or attaches when Night Shift is already
+running, then starts the pipelines you name and shows what they do.
+
+```powershell
+ns run support                   # start Night Shift headless (or attach), start "support", show a live dashboard
+ns run support triage            # several pipelines in one command
+ns run                           # no names: watch whatever is already Running
+ns run support --only            # also hold every other pipeline for this session
+ns run support --detach          # start it, print a summary, leave Night Shift running
+ns run support --until-idle      # a batch run: exit when the work is done
+ns run support --plain           # event lines instead of the dashboard (automatic when output isn't a terminal)
+ns run support --json            # one JSON object per event
+ns pipeline focus --clear        # lift an --only focus
+```
+
+- **Starting pipelines.** Each named pipeline is **started**, saved, the same as **Start**. A pipeline
+  with errors doesn't start; `ns run` says why and exits 1 (and stops Night Shift if it started it).
+  Names are matched like other `ns` commands (a unique prefix is enough).
+- **`--only` and the focus.** `--only` needs at least one pipeline name. It holds every other
+  pipeline for this session, as Pause does: triggers aren't checked and no new steps start, running
+  steps finish. The hold isn't saved anywhere and ends when Night Shift quits. While it is on, the
+  app shows **Running only: a, b (ns run --only)** with a **Run all** button, held pipelines on Home
+  read **Held (ns run --only)**, and `ns status` prints `Focus: a, b`. Quitting `ns run` lifts the
+  focus it set; **detaching** (`d` or `--detach`) keeps it. Lift a focus that is still on with **Run
+  all** or `ns pipeline focus --clear`. `ns pipeline focus a b` sets one directly, and `ns pipeline
+  focus` alone shows it. A focus survives the engine restarting itself. Pause all still wins.
+  `--only` changes the live session of a Night Shift that is already open, so use it with care
+  against your own desktop app.
+- **The dashboard** (when output is a terminal): Night Shift's version, whether it runs headless or
+  with a window, uptime, and any pause, focus or blocked limit; a table of the pipelines with
+  their state (Running, Stopped, Paused, Held, Errors), items in flight, needs you, runs today and
+  average cost and time; the running items and the step each is at; what **needs you**, with the
+  commands that answer it; and the last events. Keys: **q** (or Ctrl+C) quit, **d** detach, **p**
+  pause or resume all, **r** refresh. It refreshes every 2 seconds (`--interval s`, at least 1).
+  `--no-color` or the `NO_COLOR` variable turns colour off. A small terminal (under 60 columns or 15
+  rows) shows just the header and the pipelines.
+- **Plain and JSON output.** Without a terminal (a scheduled task, a log file, CI), or with
+  `--plain`, `ns run` prints one line per event with a time, such as `#42 started  support  "Fix
+  login"`, `#42 at build`, `#42 needs you: approval "Post reply?" (ns approve 17)` and `#42 done`,
+  plus a summary line at the start and every minute. `--json` prints one JSON object per line
+  (`at`, `type`, `item`, `pipeline`, `step`, `stage`, `need`, `text`; `type` is `item.started`,
+  `item.step`, `item.needs-you`, `item.finished`, `pipeline.state`, `limit` or `engine`). No secret
+  values are ever printed.
+- **Quitting.** `q` or Ctrl+C (or a termination signal where the system delivers one) ends `ns run`.
+  If `ns run` started Night Shift, it stops it too; if it attached, Night Shift keeps running.
+  `d` or `--detach` always leaves Night Shift running; `ns stop` ends it. On Windows a hard kill of
+  `ns run` can't be caught, so it leaves a headless Night Shift running: `ns status` shows it and
+  `ns stop` ends it.
+- **`--until-idle`** is for batch and CI runs. It starts the pipelines, checks their triggers once
+  (`ns pipeline check-now`), watches the items that come, and exits when none is still working, on
+  two polls in a row. Exit code **0**: every item is done (or there were none). **1**: an item
+  failed or was cancelled, or waits in Needs you because a step failed (Retry or Stop branch: see
+  "Errors, questions and restarts"). **4**: items wait only on a question or an approval; each is
+  listed with the command that answers it. **3**: Night Shift went away. With no names and nothing
+  Running it prints "Nothing to run." and exits 0. If `ns run` started Night Shift, it stops it
+  afterwards.
+- **Approvals and questions stay with you.** Nothing is approved automatically. Answer from another
+  terminal with `ns approve <id>`, `ns reject <id>`, `ns answer <id> "text"`, or open the window on
+  the headless Night Shift with `ns start`; closing that window leaves the engine running. A desktop
+  notification still appears when something needs you.
+- **Headless Night Shift** is `Night Shift.exe --headless`: no window, no updater (it never
+  restarts itself, so update it by opening the window with `ns start`, or by reinstalling), and
+  closing a window doesn't quit it. Only `ns stop` ends it. Starting it a second time does
+  nothing, and if another Night Shift already owns the command pipe it exits with an error.
+- **On another machine.** Night Shift runs on Windows, so a Windows computer or virtual machine in
+  the cloud works. Secrets and provider sign-ins belong to the Windows user and the computer: set
+  them on that machine with `ns secret set` and `ns provider sign-in`, as the same user that runs
+  `ns run`. Linux and macOS builds and containers aren't available. **Two computers watching the same
+  source will both take its items**, so run each pipeline on one computer. Using a subscription
+  sign-in unattended is subject to its provider's terms.
 
 ## Data, privacy and safety
 

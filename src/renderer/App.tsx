@@ -163,6 +163,14 @@ export function App() {
                 )}
               </span>
             </header>
+            {status?.focus && status.focus.length > 0 && (
+              <div className="banner small" role="status" data-testid="focus-banner" style={{ padding: "6px 12px" }}>
+                Running only: {status.focus.join(", ")} (ns run --only){" "}
+                <button onClick={() => void window.nightShift.call("pipeline.focus", { ids: null })} data-testid="focus-clear">
+                  Run all
+                </button>
+              </div>
+            )}
             {section.views.length > 1 && (
               <div className="views" role="tablist" aria-label={`${section.label} views`}>
                 {section.views.map((v) => (

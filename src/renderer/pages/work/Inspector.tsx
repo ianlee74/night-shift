@@ -74,6 +74,7 @@ export function Inspector({
   paused,
   pausedProjects,
   pausedPipelines,
+  focus,
   pipelines,
   onClose,
   onChanged,
@@ -84,6 +85,8 @@ export function Inspector({
   pausedProjects?: { id: string; name: string }[];
   /** Pipelines paused on their own (ids). */
   pausedPipelines?: string[];
+  /** The session focus (`ns run --only`): pipelines outside it are held. */
+  focus?: string[] | null;
   pipelines: PipelineLite[];
   onClose(): void;
   onChanged(): void;
@@ -133,7 +136,7 @@ export function Inspector({
   const open = w.needs.filter((n) => n.status === "open" && n.id !== w.ask?.needs);
   const closed = w.needs.filter((n) => n.status !== "open");
   const ask = w.ask;
-  const hold = open.length || ask ? null : holdReason(w, paused, pipeline, pausedProjects?.find((x) => x.id === pipeline?.project)?.name, !!pausedPipelines?.includes(w.pipeline));
+  const hold = open.length || ask ? null : holdReason(w, paused, pipeline, pausedProjects?.find((x) => x.id === pipeline?.project)?.name, !!pausedPipelines?.includes(w.pipeline), !!focus && !focus.includes(w.pipeline));
   const canStart = !final && !w.running && w.stage !== "needs_you" && (hold?.startable ?? true);
   const undoLeft = w.stage === "cancelled" && w.links.some((l) => l.created && l.undo && !l.undone);
 

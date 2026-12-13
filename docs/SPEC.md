@@ -291,7 +291,8 @@ question) always comes to Needs you; only a function or script that returns the 
 ### Several machines
 
 Night Shift's own lease is local. Pipelines don't claim items in the source system, so two
-machines watching the same source will both take its items.
+machines watching the same source will both take its items. That includes a headless machine
+(`ns run`) and a desktop one.
 
 ## 3. Modules and the SDK
 
@@ -764,7 +765,26 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
 - **CLI** (`ns`): the named pipe `\\.\pipe\night-shift-<user>` with the install token from the home
   folder.
   - Every app command is reachable with `ns call <command> [json]`; `ns commands` lists them.
-  - Exit codes: 0 OK, 1 error, 2 not allowed, 3 not running.
+  - Exit codes: 0 OK, 1 error, 2 not allowed, 3 not running (or the engine went away during
+    `ns run`), 4 (`EXIT.waiting`) `ns run --until-idle` ended with items waiting on an answer.
+  - **Headless mode.** `Night Shift.exe --headless` (`parseMode` in `src/main/mode.ts`) is the same
+    Main and host with no window and no updater: closing a window doesn't quit (and skips the
+    confirm), a second `--headless` launch is a no-op (a plain second launch still calls
+    `showWindow()`, so `ns start` attaches a window), and `app.stop` or the host's `quit` message
+    ends it. Main passes `NIGHT_SHIFT_HEADLESS=1` to the host; a pipe failure then posts `fatal`,
+    and Main prints it and exits 1. Secrets stay in Main (`safeStorage`), so they're per Windows
+    user. `AppStatus.headless` and `AppStatus.focus` report the mode.
+  - **Focus.** `pipeline.focus {ids|null}` (`Engine.setFocus`) is a session-only hold in memory:
+    `holdOf` returns `"focus"` for a pipeline outside it, after `all`, `project` and `pipeline`.
+    The engine publishes `app.paused {focus}`; the host posts `{type:"focus"}` to Main, which keeps
+    it and returns it as `NIGHT_SHIFT_FOCUS` on every `startHost()`, so it survives a host restart
+    and ends when Main quits.
+  - **`ns run`** (`src/cli/run.ts`, `src/cli/dashboard.ts`) is a pipe client: it attaches (`app.ping`)
+    or spawns the app headless, calls `pipeline.start` (and `pipeline.focus` for `--only`), then
+    polls `app.status`, `pipeline.overview`, `work.list`, `needs.list` and `limits.list`. `diffEvents`
+    turns two polls into events. `--until-idle` tracks the items it sees active and exits 0, 1 or 4
+    (an error need, kind `error`, is a failure; other needs are waiting on a person). There is no
+    auto-approve.
   - `ns pipeline export <id> > p.yml` writes a pipeline file (`nightShift: 2`): the pipeline, the
     connectors and presets it uses, and secret names but never values. `ns pipeline import p.yml
     --project <id> [--dry-run]` (into that project, or the one the file names) checks it against the file's own connectors and those already here, makes what's

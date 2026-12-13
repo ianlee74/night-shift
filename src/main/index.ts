@@ -7,6 +7,7 @@ import { files, resolveHome } from "../shared/home.js";
 import { opensInApp } from "../shared/links.js";
 import type { CallResult, HostMessage, HostRequest } from "../shared/protocol.js";
 import { Attention } from "./attention.js";
+import { parseMode } from "./mode.js";
 import { SecretFile } from "./secrets.js";
 import { startUpdater } from "./updater.js";
 import type { UpdateController } from "./update-state.js";
@@ -38,7 +39,9 @@ let nextId = 1;
 const pending = new Map<number, (r: CallResult) => void>();
 const secrets = new SecretFile(files.secrets(home));
 /** Started by the login item: open minimized. */
-const hidden = process.argv.includes("--hidden");
+const { headless, hidden } = parseMode(process.argv);
+/** The session focus (`ns run --only`), kept here so a restarted host gets it back. Ends when Main quits. */
+let focus: string[] | null = null;
 /** Set once the owner has agreed to quit (or nothing was running). */
 let closeConfirmed = false;
 const notices = new Set<Notification>();
@@ -71,7 +74,8 @@ async function desktopRequest(m: Extract<HostMessage, { type: "desktop" }>): Pro
       return { type: "desktopReply", id: m.id, ok: true, result: { on } };
     }
     if (m.op === "window.capture") {
-      if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) throw new Error("The window is minimized or hidden.");
+      if (!win || win.isDestroyed()) throw new Error("No window is open.");
+      if (win.isMinimized() || !win.isVisible()) throw new Error("The window is minimized or hidden.");
       const [cw = 1, ch = 1] = win.getContentSize();
       const r = (m.args as { rect?: { x?: number; y?: number; width?: number; height?: number } } | undefined)?.rect;
       const x = Math.max(0, Math.min(cw - 1, Math.round(Number(r?.x ?? 0))));
@@ -163,6 +167,8 @@ function startHost() {
       NIGHT_SHIFT_HOME: home,
       NIGHT_SHIFT_DEV: dev ? "1" : "0",
       NIGHT_SHIFT_VERSION: app.getVersion(),
+      ...(headless ? { NIGHT_SHIFT_HEADLESS: "1" } : {}),
+      ...(focus ? { NIGHT_SHIFT_FOCUS: JSON.stringify(focus) } : {}),
     },
   });
   host.stdout?.on("data", (d) => process.stdout.write(`[host] ${d}`));
@@ -182,6 +188,14 @@ function startHost() {
       notify(m);
     } else if (m.type === "attention") {
       attention.set(m.count, m.flash);
+    } else if (m.type === "focus") {
+      focus = m.ids && m.ids.length ? m.ids : null;
+    } else if (m.type === "fatal") {
+      if (headless) {
+        process.stderr.write(`${m.message}\n`);
+        quitting = true;
+        app.exit(1);
+      } else console.error(m.message);
     } else if (m.type === "quit") {
       app.quit();
     } else if (m.type === "ready") {
@@ -246,7 +260,7 @@ function createWindow() {
   for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen"] as const) w.on(ev as "maximize", sendState);
   w.on("close", (e) => {
     saveWindowState(files.windowState(home), currentState(w));
-    if (closeConfirmed || quitting) return;
+    if (closeConfirmed || quitting || headless) return;
     e.preventDefault();
     void confirmClose(w);
   });
@@ -323,7 +337,10 @@ async function confirmClose(w: BrowserWindow) {
 // Windows needs an identity to show notifications: the installed app's id, or this exe in a dev run.
 if (process.platform === "win32") app.setAppUserModelId(dev ? process.execPath : "com.ianlee74.night-shift");
 
-app.on("second-instance", () => showWindow());
+// A second `--headless` launch (a slow `ns run` ping, a re-fired scheduled task) never pops a window.
+app.on("second-instance", (_e, argv) => {
+  if (!parseMode(argv).headless) showWindow();
+});
 
 app.whenReady().then(() => {
   ipcMain.handle("ns:window", (e, op: unknown) => {
@@ -345,6 +362,8 @@ app.whenReady().then(() => {
     return callHost(cmd, args);
   });
   startHost();
+  // Headless: no window and no updater (its confirm is a dialog, and an unattended engine must not restart itself).
+  if (headless) return;
   createWindow();
   updates = startUpdater({
     idle: async () => (await runningSteps()).length === 0,
@@ -381,7 +400,10 @@ app.whenReady().then(() => {
 });
 
 // Close means quit: the engine stops with the window (the close handler asks first when work is running).
-app.on("window-all-closed", () => app.quit());
+// A headless engine has no window to close it: only `ns stop` or the host's quit ends it.
+app.on("window-all-closed", () => {
+  if (!headless) app.quit();
+});
 
 app.on("before-quit", () => {
   quitting = true;

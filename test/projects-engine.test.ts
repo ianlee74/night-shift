@@ -83,6 +83,56 @@ const titles = (s: Engine["store"], pipeline: string) =>
     .map((w) => w.title)
     .sort();
 
+describe("focus (ns run --only)", () => {
+  const res = async (run: (c: string, a?: unknown) => Promise<unknown>, cmd: string, args: unknown = {}) => (await run(cmd, args)) as { ok: boolean; result?: any; error?: { message: string } };
+
+  it("holds every pipeline outside it, and lifting it resumes them", async () => {
+    const { e, s, settle } = engine();
+    e.setFocus(["po"]);
+    expect([e.holdOf(s.getConfig("pipeline", "po")), e.holdOf(s.getConfig("pipeline", "pw"))]).toEqual([null, "focus"]);
+    await settle();
+    expect(titles(s, "pw")).toEqual([]);
+    expect(titles(s, "pn")).toEqual([]);
+    expect(titles(s, "po")).toEqual(["from one", "from two"]);
+    e.setFocus(null);
+    await settle();
+    expect(titles(s, "pw")).toEqual(["from one", "from two"]);
+  });
+
+  it("refuses a trigger check with the focus message, and the global pause still wins", async () => {
+    const { e, s } = engine();
+    e.setFocus(["po"]);
+    await expect(e.checkTrigger("pw", "in")).rejects.toThrow(/running only some pipelines \(ns run --only\)/);
+    e.setPaused(true);
+    expect(e.holdOf(s.getConfig("pipeline", "pw"))).toBe("all");
+    expect(e.holdOf(s.getConfig("pipeline", "po"))).toBe("all");
+  });
+
+  it("is session-only, and publishes app.paused with the focus", () => {
+    const { e, s } = engine();
+    const seen: unknown[] = [];
+    const orig = (e as any).publish.bind(e);
+    (e as any).publish = (t: string, p: unknown) => (t === "app.paused" && seen.push(p), orig(t, p));
+    e.setFocus(["pw"]);
+    expect(seen).toEqual([{ focus: ["pw"] }]);
+    const again = new Engine({ db: (s as unknown as { db: DatabaseSync }).db, home: os.tmpdir(), registry: new Registry(), secrets: new MemorySecrets() });
+    expect(again.focusIds).toBeNull();
+  });
+
+  it("pipeline.focus resolves ids, rejects unknown ones and clears with null or []", async () => {
+    const { e, run } = engine();
+    expect((await res(run, "pipeline.focus", { ids: ["nope"] })).error?.message).toMatch(/No pipeline/);
+    expect((await res(run, "pipeline.focus", { ids: ["po"] })).result).toEqual({ focus: ["po"] });
+    const row = (await res(run, "pipeline.overview")).result.find((r: { id: string }) => r.id === "pw");
+    expect([row.heldBy, row.held]).toEqual(["focus", true]);
+    expect((await res(run, "pipeline.live", { id: "pw" })).result.pausedBy).toBe("focus");
+    expect((await res(run, "pipeline.focus", { ids: [] })).result).toEqual({ focus: null });
+    await run("pipeline.focus", { ids: ["pw"] });
+    expect((await res(run, "pipeline.focus", { ids: null })).result).toEqual({ focus: null });
+    expect(e.focusIds).toBeNull();
+  });
+});
+
 describe("pausing one project", () => {
   it("takes in and starts nothing for that project while the others run", async () => {
     const { e, s, settle } = engine();
