@@ -651,7 +651,10 @@ also gets the one its provider's Default model / Model for questions / Default i
     limited, with the reset time, when a `usage_limit` error is noted.
   - `AiGateway.noteLimits` keeps the latest windows per provider id in the setting
     `provider.limits.<id>` (merged by kind + label) and publishes `provider.limits` at most once
-    per 5 s per account; `limitsOf` shows a window past its `resetsAt` as 0% and ok. `limits`
+    per 5 s per account. Setting a pause (`noteError`, `usage_limit`) and `clearPause` always
+    publish, past that throttle. The title bar's AI paused notice uses `allPaused()`
+    (`src/shared/limits.ts`): every `provider.limits` entry has a `pausedUntil` after now; it
+    counts down to the earliest one; `limitsOf` shows a window past its `resetsAt` as 0% and ok. `limits`
     events are consumed in the gateway and never reach workers. `provider.limits` returns them per
     account (`kind`: subscription, api or unknown); the app shows them in the side menu
     (`LimitsMeter`) and in Accounts & models (`UsageLimits`).
@@ -751,7 +754,7 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
 ## 8. Processes, CLI and security
 
 - **Main** (`src/main`): the window (size and place restored; `titleBarStyle: "hidden"`, so the
-  renderer draws the title bar and drives minimize/maximize/close over `ns:window`, with close
+  renderer draws the title bar (including the AI paused notice) and drives minimize/maximize/close over `ns:window`, with close
   going through the same confirm), single-instance lock, close = quit
   (with a confirm when steps are running), login item (`--hidden` starts minimized), notifications,
   secrets (Electron `safeStorage`), opening a file with its default app for the host's `open.path`
