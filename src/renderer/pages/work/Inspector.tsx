@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { itemRef } from "../../../shared/reference";
 import { STAGE_LABELS } from "../../../shared/ui";
 import { Err, Loading, Modal, Toggle } from "../../components";
-import { age, call, cls, copy, LIVE, money, ms, tokens, useAction, useCall, useNow, when } from "../../lib";
+import { age, call, cls, copy, LIVE, money, ms, researchInAssistant, tokens, useAction, useCall, useNow, when } from "../../lib";
 import { LinkedText } from "../../LinkedText";
 import { ProjectTag } from "../home/ProjectNote";
 import { NeedBlock } from "./needs";
@@ -221,6 +221,14 @@ export function Inspector({
       {w.outcome && <p className="dim">Outcome: {w.outcome}</p>}
 
       <div className="row" aria-label="Actions">
+        <button
+          className={w.stage === "failed" || w.stage === "needs_you" ? "primary" : undefined}
+          onClick={() => researchInAssistant(id)}
+          title="Ask the Assistant to look into this item and what went wrong (one AI call)"
+          data-testid="work-research"
+        >
+          Research
+        </button>
         {w.stage === "failed" || (!final && w.stage !== "needs_you") ? (
           <button
             disabled={act.busy || w.running}

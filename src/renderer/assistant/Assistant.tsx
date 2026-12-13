@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { cls, fingerprint, offerChange, onAskInAssistant, onDesignInAssistant, PAGES, pipelineEditor, useCall, useNav, useProject, when, type AskAbout, type PageId, type Params, type Viewing } from "../lib";
+import { cls, fingerprint, offerChange, onAskInAssistant, onDesignInAssistant, onRunInAssistant, PAGES, pipelineEditor, useCall, useNav, useProject, when, type AskAbout, type PageId, type Params, type Viewing } from "../lib";
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
 import { AssistantIcon } from "../icons";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
+import { STAGE_LABELS } from "../../shared/ui";
 import { ALLOWED_LABELS, newIssueUrl, REPORT_REPO, reportBody, reportLabels, reportMissing, type ReportContext, type ReportDraft } from "../../shared/report";
 import { ProjectChoiceField, projectFor, useProjectChoice, type ProjectChoice } from "../pages/pipeline/parts";
-import { analysisReady, analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type AnalysisData, type Named, type SlashCommand } from "./slash";
+import { analysisReady, analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, researchTarget, suggest, workId, type AnalysisData, type Named, type SlashCommand } from "./slash";
 import { diffMarks } from "../pages/pipeline/diagram-model";
 import { errorMarks, PipelineDiagram } from "./PipelineDiagram";
 import { SKETCH_LANG, sketchBlock } from "./PipelineSketch";
@@ -25,6 +26,10 @@ const BLOCKS = { [SKETCH_LANG]: sketchBlock };
  *
  * Every conversation is saved as it goes (assistant.session-save), so History can reopen, archive
  * or delete it. /clear and New start a new one; the old one stays in History.
+ *
+ * /research [work id] asks the AI to look into a work item (the open one without an id) and the
+ * problems it ran into; its fixes come back as buttons (checked by the host) that go through /run's
+ * confirmation. Work → an item → Research opens the panel and starts it (runInAssistant).
  *
  * Ctrl+Enter sends, Shift+Enter starts a new line, and Enter alone does nothing. Tab completes a
  * /command.
@@ -60,6 +65,8 @@ interface EngineCommand {
 interface Attach {
   cmd: string;
   args?: unknown;
+  /** If it can't be gathered, the ask goes on without it. */
+  optional?: boolean;
 }
 interface Skill {
   name: string;
@@ -106,6 +113,43 @@ interface Answer {
   editing?: { pipeline: string; base: string; /** The editor's config when asked, to mark what a change adds or alters. */ config?: unknown };
   /** The owner asked for a new pipeline: the brief the designer is started with. */
   design?: string;
+  /** /research: fixes the host checked for the item, offered as buttons. */
+  fixes?: Fix[];
+  /** Fixes the AI offered that don't apply to the item, with why. */
+  droppedFixes?: string[];
+  /** The item the fixes are for (set here, not by the host). */
+  item?: { id: number; pipeline: string };
+}
+interface Fix {
+  kind: "retry" | "retry-from" | "start-now" | "release" | "run-again" | "cancel" | "open-ask" | "open-pipeline";
+  label: string;
+  why: string;
+  step?: string;
+  branch?: number;
+}
+/** The button for a fix the host checked: plain data (a command typed as if by the owner, which asks to confirm), never a command from the AI. */
+function fixAction(f: Fix, item?: { id: number; pipeline: string }): Action {
+  const base = { label: f.label, title: f.why };
+  if (!item) return base;
+  const id = item.id;
+  switch (f.kind) {
+    case "retry":
+      return { ...base, type: `/run work.retry ${JSON.stringify({ id })}` };
+    case "retry-from":
+      return { ...base, type: `/run work.retry-from ${JSON.stringify({ id, step: f.step })}` };
+    case "start-now":
+      return { ...base, type: `/run work.start-now ${JSON.stringify({ id })}` };
+    case "release":
+      return { ...base, type: `/run work.release ${JSON.stringify({ branch: f.branch })}` };
+    case "run-again":
+      return { ...base, type: `/run work.run-again ${JSON.stringify({ id })}` };
+    case "cancel":
+      return { ...base, type: `/cancel ${id}` };
+    case "open-ask":
+      return { ...base, go: { page: "work", params: { id: String(id) } } };
+    case "open-pipeline":
+      return { ...base, go: { page: "pipelines", params: { id: item.pipeline } } };
+  }
 }
 /** A change to put in a pipeline's editor. */
 interface ChangeOffer {
@@ -133,6 +177,8 @@ interface Action {
   go?: { page: PageId; params?: Params };
   /** Runs this as if typed. */
   type?: string;
+  /** Tooltip. */
+  title?: string;
   /** Runs this engine command (one that needs no confirming, such as opening the skills folder). */
   exec?: string;
   /** Puts a change in the pipeline's editor, unsaved. */
@@ -541,7 +587,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   };
 
   /** Sends one question to the AI and shows the answer with what was recorded for the call. */
-  const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string; editor?: { pipeline: string; config: unknown } }) => {
+  const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string; editor?: { pipeline: string; config: unknown }; item?: { id: number; pipeline: string } }) => {
     if (asking) return note("The AI is still answering the last question.", "bad");
     // The answer goes to the conversation it was asked in, even if another one is open by then.
     const mine = session.current;
@@ -558,7 +604,9 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     try {
       const answer = await exec<Answer>("assistant.ask", { text: q.context ? `${q.text}\n\n${q.context}`.trim() : q.text, skill: q.skill, attach: q.attach, history: mine.history.slice(-8), project: project.id ?? undefined, editor: q.editor });
       if (q.editor && answer.changes?.length) answer.editing = { pipeline: q.editor.pipeline, base: fingerprint(q.editor.config), config: q.editor.config };
-      const offered = answer.changes?.length ? `\n\n(Offered as buttons: ${answer.changes.map((c) => c.label).join("; ")}.)` : "";
+      if (q.item && answer.fixes?.length) answer.item = q.item;
+      const labels = [...(answer.changes ?? []), ...(answer.fixes ?? [])].map((c) => c.label);
+      const offered = labels.length ? `\n\n(Offered as buttons: ${labels.join("; ")}.)` : "";
       mine.history = [...mine.history, { who: "you", text: q.skill ? `/${q.skill} ${q.text}`.trim() : q.text }, { who: "ai", text: answer.text + offered }];
       land({ kind: "ai", answer });
       design = answer.design?.trim() || undefined;
@@ -1059,6 +1107,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     let attach: Attach[] = [];
     let question = rest;
     let context = "";
+    let item: { id: number; pipeline: string } | undefined;
     if (s.name === "explain") {
       // No id typed: the work item on screen, and all of what was typed is the question.
       const typedId = workId(rest.split(/\s+/)[0] ?? "");
@@ -1066,6 +1115,27 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       if (!id) return note("Which work item? /explain <work id>", "bad");
       attach = [{ cmd: "work.show", args: { id } }];
       question = typedId ? rest.split(/\s+/).slice(1).join(" ") : rest;
+    } else if (s.name === "research") {
+      const t = researchTarget(rest, viewing?.work ?? null);
+      if ("error" in t) return note(t.error, "bad");
+      let w: { title: string; pipeline: string; stage: string; graphVersionLabel?: string | null; origin?: { connector?: string; ref?: string } | null };
+      try {
+        w = (await exec<{ item: typeof w }>("work.research-data", { id: t.id })).item;
+      } catch (e) {
+        return note((e as Error).message, "bad");
+      }
+      const name = (await pipelines().catch(() => [] as Named[])).find((p) => p.id === w.pipeline)?.name ?? w.pipeline;
+      attach = [{ cmd: "work.research-data", args: { id: t.id } }, w.graphVersionLabel ? { cmd: "pipeline.version", args: { id: w.pipeline, version: w.graphVersionLabel } } : { cmd: "pipeline.show", args: { id: w.pipeline } }];
+      // The source issue or PR and its comments, when the origin connection can read them (best effort).
+      const conn = w.origin?.connector;
+      if (conn && w.origin?.ref) {
+        const tools = await exec<{ name: string }[]>("connector.tools", { id: conn }).catch(() => null);
+        for (const tool of ["get_issue", "list_comments"])
+          if (tools?.some((x) => x.name === tool)) attach.push({ cmd: "connector.read", args: { id: conn, tool, input: { ref: w.origin.ref }, pipeline: w.pipeline }, optional: true });
+      }
+      question = t.words;
+      item = { id: t.id, pipeline: w.pipeline };
+      context = `The owner is researching work item #${t.id} ("${w.title}") in the pipeline "${name}"; it is ${STAGE_LABELS[w.stage] ?? w.stage}.${await projectContext().then((c) => (c ? ` ${c}` : ""))}`;
     } else if (s.name === "analyze") {
       const typed = analyzeTarget(rest);
       // Nothing named: the pipeline or work item on screen, if there is one.
@@ -1092,7 +1162,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         if (context) context += " The spend figures are already this project's.";
       }
     }
-    await handOff(await askAi({ text: question, skill: s.name, attach, context: context || undefined }));
+    await handOff(await askAi({ text: question, skill: s.name, attach, context: context || undefined, item }));
   };
 
   /** A plain question: sent straight to the AI with what the owner is looking at. */
@@ -1286,6 +1356,24 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     setHidden(false);
     void submit(value);
   };
+
+  // Work → an item → Research (runInAssistant): a new conversation (or the open one if nothing was typed in
+  // it), the line sent on the next render so it goes with what the app shows now.
+  const [runLine, setRunLine] = useState<string | null>(null);
+  useEffect(
+    () =>
+      onRunInAssistant((line) => {
+        const s = session.current;
+        if (s.entries.some((x) => x.kind === "you") || asked.current === s) show(newSession());
+        setRunLine(line);
+      }),
+    [show],
+  );
+  useEffect(() => {
+    if (runLine === null) return;
+    setRunLine(null);
+    void submit(runLine);
+  });
 
   // Pipelines → New pipeline → Copy a pipeline: a new conversation, asked once that pipeline's canvas is open (so the
   // answer sees it in the editor and can offer changes to it). Dropped if the canvas doesn't open soon.
@@ -1690,7 +1778,7 @@ function Actions({ actions, onAction }: { actions?: Action[]; onAction(a: Action
   return (
     <div className="row as-actions">
       {actions.map((a, i) => (
-        <button key={i} className="small" onClick={() => onAction(a)}>
+        <button key={i} className="small" title={a.title} onClick={() => onAction(a)}>
           {a.label}
         </button>
       ))}
@@ -1963,6 +2051,8 @@ function EntryView({
           <Markdown className="as-answer as-md" text={a.text} breaks blocks={BLOCKS} />
           {a.editing && a.changes?.length ? <ChangeOffers a={a} onAction={onAction} /> : null}
           {a.changesOff ? <div className="small dim as-wrap">No change could be offered: {a.changesOff}. Make the suggested edits by hand.</div> : null}
+          {a.fixes?.length ? <Actions actions={a.fixes.map((f) => fixAction(f, a.item))} onAction={onAction} /> : null}
+          {a.droppedFixes?.length ? <div className="small dim as-wrap">The AI also suggested fixes that don't apply to this item, so they aren't offered ({a.droppedFixes.join("; ")}).</div> : null}
           {a.dropped?.length ?<div className="small dim as-wrap">The AI also suggested a change that isn't a valid pipeline, so it isn't offered ({a.dropped.join("; ")}).</div> : null}
           <div className="small dim as-wrap">
             Sent with: <span className="mono">{[...a.attached.map((x) => `${x.cmd}${x.truncated ? " (cut short)" : ""}`), ...(a.reference ?? [])].join(", ") || "nothing"}</span> ·{" "}

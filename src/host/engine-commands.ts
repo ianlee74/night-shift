@@ -62,6 +62,31 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const e = d.engine;
   const s = e.store;
 
+  /** The AI runs of a work item (work.transcript, and the tail work.research-data shows). */
+  const transcriptOf = (id: number, a: { full?: boolean; session?: string }) => {
+    const dir = path.join(d.home, "transcripts", String(id));
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"));
+    } catch {}
+    const files = names
+      .map((n) => ({ session: n.slice(0, -6), file: path.join(dir, n), at: fs.statSync(path.join(dir, n)).mtimeMs }))
+      .filter((f) => !a.session || f.session.startsWith(a.session))
+      .sort((x, y) => x.at - y.at);
+    return files.map((f) => {
+      const lines = fs.readFileSync(f.file, "utf8").split("\n").filter((l) => l.trim());
+      if (a.full) return { session: f.session, lines: lines.map((l) => JSON.parse(l)) };
+      const steps = lines.flatMap((l) => {
+        try {
+          return eventsOf(JSON.parse(l));
+        } catch {
+          return [];
+        }
+      });
+      return { session: f.session, steps };
+    });
+  };
+
   /** What an open Ask me shows: question, checklist, preview, the build's session and folder. */
   const askCard = (w: WorkRow) => {
     const n = s.listNeeds({ open: true, workId: w.id }).find((x) => x.worker.startsWith("ask:"));
@@ -923,27 +948,90 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: (a: { id: unknown; full?: boolean; session?: string }) => {
         const id = num(a.id);
         if (!s.work(id)) throw bad(`No work item #${id}`);
-        const dir = path.join(d.home, "transcripts", String(id));
-        let names: string[] = [];
-        try {
-          names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"));
-        } catch {}
-        const files = names
-          .map((n) => ({ session: n.slice(0, -6), file: path.join(dir, n), at: fs.statSync(path.join(dir, n)).mtimeMs }))
-          .filter((f) => !a.session || f.session.startsWith(a.session))
-          .sort((x, y) => x.at - y.at);
-        return files.map((f) => {
-          const lines = fs.readFileSync(f.file, "utf8").split("\n").filter((l) => l.trim());
-          if (a.full) return { session: f.session, lines: lines.map((l) => JSON.parse(l)) };
-          const steps = lines.flatMap((l) => {
-            try {
-              return eventsOf(JSON.parse(l));
-            } catch {
-              return [];
-            }
-          });
-          return { session: f.session, steps };
-        });
+        return transcriptOf(id, a);
+      },
+    },
+    "work.research-data": {
+      access: "read",
+      summary: "A work item's problems, compact and failures first, for /research: the item, branches, failed and latest step runs, failed AI calls, needs, timeline, transcript tail and fields.",
+      run: (a: { id: unknown }) => {
+        const w = s.work(num(a.id));
+        if (!w) throw bad(`No work item #${a.id}`);
+        const cut = (v: unknown, n: number) => {
+          const t = typeof v === "string" ? v : v == null ? "" : JSON.stringify(v);
+          return t.length > n ? `${t.slice(0, n)}… (cut)` : t;
+        };
+        const view = s.view(w);
+        const runs = e.runs.stepRuns(w.id);
+        const failed = runs.filter((r) => !!r.error || r.status === "error");
+        // Many failures: the first few (the cause) and the latest ones.
+        const failedShown = failed.length > 20 ? [...failed.slice(0, 10), ...failed.slice(-10)] : failed;
+        const slim = (r: (typeof runs)[number], errMax: number) => ({ id: r.id, step: r.step, kind: r.kind, attempt: r.attempt, status: r.status, output: r.output ? cut(r.output, 500) : null, error: r.error ? cut(r.error, errMax) : null, startedAt: r.started_at, endedAt: r.ended_at, costUsd: r.cost_usd });
+        const lastRuns = runs.slice(-15);
+        const ai = s.aiCalls(w.id) as unknown as { id: number; ok: number; error: string | null; cost_usd: number | null; session_id: string | null; worker: string | null; model: string | null; provider: string; at: number; stage: string | null }[];
+        const aiFailed = ai.filter((c) => c.ok === 0);
+        const aiFailedShown = (aiFailed.length > 20 ? [...aiFailed.slice(0, 10), ...aiFailed.slice(-10)] : aiFailed).map((c) => ({ id: c.id, at: c.at, provider: c.provider, model: c.model, worker: c.worker, stage: c.stage, error: cut(c.error, 1000) }));
+        const aiOk = ai.filter((c) => c.ok !== 0);
+        const needs = s.listNeeds({ workId: w.id });
+        const openNeeds = needs
+          .filter((n) => n.status === "open")
+          .map((n) => ({
+            id: n.id,
+            stage: n.stage,
+            worker: n.worker,
+            question: cut(n.question, 2000),
+            choices: n.choices ? JSON.parse(n.choices) : null,
+            actions: s.actions(n.id).map((x) => ({ connector: x.connector, tool: x.tool, summary: cut(x.summary, 500), status: x.status, input: cut(x.input, 1000), error: x.error ? cut(x.error, 500) : null })),
+          }));
+        const closedNeeds = needs
+          .filter((n) => n.status !== "open")
+          .slice(-5)
+          .map((n) => ({ stage: n.stage, worker: n.worker, status: n.status, answer: n.answer ? cut(n.answer, 500) : null }));
+        // The newest AI session of the latest failed AI call (else the latest call that has one): its last events.
+        const sess = [...aiFailed, ...ai].reverse().find((c) => c.session_id)?.session_id ?? null;
+        const sessions = transcriptOf(w.id, {}) as unknown as { session: string; steps?: unknown[] }[];
+        const tail = (sess ? sessions.find((x) => x.session.startsWith(sess) || sess.startsWith(x.session)) : undefined) ?? sessions.at(-1);
+        const fields = w.graph_version != null ? e.itemFields(w) : undefined;
+        const timeline = s.timeline(w.id) as unknown as unknown[];
+        const result: Record<string, unknown> = {
+          item: {
+            id: w.id,
+            title: w.title,
+            description: cut(w.description, 4000),
+            pipeline: w.pipeline,
+            graphVersionLabel: e.runs.labelOf(w.pipeline, w.graph_version),
+            stage: w.stage,
+            reason: w.reason,
+            outcome: w.outcome,
+            running: e.isRunning(w.id),
+            attempts: w.attempts,
+            notBefore: w.not_before,
+            origin: { connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url },
+            originData: cut(w.origin_data, 4000),
+            links: view.links,
+          },
+          branches: e.runs.branches(w.id),
+          appPaused: e.paused,
+          pipelinePaused: e.pausedPipelines.includes(w.pipeline),
+          failedStepRuns: failedShown.map((r) => slim(r, 2000)),
+          failedStepRunCount: failed.length,
+          lastStepRuns: lastRuns.map((r) => slim(r, 500)),
+          earlierStepRuns: Math.max(0, runs.length - lastRuns.length),
+          aiFailed: aiFailedShown,
+          aiOther: { count: aiOk.length, costUsd: aiOk.reduce((n, c) => n + (c.cost_usd ?? 0), 0) },
+          openNeeds,
+          closedNeeds,
+          ask: askCard(w),
+          timeline: timeline.slice(-30),
+          transcriptTail: tail ? { session: tail.session, events: (tail.steps ?? []).slice(-40).map((x) => cut(x, 500)) } : null,
+          fields: fields ? Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, cut(v, 1000)])) : undefined,
+        };
+        // Stay under one attachment's room: drop the least useful parts first, never the failures.
+        for (const drop of ["transcriptTail", "fields", "timeline", "lastStepRuns"]) {
+          if (JSON.stringify(result).length <= 38_000) break;
+          result[drop] = drop === "timeline" ? timeline.slice(-10) : null;
+        }
+        return result;
       },
     },
     "work.list": {
