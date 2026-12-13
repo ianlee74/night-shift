@@ -9,7 +9,7 @@ import { Registry } from "../src/core/modules.js";
 import { assistantCommands, attachProblem, buildPrompt, parseDataEntry, parseSkillFile, placeNew, sessionTitle } from "../src/host/assistant.js";
 import { coreCommands, dispatch, type CommandTable } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
-import { analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId } from "../src/renderer/assistant/slash.js";
+import { analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, researchTarget, suggest, workId } from "../src/renderer/assistant/slash.js";
 import { defineProvider, type AskRequest } from "../src/sdk/index.js";
 
 /**
@@ -17,7 +17,7 @@ import { defineProvider, type AskRequest } from "../src/sdk/index.js";
  * commands only, makes one AI call through the engine's AI layer, and reports what was recorded.
  */
 
-const st = { asks: [] as AskRequest[], answer: "Two items failed.", changes: undefined as unknown, design: undefined as unknown, report: undefined as unknown };
+const st = { asks: [] as AskRequest[], answer: "Two items failed.", changes: undefined as unknown, fixes: undefined as unknown, design: undefined as unknown, report: undefined as unknown };
 const provider = defineProvider({
   kind: "provider",
   type: "as-ai",
@@ -26,7 +26,7 @@ const provider = defineProvider({
     ask: async (req) => {
       st.asks.push(req);
       if (st.report !== undefined) return { value: st.report, model: "as-model-1", usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.001, costSource: "vendor" as const } };
-      return { value: { answer: st.answer, ...(st.changes !== undefined ? { changes: st.changes } : {}), design: st.design ?? "" }, model: "as-model-1", usage: { inputTokens: 1200, outputTokens: 80, costUsd: 0.0042, costSource: "vendor" as const } };
+      return { value: { answer: st.answer, ...(st.changes !== undefined ? { changes: st.changes } : {}), ...(st.fixes !== undefined ? { fixes: st.fixes } : {}), design: st.design ?? "" }, model: "as-model-1", usage: { inputTokens: 1200, outputTokens: 80, costUsd: 0.0042, costSource: "vendor" as const } };
     },
   }),
 });
@@ -43,6 +43,7 @@ afterEach(() => {
 function setup({ withProvider = true } = {}) {
   st.asks = [];
   st.changes = undefined;
+  st.fixes = undefined;
   st.design = undefined;
   st.report = undefined;
   const logged: string[] = [];
@@ -260,6 +261,82 @@ describe("assistant.ask", () => {
   });
 });
 
+describe("/research", () => {
+  it("takes the id typed, else the open work item", () => {
+    expect(researchTarget("12", null)).toEqual({ id: 12, words: "" });
+    expect(researchTarget("#12 why so slow", 3)).toEqual({ id: 12, words: "why so slow" });
+    expect(researchTarget("why", 7)).toEqual({ id: 7, words: "why" });
+    expect(researchTarget("", 7)).toEqual({ id: 7, words: "" });
+    expect(researchTarget("", null)).toHaveProperty("error");
+    expect(researchTarget("why", null)).toHaveProperty("error");
+  });
+
+  const failedItem = (t: ReturnType<typeof setup>) => {
+    t.e.store.putConfig("pipeline", { id: "pl", name: "PL", steps: [{ id: "build", kind: "work" }], triggers: [] } as any);
+    const id = t.e.store.createWork({ pipeline: "pl", origin: { connector: "c", ref: "r1" }, title: "Broken", triageWorker: "" });
+    t.e.store.update(id, { stage: "failed", reason: "boom" } as never);
+    return id;
+  };
+
+  it("asks with the research prompt and a fixes field, and keeps only the fixes that apply", async () => {
+    const t = setup();
+    const id = failedItem(t);
+    st.fixes = [
+      { kind: "retry", label: "Retry it", why: "transient" },
+      { kind: "retry-from", step: "build", label: "Retry from build", why: "w" },
+      { kind: "retry-from", step: "nope", label: "Retry from nope", why: "w" },
+      { kind: "release", branch: 99, label: "Let it go", why: "w" },
+      { kind: "run-again", label: "Run again", why: "w" },
+    ];
+    const r = await t.run("assistant.ask", { text: "", skill: "research", attach: [{ cmd: "work.research-data", args: { id } }] });
+    expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    const req = st.asks[0]!;
+    expect(req.prompt).toContain("Research this work item");
+    expect(JSON.stringify(req.jsonSchema)).toContain('"fixes"');
+    expect(r.result.fixes.map((f: any) => f.label)).toEqual(["Retry it", "Retry from build", "Run again"]);
+    expect(r.result.droppedFixes).toHaveLength(2);
+    expect(JSON.stringify(r.result.fixes)).not.toMatch(/\/run|work\.retry/);
+    // A plain question has no fixes field.
+    await t.run("assistant.ask", { text: "hi" });
+    expect(JSON.stringify(st.asks.at(-1)!.jsonSchema)).not.toContain('"fixes"');
+  });
+
+  it("goes on without an optional attachment that fails, but not without a required one", async () => {
+    const t = setup();
+    const r = await t.run("assistant.ask", { text: "q", attach: [{ cmd: "work.show", args: { id: 999 }, optional: true }] });
+    expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    expect(st.asks[0]!.prompt).toContain("unavailable");
+    const bad = await t.run("assistant.ask", { text: "q", attach: [{ cmd: "work.show", args: { id: 999 } }] });
+    expect(bad.error.message).toMatch(/Couldn't gather/);
+  });
+
+  it("still refuses a write command marked optional, and runs nothing", async () => {
+    const t = setup();
+    const r = await t.run("assistant.ask", { text: "q", attach: [{ cmd: "app.pause", optional: true }] });
+    expect(r.error.code).toBe("refused");
+    expect(t.isPaused()).toBe(false);
+    expect(st.asks).toHaveLength(0);
+  });
+
+  it("work.research-data keeps an early failure, stays small, cuts long text and lists open needs", async () => {
+    const t = setup();
+    const id = t.e.store.createWork({ pipeline: "pl", origin: { connector: "c", ref: "r2", data: { body: "y".repeat(20_000) } }, title: "Many", description: "x".repeat(20_000), triageWorker: "" });
+    const ins = t.e.store.db.prepare("INSERT INTO step_runs (work_id, pipeline, step, kind, attempt, started_at, status, error, output) VALUES (?, 'pl', ?, 'work', 1, ?, ?, ?, ?)");
+    ins.run(id, "first", 1, "error", "EARLY-FAILURE " + "e".repeat(5000), null);
+    for (let i = 0; i < 100; i++) ins.run(id, `s${i}`, 2 + i, "ok", null, "o".repeat(5000));
+    t.e.store.db.prepare("INSERT INTO needs (work_id, stage, worker, question, status, created_at) VALUES (?, 'needs_you', 'w', 'Which one?', 'open', 1)").run(id);
+    const r = await t.run("work.research-data", { id });
+    expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    const json = JSON.stringify(r.result);
+    expect(json.length).toBeLessThan(40_000);
+    expect(json).toContain("EARLY-FAILURE");
+    expect(r.result.item.description.length).toBeLessThan(4100);
+    expect(r.result.item.originData.length).toBeLessThan(4100);
+    expect(r.result.openNeeds[0].question).toBe("Which one?");
+    expect((await t.run("work.research-data", { id: 9999 })).error.code).toBe("bad_args");
+  });
+});
+
 describe("standard skill folders", () => {
   it("reads <name>/SKILL.md with name and description, and data from metadata", () => {
     const p = parseSkillFile('---\nname: weekly\ndescription: Sums up the week.\nmetadata:\n  night-shift-data: "engine.summary; work.list stage=failed"\n---\nSay how the week went.', "weekly");
@@ -364,7 +441,7 @@ describe("assistant.skills", () => {
     const before = (await run("assistant.skills")).result;
     expect(before.folder).toBe(path.join(home, "skills"));
     expect(before.folderExists).toBe(false);
-    expect(before.skills.map((s: any) => s.name)).toEqual(["analyze", "ai-analysis", "explain", "design-pipeline", "script-connector", "report"]);
+    expect(before.skills.map((s: any) => s.name)).toEqual(["analyze", "ai-analysis", "explain", "research", "design-pipeline", "script-connector", "report"]);
     expect(before.skills[0]).not.toHaveProperty("prompt");
 
     fs.mkdirSync(before.folder);

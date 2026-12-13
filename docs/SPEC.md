@@ -1041,6 +1041,24 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   carries `pipeline.analysis-data`, `models.prices` (compact price list, async) and `models.routing`,
   plus `editor`, so one combined change is offered; when the editor config can't be sent
   (too large, secret-shaped) the answer has `changesOff` instead.
+- **Research** is the built-in skill `/research [work id]` (kind `ai`, one `assistant.ask` with no
+  tools). `researchTarget` (`slash.ts`) takes the id typed, else the open item. The renderer attaches
+  `work.research-data` (read: the item, branches, failed and last 15 step runs, failed AI calls, open
+  and recent needs, the Ask card, the last 30 timeline events, the last 40 events of the newest AI
+  session, fields; every part cut, whole result kept under one attachment's 40k so the failure
+  isn't lost to the cut from the end; the transcript reader is shared with `work.transcript`),
+  `pipeline.version` (or `pipeline.show`), and, when `connector.tools` lists them, `connector.read`
+  `get_issue` and `list_comments` for the origin. Those two are **optional attachments**
+  (`Attach.optional`): a failure becomes `{unavailable: message}` in the data instead of failing the
+  ask; `attachProblem` still refuses write commands up front, and optional ones count toward
+  `MAX_ATTACH`. For `research` the schema gains `fixes: [{kind, step?, branch?, label, why}]`
+  (`kind` from `FIX_KINDS`). `validateFixes` checks each against the live item (stage, running,
+  branches, open needs, the pipeline's step ids), mirroring the Work panel's buttons, keeps at most
+  3 without duplicates and returns `fixes` and `droppedFixes` on the answer; no AI text is ever a
+  command. The renderer's `fixAction` turns a fix into a button: changes via `/run <command>` (which
+  confirms), cancel via `/cancel N`, opens via navigation. The Work panel's **Research** button
+  calls `researchInAssistant(id)` → `runInAssistant("/research N")` (`ns:run-in-assistant`); the shell
+  opens the panel and the Assistant starts a new conversation (or reuses an empty one) and submits.
 - **Reporting an issue** (`/report`, a skill of kind `report`) is another mode, exclusive with
   designing. Each message is one `assistant.report-draft` call (write; one AI call, stage
   `assistant`, task `default`, sharing `ask`'s lock) that returns a scrubbed structured draft and

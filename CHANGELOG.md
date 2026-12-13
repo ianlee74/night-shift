@@ -7,6 +7,10 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **`/research` and a Research button for work items**: one AI call that looks into a work item and
+  the problems it ran into (failed steps, AI errors, open questions, the source issue or PR), says
+  what to do and offers the fixes Night Shift can do as buttons you confirm. Press **Research** in
+  the item's side panel, or type `/research [work id]` (the open item without an id).
 - **Pipeline diagrams in the Assistant**: a flow the Assistant or designer suggests is shown as a
   read-only sketch ("not saved · not checked", with Show as YAML and Enlarge); the Draft card draws
   each pipeline; and change buttons show the pipeline after the change with new and changed steps

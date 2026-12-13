@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { cls, NavContext, onAskInAssistant, onDesignInAssistant, PAGES, ProjectContext, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
+import { cls, NavContext, onAskInAssistant, onDesignInAssistant, onRunInAssistant, PAGES, ProjectContext, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
 import { SideNav } from "./SideNav";
 import { Help } from "./pages/Help";
 import { TitleBar } from "./TitleBar";
@@ -85,6 +85,7 @@ export function App() {
   useEffect(() => onDesignInAssistant(() => setPalette(true)), []);
   // Pipelines → New pipeline → Copy a pipeline opens it too (which asks, in a new conversation, for a review of the copy).
   useEffect(() => onAskInAssistant(() => setPalette(true)), []);
+  useEffect(() => onRunInAssistant(() => setPalette(true)), []);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
