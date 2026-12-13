@@ -249,8 +249,8 @@ export const ms = (v: number | null | undefined) => (v === null || v === undefin
 export const cls = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(" ");
 
 /** Saves text as a file through a blob link (no Node in the renderer). */
-export function download(name: string, text: string, type = "text/csv") {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+export function download(name: string, text: string | Uint8Array, type = "text/csv") {
+  const url = URL.createObjectURL(new Blob([text as BlobPart], { type }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -258,6 +258,52 @@ export function download(name: string, text: string, type = "text/csv") {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Saves base64 data as a file. */
+export function downloadBase64(name: string, base64: string, type: string) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  download(name, bytes, type);
+}
+
+/** A file's bytes as base64. */
+export function fileToBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onerror = () => reject(new Error("The file couldn't be read."));
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+    r.readAsDataURL(file);
+  });
+}
+
+/** Any image the browser can decode, scaled to fit 256×256 (never enlarged) and saved as a PNG; returns base64. */
+export async function imageToIconPng(file: Blob): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error("That image couldn't be read."));
+      i.src = url;
+    });
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) throw new Error("That image couldn't be read.");
+    const scale = Math.min(1, 256 / Math.max(w, h));
+    const dw = Math.max(1, Math.round(w * scale));
+    const dh = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("That image couldn't be read.");
+    ctx.drawImage(img, Math.round((256 - dw) / 2), Math.round((256 - dh) / 2), dw, dh);
+    return canvas.toDataURL("image/png").replace(/^data:[^,]*,/, "");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 export function csv(rows: (string | number | null | undefined)[][]) {
@@ -299,6 +345,8 @@ export interface ProjectScope {
   id: string | null;
   name: string | null;
   projects: { id: string; name: string; description?: string }[];
+  /** Project icons as data URLs, by project id; projects without one are missing. */
+  icons: Record<string, string>;
   /** Whether a pipeline is shown: always when no project is chosen. */
   has(pipeline: string | null | undefined): boolean;
   /** Whether a worker is shown: its own project's, or one every project shares. */
@@ -307,5 +355,5 @@ export interface ProjectScope {
   of(pipeline: string | null | undefined): { id: string; name: string } | null;
   set(id: string | null): void;
 }
-export const ProjectContext = createContext<ProjectScope>({ id: null, name: null, projects: [], has: () => true, hasWorker: () => true, of: () => null, set: () => {} });
+export const ProjectContext = createContext<ProjectScope>({ id: null, name: null, projects: [], icons: {}, has: () => true, hasWorker: () => true, of: () => null, set: () => {} });
 export const useProject = () => useContext(ProjectContext);

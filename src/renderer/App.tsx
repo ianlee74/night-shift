@@ -229,6 +229,7 @@ function useSuggestions(): Record<string, string[]> {
 function useProjectScope(): ProjectScope {
   const projects = useCall<{ id: string; name: string; description?: string }[]>("project.list", {}, ["config.changed", "app.ready"]);
   const pipelines = useCall<{ id: string; project?: string }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
+  const iconList = useCall<Record<string, string>>("project.icons", {}, ["config.changed", "app.ready"]);
   const [chosen, setChosen] = useState<string | null>(() => {
     try {
       return localStorage.getItem("ns.project");
@@ -244,6 +245,7 @@ function useProjectScope(): ProjectScope {
       id: cur?.id ?? null,
       name: cur?.name ?? null,
       projects: list,
+      icons: iconList.data ?? {},
       has: (pl) => !cur || (!!pl && of.get(pl) === cur.id),
       hasWorker: (w) => !cur || !w?.project || w.project === cur.id,
       of: (pl) => list.find((x) => x.id === (pl ? of.get(pl) : undefined)) ?? null,
@@ -255,5 +257,5 @@ function useProjectScope(): ProjectScope {
         setChosen(id);
       },
     };
-  }, [projects.data, pipelines.data, chosen]);
+  }, [projects.data, pipelines.data, iconList.data, chosen]);
 }

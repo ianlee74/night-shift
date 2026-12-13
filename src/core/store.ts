@@ -224,6 +224,10 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX project_log_at ON project_log (project, at);
   `,
+  // 16: project icons (PNG, JPEG or WebP bytes), kept apart from the project's settings.
+  `
+  CREATE TABLE project_icons (project TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL);
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -478,6 +482,24 @@ export class Store {
   }
   deleteProjectLog(project: string): number {
     return Number(this.db.prepare("DELETE FROM project_log WHERE project = ?").run(project).changes);
+  }
+  // ── project icons ──
+  getProjectIcon(id: string): { mime: string; bytes: Uint8Array } | undefined {
+    const r = this.db.prepare("SELECT mime, data FROM project_icons WHERE project = ?").get(id) as { mime: string; data: Uint8Array } | undefined;
+    return r ? { mime: r.mime, bytes: new Uint8Array(r.data) } : undefined;
+  }
+  listProjectIcons(): { project: string; mime: string; bytes: Uint8Array }[] {
+    const rows = this.db.prepare("SELECT project, mime, data FROM project_icons ORDER BY project").all() as unknown as { project: string; mime: string; data: Uint8Array }[];
+    return rows.map((r) => ({ project: r.project, mime: r.mime, bytes: new Uint8Array(r.data) }));
+  }
+  /** Saves an icon. Callers fire `onConfig` themselves, so a dry run stays quiet. */
+  setProjectIcon(id: string, mime: string, bytes: Uint8Array) {
+    this.db
+      .prepare("INSERT INTO project_icons (project, mime, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(project) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at")
+      .run(id, mime, bytes, Date.now());
+  }
+  deleteProjectIcon(id: string): boolean {
+    return Number(this.db.prepare("DELETE FROM project_icons WHERE project = ?").run(id).changes) > 0;
   }
   /** Drops entries older than `days` (0: keeps all). */
   pruneProjectLog(days: number, now: number): number {

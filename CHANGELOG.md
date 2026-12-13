@@ -5,8 +5,13 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
+### Changed
+
+- Project export is now a zip (`project.yaml` plus the icon): **Save as a file** and `ns project export` (which writes `<id>.night-shift-project.zip`, or `--out <file>`). Older `.yml` files still import. Scripts using `ns project export <id> > p.yml` should add `--yaml`.
+
 ### Added
 
+- Project icons: **Choose icon…** / **Remove icon** in Projects → Settings, `ns project icon`. The icon shows on the project's card and in the side menu's project picker, and travels in the project export.
 - TypeSafe.ai accounts show their prepaid credit left as a usage indicator (left panel, Accounts & models, `ns provider limits`), as a share of a new **Top-off amount (USD)** setting (default 25).
 - Usage indicators turn black when a limit is reached, distinct from red at 90%.
 

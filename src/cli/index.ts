@@ -70,8 +70,9 @@ Usage: ns <command> [--json]
   pipeline raise <id> major|minor [--note "…"]  Raises the major or minor number (makes a new build)
   pipeline restore <id> <version>     Rolls back: saves that version's settings as a new build
   pipeline compare <id> [version…] [--by build|minor|major]  Cost and time across versions
-  project export <id> [--pipeline <id>]… > p.yml  The project, its pipelines and connections as one file (no secret values)
-  project import <p.yml> [--name "…"] [--only <pipeline id>]… [--use fileConn=myConn]… [--set at=value]… [--dry-run]  A new project from a file; everything arrives stopped
+  project export <id> [--pipeline <id>]… [--out <file>] [--yaml]  The project, its pipelines, connections and icon as a zip (default ./<id>.night-shift-project.zip; no secret values). --yaml prints just the YAML
+  project icon <id> <image file> | <id> --clear  Set the project's icon (PNG, JPEG or WebP, up to 256 KB) or remove it
+  project import <file.zip|p.yml> [--name "…"] [--only <pipeline id>]… [--use fileConn=myConn]… [--set at=value]… [--dry-run]  A new project from a file; everything arrives stopped
   project worktrees <id>              Its items' open git worktrees
   project log <id> [--level x] [--limit n]  Its log, newest first
   project log-write <id> <text> [--title t] [--level x]  Writes an entry to its log
@@ -142,7 +143,7 @@ function parse(argv: string[]) {
   const pos: string[] = [];
   const flags: Record<string, string | true> = {};
   // `--only` takes a value in `project import`, but is a switch in `ns run`.
-  const bools = new Set(["json", "all", "active", "dry-run", "plain", "detach", "until-idle", "clear", "no-color", ...(argv[0] === "run" ? ["only"] : [])]);
+  const bools = new Set(["json", "all", "active", "dry-run", "plain", "detach", "until-idle", "clear", "yaml", "no-color", ...(argv[0] === "run" ? ["only"] : [])]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith("--")) {
@@ -419,7 +420,26 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         },
       };
     }
-    if (a === "project" && b === "export") return { cmd: "project.export", args: { id: need(c, "id"), ...(many(flags.pipeline).length ? { pipelines: many(flags.pipeline) } : {}) }, text: (r) => r.yaml };
+    if (a === "project" && b === "export") {
+      const id = need(c, "id");
+      return {
+        cmd: "project.export",
+        args: { id, ...(many(flags.pipeline).length ? { pipelines: many(flags.pipeline) } : {}) },
+        text: (r) => {
+          if (flags.yaml) return r.yaml;
+          const out = path.resolve(str(flags.out) || `${id}.night-shift-project.zip`);
+          fs.writeFileSync(out, Buffer.from(r.zip, "base64"));
+          const asked = r.secrets.length ? ` Asked for on import: ${r.secrets.map((x: any) => x.name).join(", ")}.` : "";
+          return `Wrote ${out}: ${r.pipelines.length} pipeline(s), ${r.connectors.length} connection(s)${r.icon ? ", icon" : ""}.${asked}`;
+        },
+      };
+    }
+    if (a === "project" && b === "icon") {
+      const id = need(c, "id");
+      if (flags.clear) return { cmd: "project.icon-clear", args: { id }, text: (r) => (r.removed ? `Removed the icon of ${id}.` : `${id} had no icon.`) };
+      const file = need(rest[0], "file");
+      return { cmd: "project.icon-set", args: { id, data: fs.readFileSync(file).toString("base64") }, text: (r) => `Set the icon of ${r.id} (${r.mime}, ${Math.ceil(r.bytes / 1024)} KB).` };
+    }
     if (a === "project" && b === "import") {
       const pairs = (name: string, list: string[]) =>
         Object.fromEntries(
@@ -429,10 +449,11 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             return [kv.slice(0, at), kv.slice(at + 1)];
           }),
         );
+      const raw = fs.readFileSync(need(c, "file"));
       return {
         cmd: "project.import",
         args: {
-          yaml: fs.readFileSync(need(c, "file"), "utf8"),
+          ...(raw.length >= 4 && raw[0] === 0x50 && raw[1] === 0x4b && raw[2] === 3 && raw[3] === 4 ? { zip: raw.toString("base64") } : { yaml: raw.toString("utf8") }),
           dryRun: !!flags["dry-run"],
           ...(str(flags.name) ? { name: str(flags.name) } : {}),
           ...(many(flags.only).length ? { pipelines: many(flags.only) } : {}),
@@ -447,6 +468,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             ...r.pipelines.flatMap((p: any) => p.problems.map((x: any) => `  ${p.id} ${x.level}: ${x.message}`)),
             ...r.missing.map((x: any) => `  not set: ${x.at}. Fill it in on the project's or connection's page; the pipeline check flags it until then.`),
             ...r.secrets.map((x: any) => `  set secret: ns secret set ${x.scope} ${x.id} ${x.name}`),
+            ...(r.notes ?? []).map((x: string) => `  note: ${x}`),
           ].join("\n"),
       };
     }

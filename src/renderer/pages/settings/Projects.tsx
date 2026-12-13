@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Err, Field, SuggestInput } from "../../components";
-import { call, cls, since, useAction, useCall, useNav, useProject } from "../../lib";
+import { call, cls, fileToBase64, imageToIconPng, since, useAction, useCall, useNav, useProject } from "../../lib";
+import { projectInitials } from "../../../shared/nav";
 import { useModules, type CodeHostInfo } from "./shared";
 import { ProjectExport } from "./ProjectExport";
 import { ProjectImport } from "./wizard/ProjectImport";
@@ -127,6 +128,7 @@ export type { Project };
 /** One card per project, and the New project form. */
 export function ProjectCards(props: { projects: Project[]; pipelines: { project?: string }[]; paused: string[]; current?: string; startAdding?: boolean; onPick(id: string): void; onMade(id: string): void }) {
   const act = useAction();
+  const { icons } = useProject();
   const [adding, setAdding] = useState(!!props.startAdding);
   const [name, setName] = useState("");
   const [importing, setImporting] = useState(false);
@@ -148,7 +150,7 @@ export function ProjectCards(props: { projects: Project[]; pipelines: { project?
         return (
           <button key={p.id} className={cls("pj-card", props.current === p.id && "on")} aria-pressed={props.current === p.id} onClick={() => props.onPick(p.id)} data-testid={`project-${p.id}`}>
             <span className="pj-card-head">
-              <span className="pj-dot" style={{ background: `hsl(${hue(p.id)} 70% 68%)` }} aria-hidden="true" />
+              {icons[p.id] ? <img className="pj-icon" src={icons[p.id]} alt="" /> : <span className="pj-dot" style={{ background: `hsl(${hue(p.id)} 70% 68%)` }} aria-hidden="true" />}
               <b>{p.name}</b>
               <span className="grow" />
               <span className={cls("small", paused ? "pj-warn" : "pj-ok")}>{paused ? "paused" : "running"}</span>
@@ -214,9 +216,47 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
 
   const save = () => void act.run(() => call("project.put", { config: draft }), "Saved.");
 
+  const icon = scope.icons[p.id];
+  const chooseIcon = (file: File | undefined) => {
+    if (!file) return;
+    void act.run(async () => {
+      let data: string;
+      try {
+        data = await imageToIconPng(file);
+      } catch {
+        // The browser can't decode it: send the file as it is if it is a PNG, JPEG or WebP; the host decides.
+        data = await fileToBase64(file);
+      }
+      await call("project.icon-set", { id: p.id, data });
+    });
+  };
+
   return (
     <section className="card pj-editor" aria-label={p.name}>
       <div className="pj-head">
+        <div className="pj-icon-box">
+          <div className="pj-icon-tile" data-testid="project-icon-tile" aria-hidden="true">
+            {icon ? <img src={icon} alt="" /> : projectInitials(p.name)}
+          </div>
+          <label className="small">
+            <input
+              type="file"
+              accept="image/*"
+              hidden
+              data-testid="project-icon-input"
+              onChange={(e) => {
+                chooseIcon(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <span className="button-like link">Choose icon…</span>
+          </label>
+          {icon && (
+            <button className="link small" disabled={act.busy} onClick={() => void act.run(() => call("project.icon-clear", { id: p.id }))} data-testid="project-icon-remove">
+              Remove icon
+            </button>
+          )}
+        </div>
         <div className="pj-title">
           <input aria-label="Project name" className="pj-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
           <input aria-label="What it is" className="pj-desc" value={draft.description ?? ""} placeholder="What it is (optional)" onChange={(e) => setDraft({ ...draft, description: e.target.value || undefined })} />
