@@ -49,6 +49,31 @@ export interface RepoInfo {
   permissions?: { admin: boolean; push: boolean; pull: boolean };
 }
 
+interface RestRelease {
+  id: number;
+  tag_name: string;
+  name: string | null;
+  body: string | null;
+  html_url: string;
+  published_at: string | null;
+  draft: boolean;
+  prerelease: boolean;
+  author?: { login: string };
+  assets: { name: string; browser_download_url: string; size: number }[];
+}
+
+function toRelease(repo: string, r: RestRelease) {
+  if (r.draft || !r.published_at) return null;
+  return {
+    repo, id: r.id, tag: r.tag_name, title: r.name || r.tag_name, body: r.body ?? "",
+    url: r.html_url, published_at: r.published_at, prerelease: r.prerelease,
+    author: r.author?.login ?? "ghost",
+    assets: r.assets.map((a) => ({ name: a.name, url: a.browser_download_url, size: a.size })),
+  };
+}
+
+export type Release = NonNullable<ReturnType<typeof toRelease>>;
+
 export interface Issue {
   repo: string;
   number: number;
@@ -156,6 +181,8 @@ export interface Review {
 export type Permission = "admin" | "maintain" | "write" | "triage" | "read" | "none";
 
 export interface GitHub {
+  listReleases(repo: string, includePrereleases: boolean): Promise<Release[]>;
+  getRelease(repo: string, tag?: string): Promise<Release>;
   viewerLogin(): Promise<string>;
   /** The app's bot as a commit co-author (`name <id+name@users.noreply.github.com>`) when signed in as a GitHub App; otherwise null. */
   coAuthor(): Promise<{ name: string; email: string } | null>;
@@ -563,6 +590,18 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
         if (u !== undefined && u > now() && u > latest) latest = u;
       }
       return latest ? new Date(latest) : null;
+    },
+    async listReleases(repo, includePrereleases) {
+      const rows = await paged<RestRelease>(`/repos/${repo}/releases`);
+      return rows.map((r) => toRelease(repo, r))
+        .filter((r): r is Release => !!r && (includePrereleases || !r.prerelease))
+        .sort((a, b) => b.published_at.localeCompare(a.published_at));
+    },
+    async getRelease(repo, tag) {
+      const suffix = tag ? "tags/" + encodeURIComponent(tag) : "latest";
+      const release = toRelease(repo, await json<RestRelease>("GET", `/repos/${repo}/releases/${suffix}`));
+      if (!release) throw new Error("This release has not been published.");
+      return release;
     },
     async viewerLogin() {
       if (opts.auth?.login) return opts.auth.login();

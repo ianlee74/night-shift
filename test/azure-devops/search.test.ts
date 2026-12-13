@@ -79,7 +79,7 @@ describe("the code-host contract", () => {
   const make = async (m: typeof github | typeof ado, config: Record<string, unknown>) =>
     (await m.create({ id: m.type, name: m.title, config: m.forPipeline!((m.configSchema!(z as never) as z.ZodType).parse(config), { repos: [], project: "P" }), secret: async () => undefined, log: () => {}, z: z as never })) as ConnectorImpl;
 
-  it("GitHub and Azure DevOps have the same tools, inputs, project settings and item data", async () => {
+  it("GitHub and Azure DevOps share the core tools, inputs, project settings and item data", async () => {
     const hosts = [await make(github, {}), await make(ado, { organization: "org" })];
     const shapes = await Promise.all(
       hosts.map(async (h) =>
@@ -89,8 +89,8 @@ describe("the code-host contract", () => {
         }),
       ),
     );
-    expect(shapes[0]!.map((t) => t.name)).toEqual(CODE_HOST_TOOLS);
-    expect(shapes[1]).toEqual(shapes[0]);
+    expect(shapes[0]!.map((t) => t.name)).toEqual([...CODE_HOST_TOOLS, "list_releases", "get_release"]);
+    expect(shapes[1]).toEqual(shapes[0]!.slice(0, CODE_HOST_TOOLS.length));
     for (const m of [github, ado]) {
       expect(m.codeHost).toBeTruthy();
       expect(Object.keys(m.itemData!)).toEqual(expect.arrayContaining([...CODE_HOST_ITEM_DATA]));
