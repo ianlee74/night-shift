@@ -3,6 +3,8 @@ import { FieldText } from "./FieldText";
 import type { FieldOffer } from "./template";
 import { applies, choicesOf, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
 import { cls } from "./lib";
+import { Toggle } from "./toggle";
+export { CheckField, Toggle } from "./toggle";
 
 /** Small shared pieces: states, dialogs, tabs, a JSON Schema form and a ranked model list. */
 
@@ -56,15 +58,6 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readon
         </button>
       ))}
     </div>
-  );
-}
-
-export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange(v: boolean): void; label: string; disabled?: boolean }) {
-  return (
-    <label className="toggle">
-      <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      <span>{label}</span>
-    </label>
   );
 }
 

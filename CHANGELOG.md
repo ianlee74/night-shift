@@ -5,6 +5,10 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
+### Fixed
+
+- The "On a rerun, hide what the last run posted" and "Take it away instead" checkboxes now sit before their text.
+
 ### Added
 
 - **`/research` and a Research button for work items**: one AI call that looks into a work item and
