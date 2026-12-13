@@ -1724,6 +1724,9 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
 - **Everything imported arrives Stopped.** The import lists the secrets to set (Settings, or `ns
   secret set`).
 - A `nightShift: 1` file (the old worker model) is refused.
+- A **project file** (`kind: project`, with a `project:` block and a `needs:` list of values left
+  out) is a different file: **Import a file** points it to **Import project** (see
+  [Exporting and importing a project](#exporting-and-importing-a-project)).
 - **Export:** the canvas's **File…**, or `ns pipeline export <id> > p.yml`. **Import:** Pipelines →
   **New pipeline** → **Import a file**, or `ns pipeline import p.yml --dry-run` to check, then `ns pipeline import p.yml
   --project <id>`. A file's pipelines go into that project (or the one the file names, if it's
@@ -2240,7 +2243,48 @@ watches this repo's pull requests or pushes, the backup pull requests become ite
 
 **Restoring:** open **Pipelines → New pipeline → Import a file**, pick `pipelines/<id>.yaml` from the repo (or run
 `ns pipeline import <file> --project <id>`). It arrives stopped. The project's own settings are
-entered again by hand from `project.yaml`; secrets are set again.
+entered again by hand from `project.yaml`; secrets are set again. To move a whole project between
+computers, use **Export…** and **Import project** instead (next section).
+
+### Exporting and importing a project
+
+A whole project can be written to one file and brought in on another computer (or by someone
+else). The file holds the project's name, description and workspace (repos, folders, connections,
+worktree settings, variables, shell rules), its project budgets, the pipelines you pick with their
+version labels, and the connections and presets they use. It never holds secret values, the
+backup settings, run history, items or old versions.
+
+**Export:** in **Settings → Projects**, pick the project and press **Export…** (save any changes
+first: the file holds the saved project). The **Export project** window lists **Pipelines to
+include** (all ticked; **All** and **None**), the connections that will be included, the secrets
+whoever imports it will be asked for, and what is **Left out (asked for on import)**: local
+checkouts, folders, a Folder connection's folder, and the program a Script or MCP connection runs.
+**Copy** or **Save as a file** (`<id>.night-shift-project.yml`). Or run `ns project export <id> [--pipeline <id>]… > p.yml`.
+The export is refused, with the place of each value, if a setting or variable looks like a key or
+token (for example a header such as `Authorization: ghp_…`): move it to a secret. Only common key
+shapes are recognised, so don't keep a password in a setting or a variable either. Prompts,
+connection settings, channel ids and variables are in the file.
+
+**Import:** **Settings → Projects → + Import project…** (or, when you paste a project file into
+**Pipelines → New pipeline → Import a file**, **Open Import project**). It always makes a **new**
+project and never changes anything you have; to add single pipelines to a project use **Import a
+file**. The wizard's steps:
+
+1. **File**: choose or paste the file, then **Check the file**.
+2. **Project**: **Project name**, **What it is**, and the id it will get (a taken id gets the next free one).
+3. **Pipelines**: one box per pipeline, all ticked. Unticked pipelines, and connections only they use, aren't imported. A pipeline whose id is taken gets a new id ("id taken, will be …").
+4. **Connections**: for each connection in the file, **Use my** (a list of your connections of the same type) or **Make a new one**. One that looks the same (same GitHub sign-in kind, Azure DevOps organization, Freshdesk domain, MCP address, and so on) is pre-selected and marked "looks the same"; otherwise the choice is **Make a new one**. The project and its pipelines then point at the connections you chose. Yours are never changed. A connection from a module you haven't installed can't be made: install and trust it in **Settings → Modules** and try again, or untick the pipelines that use it.
+5. **This computer**: the folders, checkouts and program paths the file left out, for the new connections and the project. They can be left empty (the pipeline check and the project page show what's missing). A step that names an AI account you don't have is set to **auto** or an account you pick. A connection that runs a program ("This runs a program on your computer") is shown here, so check it.
+6. **Review**: what will be made or reused, and the problems the pipelines have. **Import, stopped** saves everything together or nothing.
+7. **Secrets**: a field for each secret of the connections that were made (GitHub on its default sign-in asks for none) and of the project's variables. Each is saved as you go; **Skip for now** is fine.
+8. **Done**: **Show this project**, or **Open** the first pipeline.
+
+Everything arrives **stopped**, and keeps its version label.
+
+From the command line: `ns project import p.yml [--name "…"] [--only <pipeline id>]… [--use fileConnection=myConnection]… [--set at=value]… [--dry-run]`.
+Without `--use`, every connection is made new (ids already taken are renamed). `--set` gives the
+values the file left out; the `at` names are in the file's `needs` list and in the output's "not
+set" lines. The command never takes secrets: it prints the `ns secret set …` lines to run.
 
 ## Settings
 
@@ -2639,6 +2683,8 @@ ns project log my-game --level warning  # its log, newest first (--limit n)
 ns project log-write my-game "Deploy done" --title Release --level success   # add an entry
 ns project summary my-game --days 30    # done, failed, cost and a breakdown by pipeline (all time without --days)
 ns project try-worktree my-game owner/repo
+ns project export my-game > my-game.night-shift-project.yml   # the project, its pipelines and connections; no secret values
+ns project import my-game.night-shift-project.yml --use gh=my-github --set "connector:inbox.config.dir=D:/in" --dry-run   # a new project, stopped
 ns project backup my-game               # back it up to its repo now
 ns project backup-status my-game        # the last backup, and whether one is waiting
 ns worktree-folder D:/worktrees         # the app's default worktree folder (--clear: the data folder)

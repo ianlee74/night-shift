@@ -61,6 +61,8 @@ Usage: ns <command> [--json]
   pipeline raise <id> major|minor [--note "…"]  Raises the major or minor number (makes a new build)
   pipeline restore <id> <version>     Rolls back: saves that version's settings as a new build
   pipeline compare <id> [version…] [--by build|minor|major]  Cost and time across versions
+  project export <id> [--pipeline <id>]… > p.yml  The project, its pipelines and connections as one file (no secret values)
+  project import <p.yml> [--name "…"] [--only <pipeline id>]… [--use fileConn=myConn]… [--set at=value]… [--dry-run]  A new project from a file; everything arrives stopped
   project worktrees <id>              Its items' open git worktrees
   project log <id> [--level x] [--limit n]  Its log, newest first
   project log-write <id> <text> [--title t] [--level x]  Writes an entry to its log
@@ -132,6 +134,12 @@ function table(rows: Record<string, unknown>[], cols: string[]): string {
 
 class Usage extends Error {}
 
+/** Flags that may be given more than once: their values are joined with newlines. */
+const REPEATED = new Set(["set", "use", "only", "pipeline"]);
+
+/** The values of a repeated flag. */
+const many = (v: string | true | undefined) => (typeof v === "string" ? v.split("\n").filter(Boolean) : []);
+
 /** Flags: --name value, or --flag alone (true). Positionals are everything else. */
 function parse(argv: string[]) {
   const pos: string[] = [];
@@ -141,7 +149,7 @@ function parse(argv: string[]) {
     if (a.startsWith("--")) {
       const k = a.slice(2);
       const next = argv[i + 1];
-      if (k !== "json" && k !== "all" && k !== "active" && k !== "dry-run" && next !== undefined && !next.startsWith("--")) (flags[k] = k === "set" && typeof flags[k] === "string" ? `${flags[k]}\n${next}` : next), i++;
+      if (k !== "json" && k !== "all" && k !== "active" && k !== "dry-run" && next !== undefined && !next.startsWith("--")) (flags[k] = REPEATED.has(k) && typeof flags[k] === "string" ? `${flags[k]}\n${next}` : next), i++;
       else flags[k] = true;
     } else pos.push(a);
   }
@@ -404,6 +412,37 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             ...(r.byPipeline.length ? ["", table(r.byPipeline.map((x: any) => ({ pipeline: x.name, done: x.done, failed: x.failed, active: x.active, cost: `$${x.costUsd.toFixed(2)}` })), ["pipeline", "done", "failed", "active", "cost"])] : []),
           ].join("\n");
         },
+      };
+    }
+    if (a === "project" && b === "export") return { cmd: "project.export", args: { id: need(c, "id"), ...(many(flags.pipeline).length ? { pipelines: many(flags.pipeline) } : {}) }, text: (r) => r.yaml };
+    if (a === "project" && b === "import") {
+      const pairs = (name: string, list: string[]) =>
+        Object.fromEntries(
+          list.map((kv) => {
+            const at = kv.indexOf("=");
+            if (at < 1) throw new Usage(`--${name} takes a=b, not "${kv}".`);
+            return [kv.slice(0, at), kv.slice(at + 1)];
+          }),
+        );
+      return {
+        cmd: "project.import",
+        args: {
+          yaml: fs.readFileSync(need(c, "file"), "utf8"),
+          dryRun: !!flags["dry-run"],
+          ...(str(flags.name) ? { name: str(flags.name) } : {}),
+          ...(many(flags.only).length ? { pipelines: many(flags.only) } : {}),
+          map: pairs("use", many(flags.use)),
+          values: pairs("set", many(flags.set)),
+        },
+        text: (r) =>
+          [
+            `${r.dryRun ? "Would make" : "Made"} project ${r.project.id} (${r.project.name}).`,
+            `${r.dryRun ? "Would import" : "Imported"} ${r.pipelines.length} pipeline(s) and ${r.connectors.made.length} connection(s); they arrive stopped.`,
+            ...r.connectors.used.map((x: any) => `  using your ${x.id} for ${x.fileId}`),
+            ...r.pipelines.flatMap((p: any) => p.problems.map((x: any) => `  ${p.id} ${x.level}: ${x.message}`)),
+            ...r.missing.map((x: any) => `  not set: ${x.at}. Fill it in on the project's or connection's page; the pipeline check flags it until then.`),
+            ...r.secrets.map((x: any) => `  set secret: ns secret set ${x.scope} ${x.id} ${x.name}`),
+          ].join("\n"),
       };
     }
     if (a === "project" && b === "backup")

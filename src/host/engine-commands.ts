@@ -24,6 +24,7 @@ import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
 import type { ProjectLogEntry } from "../shared/ui.js";
 import { fillSample, SAMPLES } from "../core/samples.js";
+import { ExportRefused, ProjectFileError, exportProject, planImport, rewriteImport, type Need } from "../core/project-export.js";
 import { atLeast } from "../core/projects.js";
 import { freeId } from "../shared/ids.js";
 import { itemRef, normRef, safeJson } from "../shared/reference.js";
@@ -227,6 +228,172 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       secrets,
     };
   };
+
+  /** A project file's text as a parsed document. */
+  const parseProjectFile = (text: unknown) => {
+    if (typeof text !== "string" || !text.trim()) throw bad("The file's YAML is needed.");
+    try {
+      return parseYaml(text);
+    } catch (err) {
+      throw bad(`Not valid YAML: ${(err as Error).message}`);
+    }
+  };
+
+  const planContext = () => ({
+    projectIds: s.listConfig("project").map((p) => p.id),
+    pipelineTaken: (id: string) => !!s.getConfig("pipeline", id) || e.runs.listVersions(id).length > 0,
+    connectors: s.listConfig("connector").map((c) => ({ id: c.id, name: c.name, type: c.type, config: c.config })),
+    installed: (type: string) => e.registry.connectors.has(type),
+    providers: s.listConfig("provider").map((p) => p.id),
+  });
+
+  /** A secret a connection asks for only in some settings (its module's `secretWhen`). */
+  const secretApplies = (type: string, config: any, name: string) => {
+    const when = e.registry.connectors.get(type)?.secretWhen?.[name];
+    return !when || Object.entries(when).every(([k, v]) => config?.[k] === v);
+  };
+
+  /** Thrown inside a dry run's transaction, to undo what it wrote and carry the result out. */
+  class Rollback extends Error {
+    constructor(public result: unknown) {
+      super("rollback");
+    }
+  }
+
+  const projectFileCommands = (): CommandTable => ({
+    "project.export": {
+      access: "read",
+      summary: "A project as one file with no secret values: {id, pipelines?: [ids to include; default all]}. Returns {yaml, secrets, needs, connectors, pipelines}. Refused if a value looks like a key or token.",
+      run: async (a: { id: string; pipelines?: string[] }) => {
+        const id = resolve("project", a.id);
+        const project = s.getConfig("project", id)!;
+        const mine = s.listConfig("pipeline").filter((p) => p.project === id);
+        const want = Array.isArray(a.pipelines) ? a.pipelines : undefined;
+        for (const w of want ?? []) if (!mine.some((p) => p.id === w)) throw bad(`${w} isn't a pipeline of ${project.name}.`);
+        const picked = want ? mine.filter((p) => want.includes(p.id)) : mine;
+        const versions: Record<string, string> = {};
+        for (const p of picked) {
+          const v = versionInfo(p.id);
+          if (v) versions[p.id] = v.label;
+        }
+        try {
+          const r = exportProject(s, e.registry, await e.secrets.list(), project, picked, versions, e.ai.budgets.list());
+          return { yaml: r.yaml, secrets: r.secrets, needs: r.needs, connectors: r.connectors, pipelines: r.pipelines };
+        } catch (err) {
+          if (err instanceof ExportRefused) throw bad(err.message);
+          throw err;
+        }
+      },
+    },
+    "project.import-plan": {
+      access: "read",
+      summary: "What importing a project file would involve (nothing is saved): {yaml}. Returns {project, pipelines, projectConnectors, connectors (with candidates among yours), needs, models, secrets, presets}.",
+      run: (a: { yaml: string }) => {
+        try {
+          return planImport(parseProjectFile(a.yaml), planContext());
+        } catch (err) {
+          if (err instanceof ProjectFileError) throw bad(err.message);
+          throw err;
+        }
+      },
+    },
+    "project.import": {
+      access: "write",
+      summary:
+        'Imports a project file as a NEW project, stopped: {yaml, name?, description?, pipelines?: [ids in the file], map?: {file connection: your connection id | "new"}, values?: {at: value}, models?: {"pipeline/step": "auto" | "provider[/model]"}, dryRun?}. Everything is written together or not at all. Returns {project, pipelines, connectors: {made, used}, presets, secrets (still to set), missing, dryRun}.',
+      run: async (a: { yaml: string; name?: string; description?: string; pipelines?: string[]; map?: Record<string, string>; values?: Record<string, string>; models?: Record<string, string>; dryRun?: boolean }) => {
+        const doc = parseProjectFile(a.yaml);
+        let plan;
+        try {
+          plan = planImport(doc, planContext());
+        } catch (err) {
+          if (err instanceof ProjectFileError) throw bad(err.message);
+          throw err;
+        }
+        const ids = Array.isArray(a.pipelines) ? a.pipelines : plan.pipelines.map((x) => x.id);
+        for (const id of ids) if (!plan.pipelines.some((x) => x.id === id)) throw bad(`The file has no pipeline "${id}".`);
+        if (!ids.length) throw bad("Pick at least one pipeline to import.");
+        const map = a.map ?? {};
+        for (const [fileId, to] of Object.entries(map)) {
+          if (to === "new") continue;
+          const f = plan.connectors.find((c) => c.id === fileId);
+          if (!f) throw bad(`The file has no connection "${fileId}".`);
+          const mine = s.getConfig("connector", to);
+          if (!mine) throw bad(`There is no connection "${to}" here to use for ${f.name}.`);
+          if (mine.type !== f.type) throw bad(`${mine.name} is a ${mine.type} connection, but ${f.name} is a ${f.type} one.`);
+        }
+        const r = rewriteImport(doc, { pipelines: ids, map, values: a.values, models: a.models, name: a.name, description: a.description }, { ...planContext(), connectorIds: s.listConfig("connector").map((c) => c.id), budgetIds: e.ai.budgets.list().map((b) => b.id) });
+        // A connection from a module this app doesn't have can't be made: the pipelines using it wait.
+        for (const c of r.newConnectors) {
+          if (e.registry.connectors.has(c.type)) continue;
+          const fileId = Object.keys(r.connectorIds).find((k) => r.connectorIds[k] === c.id);
+          const users = plan.pipelines.filter((x) => ids.includes(x.id) && fileId && x.connectors.includes(fileId)).map((x) => x.id);
+          throw bad(`${c.name} needs the module ${c.type}; install and trust it in Settings → Modules, then try again.${users.length ? ` Pipelines using it: ${users.join(", ")} (untick them to import the rest).` : ""}`);
+        }
+        // Folders and checkouts the owner typed must exist.
+        for (const n of (doc.needs ?? []) as Need[]) {
+          const v = (a.values?.[n.at] ?? "").trim();
+          if (!v || (n.kind !== "checkout" && n.kind !== "folder")) continue;
+          const m = /^connector:([^.]+)\./.exec(n.at);
+          if (m && !r.newConnectors.some((c) => c.id === r.connectorIds[m[1]!])) continue;
+          if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) throw bad(`${v} isn't a folder that exists here.`);
+          if (n.kind === "checkout") {
+            const g = await run("git", ["-C", v, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 20_000 });
+            if (g.code !== 0 || g.stdout.trim() !== "true") throw bad(`${v} isn't a git checkout: pick the folder the repo was cloned into.`);
+          }
+        }
+        const dry = !!a.dryRun;
+        const keep = s.onConfig;
+        if (dry) s.onConfig = () => {};
+        const build = () => {
+          for (const c of r.newConnectors) s.putConfig("connector", validate("connector", c));
+          const presets: string[] = [];
+          for (const x of r.presets) {
+            if (s.getConfig("preset", x.id)) continue;
+            s.putConfig("preset", validate("preset", x));
+            presets.push(x.id);
+          }
+          const project = validate("project", r.project) as ProjectConfig;
+          s.putConfig("project", project);
+          const out = r.pipelines.map((p) => {
+            const v = validate("pipeline", p) as PipelineConfig;
+            s.putConfig("pipeline", v);
+            if (!dry) {
+              const given = parseVersion(r.versions[v.id]);
+              e.runs.saveVersion(v, "import", given?.major !== undefined ? { major: given.major, minor: given.minor } : {});
+            }
+            return v;
+          });
+          if (r.budgets.length) e.ai.budgets.set([...e.ai.budgets.list(), ...r.budgets]);
+          const secrets = [
+            ...r.secrets.filter((x) => x.scope === "project"),
+            ...r.secrets.filter((x) => x.scope === "connector" && secretApplies(s.getConfig("connector", x.id)?.type ?? "", s.getConfig("connector", x.id)?.config, x.name)),
+          ];
+          const result = {
+            dryRun: dry,
+            project: { id: project.id, name: project.name },
+            pipelines: out.map((p) => ({ id: p.id, name: p.name, problems: e.check(p, [], { project }) })),
+            connectors: { made: r.newConnectors.map((c) => c.id as string), used: r.used },
+            presets,
+            secrets,
+            missing: r.missing,
+          };
+          if (dry) throw new Rollback(result);
+          return { result, ids: out.map((p) => p.id) };
+        };
+        try {
+          const done = s.tx(build);
+          for (const id of done.ids) await e.gateway.resetPipeline(id);
+          return done.result;
+        } catch (err) {
+          if (err instanceof Rollback) return err.result;
+          throw err;
+        } finally {
+          s.onConfig = keep;
+        }
+      },
+    },
+  });
 
   /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
   const putPipeline = async (raw: unknown, restoredNote?: string) => {
@@ -1200,9 +1367,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           throw bad(`Not valid YAML: ${(err as Error).message}`);
         }
         if (!doc || doc.nightShift !== 2) throw bad(doc?.nightShift === 1 ? "This is a Night Shift pipeline file from before pipelines were graphs; it can't be imported. Make the pipeline again on the canvas." : "Not a Night Shift pipeline file (no `nightShift: 2`).");
+        if (doc.kind === "project") throw bad("This is a project file: use Settings → Projects → Import project (ns project import).");
         return importDoc(doc, { project: a.project ? resolve("project", a.project) : undefined, dryRun: a.dryRun });
       },
     },
+    ...projectFileCommands(),
     "pipeline.check-now": {
       access: "write",
       summary: "Checks a pipeline's triggers now, whatever their intervals.",

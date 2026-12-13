@@ -7,6 +7,11 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **Export and import a project**: Settings → Projects → **Export…** writes the project, the
+  pipelines you pick and the connections they use to one file with no secret values (refused if a
+  setting looks like a key). **+ Import project…** walks through File, Project, Pipelines,
+  Connections (use yours or make new), This computer, Review and Secrets; everything arrives
+  stopped. `ns project export` and `ns project import`.
 - **More on the Work page**: the list loads the newest 100 items, and **More** loads the next 100.
   Active and waiting items older than that are still listed. `work.list` and `work.ledger` take a
   `project` filter (and `work.ledger` an `active` one).
