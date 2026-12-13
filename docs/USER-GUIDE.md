@@ -1923,7 +1923,10 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   with the percent used, the reset time (and how long from now) and its state (**OK**, **Near the
   limit**, **Limited**), then when the reading is from. Green is under 70%, amber from 70% or when
   the vendor warns, red from 90% or when limited. A window past its reset shows as 0%. When the account is
-  paused there is **Lift the pause**. Until an agent run has reported, it says **No reading yet:
+  paused there is **Lift the pause**. A usage limit adds a **Usage limit** window (Limited, until
+  the reset time the vendor gave); it goes away at that time, when you lift the pause (**Lift the
+  pause** or **Clear usage-limit pause**), or as soon as a call to the account works again, so an
+  account whose limit reset early stops showing as paused. Until an agent run has reported, it says **No reading yet:
   shown after the next agent run**. An API-key account says **No 5-hour or weekly limits (pay as
   you go)**. The numbers come from Claude Code / Codex while they run (not from questions); Night
   Shift doesn't ask the vendor between runs, as that uses quota. Codex may report only that it is

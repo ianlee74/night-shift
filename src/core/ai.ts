@@ -35,6 +35,8 @@ import type { Store } from "./store.js";
  */
 
 const LIMIT_FALLBACK_MS = 30 * 60_000;
+/** The label of the window a usage-limit error adds to an account's readings. */
+const LIMIT_MARK = "Usage limit";
 const STATUS_EVERY_MS = 5 * 60_000;
 /** Work held by a budget looks again this often, so raising the budget frees it soon. */
 const BUDGET_RECHECK_MS = 5 * 60_000;
@@ -233,6 +235,21 @@ export class AiGateway {
 
   clearPause(id: string) {
     this.store.setSetting(`provider.paused.${id}`, null);
+    this.dropLimitMark(id);
+  }
+
+  /**
+   * Takes out the "Usage limit" window a usage-limit error adds to the readings, once the pause is
+   * lifted or a call to the account works again, so the account no longer shows as limited.
+   */
+  private dropLimitMark(id: string) {
+    const r = this.store.setting<{ at: number; windows: LimitWindow[] } | null>(`provider.limits.${id}`, null);
+    if (!r || !Array.isArray(r.windows)) return;
+    const windows = r.windows.filter((w) => !(w.kind === "other" && w.label === LIMIT_MARK));
+    if (windows.length === r.windows.length) return;
+    this.store.setSetting(`provider.limits.${id}`, { ...r, windows });
+    this.limitsPublished.set(id, this.clock());
+    this.onLimits?.(id);
   }
 
   /** The latest limit readings of an account, with windows past their reset shown as reset. */
@@ -284,6 +301,7 @@ export class AiGateway {
 
   private record(r: Parameters<Store["recordAi"]>[0]) {
     this.store.recordAi(r);
+    if (r.ok && r.provider) this.dropLimitMark(r.provider);
     this.checkBudgets();
   }
 
@@ -341,7 +359,7 @@ export class AiGateway {
       const t = pe.resetsAt ? Date.parse(pe.resetsAt) : NaN;
       const until = Number.isFinite(t) && t > this.clock() ? t : this.clock() + LIMIT_FALLBACK_MS;
       this.store.setSetting(`provider.paused.${id}`, until);
-      this.noteLimits(id, [{ kind: "other", label: "Usage limit", state: "limited", resetsAt: new Date(until).toISOString() }]);
+      this.noteLimits(id, [{ kind: "other", label: LIMIT_MARK, state: "limited", resetsAt: new Date(until).toISOString() }]);
       this.log(`provider ${id} paused until ${new Date(until).toISOString()}: ${pe.message}`);
     } else if (pe?.code === "signed_out") {
       this.problem(id, pe.message ?? "not signed in");
