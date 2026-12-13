@@ -389,7 +389,7 @@ the top: **Start**, **Details** and **Review**. Nothing is made until the last b
 **← Back** loses nothing; Enter does what the main button does. Errors show in the wizard, which
 stays open.
 
-1. **Start** asks **How do you want to start?** and shows the starting points as tiles (below).
+1. **Start** asks **How do you want to start?** and shows the starting points as tiles, each with a large picture of what it does (below).
    Above them is **Project**: the project you are looking at ("It goes in … , the project you
    are looking at."), else the only one, else **Pick a project**. With no projects yet, it asks
    for the name of a new one (**My pipelines** to start with), made along with the pipeline. Its

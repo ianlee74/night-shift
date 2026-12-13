@@ -13,6 +13,7 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **Icons on the New pipeline start tiles**: each way to start now has a large icon.
 - **Export and import a project**: Settings → Projects → **Export…** writes the project, the
   pipelines you pick and the connections they use to one file with no secret values (refused if a
   setting looks like a key). **+ Import project…** walks through File, Project, Pipelines,
