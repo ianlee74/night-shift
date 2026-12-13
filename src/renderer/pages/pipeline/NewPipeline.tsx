@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { parse } from "yaml";
 import { Err, Field } from "../../components";
 import { askInAssistant, call, cls, designInAssistant, useAction, useCall, useNav } from "../../lib";
@@ -23,7 +23,7 @@ import "./new-pipeline.css";
 
 type Start = "assistant" | "example" | "empty" | "copy" | "import";
 
-const STARTS: { id: Start; title: string; hint: string; icon: (p: { size?: number }) => JSX.Element }[] = [
+const STARTS: { id: Start; title: string; hint: string; icon: (p: { size?: number }) => ReactElement }[] = [
   { id: "assistant", icon: AssistantIcon, title: "Describe it to the Assistant", hint: "Say what you want, and the Assistant designs it with you." },
   { id: "example", icon: SampleIcon, title: "Start from a sample", hint: "Ready-made pipelines for common jobs. Each asks for what it needs." },
   { id: "empty", icon: BlankIcon, title: "Start empty", hint: "A blank canvas." },
