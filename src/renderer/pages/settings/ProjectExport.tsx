@@ -1,12 +1,16 @@
 import { useState } from "react";
 import { Err, Loading, Modal } from "../../components";
-import { copy, download, useCall } from "../../lib";
+import { copy, downloadBase64, useCall } from "../../lib";
 import { ConnectorIcon } from "./ConnectorIcon";
 
 /** Export a project: pick its pipelines, see what goes in the file and what stays out, then copy or save it. */
 
 interface Exported {
   yaml: string;
+  /** The zip, base64. */
+  zip: string;
+  fileName: string;
+  icon: boolean;
   secrets: { scope: string; id: string; name: string }[];
   needs: { at: string; kind: string }[];
   connectors: { id: string; name: string; type: string }[];
@@ -26,7 +30,7 @@ export function ProjectExport({ project, pipelines, onClose }: { project: { id: 
     <Modal title="Export project" onClose={onClose} wide>
       <div data-testid="project-export">
         <p className="dim small" style={{ marginTop: 0 }}>
-          One file with {project.name}'s settings, the pipelines you pick and the connections they use. Someone else imports it with Settings → Projects → Import project.
+          One zip file with {project.name}'s settings, {out?.icon ? "its icon, " : ""}the pipelines you pick and the connections they use. Someone else imports it with Settings → Projects → Import project.
         </p>
         <div className="row">
           <b>Pipelines to include</b>
@@ -61,6 +65,9 @@ export function ProjectExport({ project, pipelines, onClose }: { project: { id: 
                 </li>
               ))}
             </ul>
+            <p className="small" data-testid="export-icon">
+              Icon: {out.icon ? "included" : "none"}
+            </p>
             <p className="small" data-testid="export-secrets">
               Secrets are never written; whoever imports it is asked for: {out.secrets.length ? out.secrets.map((s) => `${s.scope} ${s.id} ${s.name}`).join(", ") : "nothing"}.
             </p>
@@ -72,8 +79,10 @@ export function ProjectExport({ project, pipelines, onClose }: { project: { id: 
             </p>
             <div className="row" style={{ marginTop: 8 }}>
               <span className="grow" />
-              <button onClick={() => void copy(out.yaml).then((ok) => (setCopied(ok), setTimeout(() => setCopied(false), 1500)))}>{copied ? "Copied" : "Copy"}</button>
-              <button className="primary" onClick={() => download(`${project.id}.night-shift-project.yml`, out.yaml, "text/yaml")}>
+              <button title="Copies the project file's text only, without the icon; the icon is only in the saved zip." onClick={() => void copy(out.yaml).then((ok) => (setCopied(ok), setTimeout(() => setCopied(false), 1500)))}>
+                {copied ? "Copied" : "Copy"}
+              </button>
+              <button className="primary" onClick={() => downloadBase64(out.fileName || `${project.id}.night-shift-project.zip`, out.zip, "application/zip")}>
                 Save as a file
               </button>
             </div>

@@ -26,6 +26,8 @@ import type { ProjectLogEntry } from "../shared/ui.js";
 import { fillSample, SAMPLES } from "../core/samples.js";
 import { ExportRefused, ProjectFileError, exportProject, planImport, rewriteImport, type Need } from "../core/project-export.js";
 import { atLeast } from "../core/projects.js";
+import { IconError, iconFromInput, iconOf, toDataUrl, type ProjectIcon } from "../core/project-icon.js";
+import { ZIP_INPUT_MAX, ZipError, readZip, writeZip } from "../core/zip.js";
 import { freeId } from "../shared/ids.js";
 import { creditWindow } from "../shared/limits.js";
 import { itemRef, normRef, safeJson } from "../shared/reference.js";
@@ -255,14 +257,53 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     };
   };
 
-  /** A project file's text as a parsed document. */
-  const parseProjectFile = (text: unknown) => {
-    if (typeof text !== "string" || !text.trim()) throw bad("The file's YAML is needed.");
-    try {
-      return parseYaml(text);
-    } catch (err) {
-      throw bad(`Not valid YAML: ${(err as Error).message}`);
+  /** A project file (a zip, or YAML text) as a parsed document, its icon, and notes on what was left out. */
+  const readProjectInput = (a: { yaml?: unknown; zip?: unknown }) => {
+    const hasZip = typeof a.zip === "string" && a.zip !== "";
+    const hasYaml = typeof a.yaml === "string" && a.yaml.trim() !== "";
+    if (hasZip && hasYaml) throw bad("Give either the zip or the YAML, not both.");
+    const notes: string[] = [];
+    const parse = (text: string) => {
+      try {
+        return parseYaml(text);
+      } catch (err) {
+        throw bad(`Not valid YAML: ${(err as Error).message}`);
+      }
+    };
+    if (!hasZip) {
+      if (!hasYaml) throw bad("The file's YAML (or zip) is needed.");
+      const doc = parse(a.yaml as string);
+      if (typeof doc?.project?.icon === "string") notes.push("This file names an icon, but only a zip export carries it; the project is imported without one.");
+      return { doc, icon: undefined as ProjectIcon | undefined, notes };
     }
+    const b64 = a.zip as string;
+    if (b64.length > ZIP_INPUT_MAX * 1.4) throw bad("The zip is too big (the most is 25 MB).");
+    const bytes = new Uint8Array(Buffer.from(b64, "base64"));
+    if (bytes.length > ZIP_INPUT_MAX) throw bad("The zip is too big (the most is 25 MB).");
+    let files: Map<string, Uint8Array>;
+    try {
+      files = readZip(bytes);
+    } catch (err) {
+      if (err instanceof ZipError) throw bad(err.message);
+      throw err;
+    }
+    const main = files.get("project.yaml");
+    if (!main) throw bad("The zip has no project.yaml: is it a Night Shift project export?");
+    const doc = parse(Buffer.from(main).toString("utf8"));
+    let icon: ProjectIcon | undefined;
+    if (typeof doc?.project?.icon === "string") {
+      const data = files.get(doc.project.icon);
+      if (!data) notes.push("The icon the file names isn't in the zip, so it was left out.");
+      else {
+        try {
+          icon = iconOf(data);
+        } catch (err) {
+          if (!(err instanceof IconError)) throw err;
+          notes.push(err.message.includes("KB") ? "The icon in the file is too big (the most is 256 KB), so it was left out." : "The icon in the file isn't a PNG, JPEG or WebP image, so it was left out.");
+        }
+      }
+    }
+    return { doc, icon, notes };
   };
 
   const planContext = () => ({
@@ -287,9 +328,42 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   }
 
   const projectFileCommands = (): CommandTable => ({
+    "project.icons": {
+      access: "read",
+      summary: "The projects' icons: {}. Returns {projectId: data URL}. Projects without an icon are left out.",
+      run: () => Object.fromEntries(s.listProjectIcons().map((i) => [i.project, toDataUrl(i)])),
+    },
+    "project.icon-set": {
+      access: "write",
+      summary: "Sets a project's icon: {id, data (base64 or a data: URL of a PNG, JPEG or WebP image, up to 256 KB)}. Returns {id, mime, bytes}.",
+      run: (a: { id: string; data: string }) => {
+        const id = resolve("project", a.id);
+        if (typeof a.data !== "string" || !a.data) throw bad("The image data is needed.");
+        let icon: ProjectIcon;
+        try {
+          icon = iconFromInput(a.data);
+        } catch (err) {
+          if (err instanceof IconError) throw bad(err.message);
+          throw err;
+        }
+        s.setProjectIcon(id, icon.mime, icon.bytes);
+        s.onConfig("project", id);
+        return { id, mime: icon.mime, bytes: icon.bytes.length };
+      },
+    },
+    "project.icon-clear": {
+      access: "write",
+      summary: "Removes a project's icon: {id}. Returns {removed}.",
+      run: (a: { id: string }) => {
+        const id = resolve("project", a.id);
+        const removed = s.deleteProjectIcon(id);
+        s.onConfig("project", id);
+        return { removed };
+      },
+    },
     "project.export": {
       access: "read",
-      summary: "A project as one file with no secret values: {id, pipelines?: [ids to include; default all]}. Returns {yaml, secrets, needs, connectors, pipelines}. Refused if a value looks like a key or token.",
+      summary: "A project as a zip (project.yaml plus its icon) with no secret values: {id, pipelines?: [ids to include; default all]}. Returns {zip (base64), fileName, icon (whether it has one), yaml (the project file's text alone), secrets, needs, connectors, pipelines}. Refused if a value looks like a key or token.",
       run: async (a: { id: string; pipelines?: string[] }) => {
         const id = resolve("project", a.id);
         const project = s.getConfig("project", id)!;
@@ -303,8 +377,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           if (v) versions[p.id] = v.label;
         }
         try {
-          const r = exportProject(s, e.registry, await e.secrets.list(), project, picked, versions, e.ai.budgets.list());
-          return { yaml: r.yaml, secrets: r.secrets, needs: r.needs, connectors: r.connectors, pipelines: r.pipelines };
+          const r = exportProject(s, e.registry, await e.secrets.list(), project, picked, versions, e.ai.budgets.list(), undefined, s.getProjectIcon(id));
+          const zip = Buffer.from(writeZip([{ name: "project.yaml", data: new Uint8Array(Buffer.from(r.yaml, "utf8")) }, ...r.files])).toString("base64");
+          return { zip, fileName: `${id}.night-shift-project.zip`, icon: r.icon, yaml: r.yaml, secrets: r.secrets, needs: r.needs, connectors: r.connectors, pipelines: r.pipelines };
         } catch (err) {
           if (err instanceof ExportRefused) throw bad(err.message);
           throw err;
@@ -313,10 +388,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "project.import-plan": {
       access: "read",
-      summary: "What importing a project file would involve (nothing is saved): {yaml}. Returns {project, pipelines, projectConnectors, connectors (with candidates among yours), needs, models, secrets, presets}.",
-      run: (a: { yaml: string }) => {
+      summary: "What importing a project file would involve (nothing is saved): {zip (base64) | yaml}. Returns {project, pipelines, projectConnectors, connectors (with candidates among yours), needs, models, secrets, presets, icon (a data URL or null), notes}.",
+      run: (a: { yaml?: string; zip?: string }) => {
         try {
-          return planImport(parseProjectFile(a.yaml), planContext());
+          const { doc, icon, notes } = readProjectInput(a);
+          return { ...planImport(doc, planContext()), icon: icon ? toDataUrl(icon) : null, notes };
         } catch (err) {
           if (err instanceof ProjectFileError) throw bad(err.message);
           throw err;
@@ -326,9 +402,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "project.import": {
       access: "write",
       summary:
-        'Imports a project file as a NEW project, stopped: {yaml, name?, description?, pipelines?: [ids in the file], map?: {file connection: your connection id | "new"}, values?: {at: value}, models?: {"pipeline/step": "auto" | "provider[/model]"}, dryRun?}. Everything is written together or not at all. Returns {project, pipelines, connectors: {made, used}, presets, secrets (still to set), missing, dryRun}.',
-      run: async (a: { yaml: string; name?: string; description?: string; pipelines?: string[]; map?: Record<string, string>; values?: Record<string, string>; models?: Record<string, string>; dryRun?: boolean }) => {
-        const doc = parseProjectFile(a.yaml);
+        'Imports a project file (a zip, or older YAML) as a NEW project, stopped: {zip (base64) | yaml, name?, description?, pipelines?: [ids in the file], map?: {file connection: your connection id | "new"}, values?: {at: value}, models?: {"pipeline/step": "auto" | "provider[/model]"}, dryRun?}. Everything is written together or not at all. Returns {project, pipelines, connectors: {made, used}, presets, secrets (still to set), missing, notes, dryRun}.',
+      run: async (a: { yaml?: string; zip?: string; name?: string; description?: string; pipelines?: string[]; map?: Record<string, string>; values?: Record<string, string>; models?: Record<string, string>; dryRun?: boolean }) => {
+        const { doc, icon: fileIcon, notes } = readProjectInput(a);
         let plan;
         try {
           plan = planImport(doc, planContext());
@@ -381,6 +457,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           }
           const project = validate("project", r.project) as ProjectConfig;
           s.putConfig("project", project);
+          if (fileIcon) s.setProjectIcon(project.id, fileIcon.mime, fileIcon.bytes);
           const out = r.pipelines.map((p) => {
             const v = validate("pipeline", p) as PipelineConfig;
             s.putConfig("pipeline", v);
@@ -403,12 +480,14 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             presets,
             secrets,
             missing: r.missing,
+            notes,
           };
           if (dry) throw new Rollback(result);
           return { result, ids: out.map((p) => p.id) };
         };
         try {
           const done = s.tx(build);
+          if (fileIcon) s.onConfig("project", done.result.project.id);
           for (const id of done.ids) await e.gateway.resetPipeline(id);
           return done.result;
         } catch (err) {
@@ -522,7 +601,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           for (const n of await e.secrets.list()) if (n.startsWith(secretName("project", id, ""))) await e.secrets.delete(n);
         }
         const removed = s.deleteConfig(kind, id);
-        if (kind === "project" && removed) s.deleteProjectLog(id);
+        if (kind === "project" && removed) {
+          s.deleteProjectLog(id);
+          s.deleteProjectIcon(id);
+        }
         return { removed };
       },
     },

@@ -2,10 +2,12 @@ import { stringify as stringifyYaml } from "yaml";
 import { SECRET_VALUE } from "../shared/secrets-shape.js";
 import { connectorsOf } from "./backup.js";
 import type { Registry } from "./modules.js";
+import { iconExt } from "./project-icon.js";
 import type { Store } from "./store.js";
 
 /**
- * Exporting a whole project to one file and importing it elsewhere. A project file is a
+ * Exporting a whole project to a zip and importing it elsewhere. The zip holds `project.yaml` and its
+ * related files (for now the icon, named by `project.icon`). The YAML is a
  * `nightShift: 2` document with `kind: project`: the project's settings, the pipelines picked, the
  * connections and presets they use, and the NAMES of the secrets (never their values). Values that
  * only make sense on one computer (folders, checkouts, program paths) are left out and listed in
@@ -67,6 +69,9 @@ export interface ExportResult {
   needs: Need[];
   connectors: { id: string; name: string; type: string }[];
   pipelines: { id: string; name: string }[];
+  /** Related files for the zip, besides project.yaml. */
+  files: { name: string; data: Uint8Array }[];
+  icon: boolean;
 }
 
 /** A project, the pipelines picked, and what they use, as a project file. Throws ExportRefused if anything looks like a secret. */
@@ -79,9 +84,16 @@ export function exportProject(
   versions: Record<string, string>,
   budgets: Record<string, any>[],
   now: () => Date = () => new Date(),
+  icon?: { mime: string; bytes: Uint8Array },
 ): ExportResult {
   const needs: Need[] = [];
+  const files: { name: string; data: Uint8Array }[] = [];
   const proj: Record<string, any> = { id: project.id, name: project.name, ...(project.description ? { description: project.description } : {}) };
+  if (icon) {
+    const name = `icon.${iconExt(icon.mime)}`;
+    proj.icon = name;
+    files.push({ name, data: icon.bytes });
+  }
   const ws = project.workspace ? clone(project.workspace) : undefined;
   if (ws) {
     ws.repos?.forEach((r: any, i: number) => {
@@ -153,6 +165,8 @@ export function exportProject(
     needs,
     connectors: connectors.map((c) => ({ id: c.id, name: c.name, type: c.type })),
     pipelines: pipelines.map((p) => ({ id: p.id, name: p.name })),
+    files,
+    icon: !!icon,
   };
 }
 
@@ -354,6 +368,7 @@ export function rewriteImport(rawDoc: unknown, choices: ImportChoices, taken: Im
   const description = choices.description ?? doc.project.description;
   if (description) project.description = description;
   if (doc.project.workspace) project.workspace = doc.project.workspace;
+  delete project.icon;
   const ws = project.workspace;
 
   // Which of the file's connections are needed, and what each becomes.

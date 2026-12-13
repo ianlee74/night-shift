@@ -116,6 +116,7 @@ function ProjectPicker({ project, nav }: { project: ProjectScope; nav: Nav }) {
         onMouseMove={() => i !== cur && setCur(i)}
       >
         <span className="proj-check">{selected && <CheckIcon size={14} />}</span>
+        {v && v !== "+" && project.icons[v] && <img className="proj-opt-icon" src={project.icons[v]} alt="" />}
         {label}
       </button>
     );
@@ -134,7 +135,7 @@ function ProjectPicker({ project, nav }: { project: ProjectScope; nav: Nav }) {
         onClick={() => (open ? close() : openAt())}
         onKeyDown={onTrigger}
       >
-        {project.name ? projectInitials(project.name) : <FoldersIcon size={20} />}
+        {project.id && project.icons[project.id] ? <img className="proj-avatar-img" src={project.icons[project.id]} alt="" /> : project.name ? projectInitials(project.name) : <FoldersIcon size={20} />}
       </button>
       {open && (
         <div className="proj-pop" role="listbox" aria-label="Project" onKeyDown={onList}>

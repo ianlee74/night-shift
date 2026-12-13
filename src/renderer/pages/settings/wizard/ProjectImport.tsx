@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Err, Field, Modal } from "../../../components";
-import { call, useAction, useNav, useProject } from "../../../lib";
+import { call, fileToBase64, useAction, useNav, useProject } from "../../../lib";
 import { ConnectorIcon } from "../ConnectorIcon";
 import { StepBody, StepRail, WizardNav } from "./Frame";
 import "./wizard.css";
@@ -24,6 +24,8 @@ interface Plan {
   connectors: { id: string; name: string; type: string; key: string | null; installed: boolean; freeId: string; candidates: { id: string; name: string; strong: boolean }[]; usedBy: string[]; runsProgram: boolean }[];
   needs: Need[];
   models: { pipeline: string; step: string; provider: string }[];
+  icon: string | null;
+  notes: string[];
 }
 interface Problem {
   level: "error" | "warning";
@@ -38,6 +40,7 @@ interface Result {
   presets: string[];
   secrets: { scope: string; id: string; name: string }[];
   missing: Need[];
+  notes?: string[];
 }
 
 const STEPS = [
@@ -68,6 +71,8 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
   const scope = useProject();
   const [at, setAt] = useState(0);
   const [yaml, setYaml] = useState(initialYaml);
+  /** A chosen project zip (base64) and its name and size; when set it is used instead of the text. */
+  const [zip, setZip] = useState<{ data: string; name: string; bytes: number } | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -85,9 +90,10 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
     void call<{ id: string; name: string }[]>("provider.list").then(setAccounts, () => {});
   }, []);
 
-  const check = (text: string) =>
+  const source = () => (zip ? { zip: zip.data } : { yaml });
+  const check = () =>
     act.run(async () => {
-      const p = await call<Plan>("project.import-plan", { yaml: text });
+      const p = await call<Plan>("project.import-plan", source());
       setPlan(p);
       setName(p.project.name);
       setDescription(p.project.description ?? "");
@@ -118,7 +124,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
   const modelAsks = (plan?.models ?? []).filter((m) => picked.includes(m.pipeline));
 
   const args = (dryRun: boolean) => ({
-    yaml,
+    ...source(),
     dryRun,
     name,
     description,
@@ -144,20 +150,39 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
   const body = () => {
     if (at === 0)
       return (
-        <StepBody help={<p>Choose the file someone exported with Settings → Projects → Export…, or paste its text.</p>}>
+        <StepBody help={<p>Choose the file (a .zip, or an older .yml) someone exported with Settings → Projects → Export…, or paste a project file's text.</p>}>
           <h3>Which file?</h3>
           <input
             type="file"
             aria-label="Project file"
-            accept=".yml,.yaml,text/yaml"
+            accept=".zip,.yml,.yaml,application/zip,text/yaml"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) void f.text().then((t) => (setYaml(t), setPlan(null)));
+              if (!f) return;
+              void f.arrayBuffer().then((buf) => {
+                const b = new Uint8Array(buf);
+                setPlan(null);
+                if (b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4) {
+                  void fileToBase64(f).then((data) => setZip({ data, name: f.name, bytes: b.length }));
+                } else {
+                  setZip(null);
+                  setYaml(new TextDecoder().decode(b));
+                }
+              });
             }}
           />
-          <textarea rows={10} aria-label="Project file (YAML)" placeholder="nightShift: 2&#10;kind: project" value={yaml} onChange={(e) => (setYaml(e.target.value), setPlan(null))} spellCheck={false} />
+          {zip ? (
+            <p className="small" data-testid="import-zip">
+              {zip.name}: a project zip ({Math.max(1, Math.round(zip.bytes / 1024))} KB).{" "}
+              <button className="link" onClick={() => (setZip(null), setPlan(null))}>
+                Use pasted text instead
+              </button>
+            </p>
+          ) : (
+            <textarea rows={10} aria-label="Project file (YAML)" placeholder="nightShift: 2&#10;kind: project" value={yaml} onChange={(e) => (setYaml(e.target.value), setPlan(null))} spellCheck={false} />
+          )}
           <div className="row">
-            <button disabled={!yaml.trim() || act.busy} onClick={() => void check(yaml)} data-testid="import-check-file">
+            <button disabled={(!zip && !yaml.trim()) || act.busy} onClick={() => void check()} data-testid="import-check-file">
               Check the file
             </button>
           </div>
@@ -166,6 +191,11 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
               {plan.project.name}: {plan.pipelines.length} pipeline{plan.pipelines.length === 1 ? "" : "s"} and {plan.connectors.length} connection{plan.connectors.length === 1 ? "" : "s"}.
             </p>
           )}
+          {plan?.notes.map((n) => (
+            <p key={n} className="small dim">
+              {n}
+            </p>
+          ))}
         </StepBody>
       );
     if (!plan) return null;
@@ -179,6 +209,11 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
           <Field label="What it is">
             <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="(optional)" />
           </Field>
+          {plan.icon && (
+            <p className="row small dim" style={{ gap: 8 }} data-testid="import-icon">
+              <img className="pj-icon" style={{ width: 32, height: 32 }} src={plan.icon} alt="" /> The file's icon comes with it.
+            </p>
+          )}
           <p className="small dim">
             Its id will be <span className="mono">{idea}</span>.
           </p>
@@ -334,7 +369,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
   };
 
   const next = () => {
-    if (at === 0) return plan ? setAt(1) : void check(yaml).then((p) => p && setAt(1));
+    if (at === 0) return plan ? setAt(1) : void check().then((p) => p && setAt(1));
     if (at === 4) return void toReview();
     if (at === 5) return void importNow();
     setAt(at + 1);
@@ -348,7 +383,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
         <StepRail steps={STEPS} at={at} onGo={at < 6 ? setAt : undefined} />
         {body()}
         <Err error={act.error} />
-        {at < 7 && <WizardNav onBack={at > 0 && at < 6 ? () => setAt(at - 1) : undefined} onNext={next} nextLabel={nextLabel} nextDisabled={disabled || (at === 0 && !yaml.trim())} busy={act.busy} busyLabel="Working…" />}
+        {at < 7 && <WizardNav onBack={at > 0 && at < 6 ? () => setAt(at - 1) : undefined} onNext={next} nextLabel={nextLabel} nextDisabled={disabled || (at === 0 && !zip && !yaml.trim())} busy={act.busy} busyLabel="Working…" />}
       </div>
     </Modal>
   );

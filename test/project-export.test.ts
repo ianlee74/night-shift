@@ -10,6 +10,7 @@ import { MemorySecrets } from "../src/core/gateway.js";
 import { PipelineConfig } from "../src/core/graph.js";
 import { Registry } from "../src/core/modules.js";
 import { ExportRefused, exportProject, matchKey, planImport, rewriteImport, scanSecrets } from "../src/core/project-export.js";
+import { readZip, writeZip } from "../src/core/zip.js";
 import { dispatch } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
 import { defineConnector, defineProvider } from "../src/sdk/index.js";
@@ -39,7 +40,8 @@ function setup() {
   const db = new DatabaseSync(path.join(dir, "t.db"));
   const secrets = new MemorySecrets();
   const e = new Engine({ db, home: dir, registry: r, secrets, clock: () => Date.now() });
-  cleanup.push(() => (db.close(), fs.rmSync(dir, { recursive: true, force: true })));
+  // Stop the engine's backup timers first: config changes schedule one for "web", which has backup on.
+  cleanup.push(() => (e.backups.close(), db.close(), fs.rmSync(dir, { recursive: true, force: true })));
   const s = e.store;
   s.putConfig("provider", { id: "p", name: "P", type: "cap", config: {}, isDefault: true });
   const table = engineCommands({ engine: e, home: dir, modulesDir: path.join(dir, "modules"), reloadModules: async () => {} } as Parameters<typeof engineCommands>[0]);
@@ -303,5 +305,92 @@ describe("the engine commands", () => {
     const r = await src.run("pipeline.import", { yaml: (await src.run("project.export", { id: "web" })).value.yaml, project: "web" });
     expect(r.ok).toBe(false);
     expect(r.error.message).toMatch(/Import project/);
+  });
+});
+
+describe("project icons", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+
+  it("exports the icon into the zip and names it in the YAML", async () => {
+    const src = seeded();
+    src.s.setProjectIcon("web", "image/png", PNG);
+    const file = (await src.run("project.export", { id: "web" })).value;
+    expect(file.icon).toBe(true);
+    expect(file.fileName).toBe("web.night-shift-project.zip");
+    const files = readZip(new Uint8Array(Buffer.from(file.zip, "base64")));
+    expect([...files.keys()].sort()).toEqual(["icon.png", "project.yaml"]);
+    expect(Array.from(files.get("icon.png")!)).toEqual(Array.from(PNG));
+    expect((parseYaml(Buffer.from(files.get("project.yaml")!).toString("utf8")) as any).project.icon).toBe("icon.png");
+  });
+
+  it("imports a zip with its icon under the new id; a dry run stores none", async () => {
+    const src = seeded();
+    src.s.setProjectIcon("web", "image/png", PNG);
+    const file = (await src.run("project.export", { id: "web" })).value;
+    const dst = setup();
+    const plan = (await dst.run("project.import-plan", { zip: file.zip })).value;
+    expect(plan.icon).toBe(`data:image/png;base64,${b64(PNG)}`);
+    const folder = fs.mkdtempSync(path.join(dst.dir, "f-"));
+    const args = { zip: file.zip, values: { "connector:inbox.config.dir": folder } };
+    let changed = 0;
+    dst.s.onConfig = () => void changed++;
+    expect((await dst.run("project.import", { ...args, dryRun: true })).ok).toBe(true);
+    expect(dst.s.listProjectIcons()).toEqual([]);
+    expect(changed).toBe(0);
+    const done = (await dst.run("project.import", args)).value;
+    expect(done.project.id).toBe("web");
+    expect(dst.s.getProjectIcon("web")?.mime).toBe("image/png");
+    const again = (await dst.run("project.import", args)).value;
+    expect(again.project.id).toBe("web-2");
+    expect(dst.s.getProjectIcon("web-2")).toBeDefined();
+  });
+
+  it("reads legacy YAML, with a note when it names an icon", async () => {
+    const src = seeded();
+    const doc: any = parseYaml((await src.run("project.export", { id: "web" })).value.yaml);
+    doc.project.icon = "icon.png";
+    const dst = setup();
+    const plan = (await dst.run("project.import-plan", { yaml: JSON.stringify(doc) })).value;
+    expect(plan.icon).toBeNull();
+    expect(plan.notes[0]).toMatch(/only a zip export carries it/);
+  });
+
+  it("refuses a zip without project.yaml, and both inputs at once", async () => {
+    const dst = setup();
+    const z = Buffer.from(writeZip([{ name: "x.txt", data: new Uint8Array([1]) }])).toString("base64");
+    expect((await dst.run("project.import-plan", { zip: z })).ok).toBe(false);
+    expect((await dst.run("project.import-plan", { zip: z, yaml: "a: 1" })).ok).toBe(false);
+  });
+
+  it("drops an icon that isn't an image, with a note", async () => {
+    const src = seeded();
+    const doc: any = parseYaml((await src.run("project.export", { id: "web" })).value.yaml);
+    doc.project.icon = "icon.png";
+    const z = Buffer.from(writeZip([{ name: "project.yaml", data: new Uint8Array(Buffer.from(JSON.stringify(doc))) }, { name: "icon.png", data: new Uint8Array(Buffer.from("<svg/>")) }])).toString("base64");
+    const dst = setup();
+    const plan = (await dst.run("project.import-plan", { zip: z })).value;
+    expect(plan.icon).toBeNull();
+    expect(plan.notes[0]).toMatch(/isn't a PNG, JPEG or WebP/);
+  });
+
+  it("sets and clears an icon, telling the views", async () => {
+    const t = seeded();
+    let changed = 0;
+    t.s.onConfig = () => void changed++;
+    expect((await t.run("project.icon-set", { id: "web", data: `data:image/png;base64,${b64(PNG)}` })).ok).toBe(true);
+    expect(changed).toBe(1);
+    expect((await t.run("project.icons", {})).value.web).toMatch(/^data:image\/png;base64,/);
+    expect((await t.run("project.icon-set", { id: "web", data: b64(new Uint8Array(Buffer.from("GIF89a..."))) })).ok).toBe(false);
+    expect((await t.run("project.icon-clear", { id: "web" })).value.removed).toBe(true);
+    expect(changed).toBe(2);
+  });
+
+  it("an icon's base64 never trips the secret scan", () => {
+    const t = seeded();
+    const icon = { mime: "image/png", bytes: new Uint8Array(Buffer.from("AKIAIOSFODNN7EXAMPLEAKIAIOSFODNN7EXAMPLE")) };
+    const x = exportProject(t.s, t.e.registry, [], t.s.getConfig("project", "web")!, [], {}, [], undefined, icon);
+    expect(x.doc.project.icon).toBe("icon.png");
+    expect(x.files[0]!.name).toBe("icon.png");
   });
 });

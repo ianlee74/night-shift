@@ -2083,6 +2083,13 @@ here doesn't change the side menu's choice (**Show only this** does). The chosen
 below with three tabs: **Summary**, **Log** and **Settings**. With no projects the page says "No
 projects yet. Everything is shown together until you add one."
 
+**Icon:** in **Settings**, the tile left of the project's name shows its icon, or its initials when it has none.
+**Choose icon…** picks an image (it is scaled to fit 256×256 and saved as a PNG; from the command
+line `ns project icon <id> <file>` takes a PNG, JPEG or WebP of up to 256 KB) and **Remove icon** (shown when there is one)
+takes it away. Both apply at once, without **Save**. The icon is shown on the project's card, on the
+**Project** avatar in the side menu and beside the project in its list, is part of the project's
+export zip, and is not included in the backup to a repo.
+
 **Summary** is the history of the project: what was done, over a range. Pick **Last 7 days**,
 **Last 30 days** (the default), **Last 90 days** or **All time**. Home is for now (what's active
 and what needs you); the Summary is for what happened. The tiles:
@@ -2288,8 +2295,8 @@ computers, use **Export…** and **Import project** instead (next section).
 
 ### Exporting and importing a project
 
-A whole project can be written to one file and brought in on another computer (or by someone
-else). The file holds the project's name, description and workspace (repos, folders, connections,
+A whole project can be written to one zip file and brought in on another computer (or by someone
+else). The zip holds `project.yaml` and the project's icon, if it has one. `project.yaml` holds the project's name, description and workspace (repos, folders, connections,
 worktree settings, variables, shell rules), its project budgets, the pipelines you pick with their
 version labels, and the connections and presets they use. It never holds secret values, the
 backup settings, run history, items or old versions.
@@ -2299,7 +2306,9 @@ first: the file holds the saved project). The **Export project** window lists **
 include** (all ticked; **All** and **None**), the connections that will be included, the secrets
 whoever imports it will be asked for, and what is **Left out (asked for on import)**: local
 checkouts, folders, a Folder connection's folder, and the program a Script or MCP connection runs.
-**Copy** or **Save as a file** (`<id>.night-shift-project.yml`). Or run `ns project export <id> [--pipeline <id>]… > p.yml`.
+A line says whether the **Icon** is included. **Save as a file** saves `<id>.night-shift-project.zip` (`project.yaml` plus the icon).
+**Copy** copies only the project file's text, without the icon. Or run `ns project export <id> [--pipeline <id>]… [--out <file>]`,
+which writes the zip (default `./<id>.night-shift-project.zip`); `--yaml` prints just the YAML instead, as older versions did.
 The export is refused, with the place of each value, if a setting or variable looks like a key or
 token (for example a header such as `Authorization: ghp_…`): move it to a secret. Only common key
 shapes are recognised, so don't keep a password in a setting or a variable either. Prompts,
@@ -2310,8 +2319,8 @@ connection settings, channel ids and variables are in the file.
 project and never changes anything you have; to add single pipelines to a project use **Import a
 file**. The wizard's steps:
 
-1. **File**: choose or paste the file, then **Check the file**.
-2. **Project**: **Project name**, **What it is**, and the id it will get (a taken id gets the next free one).
+1. **File**: choose the file (a `.zip`, or an older `.yml`) or paste a project file's text, then **Check the file**. A chosen zip shows "<name>: a project zip (n KB)." with **Use pasted text instead**. Notes appear when something was left out, for example an icon that isn't a PNG, JPEG or WebP image.
+2. **Project**: **Project name**, **What it is**, the file's icon ("The file's icon comes with it.") and the id it will get (a taken id gets the next free one).
 3. **Pipelines**: one box per pipeline, all ticked. Unticked pipelines, and connections only they use, aren't imported. A pipeline whose id is taken gets a new id ("id taken, will be …").
 4. **Connections**: for each connection in the file, **Use my** (a list of your connections of the same type) or **Make a new one**. One that looks the same (same GitHub sign-in kind, Azure DevOps organization, Freshdesk domain, MCP address, and so on) is pre-selected and marked "looks the same"; otherwise the choice is **Make a new one**. The project and its pipelines then point at the connections you chose. Yours are never changed. A connection from a module you haven't installed can't be made: install and trust it in **Settings → Modules** and try again, or untick the pipelines that use it.
 5. **This computer**: the folders, checkouts and program paths the file left out, for the new connections and the project. They can be left empty (the pipeline check and the project page show what's missing). A step that names an AI account you don't have is set to **auto** or an account you pick. A connection that runs a program ("This runs a program on your computer") is shown here, so check it.
@@ -2321,7 +2330,7 @@ file**. The wizard's steps:
 
 Everything arrives **stopped**, and keeps its version label.
 
-From the command line: `ns project import p.yml [--name "…"] [--only <pipeline id>]… [--use fileConnection=myConnection]… [--set at=value]… [--dry-run]`.
+From the command line: `ns project import <file.zip or p.yml> [--name "…"] [--only <pipeline id>]… [--use fileConnection=myConnection]… [--set at=value]… [--dry-run]`.
 Without `--use`, every connection is made new (ids already taken are renamed). `--set` gives the
 values the file left out; the `at` names are in the file's `needs` list and in the output's "not
 set" lines. The command never takes secrets: it prints the `ns secret set …` lines to run.
@@ -2753,8 +2762,9 @@ ns project log my-game --level warning  # its log, newest first (--limit n)
 ns project log-write my-game "Deploy done" --title Release --level success   # add an entry
 ns project summary my-game --days 30    # done, failed, cost and a breakdown by pipeline (all time without --days)
 ns project try-worktree my-game owner/repo
-ns project export my-game > my-game.night-shift-project.yml   # the project, its pipelines and connections; no secret values
-ns project import my-game.night-shift-project.yml --use gh=my-github --set "connector:inbox.config.dir=D:/in" --dry-run   # a new project, stopped
+ns project export my-game --out my-game.night-shift-project.zip   # a zip: the project, its pipelines, connections and icon; no secret values
+ns project icon my-game logo.png   # set the project's icon (PNG, JPEG or WebP, up to 256 KB); --clear removes it
+ns project import my-game.night-shift-project.zip --use gh=my-github --set "connector:inbox.config.dir=D:/in" --dry-run   # a new project, stopped
 ns project backup my-game               # back it up to its repo now
 ns project backup-status my-game        # the last backup, and whether one is waiting
 ns worktree-folder D:/worktrees         # the app's default worktree folder (--clear: the data folder)
