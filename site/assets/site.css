@@ -243,6 +243,8 @@ details.file summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 .doc h2 { font-size: 26px; margin-top: 32px; }
 .doc h3 { margin-top: 24px; }
 .doc li { margin: 4px 0; }
+.doc li.task { list-style: none; }
+.doc li.task > input { margin: 0 6px 0 -20px; vertical-align: middle; }
 .banner { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; font-size: 14px; color: var(--muted); }
 .doc pre, .sample pre { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow: auto; max-width: 100%; }
 .scroll { overflow-x: auto; max-width: 100%; margin: 12px 0; }

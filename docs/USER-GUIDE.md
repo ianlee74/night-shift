@@ -2423,8 +2423,10 @@ given this guide, and for pipeline questions the pipeline file's shape and the e
 the connectors you mention, plus a summary of the app's state. It doesn't change anything by
 itself: it tells you what to do, and for a pipeline you're editing it can offer to make the change
 for you (see below). What you type and what it answers are shown formatted: you can write
-Markdown (`**bold**`, `*italics*`, `` `code` ``, lists, tables, fenced code blocks) in your
-message. Hover over a code block, here or in Help, and click the copy icon in its corner to copy all of it.
+Markdown (`**bold**`, `*italics*`, `~~strikethrough~~`, `` `code` ``, headings, lists and
+`- [ ]` task lists, tables, rules, fenced code blocks) in your message. Other links show as text with
+the address on hover; they aren't followed. If an answer comes back wrapped whole in a Markdown code
+block, or with its line breaks written as `\n`, Night Shift tidies it before showing it. Hover over a code block, here or in Help, and click the copy icon in its corner to copy all of it.
 
 The AI also knows what you're looking at. With a pipeline open on its canvas, every question goes
 with that pipeline's settings, where its items are now, its newest work items and its latest AI

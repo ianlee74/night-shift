@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { cls, fingerprint, offerChange, onAskInAssistant, onDesignInAssistant, onRunInAssistant, PAGES, pipelineEditor, useCall, useNav, useProject, when, type AskAbout, type PageId, type Params, type Viewing } from "../lib";
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { headings, Markdown } from "../Markdown";
+import { tidyAnswer } from "../../shared/markdown";
 import { AssistantIcon } from "../icons";
 import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
 import { STAGE_LABELS } from "../../shared/ui";
@@ -2031,7 +2032,7 @@ function EntryView({
       return (
         <div className="as-entry" data-testid="assistant-designer">
           <div className="as-meta">pipeline designer · AI</div>
-          <Markdown className="as-answer as-md" text={e.text} breaks blocks={BLOCKS} />
+          <Markdown className="as-answer as-md" text={tidyAnswer(e.text)} breaks blocks={BLOCKS} />
         </div>
       );
     case "report":
@@ -2066,7 +2067,7 @@ function EntryView({
       return (
         <div className="as-entry" data-testid="assistant-reporter">
           <div className="as-meta">issue report · AI</div>
-          <Markdown className="as-answer as-md" text={e.text} breaks />
+          <Markdown className="as-answer as-md" text={tidyAnswer(e.text)} breaks />
         </div>
       );
     case "report-draft":
@@ -2077,7 +2078,7 @@ function EntryView({
       const a = e.answer;
       return (
         <div className="as-entry" data-testid="assistant-answer">
-          <Markdown className="as-answer as-md" text={a.text} breaks blocks={BLOCKS} />
+          <Markdown className="as-answer as-md" text={tidyAnswer(a.text)} breaks blocks={BLOCKS} />
           {a.editing && a.changes?.length ? <ChangeOffers a={a} onAction={onAction} /> : null}
           {a.changesOff ? <div className="small dim as-wrap">No change could be offered: {a.changesOff}. Make the suggested edits by hand.</div> : null}
           {a.fixes?.length ? <Actions actions={a.fixes.map((f) => fixAction(f, a.item))} onAction={onAction} /> : null}
@@ -2269,7 +2270,7 @@ function ReportCard({ e, shot, details, busy, onPatch, onFiled }: { e: Extract<E
               {editing ? "Preview" : "Edit"}
             </button>
           </div>
-          {editing ? <textarea rows={10} value={body} onChange={(ev) => onPatch({ body: ev.target.value, edited: true })} data-testid="assistant-report-body" /> : <Markdown className="as-md as-report-body" text={body} />}
+          {editing ? <textarea rows={10} value={body} onChange={(ev) => onPatch({ body: ev.target.value, edited: true })} data-testid="assistant-report-body" /> : <Markdown className="as-md as-report-body" text={body} breaks />}
         </div>
         <div className="small dim">
           Labels: {labels.length ? labels.join(", ") : "none"} (only the ones the repo has are set) · Type: {d.kind === "bug" ? "Bug" : d.kind === "feature" ? "Feature" : "none"}

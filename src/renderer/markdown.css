@@ -40,6 +40,13 @@
 .md ol {
   padding-left: 22px;
 }
+.md li.md-task {
+  list-style: none;
+}
+.md li.md-task > input {
+  margin: 0 6px 0 -18px;
+  vertical-align: middle;
+}
 .md li > ul,
 .md li > ol,
 .md li > p {
