@@ -877,7 +877,9 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
             ? "Night Shift is paused."
             : ctx.live.pausedBy === "project"
               ? "This pipeline's project is paused."
-              : "This pipeline is paused."
+              : ctx.live.pausedBy === "focus"
+                ? "Held: not in this `ns run --only`."
+                : "This pipeline is paused."
           : ctx.live?.triggers[t.id]?.checking
             ? "It's checking now."
             : null;

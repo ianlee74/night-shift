@@ -42,7 +42,11 @@ export type HostMessage =
   /** A desktop notification; clicking it opens `page`. */
   | { type: "notify"; title: string; body: string; page: string }
   /** How many needs are open, and whether to flash the taskbar button for them. */
-  | { type: "attention"; count: number; flash: boolean };
+  | { type: "attention"; count: number; flash: boolean }
+  /** Headless only: the engine can't serve (e.g. another engine owns the pipe). Main prints it and exits 1. */
+  | { type: "fatal"; message: string }
+  /** The session-only focus (`ns run --only`) changed. Main keeps it across host restarts. */
+  | { type: "focus"; ids: string[] | null };
 
 export interface PipeRequest {
   id: number;
@@ -68,7 +72,11 @@ export interface AppStatus {
   /** Pipelines paused on their own (ids). */
   pausedPipelines: string[];
   storage: { driver: "node:sqlite"; sqlite: string } | { driver: "none"; error: string };
+  /** Running without a window (`Night Shift.exe --headless`). */
+  headless?: boolean;
+  /** Pipelines the session is limited to (`ns run --only`); every other pipeline is held. null: no focus. */
+  focus?: string[] | null;
 }
 
-/** Exit codes shared by the CLI and its docs. */
-export const EXIT = { ok: 0, error: 1, notAllowed: 2, notRunning: 3 } as const;
+/** Exit codes shared by the CLI and its docs. `waiting`: `ns run --until-idle` ended with items waiting on an answer. */
+export const EXIT = { ok: 0, error: 1, notAllowed: 2, notRunning: 3, waiting: 4 } as const;

@@ -39,6 +39,8 @@ export function commandTree(help: string): Map<string, Set<string>> {
 
 /** What kind of id the next word is, if any: a config kind, or "work". */
 export function idKind(words: string[]): (typeof ID_KINDS)[number] | "work" | null {
+  // `run` takes any number of pipeline ids.
+  if (words[0] === "run") return "pipeline";
   if (words.length !== 2 || NO_ID.has(words[1]!)) return null;
   if ((ID_KINDS as readonly string[]).includes(words[0]!)) return words[0] as (typeof ID_KINDS)[number];
   if (words[0] === "work") return "work";

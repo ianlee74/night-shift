@@ -165,6 +165,9 @@ The command line and the AI bridge reach the running app over a named pipe made 
 user (`\\.\pipe\night-shift-<user>`; a socket file elsewhere), not over the network
 (`src/host/pipe.ts`, `src/shared/home.ts`).
 
+Headless mode (`Night Shift.exe --headless`, started by `ns run`) uses the same secret store and
+pipe and exposes nothing new; approvals are never automatic.
+
 - Every request carries the install token, 32 random bytes made once per home (`src/host/token.ts`),
   kept in a file in your Night Shift folder (created readable by its owner only) and never printed or logged. It is compared in constant time.
   Requests without it get `unauthorized` and nothing else.

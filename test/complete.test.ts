@@ -12,13 +12,16 @@ const HELP = `Usage: ns <command>
   preset place <id> [--history]
   secret list [scope] | secret delete <scope> <id> <name>
   mcp-bridge                     Internal
+  run [pipeline…] [--only] [--detach]
+                                 Runs pipelines headless
+  pipeline focus <id>… | --clear   Runs only these
 
 Exit codes: 0 ok`;
 
 describe("tab completion", () => {
   it("builds the word tree from the help text", () => {
     const t = commandTree(HELP);
-    expect([...t.get("")!].sort()).toEqual(["mcp-bridge", "pipeline", "preset", "secret", "status", "work"]);
+    expect([...t.get("")!].sort()).toEqual(["mcp-bridge", "pipeline", "preset", "run", "secret", "status", "work"]);
     expect([...t.get("preset")!].sort()).toEqual(["list", "place", "show"]);
     expect([...t.get("secret")!].sort()).toEqual(["delete", "list"]);
     expect(t.get("Exit")).toBeUndefined();
@@ -40,5 +43,10 @@ describe("tab completion", () => {
     expect(await complete(HELP, ["preset", "show"], "", ids)).toEqual(["triage", "writer"]);
     expect(await complete(HELP, ["--json", "preset", "show"], "wr", ids)).toEqual(["writer"]);
     expect(await complete(HELP, ["preset", "show"], "", async () => Promise.reject(new Error("not running")))).toEqual([]);
+    const pipes = async (k: string) => (k === "pipeline" ? ["a", "b"] : []);
+    expect(await complete(HELP, ["run"], "", pipes)).toEqual(["a", "b"]);
+    expect(await complete(HELP, ["run", "a"], "", pipes)).toEqual(["a", "b"]);
+    expect(await complete(HELP, ["run", "--only", "a"], "b", pipes)).toEqual(["b"]);
+    expect(await complete(HELP, ["pipeline", "focus"], "", pipes)).toEqual(["a", "b"]);
   });
 });

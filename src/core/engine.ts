@@ -246,11 +246,21 @@ export class Engine {
     this.store.setSetting("pausedPipelines", on ? [...rest, id] : rest);
     this.publish("app.paused", { paused: on, project: null, pipeline: id });
   }
-  /** What holds a pipeline: everything, its project, or the pipeline itself (in that order). */
-  holdOf(p: { id: string; project?: string } | undefined): "all" | "project" | "pipeline" | null {
+  /** Session-only focus (`ns run --only`): when set, every other pipeline is held. Never saved. */
+  private focus: Set<string> | null = null;
+  get focusIds(): string[] | null {
+    return this.focus ? [...this.focus] : null;
+  }
+  setFocus(ids: string[] | null) {
+    this.focus = ids && ids.length ? new Set(ids) : null;
+    this.publish("app.paused", { focus: this.focusIds });
+  }
+  /** What holds a pipeline: everything, its project, the pipeline itself, or a focus on others (in that order). */
+  holdOf(p: { id: string; project?: string } | undefined): "all" | "project" | "pipeline" | "focus" | null {
     if (this.paused) return "all";
     if (p?.project && this.pausedProjects.includes(p.project)) return "project";
     if (p && this.pausedPipelines.includes(p.id)) return "pipeline";
+    if (p && this.focus && !this.focus.has(p.id)) return "focus";
     return null;
   }
   private onHold(p: { id: string; project?: string } | undefined) {
@@ -1849,7 +1859,7 @@ ${shape}`,
     if (!p.triggers.some((t) => t.id === triggerId)) throw new Error(`No trigger "${triggerId}" in pipeline "${p.id}"`);
     if (!p.running) throw new Error("The pipeline is stopped. Start it first.");
     const hold = this.holdOf(p);
-    if (hold) throw new Error(`${hold === "all" ? "Night Shift is paused." : hold === "project" ? "This pipeline's project is paused." : "This pipeline is paused."} Resume it first.`);
+    if (hold) throw new Error(`${hold === "all" ? "Night Shift is paused." : hold === "project" ? "This pipeline's project is paused." : hold === "focus" ? "Night Shift is running only some pipelines (ns run --only). Lift it with `ns pipeline focus --clear` or Run all." : "This pipeline is paused."}${hold === "focus" ? "" : " Resume it first."}`);
     if (this.heldByLimit(p, p.triggers.find((t) => t.id === triggerId)!)) throw new Error(`${p.name} is working on its Most items at once (${p.maxItems}). The trigger is checked when there's space.`);
     const started = this.pollDue(p, this.clock(), true, undefined, triggerId);
     if (!started.length) return { started: false, error: null };

@@ -70,7 +70,7 @@ export function Work() {
   }, [navKey]);
 
   const pipelines = useCall<PipelineLite[]>("pipeline.list", {}, ["config.changed"]);
-  const status = useCall<{ paused: boolean; pausedProjects?: string[]; pausedPipelines?: string[] }>("app.status", {}, ["app.status", "app.ready", "app.paused"]);
+  const status = useCall<{ paused: boolean; pausedProjects?: string[]; pausedPipelines?: string[]; focus?: string[] | null }>("app.status", {}, ["app.status", "app.ready", "app.paused"]);
   // `ref:<value>` searches the whole history in the engine; the value is debounced before it goes into the call.
   const refQuery = parseRefQuery(q);
   const [refArg, setRefArg] = useState<string | undefined>(undefined);
@@ -343,6 +343,7 @@ export function Work() {
             paused={status.data?.paused ?? false}
             pausedProjects={project.projects.filter((x) => status.data?.pausedProjects?.includes(x.id))}
             pausedPipelines={status.data?.pausedPipelines}
+            focus={status.data?.focus}
             pipelines={pipelines.data ?? []}
             onClose={() => {
               setSelected(null);

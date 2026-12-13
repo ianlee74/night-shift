@@ -3,11 +3,14 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { cliIsDev, pipeName, resolveHome } from "../shared/home.js";
 import { limitsLine, type LimitsEntry } from "../shared/limits.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
 import { callPipe, NotRunning, readToken } from "./client.js";
 import { complete, POWERSHELL_SCRIPT } from "./complete.js";
+import { table } from "./format.js";
+import type { KeyInput, RunDeps, SignalSource } from "./run.js";
 
 /**
  * `ns`: talks to the running app over the pipe. Every app command is reachable with `ns call`; the
@@ -23,6 +26,11 @@ Usage: ns <command> [--json]
   pause | resume                 Global pause: no new work starts anywhere
   start | open                   Starts Night Shift (or brings its window up)
   stop                           Quits Night Shift
+  run [pipeline…] [--only] [--detach] [--until-idle] [--plain] [--json] [--interval s]
+                                 Runs pipelines without the window: starts Night Shift headless (or attaches),
+                                 starts the pipelines and shows a live dashboard (plain lines without a terminal).
+                                 --only holds every other pipeline for this session; --until-idle exits when
+                                 the work is done (0 done, 1 failed, 4 waiting on you)
 
   work list [--pipeline P] [--stage S] [--active] [--ref R]
   work show <id>
@@ -50,6 +58,7 @@ Usage: ns <command> [--json]
   overview                            One row per pipeline
   pipeline start|stop <id>            (a pipeline with errors doesn't start)
   pipeline pause|resume <id>          Pauses one pipeline (nothing starts, not even Start now) / lifts it
+  pipeline focus <id>… | --clear      Runs only these pipelines this session (every other is held); --clear lifts it; alone: shows it
   pipeline check <id>                 Its errors and warnings
   pipeline check-now <id> [--trigger id]  Checks its triggers (or one) now; its countdown starts again
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
@@ -103,7 +112,7 @@ Usage: ns <command> [--json]
 
   call <command> ['{"json":"args"}']   Any app command
 
-Exit codes: 0 ok, 1 error, 2 not allowed, 3 Night Shift isn't running.`;
+Exit codes: 0 ok, 1 error, 2 not allowed, 3 Night Shift isn't running (or went away), 4 ns run --until-idle ended with items waiting on your answer.`;
 
 // Anything but the installed app (source via tsx, or a plain `out/` build) is a development build,
 // which keeps its own home and pipe.
@@ -112,24 +121,12 @@ const dev = cliIsDev(import.meta.url);
 function statusText(s: AppStatus): string {
   const storage = s.storage.driver === "none" ? `unavailable (${s.storage.error})` : `${s.storage.driver}, SQLite ${s.storage.sqlite}`;
   return [
-    `Night Shift ${s.version} is running${s.paused ? " (paused: no new work starts)" : ""}${s.pausedPipelines?.length ? `, ${s.pausedPipelines.length} pipeline${s.pausedPipelines.length === 1 ? "" : "s"} paused` : ""}`,
+    `Night Shift ${s.version} is running${s.headless ? " headless (no window)" : ""}${s.paused ? " (paused: no new work starts)" : ""}${s.pausedPipelines?.length ? `, ${s.pausedPipelines.length} pipeline${s.pausedPipelines.length === 1 ? "" : "s"} paused` : ""}`,
+    ...(s.focus?.length ? [`  Focus: ${s.focus.join(", ")} (every other pipeline is held; lift it with \`ns pipeline focus --clear\`)`] : []),
     `  home     ${s.home}`,
     `  engine   pid ${s.pid}, up ${s.uptimeSec}s, Node ${s.node}${s.electron ? `, Electron ${s.electron}` : ""}`,
     `  storage  ${storage}`,
   ].join("\n");
-}
-
-/** 90 → "1m 30s", 7200 → "2h". */
-function dur(sec: number): string {
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = Math.round(sec % 60);
-  return [h && `${h}h`, m && `${m}m`, (!h && x) || (!h && !m) ? `${x}s` : ""].filter(Boolean).join(" ");
-}
-function table(rows: Record<string, unknown>[], cols: string[]): string {
-  if (!rows.length) return "(none)";
-  const cell = (v: unknown) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v)).replace(/\s+/g, " ").slice(0, 70);
-  const w = cols.map((c) => Math.max(c.length, ...rows.map((r) => cell(r[c]).length)));
-  const line = (vals: string[]) => vals.map((v, i) => v.padEnd(w[i]!)).join("  ").trimEnd();
-  return [line(cols), ...rows.map((r) => line(cols.map((c) => cell(r[c]))))].join("\n");
 }
 
 class Usage extends Error {}
@@ -144,12 +141,14 @@ const many = (v: string | true | undefined) => (typeof v === "string" ? v.split(
 function parse(argv: string[]) {
   const pos: string[] = [];
   const flags: Record<string, string | true> = {};
+  // `--only` takes a value in `project import`, but is a switch in `ns run`.
+  const bools = new Set(["json", "all", "active", "dry-run", "plain", "detach", "until-idle", "clear", "no-color", ...(argv[0] === "run" ? ["only"] : [])]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith("--")) {
       const k = a.slice(2);
       const next = argv[i + 1];
-      if (k !== "json" && k !== "all" && k !== "active" && k !== "dry-run" && next !== undefined && !next.startsWith("--")) (flags[k] = REPEATED.has(k) && typeof flags[k] === "string" ? `${flags[k]}\n${next}` : next), i++;
+      if (!bools.has(k) && next !== undefined && !next.startsWith("--")) (flags[k] = REPEATED.has(k) && typeof flags[k] === "string" ? `${flags[k]}\n${next}` : next), i++;
       else flags[k] = true;
     } else pos.push(a);
   }
@@ -377,6 +376,12 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         return { cmd: `${a}.remove`, args: { id: need(c, "id") }, text: (r) => (r.removed ? "Removed." : "Nothing to remove.") };
     }
     if (a === "pipeline" && (b === "start" || b === "stop")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${r.running ? "running" : "stopped"}.${r.resumed ? " (pause lifted)" : ""}` };
+    if (a === "pipeline" && b === "focus") {
+      const ids = [c, ...rest].filter((x): x is string => !!x);
+      if (flags.clear) return { cmd: "pipeline.focus", args: { ids: null }, text: () => "Focus lifted: every pipeline runs." };
+      if (!ids.length) return { cmd: "app.status", text: (r: AppStatus) => (r.focus?.length ? `Running only: ${r.focus.join(", ")}. Lift it with \`ns pipeline focus --clear\`.` : "No focus: every running pipeline runs.") };
+      return { cmd: "pipeline.focus", args: { ids }, text: (r) => `Running only: ${(r.focus ?? []).join(", ")}. Every other pipeline is held until \`ns pipeline focus --clear\`.` };
+    }
     if (a === "pipeline" && (b === "pause" || b === "resume")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${b === "pause" ? "paused" : "resumed"}.` };
     if (a === "project" && b === "worktrees")
       return { cmd: "project.worktrees", args: { id: need(c, "id") }, text: (r: any[]) => (r.length ? table(r.map((x) => ({ item: x.workId, stage: x.stage, branch: x.branch, dir: x.dir })), ["item", "stage", "branch", "dir"]) : "No worktrees open.") };
@@ -581,6 +586,22 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.ok;
   }
   if ((pos[0] === "start" || pos[0] === "open") && pos.length === 1) return launchApp();
+  if (pos[0] === "run") {
+    const { runPipelines } = await import("./run.js");
+    return runPipelines(
+      {
+        names: pos.slice(1),
+        only: !!flags.only,
+        detach: !!flags.detach,
+        untilIdle: !!flags["until-idle"],
+        plain: !!flags.plain,
+        json,
+        noColor: !!flags["no-color"] || !!process.env.NO_COLOR,
+        intervalSec: typeof flags.interval === "string" ? Number(flags.interval) : 2,
+      },
+      realDeps(),
+    );
+  }
   let p: Awaited<ReturnType<typeof plan>>;
   try {
     p = await plan(pos, flags);
@@ -644,11 +665,74 @@ function launchApp(): number {
     console.error(dev ? "This is a development build: start it with `npm run app`." : "Can't find Night Shift's executable; start it from the Start menu.");
     return EXIT.error;
   }
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  spawn(exe, [], { detached: true, stdio: "ignore", env }).unref();
+  spawn(exe, [], { detached: true, stdio: "ignore", env: appEnv() }).unref();
   console.log("Starting Night Shift.");
   return EXIT.ok;
+}
+
+/** The environment for a launched app: ours, without the flag that would make Electron run as plain Node. */
+function appEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  return env;
+}
+
+/**
+ * What starts the app headless: the installed exe (NIGHT_SHIFT_EXE, set by ns.cmd), or in a
+ * development build the electron binary on the built `out/main/index.js`. null with a message: it can't.
+ */
+async function appCommand(): Promise<{ exe: string; args: string[]; env: NodeJS.ProcessEnv } | { error: string }> {
+  if (dev) {
+    // Only under tsx or plain Node does importing "electron" give the binary's path.
+    const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+    const main = path.join(repo, "out", "main", "index.js");
+    if (!fs.existsSync(main)) return { error: "This is a development build: run `npm run build` first." };
+    try {
+      const mod = (await import("electron")) as unknown as { default?: unknown };
+      const exe = typeof mod.default === "string" ? mod.default : undefined;
+      if (exe && fs.existsSync(exe)) return { exe, args: [repo, "--headless"], env: appEnv() };
+    } catch {
+      /* fall through */
+    }
+    return { error: "This is a development build: can't find the electron binary (run `npm install`)." };
+  }
+  const exe = process.env.NIGHT_SHIFT_EXE;
+  if (!exe || !fs.existsSync(exe)) return { error: "Can't find Night Shift's executable; start it from the Start menu." };
+  return { exe, args: ["--headless"], env: appEnv() };
+}
+
+/** The real world for `ns run`: the pipe, a spawned app, the clock and the terminal. */
+function realDeps(): RunDeps {
+  const home = resolveHome(dev);
+  return {
+    home,
+    version: process.env.NIGHT_SHIFT_VERSION ?? "",
+    token: () => readToken(home),
+    call: async (cmd, args, timeoutMs) => {
+      const token = readToken(home);
+      if (!token) throw new NotRunning("Night Shift isn't running.");
+      return callPipe(pipeName(home, dev), token, cmd, args, timeoutMs ?? 15_000);
+    },
+    spawnApp: async () => {
+      const c = await appCommand();
+      if ("error" in c) return c.error;
+      spawn(c.exe, c.args, { detached: true, stdio: "ignore", env: c.env }).unref();
+      return null;
+    },
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    now: () => Date.now(),
+    out: (s) => void process.stdout.write(s),
+    err: (s) => void process.stderr.write(`${s}\n`),
+    isTTY: !!process.stdout.isTTY && !!process.stdin.isTTY,
+    columns: () => process.stdout.columns || 100,
+    rows: () => process.stdout.rows || 30,
+    stdin: process.stdin.isTTY ? (process.stdin as unknown as KeyInput) : null,
+    signals: process as unknown as SignalSource,
+    onResize: (f) => {
+      process.stdout.on("resize", f);
+      return () => void process.stdout.off("resize", f);
+    },
+  };
 }
 
 main(process.argv.slice(2)).then(

@@ -1285,6 +1285,15 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return { id, paused: false };
       },
     },
+    "pipeline.focus": {
+      access: "write",
+      summary: "Limits this session to the named pipelines: every other pipeline is held (like a pause) until the focus is lifted or Night Shift quits. ids null or [] lifts it. Not saved. This is what `ns run --only` sets.",
+      run: (a: { ids?: string[] | null }) => {
+        const ids = a.ids && a.ids.length ? a.ids.map((x) => resolve("pipeline", x)) : null;
+        e.setFocus(ids);
+        return { focus: e.focusIds };
+      },
+    },
     "pipeline.live": {
       access: "read",
       summary: "For the canvas: whole-pipeline item counts (active, running, waiting, needs you, done and failed in the last day), live counts per step, the items behind them, items per line in the last day, per-step time and cost, and the pipeline's problems.",
@@ -1345,7 +1354,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "One row per pipeline: name, description, running or not, items in flight, needs you, today's runs, average cost and run time of a finished item, and starts and ends in the last hour.",
       run: () =>
-        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id) })),
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id) })),
     },
     "pipeline.versions": {
       access: "read",

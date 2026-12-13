@@ -196,7 +196,7 @@ export interface Live {
   /** Night Shift, the pipeline's project or the pipeline itself is paused, so triggers don't check. */
   paused: boolean;
   /** What holds it: everything, its project, or the pipeline itself. */
-  pausedBy?: "all" | "project" | "pipeline" | null;
+  pausedBy?: "all" | "project" | "pipeline" | "focus" | null;
 }
 
 export interface Connector {

@@ -25,6 +25,13 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **Run pipelines headless**: `ns run <pipeline>…` starts Night Shift without its window (or attaches
+  to a running one), starts the pipelines and shows a live terminal dashboard (plain event lines
+  without a terminal, `--json` for NDJSON). `--only` holds every other pipeline for the session (a
+  **Running only** banner with **Run all**, and `ns pipeline focus --clear`), `--detach` leaves it
+  running, and `--until-idle` exits when the work is done (0 done, 1 failed, 4 waiting on you, a new
+  exit code). Approvals stay with you. It works on Windows computers and virtual machines; Linux and
+  macOS builds and containers wait for issue #141.
 - **AI paused notice in the title bar**: when every AI account is paused by a usage limit or spend
   cap, the title bar shows **AI paused · resumes in …**, counting down to the earliest reset.
   Pressing it opens Accounts & models; **Lift the pause** clears it at once.
