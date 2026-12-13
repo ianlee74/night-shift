@@ -214,6 +214,8 @@ describe("design a pipeline", () => {
     expect(st.results[3]!.value).toMatchObject({ check: "failed", error: expect.stringMatching(/nobody/) });
     let shown = await cmd("design.show", { id: c.id });
     expect(shown.chat.draft).toMatchObject({ id: "dz", ok: false });
+    // It doesn't pass, but its YAML parsed: the card can still draw it (ids and wiring only).
+    expect(shown.chat.draft.summary.pipelines[0].graph.edges).toContainEqual({ from: "kind", output: "other", to: "nobody" });
     expect(shown.chat.messages.map((m: any) => m.who)).toEqual(["you", "ai"]);
     await expect(cmd("design.import", { id: c.id })).rejects.toThrow(/doesn't pass/);
     expect(topics.some((t) => t.topic === "design.event" && t.data.chat === c.id && t.data.text === "here is a question")).toBe(true);
@@ -232,6 +234,13 @@ describe("design a pipeline", () => {
     expect(shown.chat.draft.ok).toBe(true);
     expect(shown.chat.draft.summary).toMatchObject({ pipelines: [{ id: "dz", name: "Docs", steps: 2, errors: [] }], connectors: [], presets: [] });
     expect(shown.chat.draft.summary.secrets).toEqual([{ scope: "connector", id: "dz-src", name: "apiKey" }]);
+    const graph = shown.chat.draft.summary.pipelines[0].graph;
+    expect(graph.steps).toHaveLength(2);
+    expect(graph.triggers.length).toBeGreaterThan(0);
+    // Only what the diagram reads: no settings, prompts or secret names.
+    const allowed = new Set(["id", "name", "kind", "method", "function", "outputs", "rules", "else", "x", "y", "connector"]);
+    for (const x of [...graph.triggers, ...graph.steps]) for (const k of Object.keys(x)) expect(allowed.has(k), k).toBe(true);
+    expect(JSON.stringify(graph)).not.toContain("apiKey");
 
     // The owner clicks Import: the pipeline arrives stopped, though the file says running.
     const imp = await cmd("design.import", { id: c.id, project: "docs-work" });

@@ -1075,7 +1075,20 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   only when the check on the card is the chat's latest, and the import itself refuses a file
   changed since that check. A chat imports its draft once while what it made exists: the
   `imported` mark (in `design.show` too) counts only while one of its pipelines is still saved, so
-  after they're deleted the draft imports again, and the card shows Import again. Chats live in memory, at most 20 (the oldest idle ones go, with their
+  after they're deleted the draft imports again, and the card shows Import again.
+  Diagrams (display only; they never change what Import, the draft hash or the editor guards do):
+  `DraftSummary.pipelines[].graph` holds `{triggers, steps, edges}` with only the fields the diagram
+  reads (ids, names, kinds, method, function, outputs, rules' `then`, `else`, x/y, edges), never
+  settings, prompts or secret names; it is built from the parsed file in `summarize`, and a failed
+  check whose YAML parsed still carries a graph-only summary (entries saved before it have none and
+  draw nothing). The Assistant and the designer write a flow sketch as a fenced block with the
+  language `night-shift-pipeline` (one pipeline's `{name?, triggers, steps, edges}`, x/y optional);
+  `Markdown` takes a `blocks` map that only the Assistant fills, so Help shows it as code, and a
+  sketch that doesn't parse stays a code block. Change offers draw `changes[i].config` with marks
+  from `diffMarks(editing.config, config)`. All three use the shared pure model
+  `src/renderer/pages/pipeline/diagram-model.ts` (`diagramOf`, `describeDiagram`, `diffMarks`), which
+  the website's static diagrams (`scripts/site/diagram.ts`) use too; the app's `PipelineDiagram`
+  builds React elements only (no raw HTML). Chats live in memory, at most 20 (the oldest idle ones go, with their
   folders under `<home>/designer`; folders left from a previous run go at start). The chat's id
   is kept on the `design` entry, so a conversation reopened from History goes back to its chat
   when it's still running and starts a new, seeded one when it isn't.

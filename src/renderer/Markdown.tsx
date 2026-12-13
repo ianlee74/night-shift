@@ -50,7 +50,10 @@ export function inline(text: string, onAnchor?: (id: string) => void): ReactNode
   return out;
 }
 
-function render(blocks: Block[], onAnchor?: (id: string) => void): ReactNode[] {
+/** Draws fenced blocks of a given language its own way; a renderer that returns null leaves the block as code. */
+export type BlockRenderers = Record<string, (text: string) => ReactNode>;
+
+function render(blocks: Block[], onAnchor?: (id: string) => void, custom?: BlockRenderers): ReactNode[] {
   return blocks.map((b, i) => {
     switch (b.t) {
       case "h": {
@@ -63,12 +66,14 @@ function render(blocks: Block[], onAnchor?: (id: string) => void): ReactNode[] {
       }
       case "p":
         return <p key={i}>{inline(b.text, onAnchor)}</p>;
-      case "code":
-        return <CodeBlock key={i} lang={b.lang} text={b.text} />;
+      case "code": {
+        const own = custom && b.lang && Object.prototype.hasOwnProperty.call(custom, b.lang) ? custom[b.lang]!(b.text) : null;
+        return own ? <Fragment key={i}>{own}</Fragment> : <CodeBlock key={i} lang={b.lang} text={b.text} />;
+      }
       case "hr":
         return <hr key={i} />;
       case "quote":
-        return <blockquote key={i}>{render(b.blocks, onAnchor)}</blockquote>;
+        return <blockquote key={i}>{render(b.blocks, onAnchor, custom)}</blockquote>;
       case "table":
         return (
           <div key={i} className="md-table">
@@ -99,7 +104,7 @@ function render(blocks: Block[], onAnchor?: (id: string) => void): ReactNode[] {
             {b.items.map((it, j) => (
               <li key={j}>
                 {inline(it.text, onAnchor)}
-                {it.children.length ? <Fragment>{render(it.children, onAnchor)}</Fragment> : null}
+                {it.children.length ? <Fragment>{render(it.children, onAnchor, custom)}</Fragment> : null}
               </li>
             ))}
           </L>
@@ -123,7 +128,7 @@ const CHECK_ICON = (
 );
 
 /** A fenced code block, with a copy button that shows when the pointer is over it. */
-function CodeBlock({ lang, text }: { lang: string; text: string }) {
+export function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const [copied, setCopied] = useState<boolean | null>(null);
   return (
     <div className="md-code-wrap">
@@ -150,6 +155,6 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
 }
 
 /** `breaks` keeps single line breaks, for text that isn't hard-wrapped (the AI's answers). */
-export function Markdown({ text, onAnchor, className, breaks }: { text: string; onAnchor?: (id: string) => void; className?: string; breaks?: boolean }) {
-  return <div className={["md", breaks && "md-breaks", className].filter(Boolean).join(" ")}>{render(parse(text, { breaks }), onAnchor)}</div>;
+export function Markdown({ text, onAnchor, className, breaks, blocks }: { text: string; onAnchor?: (id: string) => void; className?: string; breaks?: boolean; blocks?: BlockRenderers }) {
+  return <div className={["md", breaks && "md-breaks", className].filter(Boolean).join(" ")}>{render(parse(text, { breaks }), onAnchor, blocks)}</div>;
 }
