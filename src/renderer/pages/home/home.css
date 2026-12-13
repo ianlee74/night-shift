@@ -222,6 +222,8 @@ table.stage-grid.home-grid .cell .old {
 .ov-rows th.num,
 .ov-rows td.num {
   text-align: right;
+  width: 1%;
+  white-space: nowrap;
 }
 .ov-rows td {
   padding: 10px;
@@ -265,7 +267,10 @@ table.stage-grid.home-grid .cell .old {
 }
 .ov-desc {
   margin-top: 2px;
-  max-width: 420px;
+  /* width 0 adds nothing to the cell's intrinsic width; min-width stretches it to the column */
+  width: 0;
+  min-width: 100%;
+  box-sizing: border-box;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
