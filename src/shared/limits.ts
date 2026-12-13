@@ -55,6 +55,29 @@ export function relative(iso: string, now = Date.now()): string {
   return `in ${Math.round(h / 24)} d`;
 }
 
+/** When every account is paused (each has a `pausedUntil` after now): the earliest end and the account count. Otherwise null. */
+export function allPaused(entries: Record<string, LimitsEntry>, now = Date.now()): { until: string; count: number } | null {
+  const list = Object.values(entries);
+  if (!list.length) return null;
+  let first: number | null = null;
+  for (const e of list) {
+    const t = e.pausedUntil ? Date.parse(e.pausedUntil) : NaN;
+    if (!(t > now)) return null;
+    if (first === null || t < first) first = t;
+  }
+  return first === null ? null : { until: new Date(first).toISOString(), count: list.length };
+}
+
+/** A live countdown: "h:mm:ss" under 24 hours, "{d} d {h} h" from then on. */
+export function countdown(ms: number): string {
+  if (!(ms > 0)) return "0:00:00";
+  const s = Math.floor(ms / 1000);
+  const day = 86400;
+  if (s >= day) return `${Math.floor(s / day)} d ${Math.floor((s % day) / 3600)} h`;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${Math.floor(s / 3600)}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
+}
+
 /** What one window says, as text: "5-hour 62% (resets 15:00)", "weekly near the limit", "5-hour limited until 15:00". */
 export function windowText(w: LimitWin): string {
   const resets = w.resetsAt ? clock(w.resetsAt) : "";

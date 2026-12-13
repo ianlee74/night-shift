@@ -374,6 +374,22 @@ h3 {
   opacity: 0.7;
   cursor: default;
 }
+.tb-pause {
+  height: 24px;
+  padding: 0 10px;
+  margin-right: 6px;
+  border: 1px solid var(--bad);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--bad);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tb-pause:hover {
+  background: var(--bad-bg);
+}
 .tb-controls {
   display: flex;
   align-self: stretch;
