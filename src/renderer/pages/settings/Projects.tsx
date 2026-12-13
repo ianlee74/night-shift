@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Err, Field, SuggestInput } from "../../components";
 import { call, cls, since, useAction, useCall, useNav, useProject } from "../../lib";
 import { useModules, type CodeHostInfo } from "./shared";
+import { ProjectExport } from "./ProjectExport";
+import { ProjectImport } from "./wizard/ProjectImport";
 import { seedWorkspace, type Access, type Workspace } from "../../../shared/workspace";
 
 export { seedWorkspace };
@@ -127,6 +129,7 @@ export function ProjectCards(props: { projects: Project[]; pipelines: { project?
   const act = useAction();
   const [adding, setAdding] = useState(!!props.startAdding);
   const [name, setName] = useState("");
+  const [importing, setImporting] = useState(false);
   const add = () =>
     void act
       .run(() => call<Project>("project.put", { config: { id: slug(name, props.projects.map((p) => p.id)), name: name.trim() } }))
@@ -179,10 +182,16 @@ export function ProjectCards(props: { projects: Project[]; pipelines: { project?
           <Err error={act.error} />
         </form>
       ) : (
-        <button className="pj-card pj-new" onClick={() => setAdding(true)} data-testid="project-new">
-          + New project
-        </button>
+        <>
+          <button className="pj-card pj-new" onClick={() => setAdding(true)} data-testid="project-new">
+            + New project
+          </button>
+          <button className="pj-card pj-new" onClick={() => setImporting(true)} data-testid="project-import-open">
+            + Import project…
+          </button>
+        </>
       )}
+      {importing && <ProjectImport onClose={() => setImporting(false)} />}
     </div>
   );
 }
@@ -195,6 +204,7 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
   const [draft, setDraft] = useState<Project>(p);
   const [pick, setPick] = useState<Pick>(p.workspace?.repos[0] ? { kind: "repo", key: repoKey(p.workspace.repos[0]) } : { kind: "worktrees" });
   const [removing, setRemoving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(p);
   const ws = draft.workspace;
   const worktrees = useCall<Worktree[]>("project.worktrees", { id: p.id }, ["work.changed", "branch.changed", ...CONFIG]);
@@ -225,6 +235,9 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
           <button onClick={() => scope.set(scope.id === p.id ? null : p.id)} aria-pressed={scope.id === p.id} data-testid={`project-show-${p.id}`}>
             {scope.id === p.id ? "Showing · show all" : "Show only this"}
           </button>
+          <button disabled={dirty} title={dirty ? "Save first: the file holds the saved project" : undefined} onClick={() => setExporting(true)} data-testid="project-export-open">
+            Export…
+          </button>
           <button className="primary" disabled={!dirty || !draft.name.trim() || act.busy} onClick={save} data-testid="project-save">
             Save
           </button>
@@ -234,6 +247,8 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
         </div>
       </div>
       <Err error={act.error} />
+      {dirty && <p className="small dim">Save first to export: the file holds the saved project.</p>}
+      {exporting && <ProjectExport project={p} pipelines={props.pipelines} onClose={() => setExporting(false)} />}
       {act.done && !dirty && <p className="small pj-ok">{act.done}</p>}
       {removing && (
         <div className="proj-confirm" role="alert">
