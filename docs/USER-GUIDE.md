@@ -217,7 +217,7 @@ Home (the **Overview** view) is the at-a-glance page.
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
 - **Pipelines:** one row per pipeline: a dot (green running, amber paused, red stopped), its name with
-  its description under it (cut short with … if long; hover for all of it) and "N problems to fix" when it
+  its description under it (cut short with … where the column ends; hover for all of it) and "N problems to fix" when it
   has any, its **Start**/**Stop** and **Pause**/**Resume** buttons (Pause is disabled while stopped), a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
   **In flight**, **Needs you**, **Today** (today's runs), **Avg cost** (average AI cost of a
