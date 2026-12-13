@@ -200,7 +200,7 @@ export class AiGateway {
   readonly problems = new Map<string, { at: number; text: string }>();
   /** Called when a provider is newly found signed out (work held on it waits for you to sign in). */
   onSignedOut?: (id: string, text: string) => void;
-  /** Called (at most once per 5 s per account) when an account's limit readings change. */
+  /** Called when an account's limit readings change (at most once per 5 s per account), and always when a pause is set or lifted. */
   onLimits?: (id: string) => void;
   private limitsPublished = new Map<string, number>();
   private checked = new Map<string, number>();
@@ -234,9 +234,11 @@ export class AiGateway {
     return until && until > this.clock() ? until : null;
   }
 
+  /** Lifts a usage-limit pause. Always tells listeners, so the title bar notice goes at once. */
   clearPause(id: string) {
     this.store.setSetting(`provider.paused.${id}`, null);
     this.dropLimitMark(id);
+    this.onLimits?.(id);
   }
 
   /**
@@ -361,6 +363,11 @@ export class AiGateway {
       const until = Number.isFinite(t) && t > this.clock() ? t : this.clock() + LIMIT_FALLBACK_MS;
       this.store.setSetting(`provider.paused.${id}`, until);
       this.noteLimits(id, [{ kind: "other", label: LIMIT_MARK, state: "limited", resetsAt: new Date(until).toISOString() }]);
+      // A new pause is always pushed, past the 5 s throttle, so the title bar notice shows at once.
+      if (this.limitsPublished.get(id) !== this.clock()) {
+        this.limitsPublished.set(id, this.clock());
+        this.onLimits?.(id);
+      }
       this.log(`provider ${id} paused until ${new Date(until).toISOString()}: ${pe.message}`);
     } else if (pe?.code === "signed_out") {
       this.problem(id, pe.message ?? "not signed in");

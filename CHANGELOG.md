@@ -25,6 +25,9 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **AI paused notice in the title bar**: when every AI account is paused by a usage limit or spend
+  cap, the title bar shows **AI paused · resumes in …**, counting down to the earliest reset.
+  Pressing it opens Accounts & models; **Lift the pause** clears it at once.
 - **Icons on the New pipeline start tiles**: each way to start now has a large icon.
 - **Export and import a project**: Settings → Projects → **Export…** writes the project, the
   pipelines you pick and the connections they use to one file with no secret values (refused if a

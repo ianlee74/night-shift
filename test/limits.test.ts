@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { limitOf } from "../src/providers/claude-code.js";
-import { creditWindow, limitsLine, usedScore, windowText, windowTone, worstTone } from "../src/shared/limits.js";
+import { allPaused, countdown, creditWindow, limitsLine, usedScore, windowText, windowTone, worstTone, type LimitsEntry } from "../src/shared/limits.js";
 
 describe("credit windows", () => {
   it("derives used% from the top-off", () => {
@@ -62,5 +62,32 @@ describe("limit display helpers", () => {
     expect(limitsLine("a", { name: "A", type: "claude-code", kind: "subscription", windows: [] })).toContain("no reading yet");
     expect(limitsLine("a", { name: "A", type: "claude-code", kind: "subscription", windows: [{ kind: "five_hour", state: "ok", usedPct: 62 }] })).toContain("5-hour 62%");
     expect(usedScore({ name: "A", type: "x", kind: "subscription", windows: [{ kind: "weekly", state: "limited" }] })).toBe(100);
+  });
+});
+
+describe("allPaused", () => {
+  const now = Date.parse("2026-12-02T15:00:00Z");
+  const e = (kind: LimitsEntry["kind"], pausedUntil?: string): LimitsEntry => ({ name: "x", type: "t", kind, windows: [], ...(pausedUntil ? { pausedUntil } : {}) });
+  const at = (min: number) => new Date(now + min * 60_000).toISOString();
+  it("is null with no accounts, an unpaused account or an expired pause", () => {
+    expect(allPaused({}, now)).toBeNull();
+    expect(allPaused({ a: e("subscription", at(5)), b: e("subscription") }, now)).toBeNull();
+    expect(allPaused({ a: e("subscription", at(-1)) }, now)).toBeNull();
+  });
+  it("gives the earliest end and the count, across kinds", () => {
+    expect(allPaused({ a: e("api", at(90)), b: e("subscription", at(20)) }, now)).toEqual({ until: at(20), count: 2 });
+  });
+});
+
+describe("countdown", () => {
+  const H = 3_600_000;
+  it("formats h:mm:ss under a day and days from then", () => {
+    expect(countdown(0)).toBe("0:00:00");
+    expect(countdown(-5)).toBe("0:00:00");
+    expect(countdown(59_000)).toBe("0:00:59");
+    expect(countdown(H + 4 * 60_000 + 9000)).toBe("1:04:09");
+    expect(countdown(24 * H - 1000)).toBe("23:59:59");
+    expect(countdown(24 * H)).toBe("1 d 0 h");
+    expect(countdown(50 * H)).toBe("2 d 2 h");
   });
 });
