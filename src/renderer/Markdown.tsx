@@ -1,6 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { copy } from "./lib";
-import { parse, type Block } from "../shared/markdown";
+import { inlineTokens, parse, type Block, type Inline } from "../shared/markdown";
 import "./markdown.css";
 
 export { headings, parse, plain, slug, type Heading } from "../shared/markdown";
@@ -8,46 +8,55 @@ export { headings, parse, plain, slug, type Heading } from "../shared/markdown";
 /**
  * A small markdown renderer for the user guide and the Assistant's answers. It builds React
  * elements only (never raw HTML), so text from anywhere is safe to show. It knows the subset the
- * guide uses: headings, paragraphs, lists (nested by indent), fenced code, tables, block quotes,
- * rules, and inline code, bold, italics and links. A fenced code block has a copy button (the
+ * guide uses: headings, paragraphs, lists (nested by indent, with task items), fenced code, tables,
+ * block quotes, rules, and inline code, bold, italics, strikethrough, `<br>` and links (see
+ * src/shared/markdown.ts for the exact subset). A fenced code block has a copy button (the
  * usual copy icon) that shows on hover (or keyboard focus) and copies the whole block. Links to `#anchors` jump within the page; any
  * other link is shown as its text and address, not followed.
  */
 
 /** Inline markdown: `code`, **bold**, *italics* and [links](#anchor). */
 export function inline(text: string, onAnchor?: (id: string) => void): ReactNode[] {
-  const out: ReactNode[] = [];
-  const re = /`([^`]+)`|\*\*(.+?)\*\*|\*([^*\s][^*]*?)\*|\[([^\]]+)\]\(([^)\s]*)\)/g;
-  let last = 0;
-  let k = 0;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[1] !== undefined) out.push(<code key={k++}>{m[1]}</code>);
-    else if (m[2] !== undefined) out.push(<strong key={k++}>{inline(m[2], onAnchor)}</strong>);
-    else if (m[3] !== undefined) out.push(<em key={k++}>{inline(m[3], onAnchor)}</em>);
-    else {
-      const label = m[4]!;
-      const href = m[5]!;
-      if (href.startsWith("#") && onAnchor) {
-        const id = href.slice(1);
-        out.push(
-          <a
-            key={k++}
-            href={href}
-            onClick={(e) => {
-              e.preventDefault();
-              onAnchor(id);
-            }}
-          >
-            {inline(label, onAnchor)}
-          </a>,
-        );
-      } else out.push(<span key={k++} title={href}>{inline(label, onAnchor)}</span>);
-    }
-    last = re.lastIndex;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
+  const nodes = (ts: Inline[]): ReactNode[] =>
+    ts.map((t, k) => {
+      switch (t.t) {
+        case "text":
+          return t.text;
+        case "code":
+          return <code key={k}>{t.text}</code>;
+        case "strong":
+          return <strong key={k}>{nodes(t.children)}</strong>;
+        case "em":
+          return <em key={k}>{nodes(t.children)}</em>;
+        case "del":
+          return <del key={k}>{nodes(t.children)}</del>;
+        case "br":
+          return <br key={k} />;
+        case "link": {
+          if (t.href.startsWith("#") && onAnchor) {
+            const id = t.href.slice(1);
+            return (
+              <a
+                key={k}
+                href={t.href}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onAnchor(id);
+                }}
+              >
+                {nodes(t.children)}
+              </a>
+            );
+          }
+          return (
+            <span key={k} title={t.href}>
+              {nodes(t.children)}
+            </span>
+          );
+        }
+      }
+    });
+  return nodes(inlineTokens(text));
 }
 
 /** Draws fenced blocks of a given language its own way; a renderer that returns null leaves the block as code. */
@@ -102,7 +111,8 @@ function render(blocks: Block[], onAnchor?: (id: string) => void, custom?: Block
         return (
           <L key={i}>
             {b.items.map((it, j) => (
-              <li key={j}>
+              <li key={j} className={it.task !== undefined ? "md-task" : undefined}>
+                {it.task !== undefined ? <input type="checkbox" disabled checked={it.task} readOnly aria-label={it.task ? "Done" : "Not done"} /> : null}
                 {inline(it.text, onAnchor)}
                 {it.children.length ? <Fragment>{render(it.children, onAnchor, custom)}</Fragment> : null}
               </li>

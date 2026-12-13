@@ -1187,6 +1187,12 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   check whose YAML parsed still carries a graph-only summary (entries saved before it have none and
   draw nothing). The Assistant and the designer write a flow sketch as a fenced block with the
   language `night-shift-pipeline` (one pipeline's `{name?, triggers, steps, edges}`, x/y optional);
+  The parser (`src/shared/markdown.ts`) reads headings, paragraphs, lists (`-`, `*`, `+`, numbered,
+  `[ ]`/`[x]` task items), fenced code, tables (outer pipes optional; a table, rule or heading ends a
+  paragraph or list item's text), quotes and rules. `inlineTokens()` is the one inline tokenizer
+  (code, strong, em, del, links, `<br>`, escapes; `_` is not emphasis inside a word) used by the app,
+  the website and `plain()`. `tidyAnswer()` unwraps a whole-answer ```` ```markdown ```` fence and turns
+  literal `\n` into line breaks when the text has no real ones; the Assistant applies it to AI entries.
   `Markdown` takes a `blocks` map that only the Assistant fills, so Help shows it as code, and a
   sketch that doesn't parse stays a code block. Change offers draw `changes[i].config` with marks
   from `diffMarks(editing.config, config)`. All three use the shared pure model
