@@ -5,6 +5,12 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
+### Changed
+
+- **Pipeline rows (Home and Pipelines)**: the description shows under the name, the "Running / Stopped"
+  text is gone, and the dot shows the state (green running, amber paused, red stopped). **Pause** is
+  disabled while a pipeline is stopped (row, canvas and **Pause all**).
+
 ### Added
 
 - **Export and import a project**: Settings → Projects → **Export…** writes the project, the
