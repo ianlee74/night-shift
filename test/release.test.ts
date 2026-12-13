@@ -113,12 +113,17 @@ describe("plainVersionProblem", () => {
 });
 
 describe("workflows", () => {
-  it("CI runs typecheck and tests on PRs and main, on Windows", () => {
+  it("CI runs typecheck and the test shards on PRs and main, on Windows, behind one required check", () => {
     const w = workflow(".github/workflows/ci.yml");
     expect(w.on.pull_request).toBeDefined();
     expect(w.on.push.branches).toEqual(["main"]);
-    expect(w.jobs.test["runs-on"]).toMatch(/windows/);
-    expect(steps(w).map((s) => s.run)).toEqual(expect.arrayContaining(["npm ci", "npm run typecheck", "npm test"]));
+    expect(w.jobs.typecheck["runs-on"]).toMatch(/windows/);
+    expect(w.jobs.tests["runs-on"]).toMatch(/windows/);
+    const shards: number[] = w.jobs.tests.strategy.matrix.shard;
+    expect(steps(w).map((s) => s.run)).toEqual(expect.arrayContaining(["npm ci", "npm run typecheck", `npm test -- --shard=\${{ matrix.shard }}/${shards.length}`]));
+    // main's ruleset requires the check "test": it must wait for every job and fail if any did.
+    expect(w.jobs.test.needs).toEqual(["typecheck", "tests"]);
+    expect(w.jobs.test.if).toBe("always()");
   });
 
   it("Release runs on tags and dry runs, checks the tag first and publishes only on push", () => {

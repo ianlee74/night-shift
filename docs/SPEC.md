@@ -979,8 +979,15 @@ resolver:
   feed (`ianlee74/night-shift`). `update.auto` gates the background download and the idle
   install (only when nothing is running). Update Now in the title bar runs
   `quitAndInstall(silent, runAfter)` right away, after a confirm when steps are running.
-- CI (`.github/workflows/ci.yml`): on every pull request and push to `main`, on `windows-latest`:
-  `npm ci`, `npm run typecheck`, `npm test`.
+- CI (`.github/workflows/ci.yml`): on every pull request and push to `main`, on `windows-latest`,
+  in parallel jobs: `typecheck` (`npm ci`, `npm run typecheck`) and four `tests` shards
+  (`npm test -- --shard=i/4`). A last `test` job, the check `main`'s ruleset requires, passes only
+  when all of them passed.
+  - Test databases skip SQLite's flush after each write (`test/setup.ts` mocks `node:sqlite` with
+    `synchronous = OFF`); those flushes were most of the engine tests' time on the runner. The
+    app's own database is unchanged.
+  - `vitest.config.ts` marks tests slower than 800 ms (`slowTestThreshold`); that's the goal for
+    each test.
 - Release (`.github/workflows/release.yml`): runs when a `v*` tag is pushed.
   - The job runs in the GitHub Environment `release` (deployment rules: `main` and tags `v*`) with
     `contents: write` and `id-token: write`. Actions are pinned to commit SHAs (Dependabot keeps
