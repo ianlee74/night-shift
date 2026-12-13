@@ -5,8 +5,15 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
+### Fixed
+
+- The "On a rerun, hide what the last run posted" and "Take it away instead" checkboxes now sit before their text.
+
 ### Changed
 
+- **New pipeline → Describe it to the Assistant**: **Open the Assistant** opens it full screen; importing
+  the draft moves it back to the side panel and opens the new pipeline. Buttons that open a page also
+  switch to the side panel.
 - **Pipeline rows (Home and Pipelines)**: the description shows under the name, the "Running / Stopped"
   text is gone, and the dot shows the state (green running, amber paused, red stopped). **Pause** is
   disabled while a pipeline is stopped (row, canvas and **Pause all**).
@@ -20,6 +27,7 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
   running, and `--until-idle` exits when the work is done (0 done, 1 failed, 4 waiting on you, a new
   exit code). Approvals stay with you. It works on Windows computers and virtual machines; Linux and
   macOS builds and containers wait for issue #141.
+- **Icons on the New pipeline start tiles**: each way to start now has a large icon.
 - **Export and import a project**: Settings → Projects → **Export…** writes the project, the
   pipelines you pick and the connections they use to one file with no secret values (refused if a
   setting looks like a key). **+ Import project…** walks through File, Project, Pipelines,

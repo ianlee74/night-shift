@@ -144,7 +144,7 @@ export function offerChange(pipeline: string, config: unknown) {
 /**
  * Pipelines → New pipeline → Describe it to the Assistant: opens the Assistant in a new conversation
  * (or the open one, if it's still empty) designing a pipeline, ready to type. The shell opens the
- * panel; the panel starts designing and, when there is a brief, sends it as the first message.
+ * panel; the panel goes full screen, starts designing and, when there is a brief, sends it as the first message.
  */
 const DESIGN_EVENT = "ns:design-pipeline";
 export function designInAssistant(brief?: string) {

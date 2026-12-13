@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Field, FieldOffers, JsonField, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../../components";
+import { CheckField, Field, FieldOffers, JsonField, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../../components";
 import { FieldText } from "../../FieldText";
 import { fieldsBefore, groupLabel, type FieldOffer } from "./fields";
 import { call, money, ms, useAction, useCall } from "../../lib";
@@ -677,9 +677,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     <Field label="Emoji" help="Its Slack name without colons, e.g. eyes or white_check_mark. Goes on the message that asked.">
                       <input className="mono" value={String((s.input as { emoji?: string } | undefined)?.emoji ?? "")} onChange={(e) => set({ input: { ...((s.input as object) ?? {}), emoji: e.target.value } })} placeholder="eyes" data-testid="react-emoji" />
                     </Field>
-                    <Field label="Take it away instead" help="Removes the bot's reaction with this emoji, e.g. :eyes: once the work is done.">
-                      <input type="checkbox" checked={!!(s.input as { remove?: boolean } | undefined)?.remove} onChange={(e) => set({ input: { ...((s.input as object) ?? {}), remove: e.target.checked || undefined } })} data-testid="react-remove" />
-                    </Field>
+                    <CheckField label="Take it away instead" help="Removes the bot's reaction with this emoji, e.g. :eyes: once the work is done." on={!!(s.input as { remove?: boolean } | undefined)?.remove} onChange={(on) => set({ input: { ...((s.input as object) ?? {}), remove: on || undefined } })} testid="react-remove" />
                   </>
                 )}
                 {s.function === "mark-blocked" && (
@@ -1033,9 +1031,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
               </Field>
             )}
             {conn && ctx.hideable?.(conn.type) && (
-              <Field label="On a rerun, hide what the last run posted" help="When an item runs again (it came back, or Run again), the comments the last run posted on it are first hidden as outdated. They stay in the thread, collapsed.">
-                <input type="checkbox" checked={!!t.hidePrevious} onChange={(e) => set({ hidePrevious: e.target.checked || undefined })} data-testid="hide-previous" />
-              </Field>
+              <CheckField label="On a rerun, hide what the last run posted" help="When an item runs again (it came back, or Run again), the comments the last run posted on it are first hidden as outdated. They stay in the thread, collapsed." on={!!t.hidePrevious} onChange={(on) => set({ hidePrevious: on || undefined })} testid="hide-previous" />
             )}
           </>
         ) : (
