@@ -40,7 +40,8 @@ function setup() {
   const db = new DatabaseSync(path.join(dir, "t.db"));
   const secrets = new MemorySecrets();
   const e = new Engine({ db, home: dir, registry: r, secrets, clock: () => Date.now() });
-  cleanup.push(() => (db.close(), fs.rmSync(dir, { recursive: true, force: true })));
+  // Stop the engine's backup timers first: config changes schedule one for "web", which has backup on.
+  cleanup.push(() => (e.backups.close(), db.close(), fs.rmSync(dir, { recursive: true, force: true })));
   const s = e.store;
   s.putConfig("provider", { id: "p", name: "P", type: "cap", config: {}, isDefault: true });
   const table = engineCommands({ engine: e, home: dir, modulesDir: path.join(dir, "modules"), reloadModules: async () => {} } as Parameters<typeof engineCommands>[0]);
