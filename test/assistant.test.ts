@@ -272,7 +272,15 @@ describe("/research", () => {
   });
 
   const failedItem = (t: ReturnType<typeof setup>) => {
-    t.e.store.putConfig("pipeline", { id: "pl", name: "PL", steps: [{ id: "build", kind: "work" }], triggers: [] } as any);
+    t.e.store.putConfig("pipeline", {
+      id: "pl",
+      name: "PL",
+      running: false,
+      retries: [],
+      triggers: [{ id: "in", kind: "connector", connector: "c", intervalSec: 60 }],
+      steps: [{ id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make {title}" }],
+      edges: [{ from: "in", to: "build" }],
+    } as any);
     const id = t.e.store.createWork({ pipeline: "pl", origin: { connector: "c", ref: "r1" }, title: "Broken", triageWorker: "" });
     t.e.store.update(id, { stage: "failed", reason: "boom" } as never);
     return id;

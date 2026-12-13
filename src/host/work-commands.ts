@@ -1,6 +1,7 @@
 import type { Engine } from "../core/engine.js";
 import type { WorkRow } from "../core/store.js";
 import type { CommandTable } from "./commands.js";
+import { workScope } from "./reports.js";
 import { normRef } from "../shared/reference.js";
 
 /**
@@ -32,8 +33,8 @@ export function workCommands(d: WorkCommandDeps): CommandTable {
   return {
     "work.ledger": {
       access: "read",
-      summary: "Per work item: the step it's at, its latest model, how long its steps have run and its AI cost so far (filters: pipeline, ref, limit).",
-      run: (a: { pipeline?: string; limit?: number; ref?: string }): LedgerRow[] => {
+      summary: "Per work item: the step it's at, its latest model, how long its steps have run and its AI cost so far (filters: pipeline, project, active, ref, limit).",
+      run: (a: { pipeline?: string; project?: string; active?: boolean; limit?: number; ref?: string }): LedgerRow[] => {
         // The step each item is at now: its latest open (or else latest) step run.
         const step = s.db.prepare("SELECT step FROM step_runs WHERE work_id = ? ORDER BY (status = 'running') DESC, id DESC LIMIT 1");
         const costs = new Map(
@@ -50,7 +51,7 @@ export function workCommands(d: WorkCommandDeps): CommandTable {
         // Execution time: the summed length of its step runs, finished ones plus the start of each still running.
         const ran = s.db.prepare("SELECT COALESCE(SUM(ended_at - started_at), 0) AS ms FROM step_runs WHERE work_id = ? AND ended_at IS NOT NULL");
         const open = s.db.prepare("SELECT started_at FROM step_runs WHERE work_id = ? AND ended_at IS NULL AND status = 'running'");
-        return s.listWork({ pipeline: a.pipeline || undefined, limit: a.limit, ref: a.ref ? normRef(String(a.ref)) : undefined }).map((w: WorkRow) => {
+        return s.listWork({ ...workScope(d.engine, a.pipeline || undefined, a.project || undefined), active: a.active, limit: a.limit, ref: a.ref ? normRef(String(a.ref)) : undefined }).map((w: WorkRow) => {
           const at = step.get(w.id) as { step: string } | undefined;
           const c = costs.get(w.id);
           return {

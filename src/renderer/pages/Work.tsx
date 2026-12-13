@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { parseRefQuery, refStringMatches } from "../../shared/reference";
+import { parseRefQuery } from "../../shared/reference";
+import { PAGE, mergeRows, pageOf } from "./work/paging";
 import { STAGE_LABELS } from "../../shared/ui";
 import { Empty, Err } from "../components";
 import { age, cls, money, useCall, useNav, useNow, useProject, useViewing, when, type Nav } from "../lib";
@@ -63,6 +64,7 @@ export function Work() {
     setChip(chipFor(nav));
     setStage(stageFor(nav));
     setPipeline(nav.params.pipeline ?? "");
+    setShown(PAGE);
     if (nav.params.id) setSelected(Number(nav.params.id) || null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navKey]);
@@ -78,14 +80,20 @@ export function Work() {
     return () => clearTimeout(t);
   }, [refQuery]);
   const refOn = refQuery !== null;
-  const list = useCall<WorkItem[]>("work.list", { pipeline: pipeline || undefined, limit: 500, ref: refArg });
+  // The ledger loads PAGE items at a time: one more than shown, to know whether More has anything to load.
+  const [shown, setShown] = useState(PAGE);
+  useEffect(() => setShown(PAGE), [pipeline, project.id]);
+  const scope = { pipeline: pipeline || undefined, project: project.id ?? undefined, ref: refArg };
+  const list = useCall<WorkItem[]>("work.list", { ...scope, limit: shown + 1 });
+  const activeList = useCall<WorkItem[]>("work.list", { ...scope, active: true, limit: 500 });
   const needs = useCall<Need[]>("needs.list", {});
   // Step and cost columns come from an extra command; without it the ledger shows the rest.
-  const extra = useCall<LedgerExtra[]>("work.ledger", { pipeline: pipeline || undefined, limit: 500, ref: refArg });
+  const extra = useCall<LedgerExtra[]>("work.ledger", { ...scope, limit: shown + 1 });
+  const activeExtra = useCall<LedgerExtra[]>("work.ledger", { ...scope, active: true, limit: 500 });
   const now = useNow();
 
   const names = useMemo(() => new Map((pipelines.data ?? []).map((p) => [p.id, p.name])), [pipelines.data]);
-  const extras = useMemo(() => new Map((extra.data ?? []).map((x) => [x.id, x])), [extra.data]);
+  const extras = useMemo(() => new Map([...(activeExtra.data ?? []), ...(extra.data ?? [])].map((x) => [x.id, x])), [extra.data, activeExtra.data]);
   const openNeeds = useMemo(() => needsInView(needs.data ?? [], pipeline, project.id, project.has), [needs.data, pipeline, project]);
   // Opened without a filter, the chip is picked once, when the needs first load; after that it stays.
   useEffect(() => {
@@ -95,31 +103,12 @@ export function Work() {
   }, [chip, needs.data, needs.error, openNeeds]);
   const needIds = useMemo(() => new Set(openNeeds.map((n) => n.work_id)), [openNeeds]);
 
-  // Items past the list's limit that still wait on you get a row made from their question.
-  const items = useMemo(() => {
-    const rows = project.id ? (list.data ?? []).filter((w) => project.has(w.pipeline)) : (list.data ?? []);
-    const have = new Set(rows.map((w) => w.id));
-    const made = new Map<number, WorkItem>();
-    for (const n of openNeeds) {
-      if (have.has(n.work_id) || made.has(n.work_id)) continue;
-      if (refArg !== undefined && !refStringMatches(n.workRef?.full ?? "", undefined, refArg)) continue;
-      made.set(n.work_id, {
-        id: n.work_id,
-        ref: n.workRef ?? null,
-        pipeline: n.pipeline ?? "",
-        stage: "needs_you",
-        title: n.workTitle ?? n.question,
-        type: null,
-        target: null,
-        reason: n.question,
-        running: false,
-        updatedAt: n.created_at,
-        createdAt: n.created_at,
-        stageSince: n.created_at,
-      });
-    }
-    return [...rows, ...made.values()].sort((a, b) => b.id - a.id);
-  }, [list.data, openNeeds, project, refArg]);
+  const inProject = (data: WorkItem[] | null) => (project.id ? (data ?? []).filter((w) => project.has(w.pipeline)) : (data ?? []));
+  const page = useMemo(() => pageOf(list.data, shown), [list.data, shown]);
+  // Items past the loaded page that still wait on you get a row made from their question. Active items
+  // older than the page are merged in too, so they stay under the Active, Running and Waiting chips
+  // however far back they are; they don't count toward More.
+  const items = useMemo(() => mergeRows(inProject(page.rows), inProject(activeList.data), openNeeds, refArg), [page.rows, activeList.data, openNeeds, project, refArg]);
 
   const match = (c: Chip, w: WorkItem) => {
     const mine = w.stage === "needs_you" || needIds.has(w.id);
@@ -158,7 +147,23 @@ export function Work() {
     // A click anywhere on the row leaves focus on its title, so the arrow keys carry on from there.
     box.current?.querySelector<HTMLButtonElement>(`button[data-row="${id}"]`)?.focus();
   };
-  const reloadAll = () => (void list.reload(), void needs.reload(), void extra.reload());
+  const reloadAll = () => (void list.reload(), void activeList.reload(), void needs.reload(), void extra.reload(), void activeExtra.reload());
+  // After More, focus stays on the button while it is there, else it moves to the first new row.
+  const moreBtn = useRef<HTMLButtonElement>(null);
+  const firstNew = useRef<number | null>(null);
+  const loadMore = () => {
+    firstNew.current = rows.length ? rows[rows.length - 1]!.id : null;
+    setShown(shown + PAGE);
+  };
+  useEffect(() => {
+    if (firstNew.current === null || list.loading) return;
+    const from = firstNew.current;
+    firstNew.current = null;
+    if (moreBtn.current) return moreBtn.current.focus();
+    const next = rows.find((w) => w.id < from);
+    if (next) box.current?.querySelector<HTMLButtonElement>(`button[data-row="${next.id}"]`)?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list.loading]);
 
   /** Up and down move the highlighted row; Enter (or Space) on its title opens it. */
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -320,7 +325,14 @@ export function Work() {
             </table>
           )}
         </div>
-        {!refOn && (list.data?.length ?? 0) >= 500 && <p className="dim small">Showing the newest 500{project.id ? " across all projects" : ""}. Pick a pipeline to see further back.</p>}
+        {page.more && (
+          <div className="wk-more">
+            <button ref={moreBtn} onClick={loadMore} disabled={list.loading} data-testid="work-more">
+              {list.loading ? "Loading…" : "More"}
+            </button>
+            <span className="dim small">Showing the newest {shown}</span>
+          </div>
+        )}
       </section>
 
       {selected !== null && (
