@@ -332,7 +332,7 @@ an item silently), worker prompt history and prompt files, a pipeline's per-conn
 
 **UI (built after the engine)**
 
-- Home: one row per pipeline from `pipeline.overview` (Start/Stop, a strip of the last hour that
+- Home: one row per pipeline from `pipeline.overview` (description, a state dot, Start/Stop, Pause, a strip of the last hour that
   pulses, in flight, needs you, today, average cost); a row opens the canvas.
 - Pipelines: the list plus a New pipeline wizard (describe it to the Assistant, example, empty, copy, import). The canvas
   (`pipeline/GraphCanvas.tsx`) draws triggers and steps at their x/y with a port per output and

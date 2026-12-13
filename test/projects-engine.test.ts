@@ -214,6 +214,7 @@ describe("pausing one pipeline", () => {
     expect([live.paused, live.pausedBy]).toEqual([true, "pipeline"]);
     const row = (await res(run, "pipeline.overview")).result.find((r: { id: string }) => r.id === "pw");
     expect([row.paused, row.held]).toEqual([true, true]);
+    expect(typeof row.description).toBe("string");
     e.setPaused(true);
     live = (await res(run, "pipeline.live", { id: "pw" })).result;
     expect(live.pausedBy).toBe("all");

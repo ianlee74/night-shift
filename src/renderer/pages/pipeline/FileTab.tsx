@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Err, Loading } from "../../components";
 import { call, copy, download, useAction, useCall, useProject } from "../../lib";
+import { ProjectImport } from "../settings/wizard/ProjectImport";
 import { projectFor, type ProjectChoice } from "./parts";
 import "./pipeline.css";
 
@@ -72,6 +73,8 @@ const names = (r: Imported) => [...r.pipelines.map((x) => `pipeline ${x.name}`),
 /** The file chooser, the YAML box and what checking or importing it found. The buttons are the caller's. */
 export function ImportFields({ s, onMade, intro = true }: { s: ImportState; onMade?(id: string): void; intro?: boolean }) {
   const { yaml, edit, checked, made, act, where } = s;
+  const [wizard, setWizard] = useState(false);
+  const isProjectFile = /^kind:\s*project\s*$/m.test(yaml);
   return (
     <div className="pl-file" data-testid="pipeline-import">
       {intro && (
@@ -95,7 +98,16 @@ export function ImportFields({ s, onMade, intro = true }: { s: ImportState; onMa
         />
       </div>
       <textarea rows={10} aria-label="Pipeline file (YAML)" placeholder="nightShift: 2&#10;pipelines: …" value={yaml} onChange={(e) => edit(e.target.value)} spellCheck={false} />
-      <Err error={act.error} />
+      {isProjectFile && (
+        <div className="pl-note" data-testid="import-project-file">
+          <p style={{ margin: "0 0 6px" }}>This is a project file. Import it with the project wizard, which asks which pipelines and connections to use.</p>
+          <button className="primary" onClick={() => setWizard(true)}>
+            Open Import project
+          </button>
+        </div>
+      )}
+      {wizard && <ProjectImport initialYaml={yaml} onClose={() => setWizard(false)} />}
+      {!isProjectFile && <Err error={act.error} />}
       {checked && !made && checked.pipelines.some((x) => x.problems.length) && (
         <ul className="small" data-testid="import-problems">
           {checked.pipelines.flatMap((x) => x.problems.map((m, i) => <li key={x.id + i} className={m.level === "error" ? "bad" : "dim"}>{x.id}{m.at ? ` · ${m.at}` : ""}: {m.message}{m.level === "error" ? " (it can't start until this is fixed)" : ""}</li>))}

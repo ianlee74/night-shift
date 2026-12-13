@@ -4,7 +4,8 @@ import { age, call, cls, money, useAction, useCall, useNav, useNow, useProject }
 import { ProjectTag } from "./ProjectNote";
 
 /**
- * The overview's pipelines: one row each with Start/Stop, a strip of the last hour's runs (a tick
+ * The overview's pipelines: one row each with a state dot (green running, amber paused, red stopped),
+ * its description, Start/Stop, Pause/Resume (Pause is disabled while stopped), a strip of the last hour's runs (a tick
  * when one starts, a dot when one ends) that pulses as they happen, items in flight, needs you,
  * today's runs and the average cost and run time of a finished item. A row opens the pipeline's canvas.
  */
@@ -12,6 +13,8 @@ import { ProjectTag } from "./ProjectNote";
 export interface OverviewRow {
   id: string;
   name: string;
+  /** The pipeline's description; absent from older engines. */
+  description?: string;
   project: string | null;
   running: boolean;
   /** Paused on its own (not Start/Stop). */
@@ -28,6 +31,9 @@ export interface OverviewRow {
   starts: number[];
   ends: { at: number; stage: string }[];
 }
+
+const stateOf = (r: OverviewRow): "paused" | "running" | "stopped" => (r.paused ? "paused" : r.running ? "running" : "stopped");
+const stateLabel = (r: OverviewRow) => (r.paused ? (r.running ? "Paused" : "Paused (stopped)") : r.running ? "Running" : "Stopped");
 
 export function PipelineRows() {
   const rows = useCall<OverviewRow[]>("pipeline.overview", {}, ["work.changed", "needs.changed", "config.changed", "app.ready", "app.paused"], 30_000);
@@ -88,16 +94,28 @@ export function PipelineRows() {
         {list.map((r) => (
           <tr key={r.id} className={cls("ov-row", pulse[r.id] && `pulse-${pulse[r.id]}`)} data-testid={`ov-${r.id}`} onClick={() => nav.go("pipelines", { id: r.id })}>
             <td>
-              <span className={cls("ov-dot", r.running ? "on" : "off")} aria-hidden="true" />
+              <span
+                className={cls("ov-dot", r.paused ? "paused" : r.running ? "on" : "off")}
+                role="img"
+                aria-label={stateLabel(r)}
+                title={stateLabel(r)}
+                data-testid={`ov-state-${r.id}`}
+                data-state={stateOf(r)}
+              />
               <button className="link ov-name" onClick={(e) => (e.stopPropagation(), nav.go("pipelines", { id: r.id }))}>
                 {r.name}
               </button>{" "}
               <ProjectTag pipeline={r.id} />
-              <div className="small dim" data-testid={`ov-state-${r.id}`} data-state={r.paused ? "paused" : r.running ? "running" : "stopped"}>
-                {r.running ? "Running" : "Stopped"}
-                {r.paused && " · Paused"}
-                {r.errors > 0 && <span className="bad"> · {r.errors} problem{r.errors === 1 ? "" : "s"} to fix</span>}
-              </div>
+              {r.description?.trim() && (
+                <div className="small dim ov-desc" title={r.description.trim()} data-testid={`ov-desc-${r.id}`}>
+                  {r.description.trim().replace(/\s+/g, " ")}
+                </div>
+              )}
+              {r.errors > 0 && (
+                <div className="small bad" data-testid={`ov-problems-${r.id}`}>
+                  {r.errors} problem{r.errors === 1 ? "" : "s"} to fix
+                </div>
+              )}
             </td>
             <td>
               <Strip starts={r.starts} ends={r.ends} now={now} />
@@ -129,8 +147,8 @@ export function PipelineRows() {
               </button>{" "}
               <button
                 className={r.paused ? "pause on" : ""}
-                disabled={toggle.busy}
-                title={r.paused ? "Resume: lift the pause so its triggers and steps run again." : "Pause: nothing new starts in this pipeline, not even Start now. Running steps finish."}
+                disabled={toggle.busy || (!r.running && !r.paused)}
+                title={!r.running && !r.paused ? "Start it first: a stopped pipeline has nothing to pause." : r.paused ? "Resume: lift the pause so its triggers and steps run again." : "Pause: nothing new starts in this pipeline, not even Start now. Running steps finish."}
                 data-testid={`ov-pause-${r.id}`}
                 onClick={() => setPaused(r.id, !r.paused)}
               >

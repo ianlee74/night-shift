@@ -9,8 +9,19 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 - The "On a rerun, hide what the last run posted" and "Take it away instead" checkboxes now sit before their text.
 
+### Changed
+
+- **Pipeline rows (Home and Pipelines)**: the description shows under the name, the "Running / Stopped"
+  text is gone, and the dot shows the state (green running, amber paused, red stopped). **Pause** is
+  disabled while a pipeline is stopped (row, canvas and **Pause all**).
+
 ### Added
 
+- **Export and import a project**: Settings → Projects → **Export…** writes the project, the
+  pipelines you pick and the connections they use to one file with no secret values (refused if a
+  setting looks like a key). **+ Import project…** walks through File, Project, Pipelines,
+  Connections (use yours or make new), This computer, Review and Secrets; everything arrives
+  stopped. `ns project export` and `ns project import`.
 - **`/research` and a Research button for work items**: one AI call that looks into a work item and
   the problems it ran into (failed steps, AI errors, open questions, the source issue or PR), says
   what to do and offers the fixes Night Shift can do as buttons you confirm. Press **Research** in
