@@ -80,6 +80,7 @@ export const CheckIcon = (p: P) => (
 
 export const NAV_ICON_VIEWS: Record<NavIcon, (p: P) => JSX.Element> = {
   home: HomeIcon,
+  projects: FoldersIcon,
   work: WorkIcon,
   pipelines: PipelinesIcon,
   spend: SpendIcon,

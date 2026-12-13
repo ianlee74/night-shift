@@ -713,7 +713,7 @@ export class AiGateway {
     const { list, note, project } = this.restrict(task, r, meta);
     if (!list.length) {
       if (this.isOff(task)) throw new Error(`"${task}" is turned off in Settings → AI`);
-      if (project && allowedProviders(project)) throw new Error(`No AI account of the project ${project.name} can do "${task}": none of its accounts is set up, or the job has none of them. Check the project's AI accounts in Settings → Projects and the job's choice in Settings → AI.`);
+      if (project && allowedProviders(project)) throw new Error(`No AI account of the project ${project.name} can do "${task}": none of its accounts is set up, or the job has none of them. Check the project's AI accounts in Projects → Settings and the job's choice in Settings → AI.`);
       const all = this.store.listConfig("provider");
       throw new Error(all.length ? `No account is chosen for "${task}": choose one for Most work in Settings → AI` : "No AI provider is set up");
     }

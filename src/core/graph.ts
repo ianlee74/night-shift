@@ -117,7 +117,7 @@ export const Step = z
     /** Agent builds: the step whose session a rework continues (defaults to this step). */
 
     // ── action / monitor ──
-    /** Built-in or module function: reply-to-source, react-to-source, git-push, mark-blocked, or "module/function". */
+    /** Built-in or module function: reply-to-source, react-to-source, git-push, mark-blocked, project-log, or "module/function". */
     function: z.string().min(1).optional(),
     connector: id.optional(),
     tool: z.string().min(1).optional(),

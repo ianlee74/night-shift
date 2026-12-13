@@ -37,6 +37,7 @@ export const COMMANDS: SlashCommand[] = [
     detail: "No filter opens the Work page. A number opens that item. Otherwise the filter is a stage (running, failed, done…), \"active\", a pipeline's name, or several of those: /work failed invoices.",
     group: "Go to",
   },
+  { name: "projects", usage: "/projects [name]", summary: "Opens Projects, or one project by name.", group: "Go to" },
   { name: "pipelines", usage: "/pipelines [name]", summary: "Opens Pipelines, or one pipeline by name.", group: "Go to" },
   { name: "spend", usage: "/spend", summary: "Opens Spend.", group: "Go to" },
   {
@@ -46,12 +47,12 @@ export const COMMANDS: SlashCommand[] = [
     detail: "The topic is matched against the guide's headings: /guide triggers, /guide budgets, /guide slack. To ask a question about Night Shift instead, just type it: the AI reads the same guide.",
     group: "Go to",
   },
-  { name: "settings", usage: "/settings [tab]", summary: "Opens Settings, or one of its tabs (connectors, providers, models, budgets, projects, modules, app).", group: "Go to" },
+  { name: "settings", usage: "/settings [tab]", summary: "Opens Settings, or one of its tabs (connectors, providers, models, budgets, modules, app).", group: "Go to" },
   {
     name: "open",
     usage: "/open <name or work id>",
-    summary: "Jumps to a pipeline, connector, work item or screen by name.",
-    detail: "Searches pipelines, connectors, work items (by number or title) and screens. One match opens; several are listed to pick from.",
+    summary: "Jumps to a project, pipeline, connector, work item or screen by name.",
+    detail: "Searches projects, pipelines, connectors, work items (by number or title) and screens. One match opens; several are listed to pick from.",
     group: "Go to",
   },
   { name: "status", usage: "/status", summary: "What's active, what needs you, and any problems.", group: "Look" },

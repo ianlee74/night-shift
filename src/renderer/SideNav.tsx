@@ -59,7 +59,7 @@ function ProjectPicker({ project, nav }: { project: ProjectScope; nav: Nav }) {
   };
   const pick = (v: string) => {
     close();
-    if (v === "+") nav.go("settings", { tab: "projects" });
+    if (v === "+") nav.go("projects", project.projects.length ? undefined : { add: "1" });
     else project.set(v || null);
   };
   useEffect(() => {

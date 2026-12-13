@@ -11,17 +11,18 @@ import { checkPrograms, detectCodex } from "../providers/programs.js";
 const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item)\./.test(j.type) ? codexEventsOf(j) : claudeEventsOf(j));
 import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js";
 import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
-import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
+import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, PROJECT_LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
 import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step, type Trigger } from "../core/graph.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
-import type { WorkRow } from "../core/store.js";
+import { scrub, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
 import { preview as projectPreview, runSetup, worktreeRoot } from "../core/projects.js";
 import { run } from "../github/exec.js";
 import { addWorktree, removeWorktree, safeBranch } from "../github/worktrees.js";
 import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
-import { BUILT_IN_FUNCTIONS } from "../core/validate.js";
+import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
+import type { ProjectLogEntry } from "../shared/ui.js";
 import { fillSample, SAMPLES } from "../core/samples.js";
 import { atLeast } from "../core/projects.js";
 import { freeId } from "../shared/ids.js";
@@ -31,7 +32,7 @@ import { seedWorkspace, type SeedPipeline, type Workspace } from "../shared/work
 import type { Capability, Price, ToolDef } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
 import { workItemTypes } from "../azure-devops/work-item-types.js";
-import { runsList, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
+import { projectSummary, runsList, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 import { loadImage, revealPath } from "./files.js";
 
@@ -187,7 +188,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const needProject = (p: { id: string; name?: string; project?: string }) => {
     if (!p.project) {
       const any = s.listConfig("project").length > 0;
-      throw bad(`${p.name ?? p.id} needs a project: every pipeline belongs to one. ${any ? "Pick one" : "Make one in Settings → Projects first"}.`);
+      throw bad(`${p.name ?? p.id} needs a project: every pipeline belongs to one. ${any ? "Pick one" : "Make one in Projects → Settings first"}.`);
     }
   };
 
@@ -327,7 +328,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           if (was?.backup) await removeBackupWorktree(d.home, was, was.backup.path).catch(() => {});
           for (const n of await e.secrets.list()) if (n.startsWith(secretName("project", id, ""))) await e.secrets.delete(n);
         }
-        return { removed: s.deleteConfig(kind, id) };
+        const removed = s.deleteConfig(kind, id);
+        if (kind === "project" && removed) s.deleteProjectLog(id);
+        return { removed };
       },
     },
   });
@@ -399,6 +402,48 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return { connections: out, known };
       },
     },
+    "project.log": {
+      access: "read",
+      summary: "A project's log, newest first ({id, before?, limit? (default 100), level?, pipeline?, q?}). `more` says whether older entries remain.",
+      run: (a: { id: string; before?: number; limit?: number; level?: string; pipeline?: string; q?: string }) => {
+        const project = resolve("project", a.id);
+        const limit = Math.min(Math.max(Math.floor(Number(a.limit)) || 100, 1), 500);
+        if (a.level !== undefined && a.level !== "" && !(LOG_LEVELS as readonly string[]).includes(a.level)) throw bad(`Level is one of ${LOG_LEVELS.join(", ")}.`);
+        const rows = s.projectLog({
+          project,
+          limit: limit + 1,
+          ...(a.before ? { before: Number(a.before) } : {}),
+          ...(a.level ? { level: a.level } : {}),
+          ...(a.pipeline ? { pipeline: String(a.pipeline) } : {}),
+          ...(typeof a.q === "string" && a.q.trim() ? { q: a.q.trim() } : {}),
+        });
+        const pipelines = new Map(s.listConfig("pipeline").map((p) => [p.id, p.name]));
+        const entries: ProjectLogEntry[] = rows.slice(0, limit).map((r) => ({
+          ...r,
+          pipelineName: r.pipeline ? (pipelines.get(r.pipeline) ?? r.pipeline) : null,
+          workTitle: r.workId ? (s.work(r.workId)?.title ?? null) : null,
+        }));
+        return { entries, more: rows.length > limit };
+      },
+    },
+    "project.log-write": {
+      access: "write",
+      summary: "Writes an entry to a project's log ({id, text, title?, level? info|success|warning|error}). It has no pipeline or item.",
+      run: (a: { id: string; text: string; title?: string; level?: string }) => {
+        const project = resolve("project", a.id);
+        const text = scrub(typeof a.text === "string" ? a.text : "") as string;
+        if (!text.trim()) throw bad("What should the entry say? (text)");
+        const level = a.level ?? "info";
+        if (!(LOG_LEVELS as readonly string[]).includes(level)) throw bad(`Level is one of ${LOG_LEVELS.join(", ")}.`);
+        const title = typeof a.title === "string" ? (scrub(a.title.trim().slice(0, 300)) as string) : "";
+        return { id: e.writeProjectLog({ project, level, title: title || null, text: text.trim().slice(0, 20_000) }) };
+      },
+    },
+    "project.summary": {
+      access: "read",
+      summary: "What was done in a project over a range ({id, from?, to?} in ms; none is all time): items done, failed, cancelled and active, open needs, success rate, median time to done, AI cost and calls, log counts, a breakdown by pipeline and the last 20 finished items.",
+      run: (a: { id: string; from?: number; to?: number }) => projectSummary(e, resolve("project", a.id), a.from === undefined ? 0 : Number(a.from), a.to === undefined ? undefined : Number(a.to)),
+    },
     "project.worktrees": {
       access: "read",
       summary: "The git worktrees a project's items have open ({id}), newest first.",
@@ -409,7 +454,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       summary: "Backs a project up to its repo now, without the wait ({id}). Returns the result: commit, branch, pull request, what changed, or the error.",
       run: async (a: { id: string }) => {
         const id = resolve("project", a.id);
-        if (!s.getConfig("project", id)?.backup) throw bad("This project has no backup settings. Set them in Settings → Projects.");
+        if (!s.getConfig("project", id)?.backup) throw bad("This project has no backup settings. Set them in Projects → Settings.");
         return e.backups.now(id);
       },
     },
@@ -588,12 +633,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "retention.get": {
       access: "read",
       summary: "How long transcripts and full logs are kept, and the disk transcripts use.",
-      run: () => ({ transcriptDays: retentionDays(s), logDays: s.setting(LOG_DAYS_KEY, LOG_DAYS_DEFAULT), disk: transcriptDisk(e.home) }),
+      run: () => ({ transcriptDays: retentionDays(s), logDays: s.setting(LOG_DAYS_KEY, LOG_DAYS_DEFAULT), projectLogDays: s.setting<number>(PROJECT_LOG_DAYS_KEY, 0), disk: transcriptDisk(e.home) }),
     },
     "retention.set": {
       access: "write",
       summary: "Days to keep transcripts of finished work, and full step and AI logs (0 keeps them forever). Cost, timing and each run's path are always kept.",
-      run: (a: { transcriptDays?: number; logDays?: number }) => {
+      run: (a: { transcriptDays?: number; logDays?: number; projectLogDays?: number }) => {
         const days = (v: unknown) => {
           const n = Number(v);
           if (!Number.isInteger(n) || n < 0 || n > 36500) throw bad("Days must be a whole number, 0 or more (0 keeps them forever).");
@@ -601,7 +646,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         };
         if (a.transcriptDays !== undefined) s.setSetting(RETENTION_KEY, days(a.transcriptDays));
         if (a.logDays !== undefined) s.setSetting(LOG_DAYS_KEY, days(a.logDays));
-        return { transcriptDays: retentionDays(s), logDays: s.setting(LOG_DAYS_KEY, LOG_DAYS_DEFAULT), pruned: e.prune() };
+        if (a.projectLogDays !== undefined) s.setSetting(PROJECT_LOG_DAYS_KEY, days(a.projectLogDays));
+        return { transcriptDays: retentionDays(s), logDays: s.setting(LOG_DAYS_KEY, LOG_DAYS_DEFAULT), projectLogDays: s.setting<number>(PROJECT_LOG_DAYS_KEY, 0), pruned: e.prune() };
       },
     },
     "limits.get": {

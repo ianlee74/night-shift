@@ -1,0 +1,58 @@
+/* Projects page: the Summary's tiles and tables, and the Log's entries. The project cards and the editor use settings.css. */
+.pj-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.pj-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, rgba(128, 128, 128, 0.3));
+  border-radius: 8px;
+}
+.pj-tile-value {
+  font-size: 1.5em;
+}
+.pj-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.pj-table th,
+.pj-table td {
+  text-align: left;
+  padding: 4px 8px;
+}
+.pj-recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pj-recent li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.pj-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pj-log-entry {
+  padding: 8px 10px;
+  border: 1px solid var(--line, rgba(128, 128, 128, 0.3));
+  border-radius: 8px;
+}
+.pj-log-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+}

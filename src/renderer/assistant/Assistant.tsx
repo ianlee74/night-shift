@@ -210,6 +210,7 @@ type Pending =
 const SETTINGS_TABS = SETTINGS_TAB_LIST.map((t) => t.id as string);
 const SCREENS: { name: string; page: PageId; params?: Params }[] = [
   { name: "Home", page: "overview" },
+  { name: "Projects", page: "projects" },
   { name: "Work", page: "work" },
   { name: "Needs you", page: "needs" },
   { name: "Pipelines", page: "pipelines" },
@@ -920,10 +921,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       return note(`Opened work item #${id}.`);
     }
     const ok = <T,>(r: PromiseSettledResult<T[]>) => (r.status === "fulfilled" ? r.value : []);
-    const [p, c, wk] = await Promise.allSettled([pipelines(), exec<Named[]>("connector.list"), exec<WorkItem[]>("work.list", { limit: 300 })]);
+    const [p, c, wk, pj] = await Promise.allSettled([pipelines(), exec<Named[]>("connector.list"), exec<WorkItem[]>("work.list", { limit: 300 }), exec<Named[]>("project.list")]);
     const things: (Named & { what: string; to: { page: PageId; params?: Params } })[] = [
       ...SCREENS.map((s) => ({ id: s.name, name: s.name, what: "screen", to: { page: s.page, params: s.params } })),
       ...SETTINGS_TABS.map((t) => ({ id: t, name: `Settings: ${t}`, what: "settings", to: { page: "settings" as const, params: { tab: t } } })),
+      ...ok(pj).map((x) => ({ id: x.id, name: x.name, what: "project", to: { page: "projects" as const, params: { id: x.id } } })),
       ...ok(p).map((x) => ({ id: x.id, name: x.name, what: "pipeline", to: { page: "pipelines" as const, params: { id: x.id } } })),
       ...ok(c).map((x) => ({ id: x.id, name: x.name, what: "connector", to: { page: "settings" as const, params: { tab: "connectors", id: x.id } } })),
       ...ok(wk).map((x) => ({ id: `#${x.id}`, name: x.title, what: `work · ${x.stage}`, to: { page: "work" as const, params: { id: String(x.id) } } })),
@@ -1122,6 +1124,17 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         go("pipelines", { id: p.id });
         return note(`Opened the pipeline ${p.name}.`);
       }
+      case "projects": {
+        if (!rest) {
+          go("projects");
+          return note("Opened Projects.");
+        }
+        const all = await exec<Named[]>("project.list");
+        const hits = matchNamed(all, rest);
+        if (hits.length !== 1) return note(hits.length ? `"${rest}" matches ${hits.map((p) => p.name).join(", ")}. Be more specific.` : all.length ? `No project matches "${rest}". There ${all.length === 1 ? "is" : "are"}: ${all.map((p) => p.name).join(", ")}.` : "There are no projects yet.", "bad");
+        go("projects", { id: hits[0]!.id });
+        return note(`Opened the project ${hits[0]!.name}.`);
+      }
       case "spend":
         go("usage");
         return note("Opened Spend.");
@@ -1141,6 +1154,10 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         return note(`Opened Help at "${h.text}".`);
       }
       case "settings": {
+        if (/^projects?$/i.test(rest)) {
+          go("projects");
+          return note("Projects has its own page now; opened it.");
+        }
         // The old AI Providers and Models tabs are views of the AI tab now (Settings maps them).
         const old = /^providers?$/i.test(rest) ? "providers" : /^models?$/i.test(rest) ? "models" : undefined;
         const tab = old ? "ai" : rest ? SETTINGS_TABS.find((t) => t.startsWith(rest.toLowerCase())) : undefined;

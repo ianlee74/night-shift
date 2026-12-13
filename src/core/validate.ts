@@ -34,7 +34,11 @@ export const BUILT_IN_FUNCTIONS = {
   "react-to-source": { kind: "action", title: "React to source", outputs: ["done"] },
   "git-push": { kind: "action", title: "Push the AI work branch", outputs: ["done"] },
   "mark-blocked": { kind: "action", title: "Mark blocked", outputs: ["blocked", "not blocked"] },
+  "project-log": { kind: "action", title: "Write to the project log", outputs: ["done"] },
 } as const;
+
+/** The levels of a project log entry. */
+export const LOG_LEVELS = ["info", "success", "warning", "error"] as const;
 
 /** Edges from a step with one output of its own may leave the output out; this fills it in. */
 export function normalize(p: PipelineConfig): PipelineConfig {
@@ -226,6 +230,11 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         if (s.function) {
           if (!(s.function in BUILT_IN_FUNCTIONS) && !ctx.functions.has(s.function)) err(`"${s.name}" uses "${s.function}", which isn't installed.`, s.id);
           if (s.function === "reply-to-source") need(typeof s.input === "string" || (s.input && typeof (s.input as { text?: unknown }).text === "string"), "the text to reply with");
+          if (s.function === "project-log") {
+            const inp = s.input as { text?: unknown; title?: unknown; level?: unknown } | undefined;
+            need(typeof inp?.text === "string" && inp.text.trim(), "the text to write");
+            if (inp?.level !== undefined && !(LOG_LEVELS as readonly unknown[]).includes(inp.level)) err(`"${s.name}" has the level "${String(inp.level)}"; use ${LOG_LEVELS.join(", ")}.`, s.id);
+          }
           if (s.function === "react-to-source") need(typeof (s.input as { emoji?: unknown } | undefined)?.emoji === "string" && (s.input as { emoji: string }).emoji.trim(), "the emoji to react with");
         } else {
           need(s.connector, "a connection");
@@ -350,7 +359,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
     for (const id of reach(p, start, (s) => s.kind === "ask")) {
       const s = steps.get(id);
       if (!s) continue;
-      const what = s.kind === "build" && s.mode === "agent" && s.workspace?.type === "git" ? "this agent, which edits files," : s.kind === "action" ? "this action, which writes," : null;
+      const what = s.kind === "build" && s.mode === "agent" && s.workspace?.type === "git" ? "this agent, which edits files," : s.kind === "action" && s.function !== "project-log" ? "this action, which writes," : null;
       if (what) warn(`Items from "${t.name ?? t.id}" can come from people who can't write to ${where}, and reach ${what} without an Ask me. Add an Ask me before it, or set the trigger to Skip them or Ask me first.`, s.id);
     }
   }

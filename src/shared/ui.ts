@@ -147,3 +147,45 @@ export interface UsageSummary {
   series: { bucket: "hour" | "day"; keys: string[]; points: { start: number; values: Record<string, number> }[] };
   breakdown: { key: string; cost: number; apiEquivalent: number; unknownCost: number; tokens: number; runs: number; avgCost: number }[];
 }
+
+/** A project's Summary: history over a range. */
+export interface ProjectSummary {
+  from: number;
+  to: number;
+  totals: {
+    done: number;
+    failed: number;
+    cancelled: number;
+    /** Items not final. */
+    active: number;
+    /** Open needs. */
+    needsYou: number;
+    /** done ÷ (done + failed); null when there are none. */
+    successRate: number | null;
+    /** Median created→done time; null when none are done. */
+    medianDoneMs: number | null;
+    costUsd: number;
+    aiCalls: number;
+    logCount: number;
+    logWarnings: number;
+  };
+  byPipeline: { pipeline: string; name: string; done: number; failed: number; active: number; costUsd: number; medianDoneMs: number | null }[];
+  recent: { id: number; title: string; pipeline: string; pipelineName: string; stage: "done" | "failed"; at: number }[];
+}
+
+/** One entry of a project's log, with names for the pipeline and the item. */
+export interface ProjectLogEntry {
+  id: number;
+  project: string;
+  at: number;
+  level: string;
+  title: string | null;
+  text: string;
+  pipeline: string | null;
+  pipelineName: string | null;
+  workId: number | null;
+  workTitle: string | null;
+  step: string | null;
+  stepRun: number | null;
+  test: boolean;
+}

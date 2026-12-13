@@ -600,6 +600,7 @@ Built in:
 - `react-to-source` (action): React to source.
 - `git-push` (action): Push the AI work branch.
 - `mark-blocked` (action): Mark blocked.
+- `project-log` (action): Write to the project log.
 
 ## Provider types
 

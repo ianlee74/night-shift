@@ -63,12 +63,12 @@ export function ProjectChoiceField({ c }: { c: ReturnType<typeof useProjectChoic
     );
   if (c.none)
     return (
-      <Field label="Project" help="Every pipeline belongs to a project. This makes one; give it repos, folders and limits later in Settings → Projects.">
+      <Field label="Project" help="Every pipeline belongs to a project. This makes one; give it repos, folders and limits later in Projects → Settings.">
         <input value={c.name} onChange={(e) => c.setName(e.target.value)} placeholder="Name of a new project" data-testid="new-project-name" />
       </Field>
     );
   return (
-    <Field label="Project" help="Every pipeline belongs to a project. Its repos, folders and limits are in Settings → Projects.">
+    <Field label="Project" help="Every pipeline belongs to a project. Its repos, folders and limits are in Projects → Settings.">
       <select value={c.id} onChange={(e) => c.setId(e.target.value)} data-testid="new-project">
         <option value="" disabled>
           Pick a project

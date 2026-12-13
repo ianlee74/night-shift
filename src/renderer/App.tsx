@@ -9,6 +9,7 @@ import { TitleBar } from "./TitleBar";
 import { Overview } from "./pages/Overview";
 import { Assistant } from "./assistant/Assistant";
 import { Pipelines } from "./pages/Pipelines";
+import { Projects } from "./pages/Projects";
 import { Settings } from "./pages/Settings";
 import { Spend } from "./pages/Spend";
 import { Work } from "./pages/Work";
@@ -174,6 +175,8 @@ export function App() {
             <ErrorBoundary key={key} onHome={() => nav.go("overview")}>
             {p === "overview" ? (
               <Overview key={key} />
+            ) : p === "projects" ? (
+              <Projects key={key} />
             ) : p === "work" || p === "needs" ? (
               <Work key={key} />
             ) : p === "runs" || p === "usage" ? (

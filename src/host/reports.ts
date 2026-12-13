@@ -16,6 +16,7 @@ import {
   type UsageBy,
   type UsageSummary,
   type UsageTotals,
+  type ProjectSummary,
   type WorkGrid,
 } from "../shared/ui.js";
 
@@ -447,6 +448,100 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
     .sort((x, y) => y.cost - x.cost || y.runs - x.runs);
 
   return { from, to, totals: totalsOf(rows, from, to), compare, series: { bucket, keys, points }, breakdown };
+}
+
+// ───────────────────────── project summary ─────────────────────────
+
+/**
+ * What was done in a project: items that finished in [from, to) (by when they finished), those still
+ * active, open needs, AI cost and calls in the range (the Spend rule), and the log's counts.
+ * Reads `work` directly, not `workGrid`, which only keeps recent rows.
+ */
+export function projectSummary(e: Engine, project: string, from = 0, to = e.now() + 1): ProjectSummary {
+  const s = e.store;
+  const pipelines = s.listConfig("pipeline").filter((p) => p.project === project);
+  const names = new Map(pipelines.map((p) => [p.id, p.name]));
+  const ids = pipelines.map((p) => p.id);
+  const marks = ids.map(() => "?").join(",");
+  const rows = ids.length
+    ? (s.db.prepare(`SELECT id, title, pipeline, stage, created_at, updated_at FROM work WHERE pipeline IN (${marks})`).all(...ids) as { id: number; title: string; pipeline: string; stage: string; created_at: number; updated_at: number }[])
+    : [];
+  const inRange = (w: { updated_at: number }) => w.updated_at >= from && w.updated_at < to;
+  const empty = () => ({ done: 0, failed: 0, active: 0, cost: 0, times: [] as number[] });
+  const by = new Map(ids.map((id) => [id, empty()]));
+  const total = empty();
+  let cancelled = 0;
+  for (const w of rows) {
+    const b = by.get(w.pipeline)!;
+    if (w.stage === "done" || w.stage === "failed" || w.stage === "cancelled") {
+      if (!inRange(w)) continue;
+      if (w.stage === "cancelled") cancelled++;
+      else {
+        b[w.stage]++;
+        total[w.stage]++;
+        if (w.stage === "done") {
+          b.times.push(w.updated_at - w.created_at);
+          total.times.push(w.updated_at - w.created_at);
+        }
+      }
+    } else {
+      b.active++;
+      total.active++;
+    }
+  }
+
+  const mine = new Set(ids);
+  const needsYou = s.listNeeds({ open: true }).filter((n) => {
+    const w = s.work(n.work_id);
+    return !!w && mine.has(w.pipeline);
+  }).length;
+
+  const pipelineProject = new Map(s.listConfig("pipeline").map((p) => [p.id, p.project]));
+  const calls = s.db.prepare("SELECT pipeline, project, cost_usd FROM ai_calls WHERE at >= ? AND at < ?").all(from, to) as { pipeline: string | null; project: string | null; cost_usd: number | null }[];
+  let costUsd = 0;
+  let aiCalls = 0;
+  for (const c of calls) {
+    if ((c.pipeline ? pipelineProject.get(c.pipeline) : c.project) !== project) continue;
+    aiCalls++;
+    costUsd += c.cost_usd ?? 0;
+    if (c.pipeline && by.has(c.pipeline)) by.get(c.pipeline)!.cost += c.cost_usd ?? 0;
+  }
+
+  const log = s.db
+    .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(level IN ('warning','error')), 0) AS bad FROM project_log WHERE project = ? AND at >= ? AND at < ?")
+    .get(project, from, to) as { n: number; bad: number };
+
+  const recent = rows
+    .filter((w) => (w.stage === "done" || w.stage === "failed") && inRange(w))
+    .sort((a, b) => b.updated_at - a.updated_at || b.id - a.id)
+    .slice(0, 20)
+    .map((w) => ({ id: w.id, title: w.title, pipeline: w.pipeline, pipelineName: names.get(w.pipeline) ?? w.pipeline, stage: w.stage as "done" | "failed", at: w.updated_at }));
+
+  const med = (xs: number[]) => (xs.length ? median(xs) : null);
+  return {
+    from,
+    to,
+    totals: {
+      done: total.done,
+      failed: total.failed,
+      cancelled,
+      active: total.active,
+      needsYou,
+      successRate: total.done + total.failed ? total.done / (total.done + total.failed) : null,
+      medianDoneMs: med(total.times),
+      costUsd,
+      aiCalls,
+      logCount: log.n,
+      logWarnings: Number(log.bad),
+    },
+    byPipeline: pipelines
+      .map((p) => {
+        const b = by.get(p.id)!;
+        return { pipeline: p.id, name: p.name, done: b.done, failed: b.failed, active: b.active, costUsd: b.cost, medianDoneMs: med(b.times) };
+      })
+      .sort((a, b) => b.done + b.failed + b.active - (a.done + a.failed + a.active) || a.name.localeCompare(b.name)),
+    recent,
+  };
 }
 
 export function fmtAge(ms: number) {

@@ -7,7 +7,7 @@ import { seedWorkspace, type Access, type Workspace } from "../../../shared/work
 export { seedWorkspace };
 
 /**
- * Settings → Projects. A project groups pipelines and can have its own budgets. With a workspace it
+ * Projects → Settings. A project groups pipelines and can have its own budgets. With a workspace it
  * is also an environment: a boundary of repos, folders and connections its pipelines may use, and
  * what every agent run starts with. Cards pick the project; the boundary shows what it reaches; the
  * side panel edits what's picked and previews what a step starts with.
@@ -110,40 +110,22 @@ const repoKey = (r: { connector: string; repo: string }) => `${r.connector}\n${r
 /** A colour for a project's mark, from its id. */
 const hue = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 
-export function ProjectsTab() {
-  const nav = useNav();
-  const projects = useCall<Project[]>("project.list", {}, CONFIG);
+/** A project's settings, on the Projects page: its name, pipelines, boundary, backup and what a step starts with. */
+export function ProjectSettings(props: { p: Project; onRemoved(): void }) {
   const pipelines = useCall<{ id: string; name: string; project?: string; steps?: never[]; triggers?: never[] }[]>("pipeline.list", {}, CONFIG);
   const connectors = useCall<Connector[]>("connector.list", {}, CONFIG);
   const accounts = useCall<Account[]>("provider.list", {}, CONFIG);
-  const status = useCall<{ pausedProjects?: string[] }>("app.status", {}, ["app.status", "app.ready"]);
-  const list = projects.data ?? [];
-  const [picked, setPicked] = useState<string | null>(nav.params.id ?? null);
-  const current = list.find((p) => p.id === picked) ?? list[0];
-
   return (
-    <div className="stack" data-testid="projects">
-      <Err error={projects.error} />
-      <ProjectCards
-        projects={list}
-        pipelines={pipelines.data ?? []}
-        paused={status.data?.pausedProjects ?? []}
-        current={current?.id}
-        onPick={setPicked}
-        onMade={(id) => setPicked(id)}
-      />
-      {current ? (
-        <ProjectEditor key={current.id} p={current} pipelines={(pipelines.data ?? []).filter((x) => x.project === current.id)} connectors={connectors.data ?? []} accounts={accounts.data ?? []} onRemoved={() => setPicked(null)} />
-      ) : (
-        <p className="quiet dim">No projects yet. Everything is shown together until you add one.</p>
-      )}
-    </div>
+    <ProjectEditor key={props.p.id} p={props.p} pipelines={(pipelines.data ?? []).filter((x) => x.project === props.p.id)} connectors={connectors.data ?? []} accounts={accounts.data ?? []} onRemoved={props.onRemoved} />
   );
 }
 
-function ProjectCards(props: { projects: Project[]; pipelines: { project?: string }[]; paused: string[]; current?: string; onPick(id: string): void; onMade(id: string): void }) {
+export type { Project };
+
+/** One card per project, and the New project form. */
+export function ProjectCards(props: { projects: Project[]; pipelines: { project?: string }[]; paused: string[]; current?: string; startAdding?: boolean; onPick(id: string): void; onMade(id: string): void }) {
   const act = useAction();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(!!props.startAdding);
   const [name, setName] = useState("");
   const add = () =>
     void act

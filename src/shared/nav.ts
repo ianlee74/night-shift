@@ -2,6 +2,7 @@
 
 export const PAGES = [
   { id: "overview", label: "Overview" },
+  { id: "projects", label: "Projects" },
   { id: "work", label: "Work" },
   { id: "needs", label: "Needs you" },
   { id: "runs", label: "Runs" },
@@ -16,7 +17,7 @@ export type PageId = (typeof PAGES)[number]["id"];
  * The sections of the side menu. Each holds one or more views (the page ids above); a view
  * opened by id (a link, a notification) lands in its section.
  */
-export const NAV_ICONS = ["home", "work", "pipelines", "spend", "settings", "help"] as const;
+export const NAV_ICONS = ["home", "projects", "work", "pipelines", "spend", "settings", "help"] as const;
 export type NavIcon = (typeof NAV_ICONS)[number];
 
 export interface Section {
@@ -32,6 +33,7 @@ export interface Section {
 }
 export const SECTIONS: [Section, ...Section[]] = [
   { id: "home", label: "Home", icon: "home", views: [{ id: "overview", label: "Overview" }] },
+  { id: "projects", label: "Projects", icon: "projects", views: [{ id: "projects", label: "Projects" }] },
   {
     id: "work",
     label: "Work",
@@ -77,7 +79,6 @@ export const SETTINGS_TABS = [
   { id: "connectors", label: "Connectors" },
   { id: "ai", label: "AI" },
   { id: "budgets", label: "Budgets" },
-  { id: "projects", label: "Projects" },
   { id: "modules", label: "Modules" },
   { id: "plugins", label: "Plugins" },
   { id: "app", label: "App" },

@@ -31,7 +31,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
 | **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
 | **Provider** (account) | An AI service: Claude Code, Codex, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI → Accounts & models |
-| **Project** | A group of pipelines and budgets, so you can look at (and pause) one at a time. Every pipeline belongs to one. It can also set a boundary: the repos, folders and connections its pipelines may use, and how their worktrees are made. | Settings → Projects |
+| **Project** | A group of pipelines and budgets, so you can look at (and pause) one at a time. Every pipeline belongs to one. It can also set a boundary: the repos, folders and connections its pipelines may use, and how their worktrees are made. Each has a Summary of the work done, a log its pipelines write to, and its settings. | Projects |
 
 Steps never talk to an AI themselves. Every AI call goes through Night Shift, which picks the
 provider and model, checks the budgets and records the call and its cost.
@@ -136,9 +136,9 @@ the title bar is the side menu, a narrow rail with an icon and a small label for
 the top is the round **Project** avatar (the chosen project's initials, or a stack of folders for
 all projects; hover it for "Project: <name>"). Press it to open a list: **All projects**, each
 project (a check mark on the current one), then **Manage projects…** or **Add a project…**, which
-opens Settings → Projects. Use the arrow keys, **Enter** to pick and **Esc** to close. With a
+opens Projects (with the New project form when there are none). Use the arrow keys, **Enter** to pick and **Esc** to close. With a
 project chosen, its name also shows after the page title, for example "Work · Acme". Under the
-avatar are Home, Work, Pipelines and Spend; Settings and Help sit at the bottom. The open section
+avatar are Home, Projects, Work, Pipelines and Spend; Settings and Help sit at the bottom. The open section
 is highlighted. On Work, an amber count shows how many items are waiting for you.
 Above Settings, **AI limits** shows each Claude Code or Codex subscription account as a coloured
 dot (green under 70% used, amber from 70%, red from 90% or when limited; grey with no reading yet). It shows
@@ -383,7 +383,7 @@ stays open.
    Above them is **Project**: the project you are looking at ("It goes in … , the project you
    are looking at."), else the only one, else **Pick a project**. With no projects yet, it asks
    for the name of a new one (**My pipelines** to start with), made along with the pipeline. Its
-   repos, folders and limits are set later in Settings → Projects. **Describe it to the Assistant**
+   repos, folders and limits are set later in Projects → Settings. **Describe it to the Assistant**
    needs no project.
 2. **Details** depend on the tile. Beside them a **Preview** draws what will be made: it shrinks
    to fit, hides labels when it is too small to read, and has **Expand** / **Shrink** and **Hide**
@@ -422,7 +422,7 @@ The starting points:
   **Review** lists every answer by its question's label. When adding the sample changes the project,
   a **Project change** line says how: "Adds org/app to My pipelines (Open PR), with its checkout …",
   or "Gives My pipelines a boundary: what its pipelines use now, plus org/app". A project with a
-  boundary (Settings → Projects) gets the sample's repo and connections added, with access raised
+  boundary (Projects → Settings) gets the sample's repo and connections added, with access raised
   to what the sample needs and never lowered. A project without one is left alone, except when the
   sample works in a git worktree (**Issue to PR**, **Ask the bot**): that needs the repo and its
   checkout in the project, so the project gets a boundary, filled in with what its pipelines use
@@ -1022,7 +1022,7 @@ is `kind: build`. **Mode** (`mode`):
     [Git workspaces](#git-workspaces-and-git-push);
   - **The repo's local checkout (read only)** (`{type: repo, connector, repo?}`): for steps that
     only look at the code, such as research or triage. It works in the repo's **Local checkout**
-    from the pipeline's project (Settings → Projects), as it is, on whatever branch is checked out
+    from the pipeline's project (Projects → Settings), as it is, on whatever branch is checked out
     there: no worktree, no branch, no commits, and it never comes to Needs you for making no
     change. The **Code connection** and **Repo** work as for a git worktree (the step's **Repo**,
     else the item's `data.repo`, else the project's first repo); the repo needs at least **Read**
@@ -1118,6 +1118,15 @@ An action is the only kind of step that writes. **Does**:
   empty, it uses the links as they are. Cancelling the item takes the links it added off again. On
   any other item the step takes its error output; on a test item it takes **blocked** and marks
   nothing.
+- **Write to the project log** (`function: project-log`): adds an entry to the log of the project
+  the pipeline is in (see [Projects](#projects)). **Text** (`input: {text: "Done: {title} {url}"}`,
+  required) and **Title (optional)** (`title`) are filled in from the item's fields like a notice.
+  **Level** (`level`: `info`, `success`, `warning` or `error`; the default is info) sets the badge
+  the Log shows. Text is cut at 20,000 characters and the title at 300, secret values are
+  replaced by `[secret]`, and the Log shows it as plain text, never Markdown. Nothing leaves your
+  PC, so it needs no Ask me, and the pipeline check doesn't warn about public-repo text reaching
+  it. A test item writes too (its entries are tagged "test"). **Cancel** doesn't undo it: the log is history.
+  A text that comes out empty fails the step.
 - A function from an installed module.
 
 An action leaves by `done` (Mark blocked: by `blocked` or `not blocked`). **Rules** can pick another output from its result (for example
@@ -1131,7 +1140,8 @@ branch deleted, a folder write restored). What can't be undone (a sent email) is
 `send` tool: `discord`, `email` (to the connector's fixed recipients), `slack` (its `channel`, picked from the same channel list as a Slack trigger's **Channels**, or
 the connector's default channel), `webhook` (Teams, Slack or Discord incoming webhooks, any JSON
 endpoint). Its input is `{text, title?}` with templates, e.g.
-`{text: "Done: {title} {url}"}`. Draw it from whatever output should announce it.
+`{text: "Done: {title} {url}"}`. Draw it from whatever output should announce it. To keep a record
+inside Night Shift instead, use **Write to the project log**, which takes the same `{text, title?}`.
 
 #### Monitor: waiting on something outside
 
@@ -1276,7 +1286,7 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 - **The connection** is the step's **Code connection**: a GitHub or Azure DevOps connection.
 - **The repo** is the step's **Repo**, else the item's `data.repo` (from a GitHub or Azure DevOps trigger), else
   the first repo of the pipeline's project. It must be one of the project's repos, with its
-  **Local checkout** set (Settings → Projects): the worktree is made from that checkout, which is
+  **Local checkout** set (Projects → Settings): the worktree is made from that checkout, which is
   never changed. **Repo** lists the project's repos to pick from (with no boundary on the project,
   you type it). Only an agent run has a workspace: saving a step set to **One AI answer** drops
   the one it had. A project with no repos can't make worktrees.
@@ -1303,7 +1313,7 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 - **One worktree per item and repo:** a later agent step on the same repo works in the worktree an
   earlier step of the item made, on the same branch, rather than making another.
 - **Required by the project:** with the project's **Every agent run works in a worktree** on
-  (Settings → Projects → **Worktrees**), an agent AI Work step with no git workspace of its own
+  (Projects → Settings → **Worktrees**), an agent AI Work step with no git workspace of its own
   gets one too: of the item's `data.repo`, else the project's first repo. A step that gets its
   worktree this way may end with no change and goes on (it doesn't come to Needs you). With no
   repos in the project, the pipeline check reports an error and such steps fail.
@@ -1535,7 +1545,7 @@ field `blocker` with a ref such as `owner/name#12`. The relation says what `to` 
 ### Which repos a code host reaches
 
 - **In a project with a boundary**, a pipeline's GitHub or Azure DevOps connection reaches only the project's
-  repos (Settings → Projects → **Code**), each as far as its access level allows. A tool or step
+  repos (Projects → Settings → **Code**), each as far as its access level allows. A tool or step
   that names no repo uses the project's first repo; a repo can also be named by its short name
   (the part after the `/`). Each repo's **Local checkout** and **Base branch** are set there too.
 - **In a project without a boundary** (such as **My pipelines**), tools read and search any repo the
@@ -1868,7 +1878,7 @@ A job whose later steps aren't just that fallback shows "then N more steps (Per 
 
 ### Accounts & models
 
-A project can limit which of these accounts its work uses (Settings → Projects, **AI** in the
+A project can limit which of these accounts its work uses (Projects → Settings, **AI** in the
 boundary); job choices and chains stay global.
 
 **Add account…** opens a gallery; pick a service, then its settings and key:
@@ -2010,7 +2020,7 @@ Settings → **Budgets**. All optional.
 
 ## Projects
 
-Settings → **Projects**. A project groups pipelines and budgets. Pick it with the **Project** avatar at the
+**Projects** is a section of the side menu. A project groups pipelines and budgets. Pick it with the **Project** avatar at the
 top of the side menu and Home, Work, Pipelines and Spend show only that project ("Showing <project>"
 with **Show all projects**). Every pipeline belongs to a project: new pipelines, samples,
 imports and designer drafts go into the project you are looking at, or the one you pick when
@@ -2020,11 +2030,43 @@ limit which AI accounts its work uses (see **AI** under
 [The project boundary](#the-project-boundary-its-workspace)); budgets and accounts themselves are set up once, in Settings → AI.
 
 **The page:** the projects are cards along the top, with **+ New project** (a name, then **Add
-project**). The chosen one opens below with its **Project name** and **What it is**, the pipelines
-in it, **Show only this** (the same as picking it in the side menu), **Save** and **Remove…**
-(**Remove project**: its budgets and secrets are removed. A project that still has pipelines
+project**). The page opens on the project chosen in the side menu, or the first one; picking a card
+here doesn't change the side menu's choice (**Show only this** does). The chosen project opens
+below with three tabs: **Summary**, **Log** and **Settings**. With no projects the page says "No
+projects yet. Everything is shown together until you add one."
+
+**Summary** is the history of the project: what was done, over a range. Pick **Last 7 days**,
+**Last 30 days** (the default), **Last 90 days** or **All time**. Home is for now (what's active
+and what needs you); the Summary is for what happened. The tiles:
+
+- **Done**, **Failed** and **Cancelled**: items that finished in the range.
+- **Active now**: items that haven't finished.
+- **Waiting on you**: open questions and approvals.
+- **Success rate**: done ÷ (done + failed); "—" when none finished.
+- **Median time to done**: how long done items took from start to finish.
+- **AI cost** and **AI calls**: the same figures as Spend for this project in the range.
+- **Log entries**: how many, with the warnings and errors counted apart.
+
+Below are **By pipeline** (**Pipeline**, **Done**, **Failed**, **Active**, **Cost**, **Median
+time**; pressing a pipeline opens its canvas) and **Recently finished** (the last 20 done or failed
+items; pressing one opens it). **Open in Work** and **Open in Spend** show those pages for this
+project (they also choose it in the side menu).
+
+**Log** is what the project's pipelines wrote with **Write to the project log** (see
+[Action: one write](#action-one-write)), newest first: time, a level badge (info, success, warning,
+error; "test" for a test item's), the title in bold and the text as plain text. Each entry links to
+its pipeline and to its item. Filter by **Level** or **Pipeline**, or search the text. **Load more**
+shows older entries, 100 at a time, and the page updates as entries arrive. An entry stays under
+the project it was written for, even if the pipeline is moved later. Entries are kept forever
+unless you set **Keep project log (days)** under Settings → App → Data retention; removing a
+project removes its log. From a script or the command line, `ns project log-write` adds an entry
+that has no pipeline or item.
+
+**Settings** has the project's **Project name** and **What it is**, the pipelines in it, **Show
+only this** (the same as picking it in the side menu), **Save** and **Remove…**
+(**Remove project**: its budgets, secrets and log are removed. A project that still has pipelines
 can't be removed: move them to another project or delete them first).
-Changes take effect when you press **Save**.
+Changes take effect when you press **Save**. Everything below (Backup, the boundary) is on this tab.
 
 ### The project boundary (its workspace)
 
@@ -2050,7 +2092,7 @@ tiles; pick a tile to change it in the panel beside them:
   code), its **Base branch** (empty: the repo's default branch on its host), **Make it the repo steps
   use when they name none** (the first repo is that one) and its **Open worktrees**, each linked
   to its item. The project's code connections reach only its repos: a step or trigger on another
-  repo fails, saying to change it in Settings → Projects. The pipeline check reports it first: a
+  repo fails, saying to change it in Projects → Settings. The pipeline check reports it first: a
   step whose git workspace names a repo outside the project is an **error** (the pipeline can't be
   started), and a GitHub trigger whose search names one (`repo:`) gets a **warning**, since it
   takes nothing from that repo.
@@ -2127,7 +2169,7 @@ permission rules.
 ### Backing up a project to a repo
 
 A project can keep a copy of its configuration in a Git repo you already have, so it survives a
-lost PC and its history is in Git. In **Settings → Projects**, the **Backup** block sits under the
+lost PC and its history is in Git. In **Projects → Settings**, the **Backup** block sits under the
 project's name, whether or not it has a boundary. It starts as **Not backed up.** with **Back up
 to a repo**, which fills in the project's first repo when it has one. Fill it in and press the
 project's **Save**; the fields are:
@@ -2196,8 +2238,9 @@ entered again by hand from `project.yaml`; secrets are set again.
 
 ## Settings
 
-Settings has the tabs **Connectors**, **AI**, **Budgets**, **Projects**, **Modules**, **Plugins**
-and **App**.
+Settings has the tabs **Connectors**, **AI**, **Budgets**, **Modules**, **Plugins**
+and **App**. Projects has its own page in the side menu; an old link to Settings' Projects tab
+opens it.
 The first four are described in their own chapters above.
 
 ### Modules
@@ -2263,7 +2306,8 @@ steps pick the skills they may use under **Skills it may use** (see
   worktree-folder [path|--clear]`.
 - **Data retention:** **Keep transcripts (days)** of finished work (default 90) and **Keep full
   logs (days)** (step inputs and outputs, AI requests and responses, tool calls; default 30). 0
-  keeps them. Cost, timing, the path and timeline records are kept forever.
+  keeps them. **Keep project log (days)** (default 0, forever) removes older project log
+  entries. Cost, timing, the path and timeline records are kept forever.
 - **About:** version, data folder, storage and runtime.
 
 Notices to channels aren't a setting: they are action steps in a pipeline (see
@@ -2453,11 +2497,12 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 |---|---|
 | `/home` | Opens Home. |
 | `/work [filter]` | Opens Work; with a filter (a stage such as `running` or `failed`, "active", a pipeline's name, or a work id), lists the matching items. |
+| `/projects [name]` | Opens Projects, or one project by name. |
 | `/pipelines [name]` | Opens Pipelines, or one pipeline. |
 | `/spend` | Opens Spend. |
 | `/guide [topic]` | Opens Help, at the section about a topic. |
 | `/settings [tab]` | Opens Settings, or one of its tabs. |
-| `/open <name or work id>` | Jumps to a pipeline, connector, work item or screen by name. |
+| `/open <name or work id>` | Jumps to a project, pipeline, connector, work item or screen by name. |
 | `/status` | What's active, what needs you, and any problems. |
 | `/needs` | The questions and approvals waiting for you. |
 | `/commands [filter]` | The engine commands `/run` can run. |
@@ -2554,6 +2599,9 @@ ns secret set project my-game STEAM_API_KEY
 ns project list
 ns project preview my-game owner/repo   # what an agent run on that repo starts with
 ns project worktrees my-game            # its open worktrees
+ns project log my-game --level warning  # its log, newest first (--limit n)
+ns project log-write my-game "Deploy done" --title Release --level success   # add an entry
+ns project summary my-game --days 30    # done, failed, cost and a breakdown by pipeline (all time without --days)
 ns project try-worktree my-game owner/repo
 ns project backup my-game               # back it up to its repo now
 ns project backup-status my-game        # the last backup, and whether one is waiting
@@ -2579,7 +2627,7 @@ value from standard input, never from the command line.
   into pipeline files. In step logs they are replaced with `[secret]`. A project's secret
   variables are replaced with `[secret]` in setup output and agent transcripts too.
 - **Project backups** copy a project's settings and pipelines into a Git repo you choose
-  (**Settings → Projects → Backup**). Secret values are never written, but variables, connection
+  (**Projects → Settings → Backup**). Secret values are never written, but variables, connection
   settings and prompts are: use a private repo.
 - **Assistant conversations** are saved in the database so History can reopen them; delete one in
   the Assistant's **History** to remove it.
@@ -2600,7 +2648,7 @@ value from standard input, never from the command line.
 ## Glossary
 
 - **Action:** the only kind of step that writes: one connector tool call, a reply to or reaction
-  on the source, or a push.
+  on the source, a push, or a line in the project log.
 - **Ask me:** a step that asks you; your choice is its output.
 - **Branch:** one path an item is taking; an output drawn to several steps starts several.
 - **Decision maker:** a classifier model, such as TypeSafe.ai's Jev, for short pick-one questions (task kind `decide`); a Decide step uses one with **AI Decision Maker**.
@@ -2611,6 +2659,7 @@ value from standard input, never from the command line.
 - **Most items at once:** the most items a pipeline works on at the same time; items waiting on you don't count.
 - **Needs you:** an Ask me, a failed step, a decision or an approval waiting for you.
 - **Output:** a named way out of a step; every step also has `error` and `needs you`.
+- **Project log:** a project's own record, written by **Write to the project log** actions and read on Projects → Log.
 - **Steps at once:** the machine's limit on steps running at the same time.
 - **Task kind:** what an AI call is for (`understand`, `build`, …), called a **job** in Settings →
   AI; each job has a chain of account/model steps.
