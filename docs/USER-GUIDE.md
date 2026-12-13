@@ -75,15 +75,17 @@ live branch is at.
 - **Pause all** (top right of each page) stops new steps everywhere; steps already running finish. With a
   project chosen you can pause just that project.
 - **Pause** on a pipeline (its canvas, its Home row, or **Pause all** → **Pause <pipeline> only**
-  while its canvas is open) puts that one pipeline on hold: its triggers aren't checked and none of
+  while its canvas is open), while it is running, puts that one pipeline on hold: its triggers aren't checked and none of
   its steps start, **not even Start now or test items**. Steps already running finish. Other
   pipelines carry on. It differs from **Stop**: Stop is saved in the pipeline (and exported and
   copied with it) and still lets Start now and test items run; Pause is not saved in the pipeline,
   holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline's
   **Pause** button turns yellow and reads **Resume** on its canvas, on its Home row and in the
-  Pipelines list, and Home shows "Running · Paused" or "Stopped · Paused". **Stop** also lifts the pipeline's own pause, so
-  after Stop a single **Start** runs it again. Pausing a pipeline that is already stopped holds it:
-  Start then starts it, but it stays paused until **Resume**. Stop doesn't lift Pause all or a
+  Pipelines list. A row's dot is green when the pipeline is running, amber when it is paused and red
+  when it is stopped. **Stop** also lifts the pipeline's own pause, so
+  after Stop a single **Start** runs it again. **Pause** is disabled while the pipeline is stopped (on its
+  row, its canvas and in **Pause all**). A pipeline paused while stopped (with `ns pipeline pause` or the
+  Assistant's `/pause`) shows an amber dot, keeps **Resume**, and stays paused after Start until **Resume**. Stop doesn't lift Pause all or a
   project's pause. A copy of a paused pipeline isn't paused, and deleting a
   pipeline forgets its pause. After Resume each trigger is checked when it is next due, or with **Check now**.
 
@@ -200,7 +202,9 @@ Home (the **Overview** view) is the at-a-glance page.
     read, a usage limit, a model that disappeared, a budget past its warning level;
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
-- **Pipelines:** one row per pipeline with its **Start**/**Stop** button, a strip of the last hour
+- **Pipelines:** one row per pipeline: a dot (green running, amber paused, red stopped), its name with
+  its description under it (cut short with … if long; hover for all of it) and "N problems to fix" when it
+  has any, its **Start**/**Stop** and **Pause**/**Resume** buttons (Pause is disabled while stopped), a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
   **In flight**, **Needs you**, **Today** (today's runs), **Avg cost** (average AI cost of a
   finished item) and **Avg run time** (how long a finished item's steps ran, added up, on average;
@@ -223,8 +227,11 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
 
 - Filter chips: **All**, **Active**, **Needs you**, **Running** (a step is running for it now),
   **Waiting** (active, but queued, held, paused or waiting a while), **Failed**, **Done**.
-- The search box matches title, id, reference, kind and step in the rows the page has loaded (the
-  newest 500). Type `ref:1234` to find work by its reference instead: it matches exactly (`1234`
+- The list loads the newest 100 items. **More**, under the list, loads the next 100 while there
+  are older ones. Items still active or waiting on you are always listed, however old. The chips,
+  their counts, **Stage** and the count beside the search work on the items loaded so far; with a
+  project chosen, only its pipelines' items are loaded.
+- The search box matches title, id, reference, kind and step in the rows the page has loaded. Type `ref:1234` to find work by its reference instead: it matches exactly (`1234`
   or `#1234` finds issue or PR 1234, `ref:v1.2.3` a release tag, `ref:owner/repo#1234` the full
   reference), never a Night Shift id, and it searches all history, including items that link to
   that reference. **Pipeline** and **Stage** dropdowns narrow further.
@@ -261,6 +268,9 @@ shows **Let it go on**.
 
 **Actions:**
 
+- **Research:** on every item (highlighted when it is Failed or Needs you). Opens the Assistant in a
+  new conversation and runs `/research` for this item: one AI call that looks into the item and the
+  problems it ran into and says what to do (see [The Assistant](#the-assistant)).
 - **Retry:** runs a failed item's stopped branches again with the version it started with, or a step now instead of waiting for the next retry.
 - **Retry from…:** on a failed, Needs you or running item. Carries it on **as the same item** from a
   step you pick, so the work it already did isn't done (or paid for) again. In the dialog, **Start at**
@@ -369,7 +379,7 @@ Everything waiting for you, across pipelines:
 
 ## Pipelines
 
-The Pipelines section lists every pipeline (the same rows as Home), with a **New pipeline** button
+The Pipelines section lists every pipeline (the same rows as Home: a state dot, the name, the description from its info panel, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
 at the top right of the list. Click a pipeline to open its canvas.
 
 ### Making a pipeline
@@ -379,7 +389,7 @@ the top: **Start**, **Details** and **Review**. Nothing is made until the last b
 **← Back** loses nothing; Enter does what the main button does. Errors show in the wizard, which
 stays open.
 
-1. **Start** asks **How do you want to start?** and shows the starting points as tiles (below).
+1. **Start** asks **How do you want to start?** and shows the starting points as tiles, each with a large picture of what it does (below).
    Above them is **Project**: the project you are looking at ("It goes in … , the project you
    are looking at."), else the only one, else **Pick a project**. With no projects yet, it asks
    for the name of a new one (**My pipelines** to start with), made along with the pipeline. Its
@@ -511,7 +521,7 @@ project with no boundary, so they reach what they did before); rename it or move
 ### The canvas
 
 The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
-**Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
+**Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
 **Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
@@ -1729,6 +1739,9 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
 - **Everything imported arrives Stopped.** The import lists the secrets to set (Settings, or `ns
   secret set`).
 - A `nightShift: 1` file (the old worker model) is refused.
+- A **project file** (`kind: project`, with a `project:` block and a `needs:` list of values left
+  out) is a different file: **Import a file** points it to **Import project** (see
+  [Exporting and importing a project](#exporting-and-importing-a-project)).
 - **Export:** the canvas's **File…**, or `ns pipeline export <id> > p.yml`. **Import:** Pipelines →
   **New pipeline** → **Import a file**, or `ns pipeline import p.yml --dry-run` to check, then `ns pipeline import p.yml
   --project <id>`. A file's pipelines go into that project (or the one the file names, if it's
@@ -1764,7 +1777,8 @@ are listed by `ns connector tools <id>`.
 
 Ask the Assistant `/explain <work id>` for an AI explanation of one item's path, or `/analyze
 <pipeline>` for what stands out in a pipeline's figures. With the item or the pipeline open, just
-`/explain` or `/analyze` is enough.
+`/explain` or `/analyze` is enough. To find out what went wrong with an item and how to fix it, press
+**Research** in its side panel or ask `/research <work id>`.
 
 ## Connectors
 
@@ -1948,7 +1962,10 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   with the percent used, the reset time (and how long from now) and its state (**OK**, **Near the
   limit**, **Limited**), then when the reading is from. Green is under 70%, amber from 70% or when
   the vendor warns, red from 90% or when limited. A window past its reset shows as 0%. When the account is
-  paused there is **Lift the pause**. Until an agent run has reported, it says **No reading yet:
+  paused there is **Lift the pause**. A usage limit adds a **Usage limit** window (Limited, until
+  the reset time the vendor gave); it goes away at that time, when you lift the pause (**Lift the
+  pause** or **Clear usage-limit pause**), or as soon as a call to the account works again, so an
+  account whose limit reset early stops showing as paused. Until an agent run has reported, it says **No reading yet:
   shown after the next agent run**. An API-key account says **No 5-hour or weekly limits (pay as
   you go)**. The numbers come from Claude Code / Codex while they run (not from questions); Night
   Shift doesn't ask the vendor between runs, as that uses quota. Codex may report only that it is
@@ -2243,7 +2260,48 @@ watches this repo's pull requests or pushes, the backup pull requests become ite
 
 **Restoring:** open **Pipelines → New pipeline → Import a file**, pick `pipelines/<id>.yaml` from the repo (or run
 `ns pipeline import <file> --project <id>`). It arrives stopped. The project's own settings are
-entered again by hand from `project.yaml`; secrets are set again.
+entered again by hand from `project.yaml`; secrets are set again. To move a whole project between
+computers, use **Export…** and **Import project** instead (next section).
+
+### Exporting and importing a project
+
+A whole project can be written to one file and brought in on another computer (or by someone
+else). The file holds the project's name, description and workspace (repos, folders, connections,
+worktree settings, variables, shell rules), its project budgets, the pipelines you pick with their
+version labels, and the connections and presets they use. It never holds secret values, the
+backup settings, run history, items or old versions.
+
+**Export:** in **Settings → Projects**, pick the project and press **Export…** (save any changes
+first: the file holds the saved project). The **Export project** window lists **Pipelines to
+include** (all ticked; **All** and **None**), the connections that will be included, the secrets
+whoever imports it will be asked for, and what is **Left out (asked for on import)**: local
+checkouts, folders, a Folder connection's folder, and the program a Script or MCP connection runs.
+**Copy** or **Save as a file** (`<id>.night-shift-project.yml`). Or run `ns project export <id> [--pipeline <id>]… > p.yml`.
+The export is refused, with the place of each value, if a setting or variable looks like a key or
+token (for example a header such as `Authorization: ghp_…`): move it to a secret. Only common key
+shapes are recognised, so don't keep a password in a setting or a variable either. Prompts,
+connection settings, channel ids and variables are in the file.
+
+**Import:** **Settings → Projects → + Import project…** (or, when you paste a project file into
+**Pipelines → New pipeline → Import a file**, **Open Import project**). It always makes a **new**
+project and never changes anything you have; to add single pipelines to a project use **Import a
+file**. The wizard's steps:
+
+1. **File**: choose or paste the file, then **Check the file**.
+2. **Project**: **Project name**, **What it is**, and the id it will get (a taken id gets the next free one).
+3. **Pipelines**: one box per pipeline, all ticked. Unticked pipelines, and connections only they use, aren't imported. A pipeline whose id is taken gets a new id ("id taken, will be …").
+4. **Connections**: for each connection in the file, **Use my** (a list of your connections of the same type) or **Make a new one**. One that looks the same (same GitHub sign-in kind, Azure DevOps organization, Freshdesk domain, MCP address, and so on) is pre-selected and marked "looks the same"; otherwise the choice is **Make a new one**. The project and its pipelines then point at the connections you chose. Yours are never changed. A connection from a module you haven't installed can't be made: install and trust it in **Settings → Modules** and try again, or untick the pipelines that use it.
+5. **This computer**: the folders, checkouts and program paths the file left out, for the new connections and the project. They can be left empty (the pipeline check and the project page show what's missing). A step that names an AI account you don't have is set to **auto** or an account you pick. A connection that runs a program ("This runs a program on your computer") is shown here, so check it.
+6. **Review**: what will be made or reused, and the problems the pipelines have. **Import, stopped** saves everything together or nothing.
+7. **Secrets**: a field for each secret of the connections that were made (GitHub on its default sign-in asks for none) and of the project's variables. Each is saved as you go; **Skip for now** is fine.
+8. **Done**: **Show this project**, or **Open** the first pipeline.
+
+Everything arrives **stopped**, and keeps its version label.
+
+From the command line: `ns project import p.yml [--name "…"] [--only <pipeline id>]… [--use fileConnection=myConnection]… [--set at=value]… [--dry-run]`.
+Without `--use`, every connection is made new (ids already taken are renamed). `--set` gives the
+values the file left out; the `at` names are in the file's `needs` list and in the output's "not
+set" lines. The command never takes secrets: it prints the `ns secret set …` lines to run.
 
 ## Settings
 
@@ -2565,7 +2623,21 @@ model, tokens and cost; **Spend → AI calls** lists them all.
   faster settings, with a button to put them in the editor (see [AI Analysis](#ai-analysis)).
   `/analyze <pipeline>` is the quick look across all versions, with no button.
 - `/explain [work id]`: explains why a work item ended up where it is. Without an id, it explains
-  the item you have open in Work.
+  the item you have open in Work. It tells the story of the item's timeline.
+- `/research [work id]`: researches a work item and the problems it ran into. Without an id, it
+  researches the item you have open in Work (the **Research** button in the item's side panel does
+  the same). It is one AI call, with no tools, that reads the item's failures first (failed step
+  runs, AI call errors, open questions, timeline and the end of the AI's transcript), the pipeline
+  as the item ran it and, when the item's connection can read them (GitHub, Azure DevOps), the
+  source issue or pull request and its comments; if those can't be read it goes on without them. The
+  answer says where the item is and why, the likely cause (the item, the pipeline, a connection, the
+  AI, or something passing) and what to change and where. For an item that is Failed or Needs you, it
+  also offers up to three fixes as buttons: Retry, Retry from a step, Start now, Let it go on, Run
+  again, Cancel, or opening the item's question or its pipeline. Night Shift checks each fix against
+  the item as it is now, and every change asks you to confirm first; the AI never acts itself.
+  Changes to pipeline settings, AI routing or secrets are only described. A running, done or
+  cancelled item gets a summary. Use `/explain` for the story of the timeline and `/research` to
+  diagnose and fix.
 - `/design-pipeline [what you want]`: designs a pipeline with you in this conversation (see
   [Designing a pipeline with the Assistant](#designing-a-pipeline-with-the-assistant)).
 - `/script-connector`: opens the script connector setup, where the AI helps write the script.
@@ -2642,6 +2714,8 @@ ns project log my-game --level warning  # its log, newest first (--limit n)
 ns project log-write my-game "Deploy done" --title Release --level success   # add an entry
 ns project summary my-game --days 30    # done, failed, cost and a breakdown by pipeline (all time without --days)
 ns project try-worktree my-game owner/repo
+ns project export my-game > my-game.night-shift-project.yml   # the project, its pipelines and connections; no secret values
+ns project import my-game.night-shift-project.yml --use gh=my-github --set "connector:inbox.config.dir=D:/in" --dry-run   # a new project, stopped
 ns project backup my-game               # back it up to its repo now
 ns project backup-status my-game        # the last backup, and whether one is waiting
 ns worktree-folder D:/worktrees         # the app's default worktree folder (--clear: the data folder)

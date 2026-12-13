@@ -771,7 +771,28 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
     connectors and presets it uses, and secret names but never values. `ns pipeline import p.yml
     --project <id> [--dry-run]` (into that project, or the one the file names) checks it against the file's own connectors and those already here, makes what's
     missing (existing connectors are kept as they are), stops the pipelines, and prints the
-    secrets to set. A `nightShift: 1` file is refused.
+    secrets to set. A `nightShift: 1` file is refused. A `kind: project` file is refused with a
+    pointer to project import.
+  - **Project files** (`src/core/project-export.ts`, commands in `engine-commands.ts`): a
+    `nightShift: 2` document with `kind: project`, `project`, `connectors`, `presets`, `pipelines`
+    (stopped), `versions`, `budgets` (the project's own), `secrets` (names) and `needs`. `needs`
+    lists values left out because they only make sense on one computer (`{at, kind, repo?,
+    connector?}`: repo `path`, `folders[].path`, `worktrees.folder`, and per connector type the
+    `MACHINE_KEYS`: folder `dir`, mcp `cwd`/`command`/`args`, script `command`); `backup` and the
+    project's AI accounts are never exported. `project.export` scans the whole document with
+    `SECRET_VALUE` and refuses (bad_args, with each path) on a hit. `project.import-plan` (read)
+    lists, per file connection, same-type candidates; `matchKey(type, config)` decides a strong
+    match (the same GitHub sign-in kind/app, ADO organization, Freshdesk domain, Slack base URL,
+    MCP url, Folder dir, e-mail host+user, web-search provider; other types match on type alone).
+    `project.import` rewrites the document (`rewriteImport`: a new project id if taken, free
+    pipeline ids that also have no version history, connection ids mapped everywhere including
+    workspace and secrets, `model: provider/x` of a provider that isn't here becomes `auto` or the
+    chosen one, the `needs` values put in place, budgets re-targeted) and writes project,
+    connections, presets, pipelines, versions and budgets in one transaction. A dry run does the
+    same inside the transaction and rolls it back. A connection whose type isn't loaded blocks the
+    import (untick its pipelines). Existing connections are never changed; secrets are asked after
+    the import (filtered by the module's `secretWhen`). The wizard is
+    `settings/wizard/ProjectImport.tsx`, the modal `settings/ProjectExport.tsx`.
   - `ns pipeline copy <id> --project <id> [--name "…"]` (`pipeline.copy`) saves a copy of a
     pipeline in a project: a fresh id from the name (taken ids get `-2`, `-3`…), stopped, the same
     graph and connections; it returns the copy's problems in that project.
@@ -983,10 +1004,10 @@ resolver:
 
 Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Home:** totals, Needs attention (grouped problems, each with one action), and one row per
-  pipeline (`pipeline.overview`): Start/Stop, items in flight, needs you, today's runs and average
+  pipeline (`pipeline.overview`): a state dot (green running, amber paused, red stopped), the description, problems to fix, Start/Stop, Pause/Resume (Pause disabled when stopped), items in flight, needs you, today's runs and average
   cost. A row opens the pipeline's canvas.
 - **Work:** every item across pipelines, with search and filters, and Needs you. An item's page
-  shows its fields, branches, step runs and timeline, and the Ask me card. Its header has a summary card (Stage, Cost, Run time, and Attempt when retrying) and a step bar of run time per step; Steps lists runs one per line with running totals, folding back-to-back repeats. The sums are pure helpers in `pages/work/totals.ts` (`itemCost` also feeds the AI calls tab; run time follows the ledger's `runMs` rule). `work.list` returns `ref` (an `ItemRef` from `shared/reference.ts`: `label`, `full`, `url`; null when the source has no number) and `needs.list` returns `workRef`. `work.list` and `work.ledger` take a `ref` filter, run in `Store.listWork` over the origin ref, the release tag and every link's ref (exact; a digits value matches a `#N` or `!N` suffix), so a `ref:` search on the Work page reaches past the newest 500. Opened plainly (page `work`, no params) it starts on the Needs you chip if any open need is in scope (project and pipeline), else All. This is decided once, when `needs.list` first answers (`pages/work/chips.ts`).
+  shows its fields, branches, step runs and timeline, and the Ask me card. Its header has a summary card (Stage, Cost, Run time, and Attempt when retrying) and a step bar of run time per step; Steps lists runs one per line with running totals, folding back-to-back repeats. The sums are pure helpers in `pages/work/totals.ts` (`itemCost` also feeds the AI calls tab; run time follows the ledger's `runMs` rule). `work.list` returns `ref` (an `ItemRef` from `shared/reference.ts`: `label`, `full`, `url`; null when the source has no number) and `needs.list` returns `workRef`. `work.list` and `work.ledger` take a `ref` filter, run in `Store.listWork` over the origin ref, the release tag and every link's ref (exact; a digits value matches a `#N` or `!N` suffix), so a `ref:` search on the Work page reaches past the loaded rows. Both also take `project` (its pipelines via `workScope` in `reports.ts` → `Store.listWork({ pipelines })`; a project with no pipelines returns nothing, and a `pipeline` outside the project returns nothing) and, for `work.ledger`, `active`. The Work page pages with a growing limit: `work.list`/`work.ledger` with `limit: shown + 1` (`PAGE` = 100, `pages/work/paging.ts`; the extra row says whether **More** shows), plus an `active: true, limit: 500` pair merged in by `mergeRows` so old active items stay under the Active, Running and Waiting chips. Opened plainly (page `work`, no params) it starts on the Needs you chip if any open need is in scope (project and pipeline), else All. This is decided once, when `needs.list` first answers (`pages/work/chips.ts`).
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (a strip of whole-pipeline totals under the top bar: `pipeline.live` returns `summary` from `RunStore.liveSummary`, counts of items not branches: active, running, waiting, needs you, done and failed in the last 24 hours; each count links to Work or Needs you; counts per step, with the items behind each count on hover: `pipeline.live` returns `items` beside `live`; items per line,
   time and cost per step) and **Edit** (add steps from the Add panel on the left of the canvas, by click or by dragging a kind onto the canvas; draw lines, Auto-arrange, an inspector per step; Save
   checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
@@ -1043,6 +1064,24 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   carries `pipeline.analysis-data`, `models.prices` (compact price list, async) and `models.routing`,
   plus `editor`, so one combined change is offered; when the editor config can't be sent
   (too large, secret-shaped) the answer has `changesOff` instead.
+- **Research** is the built-in skill `/research [work id]` (kind `ai`, one `assistant.ask` with no
+  tools). `researchTarget` (`slash.ts`) takes the id typed, else the open item. The renderer attaches
+  `work.research-data` (read: the item, branches, failed and last 15 step runs, failed AI calls, open
+  and recent needs, the Ask card, the last 30 timeline events, the last 40 events of the newest AI
+  session, fields; every part cut, whole result kept under one attachment's 40k so the failure
+  isn't lost to the cut from the end; the transcript reader is shared with `work.transcript`),
+  `pipeline.version` (or `pipeline.show`), and, when `connector.tools` lists them, `connector.read`
+  `get_issue` and `list_comments` for the origin. Those two are **optional attachments**
+  (`Attach.optional`): a failure becomes `{unavailable: message}` in the data instead of failing the
+  ask; `attachProblem` still refuses write commands up front, and optional ones count toward
+  `MAX_ATTACH`. For `research` the schema gains `fixes: [{kind, step?, branch?, label, why}]`
+  (`kind` from `FIX_KINDS`). `validateFixes` checks each against the live item (stage, running,
+  branches, open needs, the pipeline's step ids), mirroring the Work panel's buttons, keeps at most
+  3 without duplicates and returns `fixes` and `droppedFixes` on the answer; no AI text is ever a
+  command. The renderer's `fixAction` turns a fix into a button: changes via `/run <command>` (which
+  confirms), cancel via `/cancel N`, opens via navigation. The Work panel's **Research** button
+  calls `researchInAssistant(id)` → `runInAssistant("/research N")` (`ns:run-in-assistant`); the shell
+  opens the panel and the Assistant starts a new conversation (or reuses an empty one) and submits.
 - **Reporting an issue** (`/report`, a skill of kind `report`) is another mode, exclusive with
   designing. Each message is one `assistant.report-draft` call (write; one AI call, stage
   `assistant`, task `default`, sharing `ask`'s lock) that returns a scrubbed structured draft and

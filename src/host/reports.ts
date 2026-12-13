@@ -239,6 +239,17 @@ export const projectPipelines = (e: Engine, project: string) =>
     .filter((p) => p.project === project)
     .map((p) => p.id);
 
+/**
+ * The pipeline filter for a work list: one pipeline, a project's pipelines, or both (the pipeline
+ * counts only when it belongs to the project). An empty `pipelines` list matches nothing.
+ */
+export function workScope(e: Engine, pipeline?: string, project?: string): { pipeline?: string; pipelines?: string[] } {
+  if (!project) return { pipeline };
+  const ids = projectPipelines(e, project);
+  if (pipeline) return { pipelines: ids.includes(pipeline) ? [pipeline] : [] };
+  return { pipelines: ids };
+}
+
 export function runsList(e: Engine, f: RunsFilter = {}): RunsList {
   const s = e.store;
   const where: string[] = [];

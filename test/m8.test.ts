@@ -215,6 +215,63 @@ describe("models.set-routing off", () => {
   });
 });
 
+describe("work.list paging and project", () => {
+  function two() {
+    const t = setup();
+    const { s } = t;
+    s.putConfig("project", { id: "pa", name: "A" });
+    s.putConfig("project", { id: "pb", name: "B" });
+    s.putConfig("project", { id: "empty", name: "Empty" });
+    s.putConfig("pipeline", PipelineConfig.parse({ id: "a1", name: "A1", project: "pa" }));
+    s.putConfig("pipeline", PipelineConfig.parse({ id: "b1", name: "B1", project: "pb" }));
+    const ids = { a: [] as number[], b: [] as number[], none: [] as number[] };
+    for (let i = 0; i < 3; i++) {
+      ids.a.push(t.work(`a${i}`, i === 0 ? "done" : "building", 0, "a1"));
+      ids.b.push(t.work(`b${i}`, "building", 0, "b1"));
+    }
+    ids.none.push(t.work("n", "building", 0, "main"));
+    const ledger = async (args: unknown) => {
+      const r = await dispatch({ ...t.table, ...workCommands({ engine: t.e }) }, "work.ledger", args, { origin: "ui" });
+      if (!r.ok) throw new Error(r.error.message);
+      return (r.result as { id: number }[]).map((x) => x.id);
+    };
+    const list = async (args: unknown) => (await t.call<{ id: number }[]>("work.list", args)).map((x) => x.id);
+    return { ...t, ids, ledger, list };
+  }
+
+  it("limits to the newest N, newest first", async () => {
+    const { list, ids } = two();
+    const all = await list({});
+    expect(all).toHaveLength(7);
+    expect(all).toEqual([...all].sort((x, y) => y - x));
+    expect(await list({ limit: 3 })).toEqual(all.slice(0, 3));
+    expect(await list({ limit: 8 })).toHaveLength(7);
+    expect(ids.none).toHaveLength(1);
+  });
+
+  it("filters by project", async () => {
+    const { list, ids } = two();
+    expect(await list({ project: "pa" })).toEqual([...ids.a].reverse());
+    expect(await list({ project: "pb", limit: 2 })).toEqual([...ids.b].reverse().slice(0, 2));
+    expect(await list({ project: "empty" })).toEqual([]);
+    expect(await list({ project: "pa", pipeline: "b1" })).toEqual([]);
+    expect(await list({ project: "pa", pipeline: "a1" })).toEqual([...ids.a].reverse());
+  });
+
+  it("active returns only items that aren't final", async () => {
+    const { list, ids } = two();
+    const act = await list({ active: true, project: "pa" });
+    expect(act.sort()).toEqual(ids.a.slice(1));
+  });
+
+  it("work.ledger matches work.list for the same project, limit and active", async () => {
+    const { list, ledger } = two();
+    for (const args of [{ project: "pa" }, { project: "pb", limit: 2 }, { project: "empty" }, { active: true }, { project: "pa", active: true }]) {
+      expect(await ledger(args)).toEqual(await list(args));
+    }
+  });
+});
+
 describe("work.list", () => {
   it("includes when the item entered its stage", async () => {
     const { call, work } = setup();

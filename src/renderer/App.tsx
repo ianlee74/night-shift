@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
 import { Suggestions, type ModelsByProvider } from "./components";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { cls, NavContext, onAskInAssistant, onDesignInAssistant, PAGES, ProjectContext, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
+import { cls, NavContext, onAskInAssistant, onDesignInAssistant, onRunInAssistant, PAGES, ProjectContext, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
 import { SideNav } from "./SideNav";
 import { Help } from "./pages/Help";
 import { TitleBar } from "./TitleBar";
@@ -51,9 +51,9 @@ export function App() {
   const pausedProjects = (status?.pausedProjects ?? []).flatMap((id) => project.projects.filter((x) => x.id === id));
   const herePaused = !!project.id && pausedProjects.some((x) => x.id === project.id);
   // Pipeline names, for the Pause all menu.
-  const pipelineNames = useCall<{ id: string; name: string }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
+  const pipelineNames = useCall<{ id: string; name: string; running?: boolean }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
   const openPipeline = (pipelineNames.data ?? []).find((x) => x.id === viewing?.pipeline);
-  const openCanPause = !!openPipeline && !(status?.pausedPipelines ?? []).includes(openPipeline.id);
+  const openCanPause = !!openPipeline && !!openPipeline.running && !(status?.pausedPipelines ?? []).includes(openPipeline.id);
   const [askPause, setAskPause] = useState(false);
   const pause = (id?: string) => {
     setAskPause(false);
@@ -85,6 +85,7 @@ export function App() {
   useEffect(() => onDesignInAssistant(() => setPalette(true)), []);
   // Pipelines → New pipeline → Copy a pipeline opens it too (which asks, in a new conversation, for a review of the copy).
   useEffect(() => onAskInAssistant(() => setPalette(true)), []);
+  useEffect(() => onRunInAssistant(() => setPalette(true)), []);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {

@@ -55,6 +55,13 @@
 .wk-scroll {
   overflow-x: auto;
 }
+.wk-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 0;
+}
 .wk-table {
   width: 100%;
   border-collapse: collapse;

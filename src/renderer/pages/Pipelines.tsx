@@ -210,7 +210,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
               Resume
             </button>
           ) : (
-            <button disabled={act.busy} title="Pause: nothing new starts in this pipeline, not even Start now. Running steps finish." onClick={() => void act.run(() => call("pipeline.pause", { id })).then(() => live.reload())} data-testid="pause-pipeline">
+            <button disabled={act.busy || !saved.data?.running} title={saved.data?.running ? "Pause: nothing new starts in this pipeline, not even Start now. Running steps finish." : "Start it first: a stopped pipeline has nothing to pause."} onClick={() => void act.run(() => call("pipeline.pause", { id })).then(() => live.reload())} data-testid="pause-pipeline">
               Pause
             </button>
           ))}

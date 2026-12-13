@@ -257,6 +257,19 @@ table.stage-grid.home-grid .cell .old {
 .ov-dot.on {
   background: var(--ok);
 }
+.ov-dot.off {
+  background: var(--bad);
+}
+.ov-dot.paused {
+  background: var(--warn-text);
+}
+.ov-desc {
+  margin-top: 2px;
+  max-width: 420px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ov-strip-h {
   width: 28%;
 }

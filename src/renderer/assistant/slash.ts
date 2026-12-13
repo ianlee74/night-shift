@@ -149,6 +149,18 @@ export function cancelTarget(rest: string, open: number | null): { id: number } 
   return id ? { id } : { error: "Which work item? /cancel <work id>" };
 }
 
+/**
+ * What `/research [work id] [words]` researches: the id typed first, else the work item open in
+ * Work. `words` is what the owner added.
+ */
+export function researchTarget(rest: string, open: number | null): { id: number; words: string } | { error: string } {
+  const t = rest.trim();
+  const first = t.split(/\s+/)[0] ?? "";
+  const typed = workId(first);
+  if (typed) return { id: typed, words: t.slice(first.length).trim() };
+  return open ? { id: open, words: t } : { error: "Which work item? /research <work id>" };
+}
+
 /** Why a work item in this stage can't be cancelled, or null when it can. */
 export function cancelBlocked(stage: string): string | null {
   return stage === "done" || stage === "cancelled" ? `is already ${stage};there's nothing to cancel.` : null;

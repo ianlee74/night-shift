@@ -519,7 +519,7 @@ export class Store {
     return this.db.prepare("SELECT * FROM work WHERE id = ?").get(id) as WorkRow | undefined;
   }
 
-  listWork(f: { pipeline?: string; stage?: string; active?: boolean; limit?: number; ref?: string } = {}): WorkRow[] {
+  listWork(f: { pipeline?: string; pipelines?: string[]; stage?: string; active?: boolean; limit?: number; ref?: string } = {}): WorkRow[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (f.ref) {
@@ -541,6 +541,11 @@ export class Store {
       args.push(...o.a, ...l.a);
     }
     if (f.pipeline) (where.push("pipeline = ?"), args.push(f.pipeline));
+    if (f.pipelines) {
+      if (!f.pipelines.length) return [];
+      where.push(`pipeline IN (${f.pipelines.map(() => "?").join(",")})`);
+      args.push(...f.pipelines);
+    }
     if (f.stage) (where.push("stage = ?"), args.push(f.stage));
     if (f.active) where.push("stage NOT IN ('done','failed','cancelled')");
     const sql = `SELECT * FROM work ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id ${f.active ? "ASC" : "DESC"} LIMIT ?`;

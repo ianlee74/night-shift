@@ -60,6 +60,37 @@ export const HelpIcon = (p: P) => (
     <path d="M12 16.8v.2" />
   </Svg>
 );
+/** Start from a sample: a gallery of ready-made pipelines. */
+export const SampleIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="4" y="4" width="7" height="7" rx="1.5" />
+    <rect x="13" y="4" width="7" height="7" rx="1.5" />
+    <rect x="4" y="13" width="7" height="7" rx="1.5" />
+    <rect x="13" y="13" width="7" height="7" rx="1.5" />
+  </Svg>
+);
+/** Start empty: a blank page with a plus. */
+export const BlankIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M6 3h8l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+    <path d="M14 3v5h5" />
+    <path d="M12 11v6M9 14h6" />
+  </Svg>
+);
+/** Copy a pipeline: two overlapping rounded rectangles. */
+export const CopyIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="8" y="8" width="12" height="12" rx="2" />
+    <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+  </Svg>
+);
+/** Import a file: a down arrow into a tray. */
+export const ImportIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+    <path d="M12 3v12M7.5 10.5 12 15l4.5-4.5" />
+  </Svg>
+);
 export const FolderIcon = (p: P) => (
   <Svg {...p}>
     <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
