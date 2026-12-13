@@ -7,7 +7,13 @@ import { SETTINGS_TABS as SETTINGS_TAB_LIST } from "../../shared/nav";
 import { ALLOWED_LABELS, newIssueUrl, REPORT_REPO, reportBody, reportLabels, reportMissing, type ReportContext, type ReportDraft } from "../../shared/report";
 import { ProjectChoiceField, projectFor, useProjectChoice, type ProjectChoice } from "../pages/pipeline/parts";
 import { analysisReady, analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, matchNamed, parseInput, parseRun, parseWorkFilter, suggest, workId, type AnalysisData, type Named, type SlashCommand } from "./slash";
+import { diffMarks } from "../pages/pipeline/diagram-model";
+import { errorMarks, PipelineDiagram } from "./PipelineDiagram";
+import { SKETCH_LANG, sketchBlock } from "./PipelineSketch";
 import "./assistant.css";
+
+/** Fenced blocks the Assistant draws itself: a pipeline sketch becomes a diagram. */
+const BLOCKS = { [SKETCH_LANG]: sketchBlock };
 
 /**
  * The Assistant: a panel docked on the right (or full screen) that drives the app by typing.
@@ -97,7 +103,7 @@ interface Answer {
   dropped?: string[];
   changesOff?: string;
   /** The pipeline the changes are for, and its fingerprint when asked (set here, not by the host). */
-  editing?: { pipeline: string; base: string };
+  editing?: { pipeline: string; base: string; /** The editor's config when asked, to mark what a change adds or alters. */ config?: unknown };
   /** The owner asked for a new pipeline: the brief the designer is started with. */
   design?: string;
 }
@@ -143,7 +149,7 @@ interface SessionInfo {
 type Turn = { who: "you" | "ai"; text: string };
 /** What the designer would make from its draft (design.show). */
 interface DraftSummary {
-  pipelines: { id: string; name: string; steps: number; errors: string[]; warnings: string[] }[];
+  pipelines: { id: string; name: string; steps: number; errors: string[]; warnings: string[]; graph?: { triggers: any[]; steps: any[]; edges: { from: string; to: string; output?: string }[] } }[];
   connectors: { id: string; name: string; type: string }[];
   presets: string[];
   secrets: { scope: string; id: string; name: string }[];
@@ -551,7 +557,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     let design: string | undefined;
     try {
       const answer = await exec<Answer>("assistant.ask", { text: q.context ? `${q.text}\n\n${q.context}`.trim() : q.text, skill: q.skill, attach: q.attach, history: mine.history.slice(-8), project: project.id ?? undefined, editor: q.editor });
-      if (q.editor && answer.changes?.length) answer.editing = { pipeline: q.editor.pipeline, base: fingerprint(q.editor.config) };
+      if (q.editor && answer.changes?.length) answer.editing = { pipeline: q.editor.pipeline, base: fingerprint(q.editor.config), config: q.editor.config };
       const offered = answer.changes?.length ? `\n\n(Offered as buttons: ${answer.changes.map((c) => c.label).join("; ")}.)` : "";
       mine.history = [...mine.history, { who: "you", text: q.skill ? `/${q.skill} ${q.text}`.trim() : q.text }, { who: "ai", text: answer.text + offered }];
       land({ kind: "ai", answer });
@@ -1908,7 +1914,7 @@ function EntryView({
       return (
         <div className="as-entry" data-testid="assistant-designer">
           <div className="as-meta">pipeline designer · AI</div>
-          <Markdown className="as-answer as-md" text={e.text} breaks />
+          <Markdown className="as-answer as-md" text={e.text} breaks blocks={BLOCKS} />
         </div>
       );
     case "report":
@@ -1954,29 +1960,8 @@ function EntryView({
       const a = e.answer;
       return (
         <div className="as-entry" data-testid="assistant-answer">
-          <Markdown className="as-answer as-md" text={a.text} breaks />
-          {a.editing && a.changes?.length ? (
-            <div className="as-changes" data-testid="assistant-changes" role="group" aria-label="Changes the Assistant can make">
-              <div className="row as-actions">
-                {a.changes.map((c, i) => {
-                  const errors = c.problems.filter((x) => x.level === "error").length;
-                  return (
-                    <button
-                      key={i}
-                      className={cls("small", i === 0 && "primary")}
-                      data-testid="assistant-change"
-                      title={errors ? `It has ${errors} problem${errors === 1 ? "" : "s"} to fix after: ${c.problems.filter((x) => x.level === "error").map((x) => x.message).join(" ")}` : "Puts this change in the pipeline's editor. Nothing is saved until you click Save there."}
-                      onClick={() => onAction({ label: c.label, change: { pipeline: a.editing!.pipeline, label: c.label, config: c.config, base: a.editing!.base } })}
-                    >
-                      {c.label}
-                      {errors ? ` (${errors} problem${errors === 1 ? "" : "s"})` : ""}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="small dim">Puts the change in the editor, unsaved: Save keeps it, Discard drops it.</div>
-            </div>
-          ) : null}
+          <Markdown className="as-answer as-md" text={a.text} breaks blocks={BLOCKS} />
+          {a.editing && a.changes?.length ? <ChangeOffers a={a} onAction={onAction} /> : null}
           {a.changesOff ? <div className="small dim as-wrap">No change could be offered: {a.changesOff}. Make the suggested edits by hand.</div> : null}
           {a.dropped?.length ?<div className="small dim as-wrap">The AI also suggested a change that isn't a valid pipeline, so it isn't offered ({a.dropped.join("; ")}).</div> : null}
           <div className="small dim as-wrap">
@@ -1989,6 +1974,46 @@ function EntryView({
       );
     }
   }
+}
+
+/** The changes the Assistant offers to the open pipeline: a diagram of the one in view (the hovered or focused button's), then the buttons. */
+function ChangeOffers({ a, onAction }: { a: Answer; onAction(x: Action): void }) {
+  const [shown, setShown] = useState(0);
+  const changes = a.changes!;
+  const cur = changes[Math.min(shown, changes.length - 1)]!;
+  const view = useMemo(() => {
+    const after = cur.config as { triggers?: any[]; steps?: any[]; edges?: any[] } | null;
+    if (!after || typeof after !== "object") return null;
+    const diff = a.editing?.config && typeof a.editing.config === "object" ? diffMarks(a.editing.config as any, after) : { marks: {}, removed: [] as string[] };
+    const ids = [...(after.triggers ?? []), ...(after.steps ?? [])].map((x: any) => String(x.id));
+    const marks = errorMarks(ids, cur.problems.filter((x) => x.level === "error").map((x) => x.message), { ...diff.marks });
+    return { after, marks, removed: diff.removed };
+  }, [cur, a.editing]);
+  return (
+    <div className="as-changes" data-testid="assistant-changes" role="group" aria-label="Changes the Assistant can make">
+      {view ? <PipelineDiagram pipeline={view.after} title={`After: ${cur.label}`} marks={view.marks} removed={view.removed} testid="assistant-change-diagram" /> : null}
+      <div className="row as-actions">
+        {changes.map((c, i) => {
+          const errors = c.problems.filter((x) => x.level === "error").length;
+          return (
+            <button
+              key={i}
+              className={cls("small", i === 0 && "primary")}
+              data-testid="assistant-change"
+              title={errors ? `It has ${errors} problem${errors === 1 ? "" : "s"} to fix after: ${c.problems.filter((x) => x.level === "error").map((x) => x.message).join(" ")}` : "Puts this change in the pipeline's editor. Nothing is saved until you click Save there."}
+              onMouseEnter={() => setShown(i)}
+              onFocus={() => setShown(i)}
+              onClick={() => onAction({ label: c.label, change: { pipeline: a.editing!.pipeline, label: c.label, config: c.config, base: a.editing!.base } })}
+            >
+              {c.label}
+              {errors ? ` (${errors} problem${errors === 1 ? "" : "s"})` : ""}
+            </button>
+          );
+        })}
+      </div>
+      <div className="small dim">Puts the change in the editor, unsaved: Save keeps it, Discard drops it.</div>
+    </div>
+  );
 }
 
 /**
@@ -2198,6 +2223,11 @@ function DraftCard({ e, busy, projectName, onDraft }: { e: Extract<Entry, { kind
         <div className="small as-wrap">
           <b>Draft</b> <span className="mono">{d.path}</span> {d.ok ? <span className="badge ok">passes its check</span> : <span className="badge bad">doesn't pass yet</span>}
         </div>
+        {s?.pipelines.map((p) =>
+          p.graph ? (
+            <PipelineDiagram key={p.id} pipeline={p.graph} title={`${p.name} (${p.id})`} marks={errorMarks([...p.graph.triggers, ...p.graph.steps].map((x) => String(x.id)), p.errors)} testid="assistant-draft-diagram" />
+          ) : null,
+        )}
         {!d.ok && d.error && <div className="small bad as-wrap">{d.error}</div>}
         {d.ok && s && (
           <div className="small as-draft-summary" data-testid="assistant-draft-summary">

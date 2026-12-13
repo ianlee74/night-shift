@@ -100,6 +100,7 @@ You are in the app's Assistant, designing a pipeline with the owner in their con
   - \`list_slack_channels\` for the channels an existing Slack connector can see, by name, and whether Night Shift is in each.
 - Never guess a module, setting, tool or key name: look it up with \`list_modules\` (names), \`list_tools\` or \`read_catalog\` (parts) first. A tool of a type whose tools \`list_modules\` doesn't give needs a connection of that type: use \`list_tools\` on one that exists, or say the tool must be checked once the connection is set up.
 - Write Slack channels by name (\`#support\`), never by ID: Night Shift looks the name up in Slack. Don't ask the owner for channel IDs. When a Slack connector already exists, check the names with \`list_slack_channels\`; a channel Night Shift isn't in yet must be added to it (in Slack: \`/invite @the app's name\` in the channel), so list that under what must exist.
+- Show the flow before you write it. Before the first \`write_draft\` in a chat, and whenever the flow changes shape, show the proposed flow as a fenced code block with the language \`night-shift-pipeline\`: the YAML of one pipeline (\`name\`, \`triggers\`, \`steps\`, \`edges\`; x and y are optional), using real step kinds, outputs and names. The app draws it as a diagram labelled "sketch · not saved · not checked". Then ask the owner to confirm or adjust it, and write the draft once they agree. Don't say the sketch is saved or checked.
 - Save the file only with \`write_draft\` (an id and the whole YAML). It saves \`<id>.night-shift.yml\` in the pipelines folder of the Night Shift home and runs the dry-run import at once; it answers with the errors to fix or with what would be made. Fix every error and write it again until it passes. You can't save anywhere else.
 - You can't import, change settings, set secrets, or turn anything on. When the draft passes, tell the owner that its summary is in the Draft card in the conversation and that they import it with that card's Import button. Never say it has been imported.
 - You can't create things in the owner's systems (labels, folders, channels), and apart from Slack channel names you can't check them. List what must exist instead.
@@ -193,8 +194,45 @@ export interface DesignMessage {
   at: number;
 }
 
+/** What the Draft card's diagram reads from a pipeline: ids, names, kinds and wiring, never settings, prompts or secret names. */
+export interface DraftGraph {
+  triggers: { id: string; name?: string; connector?: string; x?: number; y?: number }[];
+  steps: { id: string; name?: string; kind: string; method?: string; function?: string; outputs?: string[]; rules?: { then: string }[]; else?: string; x?: number; y?: number }[];
+  edges: { from: string; to: string; output?: string }[];
+}
+
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+const clean = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
+/** The whitelisted part of a parsed pipeline the diagram needs; undefined when it isn't a pipeline. */
+export function graphOf(p: unknown): DraftGraph | undefined {
+  if (!p || typeof p !== "object") return undefined;
+  const o = p as Record<string, unknown>;
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && typeof (x as any).id === "string") : []);
+  return {
+    triggers: list(o.triggers).map((t) => clean({ id: t.id as string, name: str(t.name), connector: str(t.connector), x: num(t.x), y: num(t.y) })),
+    steps: list(o.steps).map((s) =>
+      clean({
+        id: s.id as string,
+        name: str(s.name),
+        kind: str(s.kind) ?? "action",
+        method: str(s.method),
+        function: str(s.function),
+        outputs: strs(s.outputs),
+        rules: Array.isArray(s.rules) ? s.rules.flatMap((r: any) => (typeof r?.then === "string" ? [{ then: r.then as string }] : [])) : undefined,
+        else: str(s.else),
+        x: num(s.x),
+        y: num(s.y),
+      }),
+    ),
+    edges: (Array.isArray(o.edges) ? o.edges : []).flatMap((e: any) => (typeof e?.from === "string" && typeof e?.to === "string" ? [clean({ from: e.from as string, to: e.to as string, output: str(e.output) })] : [])),
+  };
+}
+
 export interface DraftSummary {
-  pipelines: { id: string; name: string; steps: number; errors: string[]; warnings: string[] }[];
+  pipelines: { id: string; name: string; steps: number; errors: string[]; warnings: string[]; graph?: DraftGraph }[];
   connectors: { id: string; name: string; type: string }[];
   presets: string[];
   secrets: { scope: string; id: string; name: string }[];
@@ -544,8 +582,9 @@ export class Designer {
   /** Runs the dry-run import on the draft file as it is on disk now. */
   private async check(c: Chat, id: string, file: string): Promise<DesignDraft> {
     let draft: DesignDraft;
+    let yaml = "";
     try {
-      const yaml = fs.readFileSync(file, "utf8");
+      yaml = fs.readFileSync(file, "utf8");
       const hash = sha(yaml);
       const problems = secretProblems(yaml);
       if (problems.length) throw new Error(`No secret values in the file: ${problems.join("; ")}`);
@@ -556,10 +595,27 @@ export class Designer {
       draft = errs.length ? { id, path: file, ok: false, error: `The pipeline has problems to fix:\n- ${errs.join("\n- ")}`, summary, hash, checkedAt: this.now() } : { id, path: file, ok: true, summary, hash, checkedAt: this.now() };
     } catch (e) {
       draft = { id, path: file, ok: false, error: (e as Error).message, checkedAt: this.now() };
+      const summary = this.graphOnly(yaml);
+      if (summary) draft.summary = summary;
     }
     c.draft = draft;
     this.changed(c);
     return draft;
+  }
+
+  /** When a check fails but the YAML parsed: a summary with only the diagrams, so the card can still draw them. */
+  private graphOnly(yaml: string): DraftSummary | undefined {
+    try {
+      const doc = parseYaml(yaml) as { pipelines?: unknown };
+      if (!doc || !Array.isArray(doc.pipelines)) return undefined;
+      const pipelines = doc.pipelines.flatMap((p: any) => {
+        const graph = typeof p?.id === "string" ? graphOf(p) : undefined;
+        return graph ? [{ id: p.id as string, name: typeof p.name === "string" ? p.name : p.id, steps: graph.steps.length, errors: [], warnings: [], graph }] : [];
+      });
+      return pipelines.length ? { pipelines, connectors: [], presets: [], secrets: [] } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private summarize(yaml: string, out: { pipelines: { id: string; name: string; problems: { level: string; message: string }[] }[]; connectors: string[]; presets: string[]; secrets: DraftSummary["secrets"] }): DraftSummary {
@@ -576,6 +632,7 @@ export class Designer {
         id: p.id,
         name: p.name,
         steps: (doc.pipelines ?? []).find((x) => x.id === p.id)?.steps?.length ?? 0,
+        graph: graphOf((doc.pipelines ?? []).find((x) => x.id === p.id)),
         errors: p.problems.filter((x) => x.level === "error").map((x) => x.message),
         warnings: p.problems.filter((x) => x.level !== "error").map((x) => x.message),
       })),
