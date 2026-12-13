@@ -504,7 +504,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   const go = (page: PageId, params?: Params) => nav.go(page, params);
   const openWork = (id: number): Action => ({ label: `Open #${id}`, go: { page: "work", params: { id: String(id) } } });
   const runAction = (a: Action) => {
-    if (a.go) go(a.go.page, a.go.params);
+    if (a.go) (setFull(false), go(a.go.page, a.go.params));
     else if (a.type) void submit(a.type);
     else if (a.exec) void exec(a.exec).catch((err) => note((err as Error).message, "bad"));
     else if (a.change) void applyChange(a.change).catch((err) => note((err as Error).message, "bad"));
@@ -670,11 +670,12 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   /** The latest designSay, for callers memoised before it exists. */
   const say = useRef<(msg: string) => Promise<void>>(async () => {});
   /**
-   * Pipelines → New pipeline → Describe it to the Assistant: a new conversation, designing (unless the
-   * open one is still empty). A brief written in the wizard is sent once, as the first message.
+   * Pipelines → New pipeline → Describe it to the Assistant: a new conversation, designing, full screen
+   * (unless the open one is still empty). A brief written in the wizard is sent once, as the first message.
    */
   const designAnew = useCallback(
     (brief?: string) => {
+      setFull(true);
       const s = session.current;
       if (s.entries.some((x) => x.kind === "you") || asked.current === s) {
         show(newSession());
@@ -793,7 +794,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     const chat = await designChat(mine);
     if (chat === d.chat) showDraft(mine, chat, await exec<Draft>("design.check", { id: chat }));
   };
-  /** The draft card's Import: imports exactly what the card shows, stopped, into the project being looked at. */
+  /** The draft card's Import: imports exactly what the card shows, stopped, into the project being looked at, then docks the panel and opens the pipeline's canvas. */
   const importDraft = async (d: Extract<Entry, { kind: "draft" }>, into: ProjectChoice) => {
     const mine = session.current;
     const chat = await designChat(mine);
@@ -821,6 +822,9 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         ...(r.secrets.length ? [{ label: "Set secrets…", go: { page: "settings" as PageId, params: { tab: r.secrets[0]!.scope === "provider" ? "ai" : "connectors", id: r.secrets[0]!.id } } }] : []),
       ],
     );
+    // Dock the panel and show the new pipeline's canvas.
+    setFull(false);
+    if (r.pipelines[0]) go("pipelines", { id: r.pipelines[0] });
   };
 
   // ── reporting an issue ──

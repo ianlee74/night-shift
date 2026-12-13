@@ -137,6 +137,20 @@ try {
     await call("connector.remove", { id: "more-docs" }).catch(() => {});
     fs.rmSync(extra, { recursive: true, force: true });
 
+    // New pipeline → Describe it to the Assistant → Open the Assistant (no brief, so no AI call): full screen.
+    await page.getByRole("button", { name: "New pipeline" }).first().click();
+    await page.getByTestId("new-pipeline-wizard").waitFor();
+    await page.getByTestId("start-assistant").click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Open the Assistant" }).click();
+    await page.getByTestId("new-pipeline-wizard").waitFor({ state: "detached" });
+    assert.equal(await page.getByTestId("assistant-expand").getAttribute("aria-pressed"), "true", "the design opens full screen");
+    assert.ok(((await page.getByTestId("assistant").getAttribute("class")) ?? "").includes("full"));
+    await page.getByTestId("assistant-expand").click();
+    assert.equal(await page.getByTestId("assistant-expand").getAttribute("aria-pressed"), "false", "Side panel docks it");
+    await page.locator("main h1").first().waitFor();
+    await page.keyboard.press("Escape");
+
     // Home: one row per pipeline.
     await nav("Home");
     await page.getByTestId("ov-notes").waitFor();

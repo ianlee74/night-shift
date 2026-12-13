@@ -1095,7 +1095,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   are reads (the latter is never attached to an ask).
 - **Designing a pipeline** is a mode of an Assistant conversation, started by `/design-pipeline`
   (a skill of kind `design`) in the open conversation; by Pipelines → New pipeline → Describe it to the Assistant
-  (`designInAssistant` in `lib.ts`, which the shell and the panel listen for) in a new one, unless
+  (`designInAssistant` in `lib.ts`, which the shell and the panel listen for) in a new one (and the panel goes full screen; a successful import docks it and opens the first pipeline's canvas), unless
   nothing's been typed in the open one; or by `assistant.ask` returning a `design` brief (its
   schema's `design` field, filled when the owner asks for a new pipeline to be made), which turns
   the conversation the answer landed in into a design and sends the brief as its first message. A `design` entry (`on: true|false`) marks where it

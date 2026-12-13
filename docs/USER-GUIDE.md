@@ -487,8 +487,9 @@ The starting points:
   People who want to contribute a sample add a file to `samples/` (see `samples/README.md`).
 - **Describe it to the Assistant:** say what you want, and the Assistant designs it with you.
   Details asks **What should it do?** (optional); the button is **Open the Assistant**, which
-  opens it in a new conversation, designing, and sends what you wrote as the first message (the
-  conversation you had open stays in History). There is no Review step. See [Designing a
+  opens it full screen in a new conversation, designing, and sends what you wrote as the first message (the
+  conversation you had open stays in History). Once you import the draft, the Assistant moves to
+  the side panel and the new pipeline opens on its canvas. There is no Review step. See [Designing a
   pipeline with the Assistant](#designing-a-pipeline-with-the-assistant).
 - **Start empty:** a blank canvas. Details asks for a **Name** (the id is made from it, shown
   under it); then Review and **Create pipeline**. Lay it out on the canvas.
@@ -2473,7 +2474,7 @@ figures, and the AI is told to say so.
 
 There are three ways to start:
 
-- **Describe it to the Assistant** (Pipelines → **New pipeline**) opens the Assistant in a new
+- **Describe it to the Assistant** (Pipelines → **New pipeline**) opens the Assistant full screen in a new
   conversation, designing, and sends what you wrote in **What should it do?**. The conversation
   you had open stays in History (if it's still empty, it's used instead).
 - Just say so in the conversation you're having: once you tell the Assistant you want a new
@@ -2511,7 +2512,7 @@ yet is still drawn when its file could be read, with the steps its errors name o
 what the draft would make (its pipelines and steps,
 new connectors and presets, the secrets to set) and whether it passes its check. **Check again**
 checks the file again (e.g. after you edited it by hand). **Import** makes it, Stopped, in the
-project you are looking at (with all projects shown, the card asks for **Project** first); a line then offers **Open** for each pipeline and **Set secrets…**. If
+project you are looking at (with all projects shown, the card asks for **Project** first); the Assistant then moves to the side panel and the (first) pipeline opens on its canvas; a line also offers **Open** for each pipeline and **Set secrets…**. If
 the file changed since the card was shown, Import shows the new check instead and you click it
 again. A draft can be imported once while what it made is still here; to change that pipeline
 afterwards, edit it on its canvas (or ask the designer for a new draft with another id). If you
@@ -2648,7 +2649,7 @@ line; Enter on its own sends nothing. The box grows as you type, then scrolls. A
 changes something (`/run`) waits for **Run it** or Ctrl+Enter. Typing `/` shows completions (Tab
 completes the highlighted one, Up and Down move). Up and Down otherwise recall what you typed
 (in a box of one line). Esc backs out one step, then closes the panel. **Full screen** / **Side panel** switches
-its size. As a side panel, drag its left edge to make it wider or narrower (or focus the edge and
+its size. Buttons in the conversation that open a page (e.g. **Open**) switch back to the side panel so you can see it. As a side panel, drag its left edge to make it wider or narrower (or focus the edge and
 use the Left and Right arrow keys); double-click the edge for the default width. The width is
 remembered on this computer.
 
