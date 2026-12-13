@@ -1,7 +1,11 @@
+import type { ItemRef } from "../../../shared/reference.js";
+
 /** Shapes the Work section reads from the engine (`work.list`, `work.show`, `needs.list`), and small helpers on them. */
 
 export interface WorkItem {
   id: number;
+  /** The number or tag the item is known by in its source. */
+  ref?: ItemRef | null;
   pipeline: string;
   stage: string;
   title: string;
@@ -46,6 +50,7 @@ export interface Need {
   resolved_at?: number | null;
   answer?: unknown;
   workTitle?: string;
+  workRef?: ItemRef | null;
   pipeline?: string;
   actions: Action[];
 }
@@ -144,7 +149,7 @@ export interface Detail {
   description: string;
   type: string | null;
   target: string | null;
-  origin?: { connector: string; ref: string; url?: string };
+  origin?: { connector: string; ref: string; url?: string; data?: unknown };
   links: Link[];
   reason: string | null;
   outcome: string | null;

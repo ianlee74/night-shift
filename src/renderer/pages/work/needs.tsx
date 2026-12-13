@@ -206,6 +206,7 @@ export function ApprovalGroup({ needs, now, onDone, onOpen }: { needs: Need[]; n
                 <button className="link" onClick={() => onOpen(n.work_id)}>
                   #{n.work_id} {n.workTitle}
                 </button>
+                {n.workRef && <span className="dim mono small" title={n.workRef.full}> · {n.workRef.label}</span>}
                 <span className="grow" />
                 <span className={cls("badge", waitColor(n.created_at, now))}>waiting {age(now - n.created_at)}</span>
               </div>

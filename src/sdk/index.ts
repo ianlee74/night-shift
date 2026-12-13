@@ -115,7 +115,10 @@ export interface RunTools {
 
 /** One thing a connector's intake found, e.g. a ticket, an issue, a file or a Slack thread. */
 export interface IntakeItem {
-  /** Stable id in the source system (issue number, ticket id, file path, thread ts). */
+  /**
+   * Stable id in the source system (issue number, ticket id, file path, thread ts). For the Work page's
+   * Ref column, set `data.number`, or end the ref in `#N` or `!N`, or use a bare number.
+   */
   ref: string;
   url?: string;
   title: string;

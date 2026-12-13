@@ -24,7 +24,7 @@ Usage: ns <command> [--json]
   start | open                   Starts Night Shift (or brings its window up)
   stop                           Quits Night Shift
 
-  work list [--pipeline P] [--stage S] [--active]
+  work list [--pipeline P] [--stage S] [--active] [--ref R]
   work show <id>
   work retry|cancel|start-now|undo-again <id>
   work retry-from <id> <step> [--pinned] [--note "text"]   Carries the item on from a step, as the same item, with the pipeline as it is now (--pinned: the version it started with)
@@ -273,8 +273,8 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         case undefined:
           return {
             cmd: "work.list",
-            args: { pipeline: str(flags.pipeline), stage: str(flags.stage), active: !!flags.active },
-            text: (r) => table(r.map((x: any) => ({ ...x, at: x.steps.map((st: any) => `${st.step}${st.status === "running" ? "" : ` (${st.status})`}`).join(", ") })), ["id", "pipeline", "stage", "at", "title"]),
+            args: { pipeline: str(flags.pipeline), stage: str(flags.stage), active: !!flags.active, ref: str(flags.ref) },
+            text: (r) => table(r.map((x: any) => ({ ...x, ref: x.ref?.label ?? "", at: x.steps.map((st: any) => `${st.step}${st.status === "running" ? "" : ` (${st.status})`}`).join(", ") })), ["id", "ref", "pipeline", "stage", "at", "title"]),
           };
         case "show":
           return { cmd: "work.show", args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };

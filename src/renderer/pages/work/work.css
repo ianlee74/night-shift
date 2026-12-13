@@ -74,6 +74,11 @@
   white-space: nowrap;
   vertical-align: middle;
 }
+.wk-table td.wk-ref {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .wk-table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
