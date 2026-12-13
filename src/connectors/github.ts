@@ -210,11 +210,11 @@ export default defineConnector({
     }),
   intakeQuery: (z) =>
     z.object({
-      mode: z.enum(["search", "releases"]).default("search")
+      mode: z.enum(["search", "releases"]).default("search").describe("Watch a search for issues and pull requests or check a repository for new releases.")
         .meta({ title: "Watch for", options: { search: "Issues and pull requests", releases: "Published releases" } }),
       repo: z.string().optional().describe("Use owner/name or leave blank for the project's default repo. The first check records existing releases. Later checks take only new ones.")
         .meta({ title: "Release repository", showWhen: { mode: "releases" } }),
-      includePrereleases: z.boolean().optional().meta({ title: "Include prereleases", showWhen: { mode: "releases" } }),
+      includePrereleases: z.boolean().optional().describe("Also start work for releases marked as prereleases. Drafts are always excluded.").meta({ title: "Include prereleases", showWhen: { mode: "releases" } }),
       search: z
         .string()
         .optional()

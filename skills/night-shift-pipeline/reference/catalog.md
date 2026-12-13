@@ -169,9 +169,9 @@ Settings (`config`):
 - `mergeMethod` (Merge method; one of `"merge"` (Merge commit), `"squash"` (Squash into one commit), `"rebase"` (Rebase onto the branch); default `"merge"`): How pull requests are merged when Night Shift merges them.
 
 Take in (a connector trigger's `query`). Checking it uses no AI:
-- `mode` (Watch for; one of `"search"` (Issues and pull requests), `"releases"` (Published releases); default `"search"`): (no description)
+- `mode` (Watch for; one of `"search"` (Issues and pull requests), `"releases"` (Published releases); default `"search"`): Watch a search for issues and pull requests or check a repository for new releases.
 - `repo` (Release repository; text): Use owner/name or leave blank for the project's default repo. The first check records existing releases. Later checks take only new ones.
-- `includePrereleases` (Include prereleases; true or false): (no description)
+- `includePrereleases` (Include prereleases; true or false): Also start work for releases marked as prereleases. Drafts are always excluded.
 - `search` (Search; text): The GitHub search for what to take in, e.g. is:issue is:open label:bug -label:wontfix. Open issues unless it says otherwise (is:pr, is:closed). A search that names no repo, org or user looks in the project's repos. @today-14d is the date 14 days before each check.
 - `sort` (Sort; one of `"oldest"` (Oldest first), `"newest"` (Newest first), `"updated"` (Recently updated first), `"priority"` (Highest priority first)): The order matches are taken in. Highest priority first uses the issue's GitHub priority (most urgent first, none last); ties go oldest first. With more than 300 matches the order applies to the oldest 300.
 - `priorityLabels` (Priority labels; list of string): Labels from most to least urgent, e.g. P0, P1, P2. Used for issues that have no GitHub priority.

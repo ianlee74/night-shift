@@ -1398,7 +1398,7 @@ or the repository resets the baseline. Publication can happen before all downloa
 
 For an on-demand lookup, use **get_release** with a tag or leave it blank for GitHub's latest
 stable release. Use **list_releases** for a list ordered by publication date, newest first.
-Both return release notes and download links. See [GitHub](GITHUB.md#published-releases).
+Both return release notes and download links. See [GitHub](https://github.com/ianlee74/night-shift/blob/main/docs/GITHUB.md#published-releases).
 
 ### Code hosts: GitHub and Azure DevOps
 
