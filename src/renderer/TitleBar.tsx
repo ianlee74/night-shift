@@ -1,11 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import logo from "../../build/icon-small.svg?url";
+import { allPaused, clock, countdown } from "../shared/limits";
 import type { UpdateState } from "../shared/update";
 import { AssistantIcon } from "./icons";
+import { useLimits } from "./LimitsMeter";
+import { useNav, useNow } from "./lib";
 
 /**
  * The window's title bar, drawn by the page because the window has no Windows frame: the logo and
- * name on the left, the Update Now button (only while an update is available), the Assistant toggle and the minimize, maximize and close buttons on the right.
+ * name on the left, the AI paused notice (only while every AI account is paused by a usage limit,
+ * counting down to the first reset), the Update Now button (only while an update is available), the Assistant toggle and the minimize, maximize and close buttons on the right.
  * The empty part drags the window; double-clicking it maximizes.
  */
 export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolean; onAssistant: () => void }) {
@@ -23,6 +27,7 @@ export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolea
       <img className="tb-logo" src={logo} alt="" width={16} height={16} />
       <span className="tb-name">Night Shift</span>
       <span className="grow" />
+      <AiPauseNotice />
       <UpdateButton />
       <button
         className={assistantOpen ? "tb-btn on" : "tb-btn"}
@@ -67,6 +72,43 @@ export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolea
         </div>
       )}
     </header>
+  );
+}
+
+/** "AI paused · resumes in …", shown while every AI account is held by a usage limit or spend cap. */
+function AiPauseNotice() {
+  const lim = useLimits();
+  const paused = allPaused(lim.data ?? {});
+  if (!paused) return null;
+  return <PauseCountdown until={paused.until} reload={lim.reload} />;
+}
+
+/** The ticking part, mounted only while the notice shows, so the 1 s timer re-renders nothing else. */
+function PauseCountdown({ until, reload }: { until: string; reload: () => Promise<void> }) {
+  const nav = useNav();
+  const now = useNow(1000);
+  const left = Date.parse(until) - now;
+  const reloaded = useRef<string | null>(null);
+  const over = left <= 0;
+  useEffect(() => {
+    if (over && reloaded.current !== until) {
+      reloaded.current = until;
+      void reload();
+    }
+  }, [over, until, reload]);
+  if (over) return null;
+  const at = clock(until);
+  return (
+    <button
+      className="tb-pause"
+      role="status"
+      aria-label={`All AI work is paused until ${at}`}
+      title={`All AI accounts hit their usage limits. AI work is held until ${at}. Click to see your accounts.`}
+      onClick={() => nav.go("settings", { tab: "ai", view: "accounts" })}
+      data-testid="ai-pause-notice"
+    >
+      <span aria-hidden="true">AI paused · resumes in {countdown(left)}</span>
+    </button>
   );
 }
 

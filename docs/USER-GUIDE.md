@@ -149,6 +149,15 @@ hidden. Hover a dot for the account's **5h** (5-hour) and **wk** (weekly) limits
 how old the reading is; click it to open that account in Settings → AI → Accounts & models, which
 shows the full bars.
 
+When every AI account is held by a usage limit or spend cap, a red **AI paused · resumes in …**
+notice appears in the title bar, before **Update Now**. It counts down live (`h:mm:ss`, or days and
+hours from 24 hours) to the earliest time an account can work again; hover it for that time.
+Pressing it opens **Settings → AI → Accounts & models**. It goes away when the time is reached, or at
+once when you press **Lift the pause** on an account. It shows only when every account you have is
+paused, so an account that is signed out or not paused hides it. When the vendor gave no reset time, the
+time is an estimate (30 minutes); if the account is still limited then, it pauses again and the
+notice returns.
+
 When a newer version is available, **Update Now** appears in the title bar before the Assistant
 button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
 first when steps are running, then installs and restarts Night Shift. Running steps pick up
@@ -1954,7 +1963,8 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   with the percent used, the reset time (and how long from now) and its state (**OK**, **Near the
   limit**, **Limited**), then when the reading is from. Green is under 70%, amber from 70% or when
   the vendor warns, red from 90% or when limited. A window past its reset shows as 0%. When the account is
-  paused there is **Lift the pause**. A usage limit adds a **Usage limit** window (Limited, until
+  paused there is **Lift the pause**. When every account is paused, the title bar shows **AI paused
+  · resumes in …** (see "The window"). A usage limit adds a **Usage limit** window (Limited, until
   the reset time the vendor gave); it goes away at that time, when you lift the pause (**Lift the
   pause** or **Clear usage-limit pause**), or as soon as a call to the account works again, so an
   account whose limit reset early stops showing as paused. Until an agent run has reported, it says **No reading yet:
