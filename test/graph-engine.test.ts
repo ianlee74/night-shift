@@ -64,6 +64,7 @@ const repo = defineConnector({
       { name: "close_issue", access: "write", description: "Closes an issue", input: (z) => z.object({ ref: z.string() }) },
       { name: "get_pr", access: "read", description: "Reads a PR", input: (z) => z.object({ ref: z.string() }) },
       { name: "list_old", access: "read", description: "Lists old issues" },
+      { name: "open_pr", access: "write", description: "Opens a PR (always fails, and says retrying can't help)" },
     ],
     call: async (tool, input: any) => {
       if (tool === "create_issue") {
@@ -78,6 +79,7 @@ const repo = defineConnector({
         return { state: st.prState };
       }
       if (tool === "list_old") return { items: st.rows };
+      if (tool === "open_pr") throw Object.assign(new Error("There's nothing to open a pull request for"), { retry: false });
       return {};
     },
     intake: { poll: async () => ({ items: st.msgs, cursor: null }) },
@@ -405,6 +407,20 @@ describe("graph engine", () => {
     expect(JSON.parse(n.choices!)).toEqual(["Retry", "Stop branch"]);
     u.e.answer(n.id, { choice: "Stop branch" });
     expect(u.item().stage).toBe("failed");
+  });
+
+  it("an error that says retrying can't help comes to you at once, without using the step's retries", async () => {
+    const t = setup({ retries: [60, 600], steps: [{ id: "pr", name: "Open the PR", kind: "action", connector: "repo", tool: "open_pr" }] as never, edges: [{ from: "in", to: "pr" }] });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    t.e.release({ pipeline: "p", step: "pr" });
+    await t.settle();
+    expect(t.item().stage).toBe("needs_you");
+    expect(t.e.runs.stepRuns(t.item().id).filter((r) => r.step === "pr")).toHaveLength(1);
+    const texts = t.s.timeline(t.item().id).map((e: any) => e.text);
+    expect(texts).toContain("Open the PR failed: There's nothing to open a pull request for");
+    expect(texts.join("\n")).not.toMatch(/Retrying in/);
+    expect(JSON.parse(t.s.listNeeds({ open: true })[0]!.choices!)).toEqual(["Retry", "Stop branch"]);
   });
 
   it("asks you: your choice is the output and your note becomes the feedback field", async () => {
