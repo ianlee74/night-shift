@@ -337,3 +337,33 @@ describe("sessions on failover", () => {
     expect(third!.req.prompt).toMatch(/another AI session \(on Alpha\)/);
   });
 });
+
+describe("the usage-limit mark", () => {
+  const limited = (cmd: (n: string, a?: object) => Promise<any>) => cmd("provider.limits").then((r: any) => r.a.windows.filter((w: any) => w.state === "limited"));
+
+  it("goes when the pause is lifted, so the account no longer shows as paused", async () => {
+    const { settle, cmd } = setup({ pin: "a" });
+    st.fail.a = "usage_limit";
+    st.tickets = [one()];
+    await settle();
+    const before = await cmd("provider.limits");
+    expect(before.a.pausedUntil).toBeTruthy();
+    expect(await limited(cmd)).toHaveLength(1);
+    await cmd("provider.clear-pause", { name: "a" });
+    const after = await cmd("provider.limits");
+    expect(after.a.pausedUntil).toBeUndefined();
+    expect(await limited(cmd)).toHaveLength(0);
+  });
+
+  it("goes when a call to the account works again", async () => {
+    const { e, s, settle, cmd } = setup({ pin: "a" });
+    st.fail.a = "usage_limit";
+    st.tickets = [one()];
+    await settle();
+    expect(await limited(cmd)).toHaveLength(1);
+    // The vendor lifted the limit early, and the pause was cleared without the mark (an older version).
+    s.setSetting("provider.paused.a", null);
+    await e.ai.ask("a", { prompt: "hi", schema: (z) => z.object({ output: z.string(), reason: z.string() }) }, {});
+    expect(await limited(cmd)).toHaveLength(0);
+  });
+});
