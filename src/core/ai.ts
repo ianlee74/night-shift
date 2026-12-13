@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z, type ZodType } from "zod";
 import { BudgetBook, fmtUsd, periodStart, type BudgetState } from "./budgets.js";
+import { creditWindow } from "../shared/limits.js";
 import type { AskResult, Capability, ImageRequest, ImageResult, LimitWindow, ModelInfo, ModelPref, Price, ProviderError, ProviderImpl, ProviderRunRequest, ProviderStatus, RunEvent, RunResult, SchemaFactory, Usage } from "../sdk/index.js";
 import type { ProjectConfig, ProviderConfig } from "./config.js";
 import { allowedProviders, providerNotAllowedMessage } from "./projects.js";
@@ -379,6 +380,7 @@ export class AiGateway {
         const impl = await this.instance(p);
         const st: ProviderStatus = impl.status ? await impl.status() : { ok: true };
         out[p.id] = st;
+        if (st.limits?.length) this.noteLimits(p.id, st.limits);
         if (st.ok) this.problems.delete(p.id);
         else this.problem(p.id, st.detail ?? "not available");
       } catch (e) {
@@ -390,7 +392,11 @@ export class AiGateway {
       const paused = this.pausedUntil(p.id);
       if (paused) out[p.id] = { ...out[p.id]!, pausedUntil: new Date(paused).toISOString() };
       const lim = this.limitsOf(p.id);
-      if (lim) out[p.id] = { ...out[p.id]!, limits: lim.windows, limitsAt: new Date(lim.at).toISOString() };
+      if (lim) {
+        const top = Number((p.config as { topOffUsd?: number } | undefined)?.topOffUsd ?? 25);
+        const windows = lim.windows.map((w) => (w.kind === "credit" && typeof w.remainingUsd === "number" ? { ...creditWindow(w.remainingUsd, top) } : w));
+        out[p.id] = { ...out[p.id]!, limits: windows, limitsAt: new Date(lim.at).toISOString() };
+      }
     }
     return out;
   }

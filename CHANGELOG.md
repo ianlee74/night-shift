@@ -5,6 +5,11 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
+### Added
+
+- TypeSafe.ai accounts show their prepaid credit left as a usage indicator (left panel, Accounts & models, `ns provider limits`), as a share of a new **Top-off amount (USD)** setting (default 25).
+- Usage indicators turn black when a limit is reached, distinct from red at 90%.
+
 ### Fixed
 
 - The "On a rerun, hide what the last run posted" and "Take it away instead" checkboxes now sit before their text.
