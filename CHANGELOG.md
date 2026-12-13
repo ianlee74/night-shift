@@ -7,6 +7,7 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Added
 
+- **Icons on the New pipeline start tiles**: each way to start now has a large icon.
 - **`/research` and a Research button for work items**: one AI call that looks into a work item and
   the problems it ran into (failed steps, AI errors, open questions, the source issue or PR), says
   what to do and offers the fixes Night Shift can do as buttons you confirm. Press **Research** in

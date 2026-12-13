@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { parse } from "yaml";
 import { Err, Field } from "../../components";
 import { askInAssistant, call, cls, designInAssistant, useAction, useCall, useNav } from "../../lib";
+import { AssistantIcon, BlankIcon, CopyIcon, ImportIcon, SampleIcon } from "../../icons";
 import { StepBody, StepRail, WizardNav, WizardShell } from "../settings/wizard/Frame";
 import { ImportFields, useImport } from "./FileTab";
 import { GraphCanvas } from "./GraphCanvas";
@@ -22,12 +23,12 @@ import "./new-pipeline.css";
 
 type Start = "assistant" | "example" | "empty" | "copy" | "import";
 
-const STARTS: { id: Start; title: string; hint: string }[] = [
-  { id: "assistant", title: "Describe it to the Assistant", hint: "Say what you want, and the Assistant designs it with you." },
-  { id: "example", title: "Start from a sample", hint: "Ready-made pipelines for common jobs. Each asks for what it needs." },
-  { id: "empty", title: "Start empty", hint: "A blank canvas." },
-  { id: "copy", title: "Copy a pipeline", hint: "From this or any project." },
-  { id: "import", title: "Import a file", hint: "A pipeline file (YAML)." },
+const STARTS: { id: Start; title: string; hint: string; icon: (p: { size?: number }) => JSX.Element }[] = [
+  { id: "assistant", icon: AssistantIcon, title: "Describe it to the Assistant", hint: "Say what you want, and the Assistant designs it with you." },
+  { id: "example", icon: SampleIcon, title: "Start from a sample", hint: "Ready-made pipelines for common jobs. Each asks for what it needs." },
+  { id: "empty", icon: BlankIcon, title: "Start empty", hint: "A blank canvas." },
+  { id: "copy", icon: CopyIcon, title: "Copy a pipeline", hint: "From this or any project." },
+  { id: "import", icon: ImportIcon, title: "Import a file", hint: "A pipeline file (YAML)." },
 ];
 
 const STEPS = [
@@ -288,6 +289,7 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
       <div className="gallery np-tiles" role="radiogroup" aria-label="Starting point">
         {STARTS.map((s) => (
           <button key={s.id} role="radio" aria-checked={start === s.id} className={cls("tile", start === s.id && "on")} onClick={() => setStart(s.id)} data-testid={`start-${s.id}`}>
+            <span className="np-tile-icon"><s.icon size={40} /></span>
             <b>{s.title}</b>
             {s.id === "assistant" && <span className="badge ok">Recommended</span>}
             <span className="dim small">{s.hint}</span>
