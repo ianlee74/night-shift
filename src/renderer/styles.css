@@ -15,6 +15,7 @@
   --accent: #8ea6ff;
   --on-accent: #0b0d12;
   --bad: #ff8a7a;
+  --limit-exhausted: #000;
   --bad-bg: #3a1a17;
   --warn-bg: #3a2e12;
   --ok-bg: #173326;
@@ -49,6 +50,7 @@
   --accent: #3457d5;
   --on-accent: #ffffff;
   --bad: #b3261e;
+  --limit-exhausted: #000;
   --bad-bg: #fde8e5;
   --warn-bg: #fff1d6;
   --ok-bg: #e6f5ec;
@@ -82,6 +84,7 @@
     --accent: #3457d5;
     --on-accent: #ffffff;
     --bad: #b3261e;
+    --limit-exhausted: #000;
     --bad-bg: #fde8e5;
     --warn-bg: #fff1d6;
     --ok-bg: #e6f5ec;
@@ -651,6 +654,25 @@ h3 {
 .limit-fill.red,
 .limit-dot.red {
   background: var(--bad);
+}
+.limit-fill.black,
+.limit-dot.black {
+  background: var(--limit-exhausted);
+}
+/* Black on the dark theme's raised track is nearly invisible, so it gets a ring. */
+.limit-dot.black,
+.limit-track:has(.limit-fill.black) {
+  box-shadow: 0 0 0 1px var(--dim);
+}
+:root[data-theme="light"] .limit-dot.black,
+:root[data-theme="light"] .limit-track:has(.limit-fill.black) {
+  box-shadow: none;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .limit-dot.black,
+  :root[data-theme="system"] .limit-track:has(.limit-fill.black) {
+    box-shadow: none;
+  }
 }
 .limit-dot.green {
   background: var(--ok);

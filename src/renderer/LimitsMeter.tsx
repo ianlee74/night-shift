@@ -1,19 +1,31 @@
 import { useContext } from "react";
 import { call, cls, NavContext, useCall } from "./lib";
 import { ProviderIcon } from "./pages/settings/ProviderIcon";
-import { clock, LIMITS_HELP, limitsLine, mainWindows, relative, usedScore, windowName, windowText, windowTone, worstTone, type LimitsEntry, type LimitWin } from "../shared/limits";
+import { clock, CREDIT_HELP, LIMITS_HELP, limitsLine, mainWindows, relative, usd, usedScore, windowName, windowText, windowTone, worstTone, type LimitsEntry, type LimitWin } from "../shared/limits";
 
 /** A labelled bar for one limit window. A window without a percent shows its state only. */
 export function LimitBar({ w, label, big }: { w: LimitWin; label?: string; big?: boolean }) {
   const tone = windowTone(w);
-  const pct = w.state === "limited" ? 100 : w.usedPct;
+  const pct = tone === "black" ? 100 : w.usedPct;
+  const text =
+    w.kind === "credit"
+      ? tone === "black"
+        ? "used up"
+        : usd(w.remainingUsd ?? 0)
+      : w.state === "limited"
+        ? "limited"
+        : w.usedPct !== undefined
+          ? `${w.usedPct}%`
+          : w.state === "warning"
+            ? "near"
+            : "OK";
   return (
     <div className={cls("limit-bar", big && "big")} title={windowText(w)} data-tone={tone}>
       <span className="limit-label small">{label ?? windowName(w)}</span>
       <span className="limit-track" aria-hidden="true">
         <span className={cls("limit-fill", tone)} style={{ width: `${pct ?? (w.state === "warning" ? 80 : 4)}%` }} />
       </span>
-      <span className="limit-pct small mono">{w.state === "limited" ? "limited" : w.usedPct !== undefined ? `${w.usedPct}%` : w.state === "warning" ? "near" : "OK"}</span>
+      <span className="limit-pct small mono">{text}</span>
     </div>
   );
 }
@@ -23,7 +35,7 @@ export function useLimits() {
 }
 
 function tip(e: LimitsEntry): string {
-  return `${limitsLine(e.name, e)}\n${LIMITS_HELP}`;
+  return `${limitsLine(e.name, e)}\n${e.kind === "prepaid" ? CREDIT_HELP : LIMITS_HELP}`;
 }
 
 /** The always-visible block at the bottom of the left panel (Option A). Hidden with no subscription accounts. */
@@ -31,7 +43,7 @@ export function LimitsMeter() {
   const nav = useContext(NavContext);
   const lim = useLimits();
   const rows = Object.entries(lim.data ?? {})
-    .filter(([, e]) => e.kind === "subscription")
+    .filter(([, e]) => e.kind === "subscription" || e.kind === "prepaid")
     .sort((a, b) => usedScore(b[1]) - usedScore(a[1]));
   if (!rows.length) return null;
   const shown = rows.slice(0, 3);
@@ -43,9 +55,10 @@ export function LimitsMeter() {
       </div>
       {shown.map(([id, e]) => {
         const { five, week } = mainWindows(e);
-        const limited = e.pausedUntil || e.windows.some((w) => w.state === "limited");
-        const until = e.pausedUntil ?? e.windows.find((w) => w.state === "limited")?.resetsAt;
-        const worst = !e.windows.length ? "none" : limited ? "red" : worstTone(e.windows);
+        const limited = e.pausedUntil || e.windows.some((w) => w.kind !== "credit" && w.state === "limited");
+        const until = e.pausedUntil ?? e.windows.find((w) => w.kind !== "credit" && w.state === "limited")?.resetsAt;
+        const worst = !e.windows.length ? "none" : worstTone(e.windows);
+        const credit = e.windows.find((w) => w.kind === "credit");
         return (
           <button key={id} className="limits-row" title={tip(e)} onClick={() => open(id)} data-testid={`limits-${id}`}>
             <span className="limits-name small">
@@ -55,6 +68,8 @@ export function LimitsMeter() {
             </span>
             {limited ? (
               <span className="bad small">Paused{until ? ` · ${clock(until)}` : ""}</span>
+            ) : e.kind === "prepaid" ? (
+              credit ? <LimitBar w={credit} label="$" /> : <span className="dim small">No reading yet</span>
             ) : e.windows.length ? (
               <>
                 {five && <LimitBar w={five} label="5h" />}
@@ -95,6 +110,23 @@ export function UsageLimits({ id }: { id: string }) {
       </div>
       {e.kind === "api" ? (
         <p className="dim small">No 5-hour or weekly limits (pay as you go).</p>
+      ) : e.kind === "prepaid" ? (
+        <>
+          {!e.windows.length && <p className="dim small">No credit reading yet: shown after the next status check.</p>}
+          {e.windows.map((w, i) => (
+            <div key={i} className="limit-detail">
+              <LimitBar w={w} label="Credit left" big />
+              <span className="dim small">
+                {w.state === "limited" ? "Used up" : windowTone(w) === "green" ? "OK" : "Low"}
+                {w.remainingUsd !== undefined ? ` · ${usd(Math.max(0, w.remainingUsd))} left${w.topOffUsd ? ` of ${usd(w.topOffUsd)} top-off` : ""}` : ""}
+              </span>
+            </div>
+          ))}
+          <p className="dim small">
+            {e.at ? `As of ${clock(e.at)}. ` : ""}
+            {CREDIT_HELP}
+          </p>
+        </>
       ) : (
         <>
           {!e.windows.length && <p className="dim small">No reading yet: shown after the next agent run.</p>}

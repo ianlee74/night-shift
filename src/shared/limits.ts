@@ -1,9 +1,13 @@
 // Helpers for showing usage-limit readings, shared by the CLI and the app.
 
 export interface LimitWin {
-  kind: "five_hour" | "weekly" | "weekly_model" | "other";
+  kind: "five_hour" | "weekly" | "weekly_model" | "credit" | "other";
   label?: string;
   usedPct?: number;
+  /** Prepaid credit left, in dollars (kind "credit"). */
+  remainingUsd?: number;
+  /** The account's usual top-off, in dollars (kind "credit"). */
+  topOffUsd?: number;
   resetsAt?: string;
   state: "ok" | "warning" | "limited";
 }
@@ -11,7 +15,7 @@ export interface LimitWin {
 export interface LimitsEntry {
   name: string;
   type: string;
-  kind: "subscription" | "api" | "unknown";
+  kind: "subscription" | "api" | "prepaid" | "unknown";
   at?: number;
   windows: LimitWin[];
   pausedUntil?: string;
@@ -19,23 +23,40 @@ export interface LimitsEntry {
 
 export const LIMITS_HELP = "Numbers come from Claude Code / Codex while they run. Night Shift doesn't ask the vendor between runs, as that uses quota.";
 
+export const CREDIT_HELP = "Credit left is read from TypeSafe with each status check (every few minutes), as a share of the account's Top-off amount.";
+
+export type Tone = "green" | "amber" | "red" | "black";
+
+export function usd(n: number): string {
+  return `$${n.toFixed(2)}`;
+}
+
+/** A credit window from the dollars left and the top-off: used% is rounded and clamped to 0-100. */
+export function creditWindow(remainingUsd: number, topOffUsd: number): LimitWin {
+  const top = topOffUsd > 0 ? topOffUsd : 25;
+  const usedPct = Math.min(100, Math.max(0, Math.round(100 - (remainingUsd / top) * 100)));
+  return remainingUsd <= 0 ? { kind: "credit", remainingUsd, topOffUsd: top, usedPct: 100, state: "limited" } : { kind: "credit", remainingUsd, topOffUsd: top, usedPct, state: "ok" };
+}
+
 export function windowName(w: LimitWin): string {
+  if (w.kind === "credit") return "credit";
   if (w.kind === "five_hour") return "5-hour";
   if (w.kind === "weekly") return "weekly";
   if (w.kind === "weekly_model") return `weekly ${w.label ?? "model"}`;
   return w.label ?? "other";
 }
 
-/** green under 70%, amber from 70% or a warning, red from 90% or when limited. */
-export function windowTone(w: LimitWin): "green" | "amber" | "red" {
-  if (w.state === "limited" || (w.usedPct ?? 0) >= 90) return "red";
+/** green under 70%, amber from 70% or a warning, red from 90%, black when the limit is reached. */
+export function windowTone(w: LimitWin): Tone {
+  if (w.state === "limited" || (w.usedPct ?? 0) >= 100) return "black";
+  if ((w.usedPct ?? 0) >= 90) return "red";
   if (w.state === "warning" || (w.usedPct ?? 0) >= 70) return "amber";
   return "green";
 }
 
-const TONES = ["green", "amber", "red"] as const;
-export function worstTone(ws: LimitWin[]): "green" | "amber" | "red" {
-  return ws.reduce<"green" | "amber" | "red">((t, w) => (TONES.indexOf(windowTone(w)) > TONES.indexOf(t) ? windowTone(w) : t), "green");
+const TONES: Tone[] = ["green", "amber", "red", "black"];
+export function worstTone(ws: LimitWin[]): Tone {
+  return ws.reduce<Tone>((t, w) => (TONES.indexOf(windowTone(w)) > TONES.indexOf(t) ? windowTone(w) : t), "green");
 }
 
 export function clock(iso: string | number, now = Date.now()): string {
@@ -80,6 +101,10 @@ export function countdown(ms: number): string {
 
 /** What one window says, as text: "5-hour 62% (resets 15:00)", "weekly near the limit", "5-hour limited until 15:00". */
 export function windowText(w: LimitWin): string {
+  if (w.kind === "credit") {
+    if (w.state === "limited" || (w.remainingUsd ?? 1) <= 0) return "credit used up";
+    return `credit ${usd(w.remainingUsd ?? 0)} left${w.topOffUsd ? ` of $${w.topOffUsd}` : ""}${w.usedPct !== undefined ? ` (${w.usedPct}% used)` : ""}`;
+  }
   const resets = w.resetsAt ? clock(w.resetsAt) : "";
   if (w.usedPct !== undefined && w.state !== "limited") return `${windowName(w)} ${w.usedPct}%${resets ? ` (resets ${resets})` : ""}`;
   if (w.state === "limited") return `${windowName(w)} limited${resets ? ` until ${resets}` : ""}`;
@@ -88,6 +113,10 @@ export function windowText(w: LimitWin): string {
 
 export function limitsLine(id: string, e: LimitsEntry): string {
   if (e.kind === "api") return `${id}: no 5-hour or weekly limits (pay as you go)`;
+  if (e.kind === "prepaid") {
+    if (!e.windows.length) return `${id}: no credit reading yet; shown after the next status check`;
+    return `${id}: ${e.windows.map(windowText).join(", ")}${e.at ? `, as of ${clock(e.at)}` : ""}`;
+  }
   const paused = e.pausedUntil ? `; paused until ${clock(e.pausedUntil)}` : "";
   if (!e.windows.length) return `${id}: no reading yet; shown after the next agent run${paused}`;
   return `${id}: ${e.windows.map(windowText).join(", ")}${e.at ? `, as of ${clock(e.at)}` : ""}${paused}`;

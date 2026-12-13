@@ -142,11 +142,12 @@ opens Projects (with the New project form when there are none). Use the arrow ke
 project chosen, its name also shows after the page title, for example "Work · Acme". Under the
 avatar are Home, Projects, Work, Pipelines and Spend; Settings and Help sit at the bottom. The open section
 is highlighted. On Work, an amber count shows how many items are waiting for you.
-Above Settings, **AI limits** shows each Claude Code or Codex subscription account as a coloured
-dot (green under 70% used, amber from 70%, red from 90% or when limited; grey with no reading yet). It shows
+Above Settings, **AI limits** shows each Claude Code or Codex subscription account, and each TypeSafe.ai
+account's prepaid credit, as a coloured dot (green under 70% used, amber from 70%, red from 90%, black
+when the limit is reached or the credit is used up; grey with no reading yet). It shows
 the three most used accounts, then **+N more**; API-key accounts aren't listed, and with none it is
 hidden. Hover a dot for the account's **5h** (5-hour) and **wk** (weekly) limits, reset times and
-how old the reading is; click it to open that account in Settings → AI → Accounts & models, which
+how old the reading is (a TypeSafe account shows the credit left in dollars, **$**); click it to open that account in Settings → AI → Accounts & models, which
 shows the full bars.
 
 When every AI account is held by a usage limit or spend cap, a red **AI paused · resumes in …**
@@ -1952,6 +1953,9 @@ boundary); job choices and chains stay global.
   again** on Home (or restart Night Shift).
 - `openai` (OpenAI): by API key; structured answers and image generation; no agent runs.
 - `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
+  It is prepaid, so it has no 5-hour or weekly limits; set **Top-off amount (USD)** (default 25) to
+  how much you usually add, and Night Shift shows the credit left as a share of it (see **Usage
+  limits** below). Night Shift only displays it: a low or empty balance never pauses the account.
 
 The list shows each account with what holds it (**Paused: usage limit**, **Over its budget**,
 **Signed out**) or what it has cost today, and for a subscription account its latest usage, e.g.
@@ -1963,7 +1967,10 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   (**5-hour**, **weekly**, and a weekly per-model one such as Opus when the vendor reports it)
   with the percent used, the reset time (and how long from now) and its state (**OK**, **Near the
   limit**, **Limited**), then when the reading is from. Green is under 70%, amber from 70% or when
-  the vendor warns, red from 90% or when limited. A window past its reset shows as 0%. When the account is
+  the vendor warns, red from 90%, and black when the limit is reached (limited, or 100%). A TypeSafe.ai
+  account shows one **Credit left** bar instead: the dollars left of the top-off, read from TypeSafe
+  with each status check (every few minutes) and on **Check sign-in**, with the same colours; it is
+  black and **Used up** at $0, and the list line adds the credit left. A window past its reset shows as 0%. When the account is
   paused there is **Lift the pause**. When every account is paused, the title bar shows **AI paused
   · resumes in …** (see "The window"). A usage limit adds a **Usage limit** window (Limited, until
   the reset time the vendor gave); it goes away at that time, when you lift the pause (**Lift the

@@ -66,7 +66,9 @@ export function AccountsView({ initial }: { initial?: string }) {
     const w = m && m.kind === "subscription" ? mainWindows(m) : null;
     const pct = (x?: { usedPct?: number }) => (x?.usedPct !== undefined ? `${x.usedPct}%` : null);
     const lim = [pct(w?.five) && `5h ${pct(w?.five)}`, pct(w?.week) && `wk ${pct(w?.week)}`].filter(Boolean).join(" · ");
-    return { text: `${p.type}${lim ? ` · ${lim}` : ""}${t?.usd ? ` · ${money(t.usd)} today` : ""}`, bad: false };
+    const cw = m?.kind === "prepaid" ? m.windows.find((x) => x.kind === "credit") : undefined;
+    const credit = cw ? (cw.state === "limited" ? "credit used up" : `${money(cw.remainingUsd ?? 0)} left`) : "";
+    return { text: `${p.type}${lim ? ` · ${lim}` : ""}${credit ? ` · ${credit}` : ""}${t?.usd ? ` · ${money(t.usd)} today` : ""}`, bad: false };
   };
 
   if (adding) {

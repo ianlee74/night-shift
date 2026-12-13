@@ -27,6 +27,7 @@ import { fillSample, SAMPLES } from "../core/samples.js";
 import { ExportRefused, ProjectFileError, exportProject, planImport, rewriteImport, type Need } from "../core/project-export.js";
 import { atLeast } from "../core/projects.js";
 import { freeId } from "../shared/ids.js";
+import { creditWindow } from "../shared/limits.js";
 import { itemRef, normRef, safeJson } from "../shared/reference.js";
 import type { SampleAdded, SampleInfo } from "../shared/samples.js";
 import { seedWorkspace, type SeedPipeline, type Workspace } from "../shared/workspace.js";
@@ -775,7 +776,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "provider.limits": {
       access: "read",
       summary:
-        "Each AI account's usage-limit windows (5-hour, weekly) as last read from Claude Code / Codex during an agent run: {name, type, kind: subscription|api|unknown, at, windows[{kind, label, usedPct, resetsAt, state}], pausedUntil}. API-key accounts have no windows. Night Shift never asks the vendor between runs.",
+        "Each AI account's usage-limit windows (5-hour, weekly) as last read from Claude Code / Codex during an agent run: {name, type, kind: subscription|api|prepaid|unknown, at, windows[{kind, label, usedPct, resetsAt, state, remainingUsd, topOffUsd}], pausedUntil}. API-key accounts have no windows. Subscription windows come from Claude Code / Codex during an agent run (Night Shift never asks the vendor between runs); a prepaid TypeSafe account has one credit window, read from TypeSafe on each status check.",
       run: (a: { name?: string }) =>
         Object.fromEntries(
           s
@@ -783,8 +784,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             .filter((p) => !a.name || p.id === resolve("provider", a.name))
             .map((p) => {
               const auth = (p.config as { auth?: string } | undefined)?.auth;
-              const kind = p.type === "claude-code" || p.type === "codex" ? (auth === "api_key" ? "api" : "subscription") : p.type === "anthropic" || p.type === "openai" || p.type === "typesafe" ? "api" : "unknown";
+              const kind = p.type === "claude-code" || p.type === "codex" ? (auth === "api_key" ? "api" : "subscription") : p.type === "anthropic" || p.type === "openai" ? "api" : p.type === "typesafe" ? "prepaid" : "unknown";
               const lim = kind === "api" ? null : e.ai.limitsOf(p.id);
+              if (lim && kind === "prepaid") {
+                const top = Number((p.config as { topOffUsd?: number } | undefined)?.topOffUsd ?? 25);
+                lim.windows = lim.windows.map((w) => (w.kind === "credit" && typeof w.remainingUsd === "number" ? creditWindow(w.remainingUsd, top) : w));
+              }
               const paused = e.ai.pausedUntil(p.id);
               return [p.id, { name: p.name, type: p.type, kind, ...(lim ? { at: lim.at } : {}), windows: lim?.windows ?? [], ...(paused ? { pausedUntil: new Date(paused).toISOString() } : {}) }];
             }),

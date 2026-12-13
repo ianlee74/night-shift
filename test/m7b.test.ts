@@ -162,6 +162,23 @@ describe("TypeSafe provider", () => {
     ]);
   });
 
+  it("reads the credit left without ever failing the status check", async () => {
+    expect((typesafe.configSchema!(z).parse({}) as { topOffUsd: number }).topOffUsd).toBe(25);
+    const models = { models: [{ name: "jev-latest" }] };
+    const make = async (credit: () => { status?: number; body: unknown }) => {
+      const f = await fake((r) => (r.url === "/v1/models" ? { body: models } : credit()));
+      return (await typesafe.create(ctxOf(typesafe.configSchema!(z).parse({ baseUrl: f.url })))) as ProviderImpl;
+    };
+    const ok = await make(() => ({ body: { credits_remaining_usd: 12.4 } }));
+    expect((await ok.status!()).limits).toEqual([{ kind: "credit", remainingUsd: 12.4, state: "ok" }]);
+    const nested = await make(() => ({ body: { data: { credits_remaining_usd: 0 } } }));
+    expect((await nested.status!()).limits).toEqual([{ kind: "credit", remainingUsd: 0, state: "limited" }]);
+    for (const c of [{ status: 404, body: {} }, { status: 500, body: {} }, { body: { other: 1 } }]) {
+      const st = await (await make(() => c)).status!();      expect(st.ok).toBe(true);
+      expect(st.limits).toBeUndefined();
+    }
+  });
+
   it("reports validation details", async () => {
     const f = await fake(() => ({ status: 422, body: { detail: [{ loc: ["body", "model"], msg: "unknown model", type: "value_error" }] } }));
     const p = (await typesafe.create(ctxOf(typesafe.configSchema!(z).parse({ baseUrl: f.url, model: "nope" })))) as ProviderImpl;

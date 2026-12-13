@@ -639,6 +639,12 @@ also gets the one its provider's Default model / Model for questions / Default i
   Night Shift resumes the same session (`--resume`; after a restart, once you answer Retry); when the build is reached again (a rework),
   it resumes with your `{feedback}`. Transcripts are appended under `<home>/transcripts/`.
 - **Usage limits (display only):**
+  - TypeSafe credit: the `typesafe` provider's `status()` reads `credits_remaining_usd` from its
+    balance endpoint (`TYPESAFE_CREDIT_PATH`, unconfirmed) and returns a `credit` `LimitWindow` in
+    dollars; a failed read leaves `ok: true`. `checkStatus` stores it with `noteLimits`; the percent
+    is derived at read time by `creditWindow(remaining, topOffUsd)` (shared/limits.ts), so a top-off
+    change applies at once. `provider.limits` reports `kind: "prepaid"`. Credit never pauses an account.
+  - Tones: green < 70%, amber ≥ 70%, red ≥ 90%, black when `state` is `limited` or used is 100%.
   - Claude Code's stream carries `rate_limit_event` lines with `rate_limit_info`:
     `status` (`allowed`, `allowed_warning`, else limited), `rateLimitType` (`five_hour`,
     `seven_day`, `seven_day_opus`, `seven_day_sonnet`), `resetsAt` (Unix seconds) and sometimes

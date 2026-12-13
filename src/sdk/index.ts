@@ -469,9 +469,13 @@ export interface AskResult {
   sessionId?: string;
 }
 
-/** One usage-limit window of a subscription (e.g. the 5-hour or weekly limit). */
+/** One usage-limit window of a subscription (e.g. the 5-hour or weekly limit), or an account's prepaid credit. */
 export interface LimitWindow {
-  kind: "five_hour" | "weekly" | "weekly_model" | "other";
+  kind: "five_hour" | "weekly" | "weekly_model" | "credit" | "other";
+  /** Prepaid credit left in dollars (kind "credit"). */
+  remainingUsd?: number;
+  /** The account's top-off in dollars; Night Shift fills it in when it shows the credit. */
+  topOffUsd?: number;
   /** For `weekly_model` (e.g. "Opus") and `other`. */
   label?: string;
   /** 0-100; set only when the vendor reports it. */
@@ -613,7 +617,7 @@ export interface ProviderStatus {
   detail?: string;
   /** Usage limit or spend cap reached; no calls until this time. */
   pausedUntil?: string;
-  /** Latest reading of the subscription's limit windows (added by Night Shift, not by providers). */
+  /** Latest reading of the account's limit windows. A provider's status() may return these (prepaid credit); Night Shift stores them and adds the others. */
   limits?: LimitWindow[];
   /** ISO time of that reading. */
   limitsAt?: string;

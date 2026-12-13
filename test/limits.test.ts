@@ -1,6 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { limitOf } from "../src/providers/claude-code.js";
-import { allPaused, countdown, limitsLine, usedScore, windowTone, worstTone, type LimitsEntry } from "../src/shared/limits.js";
+import { allPaused, countdown, creditWindow, limitsLine, usedScore, windowText, windowTone, worstTone, type LimitsEntry } from "../src/shared/limits.js";
+
+describe("credit windows", () => {
+  it("derives used% from the top-off", () => {
+    expect(creditWindow(25, 25)).toMatchObject({ usedPct: 0, state: "ok" });
+    expect(creditWindow(12.5, 25).usedPct).toBe(50);
+    expect(windowTone(creditWindow(5, 25))).toBe("amber");
+    expect(creditWindow(5, 25).usedPct).toBe(80);
+    expect(creditWindow(2, 25).usedPct).toBe(92);
+    expect(windowTone(creditWindow(2, 25))).toBe("red");
+    for (const r of [0, -1]) expect(creditWindow(r, 25)).toMatchObject({ usedPct: 100, state: "limited" });
+    expect(windowTone(creditWindow(0, 25))).toBe("black");
+    expect(creditWindow(40, 25).usedPct).toBe(0);
+  });
+  it("words it", () => {
+    expect(windowText(creditWindow(12.4, 25))).toBe("credit $12.40 left of $25 (50% used)");
+    expect(windowText(creditWindow(0, 25))).toBe("credit used up");
+    expect(limitsLine("t", { name: "T", type: "typesafe", kind: "prepaid", windows: [] })).toBe("t: no credit reading yet; shown after the next status check");
+    expect(limitsLine("t", { name: "T", type: "typesafe", kind: "prepaid", windows: [creditWindow(12.4, 25)] })).toContain("credit $12.40 left");
+  });
+});
 
 describe("limitOf", () => {
   it("maps the window types", () => {
@@ -26,9 +46,11 @@ describe("limit display helpers", () => {
     expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 70 })).toBe("amber");
     expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 89 })).toBe("amber");
     expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 90 })).toBe("red");
-    expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 100 })).toBe("red");
+    expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 99 })).toBe("red");
+    expect(windowTone({ kind: "five_hour", state: "ok", usedPct: 100 })).toBe("black");
     expect(windowTone({ kind: "five_hour", state: "warning" })).toBe("amber");
-    expect(windowTone({ kind: "five_hour", state: "limited" })).toBe("red");
+    expect(windowTone({ kind: "five_hour", state: "limited" })).toBe("black");
+    expect(worstTone([{ kind: "five_hour", state: "ok", usedPct: 95 }, { kind: "weekly", state: "limited" }])).toBe("black");
   });
   it("takes the worst tone", () => {
     expect(worstTone([{ kind: "five_hour", state: "ok", usedPct: 50 }, { kind: "weekly", state: "ok", usedPct: 92 }])).toBe("red");

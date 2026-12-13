@@ -32,8 +32,16 @@ export function withTypeSafeVersions(listed: ModelInfo[], page: TypeSafeModels, 
   return out;
 }
 
+/**
+ * TypeSafe's account balance endpoint (GET). Unconfirmed from here: the docs weren't reachable when
+ * this was written, so check it against docs.typesafe.ai/api. A wrong path just means no credit
+ * indicator; it never makes the account look signed out.
+ */
+export const TYPESAFE_CREDIT_PATH = "/v1/account";
+
 interface Cfg {
   baseUrl: string;
+  topOffUsd?: number;
   model?: string;
 }
 
@@ -88,6 +96,12 @@ export default defineProvider({
         .default("https://api.typesafe.ai")
         .describe("The web address Night Shift sends requests to. Leave empty to use TypeSafe's own service; change it only to go through a proxy or gateway.")
         .meta({ title: "Service address" }),
+      topOffUsd: z
+        .number()
+        .positive()
+        .default(25)
+        .describe("How much you usually add to your TypeSafe credit. Night Shift shows the credit left as a share of this.")
+        .meta({ title: "Top-off amount (USD)" }),
       /** Used when model routing doesn't name one, e.g. an alias the vendor lists. */
       model: z
         .string()
@@ -131,6 +145,26 @@ export default defineProvider({
       return withTypeSafeVersions(listed, read ?? TYPESAFE_MODELS_COPY, read ? "vendor" : "built-in");
     }
 
+    let creditLogged = false;
+    /** Credit left in dollars, or undefined if it can't be read. Never throws. */
+    async function readCredit(): Promise<number | undefined> {
+      try {
+        const r = await callJson<any>({ name: ctx.name, url: base + TYPESAFE_CREDIT_PATH, key: await ctx.secret("apiKey"), method: "GET", log: ctx.log, timeoutMs: 20_000 });
+        for (const o of [r, r?.data, r?.credits, r?.account]) {
+          const v = o?.credits_remaining_usd;
+          const n = typeof v === "string" ? Number(v) : v;
+          if (typeof n === "number" && Number.isFinite(n)) return n;
+        }
+        return undefined;
+      } catch (e) {
+        if (!creditLogged) {
+          creditLogged = true;
+          ctx.log(`${ctx.name}: couldn't read the credit balance: ${(e as Error).message}`);
+        }
+        return undefined;
+      }
+    }
+
     return {
       listModels,
       canAsk: (s) => plan(s) !== null,
@@ -162,7 +196,8 @@ export default defineProvider({
       async status() {
         try {
           const n = (await listModels()).length;
-          return { ok: true, detail: `${n} models available` };
+          const left = await readCredit();
+          return { ok: true, detail: `${n} models available`, ...(left === undefined ? {} : { limits: [{ kind: "credit" as const, remainingUsd: left, state: left <= 0 ? ("limited" as const) : ("ok" as const) }] }) };
         } catch (e) {
           return { ok: false, detail: (e as Error).message };
         }
