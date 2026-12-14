@@ -519,6 +519,11 @@ h3 {
   object-fit: cover;
   flex: none;
 }
+.proj-opt-glyph {
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+}
 .proj-avatar.has {
   color: var(--text);
   border-color: var(--accent);
