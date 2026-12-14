@@ -624,9 +624,17 @@ export function apiUsage(e: Engine, a: ApiUsageArgs): ApiUsage {
 
   // ── breakdown ──
   const groups = new Map<string, ApiRow[]>();
+  const add = (k: string, r: ApiRow) => groups.set(k, [...(groups.get(k) ?? []), r]);
   for (const r of rows) {
-    const k = keyOf(r, by);
-    groups.set(k, [...(groups.get(k) ?? []), r]);
+    // A counted row can hold both outcomes: split it into its ok and failed calls, sharing its time.
+    if (by === "outcome" && !r.exact) {
+      const okN = r.n - r.failed;
+      const per = r.n ? r.ms / r.n : 0;
+      if (okN > 0) add("ok", { ...r, n: okN, failed: 0, ms: per * okN });
+      if (r.failed > 0) add("failed", { ...r, n: r.failed, ms: per * r.failed });
+      continue;
+    }
+    add(keyOf(r, by), r);
   }
   const labelOf = (k: string) => {
     if (by === "connection") return connectors.get(k)?.name ?? `${k} (removed)`;

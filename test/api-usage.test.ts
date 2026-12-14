@@ -58,8 +58,8 @@ const call = (e: Engine, at: number, connector: string, tool: string, ok: boolea
   if (pipeline) {
     work = Number(
       e.store.db
-        .prepare("INSERT INTO work (title, pipeline, stage, origin_connector, origin_ref, created_at, updated_at) VALUES ('t', ?, 'done', 'acct', ?, ?, ?)")
-        .run(pipeline, `r${at}${tool}`, at, at).lastInsertRowid,
+        .prepare("INSERT INTO work (title, pipeline, stage, origin_connector, origin_ref, created_at, updated_at, stage_since) VALUES ('t', ?, 'done', 'acct', ?, ?, ?, ?)")
+        .run(pipeline, `r${at}${tool}`, at, at, at).lastInsertRowid,
     );
   }
   e.store.db
