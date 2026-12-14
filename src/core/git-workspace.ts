@@ -188,7 +188,7 @@ export async function pushBranch(ws: GitWorkspace): Promise<{ head: string; crea
   let merged = false;
   // Someone else pushed to a shared branch meanwhile (a reviewer's edit, another stage): merge theirs in and push again. Never force.
   if (p.code !== 0 && ws.shared && /rejected|fetch first|non-fast-forward/i.test(p.stderr)) {
-    await git(ws.dir, ["fetch", "--quiet", "origin", `refs/heads/${ws.branch}:refs/remotes/origin/${ws.branch}`]);
+    await git(ws.dir, ["fetch", "--quiet", "origin", `+refs/heads/${ws.branch}:refs/remotes/origin/${ws.branch}`]);
     const m = await run("git", ["-C", ws.dir, "merge", "--no-edit", `origin/${ws.branch}`], { timeoutMs: 120_000 });
     if (m.code !== 0) {
       await run("git", ["-C", ws.dir, "merge", "--abort"], { timeoutMs: 60_000 });
@@ -200,6 +200,14 @@ export async function pushBranch(ws: GitWorkspace): Promise<{ head: string; crea
   if (p.code !== 0) throw new Error(`git push failed: ${p.stderr.trim().slice(0, 300)}`);
   const head = (await git(ws.dir, ["rev-parse", "HEAD"])).trim();
   return { head, created: !existed, ...(ws.shared ? { merged, from } : {}) };
+}
+
+/** The head of a branch on the remote, or null when the remote doesn't have it. */
+export async function remoteHead(checkout: string, branch: string): Promise<string | null> {
+  if (!safeBranch(branch)) throw new Error("unsafe branch name");
+  const ls = await run("git", ["-C", checkout, "ls-remote", "--heads", "origin", `refs/heads/${branch}`], { timeoutMs: 60_000 });
+  if (ls.code !== 0) throw new Error(`git ls-remote failed in ${checkout}: ${ls.stderr.trim().slice(0, 300)}`);
+  return ls.stdout.trim().split(/\s+/)[0] || null;
 }
 
 /**

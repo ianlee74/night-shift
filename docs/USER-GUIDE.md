@@ -1188,12 +1188,14 @@ An action is the only kind of step that writes. **Does**:
   it. A test item writes too (its entries are tagged "test"). **Cancel** doesn't undo it: the log is history.
   A text that comes out empty fails the step.
 - **Cancel other items for this reference** (`function: cancel-items-for-ref`): cancels every
-  other open item of the pipeline's project with the same source reference, in any of its
-  pipelines, as if you'd cancelled each one (each with its own undo; commits on a shared branch are
-  kept). **Reference (optional)** (`input: {ref: ...}`, templates allowed) picks another reference;
-  empty, it's this item's own source, such as its GitHub issue. The item running it is never
-  cancelled, and done or already cancelled items are left alone. It writes `cancelled` (the item
-  ids) and leaves by `done`. Use it to start an issue over: a trigger on a "reset" label, then this
+  other open item of the pipeline's project that came from the same source reference (case
+  ignored; items that only link to it are left alone), in any of its pipelines, as if you'd
+  cancelled each one (each with its own undo; commits on a shared branch are kept). **Reference
+  (optional)** (`input: {ref: ...}`, templates allowed) picks another reference; empty, it's this
+  item's own source, such as its GitHub issue. The item running it is never cancelled, and done or
+  already cancelled items are left alone. It waits until those items have finished undoing, so the
+  steps after it can't be undone by them, then writes `cancelled` (the item ids) and leaves by
+  `done`. Use it to start an issue over: a trigger on a "reset" label, then this
   step, then actions that delete the shared branch, close its pull request and take the labels off.
 - A function from an installed module.
 
@@ -1428,9 +1430,14 @@ with fields, such as `sdlc/issue-{data.number}`:
 - **Pushing:** if someone pushed to the branch meanwhile (a reviewer, another stage), `git-push`
   fetches it and merges it in, then pushes again; it never forces. If the merge conflicts, the
   step fails and says so.
-- **Cancelling:** the item that first pushed the branch (it made it) deletes it when cancelled.
-  Any other item keeps its commits unless you tick **Revert my commits** (see **Cancel…** under
-  [An item's page](#an-items-page)).
+- **Never the default branch:** a shared branch that comes out as the repo's default branch fails
+  the step; agents never push to it directly.
+- **Cancelling:** the item that first pushed the branch (it made it) deletes it when cancelled,
+  but only while the branch is still at that item's own last push. If anyone else pushed to it
+  since, it's kept, and the timeline says so. Any other item keeps its commits unless you tick
+  **Revert my commits** (see **Cancel…** under [An item's page](#an-items-page)).
+- **Which worktree `git-push` pushes:** the item's worktree that's still there, so a later AI Work
+  step that took the branch again pushes its own work.
 
 **Following a pull request:** use a monitor on `get_pr` (see Monitor above). **Merging** is a
 `merge_pr` action; put an Ask me before it to approve each merge. `merge_pr` merges only when

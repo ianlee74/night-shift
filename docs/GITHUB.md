@@ -264,7 +264,11 @@ works in a git worktree (`src/core/git-workspace.ts`):
   hold one local branch; `GitWorkspace` gets `shared`, `local` and `start` (HEAD at creation, what
   the no-change count is measured from). **Lease:** before making one, the engine waits (`{kind:
   "wait", sec: 60}`) while another item has an open worktree of the same repo and branch
-  (`openWorktrees`) or is making one (`takingBranches`, held in memory until the worktree is saved).
+  (`openWorktrees`, items in a live stage only) or is making one (`takingBranches`, held in memory
+  from just before the worktree is made until it's saved). A branch that resolves to the repo's
+  default branch is refused. `addWorktree` decides whether the branch exists with `ls-remote`,
+  fetches it explicitly (`+refs/heads/B:refs/remotes/origin/B`) and drops a stale tracking ref when
+  the remote no longer has it. `git-push` pushes the item's worktree that still exists.
   `git-push` merges in a remote that moved, removes the clean worktree to release the lease, and
   records either the branch delete (it created it) or an optional `night-shift:revert-pushed`
   undo of `from..head` (see SPEC.md, "Running").

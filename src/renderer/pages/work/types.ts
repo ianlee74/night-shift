@@ -62,7 +62,7 @@ export interface Link {
   title?: string;
   role?: string;
   created?: boolean;
-  undo?: unknown;
+  undo?: { optional?: boolean } | null;
   undone?: boolean;
 }
 

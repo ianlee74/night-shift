@@ -268,6 +268,11 @@ question) always comes to Needs you; only a function or script that returns the 
     (`work.cancel {revert}`, `ns work cancel --revert`, the dialog's **Revert my commits**):
     `revertPushed` makes a worktree of the remote branch, reverts `from..to`'s non-merge commits
     newest first and pushes, never forcing;
+  - a shared branch `git-push` created: `night-shift:delete-shared-branch` with the item's last
+    pushed `head` (updated on each later push of its own while the remote is still at the previous
+    one); the undo runs `delete_branch` only when `ls-remote` still shows that head, else it keeps
+    the branch and says so. `runUndo` is the one place internal and connector undos run (also for
+    a late write, where optional undos are skipped);
   - a write whose result returns `undo` hints (the folder connector, keeping the earlier file in
     `.night-shift/trash`);
   - what a module function recorded with `ctx.created`.
@@ -692,7 +697,7 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
 | `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
 | `git-push` | action | Pushes the branch a git build made, never forcing. A branch with no commits beyond `origin/<base>` isn't pushed: the step returns `{kind: "end"}` and that branch of the item ends without following a line. On a shared branch "nothing to push" is against `origin/<branch>`, a rejected push fetches and merges `origin/<branch>` (`--no-edit`) and pushes again (a conflicting merge is aborted and fails the step), and after the push the worktree is removed when clean, releasing the lease. |
-| `cancel-items-for-ref` | action | `store.listWork({ref})` (input `ref`, template, else the item's `origin_ref`), keeps the project's items other than this one that aren't done or cancelled, and `cancel`s each (plain cancel, so shared-branch commits are kept). Writes `cancelled` (ids); leaves by `done`. |
+| `cancel-items-for-ref` | action | `store.listWork({ref})` (input `ref`, template, else the item's `origin_ref`), keeps the project's items other than this one whose `origin_ref` matches (`refStringMatches`, case ignored), and `cancel`s those not done or cancelled (plain cancel, so shared-branch commits are kept). Returns `{kind: "wait", sec: 10}` while any of them is in `cancelling` (undo not finished), then writes `cancelled` (ids, kept in item state across the waits) and leaves by `done`. |
 | `mark-blocked` | action | For items a `blockable` connector's trigger took: optionally `link_issues` (`blocked_by`), then reads `impl.blockers(ref)`; open blockers set the `seen` marker and output `blocked`, else `not blocked`. |
 
 **Samples** (`samples/*.yaml`, `src/core/samples.ts`, `ns example list|show|add`): one pipeline file

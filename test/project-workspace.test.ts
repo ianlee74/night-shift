@@ -522,7 +522,7 @@ describe("a project's workspace in the engine", () => {
         running: true,
         retries: [],
         triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "sdlc:reset" }, intervalSec: 3600 }],
-        steps: [{ id: "cancel", name: "Cancel all", kind: "action", function: "cancel-items-for-ref", input: { ref } }],
+        steps: [{ id: "cancel", name: "Cancel all", kind: "action", function: "cancel-items-for-ref", input: { ref: ref.toUpperCase() } }],
         edges: [{ from: "in", to: "cancel" }],
       }),
     });
@@ -533,6 +533,103 @@ describe("a project's workspace in the engine", () => {
     expect(t.s.work(a)!.stage).toBe("cancelled");
     expect(t.s.work(r)!.stage).toBe("done");
     expect(JSON.parse(t.s.work(r)!.fields ?? "{}").cancelled).toEqual([a]);
+  });
+
+  /** A pipeline whose agent steps share sdlc/issue-{data.number}, with the given steps after the trigger, in a line. */
+  const sharedLine = async (t: Awaited<ReturnType<typeof setup>>, id: string, steps: Record<string, unknown>[], branch = "sdlc/issue-{data.number}") => {
+    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "push", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt") } }) } });
+    const full = steps.map((x) => (x.kind === "build" ? { mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "github", repo: "org/app", branch }, ...x } : x));
+    await t.call("pipeline.put", {
+      config: PipelineConfig.parse({
+        id,
+        name: id,
+        project: "hl",
+        running: true,
+        retries: [],
+        triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
+        steps: full,
+        edges: full.map((x, i) => ({ from: i ? (full[i - 1]!.id as string) : "in", to: x.id as string })),
+      }),
+    });
+  };
+  const releaseAll = async (t: Awaited<ReturnType<typeof setup>>, pipeline: string, steps: string[]) => {
+    for (const step of steps) (t.e.release({ pipeline, step }), await t.settle());
+  };
+  const remote = (t: Awaited<ReturnType<typeof setup>>, branch: string) => git(t.checkout, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s+/)[0] ?? "";
+
+  it("starts a shared branch from the default branch again once it's deleted, even with a stale tracking ref", async () => {
+    const t = await setup();
+    await sharedLine(t, "s", [
+      { id: "build", name: "Build", kind: "build" },
+      { id: "push", name: "Push", kind: "action", function: "git-push" },
+    ]);
+    t.e.testItem("s", undefined, { title: "First", data: { number: 9 } });
+    await t.settle();
+    await releaseAll(t, "s", ["push"]);
+    expect(remote(t, "sdlc/issue-9")).not.toBe("");
+    // Deleted from another clone: the checkout still has refs/remotes/origin/sdlc/issue-9.
+    const other = path.join(t.home, "other");
+    git(t.home, "clone", "-q", path.join(t.home, "origin.git"), other);
+    git(other, "push", "-q", "origin", "--delete", "sdlc/issue-9");
+    expect(git(t.checkout, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/sdlc/issue-9")).not.toBe("");
+    const b = t.e.testItem("s", undefined, { title: "Again", data: { number: 9 } });
+    await t.settle();
+    await releaseAll(t, "s", ["push"]);
+    git(t.checkout, "fetch", "-q", "origin");
+    expect(git(t.checkout, "show", "origin/sdlc/issue-9:fix.txt")).toBe("fix");
+    // It made the branch this time, so it's the one cancelling would delete.
+    expect(t.e.undoPlan(b).undo).toMatchObject([{ role: "branch" }]);
+  });
+
+  it("lets the same item take its shared branch again after a push, and deletes it on cancel while nobody else pushed", async () => {
+    const t = await setup();
+    await sharedLine(t, "s", [
+      { id: "build", name: "Build", kind: "build" },
+      { id: "push", name: "Push", kind: "action", function: "git-push" },
+      { id: "build2", name: "Build again", kind: "build" },
+      { id: "push2", name: "Push again", kind: "action", function: "git-push" },
+      { id: "check", name: "Check", kind: "ask", question: "OK?", outputs: ["ok"] },
+    ]);
+    const a = t.e.testItem("s", undefined, { title: "Twice", data: { number: 10 } });
+    await t.settle();
+    await releaseAll(t, "s", ["push", "push2"]);
+    git(t.checkout, "fetch", "-q", "origin");
+    expect(git(t.checkout, "show", "origin/sdlc/issue-10:fix.txt")).toBe("fix\nfix");
+    expect(runs.length).toBe(2);
+    expect(t.e.undoPlan(a)).toMatchObject({ undo: [{ role: "branch" }], optional: [] });
+    t.e.cancel(a);
+    await t.settle();
+    // Still at its own last push, so the branch is deleted (through the connection: a fake here).
+    expect(t.s.timeline(a).map((e: any) => e.text)).toContain("Undone: Delete branch sdlc/issue-10 in org/app (if nobody else pushed to it since)");
+  });
+
+  it("keeps a shared branch when the item that made it is cancelled after someone else pushed to it", async () => {
+    const t = await setup();
+    await sharedLine(t, "s", [
+      { id: "build", name: "Build", kind: "build" },
+      { id: "push", name: "Push", kind: "action", function: "git-push" },
+      { id: "check", name: "Check", kind: "ask", question: "OK?", outputs: ["ok"] },
+    ]);
+    const a = t.e.testItem("s", undefined, { title: "Maker", data: { number: 11 } });
+    await t.settle();
+    await releaseAll(t, "s", ["push"]);
+    t.e.testItem("s", undefined, { title: "Adder", data: { number: 11 } });
+    await t.settle();
+    await releaseAll(t, "s", ["push"]);
+    const head = remote(t, "sdlc/issue-11");
+    t.e.cancel(a);
+    await t.settle();
+    expect(remote(t, "sdlc/issue-11")).toBe(head);
+    expect(t.s.timeline(a).map((e: any) => e.text).join("\n")).toMatch(/Kept sdlc\/issue-11: others pushed to it after this item/);
+  });
+
+  it("never lets a shared branch be the default branch", async () => {
+    const t = await setup();
+    await sharedLine(t, "s", [{ id: "build", name: "Build", kind: "build" }], "main");
+    const a = t.e.testItem("s", undefined, { title: "Danger", data: { number: 1 } });
+    await t.settle();
+    expect(runs.length).toBe(0);
+    expect(JSON.stringify(t.s.view(t.s.work(a)!))).toMatch(/the default branch of org\/app: agents never work on it directly/);
   });
 
   it("makes a shared branch's name only from plain fields", async () => {

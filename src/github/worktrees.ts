@@ -53,8 +53,15 @@ export async function addWorktree(opts: {
   const fetch = await run("git", ["-C", opts.checkout, "fetch", "--quiet", "origin"], { timeoutMs: 180_000 });
   if (fetch.code !== 0) throw new Error(`git fetch failed in ${opts.checkout}: ${fetch.stderr.trim().slice(0, 300)}`);
   if (opts.remoteBranch) {
-    const has = await run("git", ["-C", opts.checkout, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${opts.remoteBranch}`], { timeoutMs: 60_000 });
-    const existed = has.code === 0;
+    // Whether the remote has it now (a tracking ref left from before it was deleted doesn't count).
+    const ls = await run("git", ["-C", opts.checkout, "ls-remote", "--heads", "origin", `refs/heads/${opts.remoteBranch}`], { timeoutMs: 60_000 });
+    if (ls.code !== 0) throw new Error(`git ls-remote failed in ${opts.checkout}: ${ls.stderr.trim().slice(0, 300)}`);
+    const existed = ls.stdout.trim() !== "";
+    const tracking = `refs/remotes/origin/${opts.remoteBranch}`;
+    if (existed) {
+      const f = await run("git", ["-C", opts.checkout, "fetch", "--quiet", "origin", `+refs/heads/${opts.remoteBranch}:${tracking}`], { timeoutMs: 180_000 });
+      if (f.code !== 0) throw new Error(`git fetch failed in ${opts.checkout}: ${f.stderr.trim().slice(0, 300)}`);
+    } else await run("git", ["-C", opts.checkout, "update-ref", "-d", tracking], { timeoutMs: 60_000 });
     const local = opts.localBranch ?? opts.remoteBranch;
     const add = await run("git", ["-C", opts.checkout, "worktree", "add", "--no-track", "-B", local, dir, existed ? `origin/${opts.remoteBranch}` : `origin/${opts.defaultBranch}`], { timeoutMs: 180_000 });
     if (add.code !== 0) throw new Error(`git worktree add failed: ${add.stderr.trim().slice(0, 300)}`);

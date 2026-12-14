@@ -562,7 +562,8 @@ export class Store {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (f.ref) {
-      const v = f.ref;
+      // Every comparison below is on lowercased columns.
+      const v = f.ref.toLowerCase();
       const digits = /^\d+$/.test(v);
       // The same rules as refStringMatches, on a column expression; every value is a bound parameter.
       const tests = (col: string, tag: string | null) => {
@@ -657,6 +658,15 @@ export class Store {
     links.push(link);
     this.update(id, { links: JSON.stringify(links) });
     return links.length - 1;
+  }
+
+  /** Changes a recorded link's undo input (a shared branch's creator pushed again). */
+  setLinkUndoInput(id: number, index: number, input: Record<string, unknown>) {
+    const links = p<Link[]>(this.work(id)!.links, []);
+    const l = links[index];
+    if (!l?.undo) return;
+    links[index] = { ...l, undo: { ...l.undo, input } };
+    this.update(id, { links: JSON.stringify(links) });
   }
 
   /** Marks a created link as undone (cancel). */
