@@ -156,7 +156,7 @@ but doesn't start.
 |---|---|---|
 | `decision` (shown as Decide) | Picks an output. `method: ai` (an LLM prompt chooses from `outputs`, and fills `writes`; task `understand`), `decider` (an AI Decision Maker such as Jev picks one of `outputs` through `ai.decide`, task `decide`; the `prompt` is its question, the item its context; no `writes` or `grants`), `rule` (`rules` of `{if, then}` and an `else`), or `code` (a module function, or a script). | Its `outputs` (rule: each `then` and `else`) |
 | `build` | Shown as **AI Work** in the app. `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`, or any agent step when its project's `worktrees.required` is set: the item's `repo` field or the project's first repo, one worktree shared by the item's such steps), or read only in the project's local checkout of a repo (`workspace: {type: repo, connector, repo?}`: no worktree; Edit/Write reach only a scratch folder of its own outside the repo, the run request's `scratchDir`; git status/diff/log/show/blame allowed; no project shell commands; never asks about making no change). An agent step with `writes` is told to end its reply with those fields as JSON (except those the engine fills in); a reply without them is asked for once more in the same session, then the step fails, and a retry resumes that session. Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
-| `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source`, `git-push` or `mark-blocked`, or a module `function`. `save` keeps fields from the result. | `done` (`mark-blocked`: `blocked` and `not blocked`), plus `rules` and `outputs` |
+| `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source`, `git-push`, `mark-blocked`, `project-log` or `cancel-items-for-ref`, or a module `function`. `save` keeps fields from the result. | `done` (`mark-blocked`: `blocked` and `not blocked`), plus `rules` and `outputs` |
 | `monitor` | Calls a read `tool` (or a module function) every `everySec` (default 600) until a rule picks an output. | Its `rules` and `outputs` |
 | `ask` | Ask me: a `question` to the owner, with an optional `checklist`, `preview` command and the build `session` to chat with or open. `questions` names a field of type `questions` (a list of `{question, options, multiple?}` an AI step wrote); `askMe` tidies it (drops entries with fewer than 2 options, trims, dedupes; at most 10 questions of 8 options) and keeps it with `goOn` in the `ask:<branch>` step state, or logs that it couldn't be read and asks without. The card takes the `goOn` output after a 5 second countdown once every question is answered. `answer` takes `answers: string[][]` (one entry per question, checked against the saved questions) and sets the item fields `answers` and `feedback` (`<question>` newline `→ <a, b>` blocks, then the note). | Its `outputs` are your choices |
 | `join` | Waits for branches. `active`: the ones still running; `all`: every incoming edge (else `incomplete`). | `done`, `incomplete` |
@@ -262,6 +262,12 @@ question) always comes to Needs you; only a function or script that returns the 
   - an action whose tool declares `undo` (GitHub `create_issue` → `close_issue`, `create_pr` →
     `close_pr`, `comment` → `delete_comment`, Slack replies and posts, Freshdesk notes);
   - a reply to source, and a branch `git-push` created (`delete_branch`);
+  - commits `git-push` added to a shared branch another item made: an **optional** undo
+    (`UndoCall.optional`, tool `night-shift:revert-pushed`, done by the engine, not a connector).
+    `undoPlan` lists it under `optional`, and it runs only on `cancel(id, {revert: true})`
+    (`work.cancel {revert}`, `ns work cancel --revert`, the dialog's **Revert my commits**):
+    `revertPushed` makes a worktree of the remote branch, reverts `from..to`'s non-merge commits
+    newest first and pushes, never forcing;
   - a write whose result returns `undo` hints (the folder connector, keeping the earlier file in
     `.night-shift/trash`);
   - what a module function recorded with `ctx.created`.
@@ -685,7 +691,8 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `claude-code`, `codex`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
 | `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
-| `git-push` | action | Pushes the branch a git build made, never forcing. A branch with no commits beyond `origin/<base>` isn't pushed: the step returns `{kind: "end"}` and that branch of the item ends without following a line. |
+| `git-push` | action | Pushes the branch a git build made, never forcing. A branch with no commits beyond `origin/<base>` isn't pushed: the step returns `{kind: "end"}` and that branch of the item ends without following a line. On a shared branch "nothing to push" is against `origin/<branch>`, a rejected push fetches and merges `origin/<branch>` (`--no-edit`) and pushes again (a conflicting merge is aborted and fails the step), and after the push the worktree is removed when clean, releasing the lease. |
+| `cancel-items-for-ref` | action | `store.listWork({ref})` (input `ref`, template, else the item's `origin_ref`), keeps the project's items other than this one that aren't done or cancelled, and `cancel`s each (plain cancel, so shared-branch commits are kept). Writes `cancelled` (ids); leaves by `done`. |
 | `mark-blocked` | action | For items a `blockable` connector's trigger took: optionally `link_issues` (`blocked_by`), then reads `impl.blockers(ref)`; open blockers set the `seen` marker and output `blocked`, else `not blocked`. |
 
 **Samples** (`samples/*.yaml`, `src/core/samples.ts`, `ns example list|show|add`): one pipeline file

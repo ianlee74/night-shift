@@ -68,6 +68,13 @@ live organization in CI; the REST paths and bodies follow Microsoft's api-versio
   branch, `sha` still the head), then completes it with `lastMergeSourceCommit`, deleting the
   source branch and transitioning linked work items, and waits up to five seconds for completion
   (`pending: true` if it hasn't finished).
+- **Ready, auto-merge, checks:** `mark_pr_ready` patches `isDraft: false`. `enable_auto_merge`
+  sets auto-complete (`autoCompleteSetBy` = the connection's user, with `completionOptions`: the
+  merge strategy, deleting the source branch, transitioning work items); `disable_auto_merge` sets
+  it back to the zero GUID. `get_pr`'s `autoMerge` is whether auto-complete is set, and
+  `mergeCommit` is `lastMergeCommit` once completed. `get_checks` resolves the ref to a commit and
+  reads its statuses (`commits/{sha}/statuses`). `update_pr_branch` throws: Azure DevOps has no
+  Update branch, so merge the base in with an AI Work step on the branch.
 - **Branches:** `delete_branch` reads the ref and updates it to forty zeros; never the default.
 - **Labels:** `list_labels` lists the project's tags; PR labels through the PR labels API.
 - **No equivalents:** `co_author` is null (no bot e-mail); `list_comments` gives `canWrite: null`;
