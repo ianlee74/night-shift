@@ -15,6 +15,9 @@ import {
   type StageStat,
   type RunsList,
   type UsageBy,
+  type ApiBy,
+  type ApiTotals,
+  type ApiUsage,
   type UsageSummary,
   type UsageTotals,
   type ProjectSummary,
@@ -460,6 +463,184 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
     .sort((x, y) => y.cost - x.cost || y.runs - x.runs);
 
   return { from, to, totals: totalsOf(rows, from, to), compare, series: { bucket, keys, points }, breakdown };
+}
+
+// ───────────────────────── API usage ─────────────────────────
+
+export interface ApiUsageArgs {
+  from: number;
+  to: number;
+  by?: ApiBy;
+  stack?: "connection" | "pipeline";
+  compare?: "previous" | { from: number; to: number } | null;
+  tzOffsetMin?: number;
+  /** Only this project's pipelines. Calls with no pipeline are left out. */
+  project?: string;
+}
+
+const API_BYS: ApiBy[] = ["connection", "type", "tool", "pipeline", "step", "project", "kind", "access", "outcome"];
+
+interface ApiRow {
+  at: number;
+  connector: string;
+  tool: string;
+  access: string;
+  kind: string;
+  pipeline: string | null;
+  step: string | null;
+  /** How many calls, failures and total ms this row stands for (1 for a tool call). */
+  n: number;
+  failed: number;
+  ms: number;
+  /** Tool calls have their own time; counted rows only an average. */
+  exact: boolean;
+}
+
+/**
+ * Connection API calls over a range: tool calls from `tool_calls`, plus trigger checks and blocker
+ * lookups from the hourly `api_counts`. Never reads input, result or error text. Counted rows sit at
+ * the start of their UTC hour, so for time zones off a whole hour a day bucket can be off by up to 30
+ * minutes for them; their 90th percentile is not known, so it covers tool calls only.
+ */
+export function apiUsage(e: Engine, a: ApiUsageArgs): ApiUsage {
+  const s = e.store;
+  const from = Number(a.from);
+  const to = Number(a.to);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw new Error("A range (from < to, in ms) is needed.");
+  const by: ApiBy = a.by ?? "connection";
+  if (!API_BYS.includes(by)) throw new Error(`by is ${API_BYS.join(", ")}.`);
+  if (a.stack !== undefined && a.stack !== "connection" && a.stack !== "pipeline") throw new Error("stack is connection or pipeline.");
+  const stack = a.stack ?? "connection";
+
+  const only = typeof a.project === "string" && a.project ? new Set(projectPipelines(e, a.project)) : null;
+  const connectors = new Map(s.listConfig("connector").map((c) => [c.id, c]));
+  const pipelineProject = new Map(s.listConfig("pipeline").map((p) => [p.id, p.project]));
+  const projectNames = new Map(s.listConfig("project").map((p) => [p.id, p.name]));
+
+  const rowsIn = (f: number, t: number): ApiRow[] => {
+    const calls = (
+      s.db
+        .prepare(
+          "SELECT t.at, t.connector, t.tool, t.access, t.ok, t.duration_ms, COALESCE(r.pipeline, w.pipeline) AS pipeline, r.step FROM tool_calls t LEFT JOIN step_runs r ON r.id = t.step_run LEFT JOIN work w ON w.id = t.work_id WHERE t.at >= ? AND t.at < ?",
+        )
+        .all(f, t) as { at: number; connector: string; tool: string; access: string; ok: number; duration_ms: number | null; pipeline: string | null; step: string | null }[]
+    ).map<ApiRow>((r) => ({
+      at: r.at,
+      connector: r.connector,
+      tool: r.tool,
+      access: r.access === "write" ? "write" : "read",
+      kind: r.tool === "blockers" ? "Blocker lookup" : "Tool call",
+      pipeline: r.pipeline,
+      step: r.step,
+      n: 1,
+      failed: r.ok ? 0 : 1,
+      ms: r.duration_ms ?? 0,
+      exact: true,
+    }));
+    const counted = (
+      s.db
+        .prepare("SELECT hour, connector, pipeline, trigger, kind, calls, failed, ms_total FROM api_counts WHERE hour >= ? AND hour < ?")
+        .all(Math.floor(f / HOUR) * HOUR, t) as { hour: number; connector: string; pipeline: string; trigger: string; kind: string; calls: number; failed: number; ms_total: number }[]
+    ).map<ApiRow>((r) => ({
+      at: Math.max(r.hour, f),
+      connector: r.connector,
+      tool: r.kind === "poll" ? "poll" : "blockers",
+      access: "read",
+      kind: r.kind === "poll" ? "Trigger check" : "Blocker lookup",
+      pipeline: r.pipeline || null,
+      step: r.trigger ? `trigger: ${r.trigger}` : null,
+      n: r.calls,
+      failed: r.failed,
+      ms: r.ms_total,
+      exact: false,
+    }));
+    return [...calls, ...counted].filter((r) => !only || (r.pipeline !== null && only.has(r.pipeline)));
+  };
+
+  const totalsOf = (rows: ApiRow[]): ApiTotals => {
+    let calls = 0, failed = 0, reads = 0, writes = 0, polls = 0, ms = 0;
+    const times: number[] = [];
+    for (const r of rows) {
+      calls += r.n;
+      failed += r.failed;
+      ms += r.ms;
+      if (r.access === "write") writes += r.n;
+      else reads += r.n;
+      if (r.kind === "Trigger check") polls += r.n;
+      if (r.exact) times.push(r.ms);
+    }
+    times.sort((x, y) => x - y);
+    return { calls, failed, reads, writes, polls, avgMs: calls ? ms / calls : 0, p90Ms: times.length ? pct(times, 0.9) : 0 };
+  };
+
+  const rows = rowsIn(from, to);
+  let compare: ApiUsage["compare"] = null;
+  if (a.compare === "previous") compare = { from: from - (to - from), to: from, totals: totalsOf(rowsIn(from - (to - from), from)) };
+  else if (a.compare && typeof a.compare === "object" && Number(a.compare.to) > Number(a.compare.from)) {
+    const cf = Number(a.compare.from);
+    const ct = Number(a.compare.to);
+    compare = { from: cf, to: ct, totals: totalsOf(rowsIn(cf, ct)) };
+  }
+
+  const keyOf = (r: ApiRow, what: ApiBy): string => {
+    switch (what) {
+      case "connection": return r.connector;
+      case "type": return connectors.get(r.connector)?.type ?? "(removed)";
+      case "tool": return r.tool;
+      case "pipeline": return r.pipeline ?? "No pipeline";
+      case "step": return r.step ?? "(none)";
+      case "project": return (r.pipeline && projectNames.get(pipelineProject.get(r.pipeline) ?? "")) || "No project";
+      case "kind": return r.kind;
+      case "access": return r.access;
+      case "outcome": return r.failed ? "failed" : "ok";
+    }
+  };
+
+  // ── calls over time, stacked ──
+  const bucket: "hour" | "day" = to - from <= 2 * DAY ? "hour" : "day";
+  const size = bucket === "hour" ? HOUR : DAY;
+  const tz = (Number(a.tzOffsetMin) || 0) * 60_000;
+  const startOf = (t: number) => Math.floor((t + tz) / size) * size - tz;
+  const keyTotals = new Map<string, number>();
+  for (const r of rows) keyTotals.set(keyOf(r, stack), (keyTotals.get(keyOf(r, stack)) ?? 0) + r.n);
+  const ranked = [...keyTotals.entries()].sort((x, y) => y[1] - x[1]).map(([k]) => k);
+  const top = new Set(ranked.slice(0, 6));
+  const keys = [...ranked.slice(0, 6), ...(ranked.length > 6 ? ["other"] : [])];
+  const points: ApiUsage["series"]["points"] = [];
+  const index = new Map<number, ApiUsage["series"]["points"][number]>();
+  for (let t = startOf(from), i = 0; t < to && i < 400; t += size, i++) {
+    const p = { start: t, values: {}, failed: 0 };
+    points.push(p);
+    index.set(t, p);
+  }
+  for (const r of rows) {
+    const p = index.get(startOf(r.at));
+    if (!p) continue;
+    const k0 = keyOf(r, stack);
+    const k = top.has(k0) ? k0 : "other";
+    p.values[k] = (p.values[k] ?? 0) + r.n;
+    p.failed += r.failed;
+  }
+
+  // ── breakdown ──
+  const groups = new Map<string, ApiRow[]>();
+  for (const r of rows) {
+    const k = keyOf(r, by);
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const labelOf = (k: string) => {
+    if (by === "connection") return connectors.get(k)?.name ?? `${k} (removed)`;
+    if (by === "pipeline") return k === "No pipeline" ? k : (s.getConfig("pipeline", k)?.name ?? k);
+    return k;
+  };
+  const breakdown = [...groups.entries()]
+    .map(([key, rs]) => {
+      const t = totalsOf(rs);
+      return { key, label: labelOf(key), calls: t.calls, failed: t.failed, reads: t.reads, writes: t.writes, avgMs: t.avgMs, p90Ms: t.p90Ms };
+    })
+    .sort((x, y) => y.calls - x.calls || x.label.localeCompare(y.label));
+
+  return { from, to, totals: totalsOf(rows), compare, series: { bucket, keys, points }, breakdown };
 }
 
 // ───────────────────────── project summary ─────────────────────────

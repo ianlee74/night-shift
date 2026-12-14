@@ -2071,6 +2071,22 @@ default-model settings picked. A provider file with such a list (an import) is m
   provider or failover; the budgets' meters; CSV export.
 - **AI calls:** what is running now, and every recent call with its provider and model, **Why this
   model**, task, work item, step, tokens, cost, time and result, with an agent run's transcript.
+- **API usage:** how pipelines use their connections (GitHub, Azure DevOps, Slack, Freshdesk, folders
+  and third-party modules). It has the same range chips, **Compare to previous**, **Refresh** and
+  **Export CSV**; tiles for **API calls**, **Failed** (with the share of calls), **Reads**,
+  **Writes**, **Trigger checks**, **Average time** and **90th percentile**; **Calls over time**
+  (stacked by connection or pipeline); and a **Breakdown** by connection, type, tool, pipeline, step,
+  kind (tool call, trigger check or blocker lookup), access (read or write) or outcome (and project,
+  when there are projects and none is chosen). A connection that has since been removed shows its id
+  and "(removed)". It shows counts and times only, never error text.
+
+One **API call** here is one operation Night Shift asked a connection for: a tool call (by a step, an
+AI run or the Assistant), a trigger check, or a blocker lookup. It is not an HTTP request: one call
+can make several requests to the service (paging) or none (a shared or cached result), so use it to
+see where activity goes, not as a rate-limit meter. AI calls to providers are on Summary and AI
+calls, not here. Trigger checks and blocker lookups are kept as hourly counts, so they have no
+individual times: the 90th percentile covers tool calls only. Calls with no pipeline (the Assistant,
+a person acting) show as "No pipeline" and are left out when a project is chosen in the side menu.
 
 Where a cost comes from: **from the vendor** (billed), **from the price list** (tokens × the model's price
 in Settings → AI → Accounts & models: yours, else the vendor's), **API-equivalent** (what a subscription's usage would cost at API prices; not

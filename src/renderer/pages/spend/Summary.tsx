@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import type { UsageBy, UsageSummary } from "../../../shared/ui";
-import { Empty, Err, Loading, Toggle } from "../../components";
+import { Empty, Err, Loading } from "../../components";
 import { cls, csv, download, money, tokens, useCall, useNav, useProject } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
+import { Chart, DAY, RangeBar, Stat, isoDay, rangeOf, type Range } from "./shared";
 import "./spend.css";
 
 /**
@@ -10,43 +11,6 @@ import "./spend.css";
  * stacked by pipeline or model; a breakdown table; where each budget stands; CSV export. A "run"
  * is one AI call.
  */
-
-type Range = "today" | "7d" | "30d" | "month" | "custom";
-const RANGES: { id: Range; label: string }[] = [
-  { id: "today", label: "Today" },
-  { id: "7d", label: "7 days" },
-  { id: "30d", label: "30 days" },
-  { id: "month", label: "This month" },
-  { id: "custom", label: "Custom" },
-];
-const DAY = 86_400_000;
-
-const startOfDay = (t: number) => {
-  const d = new Date(t);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
-const isoDay = (t: number) => {
-  const d = new Date(t);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-const parseDay = (s: string) => {
-  const [y, m, d] = s.split("-").map(Number);
-  return new Date(y!, (m ?? 1) - 1, d ?? 1).getTime();
-};
-
-function rangeOf(r: Range, custom: { from: string; to: string }, now: number) {
-  if (r === "today") return { from: startOfDay(now), to: now };
-  if (r === "7d") return { from: startOfDay(now) - 6 * DAY, to: now };
-  if (r === "30d") return { from: startOfDay(now) - 29 * DAY, to: now };
-  if (r === "month") {
-    const d = new Date(now);
-    return { from: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), to: now };
-  }
-  const from = parseDay(custom.from);
-  const to = parseDay(custom.to) + DAY; // the end day is included
-  return { from, to: Math.max(from + 1, to) };
-}
 
 export function Summary({ onCalls }: { onCalls?(): void }) {
   const [range, setRange] = useState<Range>("7d");
@@ -74,42 +38,7 @@ export function Summary({ onCalls }: { onCalls?(): void }) {
 
   return (
     <div className="stack spend">
-      <section className="filters spend-bar">
-        <div className="spend-chips" role="group" aria-label="Range">
-          {RANGES.map((r) => (
-            <button
-              key={r.id}
-              aria-pressed={range === r.id}
-              className={cls("spend-chip", range === r.id && "on")}
-              data-testid={`spend-range-${r.id}`}
-              onClick={() => {
-                setRange(r.id);
-                setNow(Date.now());
-              }}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
-        {range === "custom" && (
-          <>
-            <label>
-              From
-              <input type="date" value={custom.from} onChange={(e) => e.target.value && setCustom({ ...custom, from: e.target.value })} />
-            </label>
-            <label>
-              To
-              <input type="date" value={custom.to} onChange={(e) => e.target.value && setCustom({ ...custom, to: e.target.value })} />
-            </label>
-          </>
-        )}
-        <Toggle on={compare} onChange={setCompare} label="Compare to previous" />
-        <span className="grow" />
-        <button onClick={() => setNow(Date.now())}>Refresh</button>
-        <button onClick={exportCsv} disabled={!u.data}>
-          Export CSV
-        </button>
-      </section>
+      <RangeBar range={range} setRange={setRange} custom={custom} setCustom={setCustom} compare={compare} setCompare={setCompare} refresh={() => setNow(Date.now())} onExport={exportCsv} canExport={!!u.data} />
       <Err error={u.error} />
       {!u.data ? <Loading /> : <Body d={u.data} stack={stack} setStack={setStack} by={by} setBy={setBy} onCalls={onCalls} />}
       <Budgets />
@@ -146,7 +75,7 @@ function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; sta
             </select>
           </label>
         </div>
-        <Chart s={d.series} pipelines={stack === "pipeline"} />
+        <Chart s={d.series} pipelines={stack === "pipeline"} format={(v, digits) => money(v, digits)} aria="Cost over time" empty="No cost recorded in this range." />
       </section>
 
       <section className="card">
@@ -276,120 +205,5 @@ function Budgets() {
         </div>
       )}
     </section>
-  );
-}
-
-function Stat({ label, value, cur, prev, note, lowerIsBetter }: { label: string; value: string; cur?: number; prev?: number; note?: string; lowerIsBetter?: boolean }) {
-  let delta: string | null = null;
-  if (prev !== undefined && cur !== undefined) {
-    if (prev === 0) delta = cur === 0 ? "no change" : "new";
-    else {
-      const pct = ((cur - prev) / Math.abs(prev)) * 100;
-      delta = `${pct >= 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(pct !== 0 && Math.abs(pct) < 10 ? 1 : 0)}% vs previous`;
-    }
-  }
-  void lowerIsBetter;
-  return (
-    <div className="stat">
-      <div className="label">{label}</div>
-      <div className="value">{value}</div>
-      {delta && <div className="delta">{delta}</div>}
-      {note && <div className="delta">{note}</div>}
-    </div>
-  );
-}
-
-const color = (k: string, i: number) => (k === "other" ? "var(--series-other)" : `var(--series-${(i % 6) + 1})`);
-
-function niceMax(v: number) {
-  if (v <= 0) return 1;
-  const p = 10 ** Math.floor(Math.log10(v));
-  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
-  return 10 * p;
-}
-
-/** Stacked bars of cost per bucket (inline SVG), with a hover readout and a legend. `pipelines`: the keys are pipelines, so the legend names each one's project. */
-function Chart({ s, pipelines }: { s: UsageSummary["series"]; pipelines?: boolean }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const W = 760;
-  const H = 220;
-  const L = 52;
-  const B = 22;
-  const T = 8;
-  const n = s.points.length;
-  const totals = s.points.map((p) => s.keys.reduce((a, k) => a + (p.values[k] ?? 0), 0));
-  const max = niceMax(Math.max(0, ...totals));
-  if (!n || totals.every((x) => x === 0)) return <Empty>No cost recorded in this range.</Empty>;
-  const bw = (W - L - 4) / n;
-  const barW = Math.max(1, Math.min(36, bw - 3));
-  const y = (v: number) => T + (H - T - B) * (1 - v / max);
-  const fmtX = (t: number) => (s.bucket === "hour" ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric" }) : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
-  const labelEvery = Math.max(1, Math.ceil(n / 10));
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
-  const h = hover !== null ? s.points[hover] : null;
-  return (
-    <div>
-      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Cost over time" onMouseLeave={() => setHover(null)}>
-        {ticks.map((v) => (
-          <g key={v}>
-            <line className={v === 0 ? "baseline" : "gridline"} x1={L} x2={W} y1={y(v)} y2={y(v)} />
-            <text x={L - 6} y={y(v) + 4} textAnchor="end">
-              {money(v, Math.min(4, Math.max(0, Math.ceil(-Math.log10(max / 4)))))}
-            </text>
-          </g>
-        ))}
-        {s.points.map((p, i) => {
-          const x = L + i * bw + (bw - barW) / 2;
-          let acc = 0;
-          return (
-            <g key={p.start}>
-              {s.keys.map((k, ki) => {
-                const v = p.values[k] ?? 0;
-                if (v <= 0) return null;
-                const y0 = y(acc);
-                acc += v;
-                const y1 = y(acc);
-                // A 2px surface gap between stacked segments.
-                return <rect key={k} x={x} y={y1} width={barW} height={Math.max(0.5, y0 - y1 - (acc < totals[i]! ? 2 : 0))} rx={Math.min(2, barW / 4)} style={{ fill: color(k, ki) }} />;
-              })}
-              {i % labelEvery === 0 && (
-                <text x={x + barW / 2} y={H - 6} textAnchor="middle">
-                  {fmtX(p.start)}
-                </text>
-              )}
-              <rect className="hit" x={L + i * bw} y={T} width={bw} height={H - T - B} onMouseEnter={() => setHover(i)}>
-                <title>{`${fmtX(p.start)}: ${money(totals[i])}`}</title>
-              </rect>
-            </g>
-          );
-        })}
-      </svg>
-      <div className="chart-tip" aria-live="polite">
-        {h ? (
-          <>
-            <b>
-              {s.bucket === "hour" ? new Date(h.start).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric" }) : new Date(h.start).toLocaleDateString()}
-            </b>
-            {": "}
-            {money(totals[hover!])} ·{" "}
-            {s.keys
-              .filter((k) => (h.values[k] ?? 0) > 0)
-              .map((k) => `${k} ${money(h.values[k])}`)
-              .join(" · ")}
-          </>
-        ) : (
-          <span className="dim">Hover a bar for its figures.</span>
-        )}
-      </div>
-      <div className="legend">
-        {s.keys.map((k, i) => (
-          <span key={k}>
-            <span className="sw" style={{ background: color(k, i) }} />
-            {k || "(none)"}
-            {pipelines && <ProjectTag pipeline={k} />}
-          </span>
-        ))}
-      </div>
-    </div>
   );
 }

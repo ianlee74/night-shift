@@ -452,6 +452,10 @@ function withDefaults(a: Attach, now: number): Attach {
     const g = (a.args ?? {}) as { from?: unknown; to?: unknown };
     if (typeof g.from !== "number" || typeof g.to !== "number") return { cmd: a.cmd, args: { by: "pipeline", ...(a.args as object | undefined), from: now - 7 * DAY_MS, to: now } };
   }
+  if (a.cmd === "api.usage") {
+    const g = (a.args ?? {}) as { from?: unknown; to?: unknown };
+    if (typeof g.from !== "number" || typeof g.to !== "number") return { cmd: a.cmd, args: { by: "connection", ...(a.args as object | undefined), from: now - 7 * DAY_MS, to: now } };
+  }
   if (a.cmd === "runs.list") {
     const g = (a.args ?? {}) as { limit?: unknown };
     if (typeof g.limit !== "number") return { cmd: a.cmd, args: { ...(a.args as object | undefined), limit: 40 } };

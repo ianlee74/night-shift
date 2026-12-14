@@ -1076,7 +1076,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   copy in Edit and, when it went to another project, asks the Assistant (`askInAssistant`: a new
   conversation, sent once that canvas is open so the editor's pipeline is attached) to review it
   for the new project.
-- **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) and AI calls (`runs.list`).
+- **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) AI calls (`runs.list`) and API usage (`api.usage`: connection calls from `tool_calls`, plus trigger checks and blocker lookups counted per hour in the `api_counts` table by `Runs.countApi`, recorded in `Engine.pollConnector` and `recheckBlocked`; `markBlocked` logs a `blockers` tool call).
 - **Settings:** connectors, providers, models, budgets, projects, modules, app (You, theme,
   global pause, steps at once, starting and updates, retention).
 - **Help:** the user guide ([USER-GUIDE.md](USER-GUIDE.md)) with contents and search; `/guide
