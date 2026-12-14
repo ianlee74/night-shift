@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { mergeDescriptions } from "./pipeline/merge-descriptions";
 import { Err, Field, Loading, Modal, type JsonSchema, type ModelsByProvider } from "../components";
 import { askInAssistant, call, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
 import { PipelineRows } from "./home/PipelineRows";
@@ -79,6 +80,14 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   /** The draft holds a change the Assistant made (until it's saved or discarded). */
   const [fromAssistant, setFromAssistant] = useState(false);
   const p = draft ?? saved.data;
+  // AI descriptions that land in the saved pipeline while there are unsaved edits join the draft.
+  const prevSaved = useRef<Pipeline | undefined>(undefined);
+  useEffect(() => {
+    const before = prevSaved.current;
+    const now = saved.data ?? undefined;
+    prevSaved.current = now;
+    if (before && now && before !== now) setDraft((d) => (d ? mergeDescriptions(d, before, now) : d));
+  }, [saved.data]);
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved.data);
   // The Assistant sees what's here, unsaved changes included, and can put a change here unsaved.
   useEditorHandle({

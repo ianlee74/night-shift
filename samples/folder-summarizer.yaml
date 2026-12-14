@@ -22,6 +22,7 @@ pipelines:
     steps:
       - id: summarize
         name: Summarize
+        description: Reads the new file and writes a five-point summary of it.
         kind: build
         mode: text
         grants: [{ connector: summaries-folder }]
@@ -31,6 +32,7 @@ pipelines:
         y: 0
       - id: save-it
         name: Save the summary?
+        description: Shows you the summary and waits for you to choose whether to save it.
         kind: ask
         question: "Save this summary next to {data.path}?\n\n{summary}"
         outputs: [save, skip]
@@ -38,6 +40,7 @@ pipelines:
         y: 0
       - id: write-summary
         name: Save next to the file
+        description: Writes the summary beside the original file as its name plus .summary.md.
         kind: action
         connector: summaries-folder
         tool: write

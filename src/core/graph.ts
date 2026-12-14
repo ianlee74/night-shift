@@ -71,7 +71,7 @@ export const Step = z
     id: id.describe("Short id edges and visits() use."),
     name: z.string().min(1).max(60).describe("The name on the canvas."),
     kind: z.enum(STEP_KINDS),
-    description: z.string().max(500).optional(),
+    description: z.string().max(500).optional().describe("What the step does, in a sentence; shown when you hover over it on the canvas. Left out: AI writes one after the save."),
 
     // ── decision (shown as Decide) ──
     method: z.enum(["ai", "decider", "rule", "code"]).optional().describe("Decide: how it decides. ai: an LLM answers a prompt; decider: an AI decision maker (a classifier such as Jev) picks an output; rule; code."),
@@ -290,7 +290,7 @@ export const offOutputs = (s: Step) => outputsOf(s).filter((o) => !(BUILT_IN_OUT
 
 /** A stable hash of a step's settings (presets: "has it changed since it was copied?"). */
 export function stepHash(s: Omit<Step, "id" | "x" | "y" | "preset">): string {
-  const { id: _i, x: _x, y: _y, preset: _p, disabled: _d, ...rest } = s as Step;
+  const { id: _i, x: _x, y: _y, preset: _p, disabled: _d, description: _desc, ...rest } = s as Step;
   return createHash("sha256").update(stableJson(rest)).digest("hex").slice(0, 12);
 }
 
@@ -311,7 +311,12 @@ export function graphOf(p: PipelineConfig) {
     const { x: _x, y: _y, ...rest } = o;
     return rest;
   };
-  return { triggers: p.triggers.map(strip), steps: p.steps.map(strip), edges: p.edges, retries: p.retries };
+  // A description is for people: it doesn't change what runs, so it isn't part of the graph.
+  const stripStep = (s: Step) => {
+    const { description: _d, ...rest } = strip(s);
+    return rest;
+  };
+  return { triggers: p.triggers.map(strip), steps: p.steps.map(stripStep), edges: p.edges, retries: p.retries };
 }
 export type Graph = ReturnType<typeof graphOf>;
 export const graphHash = (p: PipelineConfig) => createHash("sha256").update(stableJson(graphOf(p))).digest("hex").slice(0, 16);

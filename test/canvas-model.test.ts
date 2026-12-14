@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { outputsOf as engineOutputs, Step } from "../src/core/graph.js";
+import { boxes } from "../src/renderer/pages/pipeline/boxes.js";
+import { mergeDescriptions } from "../src/renderer/pages/pipeline/merge-descriptions.js";
 import { freshId, outputsOf as canvasOutputs, type Pipeline } from "../src/renderer/pages/pipeline/types.js";
 
 /**
@@ -29,6 +31,38 @@ describe("canvas model", () => {
       expect(canvasOutputs(raw as never)).toEqual(engineOutputs(parsed.data!));
     });
   }
+
+  it("carries a step's description (trimmed) to its box, and none for triggers or blanks", () => {
+    const p = {
+      id: "p",
+      name: "p",
+      running: false,
+      retries: [],
+      edges: [],
+      triggers: [{ id: "t", kind: "connector" }],
+      steps: [
+        { id: "a", name: "A", kind: "ask", description: "  Asks you.  " },
+        { id: "b", name: "B", kind: "join", description: "  " },
+      ],
+    } as unknown as Pipeline;
+    const b = boxes(p);
+    expect(b.find((x) => x.id === "a")!.description).toBe("Asks you.");
+    expect(b.find((x) => x.id === "b")!.description).toBeUndefined();
+    expect(b.find((x) => x.id === "t")!.description).toBeUndefined();
+  });
+
+  it("merges a description that landed in the saved pipeline into a dirty draft only when the draft has none and didn't clear one", () => {
+    const mk = (d?: string, name = "A") => ({ id: "p", name: "p", running: false, retries: [], edges: [], triggers: [], steps: [{ id: "a", name, kind: "ask", ...(d ? { description: d } : {}) }] }) as unknown as Pipeline;
+    // a fill lands while dirty
+    expect(mergeDescriptions(mk(undefined, "Edited"), mk(), mk("Filled.")).steps[0]!.description).toBe("Filled.");
+    // the user cleared one that was saved: not refilled
+    expect(mergeDescriptions(mk(), mk("Old."), mk("Newer.")).steps[0]!.description).toBeUndefined();
+    // the draft has its own
+    expect(mergeDescriptions(mk("Mine."), mk(), mk("Filled.")).steps[0]!.description).toBe("Mine.");
+    // nothing to merge returns the draft itself
+    const d = mk();
+    expect(mergeDescriptions(d, mk(), mk())).toBe(d);
+  });
 
   it("numbers a fresh id past the ones taken by steps and triggers", () => {
     const p = { id: "p", name: "p", running: false, retries: [], edges: [], triggers: [{ id: "build", kind: "connector" }], steps: [{ id: "build-2", name: "b", kind: "build" }] } as unknown as Pipeline;

@@ -31,6 +31,7 @@ pipelines:
     steps:
       - id: write-digest
         name: Write the digest
+        description: AI reads the channel's last 7 days and writes a short digest.
         kind: build
         mode: text
         grants: [{ connector: "${slack}" }]
@@ -40,6 +41,7 @@ pipelines:
         y: 0
       - id: ok-post
         name: Post the digest?
+        description: Shows you the digest and waits for your OK before it is posted.
         kind: ask
         question: "Post this digest to ${digest}?\n\n{digest}"
         outputs: [post, drop]
@@ -47,6 +49,7 @@ pipelines:
         y: 0
       - id: post
         name: Post it
+        description: Posts the digest to the digest channel.
         kind: action
         connector: "${slack}"
         tool: post_message

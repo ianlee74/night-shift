@@ -1,0 +1,35 @@
+import { canDisable, offOutputs, outputsOf, STEP_KINDS, type Pipeline, type Step, type Trigger } from "./types.js";
+
+/** What the canvas draws for a trigger or step. */
+export interface Box {
+  id: string;
+  trigger: boolean;
+  x: number;
+  y: number;
+  title: string;
+  sub: string;
+  outs: string[];
+  /** Turned off: items skip it or wait for you here. */
+  disabled: boolean;
+  /** True when it has exactly one output of its own, so items skip it. */
+  skips?: boolean;
+  /** Steps: what it does, shown when you hover over its head. */
+  description?: string;
+}
+
+export function boxes(p: Pipeline): Box[] {
+  const kindLabel = (k: string) => STEP_KINDS.find((x) => x.kind === k)?.label ?? k;
+  const sub = (s: Step) =>
+    s.kind === "decision"
+      ? `Decide · ${s.method === "rule" ? "rule" : s.method === "code" ? "code" : s.method === "decider" ? "AI Decision Maker" : "AI"}`
+      : s.kind === "build"
+        ? `AI Work · ${s.mode === "agent" ? "agent" : "text"}`
+        : s.kind === "action"
+          ? `Action · ${s.function ?? (s.connector ? `${s.connector}/${s.tool ?? "?"}` : "?")}`
+          : kindLabel(s.kind);
+  const tsub = (t: Trigger) => (t.kind === "schedule" ? `Schedule${t.connector ? ` · ${t.connector}/${t.tool ?? "?"}` : ""}` : `Trigger · ${t.connector ?? "?"}`);
+  return [
+    ...p.triggers.map((t, i): Box => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""], disabled: false })),
+    ...p.steps.map((s, i): Box => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s), disabled: !!s.disabled && canDisable(s), skips: offOutputs(s).length === 1, description: s.description?.trim() || undefined })),
+  ];
+}

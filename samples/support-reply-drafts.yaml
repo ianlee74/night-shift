@@ -26,6 +26,7 @@ pipelines:
     steps:
       - id: draft
         name: Draft a reply
+        description: AI reads the ticket and drafts a friendly, concise reply.
         kind: build
         mode: text
         grants: [{ connector: "${helpdesk}" }]
@@ -35,6 +36,7 @@ pipelines:
         y: 0
       - id: choose
         name: Send or note?
+        description: Shows you the draft and asks whether to send it to the customer or keep it as a private note.
         kind: ask
         question: "Send this as a public reply on {title}, or keep it as a private note?\n\n{draft}"
         outputs: [send, note, drop]
@@ -42,6 +44,7 @@ pipelines:
         y: 0
       - id: send-reply
         name: Reply to the customer
+        description: Sends the draft to the customer as a public reply.
         kind: action
         function: reply-to-source
         input: { text: "{draft}" }
@@ -49,6 +52,7 @@ pipelines:
         y: -60
       - id: add-note
         name: Add a private note
+        description: Saves the draft on the ticket as a private note.
         kind: action
         connector: "${helpdesk}"
         tool: add_note

@@ -394,7 +394,8 @@ Answered (2026-12-06):
   the "full logs" days in Settings → App), and every saved graph is kept as a version
   (`graph_versions`, never pruned), so a step's prompt over time is there. Versions are numbered
   `major.minor.build` and a build is made on every saved change; the canvas's **Versions…** lists,
-  views, restores and compares them.
+  views, restores and compares them. The graph hash leaves out box positions and step
+  descriptions, so neither splits version analysis; a description change still makes a build.
 - Stage timing → now per step: the canvas's Live inspector shows each step's runs, average and p90
   time and cost over the last 30 days (`pipeline.live` → `stats`).
 

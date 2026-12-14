@@ -6,7 +6,7 @@ import { stringify } from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
-import { graphHash, parseVersion } from "../src/core/graph.js";
+import { graphHash, parseVersion, stepHash } from "../src/core/graph.js";
 import { Registry } from "../src/core/modules.js";
 import { MIGRATIONS } from "../src/core/store.js";
 import { coreCommands, dispatch, type CommandTable } from "../src/host/commands.js";
@@ -70,6 +70,17 @@ describe("pipeline versions", () => {
     expect(r).toHaveLength(2);
     expect(r[0].hash).toBe(r[1].hash);
     expect(r.map((x) => x.source)).toEqual(["save", "save"]);
+  });
+
+  it("a description-only change is a new build with the same graph hash", async () => {
+    const s = setup();
+    await s.run("pipeline.put", { config: cfg() });
+    const c = cfg() as any;
+    c.steps[0].description = "Decides whether it is a bug.";
+    expect((await s.run("pipeline.put", { config: c })).label).toBe("1.0.2");
+    const r = rows(s);
+    expect(r[0].hash).toBe(r[1].hash);
+    expect(stepHash(c.steps[0])).toBe(stepHash({ ...c.steps[0], description: undefined }));
   });
 
   it("start and stop make no build, and an item started after a save adds none", async () => {
