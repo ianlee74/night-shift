@@ -96,11 +96,17 @@ export const FolderIcon = (p: P) => (
     <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
   </Svg>
 );
-/** All projects: folders stacked. */
+/** Projects: folders stacked. */
 export const FoldersIcon = (p: P) => (
   <Svg {...p}>
     <path d="M6 5.5h3.5l1.5 2h7a1.5 1.5 0 0 1 1.5 1.5v5" />
     <path d="M3.5 10a1.5 1.5 0 0 1 1.5-1.5h3l1.5 2H17a1.5 1.5 0 0 1 1.5 1.5v6.5A1.5 1.5 0 0 1 17 20H5a1.5 1.5 0 0 1-1.5-1.5z" />
+  </Svg>
+);
+/** All projects (the Project avatar when no project is chosen): an outline star. */
+export const AllProjectsIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
   </Svg>
 );
 export const CheckIcon = (p: P) => (

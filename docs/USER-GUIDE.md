@@ -139,8 +139,8 @@ are an **Update Now** button (only when a newer version is available; see below)
 filled in while the Assistant is open; the Assistant's own header shows the same icon), then **Minimize**, **Maximize** (**Restore** when
 maximized) and **Close**. Close quits Night Shift, and asks first when steps are running. Below
 the title bar is the side menu, a narrow rail with an icon and a small label for each section. At
-the top is the round **Project** avatar (the chosen project's initials, or a stack of folders for
-all projects; hover it for "Project: <name>"). Press it to open a list: **All projects**, each
+the top is the round **Project** avatar (the chosen project's icon or initials, or a star for
+all projects; hover it for "Project: <name>"). Press it to open a list: **All projects** (with the same star), each
 project (a check mark on the current one), then **Manage projects…** or **Add a project…**, which
 opens Projects (with the New project form when there are none). Use the arrow keys, **Enter** to pick and **Esc** to close. With a
 project chosen, its name also shows after the page title, for example "Work · Acme". Under the

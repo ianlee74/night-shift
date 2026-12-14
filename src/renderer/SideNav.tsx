@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { cls, type Nav, type ProjectScope, type Section } from "./lib";
-import { navGroups, projectInitials } from "../shared/nav";
-import { CheckIcon, FoldersIcon, NAV_ICON_VIEWS } from "./icons";
+import { navGroups } from "../shared/nav";
+import { AllProjectsIcon, CheckIcon, NAV_ICON_VIEWS } from "./icons";
 import { LimitsMeter } from "./LimitsMeter";
+import { projectAvatarFace } from "./project-avatar";
 
 const PROJECT_TITLE = "Show one project everywhere: Home, Work, Pipelines and Spend follow it.";
 
@@ -38,6 +39,7 @@ export function SideNav({ section, needCount, project, nav }: { section: Section
     </nav>
   );
 }
+
 
 function ProjectPicker({ project, nav }: { project: ProjectScope; nav: Nav }) {
   const [open, setOpen] = useState(false);
@@ -117,6 +119,11 @@ function ProjectPicker({ project, nav }: { project: ProjectScope; nav: Nav }) {
       >
         <span className="proj-check">{selected && <CheckIcon size={14} />}</span>
         {v && v !== "+" && project.icons[v] && <img className="proj-opt-icon" src={project.icons[v]} alt="" />}
+        {v === "" && (
+          <span className="proj-opt-icon proj-opt-glyph">
+            <AllProjectsIcon size={16} />
+          </span>
+        )}
         {label}
       </button>
     );
@@ -135,7 +142,7 @@ function ProjectPicker({ project, nav }: { project: ProjectScope; nav: Nav }) {
         onClick={() => (open ? close() : openAt())}
         onKeyDown={onTrigger}
       >
-        {project.id && project.icons[project.id] ? <img className="proj-avatar-img" src={project.icons[project.id]} alt="" /> : project.name ? projectInitials(project.name) : <FoldersIcon size={20} />}
+        {projectAvatarFace(project)}
       </button>
       {open && (
         <div className="proj-pop" role="listbox" aria-label="Project" onKeyDown={onList}>
