@@ -1,0 +1,162 @@
+name: Publish
+# Releases the candidate a successful Release now run built, if main hasn't moved since: commits the
+# version to main (`chore(release): vX.Y.Z [skip ci]`), creates the vX.Y.Z GitHub Release with the
+# installer, its blockmap and latest.yml, then redeploys the website and submits to winget.
+# Installed apps update from the release. See docs/RELEASING.md.
+on:
+  workflow_run:
+    workflows: ["Release now"]
+    branches: [main]
+    types: [completed]
+# Publication is separate from the cancellable wait and build, and never cancelled.
+concurrency:
+  group: publication
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      version: ${{ steps.candidate.outputs.version }}
+      exe: ${{ steps.check.outputs.exe }}
+    env:
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Find the candidate
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run --silent release:candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.candidate.outputs.version != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: night-shift-installer-${{ steps.candidate.outputs.version }}
+          path: packages
+      - name: Check the installer files
+        id: check
+        if: steps.candidate.outputs.version != ''
+        env:
+          VERSION: ${{ steps.candidate.outputs.version }}
+        run: |
+          npm run --silent release:candidate -- assets packages
+          echo "exe=$(grep '^path:' packages/latest.yml | head -1 | sed 's/^path: *//' | tr -d '\r"'"'"' ')" >> "$GITHUB_OUTPUT"
+      - name: Commit the version and publish the release
+        if: steps.candidate.outputs.version != ''
+        env:
+          VERSION: ${{ steps.candidate.outputs.version }}
+          SIGNED: ${{ vars.SIGN_ENDPOINT != '' || vars.SIGN_ACCOUNT != '' || vars.SIGN_PROFILE != '' || vars.SIGN_PUBLISHER != '' }}
+          SIGN_PUBLISHER: ${{ vars.SIGN_PUBLISHER }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$SOURCE_SHA" || "$(git ls-remote origin refs/heads/main | cut -f1)" != "$SOURCE_SHA" ]]; then
+            echo "A newer main revision superseded this candidate."
+            exit 0
+          fi
+          npm version "$VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): v$VERSION [skip ci]"
+            if ! git push origin HEAD:main 2>push.log; then
+              cat push.log
+              grep -qE "GH006|GH013" push.log && echo "::error::main's ruleset refused the release commit. github-actions[bot] must be able to push to main (docs/RELEASING.md, One-time setup)."
+              exit 1
+            fi
+          fi
+          if [[ "$SIGNED" == "true" ]]; then
+            notes="The installer is code-signed by $SIGN_PUBLISHER."
+          else
+            notes="The installer isn't code-signed. Windows SmartScreen may warn that it doesn't know the publisher: press **More info**, then **Run anyway**."
+          fi
+          exe=$(grep '^path:' packages/latest.yml | head -1 | sed 's/^path: *//' | tr -d '\r"'"'"' ')
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
+            --title "Night Shift $VERSION" --notes "$notes" --generate-notes \
+            "packages/$exe" "packages/$exe.blockmap" packages/latest.yml
+      - name: Check the release
+        if: steps.candidate.outputs.version != ''
+        env:
+          VERSION: ${{ steps.candidate.outputs.version }}
+          EXE: ${{ steps.check.outputs.exe }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease > release.json
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("release.json", "utf8"));
+            const exe = process.argv[1];
+            const names = r.assets.map((a) => a.name);
+            const need = [exe, exe + ".blockmap", "latest.yml"];
+            const missing = need.filter((n) => !names.includes(n));
+            if (r.isDraft || r.isPrerelease) { console.error("Release is a draft or prerelease"); process.exit(1); }
+            if (missing.length) { console.error("Release is missing: " + missing.join(", ")); process.exit(1); }
+            console.log("Release OK: " + need.join(", "));
+          ' "$EXE"
+  # A release made with GITHUB_TOKEN doesn't trigger other workflows, but a dispatch does.
+  # Its own job, so only this token can start workflows and the publish job's token only touches releases.
+  website:
+    needs: publish
+    if: needs.publish.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Redeploy the website (its Download button shows the new version)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --ref main
+  # Its own job so a winget failure never touches the published release, and so the winget token is
+  # only here. No checkout and no npm: no repository code runs while the token is set. The tool is
+  # pinned by version and SHA-256. Skipped until the repository variable WINGET_PACKAGE_ID is set,
+  # which happens once the first manifest is merged in microsoft/winget-pkgs (docs/RELEASING.md).
+  winget:
+    needs: publish
+    if: needs.publish.outputs.version != '' && vars.WINGET_PACKAGE_ID != ''
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Submit the release to winget
+        shell: pwsh
+        env:
+          TAG: v${{ needs.publish.outputs.version }}
+          EXE: ${{ needs.publish.outputs.exe }}
+          PACKAGE_ID: ${{ vars.WINGET_PACKAGE_ID }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:WINGET_TOKEN) { throw 'The release environment secret WINGET_TOKEN is empty. See docs/RELEASING.md (One-time setup, winget).' }
+          if (-not $env:EXE) { throw 'The publish job did not report the installer name.' }
+          $tool = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
+          Invoke-WebRequest -Uri 'https://github.com/microsoft/winget-create/releases/download/v1.9.14.0/wingetcreate.exe' -OutFile $tool
+          $expected = '0000000000000000000000000000000000000000000000000000000000000000'
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $tool).Hash
+          if ($actual -ne $expected) { throw "wingetcreate.exe has SHA-256 $actual, expected $expected. Update the pinned version and hash (docs/RELEASING.md)." }
+          $v = $env:TAG.Substring(1)
+          $url = "https://github.com/ianlee74/night-shift/releases/download/$($env:TAG)/" + [uri]::EscapeDataString($env:EXE)
+          & $tool update $env:PACKAGE_ID --version $v --urls $url --release-notes-url "https://github.com/ianlee74/night-shift/releases/tag/$($env:TAG)" --submit --token $env:WINGET_TOKEN
+          if ($LASTEXITCODE -ne 0) { throw "wingetcreate exited with $LASTEXITCODE" }

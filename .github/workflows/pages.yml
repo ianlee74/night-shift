@@ -1,6 +1,6 @@
 name: Pages
 # Builds the website (site/, scripts/site/) and deploys it to GitHub Pages: on every push to main,
-# and on demand (release.yml starts it after a release, so the Download button shows the new version).
+# and on demand (publish.yml starts it after a release, so the Download button shows the new version).
 # Needs Settings -> Pages -> Source: GitHub Actions.
 on:
   push:

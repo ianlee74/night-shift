@@ -1,11 +1,8 @@
 # Changelog
 
-All notable changes to Night Shift. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every change a user can see.
-
-## [Unreleased]
-
-- Projects → Summary: Recently finished shows each item's reference (issue/PR number, release tag, ticket number), linked to its source.
+Releases after 2.0.0 are automatic, and their notes are on
+[GitHub Releases](https://github.com/ianlee74/night-shift/releases), generated from the merged pull
+requests. This file keeps the notes for 2.0.0.
 
 ## [2.0.0]
 

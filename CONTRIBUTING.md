@@ -140,8 +140,10 @@ guide, not the test. Also keep in step: the [README](README.md), [docs/QUICKSTAR
 - `npm run typecheck` and `npm test` pass; CI runs both on windows-latest, the tests split
   across four parallel jobs.
 - Docs are updated (above).
-- Don't change `version` in `package.json`: it goes up by itself on every merge. Add user-visible
-  changes under `## [Unreleased]` in `CHANGELOG.md`.
+- Don't change `version` in `package.json`: each merge is released automatically. Write the PR
+  title for users, since it becomes a line in the release notes. A merge is a patch release; label
+  the PR `release:minor` for a new feature, `release:major` for a breaking change, or `release:none`
+  for one that changes nothing users get (docs, CI, tests) (docs/RELEASING.md).
 - Say in the description what you tested.
 
 Open issues from the templates (bug, feature, new connector); ask questions in [Discussions](https://github.com/ianlee74/night-shift/discussions). Pull requests start from a template that asks what changed, how you tested it and whether the user guide is updated. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
