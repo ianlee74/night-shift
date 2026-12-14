@@ -22,7 +22,10 @@ const record = (extra = {}) => {
     all = JSON.parse(fs.readFileSync(process.env.FAKE_REC, "utf8"));
   } catch {}
   all.push({ argv, env, mcp, mcpFile: at >= 0 ? argv[at + 1] : undefined, ...extra });
-  fs.writeFileSync(process.env.FAKE_REC, JSON.stringify(all));
+  // Write then rename, so a run killed mid-write (an aborted run) never leaves a half-written file.
+  const tmp = `${process.env.FAKE_REC}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(all));
+  fs.renameSync(tmp, process.env.FAKE_REC);
 };
 
 let input = "";

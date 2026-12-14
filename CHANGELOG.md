@@ -5,31 +5,29 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
-### Changed
+## [2.0.0]
 
-- Project export is now a zip (`project.yaml` plus the icon): **Save as a file** and `ns project export` (which writes `<id>.night-shift-project.zip`, or `--out <file>`). Older `.yml` files still import. Scripts using `ns project export <id> > p.yml` should add `--yaml`.
+The first public release.
 
 ### Added
 
+- **Pipelines as graphs.** Draw triggers, steps and lines on a canvas; steps sort, build, write,
+  watch, ask you, wait or join, and every write is an action step you can see.
+- **Connectors** for a folder, Freshdesk, Slack, GitHub, Azure DevOps, email, MCP servers and the web.
+- **AI providers**, with model choice and cost records.
+- **Sample pipelines**, starting with the Folder summarizer.
+- **Setup wizard** in the installer, with an AI programs page that checks for Claude Code and Codex
+  and never installs them for you.
+- **`ns` command line** for everything the app does, on your PATH after install.
+- **winget**: each release is submitted to the Windows Package Manager.
+- **Update Now**: installed apps check GitHub Releases and update on your say-so.
+- **Trust gate**: new pipelines arrive stopped, test items stop before every action, and failed steps
+  and approvals come to you.
+- **Checked installer.** Every release is built, test-installed and uninstalled before it is
+  published. The installer isn't code-signed yet, so Windows SmartScreen may warn about it.
 - Project icons: **Choose icon…** / **Remove icon** in Projects → Settings, `ns project icon`. The icon shows on the project's card and in the side menu's project picker, and travels in the project export.
 - TypeSafe.ai accounts show their prepaid credit left as a usage indicator (left panel, Accounts & models, `ns provider limits`), as a share of a new **Top-off amount (USD)** setting (default 25).
 - Usage indicators turn black when a limit is reached, distinct from red at 90%.
-
-### Fixed
-
-- The "On a rerun, hide what the last run posted" and "Take it away instead" checkboxes now sit before their text.
-
-### Changed
-
-- **New pipeline → Describe it to the Assistant**: **Open the Assistant** opens it full screen; importing
-  the draft moves it back to the side panel and opens the new pipeline. Buttons that open a page also
-  switch to the side panel.
-- **Pipeline rows (Home and Pipelines)**: the description shows under the name, the "Running / Stopped"
-  text is gone, and the dot shows the state (green running, amber paused, red stopped). **Pause** is
-  disabled while a pipeline is stopped (row, canvas and **Pause all**).
-
-### Added
-
 - **Run pipelines headless**: `ns run <pipeline>…` starts Night Shift without its window (or attaches
   to a running one), starts the pipelines and shows a live terminal dashboard (plain event lines
   without a terminal, `--json` for NDJSON). `--only` holds every other pipeline for the session (a
@@ -63,7 +61,6 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 - **Folder organizer sample and website demo**: clear files move automatically; uncertain files ask
   for a destination. The website walkthrough shows Assistant setup, AI Decide, narration and
   optional captions.
-
 - **Projects page and project log**: a Projects section in the side menu, with a Summary of the
   work done in each project (totals over a range, a breakdown by pipeline, recently finished
   items), a Log, and the project's settings. Pipelines write to the Log with a new **Write to the
@@ -72,30 +69,17 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ### Changed
 
+- **Assistant button**: the title-bar button that shows and hides the Assistant now has an Assistant icon (a speech bubble with a sparkle) instead of a sidebar icon.
+- Project export is now a zip (`project.yaml` plus the icon): **Save as a file** and `ns project export` (which writes `<id>.night-shift-project.zip`, or `--out <file>`). Older `.yml` files still import. Scripts using `ns project export <id> > p.yml` should add `--yaml`.
+- **New pipeline → Describe it to the Assistant**: **Open the Assistant** opens it full screen; importing
+  the draft moves it back to the side panel and opens the new pipeline. Buttons that open a page also
+  switch to the side panel.
+- **Pipeline rows (Home and Pipelines)**: the description shows under the name, the "Running / Stopped"
+  text is gone, and the dot shows the state (green running, amber paused, red stopped). **Pause** is
+  disabled while a pipeline is stopped (row, canvas and **Pause all**).
 - Project settings moved from Settings → Projects to Projects → Settings; old links still open them.
 - Codex accounts use the newest compatible CLI by default and show its version and path in settings.
 
-## [2.0.0]
+### Fixed
 
-The first public release.
-
-### Added
-
-- **Pipelines as graphs.** Draw triggers, steps and lines on a canvas; steps sort, build, write,
-  watch, ask you, wait or join, and every write is an action step you can see.
-- **Connectors** for a folder, Freshdesk, Slack, GitHub, Azure DevOps, email, MCP servers and the web.
-- **AI providers**, with model choice and cost records.
-- **Sample pipelines**, starting with the Folder summarizer.
-- **Setup wizard** in the installer, with an AI programs page that checks for Claude Code and Codex
-  and never installs them for you.
-- **`ns` command line** for everything the app does, on your PATH after install.
-- **winget**: each release is submitted to the Windows Package Manager.
-- **Update Now**: installed apps check GitHub Releases and update on your say-so.
-- **Trust gate**: new pipelines arrive stopped, test items stop before every action, and failed steps
-  and approvals come to you.
-- **Checked installer.** Every release is built, test-installed and uninstalled before it is
-  published. The installer isn't code-signed yet, so Windows SmartScreen may warn about it.
-
-### Changed
-
-- **Assistant button**: the title-bar button that shows and hides the Assistant now has an Assistant icon (a speech bubble with a sparkle) instead of a sidebar icon.
+- The "On a rerun, hide what the last run posted" and "Take it away instead" checkboxes now sit before their text.

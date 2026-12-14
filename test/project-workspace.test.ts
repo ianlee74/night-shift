@@ -447,7 +447,8 @@ describe("a project's workspace in the engine", () => {
     expect(r.ok).toBe(true);
     expect(r.dir.startsWith(path.join(t.home, "wt"))).toBe(true);
     expect(fs.existsSync(r.dir)).toBe(false);
-    expect(git(t.checkout, "worktree", "list")).not.toContain("wt");
+    // Only the main checkout is left (not a substring check: the temp folder's random name can contain "wt").
+    expect(git(t.checkout, "worktree", "list").split("\n")).toHaveLength(1);
   });
 });
 
