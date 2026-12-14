@@ -1041,10 +1041,14 @@ resolver:
     its commit. It downloads the artifact, checks it (`candidateAssetsProblem`: `latest.yml` is for
     that version and names files that are there), checks `main` is still the run's commit, commits
     `package.json`/`package-lock.json` as `chore(release): vX.Y.Z [skip ci]` and pushes `HEAD:main`
-    with `GITHUB_TOKEN` (main's ruleset must allow it), then runs `gh release create vX.Y.Z --target
+    (with the deploy key `RELEASE_DEPLOY_KEY` when set, else `GITHUB_TOKEN`; main's ruleset must
+    allow it), then runs `gh release create vX.Y.Z --target
     <commit> --generate-notes` with the three files and a signed/unsigned note, and checks with
     `gh release view` that the release is published (not a draft or prerelease) and has all three.
-    Re-running is safe: an unchanged version makes no commit.
+    The `version` output (which gates the check, `website` and `winget`) is set only once the
+    release exists. A Publish that pushed the commit but failed to create the release is recovered by
+    running Release now by hand: it plans and builds the same version, and an unchanged version makes
+    no commit.
   - Release (`.github/workflows/release.yml`, Run workflow only) takes `target`: `dry-run` (signed,
     no upload, installer attached as an artifact), `unsigned` (no signing or signature checks, no
     upload) or `test-feed` (signed once signing is set up, built as the plain `version` input with

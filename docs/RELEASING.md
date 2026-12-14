@@ -43,9 +43,11 @@ sentences back in the README, user guide, QUICKSTART, SECURITY.md and website no
 Installed apps pick a release up within about 6 hours.
 
 **If something fails.** A failed Release now publishes nothing: fix it on `main`, and the merge
-starts a new release. If Publish committed the version but failed to create the release, re-run it,
-or run Release now by hand: the plan comes out the same, the version commit is already there, and
-the release is created. If a published release is broken, don't delete it and reuse the number:
+starts a new release. If Publish failed before committing the version, re-run it (only while `main`
+hasn't moved). If it committed the version but failed to create the release, re-running Publish does
+nothing, because `main` is now the version commit: run Release now by hand (Actions → Release now →
+Run workflow). It plans the same version from the latest release, builds it, and Publish finds the
+version already committed and creates the release. If a published release is broken, don't delete it and reuse the number:
 merge the fix, and the next release replaces it. Never re-tag a version once installs may have taken
 it.
 
@@ -177,11 +179,18 @@ how certificates renew; this file doesn't repeat them.
       `winget install` command to the README, user guide, QUICKSTART and website
       (`site/content/home.ts` `download.winget`, and the matching line in `test/site.test.ts`).
 
-7. **Publish pushes to `main`.** Publish commits the release version straight to `main` with the
-   workflow's `GITHUB_TOKEN` (as `github-actions[bot]`). The ruleset protecting `main` must let it:
-   with a rule that requires pull requests or status checks and no bypass for it, Publish fails with
-   "main's ruleset refused the release commit" and nothing is released. Re-run Publish after fixing
-   the ruleset. The four `release:*` labels must exist for the bump labels to be used.
+7. **Publish pushes to `main`.** Publish commits the release version straight to `main` (as
+   `github-actions[bot]`). The ruleset protecting `main` must let it, or Publish fails with "main's
+   ruleset refused the release commit" and nothing is released. Either:
+   - leave out rules that require pull requests or status checks, as Markus does (Publish then
+     pushes with `GITHUB_TOKEN`); or
+   - keep them, and give Publish a deploy key that may bypass them: `ssh-keygen -t ed25519 -N ""
+     -f release-key`, add `release-key.pub` under Settings → Deploy keys with **Allow write access**,
+     save `release-key` as the repository secret `RELEASE_DEPLOY_KEY`, and add **Deploy keys** to the
+     ruleset's bypass list. Publish's checkout uses the key when the secret is set.
+
+   Then run Release now by hand. The four `release:*` labels must exist for the bump labels to be
+   used.
 
 If the first signed dry run shows the OIDC login can't sign (the TrustedSigning module needs an
 environment credential), add the app's client secret as the `release` environment secret

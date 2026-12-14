@@ -26,15 +26,19 @@ jobs:
       actions: read
       contents: write
     outputs:
-      version: ${{ steps.candidate.outputs.version }}
+      # Set only once the release is created: empty when there was nothing to release or main moved on.
+      version: ${{ steps.publish.outputs.version }}
       exe: ${{ steps.check.outputs.exe }}
     env:
       SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
       RUN_ID: ${{ github.event.workflow_run.id }}
     steps:
+      # With the repository secret RELEASE_DEPLOY_KEY (a write deploy key that main's ruleset lets
+      # bypass), the release commit is pushed with it; otherwise with GITHUB_TOKEN (docs/RELEASING.md).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -61,6 +65,7 @@ jobs:
           npm run --silent release:candidate -- assets packages
           echo "exe=$(grep '^path:' packages/latest.yml | head -1 | sed 's/^path: *//' | tr -d '\r"'"'"' ')" >> "$GITHUB_OUTPUT"
       - name: Commit the version and publish the release
+        id: publish
         if: steps.candidate.outputs.version != ''
         env:
           VERSION: ${{ steps.candidate.outputs.version }}
@@ -81,7 +86,7 @@ jobs:
             git commit -m "chore(release): v$VERSION [skip ci]"
             if ! git push origin HEAD:main 2>push.log; then
               cat push.log
-              grep -qE "GH006|GH013" push.log && echo "::error::main's ruleset refused the release commit. github-actions[bot] must be able to push to main (docs/RELEASING.md, One-time setup)."
+              grep -qE "GH006|GH013" push.log && echo "::error::main's ruleset refused the release commit. Publish must be able to push to main (docs/RELEASING.md, One-time setup)."
               exit 1
             fi
           fi
@@ -94,10 +99,11 @@ jobs:
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
             --title "Night Shift $VERSION" --notes "$notes" --generate-notes \
             "packages/$exe" "packages/$exe.blockmap" packages/latest.yml
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Check the release
-        if: steps.candidate.outputs.version != ''
+        if: steps.publish.outputs.version != ''
         env:
-          VERSION: ${{ steps.candidate.outputs.version }}
+          VERSION: ${{ steps.publish.outputs.version }}
           EXE: ${{ steps.check.outputs.exe }}
           GH_TOKEN: ${{ github.token }}
         run: |
