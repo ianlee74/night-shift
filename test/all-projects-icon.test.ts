@@ -2,11 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AllProjectsIcon, FoldersIcon, NAV_ICON_VIEWS } from "../src/renderer/icons.js";
-import { projectAvatarFace } from "../src/renderer/SideNav.js";
-import type { ProjectScope } from "../src/renderer/lib.js";
+import { projectAvatarFace, type AvatarProject } from "../src/renderer/project-avatar.js";
 
 const STAR = "M12 3.5l2.6 5.3";
-const scope = (o: Partial<ProjectScope>): ProjectScope => ({ id: null, name: undefined, projects: [], icons: {}, set: () => {}, ...o }) as ProjectScope;
+const scope = (o: Partial<AvatarProject>): AvatarProject => ({ id: null, name: null, icons: {}, ...o });
 
 describe("AllProjectsIcon", () => {
   it("is a decorative 20px outline svg, distinct from the folders", () => {
