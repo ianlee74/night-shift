@@ -48,7 +48,7 @@ export interface Step {
   model?: string;
   grants?: Grant[];
   mode?: "text" | "agent";
-  workspace?: { type: "folder" } | { type: "git"; connector: string; repo?: string; branchPrefix?: string } | { type: "repo"; connector: string; repo?: string };
+  workspace?: { type: "folder" } | { type: "git"; connector: string; repo?: string; branchPrefix?: string; branch?: string } | { type: "repo"; connector: string; repo?: string };
   tools?: string[];
   /** Agent AI Work: plugin skills it may use (plugin@marketplace:skill, plugin@marketplace, or all). */
   skills?: string[];

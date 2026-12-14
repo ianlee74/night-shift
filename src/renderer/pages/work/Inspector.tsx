@@ -20,6 +20,24 @@ import "./work.css";
 
 const RECORD_ROLES = new Set(["change", "comment", "note", "reaction", "closed"]);
 
+/** The other items with the same source reference (one GitHub issue's items across pipelines), oldest first. */
+function SameRef({ id, originRef, pipelines, onOpen }: { id: number; originRef: string; pipelines: PipelineLite[]; onOpen(id: number): void }) {
+  const others = useCall<{ id: number; pipeline: string; stage: string; running: boolean; title: string }[]>("work.list", { ref: originRef, limit: 50 }, ["work.changed"]);
+  const rows = (others.data ?? []).filter((x) => x.id !== id).sort((a, b) => a.id - b.id);
+  if (!rows.length) return null;
+  const name = (p: string) => pipelines.find((x) => x.id === p)?.name ?? p;
+  return (
+    <div className="row small wk-sameref" aria-label="Same ref" data-testid="work-same-ref">
+      <span className="dim">Same ref:</span>
+      {rows.map((x) => (
+        <button key={x.id} className="link" onClick={() => onOpen(x.id)} title={x.title} data-testid={`same-ref-${x.id}`}>
+          #{x.id} {name(x.pipeline)} <StageBadge stage={x.stage} running={x.running} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function StageBadge({ stage, running }: { stage: string; running?: boolean }) {
   const c = stage === "needs_you" ? "amber" : stage === "failed" ? "red" : stage === "done" ? "ok" : "";
   return (
@@ -78,6 +96,7 @@ export function Inspector({
   pipelines,
   onClose,
   onChanged,
+  onOpen,
 }: {
   id: number;
   paused: boolean;
@@ -90,6 +109,8 @@ export function Inspector({
   pipelines: PipelineLite[];
   onClose(): void;
   onChanged(): void;
+  /** Opens another item (from the Same ref strip). */
+  onOpen?(id: number): void;
 }) {
   const d = useCall<Detail>("work.show", { id }, LIVE);
   const now = useNow(5000);
@@ -138,7 +159,7 @@ export function Inspector({
   const ask = w.ask;
   const hold = open.length || ask ? null : holdReason(w, paused, pipeline, pausedProjects?.find((x) => x.id === pipeline?.project)?.name, !!pausedPipelines?.includes(w.pipeline), !!focus && !focus.includes(w.pipeline));
   const canStart = !final && !w.running && w.stage !== "needs_you" && (hold?.startable ?? true);
-  const undoLeft = w.stage === "cancelled" && w.links.some((l) => l.created && l.undo && !l.undone);
+  const undoLeft = w.stage === "cancelled" && w.links.some((l) => l.created && l.undo && !l.undo.optional && !l.undone);
 
   const tabs: { id: TabId; label: string }[] = [
     ...(ask ? [{ id: "ask" as const, label: "Asks you" }] : []),
@@ -188,6 +209,8 @@ export function Inspector({
             </span>
           ))}
       </div>
+
+      {w.origin?.ref && onOpen && <SameRef id={w.id} originRef={w.origin.ref} pipelines={pipelines} onOpen={onOpen} />}
 
       <Summary w={w} now={now} since={enteredNow} final={final} />
       <StepBar steps={w.steps} ai={w.ai} now={now} />
@@ -695,8 +718,10 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
   const plan = useCall<{
     undo: { role?: string; ref: string; url?: string; summary: string }[];
     manual: { role?: string; ref: string; url?: string; title?: string }[];
+    optional?: { role?: string; ref: string; url?: string; summary: string }[];
   }>("work.undo-plan", { id: w.id });
   const p = plan.data;
+  const [revert, setRevert] = useState(false);
   return (
     <Modal title={`Cancel #${w.id}?`} onClose={onClose}>
       <p>
@@ -748,6 +773,21 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
               </ul>
             </>
           )}
+          {(p.optional?.length ?? 0) > 0 && (
+            <>
+              <p>It pushed commits to a branch other items share. They're kept unless you choose to revert them:</p>
+              <ul>
+                {p.optional!.map((u, i) => (
+                  <li key={i}>
+                    <span className="badge">{u.role ?? "link"}</span> {u.summary}
+                  </li>
+                ))}
+              </ul>
+              <label className="row" data-testid="cancel-revert">
+                <input type="checkbox" checked={revert} onChange={(e) => setRevert(e.target.checked)} /> Revert my commits (pushes a revert commit for each; nothing is force-pushed)
+              </label>
+            </>
+          )}
           <p className="dim small">Steps also reverse their own changes (labels, moved or edited files). Each step is recorded with the item's events.</p>
         </>
       )}
@@ -757,13 +797,13 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
         <button onClick={onClose}>Keep it</button>
         <button
           disabled={act.busy || !p}
-          onClick={() => void act.run(() => call("work.cancel", { id: w.id, again: true })).then((r) => r && onDone())}
+          onClick={() => void act.run(() => call("work.cancel", { id: w.id, again: true, revert })).then((r) => r && onDone())}
           title="Undo it, then start it over from its source with the pipeline as it is now"
           data-testid="cancel-run-again"
         >
           Cancel and run again
         </button>
-        <button className="primary" disabled={act.busy || !p} onClick={() => void act.run(() => call("work.cancel", { id: w.id })).then((r) => r && onDone())} title="Undo it and leave it: it won't be picked up again">
+        <button className="primary" disabled={act.busy || !p} onClick={() => void act.run(() => call("work.cancel", { id: w.id, revert })).then((r) => r && onDone())} title="Undo it and leave it: it won't be picked up again">
           Cancel and undo
         </button>
       </div>

@@ -249,6 +249,10 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
   or `#1234` finds issue or PR 1234, `ref:v1.2.3` a release tag, `ref:owner/repo#1234` the full
   reference), never a Night Shift id, and it searches all history, including items that link to
   that reference. **Pipeline** and **Stage** dropdowns narrow further.
+- **Group by ref** puts each source reference's items together under a heading row (the reference
+  and how many items it has), such as one GitHub issue's items across several pipelines: oldest
+  item first in a group, groups in the order of their newest item. Items without a reference stay
+  where they are. It's remembered on this PC. `ns work list --group-ref` does the same.
 - Columns: **#**, **Ref** (the number people know it by in its source: the GitHub issue or pull
   request number, the release tag, the Azure DevOps work item `#N` or pull request `!N`, the
   Freshdesk ticket number; it links to the source, and is empty for scheduled, Slack, folder and
@@ -259,6 +263,10 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
 - Keys: Up and Down move, Home and End jump, Enter or Space opens.
 
 ### An item's page
+
+Under the item's title, **Same ref** lists the other items with the same source reference (for
+example the same GitHub issue in other pipelines), oldest first, with their stage. Click one to
+open it.
 
 The header shows its id, its reference in the source (a link to it, like `#204`), where it came
 from and its title. A dim line under it names its pipeline
@@ -312,7 +320,12 @@ shows **Let it go on**.
   at that (ignore it), and **Cancel and run again** undoes it and then starts it over as a new item
   (see **Run again**). Typing `/cancel <work id>` in the Assistant (or just `/cancel` with the item
   open) offers the same choices, plus **Keep it**, in a card; Esc keeps it, and Ctrl+Enter picks
-  neither, because both choices undo work.
+  neither, because both choices undo work. When the item pushed commits to a **shared branch** that
+  another item made (see [Shared branches](#shared-branches)), those commits are kept: the dialog
+  lists them with a **Revert my commits** box. Ticked, Night Shift pushes a revert commit for each
+  of them (newest first, never forcing); merge commits are left alone, and a revert that conflicts
+  with later commits is noted on the timeline for you to do by hand. `ns work cancel 42 --revert`
+  does the same.
 - **Run again:** on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
@@ -1065,7 +1078,7 @@ is `kind: build`. **Mode** (`mode`):
   **Fields it writes**, or `result`.
 - **Agent run in a workspace** (`agent`): an AI agent works in a **Workspace**:
   - **A folder of its own** (`{type: folder}`), with Read, Glob, Grep, Edit and Write;
-  - **A git worktree of a repo** (`{type: git, connector, repo?, branchPrefix?}`): see
+  - **A git worktree of a repo** (`{type: git, connector, repo?, branchPrefix?, branch?}`): see
     [Git workspaces](#git-workspaces-and-git-push);
   - **The repo's local checkout (read only)** (`{type: repo, connector, repo?}`): for steps that
     only look at the code, such as research or triage. It works in the repo's **Local checkout**
@@ -1174,6 +1187,16 @@ An action is the only kind of step that writes. **Does**:
   PC, so it needs no Ask me, and the pipeline check doesn't warn about public-repo text reaching
   it. A test item writes too (its entries are tagged "test"). **Cancel** doesn't undo it: the log is history.
   A text that comes out empty fails the step.
+- **Cancel other items for this reference** (`function: cancel-items-for-ref`): cancels every
+  other open item of the pipeline's project that came from the same source reference (case
+  ignored; items that only link to it are left alone), in any of its pipelines, as if you'd
+  cancelled each one (each with its own undo; commits on a shared branch are kept). **Reference
+  (optional)** (`input: {ref: ...}`, templates allowed) picks another reference; empty, it's this
+  item's own source, such as its GitHub issue. The item running it is never cancelled, and done or
+  already cancelled items are left alone. It waits until those items have finished undoing, so the
+  steps after it can't be undone by them, then writes `cancelled` (the item ids) and leaves by
+  `done`. Use it to start an issue over: a trigger on a "reset" label, then this
+  step, then actions that delete the shared branch, close its pull request and take the labels off.
 - A function from an installed module.
 
 An action leaves by `done` (Mark blocked: by `blocked` or `not blocked`). **Rules** can pick another output from its result (for example
@@ -1342,7 +1365,8 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   you type it). Only an agent run has a workspace: saving a step set to **One AI answer** drops
   the one it had. A project with no repos can't make worktrees.
 - **The branch** is `<Branch prefix><item id>-<title>`: the step's **Branch prefix**, else the
-  project's **Branches start with**, else `night-shift/`.
+  project's **Branches start with**, else `night-shift/`. With a **Shared branch** set, it's that
+  branch instead (see [Shared branches](#shared-branches)).
 - **The project's boundary**, if it has one, applies (see
   [The project boundary](#the-project-boundary-its-workspace)): the repo must be in it at
   **Branch** or above; the worktree goes where its **Worktrees** settings say, waits while **At
@@ -1383,6 +1407,37 @@ When the branch has no commits its base doesn't have (you chose **Go on with no 
 worktree the project required changed nothing), there's nothing to push or open a pull request
 for: `git-push` pushes nothing, the timeline says "nothing to push", and that branch of the item
 ends there, without following any line. With no other branch still going, the item is done.
+
+#### Shared branches
+
+Several items, in one pipeline or several, can take turns on one branch: for example one pipeline
+writes a spec on `sdlc/issue-12`, the next builds the code on the same branch, and a third keeps its
+pull request mergeable. Set the git workspace's **Shared branch** (`branch:` in the file) to a name
+with fields, such as `sdlc/issue-{data.number}`:
+
+- **Its name:** each `{field}` must hold a number or a plain word (letters, digits, `-` and `_`,
+  up to 64), so text someone else wrote, like an issue title, can't shape it; anything else fails
+  the step with a message saying which field. **Branch prefix** isn't used.
+- **Where it starts:** from the branch on the remote when it's there (so it picks up what earlier
+  items pushed), else from the repo's default branch. Each item checks it out under a local name of
+  its own (`<branch>--<item id>`), and pushes to the shared name.
+- **One item at a time:** while one item has a worktree of the branch, another item that needs it
+  waits ("Waiting for sdlc/issue-12: item #40 (...) is working on it."), and goes on once it's
+  free. After `git-push` pushes a shared branch, the worktree is removed (if nothing is left
+  uncommitted) so the next item can take it; a later step of the same item makes it again from
+  the remote.
+- **No change** is counted from where the worktree started, not from the default branch.
+- **Pushing:** if someone pushed to the branch meanwhile (a reviewer, another stage), `git-push`
+  fetches it and merges it in, then pushes again; it never forces. If the merge conflicts, the
+  step fails and says so.
+- **Never the default branch:** a shared branch that comes out as the repo's default branch fails
+  the step; agents never push to it directly.
+- **Cancelling:** the item that first pushed the branch (it made it) deletes it when cancelled,
+  but only while the branch is still at that item's own last push. If anyone else pushed to it
+  since, it's kept, and the timeline says so. Any other item keeps its commits unless you tick
+  **Revert my commits** (see **Cancel…** under [An item's page](#an-items-page)).
+- **Which worktree `git-push` pushes:** the item's worktree that's still there, so a later AI Work
+  step that took the branch again pushes its own work.
 
 **Following a pull request:** use a monitor on `get_pr` (see Monitor above). **Merging** is a
 `merge_pr` action; put an Ask me before it to approve each merge. `merge_pr` merges only when
@@ -1497,6 +1552,24 @@ Results use GitHub's values on both: a pull request's `state` is `OPEN`, `MERGED
 `open` or `closed`. `list_comments` and `pr_reviews` give `{comments, withheld}` and `{reviews, withheld}` on both: `withheld` counts what an AI step wasn't given (see [Public repos and who can write](#public-repos-and-who-can-write); on Azure DevOps it is always 0). On GitHub, `list_comments` leaves out hidden (minimized) comments. With Azure DevOps, `list_comments` gives `canWrite` as unknown (`null`),
 `list_labels` lists the project's tags, and `list_issues` and `search_issues` look in the repo's
 project.
+
+**Pull request tools.** `get_pr` also gives `autoMerge` (whether it will merge itself once it can)
+and `mergeCommit` (once merged). `mergeState` `BEHIND` means the base moved on and the branch
+needs updating.
+
+- `mark_pr_ready {ref}` takes a draft out of draft. It needs **Open PR** access.
+- `enable_auto_merge {ref, method?}` sets it to merge itself (method `merge`, `squash` or `rebase`)
+  when the host allows (checks, reviews, branch policies). It gives `{enabled, reason}`; `reason`
+  is `not_allowed` (the repo doesn't allow it), `clean` (it can merge now: use `merge_pr`) or
+  `draft`. `disable_auto_merge {ref}` turns it off. Both need **Merge** access. On Azure DevOps
+  this is the pull request's auto-complete.
+- `update_pr_branch {ref}` merges the base into the pull request's branch on GitHub, and gives
+  `{updated, conflict}`. It needs **Push** access, and refuses closed pull requests and ones from
+  forks. Azure DevOps has no such button: the tool says so, and an AI Work step on the shared
+  branch can merge the base instead.
+- `get_checks {repo?, ref?}` reads the checks on a commit, branch or pull request:
+  `{state, total, failed: [{name, conclusion, url}]}`, where `failed` holds every check that
+  didn't succeed, wasn't skipped and wasn't neutral.
 
 To set an issue's type, add an action step with the `set_issue_type` tool and an input such as
 `input: {ref: "{ref}", type: Bug}`. `list_issue_types` lists the names the repo accepts, and
@@ -1698,6 +1771,30 @@ AI Work step; `approved`, `changes`, `drop`; `changes` drawn back to it) → `gi
 `create_pr` (`head: "{branch}"`, save `pr` and `pr_url`) → **Reply to source** "I'm on it:
 {pr_url}" → monitor on `get_pr` (`merged`, `closed`). Add an Ask me and a `merge_pr` action if you
 want Night Shift to merge.
+
+#### One issue through several pipelines, on one branch
+
+To split the work on an issue into stages (spec, build, keep its pull request mergeable), make a
+pipeline for each and let them share the issue's branch and pull request:
+
+1. Each pipeline's trigger watches GitHub issues with the label for its stage (for example
+   `stage:intent-ready`, then `stage:spec-approved`), and its last step swaps that label for the next
+   stage's.
+2. Every AI Work step that writes code sets **Shared branch** to `sdlc/issue-{data.number}`, so
+   each stage starts from what the last one pushed, one at a time (see
+   [Shared branches](#shared-branches)).
+3. The first pipeline that pushes opens a draft pull request (`create_pr` with `head: "{branch}"`,
+   `draft: true`); later ones find it with `find_pr` and push to it, and the last build stage calls
+   `mark_pr_ready`.
+4. A "keep it mergeable" pipeline on the merge stage's label watches the pull request with a
+   monitor on `get_pr`: `mergeState` `BEHIND` → `update_pr_branch`; `CONFLICTING` → an AI Work
+   step on the shared branch that merges the base, then `git-push`; failing checks (`get_checks`)
+   → an AI Work step to fix them. Use `enable_auto_merge` and fall back to `merge_pr` when it
+   gives `reason: clean`.
+5. A reset pipeline on a `reset` label runs **Cancel other items for this reference**, then
+   `close_pr`, `delete_branch` and `remove_label`, so the issue can start over.
+
+Turn on **Group by ref** on the Work page to see each issue's items together.
 
 #### A rework limit
 
@@ -2774,6 +2871,8 @@ ns work show 42
 ns work step 310                 # one step run in full
 ns work release 77               # let a paused branch go on
 ns work cancel 42 --again        # cancel, undo, then run it again with the pipeline as it is now
+ns work cancel 42 --revert       # also revert the commits it pushed to a shared branch
+ns work list --ref 1234 --group-ref   # an issue's items across pipelines, grouped
 ns work run-again 42             # start a done, cancelled or failed item over as a new item
 ns work retry-from 42 finish     # carry the same item on from a step, with the pipeline as it is now
 ns work retry-from 42 build --pinned --note "fix the tests"   # the version it started with, plus a note for the step

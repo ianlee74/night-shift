@@ -365,6 +365,58 @@ describe("GitHub connector tools", () => {
     expect(f.writes).toEqual([]);
   });
 
+  it("marks a draft ready, and turns auto-merge on and off", async () => {
+    const { impl } = await connector();
+    f.addPR({ repo: A, number: 40, isDraft: true });
+    expect(await impl.call("mark_pr_ready", { ref: `${A}#40` })).toMatchObject({ ready: true, wasDraft: true });
+    expect(await impl.call("enable_auto_merge", { ref: `${A}#40` })).toEqual({ ref: `${A}#40`, enabled: true, reason: null });
+    expect(await impl.call("get_pr", { ref: `${A}#40` })).toMatchObject({ draft: false, autoMerge: true, mergeCommit: null });
+    await impl.call("disable_auto_merge", { ref: `${A}#40` });
+    expect(f.writes).toEqual([`ready ${A}#40`, `auto-merge ${A}#40 merge`, `auto-merge ${A}#40 off`]);
+  });
+
+  it("says why auto-merge can't be turned on, rather than failing", async () => {
+    const { impl } = await connector();
+    f.addPR({ repo: A, number: 41 });
+    f.autoMergeError = "Pull request Auto merge is not allowed for this repository";
+    expect(await impl.call("enable_auto_merge", { ref: `${A}#41` })).toMatchObject({ enabled: false, reason: "not_allowed" });
+    f.autoMergeError = "Pull request is in clean status";
+    expect(await impl.call("enable_auto_merge", { ref: `${A}#41` })).toMatchObject({ enabled: false, reason: "clean" });
+    f.autoMergeError = "Something else broke";
+    await expect(impl.call("enable_auto_merge", { ref: `${A}#41` })).rejects.toThrow(/Something else broke/);
+  });
+
+  it("updates a PR's branch, or reports a conflict", async () => {
+    const { impl } = await connector();
+    f.addPR({ repo: A, number: 42, mergeStateStatus: "BEHIND", headRefName: "sdlc/issue-7" });
+    expect(await impl.call("update_pr_branch", { ref: `${A}#42` })).toEqual({ ref: `${A}#42`, branch: "sdlc/issue-7", updated: true, conflict: false });
+    f.addPR({ repo: A, number: 43 });
+    f.updateConflicts.add(`${A}#43`);
+    expect(await impl.call("update_pr_branch", { ref: `${A}#43` })).toMatchObject({ updated: false, conflict: true });
+    await expect((await connector({}, {}, { access: "branch" })).impl.call("update_pr_branch", { ref: `${A}#42` })).rejects.toThrow(/update_pr_branch needs push/);
+  });
+
+  it("reads the checks on a branch, with the failed ones", async () => {
+    const { impl } = await connector();
+    f.commitChecks.set(`${A}@main`, {
+      sha: "e".repeat(40),
+      state: "FAILURE",
+      checks: [
+        { name: "test", status: "COMPLETED", conclusion: "FAILURE", url: "https://ci/1" },
+        { name: "typecheck", status: "COMPLETED", conclusion: "SUCCESS", url: null },
+      ],
+    });
+    expect(await impl.call("get_checks", {})).toEqual({
+      repo: A,
+      ref: "main",
+      sha: "e".repeat(40),
+      state: "FAILURE",
+      done: true,
+      checks: expect.any(Array),
+      failed: [{ name: "test", url: "https://ci/1" }],
+    });
+  });
+
   it("approves a PR with a review", async () => {
     const { impl } = await connector();
     f.addPR({ repo: A, number: 30, reviewDecision: "REVIEW_REQUIRED", author: "alice" });

@@ -10,7 +10,8 @@ import { AiGateway, ProviderBlocked, type CallMeta, type RouteReq } from "./ai.j
 import { BRIDGE_SERVER, Bridges, type OwnTools } from "./bridge.js";
 import type { BridgeTool } from "../bridge/mcp.js";
 import { runSandboxed } from "./sandbox.js";
-import { aheadOfBase, commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, prepareGitWorkspace, pushBranch, removeGitWorkspace, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
+import { aheadOfBase, branchFromTemplate, commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, prepareGitWorkspace, pushBranch, remoteHead, removeGitWorkspace, revertPushed, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
+import { refStringMatches } from "../shared/reference.js";
 import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
 import type { ProjectConfig, RepoAccess } from "./config.js";
 import { NEEDS } from "../codehost/tools.js";
@@ -80,6 +81,10 @@ export interface OwnerSettings {
 /** `work.force`: 1 runs the item even when its pipeline is stopped or paused (test items, start now). */
 const FORCE = 1;
 const LIVE = ["ready", "running", "paused", "needs_you", "joined"];
+/** The undo that reverts commits an item pushed to a shared branch: done by Night Shift itself, not a connector tool. */
+const REVERT_PUSHED = "night-shift:revert-pushed";
+/** The undo that deletes a shared branch its item made, only while the remote head is still that item's last push. */
+const DELETE_SHARED = "night-shift:delete-shared-branch";
 
 /** What a step comes back with. */
 type StepOut =
@@ -467,6 +472,10 @@ export class Engine {
 
   /** Worktrees being made right now, by project (for its "at most open"). */
   private makingWorktrees = new Map<string, Set<string>>();
+  /** Shared branches an item is making a worktree of right now (`repo@branch` → item), until its worktree is saved. */
+  private takingBranches = new Map<string, number>();
+  /** Items cancelled whose undo hasn't finished yet. */
+  private cancelling = new Set<number>();
 
   /** The project a pipeline belongs to, if any. */
   projectOf(pipeline: string): ProjectConfig | undefined {
@@ -918,8 +927,9 @@ ${shape}`,
    * requires a worktree for every agent run, one of the item's repo (its `repo` field) or else the
    * project's first repo.
    */
-  private gitWorkspaceOf(w: WorkRow, step: Step, project: ProjectConfig | undefined): { connector: string; repo?: string; branchPrefix?: string; auto?: boolean } | null {
-    if (step.workspace?.type === "git") return { connector: step.workspace.connector, repo: step.workspace.repo ?? (this.itemFields(w).data as { repo?: string } | undefined)?.repo, branchPrefix: step.workspace.branchPrefix };
+  private gitWorkspaceOf(w: WorkRow, step: Step, project: ProjectConfig | undefined): { connector: string; repo?: string; branchPrefix?: string; branch?: string; auto?: boolean } | null {
+    if (step.workspace?.type === "git")
+      return { connector: step.workspace.connector, repo: step.workspace.repo ?? (this.itemFields(w).data as { repo?: string } | undefined)?.repo, branchPrefix: step.workspace.branchPrefix, ...(step.workspace.branch ? { branch: step.workspace.branch } : {}) };
     // Read only: it reads the project's checkout, so even a project that requires worktrees makes none.
     if (step.workspace?.type === "repo") return null;
     const pw = project?.workspace;
@@ -965,6 +975,21 @@ ${shape}`,
         const all = (await this.gateway.callAsOwner(git.connector, "repos", {}, w.id, w.pipeline, sr)) as RepoInfo[];
         const info = pickRepo(all, git.repo);
         needAccess(project, git.connector, info.repo, "branch", "work in a worktree of it");
+        let leaseKey: string | undefined;
+        // A named branch (the step's Branch) is shared with other items: one item works on it at a time.
+        const named = ws?.shared ? ws.branch : git.branch ? branchFromTemplate(git.branch, (p) => this.env(w).path(p)) : undefined;
+        if (named) {
+          if (named === info.defaultBranch) throw new Error(`${step.name}'s shared branch is ${named}, the default branch of ${info.repo}: agents never work on it directly. Use a branch of its own, such as sdlc/issue-{data.number}.`);
+          const key = `${info.repo.toLowerCase()}@${named}`;
+          const taking = this.takingBranches.get(key);
+          // Only live items hold it: a failed or cancelled item's kept worktree doesn't.
+          const holder =
+            taking !== undefined && taking !== w.id
+              ? { workId: taking, title: this.store.work(taking)?.title ?? "" }
+              : this.openWorktrees().find((x) => x.workId !== w.id && !["done", "failed", "cancelled"].includes(x.stage) && x.repo.toLowerCase() === info.repo.toLowerCase() && x.branch === named);
+          if (holder) return { kind: "wait", sec: 60, reason: `Waiting for ${named}: item #${holder.workId} (${holder.title}) is working on it.` };
+          leaseKey = key;
+        }
         // A project's cap: a new worktree waits while that many are open.
         const max = project?.workspace?.worktrees.max;
         const slot = `${w.id}:${step.id}`;
@@ -977,15 +1002,22 @@ ${shape}`,
           making.add(slot);
           this.makingWorktrees.set(project!.id, making);
         }
+        // Held until its worktree is saved, so two items starting together don't both take it.
+        if (leaseKey) this.takingBranches.set(leaseKey, w.id);
         try {
           root = worktreeRoot(project, this.d.home, info.path, w.id, step.id, this.worktreeFolder);
-          const branch = ws?.branch ?? branchName(branchPrefixOf(git.branchPrefix, project), w.id, w.title);
-          ws = { ...(await prepareGitWorkspace({ info, root, branch, existing: !!ws?.pushed })), connector: git.connector, ...(git.auto ? { auto: true } : {}) };
+          const branch = named ?? ws?.branch ?? branchName(branchPrefixOf(git.branchPrefix, project), w.id, w.title);
+          ws = {
+            ...(await prepareGitWorkspace({ info, root, branch, existing: !!ws?.pushed, ...(named ? { shared: { local: `${branch}--${w.id}` } } : {}) })),
+            connector: git.connector,
+            ...(git.auto ? { auto: true } : {}),
+          };
           ost.set("ws", ws);
         } finally {
           making?.delete(slot);
+          if (leaseKey) this.takingBranches.delete(leaseKey);
         }
-        this.store.event(w.id, "log", `${step.name}: made a worktree for ${ws.branch} at ${ws.dir}${git.auto ? ` (${project!.name} requires one for every agent run)` : ""}`);
+        this.store.event(w.id, "log", `${step.name}: made a worktree for ${ws.branch} at ${ws.dir}${ws.shared ? ` (a shared branch, at ${ws.start?.slice(0, 12)})` : ""}${git.auto ? ` (${project!.name} requires one for every agent run)` : ""}`);
       }
       if (owner !== step.id) this.store.event(w.id, "log", `${step.name}: working in the item's worktree ${ws.dir}`);
       const setup = project?.workspace?.worktrees.setup?.trim();
@@ -1235,6 +1267,7 @@ ${shape}`,
     if (step.function === "git-push") return this.gitPush(w, step, g, sr);
     if (step.function === "mark-blocked") return this.markBlocked(w, step, sr);
     if (step.function === "project-log") return this.projectLog(w, step, sr);
+    if (step.function === "cancel-items-for-ref") return this.cancelForRef(w, step, sr);
     if (step.function) return this.runFunction(w, b, step, sr, signal, step.function);
     if (!step.connector || !step.tool) throw new Error("An action needs a connection and a tool, or a function");
     const input = fillValue(step.input ?? {}, env.path);
@@ -1292,6 +1325,41 @@ ${shape}`,
     const id = this.writeProjectLog({ project, level, title: title || null, text, pipeline: w.pipeline, workId: w.id, step: step.id, stepRun: sr, test: isTest(w) });
     this.runs.logTool({ workId: w.id, stepRun: sr, connector: "night-shift", tool: "project-log", access: "write", input: { project, level, title, text }, result: { logged: true, id }, ok: true, ms: Date.now() - started });
     return { kind: "output", output: "done", result: { logged: true, id } };
+  }
+
+  /**
+   * Cancels the project's other items for the same reference (by default this item's own source, such
+   * as one GitHub issue), each with its own undo, as if you'd cancelled each one. This item is never
+   * one of them. Done and cancelled items are left as they are.
+   */
+  private cancelForRef(w: WorkRow, step: Step, sr: number): StepOut {
+    const inp = (step.input ?? {}) as { ref?: unknown };
+    const ref = (typeof inp.ref === "string" && inp.ref.trim() ? fillTemplate(inp.ref, this.env(w).path).trim() : w.origin_ref) || "";
+    if (!ref) throw new Error("Cancel other items for this reference has no reference: give one, or use it on an item that came from a source");
+    const project = this.projectOf(w.pipeline)?.id;
+    const inProject = (pipeline: string) => this.store.getConfig("pipeline", pipeline)?.project === project;
+    // Items that came from it (not ones that only link to it), in this project.
+    const ofRef = this.store.listWork({ ref, limit: 500 }).filter((x) => x.id !== w.id && inProject(x.pipeline) && refStringMatches(x.origin_ref, undefined, ref.toLowerCase()));
+    const found = ofRef.filter((x) => x.stage !== "done" && x.stage !== "cancelled");
+    this.runs.noteInput(sr, { cancel: { ref, items: found.map((x) => x.id) } });
+    const cancelled: number[] = [];
+    for (const x of found) {
+      try {
+        this.cancel(x.id);
+        cancelled.push(x.id);
+        this.store.event(x.id, "log", `Cancelled by #${w.id} (${step.name}), which cancels every item for ${ref}`);
+      } catch (e) {
+        this.store.event(w.id, "log", `${step.name}: couldn't cancel #${x.id}: ${(e as Error).message}`);
+      }
+    }
+    const before = (this.state(w.id, step.id).get<number[]>("cancelled") ?? []).filter((id) => !cancelled.includes(id));
+    const all = [...before, ...cancelled];
+    if (cancelled.length) this.state(w.id, step.id).set("cancelled", all);
+    this.store.event(w.id, "log", cancelled.length ? `${step.name}: cancelled ${cancelled.map((id) => `#${id}`).join(", ")} for ${ref}` : before.length ? `${step.name}: checking their undo is finished` : `${step.name}: no other open items for ${ref}`);
+    // The next steps (deleting the branch, starting over) wait until those items' undo has finished, so it can't undo what comes after.
+    const undoing = ofRef.filter((x) => this.cancelling.has(x.id)).map((x) => x.id);
+    if (undoing.length) return { kind: "wait", sec: 10, reason: `Waiting for ${undoing.map((id) => `#${id}`).join(", ")} to finish undoing.` };
+    return { kind: "output", output: "done", fields: { cancelled: all }, result: { ref, cancelled: all } };
   }
 
   /** Adds a project log entry and tells the window. */
@@ -1408,8 +1476,11 @@ ${shape}`,
   private async gitPush(w: WorkRow, step: Step, g: PipelineConfig, sr: number): Promise<StepOut> {
     const from = (step.config as { step?: string } | undefined)?.step;
     const builds = g.steps.filter((s) => s.kind === "build" && (s.workspace?.type === "git" || s.mode === "agent") && (!from || s.id === from));
-    const ws = builds.map((s) => ({ s, ws: this.state(w.id, s.id).get<GitWorkspace>("ws") })).find((x) => x.ws)?.ws;
-    const holder = builds.find((s) => this.state(w.id, s.id).get("ws"));
+    // The worktree that's still there wins: a shared branch's earlier worktrees are removed after each push.
+    const made = builds.map((s) => ({ s, ws: this.state(w.id, s.id).get<GitWorkspace>("ws") })).filter((x) => x.ws);
+    const pick = made.find((x) => fs.existsSync(x.ws!.dir)) ?? made[0];
+    const ws = pick?.ws;
+    const holder = pick?.s;
     const conn = ws && holder ? { connector: ws.connector ?? (holder.workspace as { connector: string } | undefined)?.connector } : undefined;
     if (!ws || !conn?.connector) throw new Error("There's no git branch to push: an AI Work step with a git workspace has to run first");
     needAccess(this.projectOf(w.pipeline), conn.connector!, ws.repo, "push", "push a branch");
@@ -1428,9 +1499,38 @@ ${shape}`,
     }
     const r = await pushBranch(ws);
     this.state(w.id, holder!.id).set("ws", { ...ws, pushed: true });
-    if (r.created)
+    const mine = ws.shared ? this.store.view(this.store.work(w.id)!).links.findIndex((l) => l.role === "branch" && l.ref === `${ws.repo}@${ws.branch}` && l.undo?.tool === DELETE_SHARED && !l.undone) : -1;
+    if (r.created && ws.shared)
+      // A shared branch it made: deleted on cancel only while nobody else has pushed to it since.
+      this.recordCreated(w.id, {
+        connector: conn.connector!,
+        ref: `${ws.repo}@${ws.branch}`,
+        title: ws.branch,
+        role: "branch",
+        created: true,
+        undo: { tool: DELETE_SHARED, input: { repo: ws.repo, branch: ws.branch, checkout: ws.checkout, head: r.head }, summary: `Delete branch ${ws.branch} in ${ws.repo} (if nobody else pushed to it since)` },
+      });
+    else if (r.created)
       this.recordCreated(w.id, { connector: conn.connector!, ref: `${ws.repo}@${ws.branch}`, title: ws.branch, role: "branch", created: true, undo: { tool: "delete_branch", input: { repo: ws.repo, branch: ws.branch }, summary: `Delete branch ${ws.branch} in ${ws.repo}` } });
-    this.store.event(w.id, "log", `${step.name}: pushed ${ws.branch} at ${r.head.slice(0, 12)}`);
+    else if (mine >= 0 && r.from === (this.store.view(this.store.work(w.id)!).links[mine]!.undo!.input as { head?: string }).head)
+      // Its own branch, still at its own last push: the delete covers these commits too.
+      this.store.setLinkUndoInput(w.id, mine, { ...(this.store.view(this.store.work(w.id)!).links[mine]!.undo!.input as object), head: r.head });
+    else if (ws.shared && r.from && r.from !== r.head)
+      // Commits added to a branch another item made: kept when it's cancelled, unless you choose Revert my commits.
+      this.recordCreated(w.id, {
+        connector: conn.connector!,
+        ref: `${ws.repo}@${ws.branch}:${r.from.slice(0, 12)}..${r.head.slice(0, 12)}`,
+        title: `Commits pushed to ${ws.branch}`,
+        role: "commits",
+        created: true,
+        undo: { tool: REVERT_PUSHED, input: { repo: ws.repo, branch: ws.branch, base: ws.base, checkout: ws.checkout, from: r.from, to: r.head }, summary: `Revert the commits it pushed to ${ws.branch}`, optional: true },
+      });
+    this.store.event(w.id, "log", `${step.name}: pushed ${ws.branch} at ${r.head.slice(0, 12)}${r.merged ? ` (merged what others pushed to it first)` : ""}`);
+    if (ws.shared) {
+      // Free the branch for other items: the next step that needs it makes the worktree again, at the same place.
+      const rm = await removeGitWorkspace(ws);
+      this.store.event(w.id, "log", rm.removed ? `${step.name}: let go of ${ws.branch} (its worktree is removed until a later step needs it)` : `${step.name}: kept the worktree ${ws.dir}: ${rm.why}`);
+    }
     return { kind: "output", output: "done", fields: { branch: ws.branch, head: r.head, repo: ws.repo, base: ws.base }, result: r };
   }
 
@@ -2854,16 +2954,18 @@ ${shape}`,
    * Cancels the whole run: every branch stops, then what its actions made is undone, newest first.
    * With `again`, once the undo is through the item is run again ({@link runAgain}).
    */
-  cancel(id: number, o: { again?: boolean } = {}) {
+  cancel(id: number, o: { again?: boolean; revert?: boolean } = {}) {
     const w = this.mustWork(id);
     if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
     const steps = this.stopLive(id);
     this.chatting.get(id)?.abort();
     this.finish(id, "cancelled", "cancelled", `Cancelled by you. Undoing what was done for it${o.again ? ", then running it again" : ""}.`);
     this.store.clearBlocked(id);
+    this.cancelling.add(id);
     this.track(
       settled(steps)
-        .then(() => this.undoAll(id))
+        .then(() => this.undoAll(id, false, !!o.revert))
+        .finally(() => this.cancelling.delete(id))
         .then(() => this.removeItemFolders(id))
         .then(() => {
           if (!o.again) return;
@@ -2892,8 +2994,10 @@ ${shape}`,
   undoPlan(id: number) {
     const links = this.store.view(this.mustWork(id)).links;
     return {
-      undo: links.filter((l) => l.created && l.undo && !l.undone).map((l) => ({ role: l.role, ref: l.ref, url: l.url, summary: l.undo!.summary })),
+      undo: links.filter((l) => l.created && l.undo && !l.undo.optional && !l.undone).map((l) => ({ role: l.role, ref: l.ref, url: l.url, summary: l.undo!.summary })),
       manual: links.filter((l) => l.created && !l.undo).map((l) => ({ role: l.role, ref: l.ref, url: l.url, title: l.title })),
+      /** Undone only when you ask (cancel with revert): commits it pushed to a branch it shares with other items. */
+      optional: links.filter((l) => l.created && l.undo?.optional && !l.undone).map((l) => ({ role: l.role, ref: l.ref, url: l.url, summary: l.undo!.summary })),
     };
   }
 
@@ -2901,21 +3005,21 @@ ${shape}`,
     const w = this.mustWork(id);
     if (w.stage !== "cancelled") throw new Error(`#${id} isn't cancelled`);
     const before = this.undoPlan(id).undo.length;
-    await this.undoAll(id, true);
+    await this.undoAll(id, true, false);
     const left = this.undoPlan(id).undo.length;
     return { undone: before - left, left };
   }
 
-  private async undoAll(id: number, linksOnly = false) {
+  private async undoAll(id: number, linksOnly = false, optional = false) {
     this.undoing.add(id);
     try {
-      await this.undoAllNow(id, linksOnly);
+      await this.undoAllNow(id, linksOnly, optional);
     } finally {
       this.undoing.delete(id);
     }
   }
 
-  private async undoAllNow(id: number, linksOnly: boolean) {
+  private async undoAllNow(id: number, linksOnly: boolean, optional = false) {
     const w = this.store.work(id)!;
     if (!linksOnly) {
       // Steps of every version the item ran on (newest version wins), so a step a later version removed is still undone.
@@ -2954,11 +3058,15 @@ ${shape}`,
         if (!linksOnly) this.store.event(id, "undo", `Not undone (no way to reverse it): ${l.role ?? "link"} ${l.title ?? l.ref}${l.url ? ` ${l.url}` : ""}`);
         continue;
       }
+      if (l.undo.optional && !optional) {
+        if (!linksOnly) this.store.event(id, "undo", `Kept (you didn't choose Revert my commits): ${l.title ?? l.ref}`);
+        continue;
+      }
       try {
-        await this.gateway.callAsOwner(l.connector, l.undo.tool, l.undo.input, id, w.pipeline);
+        const did = await this.runUndo(id, w.pipeline, l);
         this.store.tx(() => {
           this.store.markUndone(id, i);
-          this.store.event(id, "undo", `Undone: ${l.undo!.summary}`);
+          if (did) this.store.event(id, "undo", `Undone: ${l.undo!.summary}`);
         });
       } catch (e) {
         this.store.event(id, "error", `Couldn't undo "${l.undo.summary}": ${(e as Error).message}`);
@@ -2966,17 +3074,34 @@ ${shape}`,
     }
   }
 
-  /** Records something an action made. When the item was already cancelled (a late write), it's undone at once. */
+  /** Runs one recorded undo: a connector tool, or one Night Shift does itself (shared branches). False: there was nothing to do, or it was kept on purpose (said on the timeline). */
+  private async runUndo(id: number, pipeline: string, l: Link): Promise<boolean> {
+    const u = l.undo!;
+    if (u.tool === REVERT_PUSHED) {
+      const x = u.input as { branch: string; base: string; checkout: string; from: string | null; to: string };
+      const r = await revertPushed({ checkout: x.checkout, root: path.join(this.d.home, "workspaces", String(id)), branch: x.branch, defaultBranch: x.base, from: x.from, to: x.to });
+      this.store.event(id, "undo", `Reverted ${r.reverted} commit${r.reverted === 1 ? "" : "s"} on ${x.branch}`);
+      return r.reverted > 0;
+    } else if (u.tool === DELETE_SHARED) {
+      const x = u.input as { repo: string; branch: string; checkout: string; head: string };
+      const now = await remoteHead(x.checkout, x.branch);
+      if (now === null) return (this.store.event(id, "undo", `${x.branch} is already gone from ${x.repo}`), false);
+      if (now !== x.head) return (this.store.event(id, "undo", `Kept ${x.branch}: others pushed to it after this item (it's at ${now.slice(0, 12)}). Delete it yourself if you mean to.`), false);
+      await this.gateway.callAsOwner(l.connector, "delete_branch", { repo: x.repo, branch: x.branch }, id, pipeline);
+    } else await this.gateway.callAsOwner(l.connector, u.tool, u.input, id, pipeline);
+    return true;
+  }
+
+  /** Records something an action made. When the item was already cancelled (a late write), it's undone at once (an optional undo never is). */
   private recordCreated(workId: number, link: Link) {
-    const late = link.undo && this.store.work(workId)?.stage === "cancelled";
+    const late = link.undo && !link.undo.optional && this.store.work(workId)?.stage === "cancelled";
     const index = this.store.addLink(workId, late ? { ...link, undone: true } : link);
     if (link.created) this.store.event(workId, "created", `Made ${link.role ?? "something"}: ${link.title ?? link.ref}`, { connector: link.connector, ref: link.ref, url: link.url });
     if (!late || index === undefined) return;
     const u = link.undo!;
     this.track(
-      this.gateway
-        .callAsOwner(link.connector, u.tool, u.input, workId, this.store.work(workId)?.pipeline)
-        .then(() => this.store.event(workId, "undo", `Undone (it landed after the cancel): ${u.summary}`))
+      this.runUndo(workId, this.store.work(workId)?.pipeline ?? "", link)
+        .then((did) => did && this.store.event(workId, "undo", `Undone (it landed after the cancel): ${u.summary}`))
         .catch((e) => this.store.event(workId, "error", `Couldn't undo "${u.summary}": ${(e as Error).message}`)),
     );
   }

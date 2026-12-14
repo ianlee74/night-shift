@@ -161,7 +161,15 @@ contents; if it fails the issue is still filed without the image.
   - Write: `comment`, `add_labels`, `remove_label`, `update_issue` (title and/or body; cancelling the
     item puts the old ones back), `set_issue_type`, `link_issues`, `unlink_issues`, `assign`, `unassign`, `close_issue`,
     `reopen_issue`, `create_issue` (optional `type`), `create_pr`, `approve_pr`, `merge_pr`, `close_pr`,
-    `delete_comment`, `delete_branch`.
+    `delete_comment`, `delete_branch`, `mark_pr_ready` (GraphQL `markPullRequestReadyForReview`),
+    `enable_auto_merge` / `disable_auto_merge` (`enablePullRequestAutoMerge` /
+    `disablePullRequestAutoMerge`; an error naming a disallowed repo, a clean status or a draft
+    becomes `reason: not_allowed | clean | draft`), `update_pr_branch` (REST
+    `PUT /pulls/{n}/update-branch` with the head it read; a 422 about a conflict gives
+    `conflict: true`; refused for closed and fork PRs).
+  - `get_checks` (read) reads the GraphQL `statusCheckRollup` of a commit, branch or PR's head:
+    check runs and status contexts, `failed` being every one not SUCCESS, NEUTRAL or SKIPPED.
+    `get_pr` gives `autoMerge` (`autoMergeRequest`) and `mergeCommit`.
   - Tools reach only the project's repos (in a project without a boundary, any repo, as above). `merge_pr` merges only when GitHub allows it (checks
     and reviews as the repo requires), the PR isn't a draft and targets the default branch, then
     deletes its branch; GitHub closes the issues it fixes. `delete_branch` never deletes the
@@ -240,7 +248,7 @@ neither, so nothing changes there. SECURITY.md has the user-facing threat model;
 
 ## Git workspaces (agent builds)
 
-A build step with `mode: agent` and `workspace: {type: git, connector, repo?, branchPrefix?}`
+A build step with `mode: agent` and `workspace: {type: git, connector, repo?, branchPrefix?, branch?}`
 works in a git worktree (`src/core/git-workspace.ts`):
 
 - **The repo** is the step's `repo`, else the item's `data.repo` (an item from a GitHub trigger),
@@ -249,6 +257,21 @@ works in a git worktree (`src/core/git-workspace.ts`):
   (`<branchPrefix><item id>-<title>`; the prefix is the step's, else its project's, else
   `night-shift/`). The checkout itself is never
   changed.
+- **A shared branch** (`branch`, e.g. `sdlc/issue-{data.number}`): `branchFromTemplate` fills each
+  `{field}` only with a number or `[A-Za-z0-9_-]{1,64}`, then `safeBranch`. `addWorktree`
+  (`remoteBranch`, `localBranch`) bases the worktree on `origin/<branch>` when the remote has it,
+  else on `origin/<default>`, checked out `--no-track` as `<branch>--<item id>` so two items never
+  hold one local branch; `GitWorkspace` gets `shared`, `local` and `start` (HEAD at creation, what
+  the no-change count is measured from). **Lease:** before making one, the engine waits (`{kind:
+  "wait", sec: 60}`) while another item has an open worktree of the same repo and branch
+  (`openWorktrees`, items in a live stage only) or is making one (`takingBranches`, held in memory
+  from just before the worktree is made until it's saved). A branch that resolves to the repo's
+  default branch is refused. `addWorktree` decides whether the branch exists with `ls-remote`,
+  fetches it explicitly (`+refs/heads/B:refs/remotes/origin/B`) and drops a stale tracking ref when
+  the remote no longer has it. `git-push` pushes the item's worktree that still exists.
+  `git-push` merges in a remote that moved, removes the clean worktree to release the lease, and
+  records either the branch delete (it created it) or an optional `night-shift:revert-pushed`
+  undo of `from..head` (see SPEC.md, "Running").
 - **The run** gets read, edit and git status/diff/log/add/commit by default, and is told to
   commit its work and never push. Read grants add connector tools, read only.
 - **After the run**, Night Shift commits whatever is left. Merge conflicts still in the worktree,
@@ -271,8 +294,9 @@ works in a git worktree (`src/core/git-workspace.ts`):
 - **Projects:** a project with a boundary (`workspace` in `src/core/config.ts`, rules in
   `src/core/projects.ts`) narrows the GitHub connector to its repos (`pipelineSchema` /
   `forPipeline`) and gives each an access level, `read < branch < push < pr < merge`. A worktree
-  needs `branch`, `git-push` and `delete_branch` need `push`, `create_pr` and `close_pr` need
-  `pr`, `approve_pr` and `merge_pr` need `merge`. Its `worktrees` settings choose where the
+  needs `branch`, `git-push`, `delete_branch` and `update_pr_branch` need `push`, `create_pr`,
+  `close_pr` and `mark_pr_ready` need `pr`, `approve_pr`, `merge_pr` and the auto-merge tools need
+  `merge`. Its `worktrees` settings choose where the
   worktree goes (`data`: the app's default worktree folder, `<folder>/<project id>`, set in
   Settings → App, else the data folder; `beside` the checkout; or a `folder`), the branch prefix, a setup
   command run once in each new worktree, a cap on open worktrees, and how long a failed item's

@@ -378,6 +378,8 @@ export interface UndoCall {
   input: unknown;
   /** One line: "Close PR owner/repo#12". */
   summary: string;
+  /** Undone only when you ask for it when cancelling (commits pushed to a branch other items share). */
+  optional?: boolean;
 }
 
 /** A work item as the app shows it. */

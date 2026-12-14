@@ -213,7 +213,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `search_issues` (reads): Searches open issues in a repo with the trigger search's qualifiers (e.g. 'label:bug crash').
   - `repo` (Repo; text)
   - `query` (Query; text; required)
-- `get_pr` (reads): Reads a pull request: branch, base, mergeability, checks, review decision.
+- `get_pr` (reads): Reads a pull request: branch, base, mergeability (mergeState BEHIND: the base has moved on), checks, review decision, whether auto-merge is on, and its merge commit once merged.
   - `ref` (Ref; text; required)
 - `find_pr` (reads): Finds the open pull request from a branch of the repo.
   - `repo` (Repo; text)
@@ -276,6 +276,18 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `ref` (Ref; text; required)
   - `sha` (Sha; text)
   - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+- `mark_pr_ready` (writes): Marks a draft pull request ready for review (no change when it isn't a draft).
+  - `ref` (Ref; text; required)
+- `enable_auto_merge` (writes): Turns on GitHub's auto-merge for a pull request, so GitHub merges it by itself once the checks and reviews the repo requires allow, with the connection's merge method. enabled is false when it can't: reason not_allowed (the repo doesn't allow auto-merge), clean (it can merge now: use merge_pr) or draft.
+  - `ref` (Ref; text; required)
+  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+- `disable_auto_merge` (writes): Turns GitHub's auto-merge off for a pull request.
+  - `ref` (Ref; text; required)
+- `update_pr_branch` (writes): Brings a pull request's branch up to date with its base: GitHub merges the base in, with no worktree and no force push. updated is false and conflict true when they conflict (an agent or a person has to merge them).
+  - `ref` (Ref; text; required)
+- `get_checks` (reads): Reads the checks on a branch, tag or commit (default: the default branch): each check's state, whether all are done, the overall state and the failed ones with links.
+  - `repo` (Repo; text)
+  - `ref` (Ref; text)
 - `close_pr` (writes): Closes a pull request without merging, with an optional comment.
   - `ref` (Ref; text; required)
   - `comment` (Comment; text)
@@ -351,7 +363,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `search_issues` (reads): Searches open work items in a repo's project with the trigger search's qualifiers (e.g. 'label:bug crash').
   - `repo` (Repo; text)
   - `query` (Query; text; required)
-- `get_pr` (reads): Reads a pull request: branch, base, mergeability, checks, review decision.
+- `get_pr` (reads): Reads a pull request: branch, base, mergeability (mergeState BEHIND: the base has moved on), checks, review decision, whether auto-merge is on, and its merge commit once merged.
   - `ref` (Ref; text; required)
 - `find_pr` (reads): Finds the open pull request from a branch of the repo.
   - `repo` (Repo; text)
@@ -414,6 +426,18 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `ref` (Ref; text; required)
   - `sha` (Sha; text)
   - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+- `mark_pr_ready` (writes): Marks a draft pull request ready for review (no change when it isn't a draft).
+  - `ref` (Ref; text; required)
+- `enable_auto_merge` (writes): Turns on Azure DevOps's auto-merge for a pull request, so Azure DevOps merges it by itself once the checks and reviews the repo requires allow, with the connection's merge method. enabled is false when it can't: reason not_allowed (the repo doesn't allow auto-merge), clean (it can merge now: use merge_pr) or draft.
+  - `ref` (Ref; text; required)
+  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+- `disable_auto_merge` (writes): Turns Azure DevOps's auto-merge off for a pull request.
+  - `ref` (Ref; text; required)
+- `update_pr_branch` (writes): Brings a pull request's branch up to date with its base: Azure DevOps merges the base in, with no worktree and no force push. updated is false and conflict true when they conflict (an agent or a person has to merge them).
+  - `ref` (Ref; text; required)
+- `get_checks` (reads): Reads the checks on a branch, tag or commit (default: the default branch): each check's state, whether all are done, the overall state and the failed ones with links.
+  - `repo` (Repo; text)
+  - `ref` (Ref; text)
 - `close_pr` (writes): Closes a pull request without merging, with an optional comment.
   - `ref` (Ref; text; required)
   - `comment` (Comment; text)
@@ -601,6 +625,7 @@ Built in:
 - `git-push` (action): Push the AI work branch.
 - `mark-blocked` (action): Mark blocked.
 - `project-log` (action): Write to the project log.
+- `cancel-items-for-ref` (action): Cancel other items for this reference.
 
 ## Provider types
 

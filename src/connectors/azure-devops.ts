@@ -104,6 +104,10 @@ interface PR extends PrFacts {
   reviewers: { id: string; login: string; vote: number; required: boolean }[];
   fromFork: boolean;
   url: string;
+  /** Auto-complete is set: Azure DevOps completes it once its policies pass. */
+  autoMerge: boolean;
+  /** The merge commit, once completed. */
+  mergeCommit: string | null;
 }
 
 const REPRO = "Microsoft.VSTS.TCM.ReproSteps";
@@ -505,6 +509,8 @@ export default defineConnector({
         created_at: String(j.creationDate ?? ""),
         closed_at: j.closedDate ? String(j.closedDate) : null,
         fromFork: !!j.forkSource,
+        autoMerge: !!j.autoCompleteSetBy?.id,
+        mergeCommit: status === "completed" ? (j.lastMergeCommit?.commitId ?? null) : null,
         url: `${baseOf(cfg)}/${enc(projectOf(repo))}/_git/${enc(nameOf(repo))}/pullrequest/${j.pullRequestId}`,
       };
     };
@@ -552,6 +558,8 @@ export default defineConnector({
         closingIssues: (closing as { id: string | number }[]).map((w) => `${p.project}#${w.id}`),
         fromFork: p.fromFork,
         url: p.url,
+        autoMerge: p.autoMerge,
+        mergeCommit: p.mergeCommit,
       };
     };
     const defaultBranch = async (r: RepoEntry) => {
@@ -931,6 +939,61 @@ export default defineConnector({
           }
           case "merge_pr":
             return mergePR(a as { ref: string; sha?: string });
+          case "mark_pr_ready": {
+            const { repo, number } = prRef(a.ref);
+            const p = await getPR(repo, number);
+            if (p.draft) await req("PATCH", `${repoPath(repo)}/pullrequests/${number}`, { isDraft: false });
+            return { ref: prRefOf(repo, number), url: p.url, ready: true, wasDraft: p.draft };
+          }
+          case "enable_auto_merge": {
+            const { repo, number } = prRef(a.ref);
+            const ref = prRefOf(repo, number);
+            const p = await getPR(repo, number);
+            if (p.draft) return { ref, enabled: false, reason: "draft", detail: "A draft pull request can't auto-complete" };
+            const who = await viewer();
+            if (!who.id) throw new Error("Azure DevOps didn't say who the connector is signed in as, so it can't set auto-complete");
+            const strategy = { merge: "noFastForward", squash: "squash", rebase: "rebase" }[(a.method ?? cfg.mergeMethod) as AzureDevOpsConfig["mergeMethod"]];
+            await req("PATCH", `${repoPath(repo)}/pullrequests/${number}`, {
+              autoCompleteSetBy: { id: who.id },
+              completionOptions: { mergeStrategy: strategy, deleteSourceBranch: true, transitionWorkItems: true, mergeCommitMessage: `Merged PR ${number}: ${p.title}` },
+            });
+            return { ref, enabled: true, reason: null };
+          }
+          case "disable_auto_merge": {
+            const { repo, number } = prRef(a.ref);
+            await req("PATCH", `${repoPath(repo)}/pullrequests/${number}`, { autoCompleteSetBy: { id: "00000000-0000-0000-0000-000000000000" } });
+            return { ref: prRefOf(repo, number), enabled: false };
+          }
+          case "update_pr_branch":
+            // Azure DevOps merges the target in when it completes a pull request, and never reports one as behind.
+            throw new Error("Azure DevOps has no Update branch: it merges the target branch in when it completes the pull request. Merge it in with an AI Work step if you need it sooner.");
+          case "get_checks": {
+            const r = repoOf(a.repo);
+            const ref: string = a.ref ?? (await defaultBranch(r));
+            let sha = ref;
+            if (!/^[0-9a-f]{40}$/i.test(ref)) {
+              const refs = await req("GET", `${repoPath(r.repo)}/refs?filter=${enc(`heads/${ref}`)}`);
+              const hit = ((refs?.value ?? []) as any[]).find((x) => x.name === `refs/heads/${ref}`);
+              if (!hit) throw new Error(`${r.repo} has no branch ${ref}`);
+              sha = String(hit.objectId);
+            }
+            const st = ((await req("GET", `${repoPath(r.repo)}/commits/${sha}/statuses?latestOnly=true`))?.value ?? []) as any[];
+            const checks = st.map((x) => {
+              const s = String(x.state ?? "notSet");
+              const doneState = s === "succeeded" || s === "failed" || s === "error";
+              return { name: [x.context?.genre, x.context?.name].filter(Boolean).join("/"), status: doneState ? "COMPLETED" : "IN_PROGRESS", conclusion: doneState ? (s === "succeeded" ? "SUCCESS" : s === "failed" ? "FAILURE" : "ERROR") : null, url: x.targetUrl ?? null };
+            });
+            const state = !checks.length ? null : checks.some((c) => c.conclusion === "FAILURE" || c.conclusion === "ERROR") ? "FAILURE" : checks.some((c) => !c.conclusion) ? "PENDING" : "SUCCESS";
+            return {
+              repo: r.repo,
+              ref,
+              sha,
+              state,
+              done: checks.every((c) => c.status === "COMPLETED"),
+              checks,
+              failed: checks.filter((c) => c.conclusion && c.conclusion !== "SUCCESS").map((c) => ({ name: c.name, url: c.url })),
+            };
+          }
         }
         throw new Error(`The Azure DevOps connector has no tool "${tool}"`);
       },

@@ -105,7 +105,13 @@ export const Step = z
     workspace: z
       .union([
         z.object({ type: z.literal("folder") }),
-        z.object({ type: z.literal("git"), connector: id.describe("The code connection (GitHub or Azure DevOps) whose repo is checked out."), repo: z.string().optional(), branchPrefix: z.string().optional().describe("Branch names start with this. Default: the project's, else night-shift/.") }),
+        z.object({ type: z.literal("git"), connector: id.describe("The code connection (GitHub or Azure DevOps) whose repo is checked out."), repo: z.string().optional(), branchPrefix: z.string().optional().describe("Branch names start with this. Default: the project's, else night-shift/."),
+          branch: z
+            .string()
+            .regex(/^[A-Za-z0-9_./{}-]{1,200}$/, "letters, digits, / . - _ and {fields}")
+            .optional()
+            .describe("A branch other items share, e.g. sdlc/issue-{data.number}: the worktree starts from it when the remote has it. Fields must hold numbers or plain words. One item works on it at a time."),
+        }),
         z.object({ type: z.literal("repo"), connector: id.describe("The code connection (GitHub or Azure DevOps) whose repo's local checkout is read."), repo: z.string().optional() }).describe("Read only: works in the project's own checkout of the repo, with no worktree; writes only in a scratch folder of its own, outside the repo."),
       ])
       .optional(),

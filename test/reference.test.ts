@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { itemRef, normRef, parseRefQuery, refStringMatches } from "../src/shared/reference.js";
+import { groupByRef, itemRef, normRef, parseRefQuery, refStringMatches } from "../src/shared/reference.js";
 
 const label = (connector: string, ref: string, data?: unknown) => itemRef({ connector, ref, data })?.label ?? null;
 
@@ -49,5 +49,20 @@ describe("refStringMatches", () => {
     expect(refStringMatches("o/r#1234", undefined, "o/r#1234")).toBe(true);
     expect(refStringMatches("o/r/releases/1", "V1.2.3", "v1.2.3")).toBe(true);
     expect(refStringMatches("o/r#204#comment-9", undefined, "204")).toBe(false);
+  });
+});
+
+describe("grouping by ref", () => {
+  it("puts each reference's items together, oldest first, in the order the newest of each comes, and leaves items without one in place", () => {
+    
+    const r = (full: string) => ({ full, label: full.slice(full.indexOf("#")) });
+    const rows = [
+      { id: 9, ref: r("o/app#2") },
+      { id: 8, ref: null },
+      { id: 7, ref: r("o/app#1") },
+      { id: 5, ref: r("O/App#2") },
+      { id: 3, ref: r("o/app#1") },
+    ];
+    expect(groupByRef(rows).map((x) => x.id)).toEqual([5, 9, 8, 3, 7]);
   });
 });
