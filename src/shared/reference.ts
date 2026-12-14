@@ -48,3 +48,21 @@ export function refStringMatches(ref: string, tag: string | undefined, v: string
   if (/^\d+$/.test(v) && (r.endsWith(`#${v}`) || r.endsWith(`!${v}`))) return true;
   return !!tag && tag.toLowerCase() === v;
 }
+
+/** Items with the same source reference together (the Work view's Group by ref): groups in the order their newest item comes, oldest item first in a group; items without a reference stay where they are. */
+export function groupByRef<T extends { id: number; ref?: { full?: string } | null }>(rows: T[]): T[] {
+  const key = (w: T) => w.ref?.full?.toLowerCase() || null;
+  const by = new Map<string, T[]>();
+  for (const w of rows) {
+    const k = key(w);
+    if (k) by.set(k, [...(by.get(k) ?? []), w]);
+  }
+  const out: T[] = [];
+  const done = new Set<string>();
+  for (const w of rows) {
+    const k = key(w);
+    if (!k) out.push(w);
+    else if (!done.has(k)) (done.add(k), out.push(...by.get(k)!.sort((a, b) => a.id - b.id)));
+  }
+  return out;
+}

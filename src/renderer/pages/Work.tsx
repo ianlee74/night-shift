@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { parseRefQuery } from "../../shared/reference";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { groupByRef, parseRefQuery } from "../../shared/reference";
 import { PAGE, mergeRows, pageOf } from "./work/paging";
 import { STAGE_LABELS } from "../../shared/ui";
 import { Empty, Err } from "../components";
@@ -83,6 +83,8 @@ export function Work() {
   // The ledger loads PAGE items at a time: one more than shown, to know whether More has anything to load.
   const [shown, setShown] = useState(PAGE);
   useEffect(() => setShown(PAGE), [pipeline, project.id]);
+  const [byRef, setByRef] = useState(() => localStorage.getItem("work.groupByRef") === "1");
+  useEffect(() => localStorage.setItem("work.groupByRef", byRef ? "1" : "0"), [byRef]);
   const scope = { pipeline: pipeline || undefined, project: project.id ?? undefined, ref: refArg };
   const list = useCall<WorkItem[]>("work.list", { ...scope, limit: shown + 1 });
   const activeList = useCall<WorkItem[]>("work.list", { ...scope, active: true, limit: 500 });
@@ -136,6 +138,8 @@ export function Work() {
   const rows = items.filter(
     (w) => match(chip ?? "all", w) && (!stage || w.stage === stage) && (!text || `#${w.id} ${w.title} ${w.type ?? ""} ${w.ref?.label ?? ""} ${w.ref?.full ?? ""} ${names.get(w.pipeline) ?? w.pipeline} ${projectLabel(w.pipeline) ?? ""} ${extras.get(w.id)?.worker ?? ""}`.toLowerCase().includes(text)),
   );
+  // Group by ref: each source reference's items together (newest group first), oldest item first in each.
+  if (byRef) rows.splice(0, rows.length, ...groupByRef(rows));
   const groups = chip === "needs" ? approvalGroups(openNeeds) : [];
   const hasExtra = !!extra.data;
 
@@ -220,6 +224,10 @@ export function Work() {
               ))}
             </select>
           </label>
+          <label title="Show each source reference's items together, such as one GitHub issue's items across pipelines">
+            <input type="checkbox" checked={byRef} onChange={(e) => setByRef(e.target.checked)} data-testid="work-group-ref" />
+            <span className="dim small">Group by ref</span>
+          </label>
           <span className="dim small mono" data-testid="work-count">
             {rows.length} of {items.length}
           </span>
@@ -261,10 +269,25 @@ export function Work() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((w) => {
+                {rows.map((w, i) => {
                   const x = extras.get(w.id);
+                  const key = refKey(w);
+                  const head = byRef && key && (i === 0 || refKey(rows[i - 1]!) !== key);
+                  const size = head ? rows.filter((r) => refKey(r) === key).length : 0;
                   return (
-                    <tr key={w.id} className={cls(w.id === selected && "sel", w.id === tabId && "cur")} onClick={() => open(w.id)} data-testid={`work-row-${w.id}`}>
+                    <Fragment key={w.id}>
+                      {head && (
+                        <tr className="wk-group" data-testid={`work-group-${key}`}>
+                          <td colSpan={hasExtra ? 9 : 6}>
+                            <span className="mono">{w.ref?.label ?? key}</span>{" "}
+                            <span className="dim small">
+                              {w.ref?.full && w.ref.full !== w.ref.label ? `${w.ref.full} · ` : ""}
+                              {size} item{size === 1 ? "" : "s"}
+                            </span>
+                          </td>
+                        </tr>
+                      )}
+                    <tr className={cls(w.id === selected && "sel", w.id === tabId && "cur")} onClick={() => open(w.id)} data-testid={`work-row-${w.id}`}>
                       <td className="mono dim">{w.id}</td>
                       <td className="mono wk-ref" title={w.ref?.full} data-testid={`work-ref-${w.id}`}>
                         {w.ref &&
@@ -319,6 +342,7 @@ export function Work() {
                         </td>
                       )}
                     </tr>
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -351,6 +375,7 @@ export function Work() {
               requestAnimationFrame(() => box.current?.querySelector<HTMLButtonElement>(`button[data-row="${selected}"]`)?.focus());
             }}
             onChanged={reloadAll}
+            onOpen={(x) => (setSelected(x), setCursor(x))}
           />
         </aside>
       )}
@@ -359,6 +384,11 @@ export function Work() {
 }
 
 /** A stage in the ledger: a dot and its name, coloured by whether it runs, waits on you or failed. */
+/** The key items are grouped by: their source reference, case ignored; none for items without one. */
+function refKey(w: WorkItem): string | null {
+  return w.ref?.full ? w.ref.full.toLowerCase() : null;
+}
+
 function StageMark({ stage, running, asked }: { stage: string; running: boolean; asked: boolean }) {
   const tone = stage === "failed" ? "bad" : stage === "needs_you" || asked ? "warn" : running ? "run" : stage === "done" ? "ok" : "";
   return (

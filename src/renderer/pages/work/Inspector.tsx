@@ -20,6 +20,24 @@ import "./work.css";
 
 const RECORD_ROLES = new Set(["change", "comment", "note", "reaction", "closed"]);
 
+/** The other items with the same source reference (one GitHub issue's items across pipelines), oldest first. */
+function SameRef({ id, originRef, pipelines, onOpen }: { id: number; originRef: string; pipelines: PipelineLite[]; onOpen(id: number): void }) {
+  const others = useCall<{ id: number; pipeline: string; stage: string; running: boolean; title: string }[]>("work.list", { ref: originRef, limit: 50 }, ["work.changed"]);
+  const rows = (others.data ?? []).filter((x) => x.id !== id).sort((a, b) => a.id - b.id);
+  if (!rows.length) return null;
+  const name = (p: string) => pipelines.find((x) => x.id === p)?.name ?? p;
+  return (
+    <div className="row small wk-sameref" aria-label="Same ref" data-testid="work-same-ref">
+      <span className="dim">Same ref:</span>
+      {rows.map((x) => (
+        <button key={x.id} className="link" onClick={() => onOpen(x.id)} title={x.title} data-testid={`same-ref-${x.id}`}>
+          #{x.id} {name(x.pipeline)} <StageBadge stage={x.stage} running={x.running} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function StageBadge({ stage, running }: { stage: string; running?: boolean }) {
   const c = stage === "needs_you" ? "amber" : stage === "failed" ? "red" : stage === "done" ? "ok" : "";
   return (
@@ -78,6 +96,7 @@ export function Inspector({
   pipelines,
   onClose,
   onChanged,
+  onOpen,
 }: {
   id: number;
   paused: boolean;
@@ -90,6 +109,8 @@ export function Inspector({
   pipelines: PipelineLite[];
   onClose(): void;
   onChanged(): void;
+  /** Opens another item (from the Same ref strip). */
+  onOpen?(id: number): void;
 }) {
   const d = useCall<Detail>("work.show", { id }, LIVE);
   const now = useNow(5000);
@@ -188,6 +209,8 @@ export function Inspector({
             </span>
           ))}
       </div>
+
+      {w.origin?.ref && onOpen && <SameRef id={w.id} originRef={w.origin.ref} pipelines={pipelines} onOpen={onOpen} />}
 
       <Summary w={w} now={now} since={enteredNow} final={final} />
       <StepBar steps={w.steps} ai={w.ai} now={now} />

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { cliIsDev, pipeName, resolveHome } from "../shared/home.js";
 import { limitsLine, type LimitsEntry } from "../shared/limits.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
+import { groupByRef } from "../shared/reference.js";
 import { callPipe, NotRunning, readToken } from "./client.js";
 import { complete, POWERSHELL_SCRIPT } from "./complete.js";
 import { table } from "./format.js";
@@ -32,7 +33,7 @@ Usage: ns <command> [--json]
                                  --only holds every other pipeline for this session; --until-idle exits when
                                  the work is done (0 done, 1 failed, 4 waiting on you)
 
-  work list [--pipeline P] [--stage S] [--active] [--ref R]
+  work list [--pipeline P] [--stage S] [--active] [--ref R] [--group-ref]   (--group-ref: each source reference's items together)
   work show <id>
   work retry|cancel|start-now|undo-again <id>
   work retry-from <id> <step> [--pinned] [--note "text"]   Carries the item on from a step, as the same item, with the pipeline as it is now (--pinned: the version it started with)
@@ -286,7 +287,11 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
           return {
             cmd: "work.list",
             args: { pipeline: str(flags.pipeline), stage: str(flags.stage), active: !!flags.active, ref: str(flags.ref) },
-            text: (r) => table(r.map((x: any) => ({ ...x, ref: x.ref?.label ?? "", at: x.steps.map((st: any) => `${st.step}${st.status === "running" ? "" : ` (${st.status})`}`).join(", ") })), ["id", "ref", "pipeline", "stage", "at", "title"]),
+            text: (r) =>
+              table(
+                (flags["group-ref"] ? groupByRef(r) : r).map((x: any) => ({ ...x, ref: x.ref?.label ?? "", at: x.steps.map((st: any) => `${st.step}${st.status === "running" ? "" : ` (${st.status})`}`).join(", ") })),
+                ["id", "ref", "pipeline", "stage", "at", "title"],
+              ),
           };
         case "show":
           return { cmd: "work.show", args: { id: need(c, "id") }, text: (r) => JSON.stringify(r, null, 2) };
