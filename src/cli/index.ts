@@ -68,7 +68,8 @@ Usage: ns <command> [--json]
   pipeline versions <id>              Its saved versions (major.minor.build), newest first
   pipeline show-version <id> <version>  A version's YAML (a label like 1.1.12, or a build number)
   pipeline raise <id> major|minor [--note "…"]  Raises the major or minor number (makes a new build)
-  pipeline restore <id> <version>     Rolls back: saves that version's settings as a new build
+  pipeline describe <id>|--all        Writes the missing step descriptions with AI (empty ones only)
+  pipeline restore <id> <version>    Rolls back: saves that version's settings as a new build
   pipeline compare <id> [version…] [--by build|minor|major]  Cost and time across versions
   project export <id> [--pipeline <id>]… [--out <file>] [--yaml]  The project, its pipelines, connections and icon as a zip (default ./<id>.night-shift-project.zip; no secret values). --yaml prints just the YAML
   project icon <id> <image file> | <id> --clear  Set the project's icon (PNG, JPEG or WebP, up to 256 KB) or remove it
@@ -514,6 +515,12 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       const part = need(rest[0], "major|minor");
       return { cmd: "pipeline.version-raise", args: { id: need(c, "id"), part, ...(str(flags.note) ? { note: str(flags.note) } : {}) }, text: (r) => `Now at ${r.label}.` };
     }
+    if (a === "pipeline" && b === "describe")
+      return {
+        cmd: "pipeline.describe",
+        args: flags.all ? { all: true } : { id: need(c, "id") },
+        text: (r) => r.pipelines.map((p: any) => `${p.id}: ${p.skipped ? p.skipped : `Filled ${p.filled} description(s).`}`).join("\n") || "No pipelines.",
+      };
     if (a === "pipeline" && b === "restore")
       return {
         cmd: "pipeline.restore",

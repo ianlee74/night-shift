@@ -4,6 +4,7 @@ import { countdown } from "./countdown";
 import { PILL_TONE, pillTip } from "./live-tip";
 import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
 import { canDisable, ERROR, NEEDS_YOU, offOutputs, outputsOf, STEP_KINDS, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
+import { boxes, type Box } from "./boxes";
 import "./graph.css";
 
 /**
@@ -19,36 +20,6 @@ const PAD = 40;
 
 export type Sel = { kind: "step" | "trigger"; id: string } | { kind: "edge"; edge: Edge } | null;
 
-interface Box {
-  id: string;
-  trigger: boolean;
-  x: number;
-  y: number;
-  title: string;
-  sub: string;
-  outs: string[];
-  /** Turned off: items skip it or wait for you here. */
-  disabled: boolean;
-  /** True when it has exactly one output of its own, so items skip it. */
-  skips?: boolean;
-}
-
-function boxes(p: Pipeline): Box[] {
-  const kindLabel = (k: string) => STEP_KINDS.find((x) => x.kind === k)?.label ?? k;
-  const sub = (s: Step) =>
-    s.kind === "decision"
-      ? `Decide · ${s.method === "rule" ? "rule" : s.method === "code" ? "code" : s.method === "decider" ? "AI Decision Maker" : "AI"}`
-      : s.kind === "build"
-        ? `AI Work · ${s.mode === "agent" ? "agent" : "text"}`
-        : s.kind === "action"
-          ? `Action · ${s.function ?? (s.connector ? `${s.connector}/${s.tool ?? "?"}` : "?")}`
-          : kindLabel(s.kind);
-  const tsub = (t: Trigger) => (t.kind === "schedule" ? `Schedule${t.connector ? ` · ${t.connector}/${t.tool ?? "?"}` : ""}` : `Trigger · ${t.connector ?? "?"}`);
-  return [
-    ...p.triggers.map((t, i) => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""], disabled: false })),
-    ...p.steps.map((s, i) => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s), disabled: !!s.disabled && canDisable(s), skips: offOutputs(s).length === 1 })),
-  ];
-}
 
 export interface CanvasProps {
   pipeline: Pipeline;
@@ -236,7 +207,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
               data-testid={`node-${b.id}`}
               onPointerDown={(e) => (e.stopPropagation(), onSelect({ kind: b.trigger ? "trigger" : "step", id: b.id }), startDrag(b, e))}
             >
-              <div className="gc-head" data-node={b.id}>
+              <div className="gc-head" data-node={b.id} title={b.description || undefined}>
                 <span className="gc-title" data-node={b.id}>
                   {b.title}
                 </span>

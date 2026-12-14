@@ -506,6 +506,9 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
             <Field label="Id" help="Lines and visits('…') use it; renaming it moves its lines with it.">
               <IdInput value={s.id} onRename={onRename} />
             </Field>
+            <Field label="Description" help="Shown when you hover over the step on the canvas. Left empty, AI writes one after you save.">
+              <textarea rows={2} maxLength={500} value={s.description ?? ""} onChange={(e) => set({ description: e.target.value || undefined })} data-testid="step-description" />
+            </Field>
 
             {s.kind === "decision" && (
               <Field label="Decides by">

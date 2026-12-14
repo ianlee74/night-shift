@@ -38,6 +38,7 @@ pipelines:
     steps:
       - id: build
         name: Build it
+        description: An agent builds what the issue asks for in a git worktree, with tests where the project has them.
         kind: build
         mode: agent
         workspace: { type: git, connector: "${github}", repo: "${repo}", branchPrefix: night-shift/ }
@@ -46,6 +47,7 @@ pipelines:
         y: 0
       - id: check
         name: Check it
+        description: Waits for you to review the change and approve it, ask for changes or drop it.
         kind: ask
         question: "{title}: the change is ready on {branch}. Ship it?"
         checklist: [The change does what was asked, Tests pass]
@@ -55,12 +57,14 @@ pipelines:
         y: 0
       - id: push
         name: Push the branch
+        description: Pushes the approved branch to the repo.
         kind: action
         function: git-push
         x: 720
         y: -60
       - id: open-pr
         name: Open the PR
+        description: Opens a pull request that closes the issue.
         kind: action
         connector: "${github}"
         tool: create_pr
@@ -70,6 +74,7 @@ pipelines:
         y: -60
       - id: tell
         name: Tell the issue
+        description: Comments on the issue with a link to the pull request.
         kind: action
         function: reply-to-source
         input: { text: "Opened {pr_url}" }

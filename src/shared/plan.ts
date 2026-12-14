@@ -31,7 +31,7 @@ export const JOBS: Job[] = [
   { task: "summarize", label: "Summaries", help: "Summaries, such as handing a session over to another account." },
   { task: "advisor", label: "Advisor", help: "The most capable model, which AI runs ask for advice to confirm an approach or solve what they can't. Not set: runs have no advisor.", optIn: true },
   { task: "image", label: "Images", help: "Making images. Pick a model that makes images." },
-  { task: "quick", label: "Quick answers", help: "Small structured answers. No built-in step uses it yet.", unused: true },
+  { task: "quick", label: "Quick answers", help: "Small structured answers, such as writing step descriptions." },
   { task: "deliver", label: "Delivering", help: "No built-in step uses it yet.", unused: true },
   { task: "monitor", label: "Monitoring", help: "No built-in step uses it yet.", unused: true },
 ];

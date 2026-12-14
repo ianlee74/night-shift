@@ -9,7 +9,7 @@ import { normalize } from "./validate.js";
 export const versionKey = (p: PipelineConfig) => graphHash(normalize(p));
 const keyOf = (raw: unknown) => versionKey(CONFIG_KINDS.pipeline.parse(raw) as PipelineConfig);
 
-export type VersionSource = "save" | "import" | "bump" | "restore" | "run" | "migrated";
+export type VersionSource = "save" | "import" | "bump" | "restore" | "run" | "migrated" | "describe";
 
 /** One step's figures in `Runs.versionAnalysis`. */
 export interface VersionStep {

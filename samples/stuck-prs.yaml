@@ -41,6 +41,7 @@ pipelines:
     steps:
       - id: decide
         name: What now?
+        description: Asks you whether to nudge the author, close the pull request or leave it.
         kind: ask
         question: "{title} has merge conflicts. Nudge its author, close it, or leave it?"
         outputs: [nudge, close, leave]
@@ -48,6 +49,7 @@ pipelines:
         y: 0
       - id: nudge
         name: Nudge
+        description: Comments on the pull request asking the author to resolve the conflicts.
         kind: action
         connector: "${code}"
         tool: comment
@@ -56,6 +58,7 @@ pipelines:
         y: -60
       - id: close
         name: Close it
+        description: Closes the pull request with a note that it can be reopened.
         kind: action
         connector: "${code}"
         tool: close_pr

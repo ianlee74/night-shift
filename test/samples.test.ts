@@ -97,6 +97,14 @@ describe("the sample files", () => {
     }
   });
 
+  it("give every step a description of at most 500 characters", () => {
+    for (const s of SAMPLES)
+      for (const st of s.doc.pipelines[0].steps) {
+        expect(typeof (st as any).description, `${s.id}: ${st.id}`).toBe("string");
+        expect((st as any).description.length, `${s.id}: ${st.id}`).toBeLessThanOrEqual(500);
+      }
+  });
+
   it("put an Ask me before every action, on every path from every trigger", () => {
     for (const s of SAMPLES) {
       const p = s.doc.pipelines[0];

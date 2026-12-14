@@ -13,6 +13,7 @@ import { DesktopBridge, desktopCommands } from "./desktop.js";
 import { engineCommands } from "./engine-commands.js";
 import { assistantCommands } from "./assistant.js";
 import { scriptCommands } from "./script-gen.js";
+import { StepDescriber, describeCommands } from "./step-describe.js";
 import { workCommands } from "./work-commands.js";
 import { Notifier } from "./notifier.js";
 import { startPipeServer } from "./pipe.js";
@@ -103,6 +104,8 @@ async function main() {
     headless,
     focus: engine.focusIds,
   });
+  const describer = new StepDescriber({ engine, log });
+  engine.onPipelineChanged = (id) => describer.queue(id);
   const designer = new Designer({ engine, home, table: () => table, publish, bridge });
   const table: CommandTable = {
     ...coreCommands({
@@ -121,6 +124,7 @@ async function main() {
     ...desktopCommands({ desktop, notifier, store: engine.store, workDirs: (id) => engine.workDirs(id), home }),
     ...designCommands(designer),
     ...workCommands({ engine }),
+    ...describeCommands({ engine, describer }),
     ...scriptCommands({ engine, home, execPath: process.execPath, electron: !!process.versions.electron }),
     ...assistantCommands({ engine, home, table: () => table, log }),
   };
@@ -152,12 +156,17 @@ async function main() {
       log(`tick: ${(e as Error).stack}`);
     }
   }, TICK_MS);
+  // Steps without a description get one written in the background: once now, then every ten minutes.
+  describer.sweep();
+  const describeSweep = setInterval(() => describer.sweep(), 10 * 60 * 1000);
   // A small heartbeat so the UI can show the engine is alive.
   const beat = setInterval(() => publish("app.heartbeat", { at: new Date().toISOString(), uptimeSec: status().uptimeSec }), 5000);
 
   async function shutdown() {
     clearInterval(tick);
     clearInterval(beat);
+    clearInterval(describeSweep);
+    describer.stop();
     notifier?.stop();
     // Running steps are stopped (their AI runs killed) and keep their leases, so they resume on the next start.
     await engine.shutdown(1500).catch(() => {});

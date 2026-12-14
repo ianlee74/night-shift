@@ -1105,13 +1105,28 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   `assistant.session`, `assistant.session-archive` and `assistant.session-delete` back History.
 - **Pipeline versions** (`major.minor.build`): `graph_versions.version` is the build (the number work
   and step runs pin to); migration 12 adds `major`, `minor`, `content_hash`, `source` (`save`,
-  `import`, `bump`, `restore`, `run`, `migrated`) and `note`, and `graph_version` on `ai_calls` and
+  `import`, `bump`, `restore`, `run`, `migrated`, `describe`) and `note`, and `graph_version` on `ai_calls` and
   `tool_calls`. `Runs.saveVersion` normalizes, then makes a build when `contentHash` (everything but
   `running`) differs from the newest; `putPipeline` and `pipeline.import` call it, and `versionOf`
   (item start, retry) is the safety net. Commands: `pipeline.versions`, `pipeline.version`,
   `pipeline.version-raise`, `pipeline.restore` (through `putPipeline`), `pipeline.compare`
   (`Runs.compare`: item figures by the item's final version, step figures by each run's own).
   `exportDoc` adds a top-level `versions` map; import reads major.minor from it.
+- **Step descriptions** (`src/host/step-describe.ts`, `StepDescriber`): `Step.description` is for
+  people, so `graphOf` and `stepHash` leave it out (a description change is not a new graph and
+  doesn't flag a preset) while `contentHash` keeps it (it still saves a build). The engine calls
+  `onPipelineChanged(id)` from its `store.onConfig`; the host sets it to `describer.queue` (3 s
+  debounce, one pipeline at a time). `describer.sweep()` runs at host start and every 10 minutes,
+  and `pipeline.describe` ({id} or {all}, `ns pipeline describe`) runs it now. One `ai.askFull`
+  per pipeline (task `quick`, stage `step-describe`, up to 20 steps per call) with the name, kind,
+  prompt, question, rule `if`s, outputs, `writes` keys and neighbours of each empty step, never
+  `input`, `config`, scripts or item data; a prompt or question matching `SECRET_VALUE` is
+  dropped. The write-back runs in `store.tx` and sets only steps that are still empty and still
+  have the `stepHash` they had when asked, then `putConfig` and `saveVersion(…, "describe")`;
+  it skips `putPipeline` (no problem check, `running` unchanged). No provider, a paused app or
+  project, or a failing call skips without error and retries on the next sweep; a step asked for
+  and not answered is remembered (`tried`) until it changes. The canvas merges a description that
+  lands while there are unsaved edits into the draft (`mergeDescriptions`).
 - **AI Analysis** is the built-in skill `/ai-analysis` (the canvas's **AI Analysis** button calls
   `askInAssistant({pipeline, text: "/ai-analysis"})`). The renderer first runs the read command
   `pipeline.analysis-data` (`Runs.versionAnalysis(pipeline, saved)`: matches every `graph_versions` row whose
