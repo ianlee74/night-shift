@@ -347,9 +347,10 @@ export class Engine {
       };
       const literal = (input: unknown): string | undefined => {
         const i = (input ?? {}) as { repo?: unknown; ref?: unknown };
-        const raw = typeof i.repo === "string" && i.repo ? i.repo : typeof i.ref === "string" && i.ref ? i.ref.split("#")[0]! : undefined;
-        if (!raw || raw.includes("{")) return undefined;
-        return /^[^/\s#]+\/[^/\s#]+$/.test(raw) ? raw : undefined;
+        // A repo is owner/name; a ref is owner/name#n. Anything templated ({…}) or written another way is skipped.
+        if (typeof i.repo === "string" && i.repo) return !i.repo.includes("{") && /^[^/\s#]+\/[^/\s#]+$/.test(i.repo) ? i.repo : undefined;
+        if (typeof i.ref === "string" && i.ref) return /^([^/\s#{}]+\/[^/\s#{}]+)#\d+$/.exec(i.ref)?.[1];
+        return undefined;
       };
       const nameOf = (x: { name?: string; id: string }) => x.name ?? x.id;
       const fix = "Change it in Projects → Settings.";
