@@ -841,9 +841,15 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
     `{zip}` or `{yaml}` and return `notes` (the plan also `icon`, a data URL). `project.import`
     stores the icon inside the import transaction, so a dry run leaves none. `project.remove`
     deletes the icon. `ns project export --out <file> | --yaml`, `ns project icon <id> <file> | --clear`.
-  - `ns pipeline copy <id> --project <id> [--name "…"]` (`pipeline.copy`) saves a copy of a
+  - `ns pipeline copy <id> --project <id> [--name "…"] [--dry-run]` (`pipeline.copy`) saves a copy of a
     pipeline in a project: a fresh id from the name (taken ids get `-2`, `-3`…), stopped, the same
-    graph and connections; it returns the copy's problems in that project.
+    graph and connections; it returns the copy's problems in that project. `dryRun` returns the
+    copy (repos moved) and its problems, and saves nothing; the New pipeline wizard calls it
+    (debounced) for an existing target project to draw the Preview and list problems.
+    `Engine.check` in a project with a workspace also flags, as errors with `at`: each box using a
+    connection the project can't, literal `input.repo`/`input.ref` repos outside the project, a
+    git worktree needing `branch`, `git-push` needing `push` for upstream git workspaces, and
+    `NEEDS` tools (`delete_branch`, PR and merge tools) above the repo's access.
   - `ns pipeline test <id> "title"`, `ns pipeline start|stop|pause|resume|check <id>`, `ns overview`,
     `ns work step <run id>`, `ns work release <branch id>`.
   - Ask me: `ns ask list`, `ns answer <id> --choice C` (or `ns answer <id> "text"`),

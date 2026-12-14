@@ -1516,8 +1516,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "pipeline.copy": {
       access: "write",
       summary:
-        "Copies a pipeline into a project (its own or another): {id, project, name?}. The copy gets a new id and arrives stopped, with the same steps, triggers, lines and connections; its problems in the new project are returned.",
-      run: async (a: { id: string; project: string; name?: string }) => {
+        "Copies a pipeline into a project (its own or another): {id, project, name?, dryRun?}. The copy gets a new id and arrives stopped, with the same steps, triggers, lines and connections; its problems in the new project are returned. dryRun returns the copy and its problems and saves nothing.",
+      run: async (a: { id: string; project: string; name?: string; dryRun?: boolean }) => {
         const from = s.getConfig("pipeline", resolve("pipeline", a.id))!;
         if (!a.project) throw bad("Which project does the copy go in?");
         const project = resolve("project", a.project);
@@ -1534,7 +1534,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           if (there.length !== 1 || there[0]!.repo.toLowerCase() === ws.repo.toLowerCase()) return st;
           return { ...st, workspace: { ...ws, repo: there[0]!.repo } };
         });
-        const r = await putPipeline({ ...from, steps, id, name, project, running: false });
+        const copy = { ...from, steps, id, name, project, running: false };
+        if (a.dryRun) {
+          const v = validate("pipeline", copy) as PipelineConfig;
+          return { dryRun: true, id, name, project, from: from.id, problems: e.check(v), pipeline: v };
+        }
+        const r = await putPipeline(copy);
         return { id, name, project, from: from.id, problems: r.problems };
       },
     },

@@ -12,12 +12,13 @@ import type { BridgeTool } from "../bridge/mcp.js";
 import { runSandboxed } from "./sandbox.js";
 import { aheadOfBase, commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, prepareGitWorkspace, pushBranch, removeGitWorkspace, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
 import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
-import type { ProjectConfig } from "./config.js";
+import type { ProjectConfig, RepoAccess } from "./config.js";
+import { NEEDS } from "../codehost/tools.js";
 import { Backups, projectFiles, runBackup } from "./backup.js";
 import { migrateGitHubRepos } from "./migrate-github.js";
 import { migrateLoosePipelines } from "./migrate-projects.js";
 import { reposIn } from "../shared/github-search.js";
-import { allowedProviders, providerAllowed, branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, repoAccess, runAccess, runEnv, scratchAccess, runSetup, worktreeRoot } from "./projects.js";
+import { ACCESS_LABEL, atLeast, allowedProviders, providerAllowed, branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, repoAccess, runAccess, runEnv, scratchAccess, runSetup, worktreeRoot } from "./projects.js";
 import { ERROR, NEEDS_YOU, outputsOf, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { pruneTranscripts, retentionDays } from "./retention.js";
@@ -26,7 +27,7 @@ import { fillTemplate, fillValue, pick, testRule, type RuleEnv } from "./rules.j
 import { Runs, type BranchRow } from "./runs.js";
 import { FINAL, scrub, Store, type NeedsRow, type Stage, type WorkRow } from "./store.js";
 import { PluginCache } from "./plugins.js";
-import { BUILT_IN_FUNCTIONS, LOG_LEVELS, checkPipeline, dropUnusedWorkspaces, normalize, reach, type CheckContext } from "./validate.js";
+import { BUILT_IN_FUNCTIONS, LOG_LEVELS, ancestors, checkPipeline, dropUnusedWorkspaces, normalize, reach, type CheckContext } from "./validate.js";
 
 /**
  * The graph engine. A pipeline is triggers, steps and lines (see docs/PIPELINE-GRAPHS.md). An
@@ -332,12 +333,83 @@ export class Engine {
     // A pipeline in a project with a workspace may use only the project's connections.
     const project = opts.project ?? (p.project ? this.store.getConfig("project", p.project) : undefined);
     if (project?.workspace) {
-      const used = new Set(
-        [...p.triggers.map((t) => t.connector), ...p.steps.flatMap((st) => [st.connector, ...st.grants.map((g) => g.connector), st.workspace?.type === "git" || st.workspace?.type === "repo" ? st.workspace.connector : undefined])].filter(
-          (x): x is string => !!x,
-        ),
-      );
-      for (const c of used) if (!connectorAllowed(project, c)) problems.push({ level: "error", message: notAllowedMessage(project, this.store.getConfig("connector", c)?.name ?? c) });
+      const boxes: { id: string; connectors: (string | undefined)[] }[] = [
+        ...p.triggers.map((t) => ({ id: t.id, connectors: [t.connector] })),
+        ...p.steps.map((st) => ({ id: st.id, connectors: [st.connector, ...st.grants.map((g) => g.connector), st.workspace?.type === "git" || st.workspace?.type === "repo" ? st.workspace.connector : undefined] })),
+      ];
+      for (const b of boxes)
+        for (const c of new Set(b.connectors.filter((x): x is string => !!x)))
+          if (!connectorAllowed(project, c)) problems.push({ level: "error", at: b.id, message: notAllowedMessage(project, this.store.getConfig("connector", c)?.name ?? c) });
+      const isCodeHost = (c: string) => !!ctx.connectors.get(c)?.codeHost;
+      const repoName = (c: string, v: string) => {
+        const r = project.workspace!.repos.find((x) => x.connector === c && (x.repo.toLowerCase() === v.toLowerCase() || x.repo.split("/").pop()!.toLowerCase() === v.toLowerCase()));
+        return r;
+      };
+      const literal = (input: unknown): string | undefined => {
+        const i = (input ?? {}) as { repo?: unknown; ref?: unknown };
+        const raw = typeof i.repo === "string" && i.repo ? i.repo : typeof i.ref === "string" && i.ref ? i.ref.split("#")[0]! : undefined;
+        if (!raw || raw.includes("{")) return undefined;
+        return /^[^/\s#]+\/[^/\s#]+$/.test(raw) ? raw : undefined;
+      };
+      const nameOf = (x: { name?: string; id: string }) => x.name ?? x.id;
+      const fix = "Change it in Projects → Settings.";
+      // The repo a code-host tool call in a box names (a literal one), checked against the project.
+      const toolRepo = (at: string, name: string, c: string, input: unknown): { repo: string; access: RepoAccess } | undefined => {
+        const lit = literal(input);
+        if (!lit) return undefined;
+        const r = repoName(c, lit);
+        if (!r) {
+          problems.push({ level: "error", at, message: `${name} uses ${lit}, which isn't in the project ${project.name}. Pick one of its repos, or add it in Projects → Settings.` });
+          return undefined;
+        }
+        return { repo: r.repo, access: r.access };
+      };
+      for (const t of p.triggers) {
+        if (t.kind !== "schedule" || !t.connector || !t.tool || !connectorAllowed(project, t.connector) || !isCodeHost(t.connector)) continue;
+        toolRepo(t.id, nameOf(t), t.connector, t.input);
+      }
+      for (const st of p.steps) {
+        const c = st.connector;
+        const isCall = (st.kind === "action" || st.kind === "monitor") && c && st.tool && connectorAllowed(project, c) && isCodeHost(c);
+        if (!isCall) continue;
+        const hit = toolRepo(st.id, nameOf(st), c!, st.input);
+        const need = st.kind === "action" ? NEEDS[st.tool!] : undefined;
+        if (!need) continue;
+        let repo = hit?.repo;
+        let have = hit?.access;
+        if (!literal(st.input)) {
+          const there = project.workspace.repos.filter((x) => x.connector === c);
+          if (there.length === 1) {
+            repo = there[0]!.repo;
+            have = there[0]!.access;
+          }
+        }
+        if (repo && have && !atLeast(have, need))
+          problems.push({ level: "error", at: st.id, message: `${nameOf(st)} calls ${st.tool} in ${repo}, which needs ${ACCESS_LABEL[need]}; the project ${project.name} lets its steps ${ACCESS_LABEL[have]} there. ${fix}` });
+      }
+      // Access levels for worktrees and pushes (only repos that are in the project; the rest are reported below).
+      const gitRepo = (st: Step) => {
+        const ws = st.workspace;
+        if (ws?.type !== "git" || !ws.repo || ws.repo.includes("{") || !connectorAllowed(project, ws.connector)) return undefined;
+        const r = project.workspace!.repos.find((x) => x.connector === ws.connector && x.repo.toLowerCase() === ws.repo!.toLowerCase());
+        return r;
+      };
+      for (const st of p.steps) {
+        const r = gitRepo(st);
+        if (r && !atLeast(r.access, "branch"))
+          problems.push({ level: "error", at: st.id, message: `${nameOf(st)} works in a worktree of ${r.repo}, and the project ${project.name} lets its steps ${ACCESS_LABEL[r.access]} there; that needs branch. ${fix}` });
+        if (st.kind === "action" && st.function === "git-push") {
+          const up = ancestors(p, st.id);
+          const seen = new Set<string>();
+          for (const a of p.steps) {
+            if (!up.has(a.id)) continue;
+            const ar = gitRepo(a);
+            if (!ar || seen.has(ar.repo) || atLeast(ar.access, "push")) continue;
+            seen.add(ar.repo);
+            problems.push({ level: "error", at: st.id, message: `${nameOf(st)} pushes ${ar.repo}, and the project ${project.name} lets its steps ${ACCESS_LABEL[ar.access]} there; that needs push. ${fix}` });
+          }
+        }
+      }
       // Repos named outside the project: a step would work in the project's own repo instead (pickRepo); a GitHub search takes nothing from them.
       for (const st of p.steps) {
         const ws = st.workspace?.type === "git" || st.workspace?.type === "repo" ? st.workspace : undefined;
