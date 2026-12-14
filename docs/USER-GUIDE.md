@@ -2183,7 +2183,8 @@ tiles; pick a tile to change it in the panel beside them:
   and access levels that are too low: an AI Work git worktree needs **Branch**, `git-push` needs
   **Push** in the repos of the git steps before it, and `delete_branch` (Push), `create_pr` and
   `close_pr` (Open PR), `approve_pr` and `merge_pr` (Merge) need that level in their repo (the
-  one in the input, or the project's only repo on that connection). A project with no boundary
+  one in the input, or the project's only repo on that connection when the input names none; a
+  templated one is skipped). A project with no boundary
   gets none of these flags.
 - **AI** ("AI accounts its work may use", **+ Account**): which AI accounts (Settings → AI →
   **Accounts & models**) the project's work may use. **+ Account** opens **Account to add**

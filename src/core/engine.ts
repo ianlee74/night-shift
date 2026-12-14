@@ -377,7 +377,10 @@ export class Engine {
         if (!need) continue;
         let repo = hit?.repo;
         let have = hit?.access;
-        if (!literal(st.input)) {
+        // No repo named at all: the call goes to the project's only repo on the connection, if it has one.
+        // A templated repo or ref (or one written another way) can't be known here, so it's skipped.
+        const named = (st.input ?? {}) as { repo?: unknown; ref?: unknown };
+        if (named.repo === undefined && named.ref === undefined) {
           const there = project.workspace.repos.filter((x) => x.connector === c);
           if (there.length === 1) {
             repo = there[0]!.repo;
