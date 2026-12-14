@@ -149,6 +149,30 @@ export interface UsageSummary {
   breakdown: { key: string; cost: number; apiEquivalent: number; unknownCost: number; tokens: number; runs: number; avgCost: number }[];
 }
 
+export type ApiBy = "connection" | "type" | "tool" | "pipeline" | "step" | "project" | "kind" | "access" | "outcome";
+
+export interface ApiTotals {
+  /** One API call: a tool call, a trigger check or a blocker lookup. */
+  calls: number;
+  failed: number;
+  reads: number;
+  writes: number;
+  /** Trigger checks. */
+  polls: number;
+  avgMs: number;
+  /** 90th percentile of tool-call times (counted rows have no individual times). */
+  p90Ms: number;
+}
+
+export interface ApiUsage {
+  from: number;
+  to: number;
+  totals: ApiTotals;
+  compare: { from: number; to: number; totals: ApiTotals } | null;
+  series: { bucket: "hour" | "day"; keys: string[]; points: { start: number; values: Record<string, number>; failed: number }[] };
+  breakdown: { key: string; label: string; calls: number; failed: number; reads: number; writes: number; avgMs: number; p90Ms: number }[];
+}
+
 /** A project's Summary: history over a range. */
 export interface ProjectSummary {
   from: number;

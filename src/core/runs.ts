@@ -360,6 +360,17 @@ export class Runs {
       )
       .run(this.now(), c.workId ?? null, c.stepRun ?? null, c.connector, c.tool, c.access, j(c.input), j(c.result), c.ok ? 1 : 0, c.error ?? null, c.ms, c.stepRun ?? null, c.workId ?? null);
   }
+  /** Count one trigger check or blocker lookup in the hour's counter row. */
+  countApi(c: { connector: string; pipeline?: string; trigger?: string; kind: "poll" | "blockers"; ok: boolean; ms: number }) {
+    const hour = Math.floor(this.now() / 3_600_000) * 3_600_000;
+    const ms = Math.max(0, Math.round(c.ms));
+    this.db
+      .prepare(
+        `INSERT INTO api_counts (hour, connector, pipeline, trigger, kind, calls, failed, ms_total, ms_max) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
+         ON CONFLICT (hour, connector, pipeline, trigger, kind) DO UPDATE SET calls = calls + 1, failed = failed + excluded.failed, ms_total = ms_total + excluded.ms_total, ms_max = MAX(ms_max, excluded.ms_max)`,
+      )
+      .run(hour, c.connector, c.pipeline ?? "", c.trigger ?? "", c.kind, c.ok ? 0 : 1, ms, ms);
+  }
   toolCalls(f: { workId?: number; stepRun?: number }) {
     const [col, v] = f.stepRun !== undefined ? ["step_run", f.stepRun] : ["work_id", f.workId ?? 0];
     return this.db.prepare(`SELECT * FROM tool_calls WHERE ${col} = ? ORDER BY id`).all(v);

@@ -36,7 +36,7 @@ import { seedWorkspace, type SeedPipeline, type Workspace } from "../shared/work
 import type { Capability, Price, ToolDef } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
 import { workItemTypes } from "../azure-devops/work-item-types.js";
-import { projectSummary, runsList, workScope, usageSummary, workGrid, type RunsFilter, type UsageArgs } from "./reports.js";
+import { projectSummary, runsList, workScope, usageSummary, apiUsage, workGrid, type RunsFilter, type UsageArgs, type ApiUsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 import { loadImage, revealPath } from "./files.js";
 
@@ -1996,6 +1996,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: (a: UsageArgs) => {
         try {
           return usageSummary(e, a);
+        } catch (err) {
+          throw bad((err as Error).message);
+        }
+      },
+    },
+
+    "api.usage": {
+      access: "read",
+      summary: "Connection API calls over a range {from,to} (ms): totals, a comparison, calls over time and a breakdown by connection, type, tool, pipeline, step, project, kind, access or outcome.",
+      run: (a: ApiUsageArgs) => {
+        try {
+          return apiUsage(e, a);
         } catch (err) {
           throw bad((err as Error).message);
         }

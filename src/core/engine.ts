@@ -1355,7 +1355,15 @@ ${shape}`,
     }
     const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
     if (!impl.blockers) throw new Error(`Items from "${w.origin_connector}" can't be marked blocked`);
-    const r = await impl.blockers(w.origin_ref);
+    const started = Date.now();
+    let r: Awaited<ReturnType<NonNullable<typeof impl.blockers>>>;
+    try {
+      r = await impl.blockers(w.origin_ref);
+    } catch (e) {
+      this.logToolSafe({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool: "blockers", access: "read", input: { ref: w.origin_ref }, ok: false, error: (e as Error).message, ms: Date.now() - started });
+      throw e;
+    }
+    this.logToolSafe({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool: "blockers", access: "read", input: { ref: w.origin_ref }, result: scrub(r), ok: true, ms: Date.now() - started });
     const open = r.by.filter((b) => b.state !== "closed").map((b) => b.ref);
     if (!open.length) return { kind: "output", output: "not blocked", result: r };
     let marked = false;
@@ -2015,12 +2023,37 @@ ${shape}`,
     return this.onHold(p);
   }
 
+  /** Counts a trigger check or blocker lookup for API usage. A recording failure never fails the check. */
+  private countApiSafe(c: Parameters<Runs["countApi"]>[0]) {
+    try {
+      this.runs.countApi(c);
+    } catch (e) {
+      this.log(`counting an API call: ${(e as Error).message}`);
+    }
+  }
+
+  private logToolSafe(c: Parameters<Runs["logTool"]>[0]) {
+    try {
+      this.runs.logTool({ ...c, input: scrub(c.input) });
+    } catch (e) {
+      this.log(`logging a tool call: ${(e as Error).message}`);
+    }
+  }
+
   private async pollConnector(p: PipelineConfig, t: Trigger, cursor: string | null, now: number) {
     const impl = await this.gateway.instance(t.connector!, p.id);
     if (!impl.intake) throw new Error(`connection "${t.connector}" has no intake`);
     const once = () => this.gateway.onePassIntake(t.connector!, p.id);
     const before = once();
-    const r = await impl.intake.poll(t.query, cursor);
+    const polled = Date.now();
+    let polledOk = false;
+    let r: Awaited<ReturnType<typeof impl.intake.poll>>;
+    try {
+      r = await impl.intake.poll(t.query, cursor);
+      polledOk = true;
+    } finally {
+      this.countApiSafe({ kind: "poll", connector: t.connector!, pipeline: p.id, trigger: t.id, ok: polledOk, ms: Date.now() - polled });
+    }
     const all = before || once();
     // The limit as it is now, not when the check started.
     const limit = this.store.getConfig("pipeline", p.id) ?? p;
@@ -2054,7 +2087,15 @@ ${shape}`,
       .slice(0, BLOCKED_PER_POLL);
     for (const r of due) {
       try {
-        const res = await impl.blockers(r.ref);
+        const looked = Date.now();
+        let lookedOk = false;
+        let res: Awaited<ReturnType<NonNullable<typeof impl.blockers>>>;
+        try {
+          res = await impl.blockers(r.ref);
+          lookedOk = true;
+        } finally {
+          this.countApiSafe({ kind: "blockers", connector: t.connector!, pipeline: p.id, trigger: t.id, ok: lookedOk, ms: Date.now() - looked });
+        }
         const open = res.by.filter((b) => b.state !== "closed").map((b) => b.ref);
         if (open.length) this.store.setBlockedChecked(r.work_id, open, now);
         else this.store.noteUnblocked(r.work_id, now);

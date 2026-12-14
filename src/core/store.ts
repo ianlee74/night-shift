@@ -228,6 +228,23 @@ export const MIGRATIONS: string[] = [
   `
   CREATE TABLE project_icons (project TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL);
   `,
+  // 17: API usage. Trigger checks and blocker lookups kept as hourly counters (tool calls are already
+  // in tool_calls), and an index on tool_calls.at for the range queries.
+  `
+  CREATE INDEX IF NOT EXISTS tool_calls_at ON tool_calls (at);
+  CREATE TABLE api_counts (
+    hour INTEGER NOT NULL,
+    connector TEXT NOT NULL,
+    pipeline TEXT NOT NULL DEFAULT '',
+    trigger TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    calls INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    ms_total INTEGER NOT NULL DEFAULT 0,
+    ms_max INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (hour, connector, pipeline, trigger, kind)
+  );
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
