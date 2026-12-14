@@ -511,15 +511,15 @@ The starting points:
   in; **Check it** shows what it would make and any problems, then Review has **Import, stopped**.
   The result lists what it made and the secrets to set, with **Open it**.
 - **Copy a pipeline:** pick **Pipeline to copy** (any pipeline, from any project, listed by
-  project), optionally a **Name**, then **Copy it**. The copy goes in the project chosen above, with
+  project), optionally a **Name**, then **Create pipeline**. The copy goes in the project chosen above, with
   a new id. It has the same triggers, steps, lines and connections, but none of the source's items
   or history, and the source is left as it was. Left empty, the name stays the same, or becomes
   **Copy of …** when the copy stays in the same project; an id that's taken gets `-2`, `-3`….
   The copy arrives Stopped and opens on its canvas in **Edit**.
   - Copied into **another** project, the Assistant also opens in a new conversation and asks for
-    a review of the copy. It looks for settings that only fitted the project it came from:
-    connections, repos in trigger searches and step workspaces, folders and channels. It is told
-    the new project's repos and connections, and offers the changes as buttons that put them in
+    a review of the copy. It starts from what the pipeline check found (listed below), then looks
+    for settings the check can't see that only fitted the project it came from: channels, folders
+    and ids written in prompts. It is told the new project's repos and connections, and offers the changes as buttons that put them in
     the editor unsaved (see [Making changes to a pipeline](#making-changes-to-a-pipeline)).
     Then go on talking it through to customize the copy. Without an AI provider, the copy is still
     made and opened.
@@ -528,6 +528,10 @@ The starting points:
     this project)**, and the copy can't be started until you pick another.
   - The pipeline check marks what doesn't fit the new project (see [The project
     boundary](#the-project-boundary-its-workspace)), and a pipeline with errors can't be started.
+    Before you press **Create pipeline**, the Preview draws the copy as it would be made and lists
+    these problems, and Review shows **Problems in** the project with the number of errors and
+    warnings. They don't stop you: a copy with errors is still made, stopped. A copy into a new
+    project has no boundary to check. `ns pipeline copy … --dry-run` lists the same without saving.
 
 A pipeline moves to another project with its **Project** field on the canvas (with nothing
 selected). Pipelines made before every pipeline had a project were put into **My pipelines** (a
@@ -1780,7 +1784,7 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
   **New pipeline** → **Import a file**, or `ns pipeline import p.yml --dry-run` to check, then `ns pipeline import p.yml
   --project <id>`. A file's pipelines go into that project (or the one the file names, if it's
   here); importing needs one. To copy a pipeline that's already here, use Pipelines → **Copy a
-  pipeline…** or `ns pipeline copy <id> --project <id> [--name "…"]` instead.
+  pipeline…** or `ns pipeline copy <id> --project <id> [--name "…"] [--dry-run]` instead (`--dry-run` only lists its problems in that project).
 - **Presets** are configured steps saved for reuse. They can be carried in a file and managed with
   `ns preset`; placing them from a library on the canvas isn't in the app yet.
 
@@ -2172,7 +2176,16 @@ tiles; pick a tile to change it in the panel beside them:
   repo fails, saying to change it in Projects → Settings. The pipeline check reports it first: a
   step whose git workspace names a repo outside the project is an **error** (the pipeline can't be
   started), and a GitHub trigger whose search names one (`repo:`) gets a **warning**, since it
-  takes nothing from that repo.
+  takes nothing from that repo. The check also marks, each as an **error** on the box that has it:
+  a connection the project can't use; a literal `repo` (or the repo in a `ref` such as
+  `owner/name#5`) in a schedule trigger's, action's or monitor's tool input that isn't in the
+  project (a short name that matches one of its repos is fine, and values with `{…}` are skipped);
+  and access levels that are too low: an AI Work git worktree needs **Branch**, `git-push` needs
+  **Push** in the repos of the git steps before it, and `delete_branch` (Push), `create_pr` and
+  `close_pr` (Open PR), `approve_pr` and `merge_pr` (Merge) need that level in their repo (the
+  one in the input, or the project's only repo on that connection when the input names none; a
+  templated one is skipped). A project with no boundary
+  gets none of these flags.
 - **AI** ("AI accounts its work may use", **+ Account**): which AI accounts (Settings → AI →
   **Accounts & models**) the project's work may use. **+ Account** opens **Account to add**
   ("Pick an account…"). With none listed, the tile reads **Any account (Settings → AI)** ("Not

@@ -64,7 +64,7 @@ Usage: ns <command> [--json]
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
-  pipeline copy <id> --project <id> [--name "…"]  A copy with a new id, in that project; arrives stopped
+  pipeline copy <id> --project <id> [--name "…"] [--dry-run]  A copy with a new id, in that project; arrives stopped (--dry-run: only lists its problems there)
   pipeline versions <id>              Its saved versions (major.minor.build), newest first
   pipeline show-version <id> <version>  A version's YAML (a label like 1.1.12, or a build number)
   pipeline raise <id> major|minor [--note "…"]  Raises the major or minor number (makes a new build)
@@ -539,8 +539,8 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
     if (a === "pipeline" && b === "copy")
       return {
         cmd: "pipeline.copy",
-        args: { id: need(c, "id"), project: need(str(flags.project), "--project <id>"), ...(str(flags.name) ? { name: str(flags.name) } : {}) },
-        text: (r) => [`Copied to ${r.id} (${r.name}) in ${r.project}; it's stopped.`, ...r.problems.map((x: any) => `  ${x.level}: ${x.at ? `${x.at}: ` : ""}${x.message}`)].join("\n"),
+        args: { id: need(c, "id"), project: need(str(flags.project), "--project <id>"), ...(str(flags.name) ? { name: str(flags.name) } : {}), ...(flags["dry-run"] ? { dryRun: true } : {}) },
+        text: (r) => [`${r.dryRun ? "Would copy" : "Copied"} to ${r.id} (${r.name}) in ${r.project}; it's stopped.`, ...r.problems.map((x: any) => `  ${x.level}: ${x.at ? `${x.at}: ` : ""}${x.message}`)].join("\n"),
       };
     if (a === "pipeline" && b === "import")
       return {

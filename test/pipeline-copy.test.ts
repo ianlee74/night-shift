@@ -143,3 +143,69 @@ describe("a project's repos in the pipeline check", () => {
     expect(e.check(triage({ steps: [{ id: "fix", name: "Fix", kind: "build", mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "gh" } }] }))).toEqual([]);
   });
 });
+
+describe("a copy's problems before and after it is made (#240)", () => {
+  const msgs = (e: Engine, p: unknown) => e.check(PipelineConfig.parse(p)).filter((x) => x.level === "error");
+  const mk = (project: string, over: Record<string, unknown>) => ({ id: "x", name: "X", project, running: false, retries: [], triggers: [], steps: [], edges: [], ...over });
+  const withAccess = (s: Engine["store"], repos: { repo: string; access: string }[]) =>
+    s.putConfig("project", ProjectConfig.parse({ id: "api", name: "API", workspace: { repos: repos.map((r) => ({ connector: "gh", ...r })) } }));
+
+  it("a dry run returns the problems and the moved copy, and saves nothing", async () => {
+    const { s, e, run } = setup();
+    const r = await run("pipeline.copy", { id: "triage", project: "api", dryRun: true });
+    expect(r).toMatchObject({ dryRun: true, project: "api", from: "triage" });
+    expect(r.pipeline.steps[0].workspace.repo).toBe("org/api");
+    expect(s.getConfig("pipeline", r.id)).toBeUndefined();
+    expect(e.runs.listVersions(r.id)).toEqual([]);
+    expect((await run("pipeline.copy", { id: "triage", project: "api" })).id).toBe(r.id);
+  });
+
+  it("marks each box using a connection the project can't", async () => {
+    const { s, run } = setup();
+    s.putConfig("project", ProjectConfig.parse({ id: "bare", name: "Bare", workspace: { connectors: [], repos: [] } }));
+    const r = await run("pipeline.copy", { id: "triage", project: "bare", dryRun: true });
+    const at = r.problems.filter((x: any) => /can't use GitHub/.test(x.message)).map((x: any) => x.at);
+    expect(at.sort()).toEqual(["fix", "in"]);
+  });
+
+  it("flags a literal repo in a schedule trigger's input", async () => {
+    const { e } = setup();
+    const t = (repo: string) => mk("api", { triggers: [{ id: "tick", kind: "schedule", everySec: 3600, connector: "gh", tool: "list_issues", input: { repo } }] });
+    expect(msgs(e, t("org/web"))).toEqual([expect.objectContaining({ at: "tick", message: expect.stringMatching(/uses org\/web, which isn't in the project API/) })]);
+    expect(msgs(e, t("{repo}"))).toEqual([]);
+    expect(msgs(e, t("api"))).toEqual([]);
+  });
+
+  it("flags tools that need more access than the repo gives", async () => {
+    const { e, s } = setup();
+    const step = (input: unknown) => mk("api", { steps: [{ id: "m", name: "Merge", kind: "action", connector: "gh", tool: "merge_pr", input }] });
+    expect(msgs(e, step({ ref: "org/api#{number}" }))).toEqual([]);
+    expect(msgs(e, step({ repo: "org/api" }))).toEqual([expect.objectContaining({ at: "m", message: expect.stringMatching(/calls merge_pr in org\/api, which needs merge; the project API lets its steps push there/) })]);
+    expect(msgs(e, step({}))).toHaveLength(1); // the project's only repo
+    withAccess(s, [{ repo: "org/api", access: "merge" }]);
+    expect(msgs(e, step({ repo: "org/api" }))).toEqual([]);
+  });
+
+  it("flags a worktree needing branch and a git-push needing push", async () => {
+    const { e, s } = setup();
+    const p = mk("api", {
+      steps: [
+        { id: "w", name: "Work", kind: "build", mode: "agent", prompt: "go", workspace: { type: "git", connector: "gh", repo: "org/api" } },
+        { id: "push", name: "Push", kind: "action", function: "git-push" },
+      ],
+      edges: [{ from: "w", to: "push" }],
+    });
+    withAccess(s, [{ repo: "org/api", access: "read" }]);
+    expect(msgs(e, p).map((x) => x.at)).toEqual(expect.arrayContaining(["w", "push"]));
+    expect(msgs(e, p).find((x) => x.at === "w")!.message).toMatch(/needs branch/);
+    withAccess(s, [{ repo: "org/api", access: "branch" }]);
+    expect(msgs(e, p)).toEqual([expect.objectContaining({ at: "push", message: expect.stringMatching(/needs push/) })]);
+  });
+
+  it("flags nothing new in a project with no boundary, or in a fitting pipeline", async () => {
+    const { e, s, run } = setup();
+    s.putConfig("project", ProjectConfig.parse({ id: "open", name: "Open" }));
+    expect(msgs(e, mk("open", { steps: [{ id: "m", name: "Merge", kind: "action", connector: "gh", tool: "merge_pr", input: { repo: "org/zzz" } }] }))).toEqual([]);
+    expect((await run("pipeline.copy", { id: "triage", project: "web", dryRun: true })).problems).toEqual([]);
+  });
+});

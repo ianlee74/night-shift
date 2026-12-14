@@ -122,7 +122,16 @@ function Preview({ pipeline, empty, problems }: { pipeline: Pipeline | null; emp
   );
 }
 
-const ACCESS_NAME = { read: "Read", branch: "Branch", push: "Push", pr: "Open PR", merge: "Merge" } as const;
+/** What `pipeline.copy` answers to a dry run: the copy as it would be made, and its problems in the project. */
+interface CopyDry {
+  id: string;
+  name: string;
+  project: string;
+  pipeline: Pipeline;
+  problems: Problem[];
+}
+
+const ACCESS_NAME ={ read: "Read", branch: "Branch", push: "Push", pr: "Open PR", merge: "Merge" } as const;
 
 /** One answer in the Review list, by its question's label. */
 function Answer({ label, value }: { label: string; value: string }) {
@@ -196,18 +205,39 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answerKey, start]);
   const dryNow = dry && dry.key === answerKey ? dry.r : null;
+
+  // A copy into an existing project is a dry run too: it draws the copy as it would be made (repos moved)
+  // and lists what doesn't fit the project. A new project has no boundary, so there is nothing to check.
+  const copyInto = into.choice && "id" in into.choice ? into.choice.id : "";
+  const copyKey = start === "copy" && from && copyInto ? JSON.stringify([from, into.choice, copyName.trim()]) : "";
+  const [copyDry, setCopyDry] = useState<{ key: string; r: CopyDry } | null>(null);
+  useEffect(() => {
+    if (!copyKey) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      call<CopyDry>("pipeline.copy", { id: from, project: copyInto, ...(copyName.trim() ? { name: copyName.trim() } : {}), dryRun: true })
+        .then((r) => live && setCopyDry({ key: copyKey, r }))
+        .catch(() => {});
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [copyKey]);
+  const copyDryNow = copyDry && copyDry.key === copyKey ? copyDry.r : null;
   const answerErrors = dryNow?.answerErrors ?? {};
   const allAnswered = !!example && example.inputs.every((i) => !needsAnswer(i) || !!answers[i.id]?.trim());
 
   const preview = useMemo(() => {
     if (start === "example") return dry && example ? drawable(dry.r.pipeline.yaml) : example ? drawable(example.yaml) : null;
-    if (start === "copy") return source ? arranged(source) : null;
+    if (start === "copy") return copyDryNow ? arranged(copyDryNow.pipeline) : source ? arranged(source) : null;
     if (start === "import") return imp.yaml.trim() ? drawable(imp.yaml) : null;
     return null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [start, example, source, imp.yaml, dry]);
-  // An imported file's problems are listed under its box; a sample's come from its dry run.
-  const previewProblems: Problem[] = start === "example" ? (dryNow?.problems ?? []) : [];
+  }, [start, example, source, imp.yaml, dry, copyDryNow]);
+  // An imported file's problems are listed under its box; a sample's and a copy's come from their dry runs.
+  const previewProblems: Problem[] = start === "example" ? (dryNow?.problems ?? []) : start === "copy" ? (copyDryNow?.problems ?? []) : [];
   const emptyNote =
     start === "assistant" ? "The Assistant will draw it with you." : start === "empty" ? "Add a trigger to start." : start === "import" && imp.yaml.trim() ? "This file can't be drawn here; checking it lists what it would make." : "Pick a starting point to see what it makes.";
 
@@ -236,11 +266,15 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
       const target = await call<{ name: string; workspace?: { repos: { connector: string; repo: string }[]; connectors: string[] } }>("project.show", { id: project }).catch(() => null);
       const repos = target?.workspace ? target.workspace.repos.map((x) => `${x.repo} (${x.connector})`).join(", ") || "none" : "any (the project doesn't limit them)";
       const conns = target?.workspace ? [...new Set([...target.workspace.connectors, ...target.workspace.repos.map((x) => x.connector)])].join(", ") || "none" : "any (the project doesn't limit them)";
+      const found = r.problems.length
+        ? `The pipeline check found:\n${r.problems.map((x) => `- ${x.at ?? "pipeline"}: ${x.message} (${x.level})`).join("\n")}\n` +
+          `Propose the changes for these first. Then look for anything else that only fitted ${projectName(source.project)}: channels, folders, and ids written in prompts. `
+        : `The pipeline check found nothing outside the project. Look for anything that only fitted ${projectName(source.project)}: connections, repos, channels, folders, and ids written in prompts. `;
       askInAssistant({
         pipeline: r.id,
         text:
           `I copied the pipeline "${source.name}" (${source.id}) from the project ${projectName(source.project)} into the project ${target?.name ?? project}, as "${r.name}" (${r.id}). It's open in the editor and stopped. ` +
-          `Review it for settings that only fitted ${projectName(source.project)}: connections, repos in trigger searches and step workspaces, folders, channels and anything else that names that project's things. ` +
+          found +
           `${target?.name ?? project} can use these repos: ${repos}; and these connections: ${conns}. ` +
           `Say what has to change for it to work in ${target?.name ?? project} and offer the change; if nothing does, say so. Then ask me what else I'd like to change.`,
       });
@@ -350,7 +384,7 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
               <input value={copyName} onChange={(e) => setCopyName(e.target.value)} placeholder={source?.name ?? ""} data-testid="copy-name" />
             </Field>
             <p className="small dim">
-              The copy arrives stopped and opens in Edit. Copied into another project, the Assistant opens in a new conversation and reviews it for settings that only fitted the project it came from.
+              The copy arrives stopped and opens in Edit. Anything that doesn't fit the project it goes in (connections, repos, access, AI accounts) is listed in the preview. Copied into another project, the Assistant also opens in a new conversation and reviews it.
             </p>
           </>
         );
@@ -361,7 +395,9 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
     }
   })();
 
-  const thenOpens = start === "copy" ? `opens in Edit${source && !sameProject ? ", and the Assistant reviews it" : ""}` : "opens on its canvas";
+  const copyErrors = copyDryNow?.problems.filter((x) => x.level === "error").length ?? 0;
+  const copyWarnings = (copyDryNow?.problems.length ?? 0) - copyErrors;
+  const thenOpens =start === "copy" ? `opens in Edit${source && !sameProject ? ", and the Assistant reviews it" : ""}` : "opens on its canvas";
   const review = (
     <>
       <dl className="np-summary" data-testid="new-summary">
@@ -383,6 +419,15 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
           <>
             <dt>Project change</dt>
             <dd data-testid="new-project-change">{projectChangeText(dryNow.projectChange, where, example)}</dd>
+          </>
+        )}
+        {start === "copy" && !!copyDryNow?.problems.length && (
+          <>
+            <dt>Problems in {where}</dt>
+            <dd data-testid="new-copy-problems">
+              {copyErrors} {copyErrors === 1 ? "error" : "errors"}, {copyWarnings} {copyWarnings === 1 ? "warning" : "warnings"}
+              {copyErrors > 0 && "; it can't be started until the errors are fixed"}
+            </dd>
           </>
         )}
         <dt>Arrives</dt>
