@@ -1,5 +1,6 @@
 import type { Engine } from "../core/engine.js";
 import type { WorkRow } from "../core/store.js";
+import { itemRef, safeJson } from "../shared/reference.js";
 import {
   AUTO_MIN_SAMPLES,
   GRID_STAGES,
@@ -475,7 +476,7 @@ export function projectSummary(e: Engine, project: string, from = 0, to = e.now(
   const ids = pipelines.map((p) => p.id);
   const marks = ids.map(() => "?").join(",");
   const rows = ids.length
-    ? (s.db.prepare(`SELECT id, title, pipeline, stage, created_at, updated_at FROM work WHERE pipeline IN (${marks})`).all(...ids) as { id: number; title: string; pipeline: string; stage: string; created_at: number; updated_at: number }[])
+    ? (s.db.prepare(`SELECT id, title, pipeline, stage, created_at, updated_at, origin_connector, origin_ref, origin_url, origin_data FROM work WHERE pipeline IN (${marks})`).all(...ids) as { id: number; title: string; pipeline: string; stage: string; created_at: number; updated_at: number; origin_connector: string; origin_ref: string; origin_url: string | null; origin_data: string | null }[])
     : [];
   const inRange = (w: { updated_at: number }) => w.updated_at >= from && w.updated_at < to;
   const empty = () => ({ done: 0, failed: 0, active: 0, cost: 0, times: [] as number[] });
@@ -526,7 +527,7 @@ export function projectSummary(e: Engine, project: string, from = 0, to = e.now(
     .filter((w) => (w.stage === "done" || w.stage === "failed") && inRange(w))
     .sort((a, b) => b.updated_at - a.updated_at || b.id - a.id)
     .slice(0, 20)
-    .map((w) => ({ id: w.id, title: w.title, pipeline: w.pipeline, pipelineName: names.get(w.pipeline) ?? w.pipeline, stage: w.stage as "done" | "failed", at: w.updated_at }));
+    .map((w) => ({ id: w.id, title: w.title, pipeline: w.pipeline, pipelineName: names.get(w.pipeline) ?? w.pipeline, stage: w.stage as "done" | "failed", at: w.updated_at, ref: itemRef({ connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url, data: safeJson(w.origin_data) }) }));
 
   const med = (xs: number[]) => (xs.length ? median(xs) : null);
   return {

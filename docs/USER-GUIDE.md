@@ -2124,7 +2124,9 @@ and what needs you); the Summary is for what happened. The tiles:
 
 Below are **By pipeline** (**Pipeline**, **Done**, **Failed**, **Active**, **Cost**, **Median
 time**; pressing a pipeline opens its canvas) and **Recently finished** (the last 20 done or failed
-items; pressing one opens it). **Open in Work** and **Open in Spend** show those pages for this
+items; each row shows the title, its reference in its source when it has one, such as `#123` or a
+release tag (pressing that opens the source), the pipeline, done or failed, and how long ago;
+pressing the title opens the item). **Open in Work** and **Open in Spend** show those pages for this
 project (they also choose it in the side menu).
 
 **Log** is what the project's pipelines wrote with **Write to the project log** (see

@@ -1,4 +1,5 @@
 /** Data shapes of the UI's report commands (host → renderer): the overview grid, runs and usage. */
+import type { ItemRef } from "./reference.js";
 
 /** The grid's columns, in pipeline order. `failed` counts items that failed in the last day. */
 export const GRID_STAGES = ["running", "needs_you", "failed"] as const;
@@ -170,7 +171,7 @@ export interface ProjectSummary {
     logWarnings: number;
   };
   byPipeline: { pipeline: string; name: string; done: number; failed: number; active: number; costUsd: number; medianDoneMs: number | null }[];
-  recent: { id: number; title: string; pipeline: string; pipelineName: string; stage: "done" | "failed"; at: number }[];
+  recent: { id: number; title: string; pipeline: string; pipelineName: string; stage: "done" | "failed"; at: number; ref: ItemRef | null }[];
 }
 
 /** One entry of a project's log, with names for the pipeline and the item. */

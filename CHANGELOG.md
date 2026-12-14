@@ -5,6 +5,8 @@ and versions are plain `X.Y.Z`. Add a line under `## [Unreleased]` for every cha
 
 ## [Unreleased]
 
+- Projects → Summary: Recently finished shows each item's reference (issue/PR number, release tag, ticket number), linked to its source.
+
 ## [2.0.0]
 
 The first public release.
