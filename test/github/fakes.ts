@@ -30,6 +30,12 @@ export class FakeGitHub {
   searchIncomplete = false;
   /** Each repo's issue types; a repo not here has none. */
   issueTypes = new Map<string, { name: string; description: string }[]>();
+  /** Checks by commit or branch name, for commitChecks; a ref not here has none. */
+  commitChecks = new Map<string, { sha: string; state: string | null; checks: { name: string; status: string; conclusion: string | null; url: string | null }[] }>();
+  /** enablePullRequestAutoMerge fails with this message (e.g. GitHub's "not allowed" text). */
+  autoMergeError: string | null = null;
+  /** updateBranch reports a conflict for these PRs (`repo#n`). */
+  updateConflicts = new Set<string>();
   /** Links between issues, each from the one the other is a parent of, blocks or is related to. */
   links: { relation: IssueRelation; from: string; to: string }[] = [];
   /** Linking to this issue fails. */
@@ -351,6 +357,26 @@ export class FakeGitHub {
         pr.mergeCommitSubject = opts.subject ?? null;
         return { sha: "c".repeat(40) };
       },
+      async markReady(repo, n) {
+        self.writes.push(`ready ${repo}#${n}`);
+        self.pr(repo, n)!.isDraft = false;
+      },
+      async setAutoMerge(repo, n, on, method) {
+        if (on && self.autoMergeError) throw new GitHubError(`GitHub GraphQL: ${self.autoMergeError}`, 400);
+        self.writes.push(`auto-merge ${repo}#${n} ${on ? (method ?? "merge") : "off"}`);
+        self.pr(repo, n)!.autoMerge = on;
+      },
+      async updateBranch(repo, n) {
+        if (self.updateConflicts.has(`${repo}#${n}`)) return { updated: false, conflict: true };
+        self.writes.push(`update-branch ${repo}#${n}`);
+        const pr = self.pr(repo, n)!;
+        pr.mergeStateStatus = "CLEAN";
+        return { updated: true, conflict: false };
+      },
+      async commitChecks(repo, ref) {
+        const c = self.commitChecks.get(`${repo}@${ref}`);
+        return structuredClone(c ?? { sha: "d".repeat(40), state: null, checks: [] });
+      },
       async deleteBranch(repo, branch) {
         self.writes.push(`delete-branch ${repo} ${branch}`);
       },
@@ -420,6 +446,8 @@ export function makePR(o: Partial<PullRequest> & { repo: string; number: number 
     createdAt: new Date(Date.UTC(2026, 0, o.number)).toISOString(),
     mergedAt: null,
     mergeCommitSubject: null,
+    autoMerge: false,
+    mergeCommitSha: null,
     closingIssues: [],
     url: `https://github.com/${o.repo}/pull/${o.number}`,
     ...o,

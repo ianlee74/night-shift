@@ -179,6 +179,20 @@ export interface PullRequest {
   url: string;
   /** APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED, or null when no review is required. */
   reviewDecision?: string | null;
+  /** GitHub's node id (GraphQL mutations need it). */
+  id?: string;
+  /** Auto-merge is on: GitHub merges it once its checks and reviews allow. */
+  autoMerge?: boolean;
+  /** The merge commit, once merged. */
+  mergeCommitSha?: string | null;
+}
+
+/** The checks on one commit (GitHub's status check rollup: check runs and commit statuses). */
+export interface CommitChecks {
+  sha: string;
+  /** SUCCESS | FAILURE | PENDING | ERROR | EXPECTED, or null with no checks. */
+  state: string | null;
+  checks: { name: string; status: string; conclusion: string | null; url: string | null }[];
 }
 
 export interface Review {
@@ -265,6 +279,14 @@ export interface GitHub {
   createPR(repo: string, o: { head: string; base: string; title: string; body: string; draft?: boolean }): Promise<{ number: number; url: string }>;
   /** The open PR from a branch of the same repo, or null. */
   findPR(repo: string, head: string): Promise<PullRequest | null>;
+  /** Marks a draft PR ready for review. */
+  markReady(repo: string, n: number): Promise<void>;
+  /** Turns GitHub auto-merge on (with a merge method) or off. */
+  setAutoMerge(repo: string, n: number, on: boolean, method?: "merge" | "squash" | "rebase"): Promise<void>;
+  /** GitHub's "Update branch": merges the base into the PR's branch on GitHub. conflict: it can't, without a person or an agent. */
+  updateBranch(repo: string, n: number, expectedHead?: string): Promise<{ updated: boolean; conflict: boolean }>;
+  /** The checks on a branch, tag or commit. */
+  commitChecks(repo: string, ref: string): Promise<CommitChecks>;
   /** Reviews on a PR, oldest first. */
   listReviews(repo: string, n: number): Promise<Review[]>;
   submitReview(repo: string, n: number, o: { event: "APPROVE" | "COMMENT"; body?: string }): Promise<void>;
@@ -321,9 +343,10 @@ export async function ghToken(): Promise<string> {
 }
 
 const PR_FIELDS = `
-  number title body state isDraft isCrossRepository baseRefName headRefName headRefOid baseRefOid
+  id number title body state isDraft isCrossRepository baseRefName headRefName headRefOid baseRefOid
   mergeable mergeStateStatus createdAt mergedAt url reviewDecision
-  mergeCommit { message }
+  autoMergeRequest { enabledAt }
+  mergeCommit { oid message }
   author { login }
   labels(first: 50) { nodes { name } }
   closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
@@ -331,6 +354,7 @@ const PR_FIELDS = `
 `;
 
 interface GqlPR {
+  id?: string;
   number: number;
   title: string;
   body: string;
@@ -347,7 +371,8 @@ interface GqlPR {
   mergedAt: string | null;
   url: string;
   reviewDecision?: string | null;
-  mergeCommit: { message: string } | null;
+  mergeCommit: { oid?: string; message: string } | null;
+  autoMergeRequest?: { enabledAt: string | null } | null;
   author: { login: string } | null;
   labels: { nodes: { name: string }[] };
   closingIssuesReferences: { nodes: { number: number; repository: { nameWithOwner: string } }[] };
@@ -382,6 +407,9 @@ function toPR(repo: string, p: GqlPR): PullRequest {
     })),
     url: p.url,
     reviewDecision: p.reviewDecision ?? null,
+    ...(p.id ? { id: p.id } : {}),
+    autoMerge: !!p.autoMergeRequest,
+    mergeCommitSha: p.mergeCommit?.oid ?? null,
   };
 }
 
@@ -971,6 +999,43 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
         { owner, name, head },
       );
       return d.repository.pullRequests.nodes.map((p) => toPR(repo, p)).find((p) => !p.isCrossRepository) ?? null;
+    },
+    async markReady(repo, n) {
+      const pr = await gh.getPR(repo, n);
+      if (!pr.isDraft) return;
+      await gql(`mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}`, { id: pr.id });
+    },
+    async setAutoMerge(repo, n, on, method) {
+      const pr = await gh.getPR(repo, n);
+      if (on)
+        await gql(`mutation($id:ID!,$m:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$m}){pullRequest{number}}}`, { id: pr.id, m: (method ?? "merge").toUpperCase() });
+      else if (pr.autoMerge) await gql(`mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){pullRequest{number}}}`, { id: pr.id });
+    },
+    async updateBranch(repo, n, expectedHead) {
+      try {
+        await json("PUT", `/repos/${repo}/pulls/${n}/update-branch`, expectedHead ? { expected_head_sha: expectedHead } : {});
+        return { updated: true, conflict: false };
+      } catch (e) {
+        // 422: GitHub can't merge the base in (a conflict), or the head moved since it was read.
+        if (e instanceof GitHubError && e.status === 422 && /conflict/i.test(e.message)) return { updated: false, conflict: true };
+        throw e;
+      }
+    },
+    async commitChecks(repo, ref) {
+      const [owner, name] = split(repo);
+      type Ctx = { __typename: string; name?: string; status?: string; conclusion?: string | null; detailsUrl?: string | null; context?: string; state?: string; targetUrl?: string | null };
+      const d = await gql<{ repository: { object: { oid: string; statusCheckRollup: { state: string; contexts: { nodes: Ctx[] } } | null } | null } }>(
+        `query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){object(expression:$ref){... on Commit{oid statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl} ... on StatusContext{context state targetUrl}}}}}}}}`,
+        { owner, name, ref },
+      );
+      const o = d.repository.object;
+      if (!o) throw new GitHubError(`${repo} has no commit ${ref}`, 404, false);
+      const checks = (o.statusCheckRollup?.contexts.nodes ?? []).map((c) =>
+        c.__typename === "CheckRun"
+          ? { name: c.name ?? "", status: c.status ?? "", conclusion: c.conclusion ?? null, url: c.detailsUrl ?? null }
+          : { name: c.context ?? "", status: c.state === "PENDING" || c.state === "EXPECTED" ? "IN_PROGRESS" : "COMPLETED", conclusion: c.state === "PENDING" || c.state === "EXPECTED" ? null : (c.state ?? null), url: c.targetUrl ?? null },
+      );
+      return { sha: o.oid, state: o.statusCheckRollup?.state ?? null, checks };
     },
     async listReviews(repo, n) {
       const all = await paged<{ id: number; user: { login: string } | null; state: string; body: string | null; submitted_at: string | null; author_association?: string }>(`/repos/${repo}/pulls/${n}/reviews`, 3);

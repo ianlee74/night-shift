@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { defineConnector, type CallCtx, type CallOrigin, type ConnectorImpl, type ConnectorInstanceCtx, type IntakeItem, type ToolDef, type IntakeTrust } from "../sdk/index.js";
 import { SharedStore } from "../core/shared-calls.js";
 import { mergeKey, searchUnion, splitFor, uniqueRepos } from "../github/search-merge.js";
-import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type LabelEvent, type LastEdit, type PullRequest } from "../github/client.js";
+import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type LabelEvent, type LastEdit, type PullRequest, type CommitChecks } from "../github/client.js";
 import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/pr.js";
 import type { Priority } from "../shared/priority.js";
 import { parseSearch, reposIn, scopeOf, splitList, triggerQuery } from "../shared/github-search.js";
@@ -343,6 +343,18 @@ export default defineConnector({
       closingIssues: p.closingIssues.map((c) => refOf(c.repo, c.number)),
       fromFork: p.isCrossRepository,
       url: p.url,
+      autoMerge: !!p.autoMerge,
+      mergeCommit: p.mergeCommitSha ?? null,
+    });
+
+    const checksSummary = (repo: string, ref: string, c: CommitChecks) => ({
+      repo,
+      ref,
+      sha: c.sha,
+      state: c.state,
+      done: c.checks.every((x) => x.status === "COMPLETED"),
+      checks: c.checks,
+      failed: c.checks.filter((x) => x.conclusion && !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(x.conclusion.toUpperCase())).map((x) => ({ name: x.name, url: x.url })),
     });
 
     // ───────────── who wrote it ─────────────
@@ -848,6 +860,50 @@ export default defineConnector({
           }
           case "merge_pr":
             return mergePR(a as { ref: string; sha?: string });
+          case "mark_pr_ready": {
+            const { repo, number } = refIn(a.ref);
+            const before = await g.getPR(repo, number);
+            await g.markReady(repo, number);
+            return { ref: refOf(repo, number), url: before.url, ready: true, wasDraft: before.isDraft };
+          }
+          case "enable_auto_merge": {
+            const { repo, number } = refIn(a.ref);
+            const ref = refOf(repo, number);
+            try {
+              await g.setAutoMerge(repo, number, true, a.method ?? cfg.mergeMethod);
+              return { ref, enabled: true, reason: null };
+            } catch (e) {
+              const m = (e as Error).message;
+              const reason = /not allowed|auto.?merge is not enabled|isn't enabled for this repository/i.test(m)
+                ? "not_allowed"
+                : /clean status|unstable status|already be merged|can be merged/i.test(m)
+                  ? "clean"
+                  : /draft/i.test(m)
+                    ? "draft"
+                    : null;
+              if (!reason) throw e;
+              return { ref, enabled: false, reason, detail: m };
+            }
+          }
+          case "disable_auto_merge": {
+            const { repo, number } = refIn(a.ref);
+            await g.setAutoMerge(repo, number, false);
+            return { ref: refOf(repo, number), enabled: false };
+          }
+          case "update_pr_branch": {
+            const { repo, number } = refIn(a.ref);
+            const pr = await g.getPR(repo, number);
+            if (pr.state !== "OPEN") throw new Error(`${refOf(repo, number)} is ${pr.state.toLowerCase()}`);
+            if (pr.isCrossRepository) throw new Error(`${refOf(repo, number)} comes from a fork: Night Shift doesn't change other people's branches`);
+            const r = await g.updateBranch(repo, number, pr.headRefOid);
+            return { ref: refOf(repo, number), branch: pr.headRefName, ...r };
+          }
+          case "get_checks": {
+            const r = repoOf(a.repo);
+            const ref = a.ref ?? (await defaultBranch(r));
+            const c = await g.commitChecks(r.repo, ref);
+            return checksSummary(r.repo, ref, c);
+          }
         }
         throw new Error(`The GitHub connector has no tool "${tool}"`);
       },

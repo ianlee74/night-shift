@@ -20,7 +20,17 @@ import type { ToolDef } from "../sdk/index.js";
 export type ProjectAccess = "read" | "branch" | "push" | "pr" | "merge";
 export const LEVELS: ProjectAccess[] = ["read", "branch", "push", "pr", "merge"];
 /** What a write tool needs of a project's repo. Issue and comment tools need nothing more. */
-export const NEEDS: Record<string, ProjectAccess> = { delete_branch: "push", create_pr: "pr", close_pr: "pr", approve_pr: "merge", merge_pr: "merge" };
+export const NEEDS: Record<string, ProjectAccess> = {
+  delete_branch: "push",
+  update_pr_branch: "push",
+  create_pr: "pr",
+  close_pr: "pr",
+  mark_pr_ready: "pr",
+  approve_pr: "merge",
+  merge_pr: "merge",
+  enable_auto_merge: "merge",
+  disable_auto_merge: "merge",
+};
 export const LEVEL_LABEL: Record<ProjectAccess, string> = { read: "read", branch: "branch", push: "push", pr: "open PR", merge: "merge" };
 
 /** A repo a pipeline may use: one of its project's, or (outside a project boundary) any the account can reach. */
@@ -67,6 +77,24 @@ export interface PRSummary {
   closingIssues: string[];
   fromFork: boolean;
   url: string;
+  /** The host merges it by itself once checks and reviews allow (GitHub auto-merge, Azure DevOps auto-complete). */
+  autoMerge: boolean;
+  /** The merge commit, once merged; otherwise null. */
+  mergeCommit: string | null;
+}
+
+/** The checks on one commit, on every host. */
+export interface ChecksSummary {
+  repo: string;
+  ref: string;
+  sha: string;
+  /** SUCCESS | FAILURE | PENDING | ERROR, or null with no checks. */
+  state: string | null;
+  /** Every check finished. */
+  done: boolean;
+  checks: { name: string; status: string; conclusion: string | null; url: string | null }[];
+  /** The failed ones' names and links, ready for a comment. */
+  failed: { name: string; url: string | null }[];
 }
 
 /** The words a host uses in its tool descriptions. */
@@ -135,7 +163,12 @@ export function codeHostTools(w: HostWords): ToolDef[] {
       description: `Searches open ${issue}s in ${w.where} with the trigger search's qualifiers (e.g. 'label:bug crash').`,
       input: (z) => z.object({ repo: z.string().optional(), query: z.string().min(1).max(300) }),
     },
-    { name: "get_pr", access: "read", description: "Reads a pull request: branch, base, mergeability, checks, review decision.", input: (z) => z.object({ ref: z.string().min(3) }) },
+    {
+      name: "get_pr",
+      access: "read",
+      description: "Reads a pull request: branch, base, mergeability (mergeState BEHIND: the base has moved on), checks, review decision, whether auto-merge is on, and its merge commit once merged.",
+      input: (z) => z.object({ ref: z.string().min(3) }),
+    },
     { name: "find_pr", access: "read", description: "Finds the open pull request from a branch of the repo.", input: (z) => z.object({ repo: z.string().optional(), branch: z.string().min(1) }) },
     { name: "list_prs", access: "read", description: "Lists open pull requests in a repo.", input: (z) => z.object({ repo: z.string().optional() }) },
     { name: "pr_reviews", access: "read", description: "Lists a pull request's reviews, oldest first, as { reviews, withheld }. In a public repo, an AI step doesn't get the text of reviews by people who can't write to it (withheld counts them).", input: (z) => z.object({ ref: z.string().min(3) }) },
@@ -221,6 +254,31 @@ export function codeHostTools(w: HostWords): ToolDef[] {
       access: "write",
       description: `Merges a pull request when ${host} says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch. With sha, only if the head is still that commit.`,
       input: (z) => z.object({ ref: z.string().min(3), sha: z.string().optional(), method: z.enum(["merge", "squash", "rebase"]).optional() }),
+    },
+    {
+      name: "mark_pr_ready",
+      access: "write",
+      description: "Marks a draft pull request ready for review (no change when it isn't a draft).",
+      input: (z) => z.object({ ref: z.string().min(3) }),
+    },
+    {
+      name: "enable_auto_merge",
+      access: "write",
+      description: `Turns on ${host}'s auto-merge for a pull request, so ${host} merges it by itself once the checks and reviews the repo requires allow, with the connection's merge method. enabled is false when it can't: reason not_allowed (the repo doesn't allow auto-merge), clean (it can merge now: use merge_pr) or draft.`,
+      input: (z) => z.object({ ref: z.string().min(3), method: z.enum(["merge", "squash", "rebase"]).optional() }),
+    },
+    { name: "disable_auto_merge", access: "write", description: `Turns ${host}'s auto-merge off for a pull request.`, input: (z) => z.object({ ref: z.string().min(3) }) },
+    {
+      name: "update_pr_branch",
+      access: "write",
+      description: `Brings a pull request's branch up to date with its base: ${host} merges the base in, with no worktree and no force push. updated is false and conflict true when they conflict (an agent or a person has to merge them).`,
+      input: (z) => z.object({ ref: z.string().min(3) }),
+    },
+    {
+      name: "get_checks",
+      access: "read",
+      description: "Reads the checks on a branch, tag or commit (default: the default branch): each check's state, whether all are done, the overall state and the failed ones with links.",
+      input: (z) => z.object({ repo: z.string().optional(), ref: z.string().optional() }),
     },
     { name: "close_pr", access: "write", description: "Closes a pull request without merging, with an optional comment.", input: (z) => z.object({ ref: z.string().min(3), comment: z.string().max(60_000).optional() }) },
     { name: "reopen_issue", access: "write", description: `Reopens a closed ${issue}.`, input: (z) => z.object({ ref: z.string().min(3) }) },
