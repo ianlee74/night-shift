@@ -600,11 +600,24 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
 - **Draw a line** by dragging from an output's dot onto a step. Select a line to see it or
   delete it: press **Delete** (or **Backspace**) while it is selected, or use **Delete line** in
   the inspector. **Discard** brings it back.
-- **Edit a step or trigger** in the inspector on the right: **Name** and **Id** first, then its settings by kind (below), **Fields it
+- **Edit a step or trigger** in the inspector on the right: **Name**, **Id** and **Description** first, then its settings by kind (below), **Fields it
   writes**, **Connections it may read** and **Model** for AI steps, **Pause before this step**,
   **Turn off this step** (not on Ask me or Join; see [Turning a step off](#turning-a-step-off)),
   and **Where it goes** (which step each output leads to). **Edit as JSON** shows the whole step;
   **Delete step** removes it with its lines.
+- **Describe a step.** Every step has a **Description**, a sentence on what it does (up to 500
+  characters; `description` in the file). Hover over a step's header on the canvas, in Edit or Live,
+  to see it; a step with none shows no tip. A step you save without one gets one written by AI a few
+  seconds after the save, as its own version (**Descriptions by AI** in Versions). The same happens
+  once when Night Shift starts and every 10 minutes after, for steps in older pipelines, and
+  `ns pipeline describe <id>` (or `--all`) does it now. AI only fills empty descriptions: it never
+  changes one that's there, and to get a new one you clear the field and save. It uses the
+  **Quick answers** job (Settings → AI), counts against the pipeline's budgets, and skips quietly,
+  to try again later, when no AI account is set up, Night Shift or the project is paused, you're
+  over a budget or offline. A description doesn't count as a change to the graph: it doesn't split
+  version analysis or flag a preset as changed. The AI is sent the step's name, kind, prompt,
+  question, rules, outputs and neighbours, never its `input`, `config`, scripts, item data or secrets.
+  The samples come with descriptions written, and the Assistant writes one for each step it makes.
 - **Rename** a step or trigger by changing its **Id**: its lines and an Ask me step's chat step follow. `visits('old-id')` and `source == 'old-id'` in rules do not, so fix them by hand. Ids must be unique. Renaming a saved trigger restarts its check timer and keys, and items it made earlier can't **Run again**.
 - The pipeline's own settings (with nothing selected): **Name**, **Description**, **Project**,
   **Most items at once** (see [How many items at once](#how-many-items-at-once)) and
@@ -633,7 +646,7 @@ say "Pipeline version 1.2.17".
 
 **Versions…** opens "<pipeline>: versions": the current and next number, **Raise minor** and
 **Raise major**, and a table, newest first, of **Version** (with a "current" tag), **Saved**, **How**
-(Saved, Imported, Raised, Restored, Started a run, From before versions), **Note** and **Items**
+(Saved, Imported, Raised, Restored, Started a run, From before versions, Descriptions by AI), **Note** and **Items**
 (items that started on it, test items left out).
 
 - **View** shows a line-by-line difference between that version's YAML and the current one.
@@ -1004,6 +1017,11 @@ The exception is a reply in a Slack thread: a thread the bot has answered doesn'
 pipeline until someone asks again (see **Slack threads are answered once** above).
 
 ### Step kinds
+
+Every step, of any kind, can have a **Description** (`description`, up to 500 characters): a
+sentence on what it does, shown when you hover over the step on the canvas. Leave it out and AI
+writes one after you save (see [Describe a step](#the-canvas)). Give each step you write in a file
+a one-sentence `description`.
 
 #### Decide: deciding which way an item goes
 
@@ -1863,8 +1881,10 @@ Each kind of AI work is a **job** (in a pipeline file and the `ns` commands, a t
   Unlike the other jobs it never uses Most work's chain: until you give it a chain it shows **Not
   set: runs have no advisor**, and nothing asks it. Pick a model stronger than the ones doing the
   work, or the advice adds cost without adding much.
-- **Quick answers** (`quick`), **Delivering** (`deliver`) and **Monitoring** (`monitor`): no
-  built-in step uses them yet; they're under "more kinds of work".
+- **Quick answers** (`quick`): small structured answers, such as writing step descriptions (see
+  [Describe a step](#the-canvas)).
+- **Delivering** (`deliver`) and **Monitoring** (`monitor`): no built-in step uses them yet;
+  they're under "more kinds of work".
 
 A job's **chain** is an ordered list of steps, each an account and one of its models:
 
@@ -2423,8 +2443,10 @@ given this guide, and for pipeline questions the pipeline file's shape and the e
 the connectors you mention, plus a summary of the app's state. It doesn't change anything by
 itself: it tells you what to do, and for a pipeline you're editing it can offer to make the change
 for you (see below). What you type and what it answers are shown formatted: you can write
-Markdown (`**bold**`, `*italics*`, `` `code` ``, lists, tables, fenced code blocks) in your
-message. Hover over a code block, here or in Help, and click the copy icon in its corner to copy all of it.
+Markdown (`**bold**`, `*italics*`, `~~strikethrough~~`, `` `code` ``, headings, lists and
+`- [ ]` task lists, tables, rules, fenced code blocks) in your message. Other links show as text with
+the address on hover; they aren't followed. If an answer comes back wrapped whole in a Markdown code
+block, or with its line breaks written as `\n`, Night Shift tidies it before showing it. Hover over a code block, here or in Help, and click the copy icon in its corner to copy all of it.
 
 The AI also knows what you're looking at. With a pipeline open on its canvas, every question goes
 with that pipeline's settings, where its items are now, its newest work items and its latest AI
@@ -2749,6 +2771,7 @@ ns pipeline versions support                   # its versions, newest first
 ns pipeline show-version support 1.1.12        # that version's YAML (a label, or a build number like 12)
 ns pipeline raise support minor --note "new triage prompt"   # or major
 ns pipeline restore support 1.1.12             # saves it as a new build
+ns pipeline describe support                   # AI writes the missing step descriptions (or --all)
 ns pipeline compare support --by minor         # cost and time per version (or list versions to compare)
 ns example list                                # the samples, and what each needs
 ns example show stuck-prs                      # the questions a sample asks

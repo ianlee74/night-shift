@@ -979,8 +979,15 @@ resolver:
   feed (`ianlee74/night-shift`). `update.auto` gates the background download and the idle
   install (only when nothing is running). Update Now in the title bar runs
   `quitAndInstall(silent, runAfter)` right away, after a confirm when steps are running.
-- CI (`.github/workflows/ci.yml`): on every pull request and push to `main`, on `windows-latest`:
-  `npm ci`, `npm run typecheck`, `npm test`.
+- CI (`.github/workflows/ci.yml`): on every pull request and push to `main`, on `windows-latest`,
+  in parallel jobs: `typecheck` (`npm ci`, `npm run typecheck`) and four `tests` shards
+  (`npm test -- --shard=i/4`). A last `test` job, the check `main`'s ruleset requires, passes only
+  when all of them passed.
+  - Test databases skip SQLite's flush after each write (`test/setup.ts` mocks `node:sqlite` with
+    `synchronous = OFF`); those flushes were most of the engine tests' time on the runner. The
+    app's own database is unchanged.
+  - `vitest.config.ts` marks tests slower than 800 ms (`slowTestThreshold`); that's the goal for
+    each test.
 - Release (`.github/workflows/release.yml`): runs when a `v*` tag is pushed.
   - The job runs in the GitHub Environment `release` (deployment rules: `main` and tags `v*`) with
     `contents: write` and `id-token: write`. Actions are pinned to commit SHAs (Dependabot keeps
@@ -1098,13 +1105,28 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   `assistant.session`, `assistant.session-archive` and `assistant.session-delete` back History.
 - **Pipeline versions** (`major.minor.build`): `graph_versions.version` is the build (the number work
   and step runs pin to); migration 12 adds `major`, `minor`, `content_hash`, `source` (`save`,
-  `import`, `bump`, `restore`, `run`, `migrated`) and `note`, and `graph_version` on `ai_calls` and
+  `import`, `bump`, `restore`, `run`, `migrated`, `describe`) and `note`, and `graph_version` on `ai_calls` and
   `tool_calls`. `Runs.saveVersion` normalizes, then makes a build when `contentHash` (everything but
   `running`) differs from the newest; `putPipeline` and `pipeline.import` call it, and `versionOf`
   (item start, retry) is the safety net. Commands: `pipeline.versions`, `pipeline.version`,
   `pipeline.version-raise`, `pipeline.restore` (through `putPipeline`), `pipeline.compare`
   (`Runs.compare`: item figures by the item's final version, step figures by each run's own).
   `exportDoc` adds a top-level `versions` map; import reads major.minor from it.
+- **Step descriptions** (`src/host/step-describe.ts`, `StepDescriber`): `Step.description` is for
+  people, so `graphOf` and `stepHash` leave it out (a description change is not a new graph and
+  doesn't flag a preset) while `contentHash` keeps it (it still saves a build). The engine calls
+  `onPipelineChanged(id)` from its `store.onConfig`; the host sets it to `describer.queue` (3 s
+  debounce, one pipeline at a time). `describer.sweep()` runs at host start and every 10 minutes,
+  and `pipeline.describe` ({id} or {all}, `ns pipeline describe`) runs it now. One `ai.askFull`
+  per pipeline (task `quick`, stage `step-describe`, up to 20 steps per call) with the name, kind,
+  prompt, question, rule `if`s, outputs, `writes` keys and neighbours of each empty step, never
+  `input`, `config`, scripts or item data; a prompt or question matching `SECRET_VALUE` is
+  dropped. The write-back runs in `store.tx` and sets only steps that are still empty and still
+  have the `stepHash` they had when asked, then `putConfig` and `saveVersion(…, "describe")`;
+  it skips `putPipeline` (no problem check, `running` unchanged). No provider, a paused app or
+  project, or a failing call skips without error and retries on the next sweep; a step asked for
+  and not answered is remembered (`tried`) until it changes. The canvas merges a description that
+  lands while there are unsaved edits into the draft (`mergeDescriptions`).
 - **AI Analysis** is the built-in skill `/ai-analysis` (the canvas's **AI Analysis** button calls
   `askInAssistant({pipeline, text: "/ai-analysis"})`). The renderer first runs the read command
   `pipeline.analysis-data` (`Runs.versionAnalysis(pipeline, saved)`: matches every `graph_versions` row whose
@@ -1180,6 +1202,12 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   check whose YAML parsed still carries a graph-only summary (entries saved before it have none and
   draw nothing). The Assistant and the designer write a flow sketch as a fenced block with the
   language `night-shift-pipeline` (one pipeline's `{name?, triggers, steps, edges}`, x/y optional);
+  The parser (`src/shared/markdown.ts`) reads headings, paragraphs, lists (`-`, `*`, `+`, numbered,
+  `[ ]`/`[x]` task items), fenced code, tables (outer pipes optional; a table, rule or heading ends a
+  paragraph or list item's text), quotes and rules. `inlineTokens()` is the one inline tokenizer
+  (code, strong, em, del, links, `<br>`, escapes; `_` is not emphasis inside a word) used by the app,
+  the website and `plain()`. `tidyAnswer()` unwraps a whole-answer ```` ```markdown ```` fence and turns
+  literal `\n` into line breaks when the text has no real ones; the Assistant applies it to AI entries.
   `Markdown` takes a `blocks` map that only the Assistant fills, so Help shows it as code, and a
   sketch that doesn't parse stays a code block. Change offers draw `changes[i].config` with marks
   from `diffMarks(editing.config, config)`. All three use the shared pure model

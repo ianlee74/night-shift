@@ -100,6 +100,8 @@ export class Engine {
   readonly runs: Runs;
   readonly gateway: Gateway;
   readonly ai: AiGateway;
+  /** Told whenever a pipeline is saved (the host queues step descriptions here). */
+  onPipelineChanged?: (id: string) => void;
   readonly bridges: Bridges;
   /** Night Shift's own plugin cache: marketplaces, installed plugins and their skills. */
   readonly plugins: PluginCache;
@@ -164,6 +166,7 @@ export class Engine {
     this.store.onConfig = (kind, id) => {
       this.publish("config.changed", { kind, id });
       this.backups?.touched(kind, id);
+      if (kind === "pipeline") this.onPipelineChanged?.(id);
     };
     this.gateway = new Gateway(
       d.registry,

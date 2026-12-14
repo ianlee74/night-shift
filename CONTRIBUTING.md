@@ -53,7 +53,7 @@ The CLI talks to the app over a local named pipe, using the install token in tha
 
 ```powershell
 npm run typecheck
-npm test            # vitest; several minutes, many tests use real git and child processes
+npm test            # vitest; tests over 800 ms are marked slow (many use real git and child processes)
 npm run e2e         # builds, then drives Electron with Playwright and a fake claude
 ```
 
@@ -137,7 +137,8 @@ guide, not the test. Also keep in step: the [README](README.md), [docs/QUICKSTAR
 ## Pull requests
 
 - Branch from `main`, one topic per pull request.
-- `npm run typecheck` and `npm test` pass; CI runs both on windows-latest.
+- `npm run typecheck` and `npm test` pass; CI runs both on windows-latest, the tests split
+  across four parallel jobs.
 - Docs are updated (above).
 - Don't change `version` in `package.json`: it goes up by itself on every merge. Add user-visible
   changes under `## [Unreleased]` in `CHANGELOG.md`.

@@ -62,6 +62,8 @@ Before writing, show a summary in plain sentences and the graph as a list of lin
 
 Ask for corrections, and change only what they ask.
 
+Give every step a one-sentence `description` of what it does for the item (shown when the owner hovers over the step on the canvas). A step left without one gets one written by AI after the owner saves.
+
 ## 4. Write and check the file
 
 1. Write the YAML following the catalog's "The pipeline file" (or an example). Keys and value types must match exactly; leave out settings left at their defaults unless the owner chose them. Every line's `from` is a trigger or step id and `output` is one of that step's outputs (leave `output` out from a trigger); every `to` is a step. Every connector named must be in the file or already on the machine.
