@@ -1178,10 +1178,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "work.retry": { access: "write", summary: "Retries a failed item, or retries now instead of waiting.", run: (a: { id: unknown }) => (e.retry(num(a.id)), { ok: true }) },
     "work.cancel": {
       access: "write",
-      summary: "Cancels a work item and undoes what was done for it. With again: true, it is then run again from its source with the pipeline as it is now.",
-      run: (a: { id: unknown; again?: unknown }) => {
+      summary:
+        "Cancels a work item and undoes what was done for it. With again: true, it is then run again from its source with the pipeline as it is now. With revert: true, commits it pushed to a branch other items share are reverted too (otherwise they're kept).",
+      run: (a: { id: unknown; again?: unknown; revert?: unknown }) => {
         const plan = e.undoPlan(num(a.id));
-        e.cancel(num(a.id), { again: a.again === true });
+        e.cancel(num(a.id), { again: a.again === true, revert: a.revert === true });
         return { ok: true, ...plan };
       },
     },

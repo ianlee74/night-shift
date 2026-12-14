@@ -35,6 +35,7 @@ export const BUILT_IN_FUNCTIONS = {
   "git-push": { kind: "action", title: "Push the AI work branch", outputs: ["done"] },
   "mark-blocked": { kind: "action", title: "Mark blocked", outputs: ["blocked", "not blocked"] },
   "project-log": { kind: "action", title: "Write to the project log", outputs: ["done"] },
+  "cancel-items-for-ref": { kind: "action", title: "Cancel other items for this reference", outputs: ["done"] },
 } as const;
 
 /** The levels of a project log entry. */

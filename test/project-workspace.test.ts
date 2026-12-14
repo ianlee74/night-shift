@@ -416,6 +416,135 @@ describe("a project's workspace in the engine", () => {
     expect(git(t.checkout, "ls-remote", "origin", branch)).toContain(branch);
   });
 
+  it("takes turns on a shared branch: one item at a time, starting from what the last one pushed, and keeps its commits on cancel unless asked to revert them", async () => {
+    const t = await setup();
+    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "push", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt") } }) } });
+    await t.call("pipeline.put", {
+      config: PipelineConfig.parse({
+        id: "shared",
+        name: "Shared",
+        project: "hl",
+        running: true,
+        retries: [],
+        triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
+        steps: [
+          { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "github", repo: "org/app", branch: "sdlc/issue-{data.number}" } },
+          { id: "push", name: "Push", kind: "action", function: "git-push", pauseBefore: true },
+        ],
+        edges: [{ from: "in", to: "build" }, { from: "build", to: "push" }],
+      }),
+    });
+    const a = t.e.testItem("shared", undefined, { title: "First", data: { number: 7 } });
+    const b = t.e.testItem("shared", undefined, { title: "Second", data: { number: 7 } });
+    await t.settle();
+    // Whichever starts first holds sdlc/issue-7 until it pushes; the other waits for it.
+    expect(runs.length).toBe(1);
+    const head = git(runs[0]!.cwd, "rev-parse", "--abbrev-ref", "HEAD");
+    const first = head === `sdlc/issue-7--${a}` ? a : b;
+    const second = first === a ? b : a;
+    expect(head).toBe(`sdlc/issue-7--${first}`);
+    expect(t.e.runs.branches(second).some((x) => new RegExp(`Waiting for sdlc/issue-7: item #${first} \\(`).test(x.reason ?? ""))).toBe(true);
+    t.e.release({ pipeline: "shared", step: "push" });
+    await t.settle();
+    expect(git(t.checkout, "ls-remote", "origin", "sdlc/issue-7")).toContain("sdlc/issue-7");
+    // The second started from the first's push, and pushed on top of it (no force, no new branch).
+    expect(runs.length).toBe(2);
+    t.e.release({ pipeline: "shared", step: "push" });
+    await t.settle();
+    git(t.checkout, "fetch", "-q", "origin");
+    expect(git(t.checkout, "show", "origin/sdlc/issue-7:fix.txt")).toBe("fix\nfix");
+    expect(t.s.work(second)!.stage).toBe("done");
+    // The first made the branch (cancelling it would delete it); the second only added commits, kept unless reverted.
+    expect(t.e.undoPlan(first)).toMatchObject({ undo: [{ role: "branch" }], optional: [] });
+    expect(t.e.undoPlan(second)).toMatchObject({ undo: [], optional: [{ role: "commits", summary: "Revert the commits it pushed to sdlc/issue-7" }] });
+  });
+
+  it("reverts the commits an item pushed to a shared branch when it's cancelled with revert", async () => {
+    const t = await setup();
+    await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "push", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt") } }) } });
+    await t.call("pipeline.put", {
+      config: PipelineConfig.parse({
+        id: "shared",
+        name: "Shared",
+        project: "hl",
+        running: true,
+        retries: [],
+        triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
+        steps: [
+          { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "github", repo: "org/app", branch: "sdlc/issue-{data.number}" } },
+          { id: "push", name: "Push", kind: "action", function: "git-push" },
+          { id: "check", name: "Check", kind: "ask", question: "OK?", outputs: ["ok"] },
+        ],
+        edges: [{ from: "in", to: "build" }, { from: "build", to: "push" }, { from: "push", to: "check" }],
+      }),
+    });
+    const a = t.e.testItem("shared", undefined, { title: "First", data: { number: 8 } });
+    await t.settle();
+    t.e.release({ pipeline: "shared", step: "push" });
+    await t.settle();
+    const b = t.e.testItem("shared", undefined, { title: "Second", data: { number: 8 } });
+    await t.settle();
+    t.e.release({ pipeline: "shared", step: "push" });
+    await t.settle();
+    git(t.checkout, "fetch", "-q", "origin");
+    expect(git(t.checkout, "show", "origin/sdlc/issue-8:fix.txt")).toBe("fix\nfix");
+    // The first item, which made the branch, is still waiting at Check; only the second's commits are reverted.
+    t.e.cancel(b, { revert: true });
+    await t.settle();
+    git(t.checkout, "fetch", "-q", "origin");
+    expect(git(t.checkout, "show", "origin/sdlc/issue-8:fix.txt")).toBe("fix");
+    expect(git(t.checkout, "log", "-1", "--format=%s", "origin/sdlc/issue-8")).toMatch(/^Revert /);
+    expect(t.s.work(a)!.stage).not.toBe("cancelled");
+  });
+
+  it("cancels the project's other open items for a reference, not itself or finished ones", async () => {
+    const t = await setup();
+    await t.call("pipeline.put", {
+      config: PipelineConfig.parse({
+        id: "hold",
+        name: "Hold",
+        project: "hl",
+        running: true,
+        retries: [],
+        triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
+        steps: [{ id: "check", name: "Check", kind: "ask", question: "OK?", outputs: ["ok"] }],
+        edges: [{ from: "in", to: "check" }],
+      }),
+    });
+    const a = t.e.testItem("hold", undefined, { title: "Held" });
+    await t.settle();
+    const ref = t.s.work(a)!.origin_ref;
+    await t.call("pipeline.put", {
+      config: PipelineConfig.parse({
+        id: "reset",
+        name: "Reset",
+        project: "hl",
+        running: true,
+        retries: [],
+        triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "sdlc:reset" }, intervalSec: 3600 }],
+        steps: [{ id: "cancel", name: "Cancel all", kind: "action", function: "cancel-items-for-ref", input: { ref } }],
+        edges: [{ from: "in", to: "cancel" }],
+      }),
+    });
+    const r = t.e.testItem("reset", undefined, { title: "Reset it" });
+    await t.settle();
+    t.e.release({ pipeline: "reset", step: "cancel" });
+    await t.settle();
+    expect(t.s.work(a)!.stage).toBe("cancelled");
+    expect(t.s.work(r)!.stage).toBe("done");
+    expect(JSON.parse(t.s.work(r)!.fields ?? "{}").cancelled).toEqual([a]);
+  });
+
+  it("makes a shared branch's name only from plain fields", async () => {
+    const { branchFromTemplate } = await import("../src/core/git-workspace.js");
+    const fields: Record<string, unknown> = { data: { number: 12, title: "Fix it; rm -rf", repo: "org/app" } };
+    const value = (p: string[]) => p.reduce<any>((o, k) => o?.[k], fields);
+    expect(branchFromTemplate("sdlc/issue-{data.number}", value)).toBe("sdlc/issue-12");
+    expect(() => branchFromTemplate("sdlc/{data.title}", value)).toThrow(/needs \{data.title\} to be a number or a plain word/);
+    expect(() => branchFromTemplate("sdlc/{data.repo}", value)).toThrow(/plain word/);
+    expect(() => branchFromTemplate("sdlc/{data.missing}", value)).toThrow(/it is empty/);
+  });
+
   it("lets a plain agent step work in the worktree a git step made, when the project requires one", async () => {
     const t = await setup();
     const p = t.s.getConfig("project", "hl")!;

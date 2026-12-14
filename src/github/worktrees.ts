@@ -39,12 +39,27 @@ export async function addWorktree(opts: {
   defaultBranch: string;
   branch?: string;
   newBranch?: string;
-}): Promise<Worktree> {
-  for (const b of [opts.branch, opts.newBranch, opts.defaultBranch]) if (b !== undefined && !safeBranch(b)) throw new Error("unsafe branch name");
+  /**
+   * A branch several items take turns on: the worktree starts from it when the remote has it, and
+   * from the default branch when it doesn't. Checked out under `localBranch`, a name of this item's
+   * own, so two items' worktrees never hold the same local branch.
+   */
+  remoteBranch?: string;
+  localBranch?: string;
+}): Promise<Worktree & { existed?: boolean }> {
+  for (const b of [opts.branch, opts.newBranch, opts.defaultBranch, opts.remoteBranch, opts.localBranch]) if (b !== undefined && !safeBranch(b)) throw new Error("unsafe branch name");
   const dir = path.resolve(opts.dir);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   const fetch = await run("git", ["-C", opts.checkout, "fetch", "--quiet", "origin"], { timeoutMs: 180_000 });
   if (fetch.code !== 0) throw new Error(`git fetch failed in ${opts.checkout}: ${fetch.stderr.trim().slice(0, 300)}`);
+  if (opts.remoteBranch) {
+    const has = await run("git", ["-C", opts.checkout, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${opts.remoteBranch}`], { timeoutMs: 60_000 });
+    const existed = has.code === 0;
+    const local = opts.localBranch ?? opts.remoteBranch;
+    const add = await run("git", ["-C", opts.checkout, "worktree", "add", "--no-track", "-B", local, dir, existed ? `origin/${opts.remoteBranch}` : `origin/${opts.defaultBranch}`], { timeoutMs: 180_000 });
+    if (add.code !== 0) throw new Error(`git worktree add failed: ${add.stderr.trim().slice(0, 300)}`);
+    return { path: dir, checkout: opts.checkout, existed };
+  }
   const args = opts.branch
     ? ["-C", opts.checkout, "worktree", "add", "-B", opts.branch, dir, `origin/${opts.branch}`]
     : opts.newBranch

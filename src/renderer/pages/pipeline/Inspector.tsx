@@ -615,9 +615,23 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     <Field label="Repo" help="One of the project's repos (owner/name on GitHub, project/repo on Azure DevOps); empty uses the item's repo, else the project's first.">
                       <RepoInput value={s.workspace.repo} connector={s.workspace.connector} project={ctx.pipeline.project} onChange={(repo) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), repo } })} />
                     </Field>
-                    <Field label="Branch prefix">
-                      <input className="mono" value={s.workspace.branchPrefix ?? "night-shift/"} onChange={(e) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), branchPrefix: e.target.value } })} />
+                    <Field
+                      label="Shared branch (optional)"
+                      help="A branch several items or pipelines take turns on, e.g. sdlc/issue-{data.number}: the worktree starts from it when it's on the remote, one item works on it at a time, and pushes merge in what others pushed. Its {fields} must hold numbers or plain words. Empty: a branch of the item's own."
+                    >
+                      <input
+                        className="mono"
+                        value={s.workspace.branch ?? ""}
+                        placeholder="sdlc/issue-{data.number}"
+                        onChange={(e) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), branch: e.target.value.trim() || undefined } })}
+                        data-testid="workspace-branch"
+                      />
                     </Field>
+                    {!s.workspace.branch && (
+                      <Field label="Branch prefix">
+                        <input className="mono" value={s.workspace.branchPrefix ?? "night-shift/"} onChange={(e) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), branchPrefix: e.target.value } })} />
+                      </Field>
+                    )}
                   </>
                 )}
                 <Field label="Tools it may use" help="Empty for the defaults (file tools; in a git worktree also git status, diff, add and commit, never push; reading a local checkout: also git diff, log and show; Edit and Write reach only its scratch folder, outside the repo).">
@@ -706,7 +720,12 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     </Field>
                   </>
                 )}
-                {s.function && s.function !== "reply-to-source" && s.function !== "react-to-source" && s.function !== "git-push" && s.function !== "mark-blocked" && s.function !== "project-log" && (
+                {s.function === "cancel-items-for-ref" && (
+                  <Field label="Reference (optional)" help="Cancels this project's other open items for it, each with its undo, as if you'd cancelled each. Empty: this item's own source (such as its GitHub issue).">
+                    <FieldText value={String((s.input as { ref?: string } | undefined)?.ref ?? "")} onChange={(ref) => set({ input: ref.trim() ? { ref } : {} })} offers={fields.offered} known={fields.known} testid="cancel-ref" />
+                  </Field>
+                )}
+                {s.function && s.function !== "reply-to-source" && s.function !== "react-to-source" && s.function !== "git-push" && s.function !== "mark-blocked" && s.function !== "project-log" && s.function !== "cancel-items-for-ref" && (
                   <Field label="Settings">
                     <JsonField value={s.config ?? {}} onChange={(config) => set({ config })} rows={4} label="Settings" />
                   </Field>

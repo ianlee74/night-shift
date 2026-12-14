@@ -695,8 +695,10 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
   const plan = useCall<{
     undo: { role?: string; ref: string; url?: string; summary: string }[];
     manual: { role?: string; ref: string; url?: string; title?: string }[];
+    optional?: { role?: string; ref: string; url?: string; summary: string }[];
   }>("work.undo-plan", { id: w.id });
   const p = plan.data;
+  const [revert, setRevert] = useState(false);
   return (
     <Modal title={`Cancel #${w.id}?`} onClose={onClose}>
       <p>
@@ -748,6 +750,21 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
               </ul>
             </>
           )}
+          {(p.optional?.length ?? 0) > 0 && (
+            <>
+              <p>It pushed commits to a branch other items share. They're kept unless you choose to revert them:</p>
+              <ul>
+                {p.optional!.map((u, i) => (
+                  <li key={i}>
+                    <span className="badge">{u.role ?? "link"}</span> {u.summary}
+                  </li>
+                ))}
+              </ul>
+              <label className="row" data-testid="cancel-revert">
+                <input type="checkbox" checked={revert} onChange={(e) => setRevert(e.target.checked)} /> Revert my commits (pushes a revert commit for each; nothing is force-pushed)
+              </label>
+            </>
+          )}
           <p className="dim small">Steps also reverse their own changes (labels, moved or edited files). Each step is recorded with the item's events.</p>
         </>
       )}
@@ -757,13 +774,13 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
         <button onClick={onClose}>Keep it</button>
         <button
           disabled={act.busy || !p}
-          onClick={() => void act.run(() => call("work.cancel", { id: w.id, again: true })).then((r) => r && onDone())}
+          onClick={() => void act.run(() => call("work.cancel", { id: w.id, again: true, revert })).then((r) => r && onDone())}
           title="Undo it, then start it over from its source with the pipeline as it is now"
           data-testid="cancel-run-again"
         >
           Cancel and run again
         </button>
-        <button className="primary" disabled={act.busy || !p} onClick={() => void act.run(() => call("work.cancel", { id: w.id })).then((r) => r && onDone())} title="Undo it and leave it: it won't be picked up again">
+        <button className="primary" disabled={act.busy || !p} onClick={() => void act.run(() => call("work.cancel", { id: w.id, revert })).then((r) => r && onDone())} title="Undo it and leave it: it won't be picked up again">
           Cancel and undo
         </button>
       </div>
