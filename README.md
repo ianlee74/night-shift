@@ -78,12 +78,12 @@ see [SECURITY.md](SECURITY.md). Questions and ideas: [Discussions](https://githu
 
 ## Release
 
-The patch version goes up by itself on every merge to `main`; it never releases anything. Add notes
-to [CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]`. To release, run `npm run release:prepare`,
-merge that PR, then push the tag `vX.Y.Z` on its merge commit: the Release workflow signs, checks
-and publishes the installer. Never re-tag a version. Dev builds (`2.0.0-dev.*`) don't update to a release by
-themselves: install it by hand once. Re-record the [website demo](docs/WEBSITE-DEMO.md) for each
-release before merging. The full steps are in [docs/RELEASING.md](docs/RELEASING.md).
+Releases are automatic. Every merge to `main` starts one, which waits for 30 quiet minutes so merges
+go out together, then builds, checks and publishes the installer with the version bumped from the
+merged pull requests (labels `release:none|patch|minor|major`, or `feat:` titles for minor; anything
+else is a patch). Release notes are generated from the pull requests. Dev builds (`2.0.0-dev.*`)
+don't update to a release by themselves: install it by hand once. The details are in
+[docs/RELEASING.md](docs/RELEASING.md).
 
 ## License
 

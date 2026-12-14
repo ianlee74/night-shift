@@ -1,0 +1,133 @@
+name: Build installer
+# The one place the installer is built, signed and checked. Called by Release now (target candidate: the
+# build Publish releases) and by Release's Run workflow (dry-run, unsigned, test-feed). It never uploads
+# a release: the installer is this run's artifact `night-shift-installer-<version or sha>`.
+# Signing is set up when any SIGN_* repository variable is set; then all of them must be. See docs/RELEASING.md.
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: 'candidate, dry-run, unsigned or test-feed'
+        type: string
+        required: true
+      version:
+        description: 'Plain X.Y.Z to build as; empty keeps the package.json version'
+        type: string
+        default: ''
+    outputs:
+      exe:
+        description: 'The installer file name, from latest.yml'
+        value: ${{ jobs.build.outputs.exe }}
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: release
+    outputs:
+      exe: ${{ steps.installer.outputs.exe }}
+    env:
+      TARGET: ${{ inputs.target }}
+      VERSION: ${{ inputs.version }}
+      # 'true' or 'false'. dry-run always signs; unsigned never does; a candidate and test-feed sign
+      # only once signing is set up.
+      SIGNED: ${{ inputs.target == 'dry-run' || (inputs.target != 'unsigned' && (vars.SIGN_ENDPOINT != '' || vars.SIGN_ACCOUNT != '' || vars.SIGN_PROFILE != '' || vars.SIGN_PUBLISHER != '')) }}
+      # Signing settings are repository variables, not secrets. Empty on an unsigned run.
+      SIGN_PUBLISHER: ${{ inputs.target == 'unsigned' && '' || vars.SIGN_PUBLISHER }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Check a test-feed build has its version
+        if: inputs.target == 'test-feed' && inputs.version == ''
+        run: |
+          echo "::error::A test-feed build needs a plain X.Y.Z version, like 1.99.0."
+          exit 1
+      - name: Set the version to build
+        if: inputs.version != ''
+        shell: bash
+        run: |
+          npm run release:check -- "$VERSION"
+          npm version "$VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
+      - name: Check signing is set up
+        if: env.SIGNED == 'true'
+        shell: bash
+        env:
+          SIGN_ENDPOINT: ${{ vars.SIGN_ENDPOINT }}
+          SIGN_ACCOUNT: ${{ vars.SIGN_ACCOUNT }}
+          SIGN_PROFILE: ${{ vars.SIGN_PROFILE }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          missing=""
+          for v in SIGN_ENDPOINT SIGN_ACCOUNT SIGN_PROFILE SIGN_PUBLISHER AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Signing isn't set up. Add these repository variables (Settings > Secrets and variables > Actions > Variables):$missing. See docs/RELEASING.md. To try the build without signing, run Release with target 'unsigned'."
+            exit 1
+          fi
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run installer:programs
+      - run: npx electron-vite build
+      # Logged in right before the build, so no dependency install script ever ran with an Azure session.
+      - name: Sign in to Azure
+        if: env.SIGNED == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build
+        shell: bash
+        env:
+          SIGN_ENDPOINT: ${{ vars.SIGN_ENDPOINT }}
+          SIGN_ACCOUNT: ${{ vars.SIGN_ACCOUNT }}
+          SIGN_PROFILE: ${{ vars.SIGN_PROFILE }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+        run: |
+          args=(--win --publish never)
+          if [ "$TARGET" = "test-feed" ]; then
+            args+=("-c.publish.repo=night-shift-test-feed")
+          fi
+          if [ "$SIGNED" = "true" ]; then
+            args+=(-c.forceCodeSigning=true
+              "-c.win.azureSignOptions.endpoint=$SIGN_ENDPOINT"
+              "-c.win.azureSignOptions.codeSigningAccountName=$SIGN_ACCOUNT"
+              "-c.win.azureSignOptions.certificateProfileName=$SIGN_PROFILE"
+              "-c.win.azureSignOptions.publisherName=$SIGN_PUBLISHER")
+          else
+            echo "::warning::Building unsigned: signing isn't set up (docs/RELEASING.md)."
+          fi
+          npx electron-builder "${args[@]}"
+      - name: Check the build ships no vendor SDK or program, and has its update feed
+        run: npm run installer:check
+      - name: Check the signatures
+        if: env.SIGNED == 'true'
+        run: npm run release:signatures
+      - name: Smoke test the installer (install, check, uninstall)
+        run: npm run release:smoke
+      - name: Name the installer
+        id: installer
+        shell: bash
+        run: |
+          exe=$(grep '^path:' dist/latest.yml | head -1 | sed 's/^path: *//' | tr -d '\r"'"'"' ')
+          [ -n "$exe" ] || { echo "No path: line in dist/latest.yml"; exit 1; }
+          echo "exe=$exe" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: night-shift-installer-${{ inputs.version || github.sha }}
+          if-no-files-found: error
+          path: |
+            dist/${{ steps.installer.outputs.exe }}
+            dist/${{ steps.installer.outputs.exe }}.blockmap
+            dist/latest.yml
+          retention-days: 14

@@ -1,67 +1,96 @@
 # Releasing Night Shift
 
-For the maintainer. Releases are published only by `.github/workflows/release.yml`, when a `vX.Y.Z`
-tag is pushed. The workflow builds the installer, signs it if signing is set up, verifies it, and
-only then uploads it. Installed apps update from the GitHub Release.
+For the maintainer. Releases are automatic: every merge to `main` starts a release, which waits for
+30 quiet minutes so a burst of merges goes out together. Nobody bumps the version or pushes a tag.
+The workflows build the installer, sign it if signing is set up, verify it, and only then publish the
+GitHub Release. Installed apps update from it.
 
 ## Signed or unsigned
 
-Releases are **unsigned** until signing is set up. A tag push signs once any `SIGN_*` repository
+Releases are **unsigned** until signing is set up. A release signs once any `SIGN_*` repository
 variable exists (and then fails unless all of them do); with none, it builds unsigned, shows a
 warning in the run and adds a SmartScreen note to the release notes. Users then see "Windows
 protected your PC" and press **More info → Run anyway**. Updates still work: an unsigned install
 has no `publisherName`, so it accepts the next update whether it is signed or not.
 
 To start signing later, do the signing parts of [One-time setup](#one-time-setup) and run
-`dry-run` once; the next tag is signed. From then on, keep the same CN (see
+`dry-run` once; the next release is signed. From then on, keep the same CN (see
 [Keep the publisher the same](#keep-the-publisher-the-same)). When you do, put the signing
 sentences back in the README, user guide, QUICKSTART, SECURITY.md and website note.
 
-## Every release
+## How a release happens
 
-1. On a branch from current `main`, run `npm run release:prepare` (or `-- minor`, `-- major` or
-   `-- X.Y.Z`). It sets the version and turns `## [Unreleased]` in `CHANGELOG.md` into
-   `## [X.Y.Z] - date`, which becomes the release body. It changes nothing if Unreleased is empty.
-   Review the notes. On Windows, recreate and review the [website demo](WEBSITE-DEMO.md) against
-   this release checkout. Commit the video, captions, poster and screenshots with the release PR,
-   then merge it. If `main` has moved and `package.json` conflicts, rebase and run it again.
-2. Optional, before tagging: run the one test that talks to the real Claude Code
-   (`$env:CLAUDE_LIVE = "1"; npx vitest run test/claude-live.test.ts`) and `npm run e2e`.
-3. Tag the commit where `package.json` became X.Y.Z. That is the PR's merge commit, even if later
-   merges have already bumped `main`: `git tag vX.Y.Z <sha>`, then `git push origin vX.Y.Z`.
-4. Watch Actions → Release. Installed apps pick the release up within about 6 hours. The last step
-   of the workflow starts Actions → Pages, which rebuilds the website so its Download button shows
-   the new version and file name. Then watch the `winget` job. If it fails, check winget-pkgs for an
-   open PR for that version (a re-run can open a duplicate), then re-run it.
-5. If a release fails before publishing, nothing is public: fix it on `main` and push the tag again
-   only if no release exists. If it fails after publishing: delete the release and the tag, fix,
-   bump the version, and tag again. Never re-tag a version once installs may have taken it.
-6. Dev builds (`2.0.0-dev.*`) don't update to 2.0.0 by themselves: install it by hand once.
+1. A pull request is merged to `main`. **Release now** (`.github/workflows/release-now.yml`) starts.
+2. It works out the next version (`npm run release:plan`, `scripts/release-plan.ts`): it lists the
+   commits on `main` since the latest GitHub Release, finds the pull request each came from, and
+   takes the biggest bump among them (see [Version numbers](#version-numbers)). If that is none,
+   the run ends and nothing is released.
+3. It waits 30 minutes. Another merge in that time cancels the run, and the new run starts the wait
+   again, so the release waits for 30 quiet minutes. Running **Release now** by hand (Actions →
+   Release now → Run workflow) skips the wait.
+4. It works the version out again (labels may have changed during the wait), then builds the
+   candidate: `.github/workflows/build.yml` with target `candidate`, built as that version.
+5. When Release now succeeds, **Publish** (`.github/workflows/publish.yml`) checks that `main` is
+   still the commit the candidate was built from (if not, a newer Release now run will release it),
+   checks the installer files, commits the version to `main` as `chore(release): vX.Y.Z [skip ci]`,
+   and creates the `vX.Y.Z` release on that commit with the installer, its blockmap and
+   `latest.yml`. The notes are GitHub's generated notes (the merged pull requests) under a line
+   saying whether the installer is signed.
+6. Publish then starts Actions → Pages, so the website's Download button shows the new version, and
+   submits the release to winget. If winget fails, check winget-pkgs for an open PR for that version
+   (a re-run can open a duplicate), then re-run just that job.
+
+Installed apps pick a release up within about 6 hours.
+
+**If something fails.** A failed Release now publishes nothing: fix it on `main`, and the merge
+starts a new release. If Publish failed before committing the version, re-run it (only while `main`
+hasn't moved). If it committed the version but failed to create the release, re-running Publish does
+nothing, because `main` is now the version commit: run Release now by hand (Actions → Release now →
+Run workflow). It plans the same version from the latest release, builds it, and Publish finds the
+version already committed and creates the release. If a published release is broken, don't delete it and reuse the number:
+merge the fix, and the next release replaces it. Never re-tag a version once installs may have taken
+it.
+
+Optional, before a merge you expect to release: run the one test that talks to the real Claude Code
+(`$env:CLAUDE_LIVE = "1"; npx vitest run test/claude-live.test.ts`) and `npm run e2e`. Re-record the
+[website demo](WEBSITE-DEMO.md) when the app's look has changed.
+
+Dev builds (`2.0.0-dev.*`) don't update to a release by themselves: install it by hand once.
 
 ## Version numbers
 
-`.github/workflows/version.yml` (Version) raises the patch number in `package.json` and
-`package-lock.json` by one on every push to `main`: 2.0.0, then 2.0.1, and so on. Nobody bumps it
-by hand, and PRs shouldn't change `version`.
+`package.json` on `main` holds the latest released version; only Publish changes it. PRs shouldn't
+change `version`.
 
-- A bump never creates a tag or a release. Only the `vX.Y.Z` tag you push does that, so published
-  versions can skip numbers (2.0.0 then 2.0.8). The updater and winget only need versions to go up.
-- Minor and major are set with `npm run release:prepare -- minor` (or `major`, or `X.Y.Z`).
-- A push that already changed the version is not bumped again, which also stops the bot's own commit
-  from looping. A push that lowers the version fails the run and nothing is pushed.
-- Every user-visible change goes under `## [Unreleased]` in `CHANGELOG.md`.
+Each pull request merged since the last release counts as one change (a commit pushed without a
+pull request counts on its own). The release takes the biggest bump of all its changes:
 
-## What the workflow does
+| The change | Bump |
+| --- | --- |
+| Label `release:none`, `release:patch`, `release:minor` or `release:major` | That one (two of them on one PR fail the run) |
+| Title starting `feat:` (or `feat(scope):`) | minor |
+| Title with `!` before the colon (`feat!:`), or `BREAKING CHANGE:` in the description | major |
+| Title starting `docs:`, `chore:`, `test:`, `ci:` or `build:` | none |
+| Anything else, including plain titles | patch |
 
-(`version.yml` is separate: on a push to `main` it runs `npm run version:bump`, which uses
-`bumpDecision` to decide, then commits `Bump version to X.Y.Z [skip ci]` with the default
-`GITHUB_TOKEN`, retrying up to five times from the latest `main`. It uses `npm ci --ignore-scripts`
-and has no secrets.)
+So with no labels and plain titles every merge is a patch release. Put `release:minor` on a pull
+request that adds a feature, and `release:none` on one that changes nothing a user gets (docs, CI,
+tests), to keep it out of a release on its own. Labels can be changed until the 30-minute wait ends.
 
-On a `v*` tag, on `windows-latest`, in the `release` environment:
+## The workflows
 
-1. `npm ci`, then `npm run release:check -- vX.Y.Z`: plain tag, equals the `package.json` version,
-   non-empty changelog section.
+| Workflow | Runs | Does |
+| --- | --- | --- |
+| Release now (`release-now.yml`) | Every push to `main`; Run workflow | Plan, wait, plan again, build the candidate. Cancelled by a newer push. Read-only token (plus `id-token` for signing). |
+| Build installer (`build.yml`) | Called by Release now and Release | The only build. Never uploads a release. |
+| Publish (`publish.yml`) | When Release now finishes on `main` | Commits the version, creates the release, starts Pages, submits to winget. Never cancelled. |
+| Release (`release.yml`) | Run workflow only | Manual `dry-run`, `unsigned` and `test-feed` builds. |
+
+Build installer, on `windows-latest`, in the `release` environment:
+
+1. `npm ci`; for a candidate or test-feed build, `npm run release:check -- X.Y.Z` (plain version)
+   and `npm version X.Y.Z --no-git-tag-version`, so the app, the installer name and `latest.yml`
+   carry it.
 2. **Check signing is set up** (signed runs only): fails with a plain message if a repository
    variable is missing.
 3. Typecheck, tests, `npm run installer:programs`, `electron-vite build`.
@@ -73,14 +102,23 @@ On a `v*` tag, on `windows-latest`, in the `release` environment:
 6. `npm run release:signatures` (signed runs only): every `.exe` in `dist/win-unpacked` and the
    installer is Valid, signed by `SIGN_PUBLISHER` and timestamped.
 7. `npm run release:smoke`: silent install, files, PATH, signatures, silent uninstall.
-8. `gh release create --verify-tag` with the installer, blockmap, `latest.yml` and the changelog
-   notes, then a check that the release has all three and isn't a draft or prerelease.
-9. Two later jobs run only after that. `website` starts Actions → Pages. `winget` submits the release
-   to winget: only on a tag push and only when the repository variable `WINGET_PACKAGE_ID` is set,
-   on `windows-latest` with no checkout and no npm. It downloads a pinned `wingetcreate.exe`,
-   checks its SHA-256, and runs `wingetcreate update` to open a PR in `microsoft/winget-pkgs` for
-   the installer name the release job reported. It is separate, so a winget failure never changes
-   the published release; re-run just that job.
+8. The installer, its blockmap and `latest.yml` become the run's artifact
+   `night-shift-installer-<version>` for 14 days.
+
+Publish, on `ubuntu-latest`:
+
+1. `npm run release:candidate` (`scripts/release-candidate.ts`): the version the finished Release now
+   run built, or nothing if it built none or `main` has moved on.
+2. Downloads that artifact and checks it with `npm run release:candidate -- assets`: `latest.yml`
+   is for that version and names an installer and blockmap that are there.
+3. Commits `package.json` and `package-lock.json` at that version to `main`, then
+   `gh release create vX.Y.Z --target <that commit> --generate-notes` with the three files, then
+   checks the release has all three and isn't a draft or prerelease.
+4. Two later jobs run only after that. `website` starts Actions → Pages. `winget` submits the release
+   to winget: only when the repository variable `WINGET_PACKAGE_ID` is set, on `windows-latest`
+   with no checkout and no npm. It downloads a pinned `wingetcreate.exe`, checks its SHA-256, and
+   runs `wingetcreate update` to open a PR in `microsoft/winget-pkgs` for the installer name the
+   publish job reported. It is separate, so a winget failure never changes the published release.
 
 **Run workflow** (Actions → Release → Run workflow) has a `target`:
 
@@ -95,8 +133,8 @@ faster unpacked build.
 
 ## One-time setup
 
-For an unsigned release you need only step 3 (the `release` environment). Steps 1, 2 and 4 are for
-signing; step 5 for the test feed; step 6 for winget.
+For an unsigned release you need steps 3 and 7 (the `release` environment, and letting Publish push
+to `main`). Steps 1, 2 and 4 are for signing; step 5 for the test feed; step 6 for winget.
 
 The signing service is **Azure Trusted Signing** (now called Artifact Signing), which electron-builder
 supports natively. Check Microsoft's current pages for eligibility, pricing, the exact role name and
@@ -110,7 +148,7 @@ how certificates renew; this file doesn't repeat them.
    Environment, name `release` (subject `repo:ianlee74/night-shift:environment:release`). Assign it
    Microsoft's certificate-profile signer role on the Trusted Signing account.
 3. **GitHub environment.** Settings → Environments → `release`. Deployment branches and tags: `main`
-   and tag pattern `v*` only.
+   only (every build runs from `main`).
 4. **Repository variables** (Settings → Secrets and variables → Actions → Variables; none are
    secrets): `SIGN_ENDPOINT`, `SIGN_ACCOUNT`, `SIGN_PROFILE`, `SIGN_PUBLISHER` (the CN),
    `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`.
@@ -125,7 +163,7 @@ how certificates renew; this file doesn't repeat them.
    2. Pin the tool: in `release.yml` set the `wingetcreate.exe` URL to a release of
       `microsoft/winget-create` and `$expected` to the SHA-256 of that file
       (`Get-FileHash -Algorithm SHA256 wingetcreate.exe`). The job fails until the hash is right.
-   3. After `v2.0.0` is public, submit the first version by hand:
+   3. With a release public, submit the first version by hand:
       `wingetcreate new <installer URL> --token <PAT>`. Use PackageName `Night Shift`, Publisher =
       `SIGN_PUBLISHER`, License `MIT`, PackageUrl and PublisherUrl
       `https://github.com/ianlee74/night-shift`, the description from the website, `Commands: [ns]`,
@@ -141,8 +179,18 @@ how certificates renew; this file doesn't repeat them.
       `winget install` command to the README, user guide, QUICKSTART and website
       (`site/content/home.ts` `download.winget`, and the matching line in `test/site.test.ts`).
 
-7. **Version bumps.** If `main` is protected, add `github-actions[bot]` (or a GitHub App) to the
-   bypass list, or the Version workflow fails with "main is protected". Re-run it after.
+7. **Publish pushes to `main`.** Publish commits the release version straight to `main` (as
+   `github-actions[bot]`). The ruleset protecting `main` must let it, or Publish fails with "main's
+   ruleset refused the release commit" and nothing is released. Either:
+   - leave out rules that require pull requests or status checks, as Markus does (Publish then
+     pushes with `GITHUB_TOKEN`); or
+   - keep them, and give Publish a deploy key that may bypass them: `ssh-keygen -t ed25519 -N ""
+     -f release-key`, add `release-key.pub` under Settings → Deploy keys with **Allow write access**,
+     save `release-key` as the repository secret `RELEASE_DEPLOY_KEY`, and add **Deploy keys** to the
+     ruleset's bypass list. Publish's checkout uses the key when the secret is set.
+
+   Then run Release now by hand. The four `release:*` labels must exist for the bump labels to be
+   used.
 
 If the first signed dry run shows the OIDC login can't sign (the TrustedSigning module needs an
 environment credential), add the app's client secret as the `release` environment secret
@@ -152,6 +200,7 @@ environment credential), add the app's client secret as the `release` environmen
 ## First release checklist
 
 All runs are from `main` (the environment allows nothing else), so fixes land as follow-up PRs.
+Use it before the first signed release, or after a big installer change.
 For an unsigned first release, skip step 2 and the signing checks in steps 3 to 5 (SmartScreen will
 show "Unknown publisher").
 
@@ -168,8 +217,8 @@ show "Unknown publisher").
    entry and the shortcuts are gone while app data is kept.
 5. In a small PR, add the publisher's name to the README and user guide, decide whether to keep the
    SmartScreen sentence, and optionally add the date to the changelog heading.
-6. Tag `v2.0.0` on `main` and push it. Confirm the release has the signed `.exe`, the `.blockmap` and
-   `latest.yml`, and that `releases/latest` works.
+6. Merge to `main` and let the automatic release run. Confirm the release has the signed `.exe`, the
+   `.blockmap` and `latest.yml`, and that `releases/latest` works.
 
 Test-feed releases don't affect real installs; delete them or leave them.
 

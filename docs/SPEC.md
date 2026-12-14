@@ -994,18 +994,28 @@ resolver:
     app's own database is unchanged.
   - `vitest.config.ts` marks tests slower than 800 ms (`slowTestThreshold`); that's the goal for
     each test.
-- Release (`.github/workflows/release.yml`): runs when a `v*` tag is pushed.
-  - The job runs in the GitHub Environment `release` (deployment rules: `main` and tags `v*`) with
-    `contents: write` and `id-token: write`. Actions are pinned to commit SHAs (Dependabot keeps
-    them fresh) and there is no npm cache.
-  - Order: `npm run release:check -- <tag>` (`src/shared/release.ts`) fails unless the tag is plain
-    `vX.Y.Z`, equals `v` + the `package.json` version and `CHANGELOG.md` has notes under
-    `## [X.Y.Z]`. Then a signing-variables check, typecheck, tests, `electron-vite build`,
-    `azure/login` (OIDC, right before the build), and `electron-builder --win --publish never`.
-    The signing steps run only when the job's `SIGNED` is `true`: always for `dry-run`, never for
-    `unsigned`, and for a tag push or `test-feed` once any `SIGN_*` repository variable is set
-    (then the check needs all of them). Until then a release is built and published unsigned, with
-    a warning in the run and a SmartScreen note in the release notes.
+- Releases are automatic (`docs/RELEASING.md`). Four workflows:
+  - Release now (`.github/workflows/release-now.yml`): every push to `main` (and Run workflow). Its
+    `plan` job runs `npm run release:plan` (`scripts/release-plan.ts`): the commits on `main`'s
+    first-parent history since the latest GitHub Release, each mapped to its merged pull request
+    (`collectChanges`), and the biggest bump among them (`releaseLevel`, `plannedVersion` in
+    `src/shared/release.ts`): a `release:none|patch|minor|major` label wins, else a conventional
+    title (`feat:` minor, `!` or `BREAKING CHANGE:` major, `docs:`/`chore:`/`test:`/`ci:`/`build:`
+    none), else patch. With a version it sleeps 1800 s (not on Run workflow), plans again from a
+    fresh fetch, and calls Build installer with target `candidate`. The concurrency group cancels
+    the run on a newer push, so releases wait for 30 quiet minutes. Read-only token, plus
+    `id-token: write` on the candidate job for signing.
+  - Build installer (`.github/workflows/build.yml`, `workflow_call` only): the one build, in the
+    GitHub Environment `release` (deployment rule: `main`) with `id-token: write`. Actions are
+    pinned to commit SHAs (Dependabot keeps them fresh) and there is no npm cache.
+  - Order: for a version input, `npm run release:check -- X.Y.Z` (plain) and
+    `npm version X.Y.Z --no-git-tag-version`. Then a signing-variables check, typecheck, tests,
+    `electron-vite build`, `azure/login` (OIDC, right before the build), and
+    `electron-builder --win --publish never`. The signing steps run only when the job's `SIGNED` is
+    `true`: always for `dry-run`, never for `unsigned`, and for `candidate` or `test-feed` once any
+    `SIGN_*` repository variable is set (then the check needs all of them). Until then a release is
+    built and published unsigned, with a warning in the run and a SmartScreen note in the release
+    notes.
   - Signing is release-only: `electron-builder.yml` has none, so `npm run dist` and CI build
     unsigned. The workflow passes Azure Trusted Signing settings as `-c.win.azureSignOptions.*`
     overrides from repository variables (`SIGN_ENDPOINT`, `SIGN_ACCOUNT`, `SIGN_PROFILE`,
@@ -1023,37 +1033,42 @@ resolver:
     signed runs only)
     and `npm run release:smoke` (`scripts/smoke-install.ps1`: silent install, files and PATH,
     signatures, silent uninstall).
-  - Only then `gh release create --verify-tag` uploads the `.exe`, its `.blockmap` and `latest.yml`
-    with notes from `npm run release:notes`. A final step reads the installer name from
-    `dist/latest.yml` and checks with `gh release view` that the release is published (not a draft
-    or prerelease) and has all three assets.
-  - **Run workflow** (`workflow_dispatch`) takes `target`: `dry-run` (signed, no upload, installer
-    attached as an artifact), `unsigned` (no signing or signature checks, no upload) or `test-feed`
-    (signed once signing is set up, built as the plain `version` input with `-c.publish.repo=night-shift-test-feed`, and
-    uploaded to `ianlee74/night-shift-test-feed` with `TEST_FEED_TOKEN`). The test feed lets an
-    installed app update between two test versions without touching the real feed.
-- winget (`winget` job, after `release`; `needs.release.outputs.exe` is the installer name from
-  `latest.yml`): runs only on a tag push with the repository variable `WINGET_PACKAGE_ID` set, on
-  `windows-latest`, with no checkout and no npm. It downloads `wingetcreate.exe` from a versioned
-  URL, checks a SHA-256 written in the workflow, and runs `wingetcreate update` with the secret
-  `WINGET_TOKEN` (a classic PAT) to open a PR in `microsoft/winget-pkgs`. The manifest is
+  - The installer, blockmap and `latest.yml` are the run's artifact `night-shift-installer-<version>`
+    (14 days). Build installer never uploads a release.
+  - Publish (`.github/workflows/publish.yml`): `workflow_run` of Release now on `main`, its own
+    concurrency group, never cancelled. `npm run release:candidate` (`candidateVersion`) takes the
+    version from the run's artifact name, or nothing if the run built none or `main` has moved past
+    its commit. It downloads the artifact, checks it (`candidateAssetsProblem`: `latest.yml` is for
+    that version and names files that are there), checks `main` is still the run's commit, commits
+    `package.json`/`package-lock.json` as `chore(release): vX.Y.Z [skip ci]` and pushes `HEAD:main`
+    (with the deploy key `RELEASE_DEPLOY_KEY` when set, else `GITHUB_TOKEN`; main's ruleset must
+    allow it), then runs `gh release create vX.Y.Z --target
+    <commit> --generate-notes` with the three files and a signed/unsigned note, and checks with
+    `gh release view` that the release is published (not a draft or prerelease) and has all three.
+    The `version` output (which gates the check, `website` and `winget`) is set only once the
+    release exists. A Publish that pushed the commit but failed to create the release is recovered by
+    running Release now by hand: it plans and builds the same version, and an unchanged version makes
+    no commit.
+  - Release (`.github/workflows/release.yml`, Run workflow only) takes `target`: `dry-run` (signed,
+    no upload, installer attached as an artifact), `unsigned` (no signing or signature checks, no
+    upload) or `test-feed` (signed once signing is set up, built as the plain `version` input with
+    `-c.publish.repo=night-shift-test-feed`, and uploaded to `ianlee74/night-shift-test-feed` with
+    `TEST_FEED_TOKEN` by a separate job). The test feed lets an installed app update between two
+    test versions without touching the real feed.
+- winget (`winget` job in Publish, after `publish`; `needs.publish.outputs.exe` is the installer name
+  from `latest.yml`): runs only after a release, with the repository variable `WINGET_PACKAGE_ID`
+  set, on `windows-latest`, with no checkout and no npm. It downloads `wingetcreate.exe` from a
+  versioned URL, checks a SHA-256 written in the workflow, and runs `wingetcreate update` with the
+  secret `WINGET_TOKEN` (a classic PAT) to open a PR in `microsoft/winget-pkgs`. The manifest is
   `nullsoft`, user scope, default `/S` switches, so a winget install shows no pages and doesn't start
   the app. winget and the updater agree on the version because the uninstall key
   (`HKCU\...\Uninstall\<UUIDv5(appId)>`, DisplayName `Night Shift` from `nsis.uninstallDisplayName`) never changes and every install, including an in-app
   update, rewrites its `DisplayVersion`. `winget upgrade` closes a running app (the installer's
   `/SD IDOK` prompt) and doesn't restart it. `release:smoke` checks exit code 0, `DisplayVersion`
   against `latest.yml`, and prints the `ProductCode` for the manifest.
-- Version numbers: `.github/workflows/version.yml` runs on every push to `main` (contents: write on
-  its one job, `npm ci --ignore-scripts`, no secrets, no concurrency group). `npm run version:bump`
-  reads `package.json` at the push's before and after commits and asks `bumpDecision`
-  (`src/shared/release.ts`): unchanged is a bump, raised or no previous version is a skip, lowered or
-  non-plain is an error. On a bump it loops up to five times: reset to `origin/main`,
-  `npm version patch --no-git-tag-version`, commit `[skip ci]`, push `HEAD:main`. It never tags or
-  releases. `CHANGELOG.md` keeps an `## [Unreleased]` section; `npm run release:prepare` sets the
-  next version (`nextVersion`) and renames Unreleased to `## [X.Y.Z] - date` (`prepareChangelog`), so
-  that PR's merge commit is ready to tag. `release:check` is unchanged.
-- electron-builder takes the release tag from the `package.json` version, not the pushed ref, so the
-  tag check must pass before anything builds.
+- Version numbers: `package.json` on `main` holds the latest released version; only Publish changes
+  it. electron-builder takes the version from `package.json`, which Build installer sets to the
+  planned version before building.
 - The local scripts (`npm run dist`) keep `--publish never`.
 - A published release reaches installed apps through the updater above within about 6 hours.
   Builds at `2.0.0-dev.*` use electron-updater's `dev` channel and never see a plain release, so the
