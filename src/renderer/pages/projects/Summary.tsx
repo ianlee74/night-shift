@@ -115,6 +115,9 @@ export function Summary({ id }: { id: string }) {
                     <button className="link" onClick={() => nav.go("work", { id: String(x.id) })}>
                       {x.title}
                     </button>
+                    {x.ref && (x.ref.url
+                      ? <a className="small dim mono" href={x.ref.url} target="_blank" rel="noreferrer" title={x.ref.full} data-testid={`project-recent-ref-${x.id}`}>{x.ref.label}</a>
+                      : <span className="small dim mono" title={x.ref.full} data-testid={`project-recent-ref-${x.id}`}>{x.ref.label}</span>)}
                     <span className="small dim">{x.pipelineName}</span>
                     <span className={x.stage === "done" ? "badge ok" : "badge bad"}>{x.stage === "done" ? "done" : "failed"}</span>
                     <span className="small dim">{since(x.at)} ago</span>

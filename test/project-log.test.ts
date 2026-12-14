@@ -285,6 +285,26 @@ describe("projectSummary", () => {
     expect(s.byPipeline.find((p) => p.pipeline === "pa")!.costUsd).toBe(1);
   });
 
+  it("gives each recently finished item its reference", async () => {
+    const t = seeded();
+    const { now } = t;
+    const mk = (origin: { connector: string; ref: string; url?: string; data?: Record<string, unknown> }) => {
+      const id = t.s.createWork({ pipeline: "pa", origin, title: origin.ref, triageWorker: "x" });
+      t.s.db.prepare("UPDATE work SET stage = 'done', created_at = ?, updated_at = ? WHERE id = ?").run(now - day, now - 1000, id);
+    };
+    mk({ connector: "acct", ref: "o/r#12", url: "https://x/12" });
+    mk({ connector: "acct", ref: "rel", data: { kind: "release", tag: "v1.0" } });
+    mk({ connector: "acct", ref: "/some/file.txt" });
+    const check = (recent: { title: string; ref: unknown }[]) => {
+      const m = Object.fromEntries(recent.map((x) => [x.title, x.ref]));
+      expect(m["o/r#12"]).toEqual({ label: "#12", full: "o/r#12", url: "https://x/12" });
+      expect(m["rel"]).toEqual({ label: "v1.0", full: "rel" });
+      expect(m["/some/file.txt"]).toBeNull();
+    };
+    check(projectSummary(t.e, "proj-p").recent);
+    check(((await t.run("project.summary", { id: "proj-p" })) as ReturnType<typeof projectSummary>).recent);
+  });
+
   it("counts log entries and warnings", async () => {
     const t = seeded();
     t.s.addProjectLog({ project: "proj-p", level: "info", text: "a" });

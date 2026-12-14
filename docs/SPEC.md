@@ -919,7 +919,7 @@ settings and the disk the transcripts use; CLI: `ns retention [days] [--logs day
 - **Commands:** `project.log` ({id, before?, limit?, level?, pipeline?, q?} → `{entries, more}`),
   `project.log-write` ({id, text, title?, level?}; no pipeline or item), `project.summary`
   ({id, from?, to?}; `projectSummary` in `reports.ts` reads `work` and `ai_calls` for the project's
-  pipelines, with the Spend project rule, and `project_log`). CLI: `ns project log | log-write | summary`.
+  pipelines, with the Spend project rule, and `project_log`; its `recent[]` rows carry `ref`, an `ItemRef | null` from `itemRef()`). CLI: `ns project log | log-write | summary`.
 - **Page** `projects` (side-menu section after Home): cards, then tabs Summary, Log and Settings
   (`tab`, `id` and `add` params). `src/renderer/pages/Projects.tsx`, `projects/Summary.tsx`,
   `projects/Log.tsx`; the settings editor is `settings/Projects.tsx` (`ProjectSettings`,
