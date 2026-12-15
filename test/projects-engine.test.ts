@@ -142,7 +142,7 @@ describe("focus (ns run --only)", () => {
     s.putConfig("pipeline", { ...s.getConfig("pipeline", "z-apple")!, name: "Zzz" });
     expect(await order()).toEqual(["a-zed", "z-apple"]);
     const all = ((await res(run, "pipeline.overview")).result as { id: string }[]).map((r) => r.id);
-    expect(all.slice(0, 3)).toEqual(["a-zed", "pn", "po"]);
+    expect(all).toEqual(["pn", "po", "pw", "a-zed", "z-apple"]);
   });
 });
 
