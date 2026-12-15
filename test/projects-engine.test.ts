@@ -185,7 +185,7 @@ describe("pausing one project", () => {
 describe("pausing one pipeline", () => {
   const res = async (run: (c: string, a?: unknown) => Promise<unknown>, cmd: string, args: unknown = {}) => (await run(cmd, args)) as { ok: boolean; result?: any; error?: { message: string } };
 
-  it("takes in and starts nothing for that pipeline while the others run", async () => {
+  it("takes in nothing for that pipeline while the others run", async () => {
     const { e, s, settle } = engine();
     e.setPipelinePaused("pw", true);
     await settle();
@@ -196,15 +196,19 @@ describe("pausing one pipeline", () => {
     expect(titles(s, "pw")).toEqual(["from one", "from two"]);
   });
 
-  it("holds a test item and a forced item", async () => {
-    const { e, settle } = engine();
+  it("doesn't hold a test item in a paused pipeline", async () => {
+    const { e, s, settle } = engine();
     const id = e.testItem("pw", undefined, { title: "held" });
     e.setPipelinePaused("pw", true);
     await settle();
-    expect(e.runs.stepRuns(id)).toEqual([]);
-    e.startNow(id);
+    // Its only step is an action, so a test item stops before it.
+    const b = e.runs.branches(id)[0]!;
+    expect(b.status).toBe("paused");
+    expect(b.reason).toBe("Paused before Tell (a test item).");
+    e.release({ branch: b.id });
     await settle();
-    expect(e.runs.stepRuns(id)).toEqual([]);
+    expect(s.work(id)!.stage).toBe("done");
+    expect(st.sent).toContain("pw: [test] held");
   });
 
   it("Stop lifts the pipeline's pause, so Start runs it", async () => {

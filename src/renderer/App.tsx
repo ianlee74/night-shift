@@ -144,7 +144,7 @@ export function App() {
                 {askPause && canAsk && !paused && !herePaused && (
                   <div className="pause-ask" role="menu" aria-label="What to pause" data-testid="pause-ask">
                     {openCanPause && (
-                      <button role="menuitem" onClick={() => pausePipeline(openPipeline!.id)} data-testid="pause-pipeline-only">
+                      <button role="menuitem" title="Pause: take in nothing new. Items already in it run through to the end. To hold them too, use Stop." onClick={() => pausePipeline(openPipeline!.id)} data-testid="pause-pipeline-only">
                         Pause {openPipeline!.name} only
                       </button>
                     )}

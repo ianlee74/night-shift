@@ -7,6 +7,7 @@ import { ExportView } from "./pipeline/FileTab";
 import { NewPipeline } from "./pipeline/NewPipeline";
 import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
 import { LiveSummary } from "./pipeline/LiveSummary";
+import { drainLabel, drainTitle } from "./pipeline/drain";
 import { ToolPanel } from "./pipeline/AddTools";
 import { Versions } from "./pipeline/Versions";
 import { snap } from "./pipeline/geometry";
@@ -237,11 +238,22 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
           ))}
         {mode === "live" &&
           (live.data?.pausedBy === "pipeline" ? (
-            <button className="pause on" disabled={act.busy} title="Resume: lift the pause so its triggers and steps run again." onClick={() => void act.run(() => call("pipeline.resume", { id })).then(() => live.reload())} data-testid="resume-pipeline">
-              Resume
-            </button>
+            <>
+              <button className="pause on" disabled={act.busy} title="Resume: check its triggers and take in new work again." onClick={() => void act.run(() => call("pipeline.resume", { id })).then(() => live.reload())} data-testid="resume-pipeline">
+                Resume
+              </button>
+              {live.data.summary &&
+                (() => {
+                  const d = drainLabel(live.data.summary.active, live.data.summary.needsYou);
+                  return (
+                    <span className={d.empty ? "small ok-text" : "small dim"} title={drainTitle(live.data.summary.active, live.data.summary.needsYou)} data-testid="pipeline-drain">
+                      {d.text}
+                    </span>
+                  );
+                })()}
+            </>
           ) : (
-            <button disabled={act.busy || !saved.data?.running} title={saved.data?.running ? "Pause: nothing new starts in this pipeline, not even Start now. Running steps finish." : "Start it first: a stopped pipeline has nothing to pause."} onClick={() => void act.run(() => call("pipeline.pause", { id })).then(() => live.reload())} data-testid="pause-pipeline">
+            <button disabled={act.busy || !saved.data?.running} title={saved.data?.running ? "Pause: take in nothing new. Items already in it run through to the end. To hold them too, use Stop." : "Start it first: a stopped pipeline has nothing to pause."} onClick={() => void act.run(() => call("pipeline.pause", { id })).then(() => live.reload())} data-testid="pause-pipeline">
               Pause
             </button>
           ))}
