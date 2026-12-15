@@ -89,12 +89,14 @@ secrets. Settings and the setup wizard both follow them.
 - Return plain JSON. Keep results small and useful to a model: map vendor fields to a few clear
   ones. An action step's `save` picks fields out of the result by path (`{ issue_url: url }`).
 - **Things a write makes:** if a write makes something new (an issue, a comment, a message), set
-  `creates` on the tool (`{ ref: "{ref}#comment-{id}" }`; default `{ref}`) and return its `ref` and
-  `url`. An action step that calls it links what it made on the item, and the pipeline's own
+  `creates` on the tool (`{ ref: "{{ref}}#comment-{{id}}" }`; default `{{ref}}`, filled from the
+  call's input and result) and return its `ref` and `url`. An action step that calls it links what it made on the item, and the pipeline's own
   triggers skip it, so a pipeline never feeds itself.
-- **Undo:** set `undo` on the tool (`{ tool: "close_issue", input: { ref: "{ref}" }, summary:
-  "Close issue" }`), or return `undo` hints in the result (one, or a list oldest first). Cancelling
-  the item runs them, newest first. The folder connector returns a hint for every write.
+- **Undo:** set `undo` on the tool (`{ tool: "close_issue", input: { ref: "{{ref}}" }, summary:
+  "Close issue" }`; default input `{ ref: "{{ref}}" }`), or return `undo` hints in the result (one,
+  or a list oldest first). Cancelling the item runs them, newest first. The folder connector returns
+  a hint for every write. A module whose `creates.ref` and `undo.input` contain no `{{` is read the
+  old single-brace way (`{ref}`), so modules written before file format 3 keep working.
 
 ### Messages to the owner
 

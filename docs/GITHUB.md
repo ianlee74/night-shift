@@ -32,7 +32,7 @@ fresh baseline. Edits to release notes do not start new work. Drafts never quali
 is the signal, so assets added later may be missing. Use `get_release` to refresh the details.
 
 The item has the release title (or tag), notes as its body, and the GitHub release URL.
-Use `{data.tag}`, `{data.repo}`, `{data.published_at}` and `{data.prerelease}` in later steps.
+Use `{{data.tag}}`, `{{data.repo}}`, `{{data.published_at}}` and `{{data.prerelease}}` in later steps.
 Each entry in `data.assets` has a name, download URL (`url`) and size in bytes. Release items
 cannot receive issue replies or use issue blockers.
 
@@ -259,8 +259,8 @@ works in a git worktree (`src/core/git-workspace.ts`):
   (`<branchPrefix><item id>-<title>`; the prefix is the step's, else its project's, else
   `night-shift/`). The checkout itself is never
   changed.
-- **A shared branch** (`branch`, e.g. `sdlc/issue-{data.number}`): `branchFromTemplate` fills each
-  `{field}` only with a number or `[A-Za-z0-9_-]{1,64}`, then `safeBranch`. `addWorktree`
+- **A shared branch** (`branch`, e.g. `sdlc/issue-{{data.number}}`): `branchFromTemplate` fills each
+  `{{field}}` only with a number or `[A-Za-z0-9_-]{1,64}`, then `safeBranch`. `addWorktree`
   (`remoteBranch`, `localBranch`) bases the worktree on `origin/<branch>` when the remote has it,
   else on `origin/<default>`, checked out `--no-track` as `<branch>--<item id>` so two items never
   hold one local branch; `GitWorkspace` gets `shared`, `local` and `start` (HEAD at creation, what
@@ -282,7 +282,7 @@ works in a git worktree (`src/core/git-workspace.ts`):
 - **No change:** the question quotes all the run said; a written answer resumes the run's
   session with it, and **Go on with no change** goes on as it is.
 - **Rework:** when the build is reached again (an Ask me's `changes` wired back to it), it resumes
-  the same session in the same worktree, with your note as `{feedback}`.
+  the same session in the same worktree, with your note as `{{feedback}}`.
 - **Read only:** `workspace: {type: repo, connector, repo?}` instead works in the project repo's
   `path` itself, with no worktree, branch or commits, and never asks about making no change. It
   gets a scratch folder outside the repo (`<home>/workspaces/<item>/<step>`, the run request's
@@ -310,7 +310,7 @@ An action with `function: git-push` pushes the branch of the latest git build in
 (or the build step named in its `config.step`). It never forces. A push that made the remote
 branch records it, so cancelling the item deletes the branch. It writes `branch`, `head`, `repo`
 and `base` for the steps after it, e.g. an action that calls `create_pr` with
-`head: "{branch}"`.
+`head: "{{branch}}"`.
 
 A branch with no commits that `origin/<base>` doesn't have (the build was told **Go on with no
 change**) isn't pushed: the timeline says "nothing to push" and that branch of the item ends at
@@ -327,11 +327,11 @@ push is forced. A branch with signed commits is left as it is, with a note in th
 ## Following a PR
 
 There's no PR monitor function. A monitor step can poll a PR: `connector: github`,
-`tool: get_pr`, `input: {ref: "{pr}"}`, `everySec`, and rules on its result that pick an output,
+`tool: get_pr`, `input: {ref: "{{pr}}"}`, `everySec`, and rules on its result that pick an output,
 e.g. `result.state == 'MERGED'` → `merged`. While no rule holds, it checks again after
 `everySec`. Merging is a `merge_pr` action (behind an Ask me if you want to approve each merge).
 
-A rework only carries your note from an Ask me (`{feedback}`), so a review asking for changes
+A rework only carries your note from an Ask me (`{{feedback}}`), so a review asking for changes
 should go through an Ask me before it goes back to the build.
 
 ## Sample pipelines
@@ -349,7 +349,7 @@ use GitHub: `issue-to-pr` and `ask-the-bot`; `stuck-prs` works with GitHub or Az
   The rest go to the backlog with `create_issue`. A duplicate from GitHub gets a comment on the
   original and is closed.
 - **`stuck-prs`:** a schedule trigger at 9:00 on weekdays calls `list_prs`, keeps PRs whose
-  `mergeable` is `CONFLICTING`, and makes one item per PR (key `{ref}`, at most once a day). An
+  `mergeable` is `CONFLICTING`, and makes one item per PR (key `{{ref}}`, at most once a day). An
   Ask me offers nudge (a `comment`), close (`close_pr`) or leave.
 
 ## Removed with the old workers

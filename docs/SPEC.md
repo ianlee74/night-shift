@@ -71,7 +71,7 @@ but doesn't start.
   counts towards `LEFT_AFTER`). Forced checks pull nothing in.
 - **Schedule triggers** fire every `everySec`, or at `at` times (`"09:00"`) on `days`. With a
   `tool` (read only) they call it, take the list at `items`, keep results that pass `filter` (a
-  rule), and make an item per result, titled by `title`. A `key` (a template, e.g. `{ref}`) allows
+  rule), and make an item per result, titled by `title`. A `key` (a template, e.g. `{{ref}}`) allows
   one open item per key. When a key comes back after its item ended, `repeat` decides:
   `cooldown` (again after `cooldownMin`, default 60) or `needs-you` (the new item waits for your
   Run or Skip).
@@ -172,8 +172,21 @@ question) always comes to Needs you; only a function or script that returns the 
   `connector`, `pipeline`, `feedback` (your note from an Ask me) and `error`. Steps declare the
   fields they write, with a type (`text`, `number`, `boolean`, `url`, `list`, `object`, `any`, or
   `{enum}`); AI steps get them as their answer's shape.
-- **Templates** fill `{field}` and `{field.sub}` in prompts, questions and inputs. A value that is
-  only `{field}` keeps the field's type.
+- **Templates** (`fillTemplate` in `rules.ts`) fill `{{field}}` and `{{field.sub}}` (spaces inside
+  allowed: `{{ title }}`) in prompts, questions, Wait's until, checklists, inputs, a git workspace's
+  shared branch and a schedule's title and key. A missing field becomes empty text. A value that is
+  only `{{field}}` keeps the field's type. Single braces are plain text, so code and JSON need no
+  escaping; a literal `{{` is written `\{{`, and `\\{{field}}` is a backslash then the field. The
+  pipeline check warns when a step has a known field in single braces (`{title}`, the old form) or
+  written `\{{field}}`. `upgradeTemplate` doubles a backslash that came just before an old `{field}`.
+- **File format 3** (`src/core/template-upgrade.ts`): until format 2, templates were `{field}` and
+  `{{`/`}}` escaped a literal brace. Format 3 writes `{{field}}`. `upgradeFile` reads a parsed
+  pipeline or project file: a `nightShift: 2` file has its templates converted (`upgradePipeline`:
+  only the template fields above; rules, names and the rest are left) and is marked 3;
+  `fileFormatProblem` says why anything else can't be read. Database migration 18
+  (`migrateTemplates`) converts saved pipelines, presets, pipeline versions and the owner's Ask me
+  notice once. `moduleTemplate` reads a module's `creates.ref` and `undo.input`: a pattern with no
+  `{{` was written for single braces and is read that way, so older modules keep working.
 - **Rules** (`src/core/rules.ts`) are parsed, never run as code: comparisons, `in`, `contains`,
   `matches`, `and/or/not`, and `visits('step')`, `len`, `lower`, `upper`, `exists`, `now`, `age`,
   `days`, `hours`, `minutes`.
@@ -187,12 +200,12 @@ question) always comes to Needs you; only a function or script that returns the 
   output name on lines from one, no sub-pipeline leading to another, a warning for one with lines in
   and none out. Steps only an unused sub-pipeline leads to get no "nothing leads to" or "no trigger
   reaches" warning.
-- **Field offers in the editor** (UI only; the stored `{field}` text is unchanged):
+- **Field offers in the editor** (UI only; the stored `{{field}}` text is unchanged):
   `src/renderer/pages/pipeline/fields.ts` `fieldsBefore` lists the fields that can exist when a
   step runs (item fields, the ancestor triggers' `data.*`/`save`/`writes`, the ancestor steps'
   writes, `error` behind an error line). It mirrors `validate.ts` `ancestors`/`writesOf`;
   `test/fields.test.ts` checks the two agree on every example. `FieldText` (`src/renderer/`) shows
-  the list while typing `{`; tool-input forms get it through the `FieldOffers` context in
+  the list while typing `{{`; tool-input forms get it through the `FieldOffers` context in
   `components.tsx`. Schedule triggers get none (their key and title read the result row).
 
 ### Running
@@ -239,13 +252,13 @@ question) always comes to Needs you; only a function or script that returns the 
   session.
 - **Retries:** each failure waits `retries[i]` seconds (the step's, else the pipeline's; default
   60, then 600) and runs again; after the last, the item takes the step's `error` output, with the
-  reason in `{error}`.
+  reason in `{{error}}`.
   - An error with `retry: false` (a `GitHubError` from `create_pr` when GitHub says there are no
     commits between base and head) skips the retries and takes `error` at once.
   - A provider that is blocked (`usage_limit`, `signed_out`, paused, or over a budget) is not a
     failure. The step is held and tried again later.
 - **Needs you** holds one branch:
-  - an Ask me (your choice is the output; your note becomes `{feedback}`);
+  - an Ask me (your choice is the output; your note becomes `{{feedback}}`);
   - an AI Decide step that couldn't decide (pick an output, or Stop branch);
   - an unwired `error` (Retry or Stop branch);
   - a module function's question or approval (it runs again with `ctx.answers`; approved actions
@@ -662,7 +675,7 @@ also gets the one its provider's Default model / Model for questions / Default i
   the agent, with the same environment.
 - **Sessions:** a build's session id is saved before the run starts. After a restart or retry,
   Night Shift resumes the same session (`--resume`; after a restart, once you answer Retry); when the build is reached again (a rework),
-  it resumes with your `{feedback}`. Transcripts are appended under `<home>/transcripts/`.
+  it resumes with your `{{feedback}}`. Transcripts are appended under `<home>/transcripts/`.
 - **Usage limits (display only):**
   - TypeSafe credit: the `typesafe` provider's `status()` reads `credits_remaining_usd` from its
     balance endpoint (`TYPESAFE_CREDIT_PATH`, unconfirmed) and returns a `credit` `LimitWindow` in
@@ -724,7 +737,7 @@ against the project as it would be, and imports through the same code as `pipeli
 and the SDLC set puts an Ask me before each action. Folder organizer moves clear matches automatically
 and asks when uncertain; the SDLC set (`sdlc-intent`, `sdlc-spec`, `sdlc-build`, `sdlc-mergeable`,
 `sdlc-reset`) runs issues to merged pull requests on its own, held by labels, and uses the item's
-`{data.repo}` everywhere but its trigger's search. `test/samples.test.ts` checks this (its `UNATTENDED`
+`{{data.repo}}` everywhere but its trigger's search. `test/samples.test.ts` checks this (its `UNATTENDED`
 list) and `test/e2e-samples.test.ts` runs the others against fakes.
 The format is in `samples/README.md`: `ask-the-bot`, `stuck-prs`, `folder-summarizer`, `folder-organizer`,
 `support-reply-drafts`, `request-routing`, `weekly-digest`, `issue-to-pr` and the SDLC set.
@@ -799,7 +812,7 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
     (`com.ianlee74.night-shift`, or the exe path in a dev run) so notifications show.
 - **The owner** (Settings → App → You, `owner.get` / `owner.set`): a name, and optionally a
   connector tool that each Ask me question is sent through (a Slack DM, an email). Its `input` may
-  use `{question}`, `{title}`, `{id}`, `{pipeline}` and `{url}`. A failure is noted on the item and
+  use `{{question}}`, `{{title}}`, `{{id}}`, `{{pipeline}}` and `{{url}}`. A failure is noted on the item and
   never affects the work.
 - **Anything else is an action step.** A notice to a channel or a person is a write in the
   pipeline, like any other. By convention any connector with a write tool `send {text, title?}`
@@ -845,14 +858,15 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
     turns two polls into events. `--until-idle` tracks the items it sees active and exits 0, 1 or 4
     (an error need, kind `error`, is a failure; other needs are waiting on a person). There is no
     auto-approve.
-  - `ns pipeline export <id> > p.yml` writes a pipeline file (`nightShift: 2`): the pipeline, the
+  - `ns pipeline export <id> > p.yml` writes a pipeline file (`nightShift: 3`): the pipeline, the
     connectors and presets it uses, and secret names but never values. `ns pipeline import p.yml
     --project <id> [--dry-run]` (into that project, or the one the file names) checks it against the file's own connectors and those already here, makes what's
     missing (existing connectors are kept as they are), stops the pipelines, and prints the
-    secrets to set. A `nightShift: 1` file is refused. A `kind: project` file is refused with a
+    secrets to set. A `nightShift: 2` file is upgraded on import (`upgradeFile`); a `nightShift: 1`
+    file is refused. A `kind: project` file is refused with a
     pointer to project import.
   - **Project files** (`src/core/project-export.ts`, commands in `engine-commands.ts`): a
-    `nightShift: 2` document with `kind: project`, `project`, `connectors`, `presets`, `pipelines`
+    `nightShift: 3` document with `kind: project`, `project`, `connectors`, `presets`, `pipelines`
     (stopped), `versions`, `budgets` (the project's own), `secrets` (names) and `needs`. `needs`
     lists values left out because they only make sense on one computer (`{at, kind, repo?,
     connector?}`: repo `path`, `folders[].path`, `worktrees.folder`, and per connector type the
@@ -874,7 +888,7 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
   - **Project zip and icon.** The exported file is a zip (`src/core/zip.ts`, on `node:zlib`; host
     and core only, never imported by the renderer): `project.yaml` (the document above) plus
     `icon.png|jpg|webp` at the root; `project.icon` in the YAML holds the entry name, never
-    bytes. It is named `<id>.night-shift-project.zip`; the format stays `nightShift: 2`. Import
+    bytes. It is named `<id>.night-shift-project.zip`; the format stays `nightShift: 3`. Import
     takes a zip or bare YAML (older files); bare YAML that names an icon imports without it, with
     a note. `readZip` parses the central directory and refuses encryption, zip64, methods other
     than stored and deflate, unsafe names (absolute, `..`, backslash, drive letter, NUL),

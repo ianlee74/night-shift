@@ -4,11 +4,12 @@ import { connectorsOf } from "./backup.js";
 import type { Registry } from "./modules.js";
 import { iconExt } from "./project-icon.js";
 import type { Store } from "./store.js";
+import { FILE_FORMAT, fileFormatProblem, upgradeFile } from "./template-upgrade.js";
 
 /**
  * Exporting a whole project to a zip and importing it elsewhere. The zip holds `project.yaml` and its
  * related files (for now the icon, named by `project.icon`). The YAML is a
- * `nightShift: 2` document with `kind: project`: the project's settings, the pipelines picked, the
+ * `nightShift: 3` document with `kind: project`: the project's settings, the pipelines picked, the
  * connections and presets they use, and the NAMES of the secrets (never their values). Values that
  * only make sense on one computer (folders, checkouts, program paths) are left out and listed in
  * `needs`, so the importer is asked for their own. Everything here is pure.
@@ -144,7 +145,7 @@ export function exportProject(
   const ownBudgets = budgets.filter((b) => b.scope === "project" && b.target === project.id);
 
   const doc = {
-    nightShift: 2,
+    nightShift: FILE_FORMAT,
     kind: "project",
     exportedAt: now().toISOString(),
     project: proj,
@@ -241,8 +242,9 @@ export interface ImportPlan {
 export class ProjectFileError extends Error {}
 
 /** Checks a parsed file is a project file. */
-export function projectDocOf(doc: any): Record<string, any> {
-  if (!isObj(doc) || doc.nightShift !== 2) throw new ProjectFileError(doc?.nightShift === 1 ? "This is a Night Shift pipeline file from before pipelines were graphs; it can't be imported." : "Not a Night Shift file (no `nightShift: 2`).");
+export function projectDocOf(raw: any): Record<string, any> {
+  const doc = upgradeFile(raw) as Record<string, any> | null;
+  if (!doc) throw new ProjectFileError(fileFormatProblem(raw));
   if (doc.kind !== "project") throw new ProjectFileError("This is a pipeline file: use Pipelines → New pipeline → Import a file.");
   if (!isObj(doc.project) || typeof doc.project.id !== "string" || typeof doc.project.name !== "string") throw new ProjectFileError("The file has no project (id and name).");
   return doc;

@@ -19,7 +19,7 @@ describe("migration 9", () => {
     db.prepare("INSERT INTO config (kind, id, data, updated_at) VALUES ('preset', 's', ?, 'x')").run(JSON.stringify({ id: "s", step: { kind: "triage" } }));
     db.prepare("INSERT INTO graph_versions (pipeline, version, hash, data, at) VALUES ('p', 1, 'h', ?, 0)").run(pipeline);
     db.prepare("INSERT INTO step_runs (work_id, pipeline, step, kind, started_at, status) VALUES (1, 'p', 'k', 'triage', 0, 'done')").run();
-    db.exec(MIGRATIONS[8]!);
+    db.exec(MIGRATIONS[8] as string);
     expect(migrate(db)).toBe(v);
     const steps = JSON.parse((db.prepare("SELECT data FROM config WHERE kind = 'pipeline'").get() as { data: string }).data).steps;
     expect(steps.map((s: { kind: string }) => s.kind)).toEqual(["decision", "build"]);

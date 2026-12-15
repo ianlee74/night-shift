@@ -70,7 +70,7 @@ afterEach(() => {
   dbs = [];
 });
 
-const REPLY = { steps: [{ id: "say", name: "Say", kind: "action", function: "reply-to-source", input: { text: "Report on {title}" } }] as never, edges: [{ from: "in", to: "say" }] };
+const REPLY = { steps: [{ id: "say", name: "Say", kind: "action", function: "reply-to-source", input: { text: "Report on {{title}}" } }] as never, edges: [{ from: "in", to: "say" }] };
 const HOLD = { steps: [{ id: "hold", name: "Hold", kind: "ask", question: "?", outputs: ["ok"] }] as never, edges: [{ from: "in", to: "hold" }] };
 const DONE = { steps: [] as never, edges: [] };
 

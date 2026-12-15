@@ -1,6 +1,6 @@
 # Sample pipelines
 
-Each file here is one sample: an ordinary Night Shift pipeline file (`nightShift: 2`, `pipelines:`, an
+Each file here is one sample: an ordinary Night Shift pipeline file (`nightShift: 3`, `pipelines:`, an
 optional `connectors:`) plus a `sample:` block. The app lists them under Pipelines → New pipeline →
 **Start from a sample**, `ns example list` shows them, and the website can list them from these files.
 
@@ -8,7 +8,7 @@ To add one: write `samples/<id>.yaml`, then run `npm run samples` (it bundles th
 `src/core/samples.generated.ts`; a test fails when that is out of date). `npm test` checks every sample.
 
 ```yaml
-nightShift: 2
+nightShift: 3
 sample:
   title: Folder summarizer
   description: New files in a folder get a short summary; you choose whether to save it next to the file.
@@ -38,8 +38,8 @@ pipelines:
   - `checkout`: `repo: <input id>`. The answer is the absolute path of that repo's local checkout. It goes into the project beside the repo, so it need not appear in the pipeline.
   - `folder`: the absolute path of an existing folder.
   - `text`: may have a `default`.
-- **Placeholders** are written `${input-id}`. They are filled in on the parsed document, in string values only, so paths and colons need no escaping. A string that is exactly `${x}` becomes the answer itself. Inside a flow mapping (`{ a: b }`), quote a value that has a placeholder. They avoid `{x}`, which is the item-field template.
-- Every `${x}` names a declared input, and every input is used (a checkout is used by the project). Nothing is hard-coded: every connection, repo, channel and `repo:` search term comes from an input or from the sample's own `connectors:`. A step's repo may also be the item's own, `{data.repo}` (or, for a workspace, left out), so prompts and tool inputs work in whatever repo the trigger searches. Connections the sample makes get ids that aren't taken, with every reference rewritten.
+- **Placeholders** are written `${input-id}`. They are filled in on the parsed document, in string values only, so paths and colons need no escaping. A string that is exactly `${x}` becomes the answer itself. Inside a flow mapping (`{ a: b }`), quote a value that has a placeholder. They avoid `{{x}}`, which is the item-field template.
+- Every `${x}` names a declared input, and every input is used (a checkout is used by the project). Nothing is hard-coded: every connection, repo, channel and `repo:` search term comes from an input or from the sample's own `connectors:`. A step's repo may also be the item's own, `{{data.repo}}` (or, for a workspace, left out), so prompts and tool inputs work in whatever repo the trigger searches. Connections the sample makes get ids that aren't taken, with every reference rewritten.
 - **What it needs** is worked out from the pipeline: an AI step needs an AI provider, a `connection` input a connection of that type, a `folder` input a folder, a git workspace a repo with its checkout.
 - **Requirements.** A pipeline may have a `requirements:` list of what it needs set up on its code host: `{ connector, label | issueType, repo?, color?, description? }` (see the user guide's "Requirements" section). Night Shift also works labels out from the searches and steps, so list one only to give a label a `color` (six hex digits) and `description` for Setup to create it with. The sample picker shows a "Labels on the repo" need for a pipeline that has any.
 - **Every action has an Ask me before it, on every path.** `test/samples.test.ts` walks the graph and fails otherwise. Writing a file into a watched folder counts as an action. The exceptions are listed in that test (`UNATTENDED`): Folder organizer, and the SDLC set (`sdlc-*`), which is held by labels instead.

@@ -203,7 +203,7 @@ describe("pipeline versions", () => {
     dirs.push(home);
     const db = new DatabaseSync(path.join(home, "t.db"));
     dbs.push(db);
-    for (const sql of MIGRATIONS.slice(0, 11)) db.exec(sql);
+    for (const sql of MIGRATIONS.slice(0, 11)) db.exec(sql as string);
     db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     db.prepare("INSERT INTO meta (key, value) VALUES ('schema', '11')").run();
     db.prepare("INSERT INTO graph_versions (pipeline, version, hash, data, at) VALUES ('p', 4, 'h', '{}', 1)").run();

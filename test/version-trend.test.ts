@@ -45,7 +45,7 @@ const cfg = (extra: Record<string, unknown> = {}) => ({
   running: false,
   triggers: [],
   steps: [
-    { id: "triage", name: "Triage", kind: "decision", method: "ai", prompt: "{title}", outputs: ["yes", "no"], x: 0, y: 0 },
+    { id: "triage", name: "Triage", kind: "decision", method: "ai", prompt: "{{title}}", outputs: ["yes", "no"], x: 0, y: 0 },
     { id: "ask", name: "Ask", kind: "ask", question: "ok?", x: 300, y: 0 },
   ],
   edges: [{ from: "triage", output: "yes", to: "ask" }],

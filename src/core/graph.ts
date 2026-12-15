@@ -75,7 +75,7 @@ export const Step = z
 
     // ── decision (shown as Decide) ──
     method: z.enum(["ai", "decider", "rule", "code"]).optional().describe("Decide: how it decides. ai: an LLM answers a prompt; decider: an AI decision maker (a classifier such as Jev) picks an output; rule; code."),
-    /** AI Decide steps and builds: the prompt (decision makers: the question). `{field}` fills in fields. */
+    /** AI Decide steps and builds: the prompt (decision makers: the question). `{{field}}` fills in fields. */
     prompt: z.string().max(40_000).optional(),
     /** Rule Decide steps, monitors and actions: the first rule that holds picks the output. */
     rules: z.array(Rule).default([]),
@@ -108,9 +108,9 @@ export const Step = z
         z.object({ type: z.literal("git"), connector: id.describe("The code connection (GitHub or Azure DevOps) whose repo is checked out."), repo: z.string().optional(), branchPrefix: z.string().optional().describe("Branch names start with this. Default: the project's, else night-shift/."),
           branch: z
             .string()
-            .regex(/^[A-Za-z0-9_./{}-]{1,200}$/, "letters, digits, / . - _ and {fields}")
+            .regex(/^[A-Za-z0-9_./{}-]{1,200}$/, "letters, digits, / . - _ and {{fields}}")
             .optional()
-            .describe("A branch other items share, e.g. sdlc/issue-{data.number}: the worktree starts from it when the remote has it. Fields must hold numbers or plain words. One item works on it at a time."),
+            .describe("A branch other items share, e.g. sdlc/issue-{{data.number}}: the worktree starts from it when the remote has it. Fields must hold numbers or plain words. One item works on it at a time."),
         }),
         z.object({ type: z.literal("repo"), connector: id.describe("The code connection (GitHub or Azure DevOps) whose repo's local checkout is read."), repo: z.string().optional() }).describe("Read only: works in the project's own checkout of the repo, with no worktree; writes only in a scratch folder of its own, outside the repo."),
       ])
@@ -147,7 +147,7 @@ export const Step = z
     // ── join / wait ──
     join: z.enum(["active", "all"]).default("active").describe("active: wait for the branches still running. all: every incoming line must arrive."),
     waitSec: z.number().int().min(1).optional(),
-    until: z.string().optional().describe("Wait: a time, or a {field} holding one."),
+    until: z.string().optional().describe("Wait: a time, or a {{field}} holding one."),
 
     // ── every step ──
     disabled: z.boolean().optional().describe("Turned off: items skip this step (one output of its own) or wait in Needs you for you to pick an output."),
@@ -202,7 +202,7 @@ export const Trigger = z
     input: z.unknown().optional(),
     items: z.string().default("").describe("Path to the list in the result; empty when the result is the list."),
     filter: z.string().optional().describe("Rule each result must pass, e.g. age(created_at) > days(3)."),
-    key: z.string().optional().describe("Template that names one thing, e.g. {number}. One open item per key."),
+    key: z.string().optional().describe("Template that names one thing, e.g. {{number}}. One open item per key."),
     title: z.string().optional().describe("Template for the item's title."),
     save: z.record(fieldName, z.string()).default({}),
     repeat: Repeat.default({ mode: "cooldown", cooldownMin: 60 }),

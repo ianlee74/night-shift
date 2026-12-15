@@ -12,8 +12,8 @@
  * - Functions: `visits('step')`, `len(x)`, `lower(x)`, `upper(x)`, `exists(x)`, `now()` (ms),
  *   `age(x)` (ms since a date or timestamp), `days(n)`, `hours(n)`, `minutes(n)` (as ms).
  *
- * A **template** fills `{field}` (or `{field.sub}`) in text from the item's fields. `{{` and `}}`
- * write literal braces.
+ * A **template** fills `{{field}}` (or `{{field.sub}}`) in text from the item's fields. Single braces
+ * are plain text; `\{{` writes a literal `{{`.
  */
 
 export type Value = unknown;
@@ -412,7 +412,14 @@ export function envOf(fields: Record<string, unknown>, visits: Record<string, nu
 
 // ───────────────────────── templates ─────────────────────────
 
-const TPL = /\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\}/g;
+/**
+ * `{{field}}` (spaces inside allowed) is a placeholder; `\{{` is a literal `{{`, and `\\{{field}}` a
+ * backslash then the field (as in Handlebars). Single braces are always plain text, so code and JSON
+ * in a prompt need no escaping.
+ */
+const NAME_SRC = "[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)*";
+const TPL = new RegExp(`\\\\\\\\(?=\\{\\{)|\\\\\\{\\{|\\{\\{\\s*(${NAME_SRC})\\s*\\}\\}`, "g");
+const WHOLE = new RegExp(`^\\{\\{\\s*(${NAME_SRC})\\s*\\}\\}$`);
 
 /** The field names a template reads (top level). */
 export function templateRefs(text: string): string[] {
@@ -423,27 +430,84 @@ export function templateRefs(text: string): string[] {
 
 const show = (v: unknown): string => (v === undefined || v === null ? "" : typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v));
 
-/** Fills `{field}` in text. A missing field becomes empty text. */
+/** Fills `{{field}}` in text. A missing field becomes empty text. */
 export function fillTemplate(text: string, get: (path: string[]) => unknown): string {
-  return text.replace(TPL, (m, name: string | undefined) => {
-    if (m === "{{") return "{";
-    if (m === "}}") return "}";
-    return show(get(name!.split(".")));
-  });
+  return text.replace(TPL, (m, name: string | undefined) => (name !== undefined ? show(get(name.split("."))) : m === "\\{{" ? "{{" : "\\"));
 }
 
 /**
  * Fills templates through a JSON value (an action's input): every string is filled. A string that
- * is exactly one `{field}` takes the field's value as it is (a number stays a number, a list a list).
+ * is exactly one `{{field}}` takes the field's value as it is (a number stays a number, a list a list).
  */
 export function fillValue(v: unknown, get: (path: string[]) => unknown): unknown {
   if (typeof v === "string") {
-    const whole = /^\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\}$/.exec(v);
+    const whole = WHOLE.exec(v);
     if (whole) return get(whole[1]!.split("."));
     return fillTemplate(v, get);
   }
   if (Array.isArray(v)) return v.map((x) => fillValue(x, get));
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillValue(x, get)]));
+  return v;
+}
+
+/** Single-brace `{field}` in text: the old placeholder form, now plain text (for a "did you mean" warning). */
+export function singleBraceRefs(text: string): string[] {
+  const out = new Set<string>();
+  const re = new RegExp(`(?<![{\\\\])\\{(${NAME_SRC})\\}(?!\\})`, "g");
+  for (const m of text.matchAll(re)) out.add(m[1]!.split(".")[0]!);
+  return [...out];
+}
+
+/** Fields written `\{{field}}`: an escaped `{{`, so plain text (for a warning; `\\{{field}}` fills it after a backslash). */
+export function escapedRefs(text: string): string[] {
+  const out = new Set<string>();
+  const re = new RegExp(`(?<!\\\\)\\\\\\{\\{\\s*(${NAME_SRC})\\s*\\}\\}`, "g");
+  for (const m of text.matchAll(re)) out.add(m[1]!.split(".")[0]!);
+  return [...out];
+}
+
+/** Every string in a JSON value. */
+export function stringsIn(v: unknown): string[] {
+  if (typeof v === "string") return [v];
+  if (Array.isArray(v)) return v.flatMap(stringsIn);
+  if (v && typeof v === "object") return Object.values(v).flatMap(stringsIn);
+  return [];
+}
+
+/**
+ * Rewrites a template from the old single-brace form (`{field}`, with `{{`/`}}` for literal braces)
+ * to `{{field}}`, so it fills the same. Text that now reads as `{{` gets the `\{{` escape, and a
+ * backslash just before a field is doubled.
+ */
+export function upgradeTemplate(text: string): string {
+  const OLD = new RegExp(`\\{\\{|\\}\\}|\\{(${NAME_SRC})\\}`, "g");
+  let out = "";
+  let lit = "";
+  let last = 0;
+  const flush = () => {
+    out += lit.replace(/\{\{/g, "\\{{");
+    lit = "";
+  };
+  for (const m of text.matchAll(OLD)) {
+    lit += text.slice(last, m.index);
+    last = m.index! + m[0].length;
+    if (m[1] === undefined) lit += m[0][0];
+    else {
+      if (lit.endsWith("\\")) lit += "\\";
+      flush();
+      out += `{{${m[1]}}}`;
+    }
+  }
+  lit += text.slice(last);
+  flush();
+  return out;
+}
+
+/** `upgradeTemplate` through every string of a JSON value. */
+export function upgradeValue<T>(v: T): T {
+  if (typeof v === "string") return upgradeTemplate(v) as T;
+  if (Array.isArray(v)) return v.map((x) => upgradeValue(x)) as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, upgradeValue(x)])) as T;
   return v;
 }
 

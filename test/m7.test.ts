@@ -572,7 +572,7 @@ describe("A Slack punchline pipeline", () => {
       running: true,
       retries: [],
       triggers: [{ id: "slack", kind: "connector", connector: "slack", intervalSec: 60, changedItems, query: { channels: ["C1"], mentions: true } }],
-      steps: [{ id: "reply", name: "Reply with punchline", kind: "action", function: "reply-to-source", input: { text: "Punchline for: {body}" } }],
+      steps: [{ id: "reply", name: "Reply with punchline", kind: "action", function: "reply-to-source", input: { text: "Punchline for: {{body}}" } }],
       edges: [{ from: "slack", to: "reply" }],
     });
     const configure = (ids: string[]) => {
@@ -652,7 +652,7 @@ describe("A Slack punchline pipeline", () => {
       running: true,
       retries: [],
       triggers: [{ id: "slack", kind: "connector", connector: "slack", intervalSec: 60, changedItems: "new", query: { channels: ["C1"] } }],
-      steps: [{ id: "ask", name: "Ask", kind: "action", function: "reply-to-source", input: { text: "What else about: {body}?" } }],
+      steps: [{ id: "ask", name: "Ask", kind: "action", function: "reply-to-source", input: { text: "What else about: {{body}}?" } }],
       edges: [{ from: "slack", to: "ask" }],
     } as never);
     const q = t.sl.say("C1", { ts: recent(), user: "U1", text: "I'm moving the build to arm64" });
@@ -686,7 +686,7 @@ describe("A Slack punchline pipeline", () => {
       triggers: [{ id: "slack", kind: "connector", connector: "slack", intervalSec: 60, query: { channels: ["C1"], mentions: true } }],
       steps: [
         { id: "seen", name: "Seen", kind: "action", function: "react-to-source", input: { emoji: ":eyes:" } },
-        { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "Punchline for: {body}" } },
+        { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "Punchline for: {{body}}" } },
         { id: "unseen", name: "Unseen", kind: "action", function: "react-to-source", input: { emoji: "eyes", remove: true } },
         { id: "done", name: "Done", kind: "action", function: "react-to-source", input: { emoji: "white_check_mark" } },
       ],

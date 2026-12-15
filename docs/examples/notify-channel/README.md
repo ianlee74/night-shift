@@ -16,7 +16,7 @@ Email (SMTP), Slack and Webhook; this example shows how to add your own. The tut
 3. Settings → Connectors → Add → **ntfy push (example)**. Set the `topic` secret to a hard-to-guess
    name, and subscribe to the same topic in the ntfy app.
 4. In a pipeline, add an action step: connection the ntfy one, tool `send`, input
-   `{text: "Done: {title}"}`, drawn from the output that should announce it.
+   `{text: "Done: {{title}}"}`, drawn from the output that should announce it.
 
 ## Points worth copying
 

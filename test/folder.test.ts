@@ -242,10 +242,10 @@ async function app() {
 async function docsPipeline(t: Awaited<ReturnType<typeof app>>, opts: { hold?: boolean } = {}) {
   await t.call("connector.put", { config: { id: "docs-folder", name: "Docs folder", type: "folder", config: { dir: t.dir, settleMs: 0 }, enabled: true } });
   const steps: unknown[] = [
-    { id: "write", name: "Write the document", kind: "action", connector: "docs-folder", tool: "write", input: { path: "out/{title}.md", content: "# Notes\n{body}" } },
+    { id: "write", name: "Write the document", kind: "action", connector: "docs-folder", tool: "write", input: { path: "out/{{title}}.md", content: "# Notes\n{{body}}" } },
     opts.hold
       ? { id: "check", name: "Check it", kind: "ask", question: "Keep it?", outputs: ["yes", "no"] }
-      : { id: "move", name: "Move it to done", kind: "action", connector: "docs-folder", tool: "move", input: { from: "{ref}", to: "done/{ref}" } },
+      : { id: "move", name: "Move it to done", kind: "action", connector: "docs-folder", tool: "move", input: { from: "{{ref}}", to: "done/{{ref}}" } },
   ];
   const r = await t.call("pipeline.put", {
     config: {
@@ -305,7 +305,7 @@ describe("Folder pipeline", () => {
     await a.call("secret.set", { scope: "connector", id: "docs-folder", name: "apiKey", value: "SECRET-VALUE-123" });
     const ex = await a.call<any>("pipeline.export", { id: "docs" });
     expect(ex.yaml).not.toContain("SECRET-VALUE-123");
-    expect(ex.yaml).toContain("nightShift: 2");
+    expect(ex.yaml).toContain("nightShift: 3");
     expect(ex.secrets).toEqual([{ scope: "connector", id: "docs-folder", name: "apiKey" }]);
 
     const b = await app();
@@ -322,6 +322,6 @@ describe("Folder pipeline", () => {
     expect(made.pipelines[0].problems.filter((x: any) => x.level === "error")).toEqual([]);
     expect(made.secrets).toEqual(ex.secrets);
     await expect(b.call("pipeline.import", { yaml: ex.yaml })).rejects.toThrow(/Already exists/);
-    await expect(b.call("pipeline.import", { yaml: "foo: 1" })).rejects.toThrow(/nightShift: 2/);
+    await expect(b.call("pipeline.import", { yaml: "foo: 1" })).rejects.toThrow(/nightShift: 3/);
   });
 });

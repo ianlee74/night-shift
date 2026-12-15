@@ -123,7 +123,7 @@ The Connectors page uses it for its **Test**. Check the settings without changin
    <id>`).
 2. The pipeline: a trigger on the connector → **Summarize** (an AI step granted `notes`, read only)
    → Ask me **Save the summary?** (`save`, `skip`) → an action calling `save_summary` with
-   `name: "{title}"`.
+   `name: "{{title}}"`.
 3. Press **Test item…** on the trigger (or `ns pipeline test notes "a.txt" --body "..."`). It stops before the action.
 4. Start the pipeline, drop a `.txt` file in `inbox\`, then answer the Ask me in Needs you (or
    `ns answer <id> --choice save`). The summary appears under `summaries\`.

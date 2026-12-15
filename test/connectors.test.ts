@@ -242,7 +242,7 @@ describe("Engine with M5 connectors", () => {
       running: false,
       retries: [60],
       triggers: [{ id: "in", kind: "connector", connector: "in" }],
-      steps: [{ id: "look", name: "Look it up", kind: "build", mode: "agent", prompt: "look it up: {title}", grants: [{ connector: "web" }] }],
+      steps: [{ id: "look", name: "Look it up", kind: "build", mode: "agent", prompt: "look it up: {{title}}", grants: [{ connector: "web" }] }],
       edges: [{ from: "in", to: "look" }],
     } as never);
     const settle = async () => {

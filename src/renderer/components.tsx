@@ -291,12 +291,12 @@ export function SuggestInput({ offers, onPick, autoOpen, ...input }: InputHTMLAt
   );
 }
 /**
- * The item fields a form's text boxes can take as `{field}` (the pipeline editor's tool inputs).
+ * The item fields a form's text boxes can take as `{{field}}` (the pipeline editor's tool inputs).
  * `known` is every top-level name that exists at the step. With no context (Settings), the boxes
  * are the plain ones.
  */
 export const FieldOffers = createContext<{ offers: FieldOffer[]; known: Set<string> } | null>(null);
-const isRefString = (v: unknown) => typeof v === "string" && /^\{[^{}]*\}$/.test(v.trim());
+const isRefString = (v: unknown) => typeof v === "string" && /^\{\{[^{}]*\}\}$/.test(v.trim());
 
 /** A typed name ("builds", "#builds") that matches a labelled suggestion becomes its value. */
 const sugName = (t: string) => t.replace(/^[#🔒\s]+/u, "").replace(/\s*\(.*\)$/, "").trim().toLowerCase();
@@ -401,11 +401,11 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
   const choices = choicesOf(s);
   const hasDefault = s.default !== undefined && s.default !== null && typeof s.default !== "object";
   const placeholder = hasDefault ? `Default: ${show(s.default, choices)}` : undefined;
-  // A number or switch can take a whole `{field}` instead; the engine keeps the field's type.
+  // A number or switch can take a whole `{{field}}` instead; the engine keeps the field's type.
   if (fo && (widget === "number" || widget === "toggle") && (forced || isRefString(value)))
     return (
       <Field label={label} help={help} optional={optional}>
-        <FieldText value={typeof value === "string" ? value : ""} offers={fo.offers} known={fo.known} placeholder="{field}" ariaLabel={label} onChange={(v) => onChange(v === "" ? undefined : v)} />
+        <FieldText value={typeof value === "string" ? value : ""} offers={fo.offers} known={fo.known} placeholder="{{field}}" ariaLabel={label} onChange={(v) => onChange(v === "" ? undefined : v)} />
         <button
           type="button"
           className="link small"

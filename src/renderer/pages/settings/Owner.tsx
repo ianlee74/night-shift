@@ -26,7 +26,7 @@ const ASK: FieldOffer[] = [
   { name: "url", hint: "the item's link", group: "ask" },
 ];
 const ASK_FIELDS = { offered: ASK, known: new Set(ASK.map((o) => o.name)) };
-const ASK_HELP = "Text fields may use {question}, {title}, {id}, {pipeline} and {url}: type { to pick one. Example: {title}: {question} {url}";
+const ASK_HELP = "Text fields may use {{question}}, {{title}}, {{id}}, {{pipeline}} and {{url}}: type {{ to pick one. Example: {{title}}: {{question}} {{url}}";
 interface NotifySettings {
   enabled: boolean;
   quiet: { from: string; to: string } | null;

@@ -53,15 +53,15 @@ export function freshdeskTools(): ToolDef[] {
           body: body(z, "The note's text", "Refunded the order; waiting for the customer."),
           private: z.boolean().default(true).describe("On: only agents see the note. Off: the customer sees it too."),
         }),
-      creates: { ref: "{ticketId}#note-{id}" },
-      undo: { tool: "delete_note", input: { noteId: "{id}" }, summary: "Delete the note" },
+      creates: { ref: "{{ticketId}}#note-{{id}}" },
+      undo: { tool: "delete_note", input: { noteId: "{{id}}" }, summary: "Delete the note" },
     },
     {
       name: "reply",
       access: "write",
       description: "Send a public reply to the customer on a ticket.",
       input: (z) => z.object({ ticketId: ticketId(z), body: body(z, "The reply the customer receives", "Thanks for waiting: your refund is on its way.") }),
-      creates: { ref: "{ticketId}#reply-{id}" },
+      creates: { ref: "{{ticketId}}#reply-{{id}}" },
     },
     {
       name: "delete_note",

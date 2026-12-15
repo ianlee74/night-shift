@@ -58,7 +58,7 @@ describe("toolInputView", () => {
 
 describe("choicesWithSaved", () => {
   const cs = [{ value: "a", label: "A" }];
-  it("adds a saved value outside the choices", () => expect(choicesWithSaved(cs, "{p}")).toEqual([...cs, { value: "{p}", label: "{p} (saved)" }]));
+  it("adds a saved value outside the choices", () => expect(choicesWithSaved(cs, "{{p}}")).toEqual([...cs, { value: "{{p}}", label: "{{p}} (saved)" }]));
   it("leaves the list alone otherwise", () => {
     expect(choicesWithSaved(cs, "a")).toBe(cs);
     expect(choicesWithSaved(cs, undefined)).toBe(cs);

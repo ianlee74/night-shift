@@ -279,7 +279,7 @@ describe("GitHub connector tools", () => {
     await expect(impl.call("link_issues", { ref: `${A}#1`, relation: "parent", to: [`${A}#3`, `${A}#4`] })).rejects.toThrow(/one parent/);
     expect(await impl.call("link_issues", { ref: `${A}#1`, relation: "blocked_by", to: [] })).toMatchObject({ changed: false });
 
-    // One ref, a list, or a list in a row of the form's list (a {field} holding one).
+    // One ref, a list, or a list in a row of the form's list (a {{field}} holding one).
     const input = (await impl.tools()).find((t) => t.name === "link_issues")!.input!(z as never) as z.ZodType;
     const to = (v: unknown) => (input.parse({ ref: "app#1", relation: "blocks", to: v }) as { to: string[] }).to;
     expect([to("app#2"), to(["app#2", "app#3"]), to([["app#2", "app#3"], "app#4"])]).toEqual([["app#2"], ["app#2", "app#3"], ["app#2", "app#3", "app#4"]]);

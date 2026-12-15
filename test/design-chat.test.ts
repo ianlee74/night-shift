@@ -66,7 +66,7 @@ const sorter = defineFunction({ kind: "function", name: "dz-sorter", title: "Sor
 const SOURCE = { id: "dz-src", name: "Source", type: "dz-tickets", config: { project: "P" }, enabled: true };
 
 const goodDoc = () => ({
-  nightShift: 2,
+  nightShift: 3,
   connectors: [{ id: "dz-src", name: "Source", type: "dz-tickets", config: { project: "P" } }],
   pipelines: [
     {
@@ -75,8 +75,8 @@ const goodDoc = () => ({
       running: true,
       triggers: [{ id: "in", kind: "connector", connector: "dz-src", query: {}, intervalSec: 300 }],
       steps: [
-        { id: "kind", name: "Kind", kind: "decision", method: "ai", prompt: "What is it? {body}", outputs: ["doc", "other"], grants: [{ connector: "dz-src" }] },
-        { id: "write", name: "Write", kind: "build", mode: "text", prompt: "Write the doc: {body}" },
+        { id: "kind", name: "Kind", kind: "decision", method: "ai", prompt: "What is it? {{body}}", outputs: ["doc", "other"], grants: [{ connector: "dz-src" }] },
+        { id: "write", name: "Write", kind: "build", mode: "text", prompt: "Write the doc: {{body}}" },
       ],
       edges: [
         { from: "in", to: "kind" },
@@ -397,15 +397,15 @@ describe("design a pipeline", () => {
     const first = st.runs.at(-1)!.prompt;
     // Steps, prompts and settings, not just the id and name.
     expect(first).toContain("existing pipeline dz");
-    expect(first).toContain("What is it? {body}");
-    expect(first).toContain("Write the doc: {body}");
+    expect(first).toContain("What is it? {{body}}");
+    expect(first).toContain("Write the doc: {{body}}");
     expect(first).toContain("unsaved changes");
     expect(first).not.toContain("existing pipeline nope");
     expect(first.endsWith("The owner's message:\ngo")).toBe(true);
     const [read, missing] = st.results.map((r) => r.value) as any[];
     expect(read.id).toBe("dz");
-    expect(read.yaml).toContain("nightShift: 2");
-    expect(read.yaml).toContain("What is it? {body}");
+    expect(read.yaml).toContain("nightShift: 3");
+    expect(read.yaml).toContain("What is it? {{body}}");
     expect(missing.error).toMatch(/Couldn't read pipeline nope/);
 
     // Only on screen: given as context, with a warning not to build on it unasked.
@@ -414,7 +414,7 @@ describe("design a pipeline", () => {
     await dz.idle();
     const screen = st.runs.at(-1)!.prompt;
     expect(screen).toContain("open on its canvas; it hasn't come up in the conversation");
-    expect(screen).toContain("What is it? {body}");
+    expect(screen).toContain("What is it? {{body}}");
     expect(screen).not.toContain("The conversation is about");
 
     // Started without a pipeline, the conversation stays as it was.
@@ -438,12 +438,12 @@ describe("design a pipeline", () => {
 
   it("finds secret values by name and by shape", () => {
     expect(secretProblems(stringifyYaml(goodDoc()))).toEqual([]);
-    expect(secretProblems("nightShift: 2\nconnectors:\n  - config:\n      apiKey: abc\n")).toHaveLength(1);
-    expect(secretProblems("nightShift: 2\npipelines:\n  - steps:\n      - prompt: sk-ant-abcdefghijklmnopqrstu\n")).toHaveLength(1);
+    expect(secretProblems("nightShift: 3\nconnectors:\n  - config:\n      apiKey: abc\n")).toHaveLength(1);
+    expect(secretProblems("nightShift: 3\npipelines:\n  - steps:\n      - prompt: sk-ant-abcdefghijklmnopqrstu\n")).toHaveLength(1);
   });
 
   it("lets settings that name a secret through, but not ones that hold a value", () => {
-    const script = (block: string) => `nightShift: 2\nconnectors:\n  - id: s\n    type: script\n    config:\n      command: node\n      ${block}:\n        API_KEY: token\n        PASSWORD: password\n`;
+    const script = (block: string) => `nightShift: 3\nconnectors:\n  - id: s\n    type: script\n    config:\n      command: node\n      ${block}:\n        API_KEY: token\n        PASSWORD: password\n`;
     expect(secretProblems(script("secretEnv"))).toEqual([]);
     expect(secretProblems(script("env"))).toHaveLength(2);
   });

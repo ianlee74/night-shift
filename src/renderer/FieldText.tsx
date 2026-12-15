@@ -8,9 +8,9 @@ export interface ExtraOffer {
 }
 
 /**
- * A text box for text with `{field}` placeholders. Typing `{` (or pressing "Insert field") opens a
+ * A text box for text with `{{field}}` placeholders. Typing `{{` (or pressing "Insert field") opens a
  * list of the fields that can exist here, grouped by where they come from; Enter or a click puts
- * `{name}` at the caret, replacing the fragment typed. Anything else typed still works. A `{field}`
+ * `{{name}}` at the caret, replacing the fragment typed. Anything else typed still works. A `{{field}}`
  * that nothing before this step writes is flagged under the box.
  */
 export function FieldText({
@@ -151,7 +151,7 @@ export function FieldText({
         </button>
         {unknown.length > 0 && (
           <span className="dim small" data-testid={testid ? `${testid}-unknown` : undefined}>
-            {unknown.map((u) => `{${u}}`).join(", ")} {unknown.length === 1 ? "isn't" : "aren't"} written before this step
+            {unknown.map((u) => `{{${u}}}`).join(", ")} {unknown.length === 1 ? "isn't" : "aren't"} written before this step
           </span>
         )}
       </div>
@@ -179,7 +179,7 @@ export function FieldText({
             >
               {r.kind === "field" ? (
                 <>
-                  <span className="mono">{`{${r.o.name}}`}</span>
+                  <span className="mono">{`{{${r.o.name}}}`}</span>
                   <span className="dim">{r.o.hint}</span>
                 </>
               ) : (

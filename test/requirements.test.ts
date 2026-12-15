@@ -21,7 +21,7 @@ const names = (list: Needed[], kind = "label") =>
 
 describe("requirementsOf", () => {
   it("reads labels from a trigger's search and an add_labels step", () => {
-    const p = pipe({ triggers: [trig("repo:o/r label:ready -label:wip is:open")], steps: [act("add_labels", { ref: "{ref}", labels: ["built"] })] });
+    const p = pipe({ triggers: [trig("repo:o/r label:ready -label:wip is:open")], steps: [act("add_labels", { ref: "{{ref}}", labels: ["built"] })] });
     const l = requirementsOf(p, CONNS);
     expect(names(l)).toEqual(["built", "ready", "wip"]);
     for (const n of l) expect(n.repos).toEqual(["o/r"]);
@@ -45,7 +45,7 @@ describe("requirementsOf", () => {
       triggers: [trig("repo:o/r is:open", { filter: "data.labels contains 'from-filter'" })],
       steps: [
         { id: "d", name: "Decide", kind: "decision", method: "rule", rules: [{ if: "labels contains \"from-decision\"", then: "yes" }], else: "no" },
-        act("comment", { ref: "{ref}", body: "x" }, { rules: [{ if: "data.labels contains 'from-action'", then: "ok" }] }),
+        act("comment", { ref: "{{ref}}", body: "x" }, { rules: [{ if: "data.labels contains 'from-action'", then: "ok" }] }),
       ],
     });
     expect(names(requirementsOf(p, CONNS))).toEqual(["from-action", "from-decision", "from-filter"]);
@@ -55,8 +55,8 @@ describe("requirementsOf", () => {
     const p = pipe({
       steps: [
         act("create_issue", { repo: "o/other", title: "t", body: "b", labels: ["bug"], type: "Task" }),
-        act("set_issue_type", { ref: "{ref}", type: "Feature" }, { id: "a" }),
-        act("set_issue_type", { ref: "{ref}", type: null }, { id: "b" }),
+        act("set_issue_type", { ref: "{{ref}}", type: "Feature" }, { id: "a" }),
+        act("set_issue_type", { ref: "{{ref}}", type: null }, { id: "b" }),
       ],
     });
     const l = requirementsOf(p, CONNS, { gh: ["o/proj"] });
@@ -76,15 +76,15 @@ describe("requirementsOf", () => {
   it("keeps a name with an item field as unresolved, and a templated repo falls back", () => {
     const p = pipe({
       triggers: [trig("repo:o/r is:open")],
-      steps: [act("add_labels", { ref: "{ref}", labels: ["{data.kind}"] }), act("create_issue", { repo: "{data.repo}", title: "t", body: "b", labels: ["x"] }, { id: "c" })],
+      steps: [act("add_labels", { ref: "{{ref}}", labels: ["{{data.kind}}"] }), act("create_issue", { repo: "{{data.repo}}", title: "t", body: "b", labels: ["x"] }, { id: "c" })],
     });
     const l = requirementsOf(p, CONNS);
-    expect(find(l, "{data.kind}")!.unresolved).toBe("{data.kind}");
+    expect(find(l, "{{data.kind}}")!.unresolved).toBe("{{data.kind}}");
     expect(find(l, "x")!.repos).toEqual(["o/r"]);
   });
 
   it("says it can't tell which repo with nothing to go on", () => {
-    const l = requirementsOf(pipe({ steps: [act("add_labels", { ref: "{ref}", labels: ["a"] })] }), CONNS);
+    const l = requirementsOf(pipe({ steps: [act("add_labels", { ref: "{{ref}}", labels: ["a"] })] }), CONNS);
     expect(find(l, "a")!.repos).toBeNull();
   });
 
@@ -94,7 +94,7 @@ describe("requirementsOf", () => {
   });
 
   it("merges duplicates case-insensitively, with their usedBy", () => {
-    const p = pipe({ triggers: [trig("repo:o/r label:Ready")], steps: [act("add_labels", { ref: "{ref}", labels: ["ready"] }), act("remove_label", { ref: "{ref}", label: "READY" }, { id: "r", name: "Remove" })] });
+    const p = pipe({ triggers: [trig("repo:o/r label:Ready")], steps: [act("add_labels", { ref: "{{ref}}", labels: ["ready"] }), act("remove_label", { ref: "{{ref}}", label: "READY" }, { id: "r", name: "Remove" })] });
     const l = requirementsOf(p, CONNS);
     expect(l.filter((n) => n.name.toLowerCase() === "ready")).toHaveLength(1);
     expect(find(l, "ready")!.usedBy).toEqual(["Issues", "Step add_labels", "Remove"]);
@@ -108,7 +108,7 @@ describe("requirementsOf", () => {
   });
 
   it("counts disabled steps and ignores connections that aren't code hosts", () => {
-    const p = pipe({ steps: [act("add_labels", { ref: "{ref}", labels: ["off"] }, { disabled: true }), act("add_labels", { ref: "{ref}", labels: ["chat"] }, { id: "z", connector: "slack" })] });
+    const p = pipe({ steps: [act("add_labels", { ref: "{{ref}}", labels: ["off"] }, { disabled: true }), act("add_labels", { ref: "{{ref}}", labels: ["chat"] }, { id: "z", connector: "slack" })] });
     expect(names(requirementsOf(p, CONNS, { gh: ["o/r"] }))).toEqual(["off"]);
   });
 });
@@ -160,7 +160,7 @@ function fake(labels: Record<string, string[] | Error>, types: Record<string, st
 }
 
 describe("checkRequirements", () => {
-  const p = pipe({ triggers: [trig("repo:o/r label:ready label:have")], steps: [act("set_issue_type", { ref: "{ref}", type: "Bug" }), act("add_labels", { ref: "{ref}", labels: ["{data.kind}"] }, { id: "u" })] });
+  const p = pipe({ triggers: [trig("repo:o/r label:ready label:have")], steps: [act("set_issue_type", { ref: "{{ref}}", type: "Bug" }), act("add_labels", { ref: "{{ref}}", labels: ["{{data.kind}}"] }, { id: "u" })] });
 
   it("marks present, missing and unresolved", async () => {
     const f = fake({ "gh:o/r": ["Have"] });
@@ -169,7 +169,7 @@ describe("checkRequirements", () => {
     expect(by("have").status).toBe("present");
     expect(by("ready").status).toBe("missing");
     expect(by("Bug").status).toBe("missing");
-    expect(by("{data.kind}").status).toBe("unresolved");
+    expect(by("{{data.kind}}").status).toBe("unresolved");
     expect(r.canCreate).toBe(true);
   });
 
@@ -202,7 +202,7 @@ describe("checkRequirements", () => {
 describe("setupRequirements", () => {
   it("creates only labels still missing on GitHub", async () => {
     const f = fake({ "gh:o/r": ["have"] });
-    const p = pipe({ triggers: [trig("repo:o/r label:ready label:have label:dup label:boom")], steps: [act("set_issue_type", { ref: "{ref}", type: "Bug" }), act("add_labels", { ref: "{ref}", labels: ["{data.kind}"] }, { id: "u" })], requirements: [{ connector: "gh", repo: "o/r", label: "ready", color: "0e8a16" }] });
+    const p = pipe({ triggers: [trig("repo:o/r label:ready label:have label:dup label:boom")], steps: [act("set_issue_type", { ref: "{{ref}}", type: "Bug" }), act("add_labels", { ref: "{{ref}}", labels: ["{{data.kind}}"] }, { id: "u" })], requirements: [{ connector: "gh", repo: "o/r", label: "ready", color: "0e8a16" }] });
     const r = await setupRequirements(p, { connectors: CONNS, call: f.call });
     expect(r.results.map((x) => [x.name, x.result]).sort()).toEqual([
       ["boom", "failed"],

@@ -197,7 +197,7 @@ function FieldsHere({ fields }: { fields: FieldOffer[] }) {
     <details className="pc-more small" data-testid="item-fields">
       <summary>Fields at this step</summary>
       <p className="dim" style={{ margin: "4px 0" }}>
-        What an item can carry when it gets here, by where each field comes from. A field only some paths write may be empty. Rules use the bare name; text boxes use <span className="mono">{"{name}"}</span>.
+        What an item can carry when it gets here, by where each field comes from. A field only some paths write may be empty. Rules use the bare name; text boxes use <span className="mono">{"{{name}}"}</span>.
       </p>
       {groups.map(({ g, rows }) => (
         <div key={g}>
@@ -481,12 +481,12 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
             )}
 
             {decider && (
-              <Field label="Question" help="What the decision maker is asked, e.g. Is this a bug report? Its choices are the Outputs; the item is given as context. {field} fills in fields. Type { to pick one.">
+              <Field label="Question" help="What the decision maker is asked, e.g. Is this a bug report? Its choices are the Outputs; the item is given as context. {{field}} fills in fields. Type {{ to pick one.">
                 <FieldText multiline value={s.prompt ?? ""} onChange={(prompt) => set({ prompt })} offers={fields.offered} known={fields.known} placeholder="Which way should this item go?" testid="step-question" />
               </Field>
             )}
             {aiStep && (s.kind !== "decision" || (s.method ?? "ai") === "ai") && (
-              <Field label="Prompt" help="{field} fills in the item's fields, e.g. {title}, {body}, {feedback}. Item text is marked as untrusted for the AI. Type { to pick one.">
+              <Field label="Prompt" help="{{field}} fills in the item's fields, e.g. {{title}}, {{body}}, {{feedback}}. Item text is marked as untrusted for the AI. Type {{ to pick one.">
                 <FieldText multiline value={s.prompt ?? ""} onChange={(prompt) => set({ prompt })} offers={fields.offered} known={fields.known} testid="step-prompt" />
               </Field>
             )}
@@ -568,12 +568,12 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     </Field>
                     <Field
                       label="Shared branch (optional)"
-                      help="A branch several items or pipelines take turns on, e.g. sdlc/issue-{data.number}: the worktree starts from it when it's on the remote, one item works on it at a time, and pushes merge in what others pushed. Its {fields} must hold numbers or plain words. Empty: a branch of the item's own."
+                      help="A branch several items or pipelines take turns on, e.g. sdlc/issue-{{data.number}}: the worktree starts from it when it's on the remote, one item works on it at a time, and pushes merge in what others pushed. Its {{fields}} must hold numbers or plain words. Empty: a branch of the item's own."
                     >
                       <input
                         className="mono"
                         value={s.workspace.branch ?? ""}
-                        placeholder="sdlc/issue-{data.number}"
+                        placeholder="sdlc/issue-{{data.number}}"
                         onChange={(e) => set({ workspace: { ...(s.workspace as { type: "git"; connector: string }), branch: e.target.value.trim() || undefined } })}
                         data-testid="workspace-branch"
                       />
@@ -626,7 +626,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                       <ToolSelect connector={s.connector} value={s.tool} onChange={(tool) => set({ tool })} access={s.kind === "monitor" ? "read" : "write"} />
                     </Field>
                     {s.tool && (
-                      <Field label="Input" help="Type { or press Insert field to use a field from the item or an earlier step.">
+                      <Field label="Input" help="Type {{ or press Insert field to use a field from the item or an earlier step.">
                         <ToolInput connector={s.connector} type={ctx.connectors.find((c) => c.id === s.connector)?.type} tool={s.tool} value={s.input} onChange={(input) => set({ input })} fields={fields} />
                       </Field>
                     )}
@@ -655,7 +655,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 )}
                 {s.function === "project-log" && (
                   <>
-                    <Field label="Text" help="Written to this project's log as plain text. Type { or press Insert field to use a field from the item or an earlier step.">
+                    <Field label="Text" help="Written to this project's log as plain text. Type {{ or press Insert field to use a field from the item or an earlier step.">
                       <FieldText multiline value={String((s.input as { text?: string } | undefined)?.text ?? "")} onChange={(text) => set({ input: { ...((s.input as object) ?? {}), text } })} offers={fields.offered} known={fields.known} testid="log-text" />
                     </Field>
                     <Field label="Title (optional)">
@@ -695,7 +695,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
 
             {s.kind === "ask" && (
               <>
-                <Field label="Question" help="Sent to you (Settings → App → You). {field} fills in fields.">
+                <Field label="Question" help="Sent to you (Settings → App → You). {{field}} fills in fields.">
                   <FieldText multiline value={s.question ?? ""} onChange={(question) => set({ question })} offers={fields.offered} known={fields.known} testid="ask-question" />
                 </Field>
                 <Field label="Checklist">
@@ -751,7 +751,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 <Field label="Wait (seconds)">
                   <input type="number" min={1} value={s.waitSec ?? ""} onChange={(e) => set({ waitSec: e.target.value ? Number(e.target.value) : undefined })} />
                 </Field>
-                <Field label="Or until" help="A time, or a {field} holding one.">
+                <Field label="Or until" help="A time, or a {{field}} holding one.">
                   <FieldText value={s.until ?? ""} onChange={(until) => set({ until: until || undefined })} offers={fields.offered} known={fields.known} testid="wait-until" />
                 </Field>
                 <FieldsHere fields={fields.offered} />
@@ -764,7 +764,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
               </Field>
             )}
             {(aiStep || (s.kind === "decision" && s.method === "code")) && (
-              <Field label="Fields it writes" help="AI steps answer in this shape; later steps use them as {field}.">
+              <Field label="Fields it writes" help="AI steps answer in this shape; later steps use them as {{field}}.">
                 <Writes value={s.writes ?? {}} onChange={(writes) => set({ writes })} />
               </Field>
             )}
@@ -1041,10 +1041,10 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                 <Field label="Only results where" help="A rule, e.g. age(created_at) > days(3)">
                   <input className="mono" value={t.filter ?? ""} onChange={(e) => set({ filter: e.target.value || undefined })} />
                 </Field>
-                <Field label="Key" help="Names one thing from each result, e.g. {number} or {html_url}. One open item per key.">
+                <Field label="Key" help="Names one thing from each result, e.g. {{number}} or {{html_url}}. One open item per key.">
                   <input className="mono" value={t.key ?? ""} onChange={(e) => set({ key: e.target.value || undefined })} />
                 </Field>
-                <Field label="Item title" help="{field} reads the result row.">
+                <Field label="Item title" help="{{field}} reads the result row.">
                   <input value={t.title ?? ""} onChange={(e) => set({ title: e.target.value || undefined })} />
                 </Field>
                 <Field label="Save from each result">

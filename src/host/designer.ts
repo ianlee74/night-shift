@@ -191,7 +191,7 @@ const TOOLS: BridgeTool[] = [
       type: "object",
       properties: {
         id: { type: "string", description: "The pipeline's id: lower-case letters, digits and dashes." },
-        yaml: { type: "string", description: "The whole pipeline file (YAML with nightShift: 1)." },
+        yaml: { type: "string", description: "The whole pipeline file (YAML with nightShift: 3)." },
       },
       required: ["id", "yaml"],
     },

@@ -169,7 +169,7 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
         <details className="gs-fields">
           <summary className="small">What each item brings for later steps</summary>
           <dl>
-            <dt className="mono">{"{title}"}, {"{body}"}, {"{url}"}, {"{ref}"}</dt>
+            <dt className="mono">{"{{title}}"}, {"{{body}}"}, {"{{url}}"}, {"{{ref}}"}</dt>
             <dd className="dim small">The {ado ? "work item" : "issue"} or pull request itself.</dd>
             {Object.entries(props.itemData).map(([k, v]) => (
               <div key={k}>

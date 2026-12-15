@@ -20,8 +20,8 @@ const ctx: CheckContext = {
 const steps = [
   { id: "kind", name: "Kind", kind: "decision", method: "ai", prompt: "x", outputs: ["joke", "other"] },
   { id: "punch", name: "Punch", kind: "build", mode: "text", prompt: "go" },
-  { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "{result}" } },
-  { id: "sorry", name: "Sorry", kind: "action", function: "reply-to-source", input: { text: "Something went wrong: {error}" } },
+  { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "{{result}}" } },
+  { id: "sorry", name: "Sorry", kind: "action", function: "reply-to-source", input: { text: "Something went wrong: {{error}}" } },
 ];
 
 /** Errors from Kind and Punch drawn as lines to Sorry. */
