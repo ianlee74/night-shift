@@ -3,10 +3,11 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { files, resolveHome } from "../shared/home.js";
+import { files } from "../shared/home.js";
 import { opensInApp } from "../shared/links.js";
 import type { CallResult, HostMessage, HostRequest } from "../shared/protocol.js";
 import { Attention } from "./attention.js";
+import { moveHome } from "./home-move.js";
 import { parseMode } from "./mode.js";
 import { SecretFile } from "./secrets.js";
 import { startUpdater } from "./updater.js";
@@ -20,17 +21,21 @@ import { loadWindowState, saveWindowState, type WindowState } from "./window-sta
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dev = !app.isPackaged;
-const home = resolveHome(dev);
+const envHome = process.env.NIGHT_SHIFT_HOME;
 
 // A home set by NIGHT_SHIFT_HOME (tests, side-by-side setups) gets its own Electron profile, and
 // with it its own single-instance lock, so it runs alongside the normal app.
-if (process.env.NIGHT_SHIFT_HOME) app.setPath("userData", path.join(home, "electron"));
+if (envHome) app.setPath("userData", path.join(envHome, "electron"));
 
 // The lock comes first: a second launch just focuses the running window.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
   process.exit(0);
 }
+
+// With the lock held nobody else of this build uses the home, so it can be moved to its current
+// name (night-shift-2 -> night-shift). A home set by NIGHT_SHIFT_HOME is never moved.
+const home = envHome || moveHome(dev).home;
 
 let win: BrowserWindow | null = null;
 let host: UtilityProcess | null = null;

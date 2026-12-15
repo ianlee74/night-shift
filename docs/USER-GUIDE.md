@@ -3215,9 +3215,16 @@ ns pipeline focus --clear        # lift an --only focus
 
 ## Data, privacy and safety
 
-- **Where things are kept:** the Night Shift home, `%LOCALAPPDATA%\night-shift-2`: the database,
+- **Where things are kept:** the Night Shift home, `%LOCALAPPDATA%\night-shift`: the database,
   encrypted secrets, modules, plugins, transcripts, each work item's workspace, and logs. A project's
   **Worktrees** settings can put git worktrees beside the checkout or in a folder you choose.
+  Up to v2.0.8 the home was `night-shift-2`. The first start after upgrading moves it to
+  `night-shift` and leaves a shortcut (a junction) named `night-shift-2` so work already in progress
+  keeps working; you can delete the shortcut once nothing that started before the upgrade is still
+  running. An item that was mid-step during the upgrade may need **Retry from…** that step. If a file
+  in the folder is in use, Night Shift keeps using `night-shift-2` and tries again at the next start
+  (see `logs\home-move.log`). A Night Shift 1 `night-shift` folder is renamed to `night-shift-1` and
+  otherwise left as it is; don't run Night Shift 1 after upgrading.
 - **Secrets** are encrypted by Windows, never shown again, never sent to the window or written
   into pipeline files. In step logs they are replaced with `[secret]`. A project's secret
   variables are replaced with `[secret]` in setup output and agent transcripts too.
