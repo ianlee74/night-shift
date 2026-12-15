@@ -53,7 +53,7 @@ describe("usage summary breakdown prev", () => {
     const e = engine();
     seed(e);
     const u = usageSummary(e, { ...args, by: "model", compare: "previous" });
-    expect(u.breakdown.find((b) => b.key === "m1")?.prev).toMatchObject({ runs: 4 });
+    expect(u.breakdown.find((b) => b.key === "m1")?.prev).toMatchObject({ runs: 3, cost: 11 });
     expect(u.breakdown.find((b) => b.key === "m2")?.prev).toBeNull();
   });
 
