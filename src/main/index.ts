@@ -11,6 +11,7 @@ import { moveHome } from "./home-move.js";
 import { parseMode } from "./mode.js";
 import { SecretFile } from "./secrets.js";
 import { startUpdater } from "./updater.js";
+import { writeUpdateBackup } from "./update-backup.js";
 import type { UpdateController } from "./update-state.js";
 import { loadWindowState, saveWindowState, type WindowState } from "./window-state.js";
 
@@ -413,6 +414,7 @@ app.whenReady().then(() => {
     publish: (s) => {
       for (const w of BrowserWindow.getAllWindows()) w.webContents.send("ns:topic", "update.state", s);
     },
+    backup: () => writeUpdateBackup(home, app.getVersion()),
     beforeInstall: () => {
       closeConfirmed = true;
     },
@@ -472,6 +474,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  updates?.beforeQuit();
   quitting = true;
   if (win && !win.isDestroyed()) saveWindowState(files.windowState(home), currentState(win));
   if (host) {

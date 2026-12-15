@@ -181,6 +181,26 @@ first when steps are running, then installs and restarts Night Shift. Running st
 again after the restart. If the update fails, the button stays and you can press it again;
 its tooltip says what went wrong. Only the installed app updates, never a development build.
 
+**Backups before an update.** Before any update installs (**Update Now**, the startup prompt, an
+automatic install, or on quit), Night Shift saves a copy of its database, which holds every
+project, pipeline, connection and setting, as
+`update-backups\night-shift-v<version>-<date>-<time>.db` in its folder
+(`%LOCALAPPDATA%\night-shift`). `<version>` is the version you were running. It keeps the 10
+newest. Secrets (`secrets.json`) aren't copied. If a backup fails, it is logged and the update
+still installs. To go back after a bad update:
+
+1. Quit Night Shift. If an update is waiting it installs on quit, so restore after it finishes, or
+   first turn **Update automatically** off (Settings → App) and restore before the update is
+   downloaded.
+2. To go back to an older version, install that version's `Night-Shift-Setup.exe` from the
+   project's Releases page. Pick the backup whose file name has the same version.
+3. In the Night Shift folder, move `night-shift.db` aside and delete `night-shift.db-wal` and
+   `night-shift.db-shm` if they are there.
+4. Copy the backup from `update-backups` into the folder and rename it `night-shift.db`.
+5. Start Night Shift. Work done since the backup is gone. Secrets and connections' sign-ins stay
+   as they are now. To stop the newer version installing again straight away, turn **Update
+   automatically** off in Settings → App; Night Shift still offers the update with **Update Now**.
+
 If you close Night Shift while an update is waiting and it wasn't installed, the next start
 asks **Update Night Shift?**: **Update now** installs it and restarts; **Later** keeps
 **Update Now** in the title bar and doesn't ask again about that version (a newer one asks
@@ -2831,7 +2851,8 @@ steps pick the skills they may use under **Skills it may use** (see
   and runs nothing until a pipeline is started) and **Update automatically**. On: it downloads in
   the background and installs when nothing is running. Off: it checks only, and nothing
   downloads until you press **Update Now** in the title bar. An update that is downloaded but
-  not yet installed installs the next time Night Shift quits. Below them are the version you're
+  not yet installed installs the next time Night Shift quits, after a backup (see
+  [The window](#the-window)). Below them are the version you're
   running and **Check for updates**, which checks right away and says whether Night Shift is up
   to date, a newer version is available (then **Update Now** appears in the title bar), or the
   check failed and why.
