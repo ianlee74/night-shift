@@ -660,16 +660,20 @@ the same fields, branches and Joins. It isn't only for errors: two Ask me `later
 a **Remind me** sub-pipeline, for example.
 
 - **Add one** with **Sub-pipeline** in the Add panel (click it, or drag it onto the canvas). It
-  appears as a box named **Sub-pipeline** (numbered if that name is taken) with one dot,
-  **starts**. Draw a line from that dot to the first step of the sub-pipeline. A dashed frame goes
-  round the marker and the steps it leads to (steps the main flow also reaches stay outside it).
+  appears as a colored arrow named **Sub-pipeline** (numbered if that name is taken), with the
+  number of outputs sent to it after its name. Draw a line from the arrow's point to the first step
+  of the sub-pipeline. A dashed frame in the same color, titled **Sub-pipeline ·** *name*, goes
+  round the arrow and the steps it leads to (steps the main flow also reaches stay outside it).
 - **Send an output to it** by dragging the output's dot onto the marker, or onto an empty part of the
   canvas and picking it from **Send to a sub-pipeline** (**New sub-pipeline…** there makes one and
   sends the output to it). In the inspector, a step's **Where it goes** lists sub-pipelines under
-  **Sub-pipelines**. The output then shows a tag with the sub-pipeline's name instead of a line.
-- **Select it** by clicking its marker or any of its tags. Its hidden lines show dashed, and the
-  inspector has its **Name** (unique in the pipeline, up to 40 characters, no dots or braces),
-  **Starts at**, and **Sent here** with every output sent to it: **Draw as a line** puts back the
+  **Sub-pipelines**. The output then shows a tag, in the sub-pipeline's color, with its name
+  instead of a line.
+- **Select it** by clicking its arrow or any of its tags. Its hidden lines show dashed in its color,
+  and the inspector has its **Name** (unique in the pipeline, up to 40 characters, no dots or
+  braces), **Color** (one of eight suggested colors: Coral, Amber, Green, Blue, Violet, Pink, Teal
+  and Slate, or any other from the picker at the end of the row; a new sub-pipeline gets the first
+  suggested color no other one shows), **Starts at**, and **Sent here** with every output sent to it: **Draw as a line** puts back the
   line for one output, **×** unwires it.
 - **Move lines you already drew into it:** when lines go straight to the one step a sub-pipeline
   starts at, its inspector offers **Send them through** *name*, which turns them all into tags at
@@ -680,7 +684,8 @@ a **Remind me** sub-pipeline, for example.
   `error` or `needs you` comes to you under Needs you; any other output ends its branch).
 - **Delete sub-pipeline** (in its inspector) takes the marker away and draws every line sent to it
   again, so nothing changes about where items go.
-- In **Live**, each tag shows how many items took it in the last day, and the marker shows the total.
+- In **Live**, each tag shows how many items took it in the last day, and the arrow shows the total
+  after its name (in place of the number of outputs sent to it).
 - **Auto-arrange** puts a sub-pipeline in the first column, like a trigger, with its steps to the
   right of it.
 - A sub-pipeline belongs to one pipeline: there's no sending items to another pipeline's.

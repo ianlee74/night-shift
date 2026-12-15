@@ -3,7 +3,7 @@ import { cls, useNow } from "../../lib";
 import { countdown } from "./countdown";
 import { PILL_TONE, pillTip } from "./live-tip";
 import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
-import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, subMembers, subsOf, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
+import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, subColor, subMembers, subsOf, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import { boxes, type Box } from "./boxes";
 import "./graph.css";
 
@@ -14,7 +14,8 @@ import "./graph.css";
  * from anywhere but their output dots and lines drawn by dragging from a port onto a step; in Live mode each box shows
  * how many items are at it (hover a count for which) and each line how many took it in the last day.
  *
- * A sub-pipeline draws as a marker box with a dashed frame round the steps it leads to. A line to
+ * A sub-pipeline draws as an arrow in its color (its entry marker) inside a titled frame round the
+ * steps it leads to. A line to
  * it isn't drawn: its output shows a tag with the sub-pipeline's name instead, and selecting the
  * sub-pipeline shows those hidden lines dashed. A line dropped on empty canvas offers the
  * sub-pipelines to send it to.
@@ -112,23 +113,24 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
         if (e.to !== selSub || !a || !b) return [];
         const x1 = a.x + W;
         const y1 = portY(a, portIndex(a, e));
-        // Into the middle of the marker's top (or bottom, from below), so it stays on the canvas.
+        // Into the middle of the arrow's top (or bottom, from below), so it stays on the canvas.
+        // The arrow is drawn 22px down the marker's box and 36px tall (.gc-chev).
         const x2 = b.x + W / 2;
-        const below = y1 > b.y + heightOf(b);
-        const y2 = below ? b.y + heightOf(b) : b.y;
+        const below = y1 > b.y + 58;
+        const y2 = below ? b.y + 58 : b.y + 22;
         const c = Math.max(40, Math.abs(y2 - y1) / 2);
         return [`M ${x1} ${y1} C ${x1 + 60} ${y1}, ${x2} ${below ? y2 + c : y2 - c}, ${x2} ${y2}`];
       })
     : [];
-  // A dashed frame round each sub-pipeline and the steps it leads to.
+  // A titled frame, in the sub-pipeline's color, round it and the steps it leads to.
   const frames = subs.flatMap((x) => {
     const members = [x.id, ...subMembers(pipeline, x.id)].map((id) => byId.get(id)).filter((b): b is Box => !!b);
     if (!members.length) return [];
     const x0 = Math.min(...members.map((b) => b.x)) - 16;
-    const y0 = Math.min(...members.map((b) => b.y)) - 16;
+    const y0 = Math.min(...members.map((b) => b.y)) - 34;
     const x1 = Math.max(...members.map((b) => b.x + W)) + 16;
     const y1 = Math.max(...members.map((b) => b.y + heightOf(b))) + 16;
-    return [{ id: x.id, x: x0, y: y0, w: x1 - x0, h: y1 - y0 }];
+    return [{ id: x.id, name: x.name, color: subColor(pipeline, x.id), x: x0, y: y0, w: x1 - x0, h: y1 - y0 }];
   });
 
   const point = (e: { clientX: number; clientY: number }) => {
@@ -228,7 +230,16 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
     <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => (setPan(null), setDrag(null), setWire(null))} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} onDragOver={dragOver} onDragLeave={() => setGhost(null)} onDrop={drop} data-testid="graph-canvas">
       <div className="gc-inner" style={{ width, height }}>
         {frames.map((f) => (
-          <div key={f.id} className={cls("gc-frame", selSub === f.id && "sel")} style={{ left: f.x + ox, top: f.y + oy, width: f.w, height: f.h }} data-testid={`frame-${f.id}`} />
+          <div
+            key={f.id}
+            className={cls("gc-frame", selSub === f.id && "sel")}
+            style={{ left: f.x + ox, top: f.y + oy, width: f.w, height: f.h, ["--c" as string]: f.color }}
+            data-testid={`frame-${f.id}`}
+          >
+            <span className="gc-frame-title">
+              Sub-pipeline · {f.name}
+            </span>
+          </div>
         ))}
         <svg className="gc-wires" width={width} height={height} aria-hidden="true">
           <defs>
@@ -258,7 +269,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
           </g>
           <g transform={`translate(${ox} ${oy})`}>
             {hidden.map((d, i) => (
-              <path key={i} d={d} className="gc-wire hidden" data-testid="hidden-line" />
+              <path key={i} d={d} className="gc-wire hidden" style={selSub ? { ["--c" as string]: subColor(pipeline, selSub) } : undefined} data-testid="hidden-line" />
             ))}
           </g>
           {wire && <path d={`M ${wire.x1 + ox} ${wire.y1 + oy} L ${wire.x2 + ox} ${wire.y2 + oy}`} className="gc-wire drawing" />}
@@ -278,25 +289,34 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
               data-testid={`node-${b.id}`}
               onPointerDown={(e) => (e.stopPropagation(), setPicker(null), onSelect({ kind: b.trigger ? "trigger" : b.marker ? "sub" : "step", id: b.id }), startDrag(b, e))}
             >
-              <div className="gc-head" data-node={b.id} title={b.description || undefined}>
-                <span className="gc-title" data-node={b.id}>
-                  {b.title}
-                </span>
-                {b.disabled && (
-                  <span className="gc-offtag" data-node={b.id} title={b.skips ? "Turned off: items skip it" : "Turned off: items wait for you here"}>
-                    off
+              {b.marker ? (
+                <div
+                  className="gc-chev"
+                  data-node={b.id}
+                  style={{ ["--c" as string]: b.color }}
+                  title={mode === "live" ? `${b.title}: ${total} item${total === 1 ? "" : "s"} sent here in the last day` : b.sub}
+                  data-testid={`chev-${b.id}`}
+                >
+                  <span data-node={b.id} data-testid={mode === "live" ? `live-${b.id}` : undefined}>
+                    {b.title} · {mode === "live" ? total : b.sent}
                   </span>
-                )}
-                <span className="gc-sub" data-node={b.id}>
-                  {b.sub}
-                </span>
-              </div>
-              {b.trigger && clocks && <Countdown id={b.id} clocks={clocks} />}
-              {b.marker && total > 0 && (
-                <div className="gc-live" data-testid={`live-${b.id}`}>
-                  <span title="Items sent here in the last day">{total} in the last day</span>
+                </div>
+              ) : (
+                <div className="gc-head" data-node={b.id} title={b.description || undefined}>
+                  <span className="gc-title" data-node={b.id}>
+                    {b.title}
+                  </span>
+                  {b.disabled && (
+                    <span className="gc-offtag" data-node={b.id} title={b.skips ? "Turned off: items skip it" : "Turned off: items wait for you here"}>
+                      off
+                    </span>
+                  )}
+                  <span className="gc-sub" data-node={b.id}>
+                    {b.sub}
+                  </span>
                 </div>
               )}
+              {b.trigger && clocks && <Countdown id={b.id} clocks={clocks} />}
               {mode === "live" && !b.trigger && !b.marker && (
                 <div className="gc-live" data-testid={`live-${b.id}`}>
                   {pill(b.id, "running", counts.running, "running", PILL_TONE.running)}
@@ -308,18 +328,22 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
               )}
               {b.outs.map((o, i) => (
                 <div key={o || "out"} className={cls("gc-port", (o === ERROR || o === NEEDS_YOU) && "builtin")} style={{ top: HEAD + i * ROW }} data-node={b.id}>
-                  <span className="gc-port-label" data-node={b.id}>
-                    {o || (b.marker ? "starts" : "items")}
-                  </span>
+                  {!b.marker && (
+                    <span className="gc-port-label" data-node={b.id}>
+                      {o || "items"}
+                    </span>
+                  )}
                   <span className="gc-dot" title={mode === "edit" ? (b.marker ? "Drag onto the step this sub-pipeline starts at" : `Drag onto a step or a sub-pipeline to wire "${o || "items"}" to it, or onto empty canvas to send it to a sub-pipeline`) : undefined} onPointerDown={(e) => startWire(b, o, i, e)} data-testid={`port-${b.id}-${o || "out"}`} />
                   {(tags.get(`${b.id}:${i}`) ?? []).length > 0 && (
                     <span className="gc-tags">
                       {tags.get(`${b.id}:${i}`)!.map((e) => {
                         const n = mode === "live" ? hiddenCount(e) : 0;
+                        const c = subColor(pipeline, e.to);
                         return (
                           <button
                             key={e.to}
-                            className={cls("gc-tag", (o === ERROR || o === NEEDS_YOU) && "bad", selSub === e.to && "sel")}
+                            className={cls("gc-tag", selSub === e.to && "sel")}
+                            style={{ ["--c" as string]: c }}
                             title={`"${o || "items"}" goes to sub-pipeline ${subName.get(e.to)}. Click to show where.`}
                             onPointerDown={(ev) => (ev.stopPropagation(), setPicker(null), onSelect({ kind: "sub", id: e.to }))}
                             data-testid={`tag-${b.id}-${o || "out"}-${e.to}`}
