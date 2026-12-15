@@ -4,7 +4,7 @@ import { checkPipeline, normalize, type CheckContext } from "../src/core/validat
 import { graphOf as draftGraph } from "../src/host/designer.js";
 import { boxes } from "../src/renderer/pages/pipeline/boxes.js";
 import { autoArrange } from "../src/renderer/pages/pipeline/layout.js";
-import { flatEdges, freshId, subMembers, withoutSub, type Pipeline } from "../src/renderer/pages/pipeline/types.js";
+import { flatEdges, freshId, nextSubColor, SUB_COLORS, subColor, subMembers, withoutSub, type Pipeline } from "../src/renderer/pages/pipeline/types.js";
 
 /**
  * Sub-pipelines (#250): a named marker that outputs go to instead of a drawn line. Items run on the
@@ -117,6 +117,23 @@ describe("sub-pipelines on the canvas", () => {
     const q = withoutSub(p(), "on-error");
     expect(q.subpipelines).toEqual([]);
     expect(q.edges).toEqual(drawn().edges);
+  });
+
+  it("show their own color, or a suggested one by their place, and a new one gets an unused color", () => {
+    const two = { ...p(), subpipelines: [...p().subpipelines!, { id: "later", name: "Later" }] };
+    expect(subColor(two, "on-error")).toBe(SUB_COLORS[0]!.color);
+    expect(subColor(two, "later")).toBe(SUB_COLORS[1]!.color);
+    expect(nextSubColor(two)).toBe(SUB_COLORS[2]!.color);
+    const own = { ...two, subpipelines: [{ ...two.subpipelines[0]!, color: "#123456" }, two.subpipelines[1]!] };
+    expect(subColor(own, "on-error")).toBe("#123456");
+    expect(nextSubColor(own)).toBe(SUB_COLORS[0]!.color);
+    expect(boxes(own).find((b) => b.id === "on-error")).toMatchObject({ color: "#123456", sent: 2 });
+  });
+
+  it("keep a pipeline's hash when only their color changes, and reject a color that isn't #rrggbb", () => {
+    const colored = { ...marked(), subpipelines: [{ ...marked().subpipelines![0]!, color: "#6fd3a0" }] };
+    expect(graphHash(PipelineConfig.parse(colored))).toBe(graphHash(PipelineConfig.parse(marked())));
+    expect(PipelineConfig.safeParse({ ...marked(), subpipelines: [{ ...marked().subpipelines![0]!, color: "green" }] }).success).toBe(false);
   });
 
   it("get fresh ids that steps can't take, and a column of their own in Auto-arrange", () => {

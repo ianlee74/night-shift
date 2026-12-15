@@ -113,6 +113,8 @@ export interface Edge {
 export interface Subpipeline {
   id: string;
   name: string;
+  /** #rrggbb; left out: a suggested color by its place in the list (`subColor`). */
+  color?: string;
   x?: number;
   y?: number;
 }
@@ -136,6 +138,31 @@ export function outOf(p: Pipeline, e: Edge): string {
   if (e.output) return e.output;
   const s = p.steps.find((x) => x.id === e.from);
   return s ? (outputsOf(s).find((o) => o !== ERROR && o !== NEEDS_YOU) ?? "") : "";
+}
+
+/** Colors offered for sub-pipelines: the app's own tones, bright enough to read on the dark canvas. */
+export const SUB_COLORS: { color: string; name: string }[] = [
+  { color: "#ff8a7a", name: "Coral" },
+  { color: "#f0b860", name: "Amber" },
+  { color: "#6fd3a0", name: "Green" },
+  { color: "#8ea6ff", name: "Blue" },
+  { color: "#b49cff", name: "Violet" },
+  { color: "#f08bbf", name: "Pink" },
+  { color: "#5cc8d0", name: "Teal" },
+  { color: "#9aa3b2", name: "Slate" },
+];
+
+/** A sub-pipeline's color: its own, or a suggested one by its place in the list. */
+export function subColor(p: { subpipelines?: Subpipeline[] }, id: string): string {
+  const all = subsOf(p);
+  const i = Math.max(0, all.findIndex((x) => x.id === id));
+  return all[i]?.color ?? SUB_COLORS[i % SUB_COLORS.length]!.color;
+}
+
+/** The color for a new sub-pipeline: the first suggested one no other sub-pipeline shows. */
+export function nextSubColor(p: { subpipelines?: Subpipeline[] }): string {
+  const used = new Set(subsOf(p).map((x) => subColor(p, x.id).toLowerCase()));
+  return (SUB_COLORS.find((c) => !used.has(c.color)) ?? SUB_COLORS[subsOf(p).length % SUB_COLORS.length]!).color;
 }
 
 /** The pipeline's sub-pipelines (none: an empty list). */

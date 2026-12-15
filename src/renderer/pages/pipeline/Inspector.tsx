@@ -5,7 +5,7 @@ import { fieldsBefore, groupLabel, type FieldOffer } from "./fields";
 import { call, money, ms, useAction, useCall } from "../../lib";
 import { SlackChannels } from "../settings/shared";
 import { GitHubSearch } from "./GitHubSearch";
-import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, subMembers, subsOf, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Subpipeline, type Tool, type Trigger } from "./types";
+import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, SUB_COLORS, subColor, subMembers, subsOf, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Subpipeline, type Tool, type Trigger } from "./types";
 
 /**
  * The selected step's or trigger's settings, its wiring (which step each output goes to) and, in
@@ -1145,6 +1145,33 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
 const subNameProblem = (p: Pipeline, id: string, name: string) =>
   !name.trim() ? "Give it a name." : name !== name.trim() ? "No spaces at the ends." : name.length > 40 ? "40 characters at most." : /[.{}]/.test(name) ? "No dots or braces." : subsOf(p).some((x) => x.id !== id && x.name.toLowerCase() === name.toLowerCase()) ? "Another sub-pipeline has that name." : null;
 
+/** A sub-pipeline's color: one of the suggested colors, or any other from the color picker. */
+function SubColorField({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (color: string) => void }) {
+  const v = value.toLowerCase();
+  return (
+    <Field label="Color" help="Its marker, frame and tags show in this color.">
+      <div className="pc-swatches" role="radiogroup" aria-label="Color" data-testid="sub-color">
+        {SUB_COLORS.map((c) => (
+          <button
+            key={c.color}
+            type="button"
+            role="radio"
+            aria-checked={v === c.color}
+            aria-label={c.name}
+            title={c.name}
+            className={v === c.color ? "on" : undefined}
+            style={{ background: c.color }}
+            disabled={disabled}
+            onClick={() => onChange(c.color)}
+            data-testid={`sub-color-${c.name.toLowerCase()}`}
+          />
+        ))}
+        <input type="color" aria-label="Other color" title="Other color" value={v} disabled={disabled} onChange={(e) => onChange(e.target.value.toLowerCase())} data-testid="sub-color-custom" />
+      </div>
+    </Field>
+  );
+}
+
 export function SubInspector({ sub, ctx, onChange, onDelete }: { sub: Subpipeline; ctx: InspectorCtx; onChange(x: Subpipeline): void; onDelete(): void }) {
   const p = ctx.pipeline;
   const [name, setName] = useState(sub.name);
@@ -1174,6 +1201,7 @@ export function SubInspector({ sub, ctx, onChange, onDelete }: { sub: Subpipelin
         <input value={name} disabled={!ctx.edit} onChange={(e) => setName(e.target.value)} onBlur={() => !problem && name !== sub.name && onChange({ ...sub, name })} onKeyDown={(e) => e.key === "Enter" && !problem && name !== sub.name && onChange({ ...sub, name })} data-testid="sub-name" />
       </Field>
       {problem && <p className="bad small">{problem}</p>}
+      <SubColorField value={subColor(p, sub.id)} disabled={!ctx.edit} onChange={(color) => onChange({ ...sub, color })} />
       <h4>Starts at</h4>
       {!starts.length && <p className="dim small">Nothing yet. Drag from its dot onto the first step of the sub-pipeline.</p>}
       {starts.map((e) => (
