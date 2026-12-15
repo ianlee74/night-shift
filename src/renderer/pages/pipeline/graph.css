@@ -458,24 +458,72 @@
 .vs-diff .bad { color: var(--bad, #c44); }
 
 /* Sub-pipelines: the marker box, the frame round its steps, tags for hidden lines, the picker. */
+/* The marker is an arrow in the sub-pipeline's color; its point is the port a line leaves from. */
 .gc-box.marker {
-  border: 1.5px dashed var(--accent);
-  background: var(--raised);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
-.gc-box.marker.sel {
-  border-style: solid;
+.gc-chev {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 22px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 22px 0 26px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 20%, transparent);
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%, 14px 50%);
+}
+.gc-box.marker.sel .gc-chev {
+  background: color-mix(in srgb, var(--c) 34%, transparent);
+}
+.gc-chev span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gc-box.marker .gc-dot {
+  opacity: 0;
+}
+.gc.edit .gc-box.marker:hover .gc-dot,
+.gc.edit .gc-box.marker.sel .gc-dot {
+  opacity: 1;
 }
 .gc-frame {
   position: absolute;
-  border: 1.5px dashed var(--axis);
+  border: 1.5px dashed color-mix(in srgb, var(--c) 55%, transparent);
   border-radius: 12px;
+  background: color-mix(in srgb, var(--c) 5%, transparent);
   pointer-events: none;
 }
 .gc-frame.sel {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--c) 90%, transparent);
+}
+.gc-frame-title {
+  position: absolute;
+  left: 22px;
+  top: 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--c);
+}
+/* On the light theme the colors are darkened so the text stays readable. */
+:root[data-theme="light"] .gc-chev,
+:root[data-theme="light"] .gc-tag,
+:root[data-theme="light"] .gc-frame-title {
+  color: color-mix(in srgb, var(--c) 60%, black);
 }
 .gc-wire.hidden {
-  stroke: var(--accent);
+  stroke: var(--c, var(--accent));
   stroke-dasharray: 5 5;
   opacity: 0.8;
 }
@@ -496,16 +544,13 @@
   border-radius: 0;
   font-size: 10.5px;
   line-height: 18px;
-  color: var(--accent);
-  background: var(--raised);
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 20%, transparent);
   clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 0 100%);
   cursor: pointer;
 }
-.gc-tag.bad {
-  color: var(--bad);
-  background: var(--bad-bg);
-}
 .gc-tag.sel {
+  background: color-mix(in srgb, var(--c) 34%, transparent);
   font-weight: 600;
   outline: 1px solid currentColor;
   outline-offset: -1px;
@@ -536,4 +581,31 @@
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
+}
+.pc-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pc-swatches button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.pc-swatches button.on {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--panel) inset;
+}
+.pc-swatches input[type="color"] {
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
 }

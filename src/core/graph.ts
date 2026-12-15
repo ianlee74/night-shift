@@ -231,6 +231,11 @@ export const Subpipeline = z
   .object({
     id,
     name: outputName.describe("The marker's name, shown on its entry and on every output that goes to it."),
+    color: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/, "a color like #ff8a7a")
+      .optional()
+      .describe("Its color on the canvas (marker, frame and tags), as #rrggbb. Left out: one from the suggested colors."),
     ...Pos,
   })
   .strict();

@@ -12,7 +12,7 @@ import { Versions } from "./pipeline/Versions";
 import { snap } from "./pipeline/geometry";
 import { autoArrange } from "./pipeline/layout";
 import { EdgeInspector, StepInspector, SubInspector, TriggerInspector, type InspectorCtx } from "./pipeline/Inspector";
-import { freshId, outputsOf, subsOf, withoutSub, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Problem, type Step, type StepKind, type Trigger } from "./pipeline/types";
+import { freshId, nextSubColor, outputsOf, subsOf, withoutSub, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Problem, type Step, type StepKind, type Trigger } from "./pipeline/types";
 import "./pipeline/graph.css";
 
 /**
@@ -162,7 +162,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
     let name = "Sub-pipeline";
     for (let i = 2; taken.has(name.toLowerCase()); i++) name = `Sub-pipeline ${i}`;
     const pos = at ? { x: snap(at.x), y: snap(at.y) } : free();
-    update((x) => ({ ...x, subpipelines: [...subsOf(x), { id: sid, name, ...pos }], edges: from ? [...x.edges, { ...from, to: sid }] : x.edges }));
+    update((x) => ({ ...x, subpipelines: [...subsOf(x), { id: sid, name, color: nextSubColor(x), ...pos }], edges: from ? [...x.edges, { ...from, to: sid }] : x.edges }));
     setSel({ kind: "sub", id: sid });
   };
   const addTrigger = (at?: { x: number; y: number }) => {

@@ -41,6 +41,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `subpipelines` (Subpipelines; list of objects): Named markers: a line to one runs on to the step(s) it leads to, without being drawn.
   - `id` (Id; text; required): (no description)
   - `name` (Name; text; required): The marker's name, shown on its entry and on every output that goes to it.
+  - `color` (Color; text): Its color on the canvas (marker, frame and tags), as #rrggbb. Left out: one from the suggested colors.
   - `x` (X; number): (no description)
   - `y` (Y; number): (no description)
 - `retries` (Retries; list of integer; default `[60,600]`): (no description)
