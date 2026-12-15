@@ -54,9 +54,10 @@ install token kept in the home folder. See [SPEC §8](SPEC.md#8-processes-cli-an
 
 ## Data and the home folder
 
-Everything lives on this machine, under one home folder: `%LOCALAPPDATA%\night-shift-2` for the
-installed app, `night-shift-2-dev` for development builds, or the folder in `NIGHT_SHIFT_HOME`. The
-store is SQLite. See [SPEC §8](SPEC.md#8-processes-cli-and-security) and
+Everything lives on this machine, under one home folder: `%LOCALAPPDATA%\night-shift` for the
+installed app, `night-shift-dev` for development builds, or the folder in `NIGHT_SHIFT_HOME`. (Up to
+v2.0.8 the names ended in `-2`; the app moves an old home at its next start and leaves a link at the
+old name.) The store is SQLite. See [SPEC §8](SPEC.md#8-processes-cli-and-security) and
 [§1](SPEC.md#1-model).
 
 ## Modules
