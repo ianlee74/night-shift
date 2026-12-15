@@ -1,21 +1,19 @@
 # 0249: Pipeline action icons (#249)
 
-**Status:** mockups built; the icon itself is not built yet. It waits for the owner to choose A or B.
+**Status:** built. The owner chose Option B (a larger icon in the box's body) from the mockups in `docs/mockups-249/mockups.html`, after asking for it 50% larger and in the lower-left corner.
 
-**What was built.** `docs/mockups-249/mockups.html`, a static page that links the app's real `styles.css` and `graph.css` and draws boxes with the real `gc-box`, `gc-head` and `gc-port` classes. Each state is shown three ways at 1:1: today (no icon), Option A (13px icon at the top right of the title bar) and Option B (18px icon on the left of the body). The states are one output, a Decide with a long title and many outputs, the `error` and `needs you` rows, a long port label, a trigger with its countdown, turned off, turned off and selected, selected, flagged, and busy with live pills. A table shows every kind's glyph, and a checkbox switches to the light theme. No app code, tests or user guide changed. The page has not been opened in a browser yet.
+**What was built.** Every trigger and step box on the canvas shows its kind's glyph in its lower-left corner: a 28px icon, 8px from the left and bottom edges, named on hover. Sub-pipeline markers have none (they are already an arrow). The user guide's canvas section describes it.
 
-**Decisions taken (they apply to whichever option is chosen):**
-- Glyphs come from one source: `STEP_KINDS[].glyph` and `TRIGGER_TOOL.glyph` in `types.ts`, through a `glyphOf(kind, trigger)` helper that `boxes.ts` and `diagram-model.ts` will share. An unknown kind shows "•". Reason: the canvas must match the Add panel, and the Assistant's diagrams must not drift from it.
-- Every step kind gets an icon, and triggers get ↯. The issue says "the same icons that are in the action toolbar", and that toolbar has one per kind. This is a working assumption the owner has not confirmed.
-- No box grows. A one-output body is 26px, so an 18px icon fits. Changing `heightOf` would affect layout, routing, `entryY`, `NewPipeline.tsx` and the diagrams, which would make this a medium-risk change.
-- The icon has the kind as its tooltip and carries `data-node`, so pressing it selects or drags the box and never starts a line. It uses the `--soft` colour, or `--accent` when the box is selected, and it dims with a turned-off box.
-- Option A reserves 16px of the title, which then ends in "…". Option B indents port rows 36px, so a port label has 152px instead of 188px.
-- The mockups are a rendered HTML page because the owner asked for a realistic render instead of the text drawings in the spec.
+**Decisions:**
+- Glyphs come from one source: `glyphOf(kind, trigger)` in `types.ts` reads `STEP_KINDS[].glyph` and `TRIGGER_TOOL.glyph`, so the canvas, the Add panel and the Assistant's diagrams can't drift. An unknown kind shows "•".
+- Every step kind gets an icon, and triggers get ↯, as in the Add panel.
+- Boxes grow downwards when they need to: `heightOf` never goes below header + 7px gap + icon + 8px (73px), so one- and two-output boxes are taller. It lives in `geometry.ts`, so the canvas, Auto-arrange, selection, frames and the diagrams all agree.
+- Port rows start 42px in, clear of the icon, so a long port label is cut a little sooner.
+- The icon carries `data-node`, so pressing it selects or drags the box and never starts a line. It uses `--soft`, `--accent` on a selected box, and dims with a turned-off box.
 
 **Alternatives turned down:**
-- Building both options behind a setting. The issue asks for one, chosen by the owner.
-- Building before the owner chooses. The issue explicitly says to wait.
-- SVG icons or a colour per kind. Both are out of scope, and the Unicode glyphs already match the Add panel.
-- Putting the mockups in `docs/specs/249/` as the plan said. The build was told not to edit files under `docs/specs/`, so they went in `docs/mockups-249/`.
+- Option A (a small icon at the top right of the title bar): the owner preferred B.
+- Keeping box sizes and squeezing the icon into a 26px body: it touched the header.
+- SVG icons or a colour per kind: out of scope; the Unicode glyphs already match the Add panel.
 
-**Still open:** A or B, whether only Action steps should get icons, triggers, the tooltip, and box growth.
+**Process note:** the SDLC build first merged only the mockups and its `Closes #249` closed the issue before the owner had chosen; it was reopened and built by hand.

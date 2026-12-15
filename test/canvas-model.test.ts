@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { outputsOf as engineOutputs, Step } from "../src/core/graph.js";
 import { boxes } from "../src/renderer/pages/pipeline/boxes.js";
 import { mergeDescriptions } from "../src/renderer/pages/pipeline/merge-descriptions.js";
-import { freshId, outputsOf as canvasOutputs, type Pipeline } from "../src/renderer/pages/pipeline/types.js";
+import { freshId, glyphOf, outputsOf as canvasOutputs, STEP_KINDS, TRIGGER_TOOL, type Pipeline } from "../src/renderer/pages/pipeline/types.js";
+import { HEAD, heightOf, ICON, ICON_PAD, ROW } from "../src/renderer/pages/pipeline/geometry.js";
 
 /**
  * The canvas draws a port per output, so its outputsOf must match the engine's exactly: a port the
@@ -49,6 +50,33 @@ describe("canvas model", () => {
     expect(b.find((x) => x.id === "a")!.description).toBe("Asks you.");
     expect(b.find((x) => x.id === "b")!.description).toBeUndefined();
     expect(b.find((x) => x.id === "t")!.description).toBeUndefined();
+  });
+
+  it("gives every box the Add panel's glyph for its kind, triggers ↯, and markers none", () => {
+    const p = {
+      id: "p",
+      name: "p",
+      running: false,
+      retries: [],
+      edges: [],
+      triggers: [{ id: "t", kind: "connector" }],
+      steps: steps.map((s) => ({ ...(s as object), name: "x" })),
+      subpipelines: [{ id: "errs", name: "Errors" }],
+    } as unknown as Pipeline;
+    const b = boxes(p);
+    for (const s of steps as { id: string; kind: string }[]) {
+      const k = STEP_KINDS.find((x) => x.kind === s.kind)!;
+      expect(b.find((x) => x.id === s.id)).toMatchObject({ glyph: k.glyph, kind: k.label });
+    }
+    expect(b.find((x) => x.id === "t")).toMatchObject({ glyph: TRIGGER_TOOL.glyph, kind: "Trigger" });
+    expect(b.find((x) => x.id === "errs")!.glyph).toBeUndefined();
+    expect(glyphOf("nope")).toEqual({ glyph: "•", label: "nope" });
+  });
+
+  it("makes every box tall enough for its icon, with room under the header", () => {
+    expect(heightOf(1)).toBe(HEAD + 7 + ICON + ICON_PAD);
+    expect(heightOf(2)).toBe(HEAD + 2 * ROW + 6);
+    expect(heightOf(4)).toBe(HEAD + 4 * ROW + 6);
   });
 
   it("merges a description that landed in the saved pipeline into a dirty draft only when the draft has none and didn't clear one", () => {

@@ -1,6 +1,6 @@
 import { autoArrange } from "./layout.js";
 import { W, heightOf, routeEdges, type Placed, type Route } from "./geometry.js";
-import { ERROR, NEEDS_YOU, STEP_KINDS, outputsOf, type Pipeline } from "./types.js";
+import { ERROR, NEEDS_YOU, STEP_KINDS, glyphOf, outputsOf, type Pipeline } from "./types.js";
 
 /**
  * The diagram model: boxes and routes for a pipeline config, with the editor's geometry. Pure
@@ -89,7 +89,7 @@ export function boxesOfPipeline(p: DiagramInput, opts: { arrange?: "auto" | "sto
     name: String(t.name ?? t.id),
     sub: subOf(t, true),
     cls: "d-trigger",
-    glyph: "↯",
+    glyph: glyphOf("", true).glyph,
   }));
   const steps = ss.map((t, i): Box => {
     const outs = outputsOf(t).filter((o) => (o !== ERROR && o !== NEEDS_YOU) || used(String(t.id), o));
@@ -102,7 +102,7 @@ export function boxesOfPipeline(p: DiagramInput, opts: { arrange?: "auto" | "sto
       name: String(t.name ?? t.id),
       sub: subOf(t, false),
       cls: t.kind === "ask" ? "d-ask" : ai ? "d-ai" : "d-step",
-      glyph: kindOf(t.kind)?.glyph ?? "•",
+      glyph: glyphOf(t.kind).glyph,
     };
   });
   const subs = sp.map((t, i): Box => ({

@@ -1,4 +1,4 @@
-import { canDisable, offOutputs, outputsOf, STEP_KINDS, subColor, subsOf, type Pipeline, type Step, type Trigger } from "./types.js";
+import { canDisable, glyphOf, offOutputs, outputsOf, STEP_KINDS, subColor, subsOf, type Pipeline, type Step, type Trigger } from "./types.js";
 
 /** What the canvas draws for a trigger or step. */
 export interface Box {
@@ -9,6 +9,9 @@ export interface Box {
   title: string;
   sub: string;
   outs: string[];
+  /** The kind's icon (as in the Add panel) and its name, shown on hover. Markers have none. */
+  glyph?: string;
+  kind?: string;
   /** Turned off: items skip it or wait for you here. */
   disabled: boolean;
   /** True when it has exactly one output of its own, so items skip it. */
@@ -33,9 +36,13 @@ export function boxes(p: Pipeline): Box[] {
           ? `Action · ${s.function ?? (s.connector ? `${s.connector}/${s.tool ?? "?"}` : "?")}`
           : kindLabel(s.kind);
   const tsub = (t: Trigger) => (t.kind === "schedule" ? `Schedule${t.connector ? ` · ${t.connector}/${t.tool ?? "?"}` : ""}` : `Trigger · ${t.connector ?? "?"}`);
+  const icon = (kind: string, trigger: boolean) => {
+    const g = glyphOf(kind, trigger);
+    return { glyph: g.glyph, kind: g.label };
+  };
   return [
-    ...p.triggers.map((t, i): Box => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""], disabled: false })),
-    ...p.steps.map((s, i): Box => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s), disabled: !!s.disabled && canDisable(s), skips: offOutputs(s).length === 1, description: s.description?.trim() || undefined })),
+    ...p.triggers.map((t, i): Box => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""], disabled: false, ...icon("", true) })),
+    ...p.steps.map((s, i): Box => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s), disabled: !!s.disabled && canDisable(s), skips: offOutputs(s).length === 1, description: s.description?.trim() || undefined, ...icon(s.kind, false) })),
     ...subsOf(p).map((x, i): Box => {
       const n = p.edges.filter((e) => e.to === x.id).length;
       return { id: x.id, trigger: false, marker: true, x: x.x ?? 0, y: x.y ?? 400 + i * 140, title: x.name, sub: `Sub-pipeline · ${n ? `${n} sent here` : "nothing sent here"}`, outs: [""], disabled: false, color: subColor(p, x.id), sent: n };

@@ -387,6 +387,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
                   </span>
                 </div>
               )}
+              {!b.marker && b.glyph && (
+                <span className="gc-icon" data-node={b.id} title={b.kind} data-testid={`icon-${b.id}`}>
+                  {b.glyph}
+                </span>
+              )}
               {b.trigger && clocks && <Countdown id={b.id} clocks={clocks} />}
               {mode === "live" && !b.trigger && !b.marker && (
                 <div className="gc-live" data-testid={`live-${b.id}`}>

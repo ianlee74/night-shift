@@ -16,6 +16,15 @@ export const STEP_KINDS: { kind: StepKind; label: string; help: string; group: E
 ];
 /** The Trigger entry of the Add panel (it isn't a step kind). */
 export const TRIGGER_TOOL = { label: "Trigger", glyph: "↯", help: "Where items come from: a connection's new work, or a schedule." };
+/**
+ * The icon a canvas box shows in its lower-left corner and the kind it names on hover: the same
+ * glyph as the Add panel's entry, so the canvas and the panel always match. An unknown kind gets "•".
+ */
+export function glyphOf(kind: string, trigger = false): { glyph: string; label: string } {
+  if (trigger) return { glyph: TRIGGER_TOOL.glyph, label: TRIGGER_TOOL.label };
+  const k = STEP_KINDS.find((x) => x.kind === kind);
+  return k ? { glyph: k.glyph, label: k.label } : { glyph: "•", label: kind };
+}
 /** The Sub-pipeline entry of the Add panel. */
 export const SUB_TOOL = { label: "Sub-pipeline", glyph: "⇥", help: "A named marker for steps many outputs share (errors, say): send outputs to it without drawing every line." };
 /** The Add panel's groups, in order, each with its step kinds (the Start group holds the Trigger). */

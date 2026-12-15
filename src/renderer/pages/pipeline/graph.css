@@ -143,6 +143,26 @@
   padding-right: 12px;
   font-size: 11.5px;
 }
+/* The kind icon (the Add panel's glyph), in the lower-left corner: ICON and ICON_PAD in geometry.ts. */
+.gc-icon {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 27px;
+  line-height: 1;
+  color: var(--soft);
+}
+.gc-box.sel .gc-icon {
+  color: var(--accent);
+}
+.gc-box:not(.marker) .gc-port {
+  padding-left: 42px;
+}
 .gc-port.builtin {
   color: var(--dim);
   font-size: 10.5px;
