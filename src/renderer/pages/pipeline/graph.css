@@ -457,6 +457,11 @@
 .vs-diff .ok { color: var(--ok, #2a8); }
 .vs-diff .bad { color: var(--bad, #c44); }
 
+/* Setup: what a pipeline needs on its code host. */
+.setup-script { margin: 0; padding: 8px 10px; max-height: 200px; overflow: auto; font-size: 12px; white-space: pre; border: 1px solid var(--border); border-radius: 6px; user-select: text; }
+.label-chip { display: inline-block; padding: 0 8px; border-radius: 10px; border: 1px solid var(--border); font-size: 12px; }
+.pc-notice { margin: 0; padding: 6px 10px; border: 1px solid var(--warn-text); border-radius: 6px; color: var(--warn-text); font-size: 12.5px; display: flex; gap: 8px; align-items: center; }
+
 /* Sub-pipelines: the marker box, the frame round its steps, tags for hidden lines, the picker. */
 /* The marker is an arrow in the sub-pipeline's color; its point is the port a line leaves from. */
 .gc-box.marker {

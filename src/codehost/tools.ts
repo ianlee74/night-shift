@@ -227,6 +227,22 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     },
     { name: "remove_label", access: "write", description: `Removes a label from an ${issue} or PR (no error when it isn't there).`, input: (z) => z.object({ ref: ref(z), label: z.string().min(1).describe("The label to remove, e.g. needs-review.") }) },
     {
+      name: "create_label",
+      access: "write",
+      description: `Makes a label in a repo, so ${issue}s can have it (no error when it is already there). ${host === "GitHub" ? "Never changes a label that exists." : `${host} makes a tag the first time it is used, so there is nothing to create.`}`,
+      input: (z) =>
+        z.object({
+          repo: repo(z),
+          name: z.string().min(1).max(50).describe("The label's name, e.g. ready-for-build."),
+          color: z
+            .string()
+            .regex(/^[0-9a-fA-F]{6}$/, "six hex digits")
+            .optional()
+            .describe("The label's color as six hex digits, no #, e.g. 0e8a16. Leave empty for grey (ededed)."),
+          description: z.string().max(100).optional().describe("What the label is for, up to 100 characters, e.g. Night Shift builds issues with this label."),
+        }),
+    },
+    {
       name: "set_issue_type",
       access: "write",
       description: `Sets an ${issue}'s type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where ${host} allows. Cancelling the item puts the old type back.`,

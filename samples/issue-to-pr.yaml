@@ -80,6 +80,8 @@ pipelines:
         input: { text: "Opened {pr_url}" }
         x: 1200
         y: -60
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "${label}", color: 0e8a16, description: Night Shift builds issues with this label }
     edges:
       - { from: issues, to: build }
       - { from: build, to: check }

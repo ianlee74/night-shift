@@ -131,6 +131,8 @@ export interface Pipeline {
   edges: Edge[];
   subpipelines?: Subpipeline[];
   retries: number[];
+  /** What it needs set up on its code host, beyond what is worked out from it. */
+  requirements?: { connector: string; label?: string; issueType?: string; repo?: string; color?: string; description?: string }[];
 }
 
 /** The output a line leaves by: its own, or (left out) the step's one own output; "" from a trigger or sub-pipeline. */

@@ -776,6 +776,42 @@ against GitHub's limit of about 30 a minute.
 changes), even while the pipeline is stopped, and stops before every action until you let it go on
 (on its Work page, or with the step's release in Live). It does use your AI provider.
 
+#### Setup
+
+**Setup…** (between **AI Analysis** and **Versions…**) opens "<pipeline>: setup": what the pipeline
+needs to find already set up on its code host, and whether it is there. Night Shift works the list
+out from the pipeline, and you can add to it in the file (see
+[Requirements: what a pipeline needs set up](#requirements-what-a-pipeline-needs-set-up)). With
+unsaved changes it checks the draft and says "Checking your unsaved changes."
+
+- **The table** has **Kind** (Label, Tag on Azure DevOps, Issue type, Work item type), **Name**
+  (a label shows as a chip in its declared color), **Where** (the connection and `owner/repo`, or
+  "Can't tell which repo"), **Used by** (the triggers and steps, or "Pipeline file") and **Status**:
+  - ✓ **There**: the connection has it.
+  - ✗ **Missing**: it doesn't. These rows come first.
+  - **Missing (made on first use)**: an Azure DevOps tag that doesn't exist yet. Azure DevOps makes
+    it the first time it is put on a work item, so it isn't a problem.
+  - ? **Couldn't check**: the connection couldn't be read (it is off, offline, or has no access to
+    the repo). Hover to see why.
+  - ? **Can't tell**: the name or repo comes from an item field, so it is only known per item.
+- With nothing needed it says "This pipeline needs nothing set up on a code host."; with
+  everything there, "Everything this pipeline needs is there."
+- **Script:** when something is missing, a **Script** section gives the commands that create the
+  missing GitHub labels (`gh label create …`, one per label and repo). **Shell** picks **Bash** or
+  **PowerShell** (PowerShell on Windows), and **Copy** copies it (it says "Copied" for 2 seconds).
+  It needs the GitHub CLI (`gh`), signed in to an account that can write to the repo. What a script
+  can't make (issue types, Azure DevOps tags) is a comment line.
+- **Create missing labels…** shows when a GitHub connection can be asked to write. It lists each
+  label and repo in **Create labels?**; **Create** makes them with the connection, marks each row
+  **Created**, **There** (it already existed) or **Couldn't create** (hover for why; on a 403 or 404
+  the connection can't create labels there, so use the script), and checks again. It never changes
+  a label that exists.
+- **Check again** reads the connection again.
+- **After Start and after an import:** the pipeline is checked once Start has worked, or once a
+  sample or file has made it. If anything is missing, a notice under the canvas bar reads "This
+  pipeline needs 2 labels that owner/repo doesn't have." with **Setup…** and **Dismiss**. A failed
+  check shows nothing. It never stops Start, Save or an import.
+
 #### File
 
 **File…** shows the pipeline as a file, with the connections it uses: **Copy** or **Save as a
@@ -1667,6 +1703,13 @@ needs updating.
   `{state, total, failed: [{name, conclusion, url}]}`, where `failed` holds every check that
   didn't succeed, wasn't skipped and wasn't neutral.
 
+`create_label {repo?, name, color?, description?}` makes a label on **GitHub** (a write tool, like
+`add_labels`). It is what **Create missing labels…** in **Setup…** uses (see
+[Requirements: what a pipeline needs set up](#requirements-what-a-pipeline-needs-set-up)). A label
+that already exists is left as it is (`created: false`); without a `color` it is grey (`ededed`).
+On Azure DevOps the tool says there is nothing to create: a tag is made the first time it is put on
+a work item.
+
 To set an issue's type, add an action step with the `set_issue_type` tool and an input such as
 `input: {ref: "{ref}", type: Bug}`. `list_issue_types` lists the names the repo accepts, and
 `get_issue` gives an issue's `type`. `create_issue` takes an optional `type` too (on Azure DevOps it
@@ -1808,6 +1851,62 @@ Modules screen says so. Trust only code you've read.
   will both take its items**, so run each pipeline on one computer. That includes a headless
   Night Shift (`ns run`) and a desktop one.
 
+### Requirements: what a pipeline needs set up
+
+A pipeline can need things to exist on its code host before it works: a label a trigger searches
+for, a label a step puts on an item, a GitHub issue type or an Azure DevOps work item type. Night
+Shift works the list out from the pipeline itself, and you can add to it with the `requirements`
+key. **Setup…** on the pipeline's page checks the list against the connection (see
+[Setup](#setup)); `ns pipeline requirements <id>` does the same from the command line.
+
+**What is worked out.** Names are compared without regard to case, and the same name found twice
+becomes one row listing everything that uses it. Turned-off steps and triggers still count, because
+they can be turned on again.
+
+| Where it is found | What it needs |
+|---|---|
+| A GitHub or Azure DevOps trigger's `search`: each `label:` qualifier, negated (`-label:wip`) or not; `label:a,b` gives `a` and `b`; quotes are taken off (`label:"needs review"`) | a label (Azure DevOps: a tag). A negated one counts too: a pipeline usually leaves out a label because it puts that label on |
+| A trigger search's `type:` qualifier (not `type:any`, `type:issue` or `type:pr`) | an issue type |
+| A step's `add_labels` (`input.labels`) and `remove_label` (`input.label`) | labels |
+| `create_issue`'s `input.labels` and `input.type`; `set_issue_type`'s `input.type` (not `null`) | labels and an issue type |
+| A schedule trigger's `list_issues` with `input.label` | a label |
+| A rule (in a Decide step, an action or monitor, or a trigger's `filter`) of the form `labels contains 'x'` or `data.labels contains 'x'` (either quote style) | a label, on the repos of the pipeline's code-host triggers |
+| The `requirements` key | what it says |
+
+**Which repo.** A trigger's `repo:` qualifiers name the repos. A tool step acts on an item whose
+repo comes from the item, so it takes the repos of the pipeline's triggers on the same connection;
+if there are none (and for a search with no `repo:`), the connection's project repos. `create_issue`
+and the schedule's `list_issues` use their own `repo` when it has no `{field}` in it. With nothing
+to go on the row says **Can't tell which repo** and isn't checked.
+
+**Can't tell.** A name that still holds an item field (`{data.kind}`) is only known per item. It is
+listed as **Can't tell**, and never checked or created.
+
+**The `requirements` key** lists what a pipeline needs that can't be worked out, or gives a label a
+color and description to be created with:
+
+```yaml
+requirements:
+  - connector: github            # the code connection
+    repo: owner/name             # optional: default, the connection's project repos
+    label: ready                 # exactly one of label and issueType
+    color: 0e8a16                # optional: six hex digits, no #
+    description: Night Shift builds issues with this label   # optional: up to 100 characters
+  - connector: github
+    issueType: Bug
+```
+
+If the same name is also worked out from the pipeline, the two become one row and the declared
+color and description are used. An older Night Shift rejects a file that has this key; export leaves
+it out when the list is empty.
+
+**What Setup can create.** GitHub **labels**: through the connection (**Create missing labels…**,
+`ns pipeline setup <id>`) or with the script it prints (`gh label create`). It never changes a label
+that already exists. It can't create GitHub issue types (an organization setting), Azure DevOps work
+item types (process customization) or Azure DevOps tags (made the first time they are used); those
+are reported, and the script has a comment for them. The check reads up to 500 labels of a repo
+(5 pages): a label beyond that shows as Missing, and creating it says it already exists.
+
 ### Recipes
 
 #### A question bot
@@ -1866,7 +1965,8 @@ GitHub trigger (`search: "label:ready"`) → AI Work agent in a git worktree →
 AI Work step; `approved`, `changes`, `drop`; `changes` drawn back to it) → `git-push` → action
 `create_pr` (`head: "{branch}"`, save `pr` and `pr_url`) → **Reply to source** "I'm on it:
 {pr_url}" → monitor on `get_pr` (`merged`, `closed`). Add an Ask me and a `merge_pr` action if you
-want Night Shift to merge.
+want Night Shift to merge. The sample declares its starting label (with a color and description) in
+`requirements`, so **Setup…** can create it.
 
 #### One issue through several pipelines, on one branch
 
@@ -1960,7 +2060,7 @@ A pipeline file is YAML with `nightShift: 2`:
 nightShift: 2
 connectors: [...]   # optional: {id, name, type, config, enabled}, made only when missing
 presets: [...]      # optional: saved steps for the library
-pipelines: [...]    # usually one
+pipelines: [...]    # usually one; a pipeline may have requirements: (see "Requirements")
 secrets: [...]      # names only, never values: {scope: connector, id, name}
 ```
 
@@ -2986,6 +3086,9 @@ ns answer 20 --choice build --answers '[["Postgres"],["a","c"]]'   # picked opti
 ns approve 17
 ns pipeline list
 ns pipeline check support        # its errors and warnings
+ns pipeline requirements support # what it needs on its code host (labels, issue types), and whether it's there
+ns pipeline requirements support --script bash   # the commands that make the missing labels (or powershell)
+ns pipeline setup support        # makes the missing GitHub labels, after asking y/N (--yes skips the question)
 ns pipeline check-now support    # check its triggers now
 ns pipeline check-now support --trigger issues   # check one trigger now; its countdown starts again
 ns pipeline test support "A test title" --body "..."

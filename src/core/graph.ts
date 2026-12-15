@@ -241,6 +241,24 @@ export const Subpipeline = z
   .strict();
 export type Subpipeline = z.infer<typeof Subpipeline>;
 
+/** Something a pipeline needs to find set up on its code host: a label, or an issue (work item) type. */
+export const Requirement = z
+  .object({
+    connector: id.describe("The code connection (GitHub or Azure DevOps) it must exist on."),
+    label: z.string().min(1).max(50).optional().describe("A label (Azure DevOps: tag) the pipeline needs, e.g. ready-for-build. Give this or issueType."),
+    issueType: z.string().min(1).max(50).optional().describe("An issue type (Azure DevOps: work item type) the pipeline needs, e.g. Bug. Give this or label."),
+    repo: z.string().min(1).optional().describe("The repo it must exist on, e.g. owner/name. Left out: the connection's project repos."),
+    color: z
+      .string()
+      .regex(/^[0-9a-fA-F]{6}$/, "six hex digits, no #")
+      .optional()
+      .describe("A label's color as six hex digits, no #, e.g. 0e8a16. Used when Setup creates the label."),
+    description: z.string().max(100).optional().describe("A label's description, up to 100 characters. Used when Setup creates the label."),
+  })
+  .strict()
+  .refine((r) => (r.label !== undefined) !== (r.issueType !== undefined), "give exactly one of label and issueType");
+export type Requirement = z.infer<typeof Requirement>;
+
 export const PipelineConfig = z
   .object({
     id,
@@ -255,6 +273,7 @@ export const PipelineConfig = z
     edges: z.array(Edge).default([]),
     subpipelines: z.array(Subpipeline).optional().describe("Named markers: a line to one runs on to the step(s) it leads to, without being drawn."),
     retries: z.array(z.number().int().min(0)).default([60, 600]),
+    requirements: z.array(Requirement).optional().describe("What the pipeline needs set up on its code host (labels, issue types), beyond what Night Shift works out from its searches and steps. Setup… checks them."),
   })
   .strict();
 export type PipelineConfig = z.infer<typeof PipelineConfig>;
