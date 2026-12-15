@@ -17,7 +17,7 @@ contextBridge.exposeInMainWorld("nightShift", {
   },
   /** The title bar's buttons: "minimize", "maximize" (toggles), "close", or "state" to ask. */
   window: (op: "minimize" | "maximize" | "close" | "state") => ipcRenderer.invoke("ns:window", op),
-  /** The title bar's Update Now: "state" asks where the update stands, "install" updates now. */
-  update: (op: "state" | "install") => ipcRenderer.invoke("ns:update", op),
+  /** Updates: "state" asks where the update stands (title bar), "install" updates now, "check" checks the feed now (Settings). */
+  update: (op: "state" | "install" | "check") => ipcRenderer.invoke("ns:update", op),
   platform: process.platform,
 });

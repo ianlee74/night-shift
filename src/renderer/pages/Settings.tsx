@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { SETTINGS_TABS } from "../../shared/nav";
 import type { AppStatus } from "../../shared/protocol";
+import type { CheckResult } from "../../shared/update";
 import { Err, Field, Tabs, Toggle } from "../components";
 import { call, useAction, useCall, useNav } from "../lib";
 import { getTheme, setTheme, type Theme } from "../theme";
@@ -81,7 +82,7 @@ function AppTab({ status }: { status: AppStatus | null }) {
           ))}
         </div>
       </section>
-      <Running />
+      <Running status={status} />
       <section className="card">
         <h2>Global pause</h2>
         <p className="dim">While paused, no new work starts anywhere. Running turns finish.</p>
@@ -115,7 +116,24 @@ function AppTab({ status }: { status: AppStatus | null }) {
 }
 
 /** Starting when you sign in to the PC, and updating itself. */
-function Running() {
+function Running({ status }: { status: AppStatus | null }) {
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<{ text: string; error?: boolean } | null>(null);
+  const check = async () => {
+    setChecking(true);
+    setChecked(null);
+    let r: CheckResult | null | undefined;
+    try {
+      r = await window.nightShift.update?.("check");
+    } catch (e) {
+      r = { result: "error", message: String((e as Error)?.message ?? e) };
+    }
+    setChecking(false);
+    if (r?.result === "up-to-date") setChecked({ text: "Night Shift is up to date." });
+    else if (r?.result === "available") setChecked({ text: `Version ${r.version} is available. Press Update Now in the title bar to install it.` });
+    else if (r?.result === "error") setChecked({ text: `Couldn't check for updates: ${r.message}`, error: true });
+    else setChecked({ text: "Updates work only in the installed app." });
+  };
   const login = useCall<{ on: boolean; available: boolean; why?: string }>("desktop.login-item", {}, ["app.ready"]);
   const update = useCall<{ auto: boolean }>("update.settings", {}, ["app.ready"]);
   const act = useAction();
@@ -140,6 +158,17 @@ function Running() {
             label="Update automatically"
           />
           <div className="dim small">Downloads in the background and installs when nothing is running. Off: Night Shift still checks, and Update Now in the title bar installs when you choose.</div>
+          <div className="row" style={{ marginTop: 8 }}>
+            {status && <span className="dim">Version {status.version}</span>}
+            <button disabled={checking} onClick={() => void check()} data-testid="update-check">
+              {checking ? "Checking…" : "Check for updates"}
+            </button>
+            {checked && (
+              <span className={checked.error ? "bad small" : "dim small"} data-testid="update-check-result">
+                {checked.text}
+              </span>
+            )}
+          </div>
         </div>
       </div>
       <Err error={act.error ?? login.error ?? update.error} />
