@@ -37,7 +37,15 @@ export interface Route {
   label: Pt;
 }
 
-export const heightOf = (outs: number) => HEAD + Math.max(1, outs) * ROW + 6;
+/**
+ * The kind icon in a box's lower-left corner: its size, its distance from the left and bottom
+ * edges, and the least room kept between it and the header. A box is never shorter than that.
+ */
+export const ICON = 28;
+export const ICON_PAD = 8;
+const ICON_GAP = 7;
+const MIN_H = HEAD + ICON_GAP + ICON + ICON_PAD;
+export const heightOf = (outs: number) => Math.max(MIN_H, HEAD + Math.max(1, outs) * ROW + 6);
 export const boxHeight = (b: { outs: string[] }) => heightOf(b.outs.length);
 export const portY = (b: { y: number }, i: number) => b.y + HEAD + i * ROW + ROW / 2;
 /** A line comes in level with a box's first output, so a chain of boxes sits in one straight row. */

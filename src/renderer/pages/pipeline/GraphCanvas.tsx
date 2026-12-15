@@ -398,6 +398,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
                   </span>
                 </div>
               )}
+              {!b.marker && b.glyph && (
+                <span className="gc-icon" data-node={b.id} title={b.kind} data-testid={`icon-${b.id}`}>
+                  {b.glyph}
+                </span>
+              )}
               {b.disabled && (
                 <span className="gc-offbadge" data-node={b.id} data-testid={`off-${b.id}`} title={b.skips ? "Turned off: items skip it" : "Turned off: items wait for you here"}>
                   Off

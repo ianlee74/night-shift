@@ -59,7 +59,9 @@ try {
   // Set up: the fake claude, a folder connection, and a pipeline: folder → AI triage → write.
   await call("provider.put", { config: { id: "cc", name: "Claude Code (fake)", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: true } });
   await call("connector.put", { config: { id: "docs", name: "Docs folder", type: "folder", config: { dir, settleMs: 0 }, enabled: true } });
+  await call("project.put", { config: { id: "demo", name: "Demo" } });
   const pipeline = {
+    project: "demo",
     id: "notes",
     name: "Notes to documents",
     triggers: [{ id: "inbox", name: "New notes", kind: "connector", connector: "docs", query: {}, intervalSec: 5, x: 0, y: 80 }],
@@ -158,6 +160,12 @@ try {
     await page.getByTestId("ov-notes").click();
     await page.getByTestId("pipeline-canvas").waitFor();
     for (const id of ["inbox", "kind", "write", "ask"]) await page.getByTestId(`node-${id}`).waitFor();
+    // Each box shows its kind's icon from the Add panel, named on hover.
+    for (const [id, glyph, kind] of [["inbox", "↯", "Trigger"], ["kind", "◆", "Decide"], ["write", "➤", "Action"], ["ask", "?", "Ask me"]]) {
+      const icon = page.getByTestId(`icon-${id}`);
+      assert.equal(await icon.innerText(), glyph);
+      assert.equal(await icon.getAttribute("title"), kind);
+    }
     assert.equal(await page.getByTestId("canvas-state").innerText(), "● Running");
     await page.getByTestId("edge-kind:notes->write").waitFor({ state: "attached" });
     await page.waitForTimeout(300);

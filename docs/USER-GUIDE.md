@@ -540,8 +540,8 @@ The starting points:
     `npm test` and `npm run`: for a project that isn't built with npm, add its commands to the
     step's tools. Labels:
     `sdlc:running` is the lock while one works on an issue; `sdlc:needs-you` stops them all until you
-    remove it (they add it, with a comment saying why, when a step fails after its retries or they
-    run out of tries); `review:intent`, `review:spec`, `review:design` and `review:code` hold an issue
+    remove it (they add it, with a comment saying why, when a step fails after its retries, they
+    run out of tries, or a build waits on your decision); `review:intent`, `review:spec`, `review:design` and `review:code` hold an issue
     after that stage for a person; `sdlc:reset` starts it over. Each arrives Stopped, like every sample.
     - `sdlc-intent` (**SDLC 1 Intent (triage)**): asks for **Label that starts it** too (default
       `needs-triage`). An AI reads the issue and the checkout (read only), writes its intent (summary,
@@ -553,16 +553,23 @@ The starting points:
       `docs/specs/<n>/` (intent, spec, plan, and design for UI changes) on `sdlc/issue-<n>`, pushed and
       opened as a draft pull request labelled `sdlc`; the issue moves to `stage:spec-ready`. Comment
       on the spec in the pull request, and set the issue back to `stage:intent-ready` to rewrite it.
+      When the build has to wait for you to decide something (pick an option or a mockup), it also
+      adds `review:design` and comments on the issue with what to decide: answer in a comment, then
+      remove `review:design`.
     - `sdlc-build` (**SDLC 3 Build**): issues at `stage:spec-ready`. An AI agent builds it on the
       same branch following `plan.md`, with tests; another writes a decision record in
       `docs/decisions/` and removes the spec. It pushes, comments the build summary, marks the pull
       request ready, moves the issue to `stage:built` and turns on auto-merge, unless the issue has
-      `review:code` (then it says it waits for a review).
+      `review:code` (then it says it waits for a review). The build agent reads the issue's and pull
+      request's comments for your answers; if the spec still waits on a decision of yours, it builds
+      only what doesn't depend on it (such as mockups), pushes that to the draft pull request, asks on
+      the issue and adds `sdlc:needs-you`: nothing is marked ready, built or merged. Answer in a
+      comment, then remove `sdlc:needs-you` and it carries on.
     - `sdlc-mergeable` (**SDLC 4 Keep PRs mergeable**): issues at `stage:built`. It finds the
       issue's pull request (from `sdlc/issue-<n>`) and watches it until it merges or closes: brings it up to date, has an AI resolve conflicts and fix failing
       checks (three tries each, then `sdlc:needs-you`), re-runs a flaky check once, marks a draft
       ready, and turns on auto-merge or merges it, unless the issue has `review:code`. After the merge
-      it waits for the base branch's checks and marks the issue `sdlc:needs-you` if they fail; it
+      it removes `stage:built` from the issue, waits for the base branch's checks and marks the issue `sdlc:needs-you` if they fail; it
       never reverts anything.
     - `sdlc-reset` (**SDLC Reset**): asks for **Label that starts it** too (use the same as SDLC 1).
       An issue labelled `sdlc:reset` has every open item for it in the project cancelled (with their
@@ -625,7 +632,9 @@ The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** an
 **Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
-next step, coming in level with the step's first output. Lines are drawn so they cross as few other
+next step, coming in level with the step's first output. The lower-left corner of each box shows its
+kind's icon, the same one as in the **Add** panel (↯ for a trigger, ◆ Decide, ✦ AI Work, ➤ Action,
+◷ Monitor, ? Ask me, ⋈ Join, ◔ Wait); hover over it to see the kind's name. Lines are drawn so they cross as few other
 lines as they can and stay curves where possible. A line that would run through another box first
 tries a curve that bends sooner or later. If no curve misses the boxes, or if every curve would cross
 another line that a short detour avoids, it goes round the boxes along a gap between them instead. A
