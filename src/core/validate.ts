@@ -109,11 +109,9 @@ export function ancestors(p: PipelineConfig, id: string): Set<string> {
 
 /** The fields a step reads: from its templates and rules. */
 export function readsOf(s: Step): { fields: string[]; visits: string[]; bad: string[] } {
-  const fields = new Set<string>(s.reads);
+  const fields = readsBeforeCall(s);
   const visits = new Set<string>();
   const bad: string[] = [];
-  for (const t of [s.prompt, s.question, s.until]) if (t) templateRefs(t).forEach((f) => fields.add(f));
-  valueRefs(s.input).forEach((f) => fields.add(f));
   for (const r of s.rules) {
     try {
       const refs = ruleRefs(r.if);
@@ -124,6 +122,14 @@ export function readsOf(s: Step): { fields: string[]; visits: string[]; bad: str
     }
   }
   return { fields: [...fields], visits: [...visits], bad };
+}
+
+/** Fields a step reads outside its rules, before any tool call it makes. */
+function readsBeforeCall(s: Step): Set<string> {
+  const fields = new Set<string>(s.reads);
+  for (const t of [s.prompt, s.question, s.until]) if (t) templateRefs(t).forEach((f) => fields.add(f));
+  valueRefs(s.input).forEach((f) => fields.add(f));
+  return fields;
 }
 
 const TRIGGER_FIELDS = (t: Trigger) => ({ ...ITEM_FIELDS, ...t.writes, ...Object.fromEntries(Object.keys(t.save).map((k) => [k, "any" as const])) });
@@ -288,8 +294,12 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       if (st.disabled && st.kind !== "ask" && st.kind !== "join") writesOf(st).forEach((f) => offWriters.set(f, st.name));
       else writesOf(st).forEach((f) => known.add(f));
     }
+    // A tool call's rules also see the call's result and what the step saves from it.
+    const own = s.kind === "monitor" || (s.kind === "action" && !s.function) ? new Set(["result", ...Object.keys(s.save)]) : null;
+    const beforeCall = own ? readsBeforeCall(s) : null;
     for (const f of readsOf(s).fields) {
       if (known.has(f)) continue;
+      if (own?.has(f) && !beforeCall!.has(f)) continue;
       const d = offWriters.get(f);
       warn(d ? `"${s.name}" reads {${f}}, which only "${d}" writes, and "${d}" is turned off.` : `"${s.name}" reads {${f}}, which nothing before it writes.`, s.id);
     }
