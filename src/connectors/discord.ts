@@ -1,4 +1,4 @@
-import { defineConnector } from "../sdk/index.js";
+import { defineConnector, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
 import { webhookBody } from "./webhook.js";
 
@@ -11,6 +11,22 @@ import { webhookBody } from "./webhook.js";
  */
 
 const HOSTS = ["discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"];
+
+/** Discord's tools: every input is described, so the app can draw a form for it. */
+export function discordTools(): ToolDef[] {
+  return [
+    {
+      name: "send",
+      access: "write",
+      description: "Post a notice to the Discord channel.",
+      input: (z) =>
+        z.object({
+          text: z.string().min(1).max(20_000).describe("The message, e.g. \"Build failed on main\". Discord shows the first 2,000 characters."),
+          title: z.string().max(300).optional().describe("A heading shown in bold above the text, e.g. \"Needs you\"."),
+        }),
+    },
+  ];
+}
 
 export default defineConnector({
   kind: "connector",
@@ -47,14 +63,7 @@ export default defineConnector({
       return u;
     };
     return {
-      tools: () => [
-        {
-          name: "send",
-          access: "write",
-          description: "Post a notice to the Discord channel.",
-          input: (z) => z.object({ text: z.string().min(1).max(20_000), title: z.string().max(300).optional() }),
-        },
-      ],
+      tools: discordTools,
       async call(tool, input) {
         if (tool !== "send") throw new Error(`${ctx.name} has no tool "${tool}"`);
         const i = input as { text: string; title?: string };

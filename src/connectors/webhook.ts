@@ -1,4 +1,4 @@
-import { defineConnector } from "../sdk/index.js";
+import { defineConnector, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
 import { isPrivateHost } from "./web-search.js";
 
@@ -39,6 +39,23 @@ export function webhookBody(format: Format, text: string, title?: string, extra?
   }
 }
 
+/** The webhook's tools: every input is described, so the app can draw a form for it. */
+export function webhookTools(): ToolDef[] {
+  return [
+    {
+      name: "send",
+      access: "write",
+      description: "Post a message to the webhook.",
+      input: (z) =>
+        z.object({
+          text: z.string().min(1).max(20_000).describe("The message, e.g. \"Build failed on main\"."),
+          title: z.string().max(300).optional().describe("A heading shown above the text, e.g. \"Needs you\"."),
+          data: z.record(z.string(), z.unknown()).optional().describe("Extra names and values sent with the message, e.g. severity = high. Used by the Other service only."),
+        }),
+    },
+  ];
+}
+
 export default defineConnector({
   kind: "connector",
   type: "webhook",
@@ -67,14 +84,7 @@ export default defineConnector({
   create(ctx) {
     const cfg = ctx.config as { format: Format; allowPrivate: boolean };
     return {
-      tools: () => [
-        {
-          name: "send",
-          access: "write",
-          description: "Post a message to the webhook.",
-          input: (z) => z.object({ text: z.string().min(1).max(20_000), title: z.string().max(300).optional(), data: z.record(z.string(), z.unknown()).optional() }),
-        },
-      ],
+      tools: webhookTools,
       async call(tool, input) {
         if (tool !== "send") throw new Error(`${ctx.name} has no tool "${tool}"`);
         const i = input as { text: string; title?: string; data?: Record<string, unknown> };

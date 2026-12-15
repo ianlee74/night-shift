@@ -145,3 +145,56 @@ export function walkFields(schema: JsonSchema, visit: (path: string, s: JsonSche
     if (w === "rows" && f.items) walkFields(f.items, visit, `${p}[]`);
   }
 }
+
+// ───────────── tool inputs ─────────────
+
+/** Whether a field gets the "optional" tag: not required (or has a default), and not a switch, check group or group. */
+export function isOptional(name: string, schema: JsonSchema, required: boolean): boolean {
+  const s = unwrap(schema);
+  const w = widgetOf(name, schema);
+  if (w === "toggle" || w === "checks" || w === "group") return false;
+  return !(required && s.default === undefined);
+}
+
+/** The top-level required fields (no default) whose value is missing, empty or null: their names. */
+export function missingRequired(schema: JsonSchema | null | undefined, value: unknown): string[] {
+  if (!schema) return [];
+  const s = unwrap(schema);
+  const obj = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  return (s.required ?? []).filter((k) => {
+    const p = s.properties?.[k];
+    if (p && unwrap(p).default !== undefined) return false;
+    const v = obj[k];
+    return v === undefined || v === null || v === "";
+  });
+}
+
+/** The input kept on a tool change: only the keys the schema has (`{}` for no schema or a non-object value). */
+export function keepKeys(schema: JsonSchema | null | undefined, value: unknown): Record<string, unknown> {
+  if (!schema || !value || typeof value !== "object" || Array.isArray(value)) return {};
+  const props = unwrap(schema).properties ?? {};
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([k]) => k in props));
+}
+
+/** A choice list plus a "(saved)" entry for a saved value that isn't one of the choices. */
+export function choicesWithSaved(choices: { value: unknown; label: string }[], value: unknown): { value: unknown; label: string }[] {
+  if (value === undefined || value === null || value === "" || choices.some((c) => String(c.value) === String(value))) return choices;
+  return [...choices, { value, label: `${String(value)} (saved)` }];
+}
+
+export type ToolInputView = "none" | "loading" | "error" | "missing" | "form" | "empty" | "json";
+
+/** Which state a tool's input area shows. */
+export function toolInputView(state: { loading: boolean; error?: string | null; tools?: { name: string; input?: unknown }[] | null; tool?: string }): ToolInputView {
+  if (!state.tool) return "none";
+  if (state.error) return "error";
+  if (state.loading || !state.tools) return "loading";
+  const t = state.tools.find((x) => x.name === state.tool);
+  if (!t) return "missing";
+  const input = t.input as JsonSchema | null | undefined;
+  if (!input) return "json";
+  const s = unwrap(input);
+  if (s.properties && Object.keys(s.properties).length) return "form";
+  const ap = s.additionalProperties;
+  return ap === true || (ap && typeof ap === "object") ? "json" : "empty";
+}

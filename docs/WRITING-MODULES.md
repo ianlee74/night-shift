@@ -79,6 +79,11 @@ secrets. Settings and the setup wizard both follow them.
 - `input` validates arguments and becomes the JSON Schema that AI runs see.
   - **Don't use `.transform()`** in a tool's input: JSON Schema can't represent it.
   - Use `.default()` and checks instead.
+  - **Describe every input field** with `.describe()`, with an example when the value has a format
+    (e.g. `"The issue, e.g. owner/repo#123."`). The app draws the tool's form from it (with the help
+    text, and `*` or **optional** by each field), and AI runs read it as the tool's schema. A tool
+    with no `input` gets a JSON box, and a tool that takes nothing should say so with
+    `input: (z) => z.object({})`. `test/forms.test.ts` checks every built-in tool.
 - `inputSchema` is a raw JSON Schema, for wrapping another system's tools as they are (the MCP
   connector does this).
 - Return plain JSON. Keep results small and useful to a model: map vendor fields to a few clear

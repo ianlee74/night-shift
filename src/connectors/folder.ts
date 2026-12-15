@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { defineConnector, type ConnectorImpl, type IntakeItem, type UndoHint } from "../sdk/index.js";
+import { defineConnector, type ConnectorImpl, type IntakeItem, type ToolDef, type UndoHint } from "../sdk/index.js";
 
 /**
  * Folder connector: a directory on this machine (or a shared drive).
@@ -26,6 +26,99 @@ const RESERVED = ".night-shift";
 const MAX_LIST = 2000;
 const FILE_PATTERN =
   "A file pattern, relative to the folder, with / between folders. * matches any name and ** any number of folders, e.g. *.pdf (PDFs at the top), **/*.pdf (PDFs anywhere) or inbox/** (everything in inbox).";
+
+const filePath = (z: any, what = "The file's path") => z.string().min(1).describe(`${what}, relative to the folder, e.g. reports/today.md.`).meta({ title: "Path" });
+
+/** The folder's tools: every input is described, so the app can draw a form for it. */
+export function folderTools(): ToolDef[] {
+  return [
+    {
+      name: "list",
+      access: "read",
+      description: "Lists files under a folder path (recursive), with size and modified time. Paths are relative to the connector's folder.",
+      input: (z) =>
+        z.object({
+          dir: z.string().default("").describe("The folder to list, relative to the connector's folder, e.g. inbox. Empty lists the whole folder.").meta({ title: "Folder" }),
+          glob: z.string().optional().describe("Only files matching this pattern, e.g. *.pdf or **/*.md. Empty lists every file.").meta({ title: "Pattern" }),
+        }),
+    },
+    {
+      name: "read",
+      access: "read",
+      description: "Reads a text file. Large files are cut at maxKb.",
+      input: (z) =>
+        z.object({
+          path: filePath(z),
+          maxKb: z.number().int().min(1).max(4096).default(512).describe("Where to cut a large file, in kilobytes, 1 to 4096, e.g. 512.").meta({ title: "Largest size (KB)" }),
+        }),
+    },
+    {
+      name: "write",
+      access: "write",
+      creates: { ref: "{path}" },
+      description: "Writes a text file, creating folders as needed. Replaces an existing file unless overwrite is false.",
+      input: (z) =>
+        z.object({
+          path: filePath(z, "Where to write the file"),
+          content: z.string().describe("The file's text."),
+          overwrite: z.boolean().default(true).describe("On: replace a file already there. Off: fail if there is one."),
+        }),
+    },
+    {
+      name: "append",
+      access: "write",
+      creates: { ref: "{path}" },
+      description: "Adds text to the end of a file (creating it if needed).",
+      input: (z) => z.object({ path: filePath(z, "The file to add to"), content: z.string().describe("The text to add at the end of the file.") }),
+    },
+    {
+      name: "move",
+      access: "write",
+      creates: { ref: "{to}" },
+      description: "Moves a file to another path in the folder, creating folders as needed.",
+      input: (z) =>
+        z.object({
+          from: z.string().min(1).describe("The file to move, relative to the folder, e.g. inbox/a.pdf.").meta({ title: "From" }),
+          to: z.string().min(1).describe("Where it goes, relative to the folder, e.g. done/a.pdf.").meta({ title: "To" }),
+          overwrite: z.boolean().default(false).describe("On: replace a file already at the new path. Off: fail if there is one."),
+        }),
+    },
+    {
+      name: "copy",
+      access: "write",
+      creates: { ref: "{to}" },
+      description: "Copies a file to another path in the folder, creating folders as needed.",
+      input: (z) =>
+        z.object({
+          from: z.string().min(1).describe("The file to copy, relative to the folder, e.g. inbox/a.pdf.").meta({ title: "From" }),
+          to: z.string().min(1).describe("Where the copy goes, relative to the folder, e.g. backup/a.pdf.").meta({ title: "To" }),
+          overwrite: z.boolean().default(false).describe("On: replace a file already at the new path. Off: fail if there is one."),
+        }),
+    },
+    {
+      name: "rename",
+      access: "write",
+      description: "Renames a file in place (a new file name, same folder).",
+      input: (z) => z.object({ path: filePath(z, "The file to rename"), name: z.string().min(1).describe("The new file name only, with no folder, e.g. final.md.").meta({ title: "New name" }) }),
+    },
+    {
+      name: "delete",
+      access: "write",
+      description: "Deletes a file by moving it to the folder's .night-shift/trash, so it can be recovered.",
+      input: (z) => z.object({ path: filePath(z, "The file to delete") }),
+    },
+    {
+      name: "restore",
+      access: "write",
+      description: "Puts a file back from .night-shift/trash (a deleted file, or the copy kept before a change), replacing what's at path.",
+      input: (z) =>
+        z.object({
+          backup: z.string().min(1).describe("The kept copy to put back, relative to the folder, e.g. .night-shift/trash/2026-05-01/a.md.").meta({ title: "Kept copy" }),
+          path: filePath(z, "Where to put it back"),
+        }),
+    },
+  ];
+}
 
 export interface FolderQuery {
   include?: string[];
@@ -149,66 +242,7 @@ export default defineConnector({
     };
 
     const impl: ConnectorImpl = {
-      tools: () => [
-        {
-          name: "list",
-          access: "read",
-          description: "Lists files under a folder path (recursive), with size and modified time. Paths are relative to the connector's folder.",
-          input: (z) => z.object({ dir: z.string().default(""), glob: z.string().optional() }),
-        },
-        {
-          name: "read",
-          access: "read",
-          description: "Reads a text file. Large files are cut at maxKb.",
-          input: (z) => z.object({ path: z.string().min(1), maxKb: z.number().int().min(1).max(4096).default(512) }),
-        },
-        {
-          name: "write",
-          access: "write",
-          creates: { ref: "{path}" },
-          description: "Writes a text file, creating folders as needed. Replaces an existing file unless overwrite is false.",
-          input: (z) => z.object({ path: z.string().min(1), content: z.string(), overwrite: z.boolean().default(true) }),
-        },
-        {
-          name: "append",
-          access: "write",
-          creates: { ref: "{path}" },
-          description: "Adds text to the end of a file (creating it if needed).",
-          input: (z) => z.object({ path: z.string().min(1), content: z.string() }),
-        },
-        {
-          name: "move",
-          access: "write",
-          creates: { ref: "{to}" },
-          description: "Moves a file to another path in the folder, creating folders as needed.",
-          input: (z) => z.object({ from: z.string().min(1), to: z.string().min(1), overwrite: z.boolean().default(false) }),
-        },
-        {
-          name: "copy",
-          access: "write",
-          creates: { ref: "{to}" },
-          description: "Copies a file to another path in the folder, creating folders as needed.",
-          input: (z) => z.object({ from: z.string().min(1), to: z.string().min(1), overwrite: z.boolean().default(false) }),
-        },
-        {
-          name: "rename",
-          access: "write",
-          description: "Renames a file in place (a new file name, same folder).",
-          input: (z) => z.object({ path: z.string().min(1), name: z.string().min(1) }),
-        },
-        {
-          name: "delete",
-          access: "write",
-          description: "Deletes a file by moving it to the folder's .night-shift/trash, so it can be recovered.",
-          input: (z) => z.object({ path: z.string().min(1) }),
-        },
-        {
-          name: "restore",
-          access: "write",
-          description: "Puts a file back from .night-shift/trash (a deleted file, or the copy kept before a change), replacing what's at path.",
-          input: (z) => z.object({ backup: z.string().min(1), path: z.string().min(1) }),
-        },
-      ],
+      tools: folderTools,
 
       async call(tool, input, cctx) {
         const a = input as Record<string, any>;

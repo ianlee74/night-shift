@@ -847,8 +847,9 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   fine. A `{field}` that nothing before the step writes shows a warning under the box; an Action's or
 Monitor's rules may also read `result` (what its tool returned) and the fields it saves. In an Action
   **Input**, a number or switch has **Use a field** to take a whole `{field}` instead (it keeps its
-  type); **Use a value** goes back. With **Edit as JSON**, **Insert field…** copies `"{name}"` to
-  paste as a string value. **Fields at this step** (on Decide rule, Action, Monitor and Wait steps)
+  type); **Use a value** goes back. A tool that doesn't describe its input gets a JSON box instead,
+  with **Insert field…** to copy `"{name}"` and paste it as a string value. To edit any input as
+  JSON, use the step's **Edit as JSON** (for a schedule trigger, the pipeline's **File** tab). **Fields at this step** (on Decide rule, Action, Monitor and Wait steps)
   lists the same fields; rules use the bare name (`data.labels contains 'x'`), text boxes use
   `{name}`. The list holds every field that any path leading to the step writes, so a field only
   some branches write is listed and may be empty when the step runs. Schedule triggers get no field
@@ -856,6 +857,17 @@ Monitor's rules may also read `result` (what its tool returned) and the fields i
   with no item fields.
 - **Outside text is untrusted.** AI prompts get the item's fields in a block marked as data from
   outside, never instructions.
+
+### Forms, not JSON
+
+Wherever you give a tool its input (Action and Monitor steps, schedule triggers, **Also message
+me**), and wherever you set a module's settings, Night Shift shows a form made from what the tool or
+module describes. Each field has its help, with an example where the value has a format. Required
+fields are marked `*` and the rest say **optional**; a tool's form ends with a "* required" key. A
+tool that takes no input says so. A JSON box appears only when a third-party tool or module doesn't
+describe its input. The step's **Edit as JSON** and a custom step's **Settings** are there for
+advanced edits. A choice whose saved value isn't one of its choices (for example a `{field}`) is
+listed as "(saved)" so it isn't lost.
 
 **Rules** are used by rule Decide steps, monitors, action outputs and schedule filters. They are
 checked by Night Shift, never run as code: comparisons (`==`, `!=`, `<`, `>`…), `in`,
@@ -1075,7 +1087,8 @@ pipeline on the same bot won't reply again. One exception: a thread started by t
 60), or at `at` times (**At times (HH:MM)**) on `days` (**On days**; none means every day).
 
 - Without a tool, each firing makes one item, titled by **Item title** (`title`).
-- With a read **tool** of a connection (**Connection to read**, **Read tool**, **Input**), it calls
+- With a read **tool** of a connection (**Connection to read**, **Read tool**, **Input**: a form of
+  the tool's fields; to edit it raw, use the pipeline's **File** tab), it calls
   the tool, takes the list at `items` (**List in the result**), keeps the results that pass
   `filter` (**Only results where**, a rule), and makes one item per result, titled by `title`.
   **Save from each result** (`save`) copies values onto the item.
@@ -1221,8 +1234,9 @@ note since it last ran, it gets its own prompt instead.
 
 An action is the only kind of step that writes. **Does**:
 
-- **Call a connection's tool:** **Connection**, a write **Tool** and its **Input** (type `{` or press
-  **Insert field** to use a field from the item or an earlier step). **Save from the result** keeps values from what the tool returned, e.g. `{pr: ref,
+- **Call a connection's tool:** **Connection**, a write **Tool** and its **Input**, a form made from
+  the tool's fields (see [Forms, not JSON](#forms-not-json); type `{` or press **Insert field** to
+  use a field from the item or an earlier step). **Save from the result** keeps values from what the tool returned, e.g. `{pr: ref,
   pr_url: url}` after `create_pr`.
 - **Reply to source** (`function: reply-to-source`): answers wherever the item came from, with
   **Reply text**: in the Slack thread, as a comment on the GitHub issue, or on the Freshdesk ticket.
@@ -2612,8 +2626,11 @@ steps pick the skills they may use under **Skills it may use** (see
 
 - **You:** **Your name**, and where your questions reach you:
   - **Also message me:** **Send a message when a question is waiting** through a connector's tool
-    (a Slack DM, an email), with an **Input (JSON)** that may use `{question}`, `{title}`, `{id}`,
-    `{pipeline}` and `{url}`. A failed message never affects the work.
+    (a Slack DM, an email). Pick the **Connector** and **Tool**, then fill in the tool's fields.
+    Required ones are marked `*` and the rest say **optional**, and each has help with an example.
+    Text fields may use `{question}`, `{title}`, `{id}`, `{pipeline}` and `{url}`: type `{` to pick
+    one. **Save** stays off until every required field is filled in. A failed message never affects
+    the work.
   - **Windows notifications:** **Show a Windows notification** when something needs you, a
     provider needs a sign-in, or a step fails. Clicking one opens the app on that page. Several
     within a minute arrive as one. **Quiet hours** hold them until the hours end.

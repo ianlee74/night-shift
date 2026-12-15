@@ -1,4 +1,4 @@
-import { defineConnector } from "../sdk/index.js";
+import { defineConnector, type ToolDef } from "../sdk/index.js";
 import { cleanAddress, sendMail, type Security } from "./smtp.js";
 import { isPrivateHost } from "./web-search.js";
 
@@ -24,6 +24,22 @@ interface Cfg {
   to: string[];
   subjectPrefix: string;
   allowPrivate: boolean;
+}
+
+/** Email's tools: every input is described, so the app can draw a form for it. */
+export function emailTools(): ToolDef[] {
+  return [
+    {
+      name: "send",
+      access: "write",
+      description: "Email a notice to the connector's recipients.",
+      input: (z) =>
+        z.object({
+          text: z.string().min(1).max(100_000).describe("The message body, e.g. \"Build failed on main\"."),
+          title: z.string().max(300).optional().describe("The subject line, e.g. \"Needs you\". Left empty, the first line of the text is used."),
+        }),
+    },
+  ];
 }
 
 export default defineConnector({
@@ -95,14 +111,7 @@ export default defineConnector({
       cfg.to.forEach(cleanAddress);
     };
     return {
-      tools: () => [
-        {
-          name: "send",
-          access: "write",
-          description: "Email a notice to the connector's recipients.",
-          input: (z) => z.object({ text: z.string().min(1).max(100_000), title: z.string().max(300).optional() }),
-        },
-      ],
+      tools: emailTools,
       async call(tool, input) {
         if (tool !== "send") throw new Error(`${ctx.name} has no tool "${tool}"`);
         const i = input as { text: string; title?: string };

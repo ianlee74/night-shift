@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
 import { FieldText } from "./FieldText";
 import type { FieldOffer } from "./template";
-import { applies, choicesOf, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
+import { applies, choicesOf, choicesWithSaved, isOptional, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
 import { cls } from "./lib";
 import { Toggle } from "./toggle";
 export { CheckField, Toggle } from "./toggle";
@@ -61,10 +61,16 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readon
   );
 }
 
-export function Field({ label, help, children }: { label: string; help?: ReactNode; children: ReactNode }) {
+/** The small tag a form puts after the label of a field you may leave empty. */
+const Optional = () => <span className="field-opt dim">optional</span>;
+
+export function Field({ label, help, optional, children }: { label: string; help?: ReactNode; optional?: boolean; children: ReactNode }) {
   return (
     <label className="field">
-      <span className="field-label">{label}</span>
+      <span className="field-label">
+        {label}
+        {optional && <Optional />}
+      </span>
       {children}
       {help ? <span className="field-help dim">{help}</span> : null}
     </label>
@@ -376,6 +382,7 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
   const fo = useContext(FieldOffers);
   const [forced, setForced] = useState(false);
   const label = `${labelOf(name, schema)}${required && s.default === undefined ? " *" : ""}`;
+  const optional = isOptional(name, schema, required);
   const help = schema.description ?? s.description;
   const widget = widgetOf(name, schema);
   const choices = choicesOf(s);
@@ -384,7 +391,7 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
   // A number or switch can take a whole `{field}` instead; the engine keeps the field's type.
   if (fo && (widget === "number" || widget === "toggle") && (forced || isRefString(value)))
     return (
-      <Field label={label} help={help}>
+      <Field label={label} help={help} optional={optional}>
         <FieldText value={typeof value === "string" ? value : ""} offers={fo.offers} known={fo.known} placeholder="{field}" ariaLabel={label} onChange={(v) => onChange(v === "" ? undefined : v)} />
         <button
           type="button"
@@ -413,10 +420,10 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
   switch (widget) {
     case "select":
       return (
-        <Field label={label} help={help}>
+        <Field label={label} help={help} optional={optional}>
           <select value={value === undefined || value === null ? "" : String(value)} onChange={(e) => onChange(e.target.value === "" ? undefined : choices!.find((o) => String(o.value) === e.target.value)?.value)}>
             <option value="">{placeholder ?? "Not set"}</option>
-            {choices!.map((o) => (
+            {choicesWithSaved(choices!, value).map((o) => (
               <option key={String(o.value)} value={String(o.value)}>
                 {o.label}
               </option>
@@ -457,20 +464,20 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
       if (widget === "text" && suggest === "model" && modelChoices?.hide) return null;
       if (widget === "text" && suggest === "model" && modelChoices)
         return (
-          <Field label={label} help={help}>
+          <Field label={label} help={help} optional={optional}>
             <ModelPick value={value as string | undefined} models={modelChoices.models} empty={modelChoices.empty} blank={placeholder ?? "Not set"} label={label} onChange={onChange} />
           </Field>
         );
       if (widget === "text" && settingChoices?.[suggest])
         return (
-          <Field label={label} help={help}>
+          <Field label={label} help={help} optional={optional}>
             <ChoicePick value={value as string | undefined} set={settingChoices[suggest]!} blank={placeholder ?? "Not set"} def={String(s.default ?? "")} label={label} onChange={onChange} />
             {settingChoices[suggest]!.help && <span className="field-help dim">{settingChoices[suggest]!.help}</span>}
           </Field>
         );
       if (fo)
         return (
-          <Field label={label} help={help}>
+          <Field label={label} help={help} optional={optional}>
             <FieldText
               value={(value as string) ?? ""}
               offers={fo.offers}
@@ -489,7 +496,7 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
           </Field>
         );
       return (
-        <Field label={label} help={help}>
+        <Field label={label} help={help} optional={optional}>
           {widget === "longtext" ? (
             <textarea rows={5} value={(value as string) ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
           ) : (
@@ -512,7 +519,7 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
       );
     case "number":
       return (
-        <Field label={label} help={help}>
+        <Field label={label} help={help} optional={optional}>
           <input
             type="number"
             step={typeOfS(s) === "integer" ? 1 : "any"}
@@ -526,11 +533,11 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
         </Field>
       );
     case "list":
-      return <ListField label={label} help={help} items={s.items!} value={value} fallback={s.default} onChange={onChange} />;
+      return <ListField label={label} help={help} optional={optional} items={s.items!} value={value} fallback={s.default} onChange={onChange} />;
     case "rows":
-      return <RowsField label={label} help={help} items={s.items!} value={value} onChange={onChange} />;
+      return <RowsField label={label} help={help} optional={optional} items={s.items!} value={value} onChange={onChange} />;
     case "pairs":
-      return <PairsField label={label} help={help} value={value} onChange={onChange} />;
+      return <PairsField label={label} help={help} optional={optional} value={value} onChange={onChange} />;
     case "group":
       return (
         <fieldset className="sub">
@@ -542,7 +549,9 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
     default:
       return (
         <details className="advanced">
-          <summary>{label} (advanced)</summary>
+          <summary>
+            {label} (advanced){optional && <Optional />}
+          </summary>
           {help && <p className="field-help dim">{help}</p>}
           <JsonField value={value ?? s.default ?? null} onChange={onChange} rows={4} label={label} />
         </details>
@@ -553,7 +562,7 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
 const typeOfS = (s: JsonSchema) => (Array.isArray(s.type) ? s.type.find((t) => t !== "null") : s.type);
 
 /** A list of words or numbers: one box each, with Add and Remove. */
-function ListField({ label, help, items, value, fallback, onChange }: { label: string; help?: string; items: JsonSchema; value: unknown; fallback: unknown; onChange(v: unknown): void }) {
+function ListField({ label, help, optional, items, value, fallback, onChange }: { label: string; help?: string; optional?: boolean; items: JsonSchema; value: unknown; fallback: unknown; onChange(v: unknown): void }) {
   const suggestions = useContext(Suggestions)[(items.suggest ?? unwrap(items).suggest) as string] ?? [];
   const fo = useContext(FieldOffers);
   // One value saved on its own (a tool that takes one or several) is a list of one.
@@ -566,7 +575,10 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
   const [justAdded, setJustAdded] = useState(-1);
   return (
     <fieldset className="sub">
-      <legend>{label}</legend>
+      <legend>
+        {label}
+        {optional && <Optional />}
+      </legend>
       {help && <p className="field-help dim">{help}</p>}
       {!set && list.length > 0 && <p className="field-help dim">Using the default.</p>}
       {list.map((x, i) => (
@@ -625,12 +637,15 @@ function ListField({ label, help, items, value, fallback, onChange }: { label: s
 }
 
 /** A list of things that each have their own fields (e.g. a connector's repos). */
-function RowsField({ label, help, items, value, onChange }: { label: string; help?: string; items: JsonSchema; value: unknown; onChange(v: unknown): void }) {
+function RowsField({ label, help, optional, items, value, onChange }: { label: string; help?: string; optional?: boolean; items: JsonSchema; value: unknown; onChange(v: unknown): void }) {
   const list = (Array.isArray(value) ? value : []) as unknown[];
   const one = unwrap(items).title ?? "one";
   return (
     <fieldset className="sub">
-      <legend>{label}</legend>
+      <legend>
+        {label}
+        {optional && <Optional />}
+      </legend>
       {help && <p className="field-help dim">{help}</p>}
       {list.map((x, i) => (
         <div className="card nested" key={i}>
@@ -654,12 +669,15 @@ function RowsField({ label, help, items, value, onChange }: { label: string; hel
 }
 
 /** Names with values, e.g. environment variables or headers. */
-function PairsField({ label, help, value, onChange }: { label: string; help?: string; value: unknown; onChange(v: unknown): void }) {
+function PairsField({ label, help, optional, value, onChange }: { label: string; help?: string; optional?: boolean; value: unknown; onChange(v: unknown): void }) {
   const pairs = Object.entries((value && typeof value === "object" ? value : {}) as Record<string, unknown>);
   const save = (ps: [string, unknown][]) => onChange(ps.length ? Object.fromEntries(ps) : undefined);
   return (
     <fieldset className="sub">
-      <legend>{label}</legend>
+      <legend>
+        {label}
+        {optional && <Optional />}
+      </legend>
       {help && <p className="field-help dim">{help}</p>}
       {pairs.map(([k, v], i) => (
         <div className="row" key={i}>

@@ -7,12 +7,12 @@
 export interface FieldOffer {
   name: string;
   hint: string;
-  group: "item" | "trigger" | "step";
+  group: "item" | "trigger" | "step" | "ask";
 }
 
 /** The heading of a group in the field list. */
 export function groupLabel(g: FieldOffer["group"]): string {
-  return g === "item" ? "Item" : g === "trigger" ? "From the trigger" : "From earlier steps";
+  return g === "item" ? "Item" : g === "trigger" ? "From the trigger" : g === "ask" ? "The question" : "From earlier steps";
 }
 
 const NAME = /^[A-Za-z0-9_.]*$/;
