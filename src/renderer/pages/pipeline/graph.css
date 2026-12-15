@@ -502,6 +502,21 @@
   background: color-mix(in srgb, var(--c) 5%, transparent);
   pointer-events: none;
 }
+/* The strips along a frame's border that take the pointer (Edit): drag to move the sub-pipeline. */
+.gc-frame-edge {
+  position: absolute;
+  pointer-events: none;
+}
+.gc.edit .gc-frame-edge {
+  pointer-events: auto;
+  cursor: move;
+}
+.gc-band {
+  position: absolute;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+}
 .gc-frame.sel {
   border-color: color-mix(in srgb, var(--c) 90%, transparent);
 }

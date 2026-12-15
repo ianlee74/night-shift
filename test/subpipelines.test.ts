@@ -3,7 +3,8 @@ import { flattenSubpipelines, graphHash, PipelineConfig } from "../src/core/grap
 import { checkPipeline, normalize, type CheckContext } from "../src/core/validate.js";
 import { graphOf as draftGraph } from "../src/host/designer.js";
 import { boxes } from "../src/renderer/pages/pipeline/boxes.js";
-import { autoArrange } from "../src/renderer/pages/pipeline/layout.js";
+import { FRAME_PAD, boxHeight as heightOf } from "../src/renderer/pages/pipeline/geometry.js";
+import { autoArrange, BAND_GAP } from "../src/renderer/pages/pipeline/layout.js";
 import { flatEdges, freshId, nextSubColor, SUB_COLORS, subColor, subMembers, withoutSub, type Pipeline } from "../src/renderer/pages/pipeline/types.js";
 
 /**
@@ -141,5 +142,11 @@ describe("sub-pipelines on the canvas", () => {
     const pos = autoArrange(p());
     expect(pos["on-error"]!.x).toBeLessThan(pos.sorry!.x);
     expect(pos["on-error"]!.x).toBe(pos.in!.x);
+  });
+
+  it("put each in a band below the main flow, with its frame clear of every main-flow box", () => {
+    const pos = autoArrange(p());
+    const mainBottom = Math.max(...boxes(p()).filter((b) => !b.marker && b.id !== "sorry").map((b) => pos[b.id]!.y + heightOf(b)));
+    expect(pos["on-error"]!.y).toBeGreaterThanOrEqual(mainBottom + BAND_GAP + FRAME_PAD);
   });
 });

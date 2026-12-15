@@ -11,6 +11,8 @@ import { ToolPanel } from "./pipeline/AddTools";
 import { Versions } from "./pipeline/Versions";
 import { snap } from "./pipeline/geometry";
 import { autoArrange } from "./pipeline/layout";
+import { boxes } from "./pipeline/boxes";
+import { applyMoves, selIds, selOf, withoutBoxes } from "./pipeline/selection";
 import { EdgeInspector, StepInspector, SubInspector, TriggerInspector, type InspectorCtx } from "./pipeline/Inspector";
 import { freshId, nextSubColor, outputsOf, subsOf, withoutSub, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Problem, type Step, type StepKind, type Trigger } from "./pipeline/types";
 import "./pipeline/graph.css";
@@ -127,6 +129,15 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [mode, sel, modal, p]);
 
+  // Boxes that disappear from the pipeline (deleted, or an Assistant change) leave the selection.
+  useEffect(() => {
+    if (!p || (sel?.kind !== "boxes" && sel?.kind !== "step" && sel?.kind !== "trigger" && sel?.kind !== "sub")) return;
+    const here = new Set([...p.triggers.map((t) => t.id), ...p.steps.map((s) => s.id), ...subsOf(p).map((x) => x.id)]);
+    const ids = selIds(sel);
+    if (ids.every((x) => here.has(x))) return;
+    setSel(selOf(ids.filter((x) => here.has(x)), (x) => (p.steps.some((s) => s.id === x) ? "step" : p.triggers.some((t) => t.id === x) ? "trigger" : "sub")));
+  }, [p, sel]);
+
   if (saved.error) return <Err error={saved.error} />;
   if (!p) return <Loading />;
   const update = (fn: (x: Pipeline) => Pipeline) => setDraft(fn(structuredClone(p)));
@@ -139,11 +150,11 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
       triggers: x.triggers.map((t) => (t.id === from ? { ...t, id: to } : t)),
       edges: x.edges.map((e) => ({ ...e, from: e.from === from ? to : e.from, to: e.to === from ? to : e.to })),
     }));
-    setSel((s) => (s && s.kind !== "edge" && s.id === from ? { ...s, id: to } : s));
+    setSel((s) => (s && s.kind !== "edge" && s.kind !== "boxes" && s.id === from ? { ...s, id: to } : s));
   };
   // A new box goes under the others, beside the selected one when there is one, so it's in view.
   const free = () => {
-    const at = sel && sel.kind !== "edge" ? [...p.steps, ...p.triggers].find((x) => x.id === sel.id) : undefined;
+    const at = sel && sel.kind !== "edge" && sel.kind !== "boxes" ?[...p.steps, ...p.triggers].find((x) => x.id === sel.id) : undefined;
     const ys = [...p.steps.map((s) => (s.y ?? 0) + 30 + (outputsOf(s).length + 1) * 20), ...p.triggers.map((t) => (t.y ?? 0) + 60), ...subsOf(p).map((x) => (x.y ?? 0) + 60)];
     return { x: at ? (at.x ?? 0) + W + 40 : 240, y: Math.ceil(((ys.length ? Math.max(...ys) : 0) + 40) / 10) * 10 };
   };
@@ -197,7 +208,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
         )}
         <span className="grow" />
         <div className="pc-seg" role="group" aria-label="Mode">
-          <button className={mode === "live" ? "on" : ""} onClick={() => setMode("live")} disabled={dirty} title={dirty ? "Save or discard your changes first" : "Where items are now"} data-testid="mode-live">
+          <button className={mode === "live" ? "on" : ""} onClick={() => (setMode("live"), setSel(null))} disabled={dirty} title={dirty ? "Save or discard your changes first" : "Where items are now"} data-testid="mode-live">
             Live
           </button>
           <button className={mode === "edit" ? "on" : ""} onClick={() => setMode("edit")} data-testid="mode-edit">
@@ -266,7 +277,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
           <ToolPanel
             onAdd={(kind) => (kind === "trigger" ? addTrigger() : kind === "subpipeline" ? addSub() : addStep(kind))}
             canArrange={p.steps.length > 0 || p.triggers.length >= 2}
-            arrangeTip="Lay every box out in columns, the way its lines run, with branches spread evenly and lines kept clear of the boxes. Discard undoes it."
+            arrangeTip="Lay every box out in columns, the way its lines run, with branches spread evenly, lines kept clear of the boxes and each sub-pipeline in a band of its own below. Discard undoes it."
             onArrange={() => {
               const pos = autoArrange(p);
               update((g) => ({ ...g, steps: g.steps.map((s) => ({ ...s, ...pos[s.id] })), triggers: g.triggers.map((t) => ({ ...t, ...pos[t.id] })), ...(g.subpipelines ? { subpipelines: g.subpipelines.map((x) => ({ ...x, ...pos[x.id] })) } : {}) }));
@@ -279,9 +290,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
             mode={mode}
             sel={sel}
             onSelect={setSel}
-            onMove={(nid, x, y) =>
-              update((g) => ({ ...g, steps: g.steps.map((s) => (s.id === nid ? { ...s, x, y } : s)), triggers: g.triggers.map((t) => (t.id === nid ? { ...t, x, y } : t)), ...(g.subpipelines ? { subpipelines: g.subpipelines.map((s) => (s.id === nid ? { ...s, x, y } : s)) } : {}) }))
-            }
+            onMoveMany={(moves) => update((g) => applyMoves(g, moves))}
             onDropKind={(kind, at) => (kind === "trigger" ? addTrigger(at) : kind === "subpipeline" ? addSub(at) : addStep(kind, at))}
             onNewSub={(from, at) => addSub(at, from)}
             onConnect={(e) => !p.edges.some((x) => x.from === e.from && (x.output ?? "") === (e.output ?? "") && x.to === e.to) && setEdges([...p.edges, e])}
@@ -339,6 +348,25 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
             />
           ) : sel?.kind === "edge" ? (
             <EdgeInspector edge={sel.edge} ctx={ctx} onDelete={() => (setEdges(p.edges.filter((e) => !(e.from === sel.edge.from && e.to === sel.edge.to && (e.output ?? "") === (sel.edge.output ?? "")))), setSel(null))} />
+          ) : sel?.kind === "boxes" ? (
+            <div className="stack" data-testid="multi-inspector">
+              <h3 style={{ margin: 0 }}>{sel.ids.length} boxes selected</h3>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {boxes(p)
+                  .filter((b) => sel.ids.includes(b.id))
+                  .map((b) => (
+                    <li key={b.id}>{b.title}</li>
+                  ))}
+              </ul>
+              <p className="dim small" style={{ margin: 0 }}>
+                Drag any of them to move them all. Shift-click a box to add or take it out.
+              </p>
+              {mode === "edit" && (
+                <button className="danger" onClick={() => (update((g) => withoutBoxes(g, sel.ids)), setSel(null))} data-testid="delete-boxes">
+                  Delete {sel.ids.length} boxes
+                </button>
+              )}
+            </div>
           ) : (
             <PipelineInfo p={p} edit={mode === "edit"} onChange={(patch) => update((g) => ({ ...g, ...patch }))} />
           )}

@@ -1,8 +1,14 @@
-import { HEAD, heightOf, ROW, W } from "./geometry.js";
-import { ERROR, NEEDS_YOU, outputsOf, subsOf, type Edge, type Pipeline } from "./types.js";
+import { frameOf, HEAD, heightOf, ROW, tagsWidth, W } from "./geometry.js";
+import { ERROR, NEEDS_YOU, outputsOf, subMembers, subsOf, type Edge, type Pipeline } from "./types.js";
 
 /**
  * Auto-arrange: lays a pipeline out in columns, left to right, the way its lines run.
+ *
+ * The main flow (triggers and the steps outside every sub-pipeline's frame) is laid out first. Then
+ * each sub-pipeline, in order, is laid out as a flow of its own (its marker, then the steps in its
+ * frame; a step two share goes in the first one's band) and stacked below, its frame at least
+ * BAND_GAP clear of everything above. A column is spaced to leave room for the tags on its outputs.
+ * The steps below apply to each flow.
  *
  * 1. Lines that loop back are set aside (the canvas routes them round the boxes); the rest make
  *    the columns: each box goes one column right of the furthest box that leads to it, then as far
@@ -27,6 +33,8 @@ interface Unit {
   outs: number;
   h: number;
   layer: number;
+  /** How far the tags on this box's outputs reach right of it. */
+  reach?: number;
 }
 interface Seg {
   from: number;
@@ -37,30 +45,95 @@ interface Seg {
 const portOff = (u: Unit, port: number) => (u.slot ? ROW / 2 : HEAD + port * ROW + ROW / 2);
 const entryOff = (u: Unit) => (u.slot ? ROW / 2 : HEAD + ROW / 2);
 
+/** A box to place: its outputs, whether it starts a flow (a trigger or a sub-pipeline's marker), and how far its tags reach. */
+interface Item {
+  id: string;
+  outs: number;
+  root: boolean;
+  reach: number;
+}
+interface Line {
+  from: string;
+  to: string;
+  port: number;
+}
+
+/** Space kept between a sub-pipeline's frame and everything above it. */
+export const BAND_GAP = 48;
+
 export function autoArrange(p: Pipeline): Record<string, { x: number; y: number }> {
-  const units: Unit[] = [
-    ...p.triggers.map((t) => ({ id: t.id, slot: false, outs: 1, h: heightOf(1), layer: 0 })),
-    ...p.steps.map((s) => {
-      const outs = outputsOf(s).length;
-      return { id: s.id, slot: false, outs, h: heightOf(outs), layer: 1 };
-    }),
-    // A sub-pipeline starts its own flow, like a trigger; the lines to it are hidden, so they don't count.
-    ...subsOf(p).map((x) => ({ id: x.id, slot: false, outs: 1, h: heightOf(1), layer: 0 })),
-  ];
+  const subs = subsOf(p);
+  const subIds = new Set(subs.map((x) => x.id));
+  const subName = new Map(subs.map((x) => [x.id, x.name]));
+  const stepById = new Map(p.steps.map((s) => [s.id, s]));
+  const outsOf = (id: string) => {
+    const s = stepById.get(id);
+    return s ? outputsOf(s) : [""];
+  };
+  const portOf = (e: Edge) => {
+    const s = stepById.get(e.from);
+    if (!s) return 0;
+    const outs = outputsOf(s);
+    return Math.max(0, outs.indexOf(e.output ?? outs.find((o) => o !== ERROR && o !== NEEDS_YOU) ?? ""));
+  };
+  // How far the tags on each box's outputs reach right of it (lines to a sub-pipeline show as tags).
+  const reachOf = new Map<string, number>();
+  const tagged = new Map<string, string[]>();
+  for (const e of p.edges) {
+    if (!subIds.has(e.to)) continue;
+    const k = `${e.from}:${portOf(e)}`;
+    tagged.set(k, [...(tagged.get(k) ?? []), subName.get(e.to) ?? ""]);
+  }
+  for (const [k, names] of tagged) {
+    const id = k.slice(0, k.lastIndexOf(":"));
+    reachOf.set(id, Math.max(reachOf.get(id) ?? 0, tagsWidth(names)));
+  }
+  const item = (id: string, root: boolean): Item => ({ id, outs: outsOf(id).length, root, reach: reachOf.get(id) ?? 0 });
+  const linesAmong = (ids: Set<string>): Line[] => p.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).map((e) => ({ from: e.from, to: e.to, port: portOf(e) }));
+
+  // Steps that sit in a sub-pipeline's frame; the first sub-pipeline claims one that two share.
+  const claimed = new Set<string>();
+  const bands = subs.map((x) => {
+    const mine = new Set(subMembers(p, x.id).filter((id) => !claimed.has(id)));
+    mine.forEach((id) => claimed.add(id));
+    return { sub: x, members: p.steps.filter((s) => mine.has(s.id)).map((s) => s.id) };
+  });
+
+  // The main flow: triggers and the steps that aren't in a frame.
+  const mainItems = [...p.triggers.map((t) => item(t.id, true)), ...p.steps.filter((s) => !claimed.has(s.id)).map((s) => item(s.id, false))];
+  const res: Record<string, { x: number; y: number }> = {};
+  const main = layoutFlow(mainItems, linesAmong(new Set(mainItems.map((i) => i.id))));
+  let bottom = -Infinity;
+  for (const i of mainItems) {
+    const at = main[i.id]!;
+    res[i.id] = at;
+    bottom = Math.max(bottom, at.y + heightOf(i.outs));
+  }
+  // Each sub-pipeline in a band of its own below, its frame BAND_GAP clear of what's above.
+  for (const b of bands) {
+    const items = [item(b.sub.id, true), ...b.members.map((id) => item(id, false))];
+    const at = layoutFlow(items, linesAmong(new Set(items.map((i) => i.id))));
+    const frame = frameOf(items.map((i) => ({ ...at[i.id]!, outs: outsOf(i.id) })));
+    const dy = bottom === -Infinity ? 0 : bottom + BAND_GAP - frame.y;
+    for (const i of items) res[i.id] = { x: at[i.id]!.x, y: at[i.id]!.y + dy };
+    bottom = frame.y + dy + frame.h;
+  }
+  return res;
+}
+
+/**
+ * Lays out boxes in columns by their lines (steps 1 to 4 of the header). Positions are relative to
+ * the flow's own top-left corner.
+ */
+function layoutFlow(items: Item[], lines: Line[]): Record<string, { x: number; y: number }> {
+  const units: Unit[] = items.map((it) => ({ id: it.id, slot: false, outs: it.outs, h: heightOf(it.outs), layer: it.root ? 0 : 1, reach: it.reach }));
   const n = units.length;
   if (!n) return {};
   const index = new Map(units.map((u, i) => [u.id, i]));
-  const isTrigger = (i: number) => i < p.triggers.length;
-  const isSub = (i: number) => i >= p.triggers.length + p.steps.length;
-  const port = (from: number, e: Edge) => {
-    if (isTrigger(from) || isSub(from)) return 0;
-    const outs = outputsOf(p.steps[from - p.triggers.length]!);
-    return Math.max(0, outs.indexOf(e.output ?? outs.find((o) => o !== ERROR && o !== NEEDS_YOU) ?? ""));
-  };
-  const edges = p.edges
-    .map((e) => ({ from: index.get(e.from), to: index.get(e.to), e }))
-    .filter((x): x is { from: number; to: number; e: Edge } => x.from !== undefined && x.to !== undefined && !isTrigger(x.to) && !isSub(x.to))
-    .map((x) => ({ from: x.from, to: x.to, port: port(x.from, x.e) }))
+  const isRoot = (i: number) => items[i]!.root;
+  const edges = lines
+    .map((l) => ({ from: index.get(l.from), to: index.get(l.to), port: l.port }))
+    .filter((x): x is { from: number; to: number; port: number } => x.from !== undefined && x.to !== undefined && !isRoot(x.to))
     .sort((a, b) => a.from - b.from || a.port - b.port);
 
   // 1. Set loops aside: a line to a box still being walked from is a back line.
@@ -92,7 +165,7 @@ export function autoArrange(p: Pipeline): Record<string, { x: number; y: number 
     order.push(i);
     for (const t of outs[i]!) if (--deg[t]! === 0) queue.push(t);
   }
-  const layer: number[] = units.map((_, i) => (isTrigger(i) || isSub(i) ? 0 : 1));
+  const layer: number[] = units.map((_, i) => (isRoot(i) ? 0 : 1));
   for (const i of order) for (const t of outs[i]!) layer[t] = Math.max(layer[t]!, layer[i]! + 1);
   for (const i of [...order].reverse()) {
     if (!outs[i]!.length) continue;
@@ -215,7 +288,13 @@ export function autoArrange(p: Pipeline): Record<string, { x: number; y: number 
 
   const minY = Math.min(...units.map((_, i) => top[i]!));
   const minL = Math.min(...units.map((u) => u.layer));
+  // Columns: each is W wide, then 80 clear, or more when the tags on its outputs reach further.
+  const colX = new Map<number, number>([[minL, 0]]);
+  for (let l = minL; l < depth; l++) {
+    const reach = Math.max(0, ...units.filter((u) => u.layer === l && !u.slot).map((u) => u.reach ?? 0));
+    colX.set(l + 1, colX.get(l)! + W + (reach > 0 ? Math.max(80, reach + 24) : 80));
+  }
   const res: Record<string, { x: number; y: number }> = {};
-  for (let i = 0; i < n; i++) res[units[i]!.id] = { x: (units[i]!.layer - minL) * COL, y: Math.round(top[i]! - minY) };
+  for (let i = 0; i < n; i++) res[units[i]!.id] = { x: colX.get(units[i]!.layer)!, y: Math.round(top[i]! - minY) };
   return res;
 }

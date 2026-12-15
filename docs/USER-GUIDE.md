@@ -613,12 +613,19 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   one for its name and what it does), and **»** opens it again; Night Shift remembers which you
   chose. The panel only shows in Edit.
 - **Move** a box by dragging it from anywhere on it except its output dots (dragging a dot draws a line). A click without dragging only selects it.
+- **Select several** with **Shift-click** or **Ctrl-click** (**⌘-click** on a Mac), which adds a
+  box or takes it out, or by **Shift-dragging** a rectangle on an empty part of the canvas: every
+  box it touches is added. Drag any selected box to move them all; they keep their places
+  relative to each other, and the move is one change to the draft. The inspector shows
+  **N boxes selected**, their names and **Delete N boxes**. A plain drag on empty canvas still
+  scrolls it.
 - **Auto-arrange** (at the bottom of the Add panel) lays every box out for you: in columns left to right
   the way the lines run, each column ordered so as few lines cross as it can, and each box lined up
   with the outputs that lead to it, so a chain of steps sits in a straight row, a step's branches
   spread evenly either side of it, and lines run straight where they can. A line that skips a column gets a gap of its own, and lines that
   loop back go round the boxes. It changes only where the boxes are, in the draft: **Discard**
-  undoes it, **Save** keeps it.
+  undoes it, **Save** keeps it. Each sub-pipeline gets a band of its own below the main flow, with
+  space round its frame, and columns are spaced so the tags on outputs don't reach the next column.
 - **Draw a line** by dragging from an output's dot onto a step, or onto a sub-pipeline's marker to
   send the output there. Let go on an empty part of the canvas and a small menu, **Send to a
   sub-pipeline**, lists the sub-pipelines and **New sub-pipeline…**. Select a line to see it or
@@ -663,7 +670,9 @@ a **Remind me** sub-pipeline, for example.
   appears as a colored arrow named **Sub-pipeline** (numbered if that name is taken), with the
   number of outputs sent to it after its name. Draw a line from the arrow's point to the first step
   of the sub-pipeline. A dashed frame in the same color, titled **Sub-pipeline ·** *name*, goes
-  round the arrow and the steps it leads to (steps the main flow also reaches stay outside it).
+  round the arrow and the steps it leads to (steps the main flow also reaches stay outside it). **Drag the frame's border** to move the marker and every step in the frame
+  together. Pressing the border also selects the sub-pipeline. Shift-click the border to add the
+  whole sub-pipeline to a selection of several boxes.
 - **Send an output to it** by dragging the output's dot onto the marker, or onto an empty part of the
   canvas and picking it from **Send to a sub-pipeline** (**New sub-pipeline…** there makes one and
   sends the output to it). In the inspector, a step's **Where it goes** lists sub-pipelines under
@@ -686,8 +695,9 @@ a **Remind me** sub-pipeline, for example.
   again, so nothing changes about where items go.
 - In **Live**, each tag shows how many items took it in the last day, and the arrow shows the total
   after its name (in place of the number of outputs sent to it).
-- **Auto-arrange** puts a sub-pipeline in the first column, like a trigger, with its steps to the
-  right of it.
+- **Auto-arrange** lays the main flow out first, then puts each sub-pipeline in a band of its own
+  below it: the marker at the left edge, its steps to the right, and space round its frame. A
+  step in two sub-pipelines goes in the first one's band.
 - A sub-pipeline belongs to one pipeline: there's no sending items to another pipeline's.
 
 ### Versions

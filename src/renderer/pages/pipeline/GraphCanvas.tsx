@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 
 import { cls, useNow } from "../../lib";
 import { countdown } from "./countdown";
 import { PILL_TONE, pillTip } from "./live-tip";
-import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
+import { boxHeight as heightOf, frameOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
+import { boxesIn, frameIds, moveBy, selIds, selOf, toggle, type Sel } from "./selection";
 import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, subColor, subMembers, subsOf, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import { boxes, type Box } from "./boxes";
 import "./graph.css";
@@ -19,20 +20,26 @@ import "./graph.css";
  * it isn't drawn: its output shows a tag with the sub-pipeline's name instead, and selecting the
  * sub-pipeline shows those hidden lines dashed. A line dropped on empty canvas offers the
  * sub-pipelines to send it to.
+ *
+ * Edit mode selects several boxes (Shift/Ctrl/⌘-click, or Shift-drag a rectangle on empty canvas) and
+ * drags them as one, keeping their spacing (selection.ts); dragging a frame's border moves the
+ * sub-pipeline's marker and every step in the frame. A drag reports once, on release (`onMoveMany`).
  */
 
 export { W };
 const PAD = 40;
 
-export type Sel = { kind: "step" | "trigger" | "sub"; id: string } | { kind: "edge"; edge: Edge } | null;
+export type { Sel };
 
+type Kind = "step" | "trigger" | "sub";
 
 export interface CanvasProps {
   pipeline: Pipeline;
   mode: "edit" | "live";
   sel: Sel;
   onSelect(s: Sel): void;
-  onMove?(id: string, x: number, y: number): void;
+  /** Edit: boxes dragged to new places (one call, when the drag ends). */
+  onMoveMany?(moves: Record<string, { x: number; y: number }>): void;
   onConnect?(e: Edge): void;
   /** Edit: a kind dragged from the Add panel was dropped here (top-left corner at `at`). */
   onDropKind?(kind: StepKind | "trigger" | "subpipeline", at: { x: number; y: number }): void;
@@ -53,7 +60,7 @@ export interface CanvasProps {
 const DRAG_TYPE = "application/x-ns-kind";
 const KINDS = new Set<string>([...STEP_KINDS.map((k) => k.kind), "trigger", "subpipeline"]);
 
-export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, onDropKind, onNewSub, live, lines, flagged, clocks, liveItems }: CanvasProps) {
+export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConnect, onDropKind, onNewSub, live, lines, flagged, clocks, liveItems }: CanvasProps) {
   const pill = (id: string, status: string, n: number | undefined, text: string, tone?: string) => {
     if (!n) return null;
     const label = `${n} ${text}`;
@@ -64,7 +71,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
     );
   };
   const all = boxes(pipeline);
-  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; x: number; y: number; sx: number; sy: number; moved: boolean } | null>(null);
+  // A group drag: the boxes moving, the one grabbed (the others follow it by the same snapped step),
+  // where its top-left is now, and (pressed on one of several selected) the box to select if it's only a click.
+  const [drag, setDrag] = useState<{ ids: string[]; grabbed: string; dx: number; dy: number; to: { x: number; y: number }; sx: number; sy: number; moved: boolean; collapse?: string } | null>(null);
+  // A selection rectangle (Shift-drag on empty canvas), in canvas coordinates.
+  const [band, setBand] = useState<{ x1: number; y1: number; x2: number; y2: number; sx: number; sy: number; moved: boolean } | null>(null);
   const [wire, setWire] = useState<{ from: string; output: string; x1: number; y1: number; x2: number; y2: number } | null>(null);
   // Panning: dragging the empty canvas (or with the middle button anywhere) scrolls it.
   const [pan, setPan] = useState<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
@@ -73,7 +84,10 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
   // A line dropped on empty canvas: where, and the sub-pipelines it could go to.
   const [picker, setPicker] = useState<{ from: string; output?: string; x: number; y: number } | null>(null);
-  const at = (b: Box) => (drag?.id === b.id ? { ...b, x: drag.x, y: drag.y } : b);
+  const moves = drag?.moved ? moveBy(all, drag.ids, drag.grabbed, drag.to) : {};
+  const at = (b: Box) => (moves[b.id] ? { ...b, ...moves[b.id] } : b);
+  const kindOf = (id: string): Kind => (all.find((b) => b.id === id)?.trigger ? "trigger" : all.find((b) => b.id === id)?.marker ? "sub" : "step");
+  const selected = new Set(selIds(sel));
   const shown = all.map(at);
   const subs = subsOf(pipeline);
   const subIds = new Set(subs.map((x) => x.id));
@@ -126,11 +140,9 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   const frames = subs.flatMap((x) => {
     const members = [x.id, ...subMembers(pipeline, x.id)].map((id) => byId.get(id)).filter((b): b is Box => !!b);
     if (!members.length) return [];
-    const x0 = Math.min(...members.map((b) => b.x)) - 16;
-    const y0 = Math.min(...members.map((b) => b.y)) - 34;
-    const x1 = Math.max(...members.map((b) => b.x + W)) + 16;
-    const y1 = Math.max(...members.map((b) => b.y + heightOf(b))) + 16;
-    return [{ id: x.id, name: x.name, color: subColor(pipeline, x.id), x: x0, y: y0, w: x1 - x0, h: y1 - y0 }];
+    // Highlighted too when all of it is in a selection of several boxes.
+    const whole = sel?.kind === "boxes" && members.every((b) => sel.ids.includes(b.id));
+    return [{ id: x.id, name: x.name, color: subColor(pipeline, x.id), whole, ...frameOf(members) }];
   });
 
   const point = (e: { clientX: number; clientY: number }) => {
@@ -138,12 +150,34 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
     return { x: e.clientX - r.left + ref.current!.scrollLeft - ox, y: e.clientY - r.top + ref.current!.scrollTop - oy };
   };
 
-  const startDrag = (b: Box, e: RPointerEvent) => {
-    if (mode !== "edit" || e.button !== 0) return;
-    if ((e.target as Element).closest?.(".gc-dot")) return;
+  const startDrag = (b: Box, e: RPointerEvent, ids: string[], collapse?: string) => {
     const p = point(e);
-    setDrag({ id: b.id, dx: p.x - b.x, dy: p.y - b.y, x: b.x, y: b.y, sx: e.clientX, sy: e.clientY, moved: false });
+    setDrag({ ids, grabbed: b.id, dx: p.x - b.x, dy: p.y - b.y, to: { x: b.x, y: b.y }, sx: e.clientX, sy: e.clientY, moved: false, collapse });
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+  const modifier = (e: RPointerEvent) => e.shiftKey || e.ctrlKey || e.metaKey;
+  /** Pressing a box: select it (or, in Edit, add it to or take it out of the selection with Shift/Ctrl/⌘) and start moving it, with the rest of a selection it's in. */
+  const pressBox = (b: Box, e: RPointerEvent) => {
+    e.stopPropagation();
+    setPicker(null);
+    const own: Sel = { kind: kindOf(b.id), id: b.id };
+    if (mode !== "edit" || e.button !== 0) return onSelect(own);
+    if ((e.target as Element).closest?.(".gc-dot")) return;
+    if (modifier(e)) return onSelect(toggle(sel, [b.id], kindOf));
+    const group = sel?.kind === "boxes" && sel.ids.includes(b.id) ? sel.ids : null;
+    if (!group) onSelect(own);
+    startDrag(b, e, group ?? [b.id], group ? b.id : undefined);
+  };
+  /** Pressing a sub-pipeline's frame border: select it and move the marker and its steps together. */
+  const pressFrame = (id: string, e: RPointerEvent) => {
+    if (mode !== "edit" || e.button !== 0) return;
+    e.stopPropagation();
+    setPicker(null);
+    const ids = frameIds(pipeline, id).filter((x) => all.some((b) => b.id === x));
+    if (modifier(e)) return onSelect(toggle(sel, ids, kindOf));
+    onSelect({ kind: "sub", id });
+    const marker = all.find((b) => b.id === id);
+    if (marker) startDrag(marker, e, ids);
   };
   const startWire = (b: Box, output: string, i: number, e: RPointerEvent) => {
     if (mode !== "edit" || e.button !== 0) return;
@@ -158,6 +192,13 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
     e.preventDefault();
     setPicker(null);
     const el = ref.current!;
+    if (e.button === 0 && e.shiftKey && mode === "edit") {
+      // Shift-drag on the empty canvas draws a selection rectangle.
+      const p = point(e);
+      setBand({ x1: p.x, y1: p.y, x2: p.x, y2: p.y, sx: e.clientX, sy: e.clientY, moved: false });
+      el.setPointerCapture(e.pointerId);
+      return;
+    }
     setPan({ x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false });
     el.setPointerCapture(e.pointerId);
   };
@@ -169,10 +210,14 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
       ref.current!.scrollLeft = pan.left - dx;
       ref.current!.scrollTop = pan.top - dy;
       if (!pan.moved) setPan({ ...pan, moved: true });
+    } else if (band) {
+      if (!band.moved && Math.abs(e.clientX - band.sx) + Math.abs(e.clientY - band.sy) < 4) return;
+      const p = point(e);
+      setBand({ ...band, x2: p.x, y2: p.y, moved: true });
     } else if (drag) {
       if (!drag.moved && Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) < 4) return;
       const p = point(e);
-      setDrag({ ...drag, moved: true, x: Math.round((p.x - drag.dx) / 10) * 10, y: Math.round((p.y - drag.dy) / 10) * 10 });
+      setDrag({ ...drag, moved: true, to: { x: p.x - drag.dx, y: p.y - drag.dy } });
     } else if (wire) {
       const p = point(e);
       setWire({ ...wire, x2: p.x, y2: p.y });
@@ -183,9 +228,20 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
       // A click on the empty canvas (no drag) clears the selection.
       if (!pan.moved && e.button === 0) onSelect(null);
       setPan(null);
+    } else if (band) {
+      if (band.moved) {
+        const hit = boxesIn(shown, { x: Math.min(band.x1, band.x2), y: Math.min(band.y1, band.y2), w: Math.abs(band.x2 - band.x1), h: Math.abs(band.y2 - band.y1) });
+        if (hit.length) onSelect(selOf([...selIds(sel), ...hit], kindOf));
+      }
+      setBand(null);
     } else if (drag) {
-      const b = all.find((x) => x.id === drag.id)!;
-      if (drag.moved && (drag.x !== b.x || drag.y !== b.y)) onMove?.(drag.id, drag.x, drag.y);
+      if (drag.moved) {
+        const changed = Object.entries(moves).filter(([id, m]) => {
+          const b = all.find((x) => x.id === id);
+          return b && (b.x !== m.x || b.y !== m.y);
+        });
+        if (changed.length) onMoveMany?.(Object.fromEntries(changed));
+      } else if (drag.collapse) onSelect({ kind: kindOf(drag.collapse), id: drag.collapse });
       setDrag(null);
     } else if (wire) {
       const el = document.elementsFromPoint(e.clientX, e.clientY).find((x) => (x as HTMLElement).dataset?.node);
@@ -218,7 +274,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   };
 
   // A box that's selected (a new one, or one picked from the problems list) is scrolled into view.
-  const selId = sel && sel.kind !== "edge" ? sel.id : null;
+  const selId = sel && sel.kind !== "edge" && sel.kind !== "boxes" ? sel.id : null;
   useEffect(() => {
     if (selId) ref.current?.querySelector(`[data-testid="node-${CSS.escape(selId)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [selId, all.length]);
@@ -227,12 +283,12 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   const selEdge = sel?.kind === "edge" ? edgeKey(sel.edge) : null;
 
   return (
-    <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => (setPan(null), setDrag(null), setWire(null))} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} onDragOver={dragOver} onDragLeave={() => setGhost(null)} onDrop={drop} data-testid="graph-canvas">
+    <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => (setPan(null), setDrag(null), setBand(null), setWire(null))} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} onDragOver={dragOver} onDragLeave={() => setGhost(null)} onDrop={drop} data-testid="graph-canvas">
       <div className="gc-inner" style={{ width, height }}>
         {frames.map((f) => (
           <div
             key={f.id}
-            className={cls("gc-frame", selSub === f.id && "sel")}
+            className={cls("gc-frame", (selSub === f.id || f.whole) && "sel")}
             style={{ left: f.x + ox, top: f.y + oy, width: f.w, height: f.h, ["--c" as string]: f.color }}
             data-testid={`frame-${f.id}`}
           >
@@ -274,20 +330,35 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
           </g>
           {wire && <path d={`M ${wire.x1 + ox} ${wire.y1 + oy} L ${wire.x2 + ox} ${wire.y2 + oy}`} className="gc-wire drawing" />}
         </svg>
+        {mode === "edit" &&
+          frames.flatMap((f) => {
+            // Four strips along the dashed border take the pointer (above the lines, below the boxes); the inside still pans.
+            const T = 10;
+            const strips = [
+              { k: "t", left: f.x - T / 2, top: f.y - T / 2, width: f.w + T, height: T },
+              { k: "b", left: f.x - T / 2, top: f.y + f.h - T / 2, width: f.w + T, height: T },
+              { k: "l", left: f.x - T / 2, top: f.y - T / 2, width: T, height: f.h + T },
+              { k: "r", left: f.x + f.w - T / 2, top: f.y - T / 2, width: T, height: f.h + T },
+            ];
+            return strips.map(({ k, ...s }) => (
+              <div key={`${f.id}-${k}`} className="gc-frame-edge" style={{ ...s, left: s.left + ox, top: s.top + oy }} title="Drag to move this sub-pipeline and its steps" onPointerDown={(e) => pressFrame(f.id, e)} data-testid={`frame-edge-${f.id}-${k}`} />
+            ));
+          })}
+        {band?.moved && <div className="gc-band" style={{ left: Math.min(band.x1, band.x2) + ox, top: Math.min(band.y1, band.y2) + oy, width: Math.abs(band.x2 - band.x1), height: Math.abs(band.y2 - band.y1) }} data-testid="select-band" />}
         {ghost && <div className="gc-ghost" style={{ left: ghost.x + ox, top: ghost.y + oy, width: W, height: heightOf({ outs: [""] }) }} data-testid="drop-ghost" />}
         {shown.map((b) => {
           const counts = live?.[b.id] ?? {};
           const busy = (counts.running ?? 0) + (counts.ready ?? 0);
-          const isSel = sel && sel.kind !== "edge" && sel.id === b.id;
+          const isSel = selected.has(b.id);
           const total = b.marker && mode === "live" ? pipeline.edges.filter((e) => e.to === b.id).reduce((n, e) => n + hiddenCount(e), 0) : 0;
           return (
             <div
               key={b.id}
-              className={cls("gc-box", b.trigger && "trigger", b.marker && "marker", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", b.disabled && "off", drag?.id === b.id && drag.moved && "dragging")}
+              className={cls("gc-box", b.trigger && "trigger", b.marker && "marker", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", b.disabled && "off", moves[b.id] && "dragging")}
               style={{ left: b.x + ox, top: b.y + oy, width: W, height: heightOf(b) }}
               data-node={b.id}
               data-testid={`node-${b.id}`}
-              onPointerDown={(e) => (e.stopPropagation(), setPicker(null), onSelect({ kind: b.trigger ? "trigger" : b.marker ? "sub" : "step", id: b.id }), startDrag(b, e))}
+              onPointerDown={(e) => pressBox(b, e)}
             >
               {b.marker ? (
                 <div
