@@ -39,7 +39,8 @@ export function bypasses(p: Pipeline, all: Box[]): Edge[] {
   const key = (e: Edge) => `${e.from}\u0000${outOf(p, e)}\u0000${e.to}`;
   const seenKeys = new Set<string>();
   for (const e of p.edges) {
-    if (!isOffSkip(e.to)) continue;
+    // A line from one off skip step to the next is passed over by the first step's own bypass.
+    if (!isOffSkip(e.to) || isOffSkip(e.from)) continue;
     for (const t of ends(e.to)) {
       if (byId.get(t)?.marker) continue;
       if (t === e.from) continue;
