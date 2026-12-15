@@ -19,6 +19,7 @@ files_touched:
   - test/drain-label.test.ts
   - docs/USER-GUIDE.md
   - docs/SPEC.md
+  - docs/PIPELINE-GRAPHS.md
 ---
 
 # Spec for #259: Pause doesn't work as planned
@@ -61,13 +62,23 @@ confirmed them yet. In short:
      `ns pipeline check-now` and the Assistant's `/check`, and today it doesn't look at any hold.
      Before this change that was harmless, because what it took in was held at its first step. Now
      it would run. Give it the same hold check as `checkTrigger`: throw `holdMessage(hold)` when
-     `holdOf(p)` is non-null.
+     `holdOf(p)` is non-null. In `engine-commands.ts`, `pipeline.check-now` wraps that error in
+     `bad(...)`, as `trigger.check-now` already does, so it shows as a plain refusal and not as an
+     internal failure.
    - `pollConnector`: a check that was already under way when **Pause** was pressed must not take
-     items afterwards. After `poll` returns, read the pipeline again (`limit` already does this). If
-     `this.onHold(limit)`, pass `space = false` to every `take`. New items are then "left" at the
-     source and the cursor isn't advanced (the existing "left" path), so the first check after
-     Resume finds them again. What `take` does without space (re-reads, changes appended to items
-     already open, blocked re-checks) is unchanged.
+     items afterwards. After `poll` returns, read the pipeline again (`limit` already does this).
+     If `this.onHold(limit)` and the connector is **not** one-pass (`all` is false), pass
+     `space = false` to every `take`. New items are then "left" at the source, and the cursor isn't
+     advanced (the existing "left" path, as for **Most items at once**), so the first check after
+     Resume finds them again.
+     - `heldByLimit` returns false for a pipeline with no `maxItems`, so this raises no "Most items
+       at once" message.
+     - `leftBehind` is cleared by the next check that takes everything.
+     - A **one-pass** connector (`gateway.onePassIntake`: live intake such as Slack Socket Mode, or
+       `intake.onePass`) doesn't give an item twice. Its items, which arrived before the pause, are
+       still taken (`all || …`, as today) and drain with the rest.
+     - What `take` does without space is unchanged: re-reads, changes appended to items already
+       open, and blocked re-checks.
    - `fireSchedule`: after its awaited read tool returns, if `this.onHold` holds the pipeline again,
      return without making items. A keyed schedule finds the same rows at its next firing after
      Resume. A firing that was due during the pause, or is lost to this race, isn't replayed. This
@@ -93,8 +104,10 @@ confirmed them yet. In short:
    `Pipelines.tsx`):
    - Add `drainLabel(inFlight: number, needsYou: number): { text: string; empty: boolean }`, a pure
      function so it can be unit tested. Its labels are in `design.md`.
-   - It is shown next to **Resume** whenever the pipeline's **own** pause is on:
-     - On a row: `r.paused`, from `inFlight` and `needsYou`.
+   - It is shown next to **Resume** whenever the pipeline's **own** pause is what holds it, and the
+     pipeline is running:
+     - On a row: `r.heldBy === "pipeline" && r.running`, from `inFlight` and `needsYou`. This is not
+       `r.paused`, which is also true under Pause all, when the items are in fact held.
      - On the canvas: `live.data?.pausedBy === "pipeline"`, from `summary.active` and
        `summary.needsYou`.
 
@@ -109,9 +122,12 @@ confirmed them yet. In short:
    - the `pipeline pause` line in `src/cli/index.ts`.
 
    The exact strings are in `design.md`.
-7. **Docs.** Update `docs/USER-GUIDE.md` (the list is in `design.md`) and `docs/SPEC.md` (the
-   "Running" bullet at ~204–209 and the focus line at ~806). They must describe the intake hold
-   and step hold, the drain, and what Start now, test items and Run again do.
+7. **Docs.** Update these, so they describe the intake hold and step hold, the drain, and what
+   Start now, test items and Run again do:
+   - `docs/USER-GUIDE.md` (the list is in `design.md`);
+   - `docs/SPEC.md` (the "Running" bullet at ~204–209 and the focus line at ~806);
+   - `docs/PIPELINE-GRAPHS.md` (~302–303: "the global pause, a paused project, a paused pipeline
+     and the machine cap still apply" drops "a paused pipeline", and adds the focus).
 
 ## Non-goals
 
@@ -163,6 +179,13 @@ confirmed them yet. In short:
   again** gives the same error before anything is cancelled.
 - **Drain note at zero:** an item that has finished but is still being undone (cancel) isn't in
   flight, so it doesn't count. `inFlight` counts the `running` and `needs_you` stages only.
+- **Items stopped before a step:** an item paused before a step (**Pause before this step**, or a
+  test item before its action) stays in stage `running`. It counts under **Finishing N**, not
+  under "waiting on you". The Finishing tooltip says so (`design.md`). Telling those items apart
+  would need a paused-branch count in `runs.overview`, which is left out on purpose to keep the
+  change small.
+- **A test item made during the drain** keeps the pipeline from reading **Empty** until it ends or
+  is cancelled.
 - **Older engine without `needsYou`/`inFlight`:** the row shows no drain note.
 
 ## Tests
@@ -184,9 +207,10 @@ pipeline: action `a` then action `b`. The connector's `poll` returns a list that
    `setFocus([other])`. The item doesn't run `b`. After `setFocus(null)` it drains to done.
 5. **Pause before still applies:** `b` has `pauseBefore: true`. While paused, the item stops before
    `b` with status `paused`. `release` lets it finish.
-6. **Test item in a paused pipeline:** a test item made after Pause runs its first step and stops
-   before the action (status `paused`, reason "(a test item)"). It is not held by the pipeline
-   pause.
+6. **Test item in a paused pipeline:** a test item made after Pause reaches its first action and
+   stops before it. Its branch has status `paused`, with the reason "Paused before A (a test
+   item).", where today it stays `ready`. After `release({ branch })` and settle, it runs `a`,
+   stops again before `b`, and after a second release it ends `done`.
 7. **A check under way when paused takes nothing:** the poll is made to await a promise the test
    controls. Start the check, pause, release the poll. No new items appear, and the trigger's cursor
    is unchanged.
@@ -194,8 +218,11 @@ pipeline: action `a` then action `b`. The connector's `poll` returns a list that
 Changed:
 
 - `test/projects-engine.test.ts`:
-  - "holds a test item and a forced item" becomes "runs a test item and a forced item in a paused
-    pipeline". The test item's `stepRuns` are not empty, and it stops before the action.
+  - "holds a test item and a forced item" becomes "doesn't hold a test item in a paused pipeline".
+    Its only step, `tell`, is an action, so the test item still has no `stepRuns`. Assert instead
+    that its branch is `paused` with the reason "Paused before Tell (a test item).", and that after
+    `release` and settle it is `done` and `pw: [test] held` was sent. (Under the old code the
+    branch stays `ready`, so this assertion fails before the change.)
   - "a pipeline paused while stopped stays held when started; resume runs it" keeps its intake
     assertions, which are unchanged.
   - "takes in and starts nothing for that pipeline" becomes "takes in nothing for that pipeline".

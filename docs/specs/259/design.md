@@ -19,15 +19,16 @@ The note's title (tooltip) for each case:
 
 - **Empty**: "Paused and empty: no items are in flight. Change the pipeline now if you want, then
   Resume to take in new work."
-- **Waiting on you**: "Paused: nothing new comes in. The items left are waiting on you (Needs you,
-  Ask me or Pause before), so it won't empty until you act."
-- **Finishing**: "Paused: nothing new comes in. The N items already in it are running through to
-  the end."
+- **Waiting on you**: "Paused: nothing new comes in. The items left are in Needs you, so it won't
+  empty until you answer them."
+- **Finishing**: "Paused: nothing new comes in. The N items already in it run through to the end.
+  An item stopped before a step (Pause before, or a test item before an action) counts here until
+  you let it go on: Live shows where they are."
 
 Where it shows:
 
 - **Home and Pipelines rows** (`PipelineRows.tsx`), in the actions cell after **Resume**, only
-  when `r.paused` and `r.running`:
+  when `r.heldBy === "pipeline"` and `r.running`:
   - `<span className="small dim">`, or `small ok-text` when it is empty;
   - `data-testid="ov-drain-<id>"`.
 - **Canvas, Live mode** (`Pipelines.tsx`), after the **Resume** button, only when
@@ -113,8 +114,9 @@ show:
   reads "nothing new is taken in".
 - **~1967–1974 (When a pipeline doesn't do what you expect):**
   - "Items sit at a step" drops "paused … pipeline" from its hold list.
-  - Add: "**A paused pipeline doesn't empty:** an item is waiting on you (Needs you, Ask me, Pause
-    before). Answer or release it. The note next to Resume says how many are left."
+  - Add: "**A paused pipeline doesn't empty:** an item is waiting on you (Needs you, Ask me), or
+    is stopped before a step (Pause before, a test item before an action). Answer it, or select the
+    step in Live and let it go on. The note next to Resume says how many are left."
 - **~2962 (`ns pipeline pause`):** the comment becomes "takes in nothing new; items already in it
   finish".
 - **~2872 (`/pause`):** "Pauses everything, or one pipeline's intake / lifts the pause".

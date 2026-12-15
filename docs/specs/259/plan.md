@@ -12,14 +12,18 @@ must pass. Step 1 is the one exception: it adds tests that are meant to fail unt
    - Add `stepHold(p)`, and use it in `dispatch()` in place of `onHold(p)`.
    - Add `holdMessage(hold)`, taken from `checkTrigger`, and use it there.
 
-   Check: tests 1, 3, 4, 5 and 6 pass. In `test/projects-engine.test.ts`, "holds a test item and a
-   forced item" now fails, as expected. Rewrite it as the spec says ("runs a test item and a forced
-   item in a paused pipeline"), and rename "takes in and starts nothing for that pipeline" to "takes
-   in nothing for that pipeline".
+   Check: tests 1, 3, 4, 5 and 6 pass. In `test/projects-engine.test.ts`:
+   - Rewrite "holds a test item and a forced item" as the spec says ("doesn't hold a test item in a
+     paused pipeline": its branch is `paused` before Tell, and after `release` it is done). The
+     old assertions (`stepRuns` empty) still hold for an action-only pipeline, so they prove
+     nothing. Replace them.
+   - Rename "takes in and starts nothing for that pipeline" to "takes in nothing for that
+     pipeline".
 
 3. **Close the intake gaps** (`engine.ts`):
    - `checkNow` throws `holdMessage` when held.
-   - In `pollConnector`, `space` is false when `onHold(limit)`.
+   - `pipeline.check-now` in `src/host/engine-commands.ts` wraps the error in `bad(...)`.
+   - In `pollConnector`, `space` is false when `onHold(limit)` and the connector isn't one-pass.
    - `fireSchedule` returns before making items when it is held after its read.
    - `runAgain` throws `holdMessage` when held.
    - `cancel(id, { again: true })` checks the hold first.
@@ -55,6 +59,8 @@ must pass. Step 1 is the one exception: it adds tests that are meant to fail unt
    - `docs/SPEC.md`: the "Running" bullet (~204–209) gets the intake hold, the step hold, the
      drain, Start now and test items in a paused pipeline, and Run again and check-now being
      refused. The focus line (~806) says that focus is a step hold.
+   - `docs/PIPELINE-GRAPHS.md` (~302–303): Start now is held by the global pause, a paused
+     project, a focus and the machine cap. Drop "a paused pipeline".
 
    Check: `test/user-guide.test.ts` and `test/doc-links.test.ts` pass. Read the Pause paragraph
    once in the app's Help.
