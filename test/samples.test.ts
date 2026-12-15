@@ -26,14 +26,34 @@ const withoutMeta = (doc: any) => {
   return rest;
 };
 
+/**
+ * Samples that act without an Ask me: Folder organizer moves clear matches itself, and the SDLC set
+ * runs issues to merged pull requests on its own, held by labels (review:*, sdlc:needs-you) instead.
+ */
+const UNATTENDED = new Set(["folder-organizer", "sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset"]);
+
 describe("the sample files", () => {
   it("are bundled into samples.generated.ts", () => {
     expect(fs.readFileSync(path.join(import.meta.dirname, "..", "src", "core", "samples.generated.ts"), "utf8").replace(/\r\n/g, "\n")).toBe(generate());
     expect(SAMPLE_FILES.map((f) => f.id)).toEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".yaml")).map((f) => f.replace(/\.yaml$/, "")).sort());
   });
 
-  it("ships the eight samples, with Ask the bot last as the advanced one", () => {
-    expect(SAMPLES.map((s) => s.id)).toEqual(["folder-summarizer", "folder-organizer", "support-reply-drafts", "request-routing", "weekly-digest", "issue-to-pr", "stuck-prs", "ask-the-bot"]);
+  it("ships the thirteen samples, with Ask the bot last as the advanced one", () => {
+    expect(SAMPLES.map((s) => s.id)).toEqual([
+      "folder-summarizer",
+      "folder-organizer",
+      "support-reply-drafts",
+      "request-routing",
+      "weekly-digest",
+      "issue-to-pr",
+      "stuck-prs",
+      "sdlc-intent",
+      "sdlc-spec",
+      "sdlc-build",
+      "sdlc-mergeable",
+      "sdlc-reset",
+      "ask-the-bot",
+    ]);
     expect(SAMPLES.filter((s) => s.advanced).map((s) => s.id)).toEqual(["ask-the-bot"]);
   });
 
@@ -79,13 +99,15 @@ describe("the sample files", () => {
       const own = new Set<string>((s.doc.connectors ?? []).map((c: { id: string }) => c.id));
       const p = s.doc.pipelines[0];
       const ok = (id: unknown) => typeof id === "string" && (/^\$\{[^}]+\}$/.test(id) || own.has(id));
+      // A repo may also be the item's own (`{data.repo}`), so the pipeline works in any repo it is pointed at.
+      const okRepo = (r: unknown) => ok(r) || r === "{data.repo}";
       for (const t of p.triggers) if (t.connector) expect(ok(t.connector), `${s.id}: trigger ${t.id}`).toBe(true);
       for (const st of p.steps) {
         if (st.connector) expect(ok(st.connector), `${s.id}: ${st.id}`).toBe(true);
         for (const g of st.grants ?? []) expect(ok(g.connector), `${s.id}: ${st.id} grant`).toBe(true);
         if (st.workspace?.connector) expect(ok(st.workspace.connector), `${s.id}: ${st.id} workspace`).toBe(true);
-        if (st.workspace?.repo) expect(ok(st.workspace.repo), `${s.id}: ${st.id} repo`).toBe(true);
-        if (st.input?.repo) expect(ok(st.input.repo), `${s.id}: ${st.id} input.repo`).toBe(true);
+        if (st.workspace?.repo) expect(okRepo(st.workspace.repo), `${s.id}: ${st.id} repo`).toBe(true);
+        if (st.input?.repo) expect(okRepo(st.input.repo), `${s.id}: ${st.id} input.repo`).toBe(true);
         if (typeof st.input?.channel === "string") expect(ok(st.input.channel), `${s.id}: ${st.id} channel`).toBe(true);
       }
       for (const t of p.triggers) for (const ch of t.query?.channels ?? []) expect(ok(ch), `${s.id}: channel ${ch}`).toBe(true);
@@ -114,7 +136,7 @@ describe("the sample files", () => {
         if (seen.has(id)) return;
         seen.add(id);
         if (kind.get(id) === "ask") return;
-        if (s.id !== "folder-organizer") expect(kind.get(id), `${s.id}: ${id} is reached without an Ask me`).not.toBe("action");
+        if (!UNATTENDED.has(s.id)) expect(kind.get(id), `${s.id}: ${id} is reached without an Ask me`).not.toBe("action");
         for (const e of p.edges) if (e.from === id) walk(e.to);
       };
       for (const t of p.triggers) for (const e of p.edges) if (e.from === t.id) walk(e.to);

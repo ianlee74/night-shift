@@ -2,7 +2,7 @@
 
 export const SAMPLE_TEAMS = ["everyone", "support", "operations", "development"] as const;
 export type SampleTeam = (typeof SAMPLE_TEAMS)[number];
-export const TEAM_LABEL: Record<SampleTeam, string> = { everyone: "Everyone", support: "Support", operations: "Operations", development: "Development" };
+export const TEAM_LABEL: Record<SampleTeam, string> = { everyone: "Everyone", support: "Support", operations: "Operations", development: "Software Development" };
 
 export type SampleAccess = "read" | "branch" | "push" | "pr" | "merge";
 

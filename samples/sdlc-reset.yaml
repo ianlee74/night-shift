@@ -1,0 +1,223 @@
+nightShift: 2
+sample:
+  title: SDLC Reset
+  description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1."
+  team: development
+  order: 74
+  inputs:
+    - id: github
+      kind: connection
+      types: [ github ]
+      label: GitHub connection
+      help: The GitHub connection that reads the issues and works on their pull requests.
+    - id: repo
+      kind: repo
+      connection: github
+      access: pr
+      label: Repo
+      help: "The repo whose issues it works on, as owner/name. Add all the SDLC samples to one project with the same repo: they hand each issue on through its labels."
+    - id: label
+      kind: text
+      default: needs-triage
+      label: Label that starts it
+      help: Open issues with this label are taken in by SDLC 1 (and SDLC Reset puts it back). Use the same label in both.
+pipelines:
+  - id: sdlc-reset
+    name: SDLC Reset
+    description: "Issues labelled sdlc:reset: cancels every open item for the issue in this project (each with its own undo), closes its PR, deletes sdlc/issue-<n>, clears the stage and lock labels (review:* labels stay) and sends it back to SDLC 1 with its starting label."
+    triggers:
+      - id: issues
+        name: sdlc:reset
+        kind: connector
+        connector: ${github}
+        query: { search: 'repo:${repo} is:issue is:open label:"sdlc:reset"', sort: priority }
+        x: 0
+        y: 225
+    steps:
+      - id: cancel
+        name: Cancel its items
+        kind: action
+        description: Cancels this issue's other open items in the project, and waits until their undo has finished.
+        function: cancel-items-for-ref
+        x: 280
+        y: 225
+      - id: find-pr
+        name: Find the PR
+        kind: action
+        description: Finds a PR still open from sdlc/issue-<n> (cancelling may already have closed it).
+        rules:
+          - { if: not result.number, then: no pr }
+        outputs: [ no pr ]
+        connector: ${github}
+        tool: find_pr
+        input: { repo: "{data.repo}", branch: "sdlc/issue-{data.number}" }
+        save: { pr: ref }
+        x: 615
+        y: 237
+      - id: close-pr
+        name: Close the PR
+        kind: action
+        description: Closes the PR without merging.
+        connector: ${github}
+        tool: close_pr
+        input: { ref: "{pr}", comment: "Reset: starting over." }
+        x: 950
+        y: 290
+      - id: delete-branch
+        name: Delete the branch
+        kind: action
+        description: Deletes sdlc/issue-<n> (no force push; its commits stay reachable from the closed PR). Already gone is fine.
+        connector: ${github}
+        tool: delete_branch
+        input: { repo: "{data.repo}", branch: "sdlc/issue-{data.number}" }
+        x: 1285
+        y: 279
+      - id: clear-1
+        name: Remove stage:intent-ready
+        kind: action
+        description: Takes stage:intent-ready off.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{ref}", label: stage:intent-ready }
+        x: 1565
+        y: 504
+      - id: clear-2
+        name: Remove stage:spec-ready
+        kind: action
+        description: Takes stage:spec-ready off.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{ref}", label: stage:spec-ready }
+        x: 1565
+        y: 0
+      - id: clear-3
+        name: Remove stage:built
+        kind: action
+        description: Takes stage:built off.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{ref}", label: stage:built }
+        x: 1565
+        y: 126
+      - id: clear-4
+        name: Remove sdlc:running
+        kind: action
+        description: Takes sdlc:running off.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{ref}", label: sdlc:running }
+        x: 1565
+        y: 378
+      - id: clear-5
+        name: Remove sdlc:needs-you
+        kind: action
+        description: Takes sdlc:needs-you off.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{ref}", label: sdlc:needs-you }
+        x: 1565
+        y: 252
+      - id: say-reset
+        name: Say it was reset
+        kind: action
+        description: Comments that the issue starts over.
+        connector: ${github}
+        tool: comment
+        input:
+          ref: "{ref}"
+          body: "Reset: the pipelines' work on this issue was cancelled, its pull request closed and its branch deleted. It starts again at triage. Review labels (`review:*`) are kept."
+        x: 2180
+        y: 220
+      - id: unreset
+        name: Remove sdlc:reset
+        kind: action
+        description: Takes sdlc:reset off.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{ref}", label: sdlc:reset }
+        x: 2515
+        y: 206
+      - id: retriage
+        name: Add the starting label
+        kind: action
+        description: Sends the issue back to SDLC 1.
+        connector: ${github}
+        tool: add_labels
+        input:
+          ref: "{ref}"
+          labels: [ "${label}" ]
+        x: 2850
+        y: 199
+      - id: fail-label
+        name: Needs you
+        kind: action
+        description: Marks the issue sdlc:needs-you so no SDLC pipeline takes it until a person removes the label.
+        connector: ${github}
+        tool: add_labels
+        input:
+          ref: "{ref}"
+          labels: [ sdlc:needs-you ]
+        x: 280
+        y: 682
+      - id: fail-say
+        name: Say what failed
+        kind: action
+        description: Comments on the issue with the error, so the owner sees what stopped.
+        connector: ${github}
+        tool: comment
+        input:
+          ref: "{ref}"
+          body: |-
+            Night Shift's SDLC Reset stage stopped: a step failed after its retries.
+
+            {error}
+
+            Fix the cause, then remove `sdlc:needs-you` to let it run again.
+        x: 560
+        y: 682
+      - id: join
+        name: Join
+        kind: join
+        description: Waits until all five stage, needs-you, and running label removals finish, then passes the reset issue on to the announcement step.
+        x: 1900
+        y: 238
+    edges:
+      - { from: issues, to: cancel }
+      - { from: cancel, output: done, to: find-pr }
+      - { from: find-pr, output: done, to: close-pr }
+      - { from: find-pr, output: no pr, to: delete-branch }
+      - { from: close-pr, output: done, to: delete-branch }
+      - { from: delete-branch, output: done, to: clear-1 }
+      - { from: delete-branch, output: error, to: clear-1 }
+      - { from: say-reset, output: done, to: unreset }
+      - { from: unreset, output: done, to: retriage }
+      - { from: fail-label, output: done, to: fail-say }
+      - { from: cancel, output: error, to: sub }
+      - { from: find-pr, output: error, to: sub }
+      - { from: close-pr, output: error, to: sub }
+      - { from: clear-1, output: error, to: sub }
+      - { from: clear-2, output: error, to: sub }
+      - { from: clear-3, output: error, to: sub }
+      - { from: clear-4, output: error, to: sub }
+      - { from: clear-5, output: error, to: sub }
+      - { from: say-reset, output: error, to: sub }
+      - { from: unreset, output: error, to: sub }
+      - { from: retriage, output: error, to: sub }
+      - { from: sub, to: fail-label }
+      - { from: delete-branch, output: done, to: clear-2 }
+      - { from: clear-1, output: done, to: join }
+      - { from: delete-branch, output: done, to: clear-3 }
+      - { from: clear-2, output: done, to: join }
+      - { from: clear-3, output: done, to: join }
+      - { from: delete-branch, output: done, to: clear-5 }
+      - { from: clear-5, output: done, to: join }
+      - { from: delete-branch, output: done, to: clear-4 }
+      - { from: clear-4, output: done, to: join }
+      - { from: join, output: done, to: say-reset }
+    maxItems: 2
+    subpipelines:
+      - id: sub
+        name: Error Handler
+        color: "#ff8a7a"
+        x: 0
+        y: 682

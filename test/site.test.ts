@@ -129,13 +129,13 @@ describe("samples", () => {
 });
 
 describe("sample diagrams", () => {
-  const pl = (s: (typeof SAMPLES)[number]) => s.doc.pipelines[0] as { triggers?: any[]; steps?: any[]; edges?: { from: string; to: string }[] };
+  const pl = (s: (typeof SAMPLES)[number]) => s.doc.pipelines[0] as { triggers?: any[]; steps?: any[]; subpipelines?: any[]; edges?: { from: string; to: string }[] };
 
   it("draws one labelled diagram per page, with the file in an expander", () => {
     for (const s of SAMPLES) {
       const html = read(withRelease, `samples/${s.id}.html`);
       const p = pl(s);
-      const nodes = [...(p.triggers ?? []), ...(p.steps ?? [])];
+      const nodes = [...(p.triggers ?? []), ...(p.steps ?? []), ...(p.subpipelines ?? [])];
       const ids = new Set(nodes.map((n) => String(n.id)));
       // The header logo is an <svg> on every page too; count only the diagram.
       expect((html.match(/<svg class="diagram-svg"/g) ?? []).length, s.id).toBe(1);
@@ -156,7 +156,8 @@ describe("sample diagrams", () => {
   });
 
   it("draws every sample exactly as before it was built on the shared diagram model", () => {
-    for (const s of SAMPLES) expect(pipelineDiagram(s), s.id).toBe(pipelineDiagramBefore(s));
+    // The model before it had no sub-pipelines, so samples with one (the SDLC set) have nothing to compare with.
+    for (const s of SAMPLES.filter((x) => !pl(x).subpipelines?.length)) expect(pipelineDiagram(s), s.id).toBe(pipelineDiagramBefore(s));
   });
 
   it("leaves no two boxes overlapping", () => {
