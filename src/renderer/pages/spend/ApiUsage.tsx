@@ -3,7 +3,7 @@ import type { ApiBy, ApiUsage as ApiUsageData } from "../../../shared/ui";
 import { Empty, Err, Loading } from "../../components";
 import { csv, download, ms, useCall, useProject } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
-import { Chart, DAY, RangeBar, Stat, isoDay, rangeOf, type Range } from "./shared";
+import { Chart, DAY, RangeBar, CellTrend, Stat, isoDay, rangeOf, type Range } from "./shared";
 import "./spend.css";
 
 /**
@@ -120,11 +120,20 @@ function Body({ d, stack, setStack, by, setBy }: { d: ApiUsageData; stack: "conn
                     {b.label || <span className="dim">(none)</span>}
                     {by === "pipeline" && <ProjectTag pipeline={b.key} />}
                   </td>
-                  <td className="num">{b.calls}</td>
-                  <td className="num">{b.failed ? <span className="warn">{b.failed}</span> : ""}</td>
+                  <td className="num">
+                    {b.calls}
+                    <CellTrend cur={b.calls} prev={b.prev?.calls} compared={b.prev !== undefined} fmt={String} testId={`api-calls-trend-${b.key}`} />
+                  </td>
+                  <td className="num">
+                    {b.failed ? <span className="warn">{b.failed}</span> : ""}
+                    <CellTrend cur={b.failed} prev={b.prev?.failed} compared={b.prev !== undefined} lowerIsBetter fmt={String} testId={`api-failed-trend-${b.key}`} />
+                  </td>
                   <td className="num">{b.reads}</td>
                   <td className="num">{b.writes}</td>
-                  <td className="num">{time(b.avgMs)}</td>
+                  <td className="num">
+                    {time(b.avgMs)}
+                    <CellTrend cur={b.avgMs} prev={b.prev?.avgMs} compared={b.prev !== undefined} lowerIsBetter fmt={time} testId={`api-time-trend-${b.key}`} />
+                  </td>
                   <td className="num">{time(b.p90Ms)}</td>
                 </tr>
               ))}

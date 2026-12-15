@@ -569,6 +569,41 @@ export class Runs {
     return { inFlight, needsYou, today, avgUsd, avgMs, finished: finished.length, starts, ends };
   }
 
+  /**
+   * Average cost and run time of a finished item on the current build and on the newest earlier build
+   * that has finished items. Test items are left out. Null when there is nothing to compare.
+   */
+  versionTrend(pipeline: string) {
+    const cur = this.db.prepare("SELECT version, major, minor FROM graph_versions WHERE pipeline = ? ORDER BY version DESC LIMIT 1").get(pipeline) as
+      | { version: number; major: number; minor: number }
+      | undefined;
+    if (!cur) return null;
+    const fin = "w.pipeline = ? AND w.stage IN ('done','failed') AND w.origin_ref NOT LIKE 'test-%'";
+    const prevRow = this.db
+      .prepare(`SELECT MAX(w.graph_version) AS v FROM work w WHERE ${fin} AND w.graph_version < ? AND w.graph_version IN (SELECT version FROM graph_versions WHERE pipeline = ?)`)
+      .get(pipeline, cur.version, pipeline) as { v: number | null };
+    if (prevRow.v == null) return null;
+    const prev = this.versionRow(pipeline, prevRow.v);
+    if (!prev) return null;
+    const rows = this.db
+      .prepare(
+        `SELECT graph_version, COUNT(*) AS n, AVG(cost) AS avgUsd, AVG(ms) AS avgMs FROM (
+           SELECT w.graph_version AS graph_version,
+             (SELECT COALESCE(SUM(c.cost_usd), 0) FROM ai_calls c WHERE c.work_id = w.id) AS cost,
+             MAX(0, (SELECT COALESCE(SUM(r.ended_at - r.started_at), 0) FROM step_runs r WHERE r.work_id = w.id AND r.ended_at IS NOT NULL)) AS ms
+           FROM work w WHERE ${fin} AND w.graph_version IN (?, ?)
+         ) GROUP BY graph_version`,
+      )
+      .all(pipeline, cur.version, prev.version) as { graph_version: number; n: number; avgUsd: number; avgMs: number }[];
+    const side = (v: { version: number; major: number; minor: number }) => {
+      const r = rows.find((x) => Number(x.graph_version) === v.version);
+      return r ? { version: v.version, label: versionLabel(v), finished: Number(r.n), avgUsd: Number(r.avgUsd), avgMs: Number(r.avgMs) } : null;
+    };
+    const current = side(cur);
+    const previous = side(prev);
+    return current && previous ? { current, previous } : null;
+  }
+
   // ── analysis of the current version ──
 
   /**

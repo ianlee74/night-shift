@@ -3,7 +3,7 @@ import type { UsageBy, UsageSummary } from "../../../shared/ui";
 import { Empty, Err, Loading } from "../../components";
 import { cls, csv, download, money, tokens, useCall, useNav, useProject } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
-import { Chart, DAY, RangeBar, Stat, isoDay, rangeOf, type Range } from "./shared";
+import { CellTrend, Chart, DAY, RangeBar, Stat, isoDay, rangeOf, type Range } from "./shared";
 import "./spend.css";
 
 /**
@@ -115,11 +115,20 @@ function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; sta
                     {b.key || <span className="dim">(none)</span>}
                     {by === "pipeline" && <ProjectTag pipeline={b.key} />}
                   </td>
-                  <td className="num">{money(b.cost)}</td>
+                  <td className="num">
+                    {money(b.cost)}
+                    <CellTrend cur={b.cost} prev={b.prev?.cost} compared={b.prev !== undefined} lowerIsBetter fmt={money} testId={`usage-cost-trend-${b.key}`} />
+                  </td>
                   <td className="num dim">{b.apiEquivalent ? money(b.apiEquivalent) : ""}</td>
                   <td className="num">{tokens(b.tokens)}</td>
-                  <td className="num">{b.runs}</td>
-                  <td className="num">{money(b.avgCost)}</td>
+                  <td className="num">
+                    {b.runs}
+                    <CellTrend cur={b.runs} prev={b.prev?.runs} compared={b.prev !== undefined} fmt={String} testId={`usage-runs-trend-${b.key}`} />
+                  </td>
+                  <td className="num">
+                    {money(b.avgCost)}
+                    <CellTrend cur={b.avgCost} prev={b.prev?.avgCost} compared={b.prev !== undefined} lowerIsBetter fmt={money} testId={`usage-avg-trend-${b.key}`} />
+                  </td>
                   <td className="num">{b.unknownCost ? <span className="warn">{b.unknownCost}</span> : ""}</td>
                 </tr>
               ))}

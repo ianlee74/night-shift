@@ -404,11 +404,15 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
 
   const rows = rowsIn(from, to);
   let compare: UsageSummary["compare"] = null;
-  if (a.compare === "previous") compare = { from: from - (to - from), to: from, totals: totalsOf(rowsIn(from - (to - from), from), from - (to - from), from) };
-  else if (a.compare && typeof a.compare === "object" && Number(a.compare.to) > Number(a.compare.from)) {
+  let compareRows: UsageRow[] | null = null;
+  if (a.compare === "previous") {
+    compareRows = rowsIn(from - (to - from), from);
+    compare = { from: from - (to - from), to: from, totals: totalsOf(compareRows, from - (to - from), from) };
+  } else if (a.compare && typeof a.compare === "object" && Number(a.compare.to) > Number(a.compare.from)) {
     const cf = Number(a.compare.from);
     const ct = Number(a.compare.to);
-    compare = { from: cf, to: ct, totals: totalsOf(rowsIn(cf, ct), cf, ct) };
+    compareRows = rowsIn(cf, ct);
+    compare = { from: cf, to: ct, totals: totalsOf(compareRows, cf, ct) };
   }
 
   // ── cost over time, stacked ──
@@ -441,24 +445,38 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
   }
 
   // ── breakdown ──
-  const groups = new Map<string, UsageRow[]>();
-  for (const r of rows) {
-    const k = r[by] ?? (by === "project" ? "No project" : "(none)");
-    groups.set(k, [...(groups.get(k) ?? []), r]);
-  }
-  const breakdown = [...groups.entries()]
+  // Rows are grouped the same way for the range and for the one it is compared with.
+  const groupRows = (rs0: UsageRow[]) => {
+    const groups = new Map<string, UsageRow[]>();
+    for (const r of rs0) {
+      const k = r[by] ?? (by === "project" ? "No project" : "(none)");
+      groups.set(k, [...(groups.get(k) ?? []), r]);
+    }
+    return groups;
+  };
+  const figures = (rs: UsageRow[]) => {
+    const known = rs.filter((r) => r.cost_usd !== null);
+    const cost = known.reduce((x, r) => x + r.cost_usd!, 0);
+    return { cost, runs: rs.length, avgCost: known.length ? cost / known.length : 0, known };
+  };
+  const prevGroups = compareRows ? groupRows(compareRows) : null;
+  const breakdown = [...groupRows(rows).entries()]
     .map(([key, rs]) => {
-      const known = rs.filter((r) => r.cost_usd !== null);
-      const cost = known.reduce((x, r) => x + r.cost_usd!, 0);
-      return {
+      const { cost, known, avgCost } = figures(rs);
+      const row = {
         key,
         cost,
         apiEquivalent: known.filter((r) => r.cost_source === "api-equivalent").reduce((x, r) => x + r.cost_usd!, 0),
         unknownCost: rs.length - known.length,
         tokens: rs.reduce((x, r) => x + tokens(r), 0),
         runs: rs.length,
-        avgCost: known.length ? cost / known.length : 0,
+        avgCost,
       };
+      if (!prevGroups) return row;
+      const pr = prevGroups.get(key);
+      if (!pr) return { ...row, prev: null };
+      const f = figures(pr);
+      return { ...row, prev: { cost: f.cost, runs: f.runs, avgCost: f.avgCost } };
     })
     .sort((x, y) => y.cost - x.cost || y.runs - x.runs);
 
@@ -575,11 +593,15 @@ export function apiUsage(e: Engine, a: ApiUsageArgs): ApiUsage {
 
   const rows = rowsIn(from, to);
   let compare: ApiUsage["compare"] = null;
-  if (a.compare === "previous") compare = { from: from - (to - from), to: from, totals: totalsOf(rowsIn(from - (to - from), from)) };
-  else if (a.compare && typeof a.compare === "object" && Number(a.compare.to) > Number(a.compare.from)) {
+  let compareRows: ApiRow[] | null = null;
+  if (a.compare === "previous") {
+    compareRows = rowsIn(from - (to - from), from);
+    compare = { from: from - (to - from), to: from, totals: totalsOf(compareRows) };
+  } else if (a.compare && typeof a.compare === "object" && Number(a.compare.to) > Number(a.compare.from)) {
     const cf = Number(a.compare.from);
     const ct = Number(a.compare.to);
-    compare = { from: cf, to: ct, totals: totalsOf(rowsIn(cf, ct)) };
+    compareRows = rowsIn(cf, ct);
+    compare = { from: cf, to: ct, totals: totalsOf(compareRows) };
   }
 
   const keyOf = (r: ApiRow, what: ApiBy): string => {
@@ -623,28 +645,38 @@ export function apiUsage(e: Engine, a: ApiUsageArgs): ApiUsage {
   }
 
   // ── breakdown ──
-  const groups = new Map<string, ApiRow[]>();
-  const add = (k: string, r: ApiRow) => groups.set(k, [...(groups.get(k) ?? []), r]);
-  for (const r of rows) {
-    // A counted row can hold both outcomes: split it into its ok and failed calls, sharing its time.
-    if (by === "outcome" && !r.exact) {
-      const okN = r.n - r.failed;
-      const per = r.n ? r.ms / r.n : 0;
-      if (okN > 0) add("ok", { ...r, n: okN, failed: 0, ms: per * okN });
-      if (r.failed > 0) add("failed", { ...r, n: r.failed, ms: per * r.failed });
-      continue;
+  // The range and the one it is compared with are grouped the same way, including the outcome split.
+  const groupRows = (rs0: ApiRow[]) => {
+    const groups = new Map<string, ApiRow[]>();
+    const add = (k: string, r: ApiRow) => groups.set(k, [...(groups.get(k) ?? []), r]);
+    for (const r of rs0) {
+      // A counted row can hold both outcomes: split it into its ok and failed calls, sharing its time.
+      if (by === "outcome" && !r.exact) {
+        const okN = r.n - r.failed;
+        const per = r.n ? r.ms / r.n : 0;
+        if (okN > 0) add("ok", { ...r, n: okN, failed: 0, ms: per * okN });
+        if (r.failed > 0) add("failed", { ...r, n: r.failed, ms: per * r.failed });
+        continue;
+      }
+      add(keyOf(r, by), r);
     }
-    add(keyOf(r, by), r);
-  }
+    return groups;
+  };
+  const prevGroups = compareRows ? groupRows(compareRows) : null;
   const labelOf = (k: string) => {
     if (by === "connection") return connectors.get(k)?.name ?? `${k} (removed)`;
     if (by === "pipeline") return k === "No pipeline" ? k : (s.getConfig("pipeline", k)?.name ?? k);
     return k;
   };
-  const breakdown = [...groups.entries()]
+  const breakdown = [...groupRows(rows).entries()]
     .map(([key, rs]) => {
       const t = totalsOf(rs);
-      return { key, label: labelOf(key), calls: t.calls, failed: t.failed, reads: t.reads, writes: t.writes, avgMs: t.avgMs, p90Ms: t.p90Ms };
+      const row = { key, label: labelOf(key), calls: t.calls, failed: t.failed, reads: t.reads, writes: t.writes, avgMs: t.avgMs, p90Ms: t.p90Ms };
+      if (!prevGroups) return row;
+      const pr = prevGroups.get(key);
+      if (!pr) return { ...row, prev: null };
+      const pt = totalsOf(pr);
+      return { ...row, prev: { calls: pt.calls, failed: pt.failed, avgMs: pt.avgMs } };
     })
     .sort((x, y) => y.calls - x.calls || x.label.localeCompare(y.label));
 

@@ -3,10 +3,23 @@ import { FieldText } from "./FieldText";
 import type { FieldOffer } from "./template";
 import { applies, choicesOf, choicesWithSaved, isOptional, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
 import { cls } from "./lib";
+import { trendOf, type TrendInfo } from "../shared/trend";
 import { Toggle } from "./toggle";
 export { CheckField, Toggle } from "./toggle";
 
 /** Small shared pieces: states, dialogs, tabs, a JSON Schema form and a ranked model list. */
+
+/** A ▲/▼ after a figure comparing it with a previous one. Draws nothing for flat or unknown. */
+export function TrendArrow({ cur, prev, lowerIsBetter, flatBelowPct, title, testId }: { cur: number | null | undefined; prev: number | null | undefined; lowerIsBetter?: boolean; flatBelowPct?: number; title: (t: TrendInfo) => string; testId?: string }) {
+  const t = trendOf(cur, prev, { lowerIsBetter, flatBelowPct });
+  if (!t || t.dir === "flat") return null;
+  const text = title(t);
+  return (
+    <span className={cls("trend", t.tone)} role="img" title={text} aria-label={text} data-testid={testId}>
+      {t.dir === "up" ? "▲" : "▼"}
+    </span>
+  );
+}
 
 export function Err({ error }: { error: string | null | undefined }) {
   if (!error) return null;
