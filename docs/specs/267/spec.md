@@ -1,7 +1,7 @@
 ---
 issue: 267
 type: Feature
-risk: medium
+risk: high
 files_touched:
   - src/shared/home.ts
   - src/main/home-move.ts
@@ -37,7 +37,9 @@ The open questions in the intent were not answered; the choices below are the sp
    home was `night-shift-2` up to v2.0.8; Night Shift 1's folder is set aside on first start).
 2. **`resolveHome(dev)` stays read-only** and picks the same folder the app uses:
    `NIGHT_SHIFT_HOME` if set; else `legacyHome` if it is a real directory (not a link); else
-   `defaultHome`. The CLI keeps calling it and never moves anything.
+   `legacyHome` if `defaultHome` is a Night Shift 1 folder (not set aside yet, so `ns` never reads
+   Night Shift 1's `install-token`); else `defaultHome`. The CLI keeps calling it and never moves
+   anything.
 3. **`pipeName(home, dev)`** gives the plain name (`night-shift-<user>`, plus `-dev` for dev) when
    `home` is `defaultHome(dev)` **or** `legacyHome(dev)` (case-insensitive, resolved). Any other
    home keeps its hashed name.
@@ -53,14 +55,18 @@ The open questions in the intent were not answered; the choices below are the sp
 
 - **The program folder.** It is already `%LOCALAPPDATA%\Programs\night-shift`; `electron-builder.yml`
   and `build/installer.nsh` don't change. The installer doesn't move data.
-- **Rewriting stored paths.** Work item fields (`workspace`, `scratch`), agent session `cwd`s,
-  git worktree records and transcripts keep their old absolute paths; the link at the old path
-  keeps them working. No database migration.
+- **Rewriting stored paths.** Work item fields (`workspace`, `scratch`), item state such as a git
+  workspace's `dir`, agent session `cwd`s, git worktree records and transcripts keep their old
+  absolute paths. Code that opens them (`fs.existsSync(ws.dir)`, `workDir`, a resumed session's
+  `cwd`) works through the link. Code that builds a path from the new home and compares or pairs
+  it with a stored one (an agent's allowed folders vs. an old `cwd`) may not match; see Risks. No
+  database migration.
 - **Removing the link** later. It stays until the user deletes it (the guide says when that is safe).
 - **Importing Night Shift 1 data.** Its folder is only renamed.
 - **Homes set by `NIGHT_SHIFT_HOME`**, including the e2e and sub-home test folders. Never moved.
-- **Electron's profile** (`userData`). It is `%APPDATA%\Night Shift` for the installed app and is
-  not in the home; unchanged.
+- **Electron's profile** (`userData`). It is under `%APPDATA%` (Roaming), not in the home;
+  unchanged. (The unpackaged dev app's profile is `%APPDATA%\night-shift`, seen on the owner's
+  machine; the packaged app's is named after its product name.)
 
 ## Behaviour
 
@@ -149,8 +155,14 @@ is still read through the link and the pipe name is the same, so it connects.
   `night-shift-2` this time and retries next start.
 - **Work in flight in the dev home** (this pipeline runs from `night-shift-2-dev`): the move happens
   only when the dev app restarts. Items keep their old `workspace`/`scratch` paths; agent sessions
-  resume with their old `cwd`; git's worktree records in the checkout point at the old path. All
-  resolve through the junction. New runs use the new path.
+  resume with their old `cwd`; git's worktree records in the checkout point at the old path. These
+  open through the junction. New runs use the new path. A step that was mid-run, or one whose
+  agent's allowed folders are built from the new home while its stored `cwd` is the old path, may
+  be refused or fail; restarting that item from its step fixes it (its workspace is kept). The
+  owner should restart the dev app when no item is in flight.
+- **`ns` before the first start of the new app, with a Night Shift 1 folder at `night-shift`:**
+  `resolveHome` returns `night-shift-2` (rule in Scope 2), so `ns` reports "not running" instead of
+  using Night Shift 1's token.
 - **The user deletes the link** while old items are still in flight: those items' stored paths no
   longer exist; restarting the item re-creates its workspace under the new home.
 - **The user deletes `night-shift` later and keeps the link:** `resolveHome` sees a link at the
@@ -158,12 +170,10 @@ is still read through the link and the pipe name is the same, so it connects.
 - **A real `night-shift-2` comes back** (for example copied back by hand) while `night-shift` is a
   home: rule 3 keeps using `night-shift-2` and warns.
 - **macOS dev runs:** an unpackaged Electron's profile is `~/Library/Application Support/night-shift`
-  (from the package name), the same path as the installed home's new name on macOS. No macOS
-  installed build exists (`electron-builder.yml` builds Windows only) and a packaged app's profile
-  is `Night Shift`, so they never meet; dev uses `night-shift-dev`. Noted in a comment in
-  `home.ts`.
-- **Case-insensitive file systems** (Windows, default macOS): `night-shift-1` vs `Night Shift`
-  differ by more than case; no clash.
+  (from the package name), the same path as the installed home's new name on macOS. Dev uses
+  `night-shift-dev`, and no macOS installed build exists (`electron-builder.yml` builds Windows
+  only), so they don't meet today. Noted in a comment in `home.ts`; a future macOS build must keep
+  its profile out of the home. On Windows the profile is in Roaming and the home in Local.
 - **Uninstall** (`deleteAppDataOnUninstall: false`) leaves the home and the link, as it leaves the
   home today.
 
@@ -189,16 +199,19 @@ is still read through the link and the pipe name is the same, so it connects.
      call with the real rename moves it.
    - `ops.link` throwing → returns `night-shift`, `moved: true`, warning about the link.
    - Running `moveHome` twice is a no-op the second time (no warnings).
+   - `resolveHome` with a Night Shift 1 folder at `night-shift` and no legacy → `night-shift-2`.
    - Setting aside Night Shift 1 fails (`ops.rename` throws for it) with no legacy → returns
      `night-shift-2`, which now exists, and `resolveHome` agrees.
 2. **`test/pipe.test.ts`**: `pipeName(legacyHome(false), false)` equals
    `pipeName(defaultHome(false), false)`, and the same for dev; a temp home still gets a hashed name.
    The existing test (dev and installed pipes differ) stays.
 3. **Existing**: `test/user-guide.test.ts`, `test/doc-links.test.ts`, the skill catalog test.
-4. **By hand on Windows** (`npm run app` with a copy, not the live dev home): create
-   `%LOCALAPPDATA%\night-shift-2-dev` from a copy of a home, start the dev app, check it opens with
-   the same pipelines and items, `night-shift-2-dev` is a junction, and `npx tsx src/cli/index.ts
-   status` answers.
+4. **By hand, owner only, after merge, with the dev app idle.** The builder must not run this:
+   `%LOCALAPPDATA%\night-shift-2-dev` is the live dev home of the instance running this pipeline,
+   and with `NIGHT_SHIFT_HOME` set nothing moves. The builder never starts the unpackaged app
+   without `NIGHT_SHIFT_HOME` and relies on the `moveHome` unit tests. The owner: quit the dev app
+   with nothing in flight, start it, check it opens with the same pipelines and items,
+   `night-shift-2-dev` is a junction, and `npx tsx src/cli/index.ts status` answers.
 
 ## Risks
 
@@ -206,7 +219,11 @@ is still read through the link and the pipe name is the same, so it connects.
   own in-flight items and worktrees. The move only happens on a dev app restart, behind the lock,
   and the junction keeps stored paths working; but if the junction can't be created those items
   need a restart. The owner should restart the dev app at a quiet moment.
-- **Renaming a Night Shift 1 folder** changes another program's data path. If Night Shift 1 is
+- **Renaming a Night Shift 1 folder is the decision the owner must confirm first.** The owner's
+  machine has one (`nightshift.db` with `-wal`/`-shm`, `daemon.json`); whether Night Shift 1 still
+  runs couldn't be told from its log. If it is running it holds its database, the rename fails, and
+  Night Shift 2 stays on `night-shift-2` (safe). The alternative is to leave a Night Shift 1 folder
+  alone and stay on `night-shift-2` for good on such machines. If Night Shift 1 is
   still used, it would write its files into Night Shift 2's `night-shift` home, and the two would
   share a folder (their file names don't overlap except `install-token`). Night Shift 1 is retired,
   so this is accepted; the guide says not to run Night Shift 1 after upgrading.
@@ -215,7 +232,13 @@ is still read through the link and the pipe name is the same, so it connects.
   a legacy home exists, but on a fresh install with no legacy home Night Shift would write into it.
   Rare; accepted.
 - **Windows rename failures** from locked files are likely on a busy machine; the fallback keeps the
-  app working from the old folder, so the cost is only that the rename waits.
+  app working from the old folder, so the cost is only that the rename waits. The fallback is
+  quiet: the user only sees it in `logs/home-move.log` or by the folder's name. Accepted, since
+  nothing breaks; a notice in the app is out of scope.
+- **In-flight work across the move.** The link covers paths that are opened, not paths compared as
+  strings with ones built from the new home (agent allowed folders, sandbox rules). Affected items
+  need a restart from their step. The builder should check `scratchAccess`/`rulePath` callers and,
+  if cheap, resolve stored workspace paths with `fs.realpathSync` before use.
 - **The owner's answers may differ** from the assumed defaults (intent.md). The design keeps each
   choice local to `moveHome`, so changing one (for example refusing instead of setting Night Shift 1
   aside) is a small change.
