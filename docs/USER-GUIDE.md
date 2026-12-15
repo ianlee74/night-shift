@@ -216,7 +216,7 @@ Home (the **Overview** view) is the at-a-glance page.
     read, a usage limit, a model that disappeared, a budget past its warning level;
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
-- **Pipelines:** one row per pipeline: a dot (green running, amber paused, red stopped), its name with
+- **Pipelines:** one row per pipeline, in name order (A to Z, case ignored): a dot (green running, amber paused, red stopped), its name with
   its description under it (cut short with … where the column ends; hover for all of it) and "N problems to fix" when it
   has any, its **Start**/**Stop** and **Pause**/**Resume** buttons (Pause is disabled while stopped), a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
@@ -406,7 +406,7 @@ Everything waiting for you, across pipelines:
 
 ## Pipelines
 
-The Pipelines section lists every pipeline (the same rows as Home: a state dot, the name, the description from its info panel, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
+The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the name, the description from its info panel, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
 at the top right of the list. Click a pipeline to open its canvas.
 
 ### Making a pipeline

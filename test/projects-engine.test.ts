@@ -131,6 +131,19 @@ describe("focus (ns run --only)", () => {
     expect((await res(run, "pipeline.focus", { ids: null })).result).toEqual({ focus: null });
     expect(e.focusIds).toBeNull();
   });
+
+  it("pipeline.overview returns rows in name order, and a renamed pipeline moves", async () => {
+    const { s, run } = engine();
+    const base = s.getConfig("pipeline", "pw")!;
+    s.putConfig("pipeline", { ...base, id: "a-zed", name: "Zed" });
+    s.putConfig("pipeline", { ...base, id: "z-apple", name: "apple" });
+    const order = async () => ((await res(run, "pipeline.overview")).result as { id: string }[]).map((r) => r.id).filter((id) => id === "a-zed" || id === "z-apple");
+    expect(await order()).toEqual(["z-apple", "a-zed"]);
+    s.putConfig("pipeline", { ...s.getConfig("pipeline", "z-apple")!, name: "Zzz" });
+    expect(await order()).toEqual(["a-zed", "z-apple"]);
+    const all = ((await res(run, "pipeline.overview")).result as { id: string }[]).map((r) => r.id);
+    expect(all.slice(0, 3)).toEqual(["a-zed", "pn", "po"]);
+  });
 });
 
 describe("pausing one project", () => {
