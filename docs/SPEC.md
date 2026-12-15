@@ -739,6 +739,29 @@ pipeline schema), so the engine (git workspaces, `git-push`, `repos`, `co_author
 trigger search designer treat them alike. A pipeline moves between them by changing connection
 ids.
 
+### Pipeline requirements (Setup)
+
+What a pipeline needs on its code host (labels; GitHub issue types and Azure DevOps work item
+types):
+
+- `src/core/requirements.ts`: `requirementsOf(pipeline, connectors, projectRepos)` works the list out
+  with no network, from trigger searches (`label:`, `type:` via `qualifiers`/`reposIn` in
+  `src/shared/github-search.ts`), `add_labels`, `remove_label`, `create_issue`, `set_issue_type`, a
+  schedule's `list_issues` and `labels contains '…'` rules, plus the optional `requirements` key of
+  `PipelineConfig` (`Requirement` in `graph.ts`: `connector`, one of `label`/`issueType`, `repo?`,
+  `color?`, `description?`). `expandRows` makes one row per repo. `normalize` drops an empty list.
+- `src/shared/requirements-script.ts` (pure, also used by the window): `requirementsScript(rows,
+  "bash" | "powershell")` writes one `gh label create` per missing GitHub label with per-shell
+  single-quote escaping, and comments for what it can't create.
+- `src/host/requirements-check.ts`: `checkRequirements` reads `list_labels` / `list_issue_types`
+  once per connection and repo with `callAsOwner`, 4 at a time, and never throws for a failed read
+  (`unknown`); `setupRequirements` checks again and calls `create_label` for labels still missing on
+  GitHub.
+- Commands: `pipeline.requirements` (read), `pipeline.setup` (write); `ns pipeline requirements
+  <id> [--script bash|powershell]` and `ns pipeline setup <id> [--yes]` (y/N prompt in the CLI).
+- `create_label` (write) is in the shared code host tool list; Azure DevOps throws.
+- UI: **Setup…** (`pipeline/Setup.tsx`), and a notice after Start and after a sample import.
+
 ### Project backup
 
 `ProjectConfig.backup` (`src/core/config.ts`) keeps a project's configuration in a folder of a
@@ -893,8 +916,12 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
   risks), plugins and modules, and the local pipe. Change it in the same commit as any change to
   what those parts can do.
 
-**Home:** `%LOCALAPPDATA%\night-shift-2`, or `night-shift-2-dev` for unpackaged runs, or
-`NIGHT_SHIFT_HOME` when set. It holds:
+**Home:** `%LOCALAPPDATA%\night-shift`, or `night-shift-dev` for unpackaged runs, or
+`NIGHT_SHIFT_HOME` when set. Up to v2.0.8 the names ended in `-2`: at start (after the single-instance
+lock, never for `NIGHT_SHIFT_HOME`) `moveHome` (`src/main/home-move.ts`) renames an old home to the new
+name and leaves a link at the old one; a Night Shift 1 `night-shift` folder is renamed `night-shift-1`
+first; if anything fails the app keeps using the old folder and retries next start. `resolveHome` (used
+by the CLI) is read-only. It holds:
 - `night-shift.db` (SQLite);
 - `secrets.json` (encrypted values);
 - `modules/`, `transcripts/` and `workspaces/`;

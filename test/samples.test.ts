@@ -56,7 +56,7 @@ describe("the sample files", () => {
     expect(needs["request-routing"]).toEqual(["An AI provider", "A Slack connection"]);
     expect(needs["stuck-prs"]).toEqual(["A GitHub or Azure DevOps connection"]);
     expect(needs["weekly-digest"]).toEqual(["An AI provider", "A Slack connection"]);
-    expect(needs["issue-to-pr"]).toEqual(["An AI provider", "A GitHub connection", "A repo with its local checkout"]);
+    expect(needs["issue-to-pr"]).toEqual(["An AI provider", "A GitHub connection", "A repo with its local checkout", "Labels on the repo"]);
   });
 
   it("use ${x} only for declared questions, ask only what they use, and leave none once filled", () => {

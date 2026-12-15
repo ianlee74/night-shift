@@ -3,7 +3,9 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { requirementsScript, type RequirementRow } from "../shared/requirements-script.js";
 import { cliIsDev, pipeName, resolveHome } from "../shared/home.js";
 import { limitsLine, type LimitsEntry } from "../shared/limits.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
@@ -61,6 +63,8 @@ Usage: ns <command> [--json]
   pipeline pause|resume <id>          Pauses one pipeline's intake (items already in it finish) / lifts it
   pipeline focus <id>… | --clear      Runs only these pipelines this session (every other is held); --clear lifts it; alone: shows it
   pipeline check <id>                 Its errors and warnings
+  pipeline requirements <id> [--script bash|powershell]  What it needs set up on its code host (labels, issue types), and whether it is there; --script: the commands that make what is missing
+  pipeline setup <id> [--yes]         Makes the labels it needs that its GitHub connections don't have (asks y/N first)
   pipeline check-now <id> [--trigger id]  Checks its triggers (or one) now; its countdown starts again
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
@@ -145,7 +149,7 @@ function parse(argv: string[]) {
   const pos: string[] = [];
   const flags: Record<string, string | true> = {};
   // `--only` takes a value in `project import`, but is a switch in `ns run`.
-  const bools = new Set(["json", "all", "active", "dry-run", "plain", "detach", "until-idle", "clear", "yaml", "no-color", ...(argv[0] === "run" ? ["only"] : [])]);
+  const bools = new Set(["json", "all", "active", "dry-run", "plain", "detach", "until-idle", "clear", "yaml", "no-color", "yes", ...(argv[0] === "run" ? ["only"] : [])]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith("--")) {
@@ -170,6 +174,30 @@ async function readStdin(): Promise<string> {
   let s = "";
   for await (const c of process.stdin) s += c;
   return s.replace(/\r?\n$/, "");
+}
+
+const STATUS_TEXT: Record<string, string> = { present: "there", missing: "MISSING", unknown: "couldn't check", unresolved: "can't tell" };
+
+/** The requirements as lines of text. */
+function requirementsText(items: RequirementRow[]): string {
+  if (!items.length) return "This pipeline needs nothing set up on a code host.";
+  return items
+    .map((x) => `${(STATUS_TEXT[x.status] ?? x.status).padEnd(14)} ${x.kind === "label" ? (x.host === "azure-devops" ? "tag" : "label") : "type"}  ${x.name}  on ${x.repo ?? "(can't tell which repo)"}${x.madeOnUse ? " (made on first use)" : ""}${x.error ? `  (${x.error})` : ""}`)
+    .join("\n");
+}
+
+/** Asks y/N on the terminal. Anything but y or yes is no. */
+async function askYes(question: string): Promise<boolean> {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const answer = await new Promise<string>((resolve) => {
+      rl.once("close", () => resolve(""));
+      rl.question(question, resolve);
+    });
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
 }
 
 const CONFIG = ["pipeline", "preset", "connector", "provider", "project"];
@@ -502,6 +530,21 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       };
     if (a === "project" && b === "try-worktree") return { cmd: "project.try-worktree", args: { id: need(c, "id"), repo: need(rest[0], "repo") }, text: (r) => `${r.ok ? "It worked" : "The setup failed"} (${Math.round(r.ms / 1000)}s).${r.output ? `\n${r.output}` : ""}` };
     if (a === "pipeline" && b === "check") return { cmd: "pipeline.check", args: { id: need(c, "id") }, text: (r) => (r.length ? r.map((x: any) => `${x.level}: ${x.message}`).join("\n") : "No problems.") };
+    if (a === "pipeline" && b === "requirements") {
+      const shell = str(flags.script) ?? (flags.script === true ? (process.platform === "win32" ? "powershell" : "bash") : undefined);
+      if (shell && shell !== "bash" && shell !== "powershell") throw new Usage("--script takes bash or powershell.");
+      return {
+        cmd: "pipeline.requirements",
+        args: { id: need(c, "id") },
+        text: (r) => (shell ? requirementsScript(r.items, shell as "bash" | "powershell") : requirementsText(r.items)),
+      };
+    }
+    if (a === "pipeline" && b === "setup")
+      return {
+        cmd: "pipeline.setup",
+        args: { id: need(c, "id") },
+        text: (r) => (r.results.length ? r.results.map((x: any) => `${x.result}  ${x.name} on ${x.repo}${x.error ? `: ${x.error}` : ""}`).join("\n") : "Nothing to create."),
+      };
     if (a === "pipeline" && b === "check-now")
       return str(flags.trigger)
         ? { cmd: "trigger.check-now", args: { pipeline: need(c, "id"), trigger: str(flags.trigger) }, text: (r) => (r.started ? `Checked: ${r.new} new item(s).` : "It's already checking.") }
@@ -648,6 +691,32 @@ async function main(argv: string[]): Promise<number> {
   if (!token) {
     console.error("Night Shift isn't running (no install token yet: start the app once).");
     return EXIT.notRunning;
+  }
+  if (pos[0] === "pipeline" && pos[1] === "setup" && !flags.yes) {
+    try {
+      const look = await callPipe(pipeName(home, dev), token, "pipeline.requirements", p.args, 120_000);
+      if (!look.ok) {
+        console.error(look.error.message);
+        return EXIT.error;
+      }
+      const todo = (look.result as { items: RequirementRow[] }).items.filter((x) => x.kind === "label" && x.host === "github" && x.status === "missing" && x.repo && !x.unresolved);
+      if (!todo.length) {
+        console.log("Nothing to create.");
+        return EXIT.ok;
+      }
+      console.error(`Night Shift will create these labels:\n${todo.map((x) => `  ${x.name} on ${x.repo}`).join("\n")}`);
+      if (!(await askYes("Create them? [y/N] "))) {
+        console.error("Nothing was created.");
+        return EXIT.error;
+      }
+    } catch (e) {
+      if (e instanceof NotRunning) {
+        console.error(`${e.message} Start it with \`ns start\` or from the Start menu.`);
+        return EXIT.notRunning;
+      }
+      console.error((e as Error).message);
+      return EXIT.error;
+    }
   }
   let r: CallResult;
   try {

@@ -42,10 +42,13 @@ npm run ns -- status   # the CLI against the running dev app
 
 Data lives in one of these folders:
 
-- `%LOCALAPPDATA%\night-shift-2`: the installed app;
-- `night-shift-2-dev` for unpackaged runs (`npm run dev`, `npm run app`);
+- `%LOCALAPPDATA%\night-shift`: the installed app;
+- `night-shift-dev` for unpackaged runs (`npm run dev`, `npm run app`);
 - `NIGHT_SHIFT_HOME`, when it's set. A home set this way gets its own pipe and instance lock, so
   it runs alongside the normal app. Use a throwaway one when you experiment.
+
+Up to v2.0.8 these were `night-shift-2` and `night-shift-2-dev`. The app moves an old home to the
+new name at its next start and leaves a link at the old name (`src/main/home-move.ts`).
 
 The CLI talks to the app over a local named pipe, using the install token in that folder.
 

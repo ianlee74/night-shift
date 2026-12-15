@@ -13,6 +13,7 @@ import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js
 import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, PROJECT_LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
 import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step, type Trigger } from "../core/graph.js";
+import { checkRequirements, setupRequirements } from "./requirements-check.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import { scrub, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
@@ -224,6 +225,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
 
   /** A pipeline's problems (errors and warnings), from the graph checker. */
   const problemsOf = (p: PipelineConfig) => e.check(p);
+
+  const pipelineOf = (a: { id?: string; config?: unknown }): PipelineConfig => (a.config !== undefined ? (validate("pipeline", a.config) as PipelineConfig) : s.getConfig("pipeline", resolve("pipeline", a.id))!);
+
+  /** What the live requirements check needs: the connections, and the gateway as the owner. */
+  const requirementsDeps = (p: PipelineConfig) => {
+    const scope = s.getConfig("pipeline", p.id) ? p.id : undefined;
+    return {
+      connectors: s.listConfig("connector").map((c) => ({ id: c.id, type: c.type, enabled: c.enabled })),
+      scope,
+      call: (connector: string, tool: string, input: unknown, sc?: string) => e.gateway.callAsOwner(connector, tool, input, undefined, sc),
+    };
+  };
 
   /**
    * Imports a parsed pipeline file: its pipelines (arriving stopped, in `project`), connections and
@@ -1326,6 +1339,22 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: (a: { id?: string; config?: unknown }) => {
         const p = a.config !== undefined ? (validate("pipeline", a.config) as PipelineConfig) : s.getConfig("pipeline", resolve("pipeline", a.id))!;
         return problemsOf(p);
+      },
+    },
+    "pipeline.requirements": {
+      access: "read",
+      summary: "What a pipeline needs set up on its code host (labels, issue types) and whether it's there: {id} or {config}. Returns {items: [{kind, name, connector, host, repo, status: present|missing|unknown|unresolved, usedBy, color?, description?, error?, madeOnUse?}], canCreate}. A failed read gives unknown, never an error.",
+      run: async (a: { id?: string; config?: unknown }) => {
+        const p = pipelineOf(a);
+        return checkRequirements(p, requirementsDeps(p));
+      },
+    },
+    "pipeline.setup": {
+      access: "write",
+      summary: "Makes the labels a pipeline needs that its GitHub connections don't have yet: {id | config, labels?: [{connector, repo, name}] (only these)}. Checks again first. Returns {results: [{connector, repo, name, result: created|exists|failed, error?}]}. Issue types, Azure DevOps tags and names with item fields are never made.",
+      run: async (a: { id?: string; config?: unknown; labels?: { connector: string; repo: string; name: string }[] }) => {
+        const p = pipelineOf(a);
+        return setupRequirements(p, requirementsDeps(p), a.labels);
       },
     },
     "pipeline.start": {

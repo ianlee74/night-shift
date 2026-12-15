@@ -9,7 +9,7 @@ import { coreCommands, dispatch, type CommandTable } from "../src/host/commands.
 import { startPipeServer, tokensMatch } from "../src/host/pipe.js";
 import { openStorage } from "../src/host/storage.js";
 import { ensureToken } from "../src/host/token.js";
-import { defaultHome, pipeName } from "../src/shared/home.js";
+import { defaultHome, legacyHome, pipeName } from "../src/shared/home.js";
 import type { AppStatus } from "../src/shared/protocol.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ns2-test-"));
@@ -110,6 +110,12 @@ describe("home, pipe name and token", () => {
   it("gives a different pipe to every home and to dev", () => {
     expect(pipeName(tmp, true)).not.toBe(pipeName(path.join(tmp, "b"), true));
     expect(pipeName(defaultHome(false), false)).not.toBe(pipeName(defaultHome(true), true));
+  });
+
+  it("gives the old and new default home the same plain pipe, and a temp home a hashed one", () => {
+    expect(pipeName(legacyHome(false), false)).toBe(pipeName(defaultHome(false), false));
+    expect(pipeName(legacyHome(true), true)).toBe(pipeName(defaultHome(true), true));
+    expect(pipeName(tmp, false)).not.toBe(pipeName(defaultHome(false), false));
   });
 
   it("keeps the same token across restarts", () => {
