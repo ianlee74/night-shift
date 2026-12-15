@@ -2941,8 +2941,8 @@ ${shape}`,
     if (!FINAL.has(w.stage)) throw new Error(`#${id} is ${w.stage}; only a done, cancelled or failed item can be run again`);
     if (w.graph_version === null || !w.trigger) throw new Error(`#${id} was made by the old pipeline engine and can't be run again`);
     const p = this.mustPipeline(w.pipeline);
-    const hold = this.holdOf(p);
-    if (hold) throw new Error(this.holdMessage(hold));
+    const heldBy = this.holdOf(p);
+    if (heldBy) throw new Error(this.holdMessage(heldBy));
     const t = p.triggers.find((x) => x.id === w.trigger);
     if (!t) throw new Error(`${p.name} no longer has the trigger "${w.trigger}" that made #${id}`);
     const data = w.origin_data ? (JSON.parse(w.origin_data) as unknown) : undefined;

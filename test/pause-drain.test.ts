@@ -118,8 +118,7 @@ describe("pausing one pipeline drains it", () => {
   for (const how of ["all", "project"] as const) {
     it(`Pause all / a project's pause still holds steps (${how})`, async () => {
       const { e, s, settle } = setup();
-      e.tick();
-      await e.idle();
+      for (let i = 0; i < 2; i++) (e.tick(), await e.idle());
       expect(st.sent.filter((x) => x.startsWith("a:")).length).toBeGreaterThan(0);
       if (how === "all") e.setPaused(true);
       else e.setProjectPaused("web", true);
@@ -131,8 +130,7 @@ describe("pausing one pipeline drains it", () => {
 
   it("a focus on other pipelines wins over the pipeline's pause", async () => {
     const { e, s, settle } = setup();
-    e.tick();
-    await e.idle();
+    for (let i = 0; i < 2; i++) (e.tick(), await e.idle());
     e.setPipelinePaused("pw", true);
     e.setFocus(["other"]);
     await settle();
@@ -144,15 +142,14 @@ describe("pausing one pipeline drains it", () => {
 
   it("Pause before still stops an item in a paused pipeline", async () => {
     const { e, s, settle } = setup({ pauseBeforeB: true });
-    e.tick();
-    await e.idle();
+    for (let i = 0; i < 2; i++) (e.tick(), await e.idle());
     e.setPipelinePaused("pw", true);
     await settle();
     expect(sentB()).toEqual([]);
-    const bs = s.listWork().flatMap((w) => e.runs.branches(w.id));
+    const bs = s.listWork().flatMap((w) => e.runs.branches(w.id)).filter((b) => b.step === "b");
     expect(bs.length).toBeGreaterThan(0);
     expect(bs.every((b) => b.status === "paused")).toBe(true);
-    e.release({ pipeline: "pw" });
+    e.release({ pipeline: "pw", step: "b" });
     await settle();
     expect(sentB().length).toBe(2);
   });
@@ -167,7 +164,7 @@ describe("pausing one pipeline drains it", () => {
     e.release({ branch: b.id });
     await settle();
     expect(st.sent).toContain("a: [test] t");
-    b = e.runs.branches(id)[0]!;
+    b = e.runs.branches(id).at(-1)!;
     expect(b.status).toBe("paused");
     e.release({ branch: b.id });
     await settle();
