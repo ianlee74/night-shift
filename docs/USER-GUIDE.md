@@ -275,7 +275,9 @@ open it.
 The header shows its id, its reference in the source (a link to it, like `#204`), where it came
 from and its title. A dim line under it names its pipeline
 and project, the time it has been in its stage ("6m so far", or "waiting on you") and where each
-live branch is ("at implement (running)").
+live branch is ("at implement (running)"). Click the pipeline's name to open that pipeline on
+**Pipelines**, in Live view (as it is now, even if the item started on an older version). If the
+pipeline has been deleted, its name is plain text.
 
 A summary card holds four numbers: **Stage** (with "since" the time it entered it), **Cost** (what
 all its AI calls have cost, with the number of AI calls under it; hover for the part that is

@@ -376,6 +376,7 @@ export function Work() {
             }}
             onChanged={reloadAll}
             onOpen={(x) => (setSelected(x), setCursor(x))}
+            onOpenPipeline={(pid) => nav.go("pipelines", { id: pid })}
           />
         </aside>
       )}

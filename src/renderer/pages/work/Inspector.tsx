@@ -7,6 +7,7 @@ import { LinkedText } from "../../LinkedText";
 import { ProjectTag } from "../home/ProjectNote";
 import { NeedBlock } from "./needs";
 import { AskCard } from "./AskCard";
+import { PipelineName } from "./PipelineName";
 import { callTokens, FINAL, holdReason, type AiCall, type Detail, type PipelineLite, type Step, type StepRun } from "./types";
 import { collapseRepeats, itemCost, outsideSteps, runCost, runMs, runningTotals, runTime, stepShares, type RunGroup } from "./totals";
 import "./work.css";
@@ -97,7 +98,10 @@ export function Inspector({
   onClose,
   onChanged,
   onOpen,
+  onOpenPipeline,
 }: {
+  /** Opens a pipeline (by id) on Pipelines; without it the pipeline's name is plain text. */
+  onOpenPipeline?(id: string): void;
   id: number;
   paused: boolean;
   /** Projects paused on their own: id and name. */
@@ -198,7 +202,7 @@ export function Inspector({
       </div>
 
       <div className="row small dim wk-where">
-        <span className="wk-soft">{pipeline?.name ?? w.pipeline}</span>
+        <PipelineName id={w.pipeline} pipeline={pipeline} onOpen={onOpenPipeline} />
         <ProjectTag pipeline={w.pipeline} />
         {w.graphVersionLabel && <span data-testid="work-version">· Pipeline version {w.graphVersionLabel}</span>}
         {enteredNow && !final && <span>· {age(now - enteredNow)} {w.stage === "needs_you" ? "waiting on you" : "so far"}</span>}

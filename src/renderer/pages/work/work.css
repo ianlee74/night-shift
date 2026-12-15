@@ -463,6 +463,7 @@
 
 /* The summary card: stage, cost, run time (and attempt when retrying). */
 .wk-where { gap: 6px; margin-top: -4px; }
+.wk-where button.link { font: inherit; }
 .wk-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .wk-sum.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .wk-sum > div { background: var(--raised); padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
