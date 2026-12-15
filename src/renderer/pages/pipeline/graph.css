@@ -82,24 +82,38 @@
 .gc-box.busy {
   box-shadow: 0 0 0 2px var(--flash-in);
 }
+/* No filter or opacity on the box itself: it would carry down to the badge. */
 .gc-box.off {
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+.gc-box.off .gc-head {
+  opacity: 0.7;
+  filter: grayscale(0.6);
+}
+.gc-box.off .gc-port {
   opacity: 0.55;
   filter: blur(1.2px) grayscale(0.6);
 }
-.gc-box.off .gc-head {
-  filter: contrast(1.4);
+.gc-box.off .gc-title {
+  padding-right: 36px;
 }
-.gc-box.off.sel {
+.gc-box.off.sel .gc-head,
+.gc-box.off.sel .gc-port {
   filter: none;
+  opacity: 1;
 }
-.gc-offtag {
-  margin-left: 6px;
+.gc-offbadge {
+  position: absolute;
+  top: 7px;
+  right: 8px;
   padding: 0 5px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 7px;
+  background: var(--raised);
   font-size: 10px;
+  line-height: 14px;
   text-transform: uppercase;
-  color: var(--muted, inherit);
+  pointer-events: auto;
 }
 .gc.edit .gc-box {
   cursor: grab;

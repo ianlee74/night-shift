@@ -377,15 +377,15 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
                   <span className="gc-title" data-node={b.id}>
                     {b.title}
                   </span>
-                  {b.disabled && (
-                    <span className="gc-offtag" data-node={b.id} title={b.skips ? "Turned off: items skip it" : "Turned off: items wait for you here"}>
-                      off
-                    </span>
-                  )}
                   <span className="gc-sub" data-node={b.id}>
                     {b.sub}
                   </span>
                 </div>
+              )}
+              {b.disabled && (
+                <span className="gc-offbadge" data-node={b.id} data-testid={`off-${b.id}`} title={b.skips ? "Turned off: items skip it" : "Turned off: items wait for you here"}>
+                  Off
+                </span>
               )}
               {b.trigger && clocks && <Countdown id={b.id} clocks={clocks} />}
               {mode === "live" && !b.trigger && !b.marker && (

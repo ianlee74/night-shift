@@ -2087,8 +2087,10 @@ me offering what to do, like the `stuck-prs` sample.
 ### Turning a step off
 
 Set **Turn off this step** in a step's inspector (`disabled: true` in the pipeline file) to
-switch it off without deleting it or its lines. The step is blurred and dimmed in the designer,
-with an **off** tag. Ask me and Join steps can't be turned off: an Ask me is a safety gate, and a
+switch it off without deleting it or its lines. On the canvas the step's outputs are blurred and
+dimmed and its header is greyed, with an **OFF** badge in its top-right corner. Hover over the
+badge to see whether items skip the step or wait for you there. Selecting the step shows it
+normally. Ask me and Join steps can't be turned off: an Ask me is a safety gate, and a
 Join does no work of its own (the checker warns if the file sets it).
 
 When an item reaches a step that is turned off:
