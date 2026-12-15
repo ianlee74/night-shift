@@ -1,0 +1,101 @@
+<!doctype html>
+<!-- Mockups for #249 (pipeline action icons). Open in a browser. Uses the app's real styles.css and
+     graph.css and the real gc-box / gc-head / gc-port classes; only the .gc-icon rules below are new. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>#249 mockups: kind icons on canvas boxes</title>
+<link rel="stylesheet" href="../../src/renderer/styles.css" />
+<link rel="stylesheet" href="../../src/renderer/pages/pipeline/graph.css" />
+<style>
+  body { padding: 24px 32px; overflow: auto; height: auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.lead { color: var(--dim); margin: 0 0 20px; max-width: 70ch; }
+  h2 { font-size: 15px; margin: 28px 0 10px; }
+  .grid { display: grid; grid-template-columns: 80px 270px 270px 270px; gap: 14px 20px; align-items: start; }
+  .grid .hd { font-weight: 600; color: var(--soft); border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  .lbl { font-size: 11.5px; color: var(--dim); padding-top: 22px; }
+  .cell { position: relative; padding: 26px 20px 8px 8px; min-height: 40px; background: var(--bg); border-radius: 6px; }
+  .cell .gc-box { position: relative; }
+  .cell .note { position: absolute; top: 4px; left: 8px; font-size: 10.5px; color: var(--dim); }
+  .theme-toggle { margin: 0 0 12px; }
+
+  /* shared by both options (spec.md) */
+  .gc-icon { color: var(--soft); }
+  .gc-box.sel .gc-icon { color: var(--accent); }
+
+  /* Option A: head, upper right */
+  .optA .gc-head { position: relative; }
+  .optA .gc-icon { position: absolute; top: 3px; right: 8px; font-size: 13px; line-height: 14px; }
+  .optA .gc-title { padding-right: 16px; }
+
+  /* Option B: body, left */
+  .optB .gc-icon { position: absolute; left: 10px; top: 33px; width: 20px; font-size: 18px; line-height: 20px; text-align: center; }
+  .optB .gc-port { padding-left: 36px; }
+  .gc-box .gc-port { position: absolute; }
+  /* the dashed trigger border and the countdown, as on the canvas */
+  .cell .gc-box .gc-countdown { position: absolute; top: -19px; left: 0; font-size: 10.5px; color: var(--dim); }
+  .cell .gc-box .gc-pills { position: absolute; top: -19px; left: 0; display: flex; gap: 4px; font-size: 10.5px; }
+  .cell .gc-box .gc-pills span { border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; background: var(--panel); }
+</style>
+</head>
+<body>
+<h1>#249: kind icons on canvas boxes</h1>
+<p class="lead">Real <code>graph.css</code> boxes, 200px wide, at 1:1. Today (no icon), Option A (small icon, upper right of the
+title bar) and Option B (larger icon, left of the body). Glyphs are the Add panel's. Pick A or B on the pull request.</p>
+<label class="theme-toggle"><input type="checkbox" id="light" /> Light theme</label>
+
+<div class="grid" id="grid"></div>
+
+<h2>All kinds</h2>
+<div class="grid" id="kinds"></div>
+
+<script>
+  const HEAD = 30, ROW = 20;
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  // b: {title, sub, glyph, kind, outs, trigger, off, sel, flagged, busy, count, pills}
+  function box(b, opt) {
+    const h = HEAD + Math.max(b.outs.length, 1) * ROW + 6;
+    const cls = ["gc-box", b.trigger && "trigger", b.sel && "sel", b.flagged && "flagged", b.busy && "busy", b.off && "off"].filter(Boolean).join(" ");
+    const icon = `<span class="gc-icon" aria-hidden="true" title="${b.kind}">${b.glyph}</span>`;
+    const offtag = b.off ? `<span class="gc-offtag">off</span>` : "";
+    const above = b.count ? `<div class="gc-countdown">next check ${b.count}</div>` : b.pills ? `<div class="gc-pills">${b.pills.map((p) => `<span>${p}</span>`).join("")}</div>` : "";
+    const ports = b.outs.map((o, i) => {
+      const bi = o === "error" || o === "needs you";
+      return `<div class="gc-port${bi ? " builtin" : ""}" style="top:${HEAD + i * ROW}px"><span class="gc-port-label">${esc(o || "items")}</span><span class="gc-dot"></span></div>`;
+    }).join("");
+    return `<div class="${cls}" style="width:200px;height:${h}px">
+      <div class="gc-head"><span class="gc-title">${esc(b.title)}</span>${offtag}<span class="gc-sub">${esc(b.sub)}</span>${opt === "A" ? icon : ""}</div>
+      ${above}${opt === "B" ? icon : ""}${ports}</div>`;
+  }
+  function row(label, b, container) {
+    const cell = (opt) => `<div class="cell opt${opt}">${opt === "-" ? box(b, "-") : box(b, opt)}</div>`;
+    container.insertAdjacentHTML("beforeend", `<div class="lbl">${label}</div>${cell("-")}${cell("A")}${cell("B")}`);
+  }
+  const grid = document.getElementById("grid");
+  grid.insertAdjacentHTML("beforeend", `<div></div><div class="hd">Today</div><div class="hd">Option A: head, upper right</div><div class="hd">Option B: body, left</div>`);
+  const act = { title: "Post the summary", sub: "Action · github/comment", glyph: "➤", kind: "Action", outs: [""] };
+  row("One output", act, grid);
+  row("Decide, long title, many outputs", { title: "Is this a bug report or a feature request?", sub: "Decide · AI", glyph: "◆", kind: "Decide", outs: ["bug", "feature", "question", "error"] }, grid);
+  row("Built-in rows", { title: "Review the change", sub: "AI Work", glyph: "✦", kind: "AI Work", outs: ["approved", "error", "needs you"] }, grid);
+  row("Long port label", { title: "Wait for review", sub: "Monitor · github", glyph: "◷", kind: "Monitor", outs: ["changes_requested_by_reviewer", "merged"] }, grid);
+  row("Trigger + countdown", { title: "New issues", sub: "Trigger · github", glyph: "↯", kind: "Trigger", trigger: true, outs: [""], count: "4:05" }, grid);
+  row("Turned off", { title: "Wait a day", sub: "Wait", glyph: "◔", kind: "Wait", outs: [""], off: true }, grid);
+  row("Turned off + selected", { title: "Wait a day", sub: "Wait", glyph: "◔", kind: "Wait", outs: [""], off: true, sel: true }, grid);
+  const mk = (extra) => ({ ...act, ...extra });
+  row("Selected", mk({ sel: true }), grid);
+  row("Flagged (problem)", mk({ flagged: true }), grid);
+  row("Busy (Live) + pills", mk({ busy: true, pills: ["1 running", "2 waiting"] }), grid);
+
+  const kinds = document.getElementById("kinds");
+  kinds.insertAdjacentHTML("beforeend", `<div></div><div class="hd">Today</div><div class="hd">Option A</div><div class="hd">Option B</div>`);
+  [["Decide", "◆", "Decide · AI"], ["AI Work", "✦", "AI Work"], ["Action", "➤", "Action · github/comment"], ["Monitor", "◷", "Monitor · github"],
+   ["Ask me", "?", "Ask me"], ["Join", "⋈", "Join"], ["Wait", "◔", "Wait"], ["Schedule", "↯", "Schedule · every day"]]
+    .forEach(([k, g, sub]) => row(k, { title: k + " step", sub, glyph: g, kind: k, outs: [""], trigger: k === "Schedule" }, kinds));
+
+  document.getElementById("light").addEventListener("change", (e) => {
+    document.documentElement.dataset.theme = e.target.checked ? "light" : "";
+  });
+</script>
+</body>
+</html>
