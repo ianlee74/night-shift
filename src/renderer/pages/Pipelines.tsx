@@ -11,8 +11,8 @@ import { ToolPanel } from "./pipeline/AddTools";
 import { Versions } from "./pipeline/Versions";
 import { snap } from "./pipeline/geometry";
 import { autoArrange } from "./pipeline/layout";
-import { EdgeInspector, StepInspector, TriggerInspector, type InspectorCtx } from "./pipeline/Inspector";
-import { freshId, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Problem, type Step, type StepKind, type Trigger } from "./pipeline/types";
+import { EdgeInspector, StepInspector, SubInspector, TriggerInspector, type InspectorCtx } from "./pipeline/Inspector";
+import { freshId, nextSubColor, outputsOf, subsOf, withoutSub, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Problem, type Step, type StepKind, type Trigger } from "./pipeline/types";
 import "./pipeline/graph.css";
 
 /**
@@ -144,7 +144,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   // A new box goes under the others, beside the selected one when there is one, so it's in view.
   const free = () => {
     const at = sel && sel.kind !== "edge" ? [...p.steps, ...p.triggers].find((x) => x.id === sel.id) : undefined;
-    const ys = [...p.steps.map((s) => (s.y ?? 0) + 30 + (outputsOf(s).length + 1) * 20), ...p.triggers.map((t) => (t.y ?? 0) + 60)];
+    const ys = [...p.steps.map((s) => (s.y ?? 0) + 30 + (outputsOf(s).length + 1) * 20), ...p.triggers.map((t) => (t.y ?? 0) + 60), ...subsOf(p).map((x) => (x.y ?? 0) + 60)];
     return { x: at ? (at.x ?? 0) + W + 40 : 240, y: Math.ceil(((ys.length ? Math.max(...ys) : 0) + 40) / 10) * 10 };
   };
   const addStep = (kind: StepKind, at?: { x: number; y: number }) => {
@@ -154,6 +154,16 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
       kind === "decision" ? { method: "ai", prompt: "{title}\n{body}\n\nWhich is it?", outputs: ["yes", "no"] } : kind === "build" ? { mode: "text", prompt: "Write …\n\n{title}\n{body}" } : kind === "ask" ? { question: "{title}: go on?", outputs: ["yes", "no"] } : kind === "action" ? { function: "reply-to-source", input: { text: "" } } : kind === "wait" ? { waitSec: 3600 } : {};
     update((x) => ({ ...x, steps: [...x.steps, { ...base, ...extra }] }));
     setSel({ kind: "step", id: sid });
+  };
+  /** A new sub-pipeline, named "Sub-pipeline" (numbered when taken); `from` is sent to it. */
+  const addSub = (at?: { x: number; y: number }, from?: { from: string; output?: string }) => {
+    const sid = freshId(p, "sub");
+    const taken = new Set(subsOf(p).map((x) => x.name.toLowerCase()));
+    let name = "Sub-pipeline";
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `Sub-pipeline ${i}`;
+    const pos = at ? { x: snap(at.x), y: snap(at.y) } : free();
+    update((x) => ({ ...x, subpipelines: [...subsOf(x), { id: sid, name, color: nextSubColor(x), ...pos }], edges: from ? [...x.edges, { ...from, to: sid }] : x.edges }));
+    setSel({ kind: "sub", id: sid });
   };
   const addTrigger = (at?: { x: number; y: number }) => {
     const tid = freshId(p, "trigger");
@@ -167,6 +177,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, itemData, codeHost, wholeResults, trustGate, hideable, edit: mode === "edit", dirty, live: live.data, setEdges };
   const step = sel?.kind === "step" ? p.steps.find((s) => s.id === sel.id) : undefined;
   const trigger = sel?.kind === "trigger" ? p.triggers.find((t) => t.id === sel.id) : undefined;
+  const subp = sel?.kind === "sub" ? subsOf(p).find((x) => x.id === sel.id) : undefined;
   const errors = problems.filter((x) => x.level === "error");
 
   return (
@@ -253,12 +264,12 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
       <div className="pc-body">
         {mode === "edit" && (
           <ToolPanel
-            onAdd={(kind) => (kind === "trigger" ? addTrigger() : addStep(kind))}
+            onAdd={(kind) => (kind === "trigger" ? addTrigger() : kind === "subpipeline" ? addSub() : addStep(kind))}
             canArrange={p.steps.length > 0 || p.triggers.length >= 2}
             arrangeTip="Lay every box out in columns, the way its lines run, with branches spread evenly and lines kept clear of the boxes. Discard undoes it."
             onArrange={() => {
               const pos = autoArrange(p);
-              update((g) => ({ ...g, steps: g.steps.map((s) => ({ ...s, ...pos[s.id] })), triggers: g.triggers.map((t) => ({ ...t, ...pos[t.id] })) }));
+              update((g) => ({ ...g, steps: g.steps.map((s) => ({ ...s, ...pos[s.id] })), triggers: g.triggers.map((t) => ({ ...t, ...pos[t.id] })), ...(g.subpipelines ? { subpipelines: g.subpipelines.map((x) => ({ ...x, ...pos[x.id] })) } : {}) }));
             }}
           />
         )}
@@ -269,9 +280,10 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
             sel={sel}
             onSelect={setSel}
             onMove={(nid, x, y) =>
-              update((g) => ({ ...g, steps: g.steps.map((s) => (s.id === nid ? { ...s, x, y } : s)), triggers: g.triggers.map((t) => (t.id === nid ? { ...t, x, y } : t)) }))
+              update((g) => ({ ...g, steps: g.steps.map((s) => (s.id === nid ? { ...s, x, y } : s)), triggers: g.triggers.map((t) => (t.id === nid ? { ...t, x, y } : t)), ...(g.subpipelines ? { subpipelines: g.subpipelines.map((s) => (s.id === nid ? { ...s, x, y } : s)) } : {}) }))
             }
-            onDropKind={(kind, at) => (kind === "trigger" ? addTrigger(at) : addStep(kind, at))}
+            onDropKind={(kind, at) => (kind === "trigger" ? addTrigger(at) : kind === "subpipeline" ? addSub(at) : addStep(kind, at))}
+            onNewSub={(from, at) => addSub(at, from)}
             onConnect={(e) => !p.edges.some((x) => x.from === e.from && (x.output ?? "") === (e.output ?? "") && x.to === e.to) && setEdges([...p.edges, e])}
             live={mode === "live" ? live.data?.live : undefined}
             lines={mode === "live" ? live.data?.lines : undefined}
@@ -285,7 +297,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
                 <li key={i} className={x.level}>
                   {x.level === "error" ? "✗" : "!"}{" "}
                   {x.at ? (
-                    <button className="link" onClick={() => setSel(p.steps.some((s) => s.id === x.at) ? { kind: "step", id: x.at! } : { kind: "trigger", id: x.at! })}>
+                    <button className="link" onClick={() => setSel(p.steps.some((s) => s.id === x.at) ? { kind: "step", id: x.at! } : subsOf(p).some((s) => s.id === x.at) ? { kind: "sub", id: x.at! } : { kind: "trigger", id: x.at! })}>
                       {x.at}
                     </button>
                   ) : null}
@@ -316,6 +328,14 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
               onRename={(to) => rename(trigger.id, to)}
               onDelete={() => (update((g) => ({ ...g, triggers: g.triggers.filter((x) => x.id !== trigger.id), edges: g.edges.filter((e) => e.from !== trigger.id) })), setSel(null))}
               onTest={() => setModal("test")}
+            />
+          ) : subp ? (
+            <SubInspector
+              key={subp.id}
+              sub={subp}
+              ctx={ctx}
+              onChange={(x) => update((g) => ({ ...g, subpipelines: subsOf(g).map((s) => (s.id === x.id ? x : s)) }))}
+              onDelete={() => (update((g) => withoutSub(g, subp.id)), setSel(null))}
             />
           ) : sel?.kind === "edge" ? (
             <EdgeInspector edge={sel.edge} ctx={ctx} onDelete={() => (setEdges(p.edges.filter((e) => !(e.from === sel.edge.from && e.to === sel.edge.to && (e.output ?? "") === (sel.edge.output ?? "")))), setSel(null))} />

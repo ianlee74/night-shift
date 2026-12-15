@@ -48,6 +48,10 @@ Every step also has two built-in outputs, `error` and `needs you`. Left unwired,
 a question brings the item to you under Needs you. See
 [Errors, questions and restarts](#errors-questions-and-restarts).
 
+When many outputs go to the same steps (every step's `error` to one "tell me what broke" flow, say),
+send them to a **sub-pipeline** instead of drawing every line: a named marker that its outputs show
+as a tag, and that leads on to its steps. See [Sub-pipelines](#sub-pipelines).
+
 ### Stages
 
 Every work item is in one stage. The app shows these names:
@@ -600,8 +604,9 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
 **Discard** drops the draft.
 
 - **Add:** the **Add** panel on the left of the canvas lists every kind with a line on what it
-  does, in four groups: **Start** (**Trigger**), **Decide** (**Decide**, **Ask me**), **Do**
-  (**AI Work**, **Action**) and **Wait and watch** (**Monitor**, **Wait**, **Join**). Click a kind to
+  does, in five groups: **Start** (**Trigger**), **Decide** (**Decide**, **Ask me**), **Do**
+  (**AI Work**, **Action**), **Wait and watch** (**Monitor**, **Wait**, **Join**) and **Tidy**
+  (**Sub-pipeline**, see [Sub-pipelines](#sub-pipelines)). Click a kind to
   add it (beside the selected box, or below the others), or drag it onto the canvas to drop it with
   its top-left corner where you let go (snapped to a 10px grid). A dashed outline shows where it
   will land. The new box is selected. The **«** button folds the panel to a strip of symbols (hover
@@ -614,7 +619,9 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   spread evenly either side of it, and lines run straight where they can. A line that skips a column gets a gap of its own, and lines that
   loop back go round the boxes. It changes only where the boxes are, in the draft: **Discard**
   undoes it, **Save** keeps it.
-- **Draw a line** by dragging from an output's dot onto a step. Select a line to see it or
+- **Draw a line** by dragging from an output's dot onto a step, or onto a sub-pipeline's marker to
+  send the output there. Let go on an empty part of the canvas and a small menu, **Send to a
+  sub-pipeline**, lists the sub-pipelines and **New sub-pipeline…**. Select a line to see it or
   delete it: press **Delete** (or **Backspace**) while it is selected, or use **Delete line** in
   the inspector. **Discard** brings it back.
 - **Edit a step or trigger** in the inspector on the right: **Name**, **Id** and **Description** first, then its settings by kind (below), **Fields it
@@ -642,6 +649,46 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
 
 Edits to a running pipeline go live at once for new items. Items already running finish on the
 version of the graph they started on (see Versions, below).
+
+#### Sub-pipelines
+
+A **sub-pipeline** is a named marker for steps that many outputs share. Instead of seven long
+`error` lines crossing the canvas to the same three steps, each of those outputs shows a small tag
+(**On error**) and the three steps sit after the marker. It is only a way of drawing: an item sent
+to a sub-pipeline goes on to the step the marker leads to exactly as if the line were drawn, with
+the same fields, branches and Joins. It isn't only for errors: two Ask me `later` outputs can go to
+a **Remind me** sub-pipeline, for example.
+
+- **Add one** with **Sub-pipeline** in the Add panel (click it, or drag it onto the canvas). It
+  appears as a colored arrow named **Sub-pipeline** (numbered if that name is taken), with the
+  number of outputs sent to it after its name. Draw a line from the arrow's point to the first step
+  of the sub-pipeline. A dashed frame in the same color, titled **Sub-pipeline ·** *name*, goes
+  round the arrow and the steps it leads to (steps the main flow also reaches stay outside it).
+- **Send an output to it** by dragging the output's dot onto the marker, or onto an empty part of the
+  canvas and picking it from **Send to a sub-pipeline** (**New sub-pipeline…** there makes one and
+  sends the output to it). In the inspector, a step's **Where it goes** lists sub-pipelines under
+  **Sub-pipelines**. The output then shows a tag, in the sub-pipeline's color, with its name
+  instead of a line.
+- **Select it** by clicking its arrow or any of its tags. Its hidden lines show dashed in its color,
+  and the inspector has its **Name** (unique in the pipeline, up to 40 characters, no dots or
+  braces), **Color** (one of eight suggested colors: Coral, Amber, Green, Blue, Violet, Pink, Teal
+  and Slate, or any other from the picker at the end of the row; a new sub-pipeline gets the first
+  suggested color no other one shows), **Starts at**, and **Sent here** with every output sent to it: **Draw as a line** puts back the
+  line for one output, **×** unwires it.
+- **Move lines you already drew into it:** when lines go straight to the one step a sub-pipeline
+  starts at, its inspector offers **Send them through** *name*, which turns them all into tags at
+  once. A selected line to that step also offers **Send through** *name*.
+- **A sub-pipeline nothing is sent to is ignored:** its steps never run, and the checker doesn't
+  warn that nothing leads to them. So you can build one first and send outputs to it later. One that
+  outputs are sent to but that leads to no step gets a warning: those outputs act as if unwired (an
+  `error` or `needs you` comes to you under Needs you; any other output ends its branch).
+- **Delete sub-pipeline** (in its inspector) takes the marker away and draws every line sent to it
+  again, so nothing changes about where items go.
+- In **Live**, each tag shows how many items took it in the last day, and the arrow shows the total
+  after its name (in place of the number of outputs sent to it).
+- **Auto-arrange** puts a sub-pipeline in the first column, like a trigger, with its steps to the
+  right of it.
+- A sub-pipeline belongs to one pipeline: there's no sending items to another pipeline's.
 
 ### Versions
 
@@ -1267,6 +1314,19 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
 ### Lines, branches and loops
 
 - A line is `{from, output?, to}`. Leave `output` out for a trigger or a step with one output.
+- **Sub-pipelines** are listed under the pipeline's `subpipelines:` as `{id, name}` (plus `x`, `y`).
+  A line to a sub-pipeline's id sends that output there; a line from its id (no `output`) is where it
+  leads. Items run as if each line to a sub-pipeline went straight to the step(s) it leads to; one
+  nothing is sent to never runs. See [Sub-pipelines](#sub-pipelines).
+
+  ```yaml
+  subpipelines:
+    - { id: on-error, name: On error }
+  edges:
+    - { from: triage, output: error, to: on-error }
+    - { from: implement, output: error, to: on-error }
+    - { from: on-error, to: summarize-error }
+  ```
 - **Fan-out:** an output drawn to several steps starts a branch for each, side by side. Two
   branches that can run at the same time may not write the same field; the checker flags it and the
   pipeline can't start until it's fixed.

@@ -16,6 +16,8 @@ export const STEP_KINDS: { kind: StepKind; label: string; help: string; group: E
 ];
 /** The Trigger entry of the Add panel (it isn't a step kind). */
 export const TRIGGER_TOOL = { label: "Trigger", glyph: "↯", help: "Where items come from: a connection's new work, or a schedule." };
+/** The Sub-pipeline entry of the Add panel. */
+export const SUB_TOOL = { label: "Sub-pipeline", glyph: "⇥", help: "A named marker for steps many outputs share (errors, say): send outputs to it without drawing every line." };
 /** The Add panel's groups, in order, each with its step kinds (the Start group holds the Trigger). */
 export const TOOL_GROUPS: { group: ToolGroup; label: string; kinds: StepKind[] }[] = [
   { group: "start", label: "Start", kinds: [] },
@@ -107,6 +109,15 @@ export interface Edge {
   output?: string;
   to: string;
 }
+/** A sub-pipeline: a named marker. Lines to it show as a tag on the output; lines from it lead on (graph.ts `Subpipeline`). */
+export interface Subpipeline {
+  id: string;
+  name: string;
+  /** #rrggbb; left out: a suggested color by its place in the list (`subColor`). */
+  color?: string;
+  x?: number;
+  y?: number;
+}
 export interface Pipeline {
   id: string;
   name: string;
@@ -118,7 +129,90 @@ export interface Pipeline {
   triggers: Trigger[];
   steps: Step[];
   edges: Edge[];
+  subpipelines?: Subpipeline[];
   retries: number[];
+}
+
+/** The output a line leaves by: its own, or (left out) the step's one own output; "" from a trigger or sub-pipeline. */
+export function outOf(p: Pipeline, e: Edge): string {
+  if (e.output) return e.output;
+  const s = p.steps.find((x) => x.id === e.from);
+  return s ? (outputsOf(s).find((o) => o !== ERROR && o !== NEEDS_YOU) ?? "") : "";
+}
+
+/** Colors offered for sub-pipelines: the app's own tones, bright enough to read on the dark canvas. */
+export const SUB_COLORS: { color: string; name: string }[] = [
+  { color: "#ff8a7a", name: "Coral" },
+  { color: "#f0b860", name: "Amber" },
+  { color: "#6fd3a0", name: "Green" },
+  { color: "#8ea6ff", name: "Blue" },
+  { color: "#b49cff", name: "Violet" },
+  { color: "#f08bbf", name: "Pink" },
+  { color: "#5cc8d0", name: "Teal" },
+  { color: "#9aa3b2", name: "Slate" },
+];
+
+/** A sub-pipeline's color: its own, or a suggested one by its place in the list. */
+export function subColor(p: { subpipelines?: Subpipeline[] }, id: string): string {
+  const all = subsOf(p);
+  const i = Math.max(0, all.findIndex((x) => x.id === id));
+  return all[i]?.color ?? SUB_COLORS[i % SUB_COLORS.length]!.color;
+}
+
+/** The color for a new sub-pipeline: the first suggested one no other sub-pipeline shows. */
+export function nextSubColor(p: { subpipelines?: Subpipeline[] }): string {
+  const used = new Set(subsOf(p).map((x) => subColor(p, x.id).toLowerCase()));
+  return (SUB_COLORS.find((c) => !used.has(c.color)) ?? SUB_COLORS[subsOf(p).length % SUB_COLORS.length]!).color;
+}
+
+/** The pipeline's sub-pipelines (none: an empty list). */
+export const subsOf = (p: { subpipelines?: Subpipeline[] }): Subpipeline[] => p.subpipelines ?? [];
+
+/**
+ * The lines items take: each line into a sub-pipeline replaced by lines to the step(s) it leads to
+ * (graph.ts `flattenSubpipelines`).
+ */
+export function flatEdges(p: { edges: Edge[]; subpipelines?: Subpipeline[] }): Edge[] {
+  const subs = new Set(subsOf(p).map((x) => x.id));
+  if (!subs.size) return p.edges;
+  const leadsTo = (sub: string, seen: Set<string>): string[] =>
+    p.edges.filter((e) => e.from === sub).flatMap((e) => (!subs.has(e.to) ? [e.to] : seen.has(e.to) ? [] : leadsTo(e.to, new Set([...seen, e.to]))));
+  const out: Edge[] = [];
+  const have = new Set<string>();
+  for (const e of p.edges) {
+    if (subs.has(e.from)) continue;
+    for (const to of subs.has(e.to) ? leadsTo(e.to, new Set([e.to])) : [e.to]) {
+      const k = `${e.from}:${e.output ?? ""}->${to}`;
+      if (!have.has(k)) (have.add(k), out.push({ ...e, to }));
+    }
+  }
+  return out;
+}
+
+/** A pipeline with one sub-pipeline taken out: its hidden lines drawn again as plain lines. */
+export function withoutSub(p: Pipeline, id: string): Pipeline {
+  const left = { ...p, subpipelines: subsOf(p).filter((x) => x.id !== id) };
+  const one = { edges: p.edges, subpipelines: subsOf(p).filter((x) => x.id === id) };
+  return { ...left, edges: flatEdges(one) };
+}
+
+/**
+ * The steps drawn inside a sub-pipeline's box: those its drawn lines lead to, except steps a
+ * trigger also reaches without going through a sub-pipeline (those belong to the main flow).
+ */
+export function subMembers(p: Pipeline, subId: string): string[] {
+  const subs = new Set(subsOf(p).map((x) => x.id));
+  const walk = (start: string[]) => {
+    const seen = new Set<string>();
+    const todo = [...start];
+    while (todo.length) {
+      const id = todo.pop()!;
+      for (const e of p.edges) if (e.from === id && !subs.has(e.to) && !seen.has(e.to)) (seen.add(e.to), todo.push(e.to));
+    }
+    return seen;
+  };
+  const main = walk(p.triggers.map((t) => t.id));
+  return [...walk([subId])].filter((id) => !main.has(id));
 }
 
 export interface Problem {
@@ -275,7 +369,7 @@ export const offOutputs = (s: Step) => outputsOf(s).filter((o) => o !== ERROR &&
 
 /** A fresh id for a new step: the kind, numbered. */
 export function freshId(p: Pipeline, base: string): string {
-  const taken = new Set([...p.steps.map((s) => s.id), ...p.triggers.map((t) => t.id)]);
+  const taken = new Set([...p.steps.map((s) => s.id), ...p.triggers.map((t) => t.id), ...subsOf(p).map((x) => x.id)]);
   for (let i = 1; ; i++) {
     const id = i === 1 ? base : `${base}-${i}`;
     if (!taken.has(id)) return id;
