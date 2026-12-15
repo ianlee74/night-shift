@@ -1,5 +1,5 @@
 import type { Engine } from "../core/engine.js";
-import { stepHash, type PipelineConfig, type Step } from "../core/graph.js";
+import { flattenSubpipelines, stepHash, type PipelineConfig, type Step } from "../core/graph.js";
 import { SECRET_VALUE } from "../shared/secrets-shape.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 
@@ -24,6 +24,8 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 /** What the AI is told about the steps (never `input`, `config`, scripts, item data or secrets). */
 export function buildDescribePrompt(p: PipelineConfig, steps: Step[]): string {
   const nameOf = (id: string) => p.steps.find((s) => s.id === id)?.name ?? p.triggers.find((t) => t.id === id)?.name ?? id;
+  // Before and after are the steps items actually go between: sub-pipelines are hidden lines.
+  const edges = flattenSubpipelines(p).edges;
   const info = steps.map((s) => {
     const secret = SECRET_VALUE.test(`${s.prompt ?? ""}\n${s.question ?? ""}`);
     const o: Record<string, unknown> = {
@@ -43,8 +45,8 @@ export function buildDescribePrompt(p: PipelineConfig, steps: Step[]): string {
       waitSec: s.waitSec,
       until: s.until,
       workspace: s.workspace?.type,
-      after: [...new Set(p.edges.filter((e) => e.to === s.id).map((e) => nameOf(e.from)))],
-      before: [...new Set(p.edges.filter((e) => e.from === s.id).map((e) => nameOf(e.to)))],
+      after: [...new Set(edges.filter((e) => e.to === s.id).map((e) => nameOf(e.from)))],
+      before: [...new Set(edges.filter((e) => e.from === s.id).map((e) => nameOf(e.to)))],
     };
     return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length)));
   });

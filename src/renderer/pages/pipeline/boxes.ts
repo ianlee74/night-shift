@@ -1,4 +1,4 @@
-import { canDisable, offOutputs, outputsOf, STEP_KINDS, type Pipeline, type Step, type Trigger } from "./types.js";
+import { canDisable, offOutputs, outputsOf, STEP_KINDS, subsOf, type Pipeline, type Step, type Trigger } from "./types.js";
 
 /** What the canvas draws for a trigger or step. */
 export interface Box {
@@ -15,6 +15,8 @@ export interface Box {
   skips?: boolean;
   /** Steps: what it does, shown when you hover over its head. */
   description?: string;
+  /** A sub-pipeline's entry marker: lines to it show as tags, its one port leads on. */
+  marker?: boolean;
 }
 
 export function boxes(p: Pipeline): Box[] {
@@ -31,5 +33,9 @@ export function boxes(p: Pipeline): Box[] {
   return [
     ...p.triggers.map((t, i): Box => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""], disabled: false })),
     ...p.steps.map((s, i): Box => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s), disabled: !!s.disabled && canDisable(s), skips: offOutputs(s).length === 1, description: s.description?.trim() || undefined })),
+    ...subsOf(p).map((x, i): Box => {
+      const n = p.edges.filter((e) => e.to === x.id).length;
+      return { id: x.id, trigger: false, marker: true, x: x.x ?? 0, y: x.y ?? 400 + i * 140, title: x.name, sub: `Sub-pipeline · ${n ? `${n} sent here` : "nothing sent here"}`, outs: [""], disabled: false };
+    }),
   ];
 }

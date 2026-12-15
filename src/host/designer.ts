@@ -209,6 +209,7 @@ export interface DraftGraph {
   triggers: { id: string; name?: string; connector?: string; x?: number; y?: number }[];
   steps: { id: string; name?: string; kind: string; method?: string; function?: string; outputs?: string[]; rules?: { then: string }[]; else?: string; x?: number; y?: number }[];
   edges: { from: string; to: string; output?: string }[];
+  subpipelines?: { id: string; name?: string; x?: number; y?: number }[];
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
@@ -238,6 +239,7 @@ export function graphOf(p: unknown): DraftGraph | undefined {
       }),
     ),
     edges: (Array.isArray(o.edges) ? o.edges : []).flatMap((e: any) => (typeof e?.from === "string" && typeof e?.to === "string" ? [clean({ from: e.from as string, to: e.to as string, output: str(e.output) })] : [])),
+    ...(list(o.subpipelines).length ? { subpipelines: list(o.subpipelines).map((x) => clean({ id: x.id as string, name: str(x.name), x: num(x.x), y: num(x.y) })) } : {}),
   };
 }
 

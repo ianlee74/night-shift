@@ -5,7 +5,7 @@ import { fieldsBefore, groupLabel, type FieldOffer } from "./fields";
 import { call, money, ms, useAction, useCall } from "../../lib";
 import { SlackChannels } from "../settings/shared";
 import { GitHubSearch } from "./GitHubSearch";
-import { canDisable, ERROR, NEEDS_YOU, offOutputs, outputsOf, STEP_KINDS, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Tool, type Trigger } from "./types";
+import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, subMembers, subsOf, type Connector, type Edge, type FunctionInfo, type Live, type Pipeline, type Rule, type Step, type Subpipeline, type Tool, type Trigger } from "./types";
 
 /**
  * The selected step's or trigger's settings, its wiring (which step each output goes to) and, in
@@ -386,7 +386,8 @@ function ToolInput({ connector, type, tool, value, onChange, fields }: { connect
 function Wiring({ from, outs, ctx }: { from: string; outs: string[]; ctx: InspectorCtx }) {
   const p = ctx.pipeline;
   const steps = p.steps.filter((s) => s.id !== from);
-  const name = (id: string) => p.steps.find((s) => s.id === id)?.name ?? id;
+  const subs = subsOf(p);
+  const name = (id: string) => p.steps.find((s) => s.id === id)?.name ?? subs.find((x) => x.id === id)?.name ?? id;
   const match = (e: Edge, o: string) => e.from === from && (e.output ?? "") === o;
   return (
     <table className="pc-wired" data-testid="wiring">
@@ -400,7 +401,7 @@ function Wiring({ from, outs, ctx }: { from: string; outs: string[]; ctx: Inspec
               <td>
                 {wired.map((e) => (
                   <span className="pc-chip" key={e.to}>
-                    → {name(e.to)}
+                    → {subs.some((x) => x.id === e.to) ? `sub-pipeline ${name(e.to)}` : name(e.to)}
                     {ctx.edit && (
                       <button className="link" aria-label={`Unwire from ${name(e.to)}`} onClick={() => ctx.setEdges(p.edges.filter((x) => x !== e))}>
                         ×
@@ -424,6 +425,17 @@ function Wiring({ from, outs, ctx }: { from: string; outs: string[]; ctx: Inspec
                           {s.name}
                         </option>
                       ))}
+                    {subs.some((x) => !wired.some((w) => w.to === x.id)) && (
+                      <optgroup label="Sub-pipelines">
+                        {subs
+                          .filter((x) => !wired.some((w) => w.to === x.id))
+                          .map((x) => (
+                            <option key={x.id} value={x.id}>
+                              {x.name}
+                            </option>
+                          ))}
+                      </optgroup>
+                    )}
                   </select>
                 )}
               </td>
@@ -1129,9 +1141,117 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
   );
 }
 
+/** Whether a sub-pipeline name can be used: an output-like word (graph.ts `outputName`), not taken. */
+const subNameProblem = (p: Pipeline, id: string, name: string) =>
+  !name.trim() ? "Give it a name." : name !== name.trim() ? "No spaces at the ends." : name.length > 40 ? "40 characters at most." : /[.{}]/.test(name) ? "No dots or braces." : subsOf(p).some((x) => x.id !== id && x.name.toLowerCase() === name.toLowerCase()) ? "Another sub-pipeline has that name." : null;
+
+export function SubInspector({ sub, ctx, onChange, onDelete }: { sub: Subpipeline; ctx: InspectorCtx; onChange(x: Subpipeline): void; onDelete(): void }) {
+  const p = ctx.pipeline;
+  const [name, setName] = useState(sub.name);
+  useEffect(() => setName(sub.name), [sub.name]);
+  const label = (id: string) => p.steps.find((s) => s.id === id)?.name ?? p.triggers.find((t) => t.id === id)?.name ?? id;
+  const starts = p.edges.filter((e) => e.from === sub.id);
+  const into = p.edges.filter((e) => e.to === sub.id);
+  const start = starts.length === 1 ? starts[0]!.to : undefined;
+  // Lines drawn straight to the one step it starts at, from outside it: they can go through it instead.
+  const inside = new Set(subMembers(p, sub.id));
+  const subIds = new Set(subsOf(p).map((x) => x.id));
+  const direct = start ? p.edges.filter((e) => e.to === start && !subIds.has(e.from) && !inside.has(e.from)) : [];
+  const problem = subNameProblem(p, sub.id, name);
+  const flat = flatEdges(p);
+  // Counts are for Live; in Edit they'd be about the saved pipeline, not the draft.
+  const lines = ctx.edit ? undefined : ctx.live?.lines;
+  const count = (e: Edge) => flat.filter((f) => f.from === e.from && outOf(p, f) === outOf(p, e) && starts.some((x) => x.to === f.to)).reduce((n, f) => n + (lines?.[`${f.from}:${outOf(p, f)}->${f.to}`] ?? 0), 0);
+  const total = lines ? into.reduce((n, e) => n + count(e), 0) : undefined;
+  // In place, so the lines keep their order (the graph's hash depends on it).
+  const drawAsLine = (e: Edge) =>
+    ctx.setEdges(p.edges.flatMap((x) => (x !== e ? [x] : starts.filter((s) => !p.edges.some((y) => y.from === e.from && outOf(p, y) === outOf(p, e) && y.to === s.to)).map((s) => ({ from: e.from, ...(e.output ? { output: e.output } : {}), to: s.to })))));
+  return (
+    <div data-testid="sub-inspector">
+      <h3>Sub-pipeline</h3>
+      <p className="dim small">A named marker. An output sent here shows a tag instead of a line, and its items go on to the step this starts at, just as if the line were drawn.</p>
+      <Field label="Name" help="Shown on the marker and on every output sent here.">
+        <input value={name} disabled={!ctx.edit} onChange={(e) => setName(e.target.value)} onBlur={() => !problem && name !== sub.name && onChange({ ...sub, name })} onKeyDown={(e) => e.key === "Enter" && !problem && name !== sub.name && onChange({ ...sub, name })} data-testid="sub-name" />
+      </Field>
+      {problem && <p className="bad small">{problem}</p>}
+      <h4>Starts at</h4>
+      {!starts.length && <p className="dim small">Nothing yet. Drag from its dot onto the first step of the sub-pipeline.</p>}
+      {starts.map((e) => (
+        <span className="pc-chip" key={e.to}>
+          → {label(e.to)}
+          {ctx.edit && (
+            <button className="link" aria-label={`Unwire from ${label(e.to)}`} onClick={() => ctx.setEdges(p.edges.filter((x) => x !== e))}>
+              ×
+            </button>
+          )}
+        </span>
+      ))}
+      <h4>Sent here ({into.length})</h4>
+      {!into.length && <p className="dim small">No output is sent here, so its steps don't run. Drag an output's dot onto this marker, or onto empty canvas and pick it.</p>}
+      <ul className="pc-sub-list">
+        {into.map((e) => (
+          <li key={`${e.from}:${e.output ?? ""}`}>
+            {label(e.from)}
+            {e.output ? ` › ${e.output}` : ""}
+            {lines && <span className="dim small"> · {count(e)} in the last day</span>}
+            {ctx.edit && (
+              <>
+                {" "}
+                <button className="link small" onClick={() => drawAsLine(e)} title="Draw this output's line again instead of the tag" data-testid={`draw-${e.from}-${e.output ?? "out"}`}>
+                  Draw as a line
+                </button>{" "}
+                <button className="link" aria-label={`Unwire ${label(e.from)} ${e.output ?? ""}`} onClick={() => ctx.setEdges(p.edges.filter((x) => x !== e))}>
+                  ×
+                </button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {total !== undefined && <p className="dim small">{total} item(s) sent here in the last day.</p>}
+      {ctx.edit && direct.length > 0 && (
+        <div className="pc-sub-note">
+          <p className="small">
+            {direct.length} line{direct.length === 1 ? "" : "s"} still go{direct.length === 1 ? "es" : ""} straight to {label(start!)}.
+          </p>
+          <button
+            className="small"
+            onClick={() => {
+              // In place, so the lines keep their order; an output already sent here just loses its line.
+              ctx.setEdges(p.edges.flatMap((e) => (!direct.includes(e) ? [e] : into.some((x) => x.from === e.from && outOf(p, x) === outOf(p, e)) ? [] : [{ ...e, to: sub.id }])));
+            }}
+            data-testid="sub-take-over"
+          >
+            Send {direct.length === 1 ? "it" : "them"} through {sub.name}
+          </button>
+        </div>
+      )}
+      {ctx.edit && (
+        <p>
+          <button className="danger small" onClick={onDelete} title="Takes the marker away and draws every line sent here again" data-testid="delete-sub">
+            Delete sub-pipeline
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function EdgeInspector({ edge, ctx, onDelete }: { edge: Edge; ctx: InspectorCtx; onDelete(): void }) {
   const name = (id: string) => ctx.pipeline.steps.find((s) => s.id === id)?.name ?? ctx.pipeline.triggers.find((t) => t.id === id)?.name ?? id;
   const n = ctx.live?.lines[`${edge.from}:${edge.output ?? ""}->${edge.to}`];
+  // Sub-pipelines that start at this line's step alone: sending the line through one hides it and changes nothing else.
+  const hideIn = subsOf(ctx.pipeline).filter((x) => {
+    const starts = ctx.pipeline.edges.filter((e) => e.from === x.id);
+    return starts.length === 1 && starts[0]!.to === edge.to && edge.from !== x.id && !subMembers(ctx.pipeline, x.id).includes(edge.from);
+  });
+  // The line becomes a line to the sub-pipeline, in place (or goes, when the output is already sent there).
+  const sendThrough = (to: string) => {
+    const p = ctx.pipeline;
+    const same = (e: Edge) => e.from === edge.from && outOf(p, e) === outOf(p, edge);
+    const already = p.edges.some((e) => same(e) && e.to === to);
+    ctx.setEdges(p.edges.flatMap((e) => (same(e) && e.to === edge.to ? (already ? [] : [{ ...e, to }]) : [e])));
+  };
   return (
     <div data-testid="edge-inspector">
       <h3>Line</h3>
@@ -1140,6 +1260,15 @@ export function EdgeInspector({ edge, ctx, onDelete }: { edge: Edge; ctx: Inspec
         {edge.output ? ` (${edge.output})` : ""} → {name(edge.to)}
       </p>
       {n !== undefined && <p className="dim small">{n} item(s) took it in the last day.</p>}
+      {ctx.edit && hideIn.length > 0 && (
+        <p>
+          {hideIn.map((x) => (
+            <button key={x.id} className="small" onClick={() => sendThrough(x.id)} data-testid={`hide-in-${x.id}`}>
+              Send through {x.name}
+            </button>
+          ))}
+        </p>
+      )}
       {ctx.edit && (
         <button className="danger small" onClick={onDelete} data-testid="delete-edge">
           Delete line

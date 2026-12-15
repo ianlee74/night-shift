@@ -1,5 +1,5 @@
 import { HEAD, heightOf, ROW, W } from "./geometry.js";
-import { ERROR, NEEDS_YOU, outputsOf, type Edge, type Pipeline } from "./types.js";
+import { ERROR, NEEDS_YOU, outputsOf, subsOf, type Edge, type Pipeline } from "./types.js";
 
 /**
  * Auto-arrange: lays a pipeline out in columns, left to right, the way its lines run.
@@ -44,19 +44,22 @@ export function autoArrange(p: Pipeline): Record<string, { x: number; y: number 
       const outs = outputsOf(s).length;
       return { id: s.id, slot: false, outs, h: heightOf(outs), layer: 1 };
     }),
+    // A sub-pipeline starts its own flow, like a trigger; the lines to it are hidden, so they don't count.
+    ...subsOf(p).map((x) => ({ id: x.id, slot: false, outs: 1, h: heightOf(1), layer: 0 })),
   ];
   const n = units.length;
   if (!n) return {};
   const index = new Map(units.map((u, i) => [u.id, i]));
   const isTrigger = (i: number) => i < p.triggers.length;
+  const isSub = (i: number) => i >= p.triggers.length + p.steps.length;
   const port = (from: number, e: Edge) => {
-    if (isTrigger(from)) return 0;
+    if (isTrigger(from) || isSub(from)) return 0;
     const outs = outputsOf(p.steps[from - p.triggers.length]!);
     return Math.max(0, outs.indexOf(e.output ?? outs.find((o) => o !== ERROR && o !== NEEDS_YOU) ?? ""));
   };
   const edges = p.edges
     .map((e) => ({ from: index.get(e.from), to: index.get(e.to), e }))
-    .filter((x): x is { from: number; to: number; e: Edge } => x.from !== undefined && x.to !== undefined && !isTrigger(x.to))
+    .filter((x): x is { from: number; to: number; e: Edge } => x.from !== undefined && x.to !== undefined && !isTrigger(x.to) && !isSub(x.to))
     .map((x) => ({ from: x.from, to: x.to, port: port(x.from, x.e) }))
     .sort((a, b) => a.from - b.from || a.port - b.port);
 
@@ -89,7 +92,7 @@ export function autoArrange(p: Pipeline): Record<string, { x: number; y: number 
     order.push(i);
     for (const t of outs[i]!) if (--deg[t]! === 0) queue.push(t);
   }
-  const layer: number[] = units.map((_, i) => (isTrigger(i) ? 0 : 1));
+  const layer: number[] = units.map((_, i) => (isTrigger(i) || isSub(i) ? 0 : 1));
   for (const i of order) for (const t of outs[i]!) layer[t] = Math.max(layer[t]!, layer[i]! + 1);
   for (const i of [...order].reverse()) {
     if (!outs[i]!.length) continue;

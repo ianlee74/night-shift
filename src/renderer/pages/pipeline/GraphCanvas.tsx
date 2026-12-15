@@ -3,7 +3,7 @@ import { cls, useNow } from "../../lib";
 import { countdown } from "./countdown";
 import { PILL_TONE, pillTip } from "./live-tip";
 import { boxHeight as heightOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
-import { canDisable, ERROR, NEEDS_YOU, offOutputs, outputsOf, STEP_KINDS, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
+import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, subMembers, subsOf, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import { boxes, type Box } from "./boxes";
 import "./graph.css";
 
@@ -13,12 +13,17 @@ import "./graph.css";
  * geometry.ts). In Edit mode boxes are dragged
  * from anywhere but their output dots and lines drawn by dragging from a port onto a step; in Live mode each box shows
  * how many items are at it (hover a count for which) and each line how many took it in the last day.
+ *
+ * A sub-pipeline draws as a marker box with a dashed frame round the steps it leads to. A line to
+ * it isn't drawn: its output shows a tag with the sub-pipeline's name instead, and selecting the
+ * sub-pipeline shows those hidden lines dashed. A line dropped on empty canvas offers the
+ * sub-pipelines to send it to.
  */
 
 export { W };
 const PAD = 40;
 
-export type Sel = { kind: "step" | "trigger"; id: string } | { kind: "edge"; edge: Edge } | null;
+export type Sel = { kind: "step" | "trigger" | "sub"; id: string } | { kind: "edge"; edge: Edge } | null;
 
 
 export interface CanvasProps {
@@ -29,7 +34,9 @@ export interface CanvasProps {
   onMove?(id: string, x: number, y: number): void;
   onConnect?(e: Edge): void;
   /** Edit: a kind dragged from the Add panel was dropped here (top-left corner at `at`). */
-  onDropKind?(kind: StepKind | "trigger", at: { x: number; y: number }): void;
+  onDropKind?(kind: StepKind | "trigger" | "subpipeline", at: { x: number; y: number }): void;
+  /** Edit: a line dropped on empty canvas, sent to a new sub-pipeline placed at `at`. */
+  onNewSub?(from: { from: string; output?: string }, at: { x: number; y: number }): void;
   /** Live: branches at each step by status. */
   live?: Record<string, Record<string, number>>;
   /** Live: items per line in the last day, by "<from>:<output>-><to>". */
@@ -43,9 +50,9 @@ export interface CanvasProps {
 }
 
 const DRAG_TYPE = "application/x-ns-kind";
-const KINDS = new Set<string>([...STEP_KINDS.map((k) => k.kind), "trigger"]);
+const KINDS = new Set<string>([...STEP_KINDS.map((k) => k.kind), "trigger", "subpipeline"]);
 
-export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, onDropKind, live, lines, flagged, clocks, liveItems }: CanvasProps) {
+export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, onDropKind, onNewSub, live, lines, flagged, clocks, liveItems }: CanvasProps) {
   const pill = (id: string, status: string, n: number | undefined, text: string, tone?: string) => {
     if (!n) return null;
     const label = `${n} ${text}`;
@@ -63,18 +70,66 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   const ref = useRef<HTMLDivElement>(null);
   // A kind being dragged over from the Add panel: a ghost box shows where it would land.
   const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
+  // A line dropped on empty canvas: where, and the sub-pipelines it could go to.
+  const [picker, setPicker] = useState<{ from: string; output?: string; x: number; y: number } | null>(null);
   const at = (b: Box) => (drag?.id === b.id ? { ...b, x: drag.x, y: drag.y } : b);
   const shown = all.map(at);
-  const routes = routeEdges(shown, pipeline.edges);
+  const subs = subsOf(pipeline);
+  const subIds = new Set(subs.map((x) => x.id));
+  // Lines to a sub-pipeline are hidden: their outputs show a tag instead.
+  const routes = routeEdges(
+    shown,
+    pipeline.edges.filter((e) => !subIds.has(e.to)),
+  );
   // Lines routed round the boxes can run past them, so they count toward the canvas's size too.
   const pts = routes.flatMap((r) => r.curves.flat());
   const minX = Math.min(0, ...shown.map((b) => b.x), ...pts.map((p) => p[0]));
   const minY = Math.min(0, ...shown.map((b) => b.y), ...pts.map((p) => p[1]));
   const ox = PAD - minX;
   const oy = PAD - minY;
-  const width = Math.max(800, ...shown.map((b) => b.x + W), ...pts.map((p) => p[0])) + ox + PAD;
+  // Tags on outputs stick out right of their box: leave room for them.
+  const width = Math.max(800, ...shown.map((b) => b.x + W), ...pts.map((p) => p[0])) + ox + PAD + (subs.length ? 120 : 0);
   const height = Math.max(400, ...shown.map((b) => b.y + heightOf(b)), ...pts.map((p) => p[1])) + oy + PAD;
   const byId = new Map(shown.map((b) => [b.id, b]));
+  const subName = new Map(subs.map((x) => [x.id, x.name]));
+  const flat = flatEdges(pipeline);
+  /** Items that took a hidden line in the last day: the lines it stands for, summed. */
+  const hiddenCount = (e: Edge) => flat.filter((f) => f.from === e.from && outOf(pipeline, f) === outOf(pipeline, e) && pipeline.edges.some((x) => x.from === e.to && x.to === f.to)).reduce((n, f) => n + (lines?.[`${f.from}:${outOf(pipeline, f)}->${f.to}`] ?? 0), 0);
+  /** The tags on each box's ports: "<box>:<port index>" → the sub-pipelines its lines go to. */
+  const tags = new Map<string, Edge[]>();
+  for (const e of pipeline.edges) {
+    const a = byId.get(e.from);
+    if (!subIds.has(e.to) || !a) continue;
+    const k = `${e.from}:${portIndex(a, e)}`;
+    tags.set(k, [...(tags.get(k) ?? []), e]);
+  }
+  const selSub = sel?.kind === "sub" ? sel.id : null;
+  // The hidden lines of the selected sub-pipeline, drawn dashed.
+  const hidden = selSub
+    ? pipeline.edges.flatMap((e) => {
+        const a = byId.get(e.from);
+        const b = byId.get(e.to);
+        if (e.to !== selSub || !a || !b) return [];
+        const x1 = a.x + W;
+        const y1 = portY(a, portIndex(a, e));
+        // Into the middle of the marker's top (or bottom, from below), so it stays on the canvas.
+        const x2 = b.x + W / 2;
+        const below = y1 > b.y + heightOf(b);
+        const y2 = below ? b.y + heightOf(b) : b.y;
+        const c = Math.max(40, Math.abs(y2 - y1) / 2);
+        return [`M ${x1} ${y1} C ${x1 + 60} ${y1}, ${x2} ${below ? y2 + c : y2 - c}, ${x2} ${y2}`];
+      })
+    : [];
+  // A dashed frame round each sub-pipeline and the steps it leads to.
+  const frames = subs.flatMap((x) => {
+    const members = [x.id, ...subMembers(pipeline, x.id)].map((id) => byId.get(id)).filter((b): b is Box => !!b);
+    if (!members.length) return [];
+    const x0 = Math.min(...members.map((b) => b.x)) - 16;
+    const y0 = Math.min(...members.map((b) => b.y)) - 16;
+    const x1 = Math.max(...members.map((b) => b.x + W)) + 16;
+    const y1 = Math.max(...members.map((b) => b.y + heightOf(b))) + 16;
+    return [{ id: x.id, x: x0, y: y0, w: x1 - x0, h: y1 - y0 }];
+  });
 
   const point = (e: { clientX: number; clientY: number }) => {
     const r = ref.current!.getBoundingClientRect();
@@ -99,6 +154,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
     const bg = e.target === e.currentTarget || e.target === ref.current?.firstElementChild;
     if (!((e.button === 0 && bg) || e.button === 1)) return;
     e.preventDefault();
+    setPicker(null);
     const el = ref.current!;
     setPan({ x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false });
     el.setPointerCapture(e.pointerId);
@@ -133,7 +189,13 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
       const el = document.elementsFromPoint(e.clientX, e.clientY).find((x) => (x as HTMLElement).dataset?.node);
       const to = (el as HTMLElement | undefined)?.dataset.node;
       const target = to && byId.get(to);
-      if (target && !target.trigger && to !== wire.from) onConnect?.({ from: wire.from, ...(wire.output ? { output: wire.output } : {}), to });
+      const fromSub = subIds.has(wire.from);
+      if (target && !target.trigger && to !== wire.from && !(fromSub && target.marker)) onConnect?.({ from: wire.from, ...(wire.output ? { output: wire.output } : {}), to });
+      else if (!target && !fromSub && onNewSub) {
+        // Dropped on empty canvas: offer the sub-pipelines to send it to.
+        const p = point(e);
+        setPicker({ from: wire.from, ...(wire.output ? { output: wire.output } : {}), x: p.x, y: p.y });
+      }
       setWire(null);
     }
   };
@@ -150,7 +212,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
     const kind = e.dataTransfer.getData(DRAG_TYPE);
     if (mode !== "edit" || !onDropKind || !KINDS.has(kind)) return;
     e.preventDefault();
-    onDropKind(kind as StepKind | "trigger", point(e));
+    onDropKind(kind as StepKind | "trigger" | "subpipeline", point(e));
   };
 
   // A box that's selected (a new one, or one picked from the problems list) is scrolled into view.
@@ -165,6 +227,9 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
   return (
     <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => (setPan(null), setDrag(null), setWire(null))} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} onDragOver={dragOver} onDragLeave={() => setGhost(null)} onDrop={drop} data-testid="graph-canvas">
       <div className="gc-inner" style={{ width, height }}>
+        {frames.map((f) => (
+          <div key={f.id} className={cls("gc-frame", selSub === f.id && "sel")} style={{ left: f.x + ox, top: f.y + oy, width: f.w, height: f.h }} data-testid={`frame-${f.id}`} />
+        ))}
         <svg className="gc-wires" width={width} height={height} aria-hidden="true">
           <defs>
             <marker id="gc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -191,6 +256,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
               );
             })}
           </g>
+          <g transform={`translate(${ox} ${oy})`}>
+            {hidden.map((d, i) => (
+              <path key={i} d={d} className="gc-wire hidden" data-testid="hidden-line" />
+            ))}
+          </g>
           {wire && <path d={`M ${wire.x1 + ox} ${wire.y1 + oy} L ${wire.x2 + ox} ${wire.y2 + oy}`} className="gc-wire drawing" />}
         </svg>
         {ghost && <div className="gc-ghost" style={{ left: ghost.x + ox, top: ghost.y + oy, width: W, height: heightOf({ outs: [""] }) }} data-testid="drop-ghost" />}
@@ -198,14 +268,15 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
           const counts = live?.[b.id] ?? {};
           const busy = (counts.running ?? 0) + (counts.ready ?? 0);
           const isSel = sel && sel.kind !== "edge" && sel.id === b.id;
+          const total = b.marker && mode === "live" ? pipeline.edges.filter((e) => e.to === b.id).reduce((n, e) => n + hiddenCount(e), 0) : 0;
           return (
             <div
               key={b.id}
-              className={cls("gc-box", b.trigger && "trigger", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", b.disabled && "off", drag?.id === b.id && drag.moved && "dragging")}
+              className={cls("gc-box", b.trigger && "trigger", b.marker && "marker", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", b.disabled && "off", drag?.id === b.id && drag.moved && "dragging")}
               style={{ left: b.x + ox, top: b.y + oy, width: W, height: heightOf(b) }}
               data-node={b.id}
               data-testid={`node-${b.id}`}
-              onPointerDown={(e) => (e.stopPropagation(), onSelect({ kind: b.trigger ? "trigger" : "step", id: b.id }), startDrag(b, e))}
+              onPointerDown={(e) => (e.stopPropagation(), setPicker(null), onSelect({ kind: b.trigger ? "trigger" : b.marker ? "sub" : "step", id: b.id }), startDrag(b, e))}
             >
               <div className="gc-head" data-node={b.id} title={b.description || undefined}>
                 <span className="gc-title" data-node={b.id}>
@@ -221,7 +292,12 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
                 </span>
               </div>
               {b.trigger && clocks && <Countdown id={b.id} clocks={clocks} />}
-              {mode === "live" && !b.trigger && (
+              {b.marker && total > 0 && (
+                <div className="gc-live" data-testid={`live-${b.id}`}>
+                  <span title="Items sent here in the last day">{total} in the last day</span>
+                </div>
+              )}
+              {mode === "live" && !b.trigger && !b.marker && (
                 <div className="gc-live" data-testid={`live-${b.id}`}>
                   {pill(b.id, "running", counts.running, "running", PILL_TONE.running)}
                   {pill(b.id, "ready", counts.ready, "waiting", PILL_TONE.ready)}
@@ -233,14 +309,49 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMove, onConnect, 
               {b.outs.map((o, i) => (
                 <div key={o || "out"} className={cls("gc-port", (o === ERROR || o === NEEDS_YOU) && "builtin")} style={{ top: HEAD + i * ROW }} data-node={b.id}>
                   <span className="gc-port-label" data-node={b.id}>
-                    {o || "items"}
+                    {o || (b.marker ? "starts" : "items")}
                   </span>
-                  <span className="gc-dot" title={mode === "edit" ? `Drag onto a step to wire "${o || "items"}" to it` : undefined} onPointerDown={(e) => startWire(b, o, i, e)} data-testid={`port-${b.id}-${o || "out"}`} />
+                  <span className="gc-dot" title={mode === "edit" ? (b.marker ? "Drag onto the step this sub-pipeline starts at" : `Drag onto a step or a sub-pipeline to wire "${o || "items"}" to it, or onto empty canvas to send it to a sub-pipeline`) : undefined} onPointerDown={(e) => startWire(b, o, i, e)} data-testid={`port-${b.id}-${o || "out"}`} />
+                  {(tags.get(`${b.id}:${i}`) ?? []).length > 0 && (
+                    <span className="gc-tags">
+                      {tags.get(`${b.id}:${i}`)!.map((e) => {
+                        const n = mode === "live" ? hiddenCount(e) : 0;
+                        return (
+                          <button
+                            key={e.to}
+                            className={cls("gc-tag", (o === ERROR || o === NEEDS_YOU) && "bad", selSub === e.to && "sel")}
+                            title={`"${o || "items"}" goes to sub-pipeline ${subName.get(e.to)}. Click to show where.`}
+                            onPointerDown={(ev) => (ev.stopPropagation(), setPicker(null), onSelect({ kind: "sub", id: e.to }))}
+                            data-testid={`tag-${b.id}-${o || "out"}-${e.to}`}
+                          >
+                            {subName.get(e.to)}
+                            {n > 0 ? ` · ${n}` : ""}
+                          </button>
+                        );
+                      })}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
           );
         })}
+        {picker && (
+          <div className="gc-picker" role="menu" aria-label="Send to a sub-pipeline" style={{ left: picker.x + ox, top: picker.y + oy }} onPointerDown={(e) => e.stopPropagation()} data-testid="sub-picker">
+            <div className="dim small">Send to a sub-pipeline</div>
+            {subs.map((x) => (
+              <button key={x.id} role="menuitem" onClick={() => (setPicker(null), onConnect?.({ from: picker.from, ...(picker.output ? { output: picker.output } : {}), to: x.id }))} data-testid={`pick-${x.id}`}>
+                {x.name}
+              </button>
+            ))}
+            <button role="menuitem" onClick={() => (setPicker(null), onNewSub?.({ from: picker.from, ...(picker.output ? { output: picker.output } : {}) }, { x: picker.x, y: picker.y }))} data-testid="pick-new">
+              New sub-pipeline…
+            </button>
+            <button role="menuitem" className="ghost" onClick={() => setPicker(null)}>
+              Cancel
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

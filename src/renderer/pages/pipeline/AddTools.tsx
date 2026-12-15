@@ -1,7 +1,7 @@
 import { useState, type DragEvent } from "react";
-import { STEP_KINDS, TOOL_GROUPS, TRIGGER_TOOL, type StepKind } from "./types";
+import { STEP_KINDS, SUB_TOOL, TOOL_GROUPS, TRIGGER_TOOL, type StepKind } from "./types";
 
-/** What a tool drags: a step kind, or "trigger". */
+/** What a tool drags: a step kind, "trigger" or "subpipeline". */
 export const DRAG_TYPE = "application/x-ns-kind";
 const KEY = "ns.canvas.toolsCollapsed";
 
@@ -17,7 +17,7 @@ function loadCollapsed(): boolean {
  * The Add panel on the left of the canvas in Edit: every kind with its help text. Click to add, or
  * drag onto the canvas to drop it where you want it. It folds to a strip of glyphs.
  */
-export function ToolPanel({ onAdd, onArrange, canArrange, arrangeTip }: { onAdd(kind: StepKind | "trigger"): void; onArrange(): void; canArrange: boolean; arrangeTip: string }) {
+export function ToolPanel({ onAdd, onArrange, canArrange, arrangeTip }: { onAdd(kind: StepKind | "trigger" | "subpipeline"): void; onArrange(): void; canArrange: boolean; arrangeTip: string }) {
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const toggle = () => {
     const next = !collapsed;
@@ -28,7 +28,7 @@ export function ToolPanel({ onAdd, onArrange, canArrange, arrangeTip }: { onAdd(
       /* not remembered */
     }
   };
-  const tool = (kind: StepKind | "trigger", label: string, glyph: string, help: string) => (
+  const tool = (kind: StepKind | "trigger" | "subpipeline", label: string, glyph: string, help: string) => (
     <button
       key={kind}
       className="pc-tool"
@@ -67,6 +67,10 @@ export function ToolPanel({ onAdd, onArrange, canArrange, arrangeTip }: { onAdd(
           })}
         </div>
       ))}
+      <div className="pc-tool-group">
+        {!collapsed && <div className="pc-tool-head">Tidy</div>}
+        {tool("subpipeline", SUB_TOOL.label, SUB_TOOL.glyph, SUB_TOOL.help)}
+      </div>
       <hr />
       <button className="pc-tool" disabled={!canArrange} title={arrangeTip} aria-label="Auto-arrange" onClick={onArrange} data-testid="auto-arrange">
         <span className="pc-tool-glyph" aria-hidden="true">

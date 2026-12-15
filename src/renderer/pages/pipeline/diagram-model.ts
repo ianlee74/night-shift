@@ -24,6 +24,8 @@ export interface DiagramInput {
   triggers?: any[];
   steps?: any[];
   edges?: DEdge[];
+  /** Drawn as boxes with their lines (the editor shows tags instead; a sketch keeps every line). */
+  subpipelines?: any[];
 }
 
 export interface DiagramModel {
@@ -63,12 +65,13 @@ export function boxesOfPipeline(p: DiagramInput, opts: { arrange?: "auto" | "sto
   const used = (id: string, o: string) => edges.some((e) => e.from === id && e.output === o);
   const ts = p.triggers ?? [];
   const ss = p.steps ?? [];
-  const all = [...ts, ...ss];
+  const sp = p.subpipelines ?? [];
+  const all = [...ts, ...ss, ...sp];
   const stored = opts.arrange === "stored" || all.every((t) => isNum(t.x) && isNum(t.y));
   let auto: Record<string, { x: number; y: number }> = {};
   if (!stored) {
     try {
-      auto = autoArrange({ triggers: ts.map((t) => ({ id: String(t.id) })), steps: ss.map((s) => ({ ...s, id: String(s.id) })), edges } as unknown as Pipeline);
+      auto = autoArrange({ triggers: ts.map((t) => ({ id: String(t.id) })), steps: ss.map((s) => ({ ...s, id: String(s.id) })), subpipelines: sp.map((x) => ({ id: String(x.id) })), edges } as unknown as Pipeline);
     } catch {
       auto = {};
     }
@@ -102,7 +105,17 @@ export function boxesOfPipeline(p: DiagramInput, opts: { arrange?: "auto" | "sto
       glyph: kindOf(t.kind)?.glyph ?? "•",
     };
   });
-  return [...triggers, ...steps];
+  const subs = sp.map((t, i): Box => ({
+    id: String(t.id),
+    trigger: false,
+    ...pos(t, 0, 400 + i * 140),
+    outs: [""],
+    name: String(t.name ?? t.id),
+    sub: "Sub-pipeline",
+    cls: "d-step",
+    glyph: "⇥",
+  }));
+  return [...triggers, ...steps, ...subs];
 }
 
 export function diagramOf(p: DiagramInput, opts: { arrange?: "auto" | "stored" } = {}): DiagramModel {

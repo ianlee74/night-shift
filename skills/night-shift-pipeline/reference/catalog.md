@@ -38,6 +38,11 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `project` (Project; text): The project it belongs to. Every pipeline has one; left out of a file, the import says which (ns pipeline import --project).
 - `running` (Running; true or false; default `false`): (no description)
 - `maxItems` (Max items; whole number, at least 1): Most items worked on at once; more wait their turn. Items waiting on you don't count. Left out: no limit.
+- `subpipelines` (Subpipelines; list of objects): Named markers: a line to one runs on to the step(s) it leads to, without being drawn.
+  - `id` (Id; text; required): (no description)
+  - `name` (Name; text; required): The marker's name, shown on its entry and on every output that goes to it.
+  - `x` (X; number): (no description)
+  - `y` (Y; number): (no description)
 - `retries` (Retries; list of integer; default `[60,600]`): (no description)
 
 ### Trigger

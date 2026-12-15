@@ -1,4 +1,4 @@
-import { BUILT_IN_OUTPUTS, ITEM_FIELDS, outputsOf, type Edge, type PipelineConfig, type Step, type Trigger } from "./graph.js";
+import { BUILT_IN_OUTPUTS, ITEM_FIELDS, flattenSubpipelines, outputsOf, type Edge, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import { RuleError, ruleRefs, templateRefs, valueRefs } from "./rules.js";
 import { reposIn } from "../shared/github-search.js";
 
@@ -56,7 +56,10 @@ export function normalize(p: PipelineConfig): PipelineConfig {
     const { disabled: _d, ...rest } = s;
     return rest as Step;
   };
-  return { ...p, steps: p.steps.some((s) => s.disabled === false) ? p.steps.map(clean) : p.steps, edges };
+  const out = { ...p, steps: p.steps.some((s) => s.disabled === false) ? p.steps.map(clean) : p.steps, edges };
+  // No sub-pipelines is stored as none at all, so hashes of pipelines without them stay as they were.
+  if (out.subpipelines && !out.subpipelines.length) delete out.subpipelines;
+  return out;
 }
 
 /**
@@ -150,13 +153,41 @@ export function writesOf(s: Step): string[] {
 }
 
 export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[] {
-  const p = normalize(raw);
+  const drawn = normalize(raw);
+  // Everything but the sub-pipeline checks looks at the pipeline as it runs: lines into a
+  // sub-pipeline go straight to the step(s) it leads to.
+  const p = flattenSubpipelines(drawn);
   const out: Problem[] = [];
   const err = (message: string, at?: string) => out.push({ level: "error", message, ...(at ? { at } : {}) });
   const warn = (message: string, at?: string) => out.push({ level: "warning", message, ...(at ? { at } : {}) });
 
+  // ── sub-pipelines ──
+  const subs = new Map((drawn.subpipelines ?? []).map((x) => [x.id, x]));
+  for (const sp of subs.values()) {
+    const into = drawn.edges.filter((e) => e.to === sp.id);
+    const outOf = drawn.edges.filter((e) => e.from === sp.id);
+    if (into.length && !outOf.length) warn(`Sub-pipeline "${sp.name}" has lines into it but leads to no step, so outputs sent to it act as if unwired (an error or needs you comes to you; any other output ends its branch).`, sp.id);
+    for (const e of outOf) {
+      if (e.output) err(`Lines from sub-pipeline "${sp.name}" have no output name.`, sp.id);
+      if (subs.has(e.to)) err(`Sub-pipeline "${sp.name}" leads to another sub-pipeline; lead it to a step.`, sp.id);
+    }
+  }
+  const names = new Map<string, string>();
+  for (const sp of subs.values()) {
+    const k = sp.name.toLowerCase();
+    if (names.has(k)) err(`Two sub-pipelines are called "${sp.name}"; give one another name.`, sp.id);
+    names.set(k, sp.id);
+  }
+  // Steps only an unused sub-pipeline leads to never run, and that's fine: they're waiting for lines.
+  const fromTriggers = reach(drawn, drawn.triggers.map((t) => t.id));
+  const idle = reach(
+    drawn,
+    [...subs.values()].filter((sp) => !drawn.edges.some((e) => e.to === sp.id)).map((sp) => sp.id),
+  );
+  for (const id of fromTriggers) idle.delete(id);
+
   const ids = new Set<string>();
-  for (const x of [...p.triggers, ...p.steps]) {
+  for (const x of [...p.triggers, ...p.steps, ...subs.values()]) {
     if (ids.has(x.id)) err(`Two parts are called "${x.id}"; ids must be unique.`, x.id);
     ids.add(x.id);
   }
@@ -278,7 +309,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
     const r = readsOf(s);
     r.bad.forEach((m) => err(`"${s.name}": ${m}`, s.id));
     for (const v of r.visits) if (!steps.has(v)) warn(`"${s.name}" counts visits to "${v}", which isn't a step.`, s.id);
-    if (!p.edges.some((e) => e.to === s.id)) warn(`Nothing leads to "${s.name}".`, s.id);
+    if (!p.edges.some((e) => e.to === s.id) && !idle.has(s.id)) warn(`Nothing leads to "${s.name}".`, s.id);
   }
 
   // ── fields read that nothing upstream writes ──
@@ -377,7 +408,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
 
   // ── reachability ──
   const live = reach(p, p.triggers.flatMap((t) => p.edges.filter((e) => e.from === t.id).map((e) => e.to)));
-  for (const s of p.steps) if (!live.has(s.id) && p.edges.some((e) => e.to === s.id)) warn(`No trigger reaches "${s.name}".`, s.id);
+  for (const s of p.steps) if (!live.has(s.id) && !idle.has(s.id) && p.edges.some((e) => e.to === s.id)) warn(`No trigger reaches "${s.name}".`, s.id);
 
   return out;
 }

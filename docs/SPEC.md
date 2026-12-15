@@ -13,7 +13,8 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | Thing | What it is | Config |
 |---|---|---|
 | **Connector** | How Night Shift reaches one system: a folder, a Freshdesk helpdesk, a Slack workspace, a GitHub account, an Azure DevOps organization, an MCP server, a web search backend, a webhook. | `{id, name, type, config, enabled}` plus secrets |
-| **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project, running, maxItems?, triggers[], steps[], edges[], retries}` (`project` is required when saving, importing or starting; older ones are moved into "My pipelines" at start, see `migrate-projects.ts`) |
+| **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project, running, maxItems?, triggers[], steps[], edges[], subpipelines?[], retries}` (`project` is required when saving, importing or starting; older ones are moved into "My pipelines" at start, see `migrate-projects.ts`) |
+| **Sub-pipeline** | A named marker in a pipeline (#250). A line to its id shows as a tag on the output; lines from its id lead to the step(s) it starts at. It is only drawing: `flattenSubpipelines` (`graph.ts`) replaces each line to one with lines straight to those steps, and the engine (`Engine.graphOf`, a trigger's first steps), `graphOf`/`graphHash`, the checks and step descriptions all use that flat graph. One nothing is sent to adds no lines, so its steps never run. Stored versions keep the sub-pipelines, so a restore brings them back; `normalize` drops an empty list so older pipelines' hashes don't change. | `{id, name, x?, y?}` |
 | **Preset** | A configured step saved in the library. Placing one copies it. | `{id, name, description?, step}` |
 | **Provider** | An AI backend instance: Claude Code, Codex, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
 | **Project** | Groups pipelines (every pipeline is in one; a project with pipelines can't be removed), so the app can show (and pause) one project at a time, with its own budgets. An optional workspace is its boundary: the repos (with an access level), folders and connections its pipelines may use, and what agent runs start with. | `{id, name, description?, workspace?: {repos[{connector, repo, access, path?, defaultBranch?}], folders[{path, write}], connectors[], worktrees{where, folder?, branchPrefix?, setup?, max?, keepFailedDays?, required?}, env, shell[]}}` |
@@ -181,7 +182,11 @@ question) always comes to Needs you; only a function or script that returns the 
 - **Checks** (`src/core/validate.ts`): edges name real outputs, functions are installed and their
   outputs listed on the step, Reply to source is reachable only from replyable triggers (React to source only from
   reactable ones), and two
-  branches that can run at once don't write the same field.
+  branches that can run at once don't write the same field. They run on the flat graph (sub-pipelines
+  replaced by their lines), plus sub-pipeline checks on the drawn one: unique names and ids, no
+  output name on lines from one, no sub-pipeline leading to another, a warning for one with lines in
+  and none out. Steps only an unused sub-pipeline leads to get no "nothing leads to" or "no trigger
+  reaches" warning.
 - **Field offers in the editor** (UI only; the stored `{field}` text is unchanged):
   `src/renderer/pages/pipeline/fields.ts` `fieldsBefore` lists the fields that can exist when a
   step runs (item fields, the ancestor triggers' `data.*`/`save`/`writes`, the ancestor steps'
@@ -1229,7 +1234,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   `imported` mark (in `design.show` too) counts only while one of its pipelines is still saved, so
   after they're deleted the draft imports again, and the card shows Import again.
   Diagrams (display only; they never change what Import, the draft hash or the editor guards do):
-  `DraftSummary.pipelines[].graph` holds `{triggers, steps, edges}` with only the fields the diagram
+  `DraftSummary.pipelines[].graph` holds `{triggers, steps, edges, subpipelines?}` with only the fields the diagram
   reads (ids, names, kinds, method, function, outputs, rules' `then`, `else`, x/y, edges), never
   settings, prompts or secret names; it is built from the parsed file in `summarize`, and a failed
   check whose YAML parsed still carries a graph-only summary (entries saved before it have none and
