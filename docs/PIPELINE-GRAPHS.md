@@ -92,7 +92,9 @@ takes it today.
   takes sample input you type or one of its recent items *(proposed)*.
 - **Turning a step off:** any step except Ask me and Join can be turned off (`disabled`). Items
   skip it when it has one output of its own, and otherwise wait in Needs you to pick an output.
-  It is part of the graph, so toggling it makes a new version.
+  It is part of the graph, so toggling it makes a new version. The canvas draws a read-only,
+  unsaved bypass line for skip steps (`bypass.ts`) from each source to where items go next; it
+  follows the engine's `targets` for the step's one output.
 - New and imported pipelines arrive stopped (unchanged).
 
 ## Triggers
