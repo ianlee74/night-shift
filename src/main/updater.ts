@@ -3,12 +3,15 @@ import electronUpdater from "electron-updater";
 import { UpdateController, type UpdateDeps } from "./update-state.js";
 
 /**
- * Updates: the installed app checks the release feed at start and every six hours, whether or not
- * **Update automatically** is on. When it is on, the update downloads in the background and
- * installs while nothing is running (checked every five minutes), then restarts. When it is off,
- * nothing downloads or installs until Update Now in the title bar is pressed, which installs
- * immediately. Development builds never update (returns null). Failures (no network, no releases
- * yet) are logged and otherwise ignored.
+ * Updates: the installed app checks the release feed 5 seconds after it starts and every six
+ * hours, whether or not **Update automatically** is on (Settings → App has a Check for updates
+ * button for a check on demand). A found version is remembered in `update.json`; if Night Shift
+ * quits before installing it, the next start asks Update now or Later. When Update automatically
+ * is on, the update downloads in the background and installs while nothing is running (checked
+ * every five minutes), then restarts. When it is off, nothing downloads or installs until Update
+ * Now in the title bar (or the startup prompt) is used, which installs immediately. Development
+ * builds never update (returns null). Failures (no network, no releases yet) are logged and
+ * otherwise ignored.
  */
 export function startUpdater(o: UpdateDeps): UpdateController | null {
   if (!app.isPackaged) return null;
@@ -16,9 +19,13 @@ export function startUpdater(o: UpdateDeps): UpdateController | null {
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.logger = null;
   const c = new UpdateController(autoUpdater, o);
-  const check = () => void c.check();
-  setTimeout(check, 30_000).unref?.();
-  setInterval(check, 6 * 3600_000).unref?.();
+  const first = async () => {
+    const r = await c.check();
+    // The engine wasn't ready to say whether updates are on: try again until a check runs.
+    if (r.result === "error" && /engine isn't ready/.test(r.message)) setTimeout(() => void first(), 30_000).unref?.();
+  };
+  setTimeout(() => void first(), 5_000).unref?.();
+  setInterval(() => void c.check(), 6 * 3600_000).unref?.();
   setInterval(() => void c.tryInstall(), 5 * 60_000).unref?.();
   return c;
 }

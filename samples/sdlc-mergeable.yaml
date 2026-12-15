@@ -24,7 +24,7 @@ sample:
 pipelines:
   - id: sdlc-mergeable
     name: SDLC 4 Keep PRs mergeable
-    description: "Issues at stage:built: follows the issue's PR (sdlc/issue-<n>) until it merges or closes. Brings it up to date (update_pr_branch), resolves conflicts and fixes failing checks with AI (3 tries each, then sdlc:needs-you), re-runs a flaky check once, turns on auto-merge (or merges when GitHub won't) unless the issue has review:code, then checks the base branch's checks on the merge commit."
+    description: "Issues at stage:built: follows the issue's PR (sdlc/issue-<n>) until it merges or closes. Brings it up to date (update_pr_branch), resolves conflicts and fixes failing checks with AI (3 tries each, then sdlc:needs-you), re-runs a flaky check once, turns on auto-merge (or merges when GitHub won't) unless the issue has review:code, then checks the base branch's checks on the merge commit. Once merged it removes stage:built from the issue."
     triggers:
       - id: issues
         name: stage:built
@@ -253,12 +253,21 @@ pipelines:
             Fix it by hand, then remove `sdlc:needs-you` from {{ref}} to let it watch again.
         x: 2290
         y: 378
+      - id: unstage
+        name: Remove stage:built
+        kind: action
+        description: "Merged: takes stage:built off the issue (closed by the merge), so a closed issue keeps no stage label, then waits for the base branch's checks."
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: stage:built }
+        x: 1285
+        y: 65
       - id: after-merge
         name: Wait 10 minutes
         kind: wait
         description: Lets the base branch's checks start on the merge commit.
         waitSec: 600
-        x: 1285
+        x: 1620
         y: 65
       - id: base-checks
         name: Base branch checks
@@ -273,7 +282,7 @@ pipelines:
         input: { repo: "{{data.repo}}", ref: "{{merge_commit}}" }
         save: { failed_checks: failed }
         everySec: 120
-        x: 1620
+        x: 1955
         y: 32
       - id: broken-label
         name: Needs you
@@ -284,7 +293,7 @@ pipelines:
         input:
           ref: "{{ref}}"
           labels: [ sdlc:needs-you ]
-        x: 1955
+        x: 2290
         y: 5
       - id: broken-say
         name: Say the base broke
@@ -300,7 +309,7 @@ pipelines:
             {{failed_checks}}
 
             Nothing was reverted. Fix it, then remove `sdlc:needs-you`.
-        x: 2290
+        x: 2625
         y: 0
       - id: fail-label
         name: Needs you
@@ -381,7 +390,9 @@ pipelines:
       - { from: merge, output: done, to: settle }
       - { from: settle, output: done, to: watch }
       - { from: stuck-label, output: done, to: stuck-say }
-      - { from: watch, output: merged, to: after-merge }
+      - { from: watch, output: merged, to: unstage }
+      - { from: unstage, output: done, to: after-merge }
+      - { from: unstage, output: error, to: after-merge }
       - { from: after-merge, output: done, to: base-checks }
       - { from: base-checks, output: broken, to: broken-label }
       - { from: broken-label, output: done, to: broken-say }

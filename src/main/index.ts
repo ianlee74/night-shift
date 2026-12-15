@@ -317,6 +317,28 @@ function runningList(running: { title: string; stage: string }[]) {
 let updates: UpdateController | null = null;
 
 /**
+ * The main window once it is visible and not minimized (after a sign-in start with --hidden, that
+ * is when the user restores it), or null when there is no window.
+ */
+function windowReady(): Promise<BrowserWindow | null> {
+  return new Promise((resolve) => {
+    const w = win;
+    if (!w || w.isDestroyed()) return resolve(null);
+    const ok = () => w.isVisible() && !w.isMinimized();
+    if (ok()) return resolve(w);
+    const done = () => {
+      if (!ok()) return;
+      for (const ev of ["restore", "show", "focus"] as const) w.removeListener(ev as "show", done);
+      w.removeListener("closed", gone);
+      resolve(w);
+    };
+    const gone = () => resolve(null);
+    for (const ev of ["restore", "show", "focus"] as const) w.on(ev as "show", done);
+    w.once("closed", gone);
+  });
+}
+
+/**
  * Close means quit. When steps are running, ask first: they stop now and pick up again on the next
  * start (a resumed session where there is one).
  */
@@ -356,6 +378,7 @@ app.whenReady().then(() => {
     if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return null;
     if (op === "state") return updates?.state() ?? { phase: "none" };
     if (op === "install") return updates?.install() ?? { phase: "none" };
+    if (op === "check") return updates?.check({ manual: true }) ?? { result: "unavailable" };
     return null;
   });
   ipcMain.handle("ns:call", (e, cmd: unknown, args: unknown) => {
@@ -398,7 +421,45 @@ app.whenReady().then(() => {
     },
     enabled: async () => {
       const r = await callHost("update.settings", {});
-      return !(r.ok && (r.result as { auto?: boolean })?.auto === false);
+      if (!r.ok) return null;
+      return (r.result as { auto?: boolean })?.auto !== false;
+    },
+    current: app.getVersion(),
+    memory: {
+      get: () => {
+        try {
+          const m = JSON.parse(fs.readFileSync(files.update(home), "utf8")) as { pending?: unknown; declined?: unknown };
+          return {
+            ...(typeof m.pending === "string" ? { pending: m.pending } : {}),
+            ...(typeof m.declined === "string" ? { declined: m.declined } : {}),
+          };
+        } catch {
+          return {};
+        }
+      },
+      set: (m) => {
+        try {
+          fs.writeFileSync(files.update(home), JSON.stringify(m));
+        } catch {
+          // never fail over this
+        }
+      },
+    },
+    ask: async (version, running) => {
+      const w = await windowReady();
+      const { list, NL } = runningList(running);
+      const steps = running.length ? `${NL}${NL}Running steps stop now and pick up again after the restart.${NL}${NL}${list}` : "";
+      const opts = {
+        type: running.length ? ("warning" as const) : ("info" as const),
+        buttons: ["Update now", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+        title: "Update Night Shift?",
+        message: `Version ${version} is available.`,
+        detail: `Night Shift closed last time before this update was installed. Updating restarts Night Shift.${steps}`,
+      };
+      const { response } = w ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts);
+      return response === 0;
     },
     log: (m) => console.log(`[update] ${m}`),
   });

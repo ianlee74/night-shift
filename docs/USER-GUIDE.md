@@ -174,11 +174,19 @@ paused, so an account that is signed out or not paused hides it. When the vendor
 time is an estimate (30 minutes); if the account is still limited then, it pauses again and the
 notice returns.
 
-When a newer version is available, **Update Now** appears in the title bar before the Assistant
+Night Shift checks for a newer version a few seconds after it starts, then every six hours.
+When one is available, **Update Now** appears in the title bar before the Assistant
 button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
 first when steps are running, then installs and restarts Night Shift. Running steps pick up
 again after the restart. If the update fails, the button stays and you can press it again;
 its tooltip says what went wrong. Only the installed app updates, never a development build.
+
+If you close Night Shift while an update is waiting and it wasn't installed, the next start
+asks **Update Night Shift?**: **Update now** installs it and restarts; **Later** keeps
+**Update Now** in the title bar and doesn't ask again about that version (a newer one asks
+again). With **Update automatically** on, **Later** doesn't stop the update: it still installs
+when nothing is running or when Night Shift quits. When Night Shift started minimized at sign-in,
+it asks when you open the window.
 
 ### First run
 
@@ -532,8 +540,8 @@ The starting points:
     `npm test` and `npm run`: for a project that isn't built with npm, add its commands to the
     step's tools. Labels:
     `sdlc:running` is the lock while one works on an issue; `sdlc:needs-you` stops them all until you
-    remove it (they add it, with a comment saying why, when a step fails after its retries or they
-    run out of tries); `review:intent`, `review:spec`, `review:design` and `review:code` hold an issue
+    remove it (they add it, with a comment saying why, when a step fails after its retries, they
+    run out of tries, or a build waits on your decision); `review:intent`, `review:spec`, `review:design` and `review:code` hold an issue
     after that stage for a person; `sdlc:reset` starts it over. Each arrives Stopped, like every sample.
     - `sdlc-intent` (**SDLC 1 Intent (triage)**): asks for **Label that starts it** too (default
       `needs-triage`). An AI reads the issue and the checkout (read only), writes its intent (summary,
@@ -545,16 +553,23 @@ The starting points:
       `docs/specs/<n>/` (intent, spec, plan, and design for UI changes) on `sdlc/issue-<n>`, pushed and
       opened as a draft pull request labelled `sdlc`; the issue moves to `stage:spec-ready`. Comment
       on the spec in the pull request, and set the issue back to `stage:intent-ready` to rewrite it.
+      When the build has to wait for you to decide something (pick an option or a mockup), it also
+      adds `review:design` and comments on the issue with what to decide: answer in a comment, then
+      remove `review:design`.
     - `sdlc-build` (**SDLC 3 Build**): issues at `stage:spec-ready`. An AI agent builds it on the
       same branch following `plan.md`, with tests; another writes a decision record in
       `docs/decisions/` and removes the spec. It pushes, comments the build summary, marks the pull
       request ready, moves the issue to `stage:built` and turns on auto-merge, unless the issue has
-      `review:code` (then it says it waits for a review).
+      `review:code` (then it says it waits for a review). The build agent reads the issue's and pull
+      request's comments for your answers; if the spec still waits on a decision of yours, it builds
+      only what doesn't depend on it (such as mockups), pushes that to the draft pull request, asks on
+      the issue and adds `sdlc:needs-you`: nothing is marked ready, built or merged. Answer in a
+      comment, then remove `sdlc:needs-you` and it carries on.
     - `sdlc-mergeable` (**SDLC 4 Keep PRs mergeable**): issues at `stage:built`. It finds the
       issue's pull request (from `sdlc/issue-<n>`) and watches it until it merges or closes: brings it up to date, has an AI resolve conflicts and fix failing
       checks (three tries each, then `sdlc:needs-you`), re-runs a flaky check once, marks a draft
       ready, and turns on auto-merge or merges it, unless the issue has `review:code`. After the merge
-      it waits for the base branch's checks and marks the issue `sdlc:needs-you` if they fail; it
+      it removes `stage:built` from the issue, waits for the base branch's checks and marks the issue `sdlc:needs-you` if they fail; it
       never reverts anything.
     - `sdlc-reset` (**SDLC Reset**): asks for **Label that starts it** too (use the same as SDLC 1).
       An issue labelled `sdlc:reset` has every open item for it in the project cancelled (with their
@@ -2085,8 +2100,14 @@ me offering what to do, like the `stuck-prs` sample.
 ### Turning a step off
 
 Set **Turn off this step** in a step's inspector (`disabled: true` in the pipeline file) to
-switch it off without deleting it or its lines. The step is blurred and dimmed in the designer,
-with an **off** tag. Ask me and Join steps can't be turned off: an Ask me is a safety gate, and a
+switch it off without deleting it or its lines. On the canvas the step's outputs are blurred and
+dimmed and its header is greyed, with an **OFF** badge in its top-right corner. Hover over the
+badge to see whether items skip the step or wait for you there. Selecting the step shows it
+normally. Lines into and out of the step are faint but can still be selected and edited. When
+items skip the step, a dotted green **bypass** line shows where they go instead, from each step
+that leads to it to the step after it (past any other skipped steps). The bypass line is only a
+guide: you can't select or edit it, it isn't saved in the pipeline, and it has no count in Live.
+Ask me and Join steps can't be turned off: an Ask me is a safety gate, and a
 Join does no work of its own (the checker warns if the file sets it).
 
 When an item reaches a step that is turned off:
@@ -2807,7 +2828,10 @@ steps pick the skills they may use under **Skills it may use** (see
   and runs nothing until a pipeline is started) and **Update automatically**. On: it downloads in
   the background and installs when nothing is running. Off: it checks only, and nothing
   downloads until you press **Update Now** in the title bar. An update that is downloaded but
-  not yet installed installs the next time Night Shift quits.
+  not yet installed installs the next time Night Shift quits. Below them are the version you're
+  running and **Check for updates**, which checks right away and says whether Night Shift is up
+  to date, a newer version is available (then **Update Now** appears in the title bar), or the
+  check failed and why.
 - **Steps at once:** the most steps that run at the same time across all pipelines on this
   computer (1 to 32, default 4). More finishes sooner but uses more of the PC and more AI at once.
   Running steps finish; the rest wait for a free slot.

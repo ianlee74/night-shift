@@ -213,7 +213,8 @@ show "Unknown publisher").
    sample; `ns status` in a new terminal; PowerShell tab completion. Confirm the file name,
    `latest.yml` and the installed app's version all say `1.99.0`.
 4. Run `test-feed` with `1.99.1`. On the same machine restart the app, confirm **Update Now**
-   appears and the update installs and relaunches. Then uninstall and check the folder, the PATH
+   appears and the update installs and relaunches. Also press **Check for updates** in
+   Settings → App, and quit and restart with **Update automatically** off to see the startup prompt. Then uninstall and check the folder, the PATH
    entry and the shortcuts are gone while app data is kept.
 5. In a small PR, add the publisher's name to the README and user guide, decide whether to keep the
    SmartScreen sentence, and optionally add the date to the changelog heading.
