@@ -6,6 +6,7 @@ import { boxHeight as heightOf, frameOf, HEAD, portIndex, portY, routeEdges, ROW
 import { boxesIn, frameIds, moveBy, selIds, selOf, toggle, type Sel } from "./selection";
 import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, subColor, subMembers, subsOf, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import { boxes, type Box } from "./boxes";
+import { bypasses } from "./bypass";
 import "./graph.css";
 
 /**
@@ -14,6 +15,10 @@ import "./graph.css";
  * geometry.ts). In Edit mode boxes are dragged
  * from anywhere but their output dots and lines drawn by dragging from a port onto a step; in Live mode each box shows
  * how many items are at it (hover a count for which) and each line how many took it in the last day.
+ *
+ * A step that's turned off shows an OFF badge, its outputs blurred and its header greyed; the lines
+ * into and out of it are faint, and where items skip it a dotted read-only bypass line shows where
+ * they go instead (bypass.ts).
  *
  * A sub-pipeline draws as an arrow in its color (its entry marker) inside a titled frame round the
  * steps it leads to. A line to
@@ -96,8 +101,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
     shown,
     pipeline.edges.filter((e) => !subIds.has(e.to)),
   );
+  // Lines into and out of a turned-off step are faint; a dotted bypass shows where its items go instead.
+  const offIds = new Set(all.filter((b) => b.disabled).map((b) => b.id));
+  const byp = routeEdges(shown, bypasses(pipeline, all));
   // Lines routed round the boxes can run past them, so they count toward the canvas's size too.
-  const pts = routes.flatMap((r) => r.curves.flat());
+  const pts = [...routes, ...byp].flatMap((r) => r.curves.flat());
   const minX = Math.min(0, ...shown.map((b) => b.x), ...pts.map((p) => p[0]));
   const minY = Math.min(0, ...shown.map((b) => b.y), ...pts.map((p) => p[1]));
   const ox = PAD - minX;
@@ -302,6 +310,9 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
             <marker id="gc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" className="gc-arrowhead" />
             </marker>
+            <marker id="gc-arrow-bypass" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" className="gc-arrowhead bypass" />
+            </marker>
           </defs>
           <g transform={`translate(${ox} ${oy})`}>
             {routes.map(({ edge: e, d, label }) => {
@@ -313,7 +324,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
               return (
                 <g key={k}>
                   <path d={d} className="gc-hit" onPointerDown={(ev) => (ev.stopPropagation(), onSelect({ kind: "edge", edge: e }))} data-testid={`edge-${k}`} />
-                  <path d={d} className={cls("gc-wire", selEdge === k && "sel", bad && "bad", mode === "live" && n > 0 && "busy")} markerEnd="url(#gc-arrow)" />
+                  <path d={d} className={cls("gc-wire", selEdge === k && "sel", bad && "bad", (offIds.has(e.from) || offIds.has(e.to)) && "off",mode === "live" && n > 0 && "busy")} markerEnd="url(#gc-arrow)" />
                   {mode === "live" && n > 0 && (
                     <text x={label[0]} y={label[1] - 4} className="gc-count" textAnchor="middle">
                       {n}
@@ -322,6 +333,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
                 </g>
               );
             })}
+          </g>
+          <g transform={`translate(${ox} ${oy})`}>
+            {byp.map(({ edge: e, d }) => (
+              <path key={`bypass:${edgeKey(e)}`} d={d} className="gc-wire bypass" markerEnd="url(#gc-arrow-bypass)" data-testid={`bypass-${edgeKey(e)}`} />
+            ))}
           </g>
           <g transform={`translate(${ox} ${oy})`}>
             {hidden.map((d, i) => (
@@ -377,11 +393,6 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
                   <span className="gc-title" data-node={b.id}>
                     {b.title}
                   </span>
-                  {b.disabled && (
-                    <span className="gc-offtag" data-node={b.id} title={b.skips ? "Turned off: items skip it" : "Turned off: items wait for you here"}>
-                      off
-                    </span>
-                  )}
                   <span className="gc-sub" data-node={b.id}>
                     {b.sub}
                   </span>
@@ -390,6 +401,11 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
               {!b.marker && b.glyph && (
                 <span className="gc-icon" data-node={b.id} title={b.kind} data-testid={`icon-${b.id}`}>
                   {b.glyph}
+                </span>
+              )}
+              {b.disabled && (
+                <span className="gc-offbadge" data-node={b.id} data-testid={`off-${b.id}`} title={b.skips ? "Turned off: items skip it" : "Turned off: items wait for you here"}>
+                  Off
                 </span>
               )}
               {b.trigger && clocks && <Countdown id={b.id} clocks={clocks} />}
