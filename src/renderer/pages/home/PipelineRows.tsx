@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Err } from "../../components";
 import { age, call, cls, money, useAction, useCall, useNav, useNow, useProject } from "../../lib";
+import { byPipelineName } from "../../../shared/pipeline-order";
 import { ProjectTag } from "./ProjectNote";
 
 /**
- * The overview's pipelines: one row each with a state dot (green running, amber paused, red stopped),
+ * The overview's pipelines: one row each, in name order (A to Z), with a state dot (green running, amber paused, red stopped),
  * its description, Start/Stop, Pause/Resume (Pause is disabled while stopped), a strip of the last hour's runs (a tick
  * when one starts, a dot when one ends) that pulses as they happen, items in flight, needs you,
  * today's runs and the average cost and run time of a finished item. A row opens the pipeline's canvas.
@@ -48,7 +49,7 @@ export function PipelineRows() {
   const pulse = usePulse(rows.data);
 
   if (rows.error) return <Err error={rows.error} />;
-  const list = (rows.data ?? []).filter((r) => project.has(r.id));
+  const list = (rows.data ?? []).filter((r) => project.has(r.id)).sort(byPipelineName);
   if (rows.data && !list.length)
     return (
       <p className="dim">

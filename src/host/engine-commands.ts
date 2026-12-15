@@ -39,6 +39,7 @@ import { workItemTypes } from "../azure-devops/work-item-types.js";
 import { projectSummary, runsList, workScope, usageSummary, apiUsage, workGrid, type RunsFilter, type UsageArgs, type ApiUsageArgs } from "./reports.js";
 import { CommandFailure, type CommandTable } from "./commands.js";
 import { loadImage, revealPath } from "./files.js";
+import { byPipelineName } from "../shared/pipeline-order.js";
 
 /**
  * The engine's commands: work, needs you, pipelines, workers, connectors, providers, secrets and
@@ -1435,9 +1436,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.overview": {
       access: "read",
-      summary: "One row per pipeline: name, description, running or not, items in flight, needs you, today's runs, average cost and run time of a finished item, and starts and ends in the last hour.",
+      summary: "One row per pipeline, in name order: name, description, running or not, items in flight, needs you, today's runs, average cost and run time of a finished item, and starts and ends in the last hour.",
       run: () =>
-        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id) })),
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id) })).sort(byPipelineName),
     },
     "pipeline.versions": {
       access: "read",
