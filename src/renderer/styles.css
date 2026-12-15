@@ -1977,3 +1977,9 @@ li.working {
   gap: 8px;
   margin-top: 12px;
 }
+
+/* Trend arrows: ▲/▼ after a figure; green when better, red when worse. */
+.trend { margin-left: 4px; font-size: 0.85em; }
+.trend.good { color: var(--ok); }
+.trend.bad { color: var(--bad); }
+.delta.trend { margin-left: 0; font-size: inherit; }

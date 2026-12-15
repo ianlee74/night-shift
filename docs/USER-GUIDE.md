@@ -234,7 +234,11 @@ Home (the **Overview** view) is the at-a-glance page.
   **In flight**, **Needs you**, **Today** (today's runs), **Avg cost** (average AI cost of a
   finished item) and **Avg run time** (how long a finished item's steps ran, added up, on average;
   time waiting on you or on a timer doesn't count). Both averages cover its latest 200 finished
-  items. Click a row to open its canvas.
+  items. An arrow after each average compares the current version with the previous one (the
+  newest earlier version with finished items; test items are left out): ▼ green when it got
+  cheaper or faster, ▲ red when it got dearer or slower. Hover it for both versions' averages and
+  item counts. There is no arrow on a first version, before the current version has finished an
+  item, or when the change is under 1%. Click a row to open its canvas.
 - **Running now:** the steps running at this moment, with their time and cost so far.
 - **Spend line:** today's cost (against a day budget, if any), AI calls and tokens. Opens Spend.
 
@@ -417,7 +421,7 @@ Everything waiting for you, across pipelines:
 
 ## Pipelines
 
-The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the name, the description from its info panel, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
+The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the name, the description from its info panel, **Avg cost** and **Avg run time** with their trend arrows, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
 at the top right of the list. Click a pipeline to open its canvas.
 
 ### Making a pipeline
@@ -2364,7 +2368,11 @@ default-model settings picked. A provider file with such a list (an import) is m
 - **Summary:** a range (Today, 7 days, 30 days, This month, Custom) and **Compare to previous**;
   tiles for cost, tokens, AI calls, average and median per call, and **Per completed item**; **Cost
   over time** (stacked by pipeline or model); **Breakdown** by project, pipeline, step, model, task,
-  provider or failover; the budgets' meters; CSV export.
+  provider or failover; the budgets' meters; CSV export. With **Compare to previous** on, each
+  tile shows ▲/▼ and the change against the previous range. Cost, average, median and per-item
+  tiles are green when down and red when up, and counts are uncoloured. The **Breakdown** shows
+  arrows on **Cost**, **AI calls** and **Average**, and **new** for a row that wasn't in the
+  previous range.
 - **AI calls:** what is running now, and every recent call with its provider and model, **Why this
   model**, task, work item, step, tokens, cost, time and result, with an agent run's transcript.
 - **API usage:** how pipelines use their connections (GitHub, Azure DevOps, Slack, Freshdesk, folders
@@ -2374,7 +2382,10 @@ default-model settings picked. A provider file with such a list (an import) is m
   (stacked by connection or pipeline); and a **Breakdown** by connection, type, tool, pipeline, step,
   kind (tool call, trigger check or blocker lookup), access (read or write) or outcome (and project,
   when there are projects and none is chosen). A connection that has since been removed shows its id
-  and "(removed)". It shows counts and times only, never error text.
+  and "(removed)". It shows counts and times only, never error text. With **Compare to previous**
+  on, the **Failed**, **Average time** and **90th percentile** tiles are green when down and red
+  when up. The **Breakdown** shows arrows on **API calls**, **Failed** and **Average time**, and
+  **new** for a row that wasn't in the previous range.
 
 One **API call** here is one operation Night Shift asked a connection for: a tool call (by a step, an
 AI run or the Assistant), a trigger check, or a blocker lookup. It is not an HTTP request: one call

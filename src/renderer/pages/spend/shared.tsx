@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { Empty, Toggle } from "../../components";
+import { Empty, Toggle, TrendArrow } from "../../components";
+import { trendOf } from "../../../shared/trend";
 import { cls } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
 import "./spend.css";
@@ -107,21 +108,37 @@ export function RangeBar({
 
 export function Stat({ label, value, cur, prev, note, lowerIsBetter }: { label: string; value: string; cur?: number; prev?: number; note?: string; lowerIsBetter?: boolean }) {
   let delta: string | null = null;
-  if (prev !== undefined && cur !== undefined) {
-    if (prev === 0) delta = cur === 0 ? "no change" : "new";
-    else {
-      const pct = ((cur - prev) / Math.abs(prev)) * 100;
-      delta = `${pct >= 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(pct !== 0 && Math.abs(pct) < 10 ? 1 : 0)}% vs previous`;
-    }
+  let tone: "good" | "bad" | null = null;
+  const t = trendOf(cur, prev, { lowerIsBetter });
+  if (t) {
+    tone = t.tone;
+    if (t.dir === "flat") delta = "no change";
+    else if (t.pct === null) delta = "new";
+    else delta = `${t.dir === "up" ? "▲" : "▼"} ${Math.abs(t.pct).toFixed(Math.abs(t.pct) < 10 ? 1 : 0)}% vs previous`;
   }
-  void lowerIsBetter;
   return (
     <div className="stat">
       <div className="label">{label}</div>
       <div className="value">{value}</div>
-      {delta && <div className="delta">{delta}</div>}
+      {delta && <div className={cls("delta", tone && "trend", tone)}>{delta}</div>}
       {note && <div className="delta">{note}</div>}
     </div>
+  );
+}
+
+/** A breakdown cell's trend against the same key in the comparison range: an arrow, or a dim "new" when the key wasn't there. */
+export function CellTrend({ cur, prev, compared, lowerIsBetter, fmt, testId }: { cur: number; prev: number | undefined; compared: boolean; lowerIsBetter?: boolean; fmt: (n: number) => string; testId?: string }) {
+  if (!compared) return null;
+  if (prev === undefined) return <span className="dim small trend" title="Not in the previous range" data-testid={testId}>new</span>;
+  return (
+    <TrendArrow
+      cur={cur}
+      prev={prev}
+      lowerIsBetter={lowerIsBetter}
+      flatBelowPct={1}
+      testId={testId}
+      title={(t) => (t.pct === null ? `Up from ${fmt(prev)} in the previous range` : `${t.dir === "up" ? "Up" : "Down"} ${Math.abs(t.pct).toFixed(Math.abs(t.pct) < 10 ? 1 : 0)}% vs previous range (${fmt(prev)} → ${fmt(cur)})`)}
+    />
   );
 }
 
