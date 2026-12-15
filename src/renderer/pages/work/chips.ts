@@ -3,7 +3,7 @@
 export type Chip = "all" | "active" | "needs" | "running" | "waiting" | "failed" | "done";
 
 export const CHIPS: { id: Chip; label: string; hint: string }[] = [
-  { id: "all", label: "All", hint: "Work items loaded so far, newest first" },
+  { id: "all", label: "All", hint: "Every work item, newest first; more load as you scroll" },
   { id: "active", label: "Active", hint: "Not done, failed or cancelled" },
   { id: "needs", label: "Needs you", hint: "An Ask me, a failed step, a decision or an approval is waiting for you" },
   { id: "running", label: "Running", hint: "A step is running for it right now" },

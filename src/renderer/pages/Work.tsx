@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { groupByRef, parseRefQuery } from "../../shared/reference";
-import { PAGE, mergeRows, pageOf } from "./work/paging";
+import { PAGE, mergeRows, nextShown, pageOf, wantMore } from "./work/paging";
 import { STAGE_LABELS } from "../../shared/ui";
 import { Empty, Err } from "../components";
 import { age, cls, money, useCall, useNav, useNow, useProject, useViewing, when, type Nav } from "../lib";
@@ -80,7 +80,7 @@ export function Work() {
     return () => clearTimeout(t);
   }, [refQuery]);
   const refOn = refQuery !== null;
-  // The ledger loads PAGE items at a time: one more than shown, to know whether More has anything to load.
+  // The ledger loads PAGE items at a time: one more than shown, to know whether there is more to load as the user scrolls.
   const [shown, setShown] = useState(PAGE);
   useEffect(() => setShown(PAGE), [pipeline, project.id]);
   const [byRef, setByRef] = useState(() => localStorage.getItem("work.groupByRef") === "1");
@@ -109,7 +109,7 @@ export function Work() {
   const page = useMemo(() => pageOf(list.data, shown), [list.data, shown]);
   // Items past the loaded page that still wait on you get a row made from their question. Active items
   // older than the page are merged in too, so they stay under the Active, Running and Waiting chips
-  // however far back they are; they don't count toward More.
+  // however far back they are; they don't count toward whether there is more to load.
   const items = useMemo(() => mergeRows(inProject(page.rows), inProject(activeList.data), openNeeds, refArg), [page.rows, activeList.data, openNeeds, project, refArg]);
 
   const match = (c: Chip, w: WorkItem) => {
@@ -152,22 +152,22 @@ export function Work() {
     box.current?.querySelector<HTMLButtonElement>(`button[data-row="${id}"]`)?.focus();
   };
   const reloadAll = () => (void list.reload(), void activeList.reload(), void needs.reload(), void extra.reload(), void activeExtra.reload());
-  // After More, focus stays on the button while it is there, else it moves to the first new row.
-  const moreBtn = useRef<HTMLButtonElement>(null);
-  const firstNew = useRef<number | null>(null);
-  const loadMore = () => {
-    firstNew.current = rows.length ? rows[rows.length - 1]!.id : null;
-    setShown(shown + PAGE);
-  };
+  // Scrolling near the end of the list loads the next page. The page scrolls in the shell's `.main`.
+  const endRef = useRef<HTMLDivElement>(null);
+  const [nearEnd, setNearEnd] = useState(false);
   useEffect(() => {
-    if (firstNew.current === null || list.loading) return;
-    const from = firstNew.current;
-    firstNew.current = null;
-    if (moreBtn.current) return moreBtn.current.focus();
-    const next = rows.find((w) => w.id < from);
-    if (next) box.current?.querySelector<HTMLButtonElement>(`button[data-row="${next.id}"]`)?.focus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list.loading]);
+    const el = endRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => setNearEnd(es[es.length - 1]!.isIntersecting), {
+      root: box.current?.closest(".main") ?? null,
+      rootMargin: "0px 0px 300px 0px",
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  useEffect(() => {
+    if (wantMore({ nearEnd, loading: list.loading, loaded: list.data?.length ?? null, shown })) setShown(nextShown(shown));
+  }, [nearEnd, list.data, list.loading, shown]);
 
   /** Up and down move the highlighted row; Enter (or Space) on its title opens it. */
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -193,7 +193,13 @@ export function Work() {
         <div className="wk-chips" role="group" aria-label="Filter work">
           {CHIPS.map((c) => (
             <button key={c.id} className={cls("wk-chip", chip !== null && chip === c.id && "on")} aria-pressed={chip === c.id} title={c.hint} onClick={() => setChip(c.id)} data-testid={`work-filter-${c.id}`}>
-              {c.label} <span className={cls("mono", c.id === "needs" && counts[c.id] > 0 && "warn-text", c.id === "failed" && counts[c.id] > 0 && "bad")}>{counts[c.id]}</span>
+              {c.label}
+              {c.id !== "all" && (
+                <>
+                  {" "}
+                  <span className={cls("mono", c.id === "needs" && counts[c.id] > 0 && "warn-text", c.id === "failed" && counts[c.id] > 0 && "bad")}>{counts[c.id]}</span>
+                </>
+              )}
             </button>
           ))}
         </div>
@@ -229,7 +235,7 @@ export function Work() {
             <span className="dim small">Group by ref</span>
           </label>
           <span className="dim small mono" data-testid="work-count">
-            {rows.length} of {items.length}
+            {rows.length} shown
           </span>
         </div>
         <Err error={list.error ?? needs.error} />
@@ -348,15 +354,10 @@ export function Work() {
               </tbody>
             </table>
           )}
-        </div>
-        {page.more && (
-          <div className="wk-more">
-            <button ref={moreBtn} onClick={loadMore} disabled={list.loading} data-testid="work-more">
-              {list.loading ? "Loading…" : "More"}
-            </button>
-            <span className="dim small">Showing the newest {shown}</span>
+          <div className="wk-end dim small" ref={endRef} data-testid="work-end">
+            {list.loading && shown > PAGE && <span role="status">Loading…</span>}
           </div>
-        )}
+        </div>
       </section>
 
       {selected !== null && (

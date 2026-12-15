@@ -2,7 +2,19 @@ import { refStringMatches } from "../../../shared/reference.js";
 import type { Need, WorkItem } from "./types.js";
 
 /** How many work items the ledger loads at a time. */
-export const PAGE = 100;
+export const PAGE = 25;
+
+/**
+ * Whether to ask for the next page: the list end is near, nothing is loading, and the last answer
+ * (for the current `shown`) held more than `shown` rows. An answer for an older, smaller `shown`
+ * has at most the new `shown` rows, so it never asks twice for the same page.
+ */
+export function wantMore(s: { nearEnd: boolean; loading: boolean; loaded: number | null; shown: number }): boolean {
+  return s.nearEnd && !s.loading && s.loaded !== null && s.loaded > s.shown;
+}
+
+/** The `shown` after loading one more page. */
+export const nextShown = (shown: number): number => shown + PAGE;
 
 /** The first `shown` rows of a list fetched with `limit: shown + 1`; the extra row means there is more. */
 export function pageOf<T>(data: T[] | null, shown: number): { rows: T[]; more: boolean } {

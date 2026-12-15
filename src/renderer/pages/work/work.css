@@ -42,7 +42,7 @@
   align-items: center;
   gap: 8px 12px;
 }
-.wk-tools input {
+.wk-tools input[type="search"] {
   min-width: 160px;
 }
 .wk-tools label {
@@ -55,12 +55,10 @@
 .wk-scroll {
   overflow-x: auto;
 }
-.wk-more {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 10px 0;
+.wk-end {
+  text-align: center;
+  padding: 4px 0;
+  min-height: 1px;
 }
 .wk-table {
   width: 100%;
