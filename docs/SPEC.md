@@ -201,12 +201,18 @@ question) always comes to Needs you; only a function or script that returns the 
   - It polls triggers that are due and starts branches that are ready.
   - Each step runs in its own promise, capped per machine (setting `machineCap`, default 4; Settings
     → App → Steps at once, or `limits.set`).
-  - The global pause, a paused project, a paused pipeline (setting `pausedPipelines`, not in the
-    config; `pipeline.pause`/`pipeline.resume`; `engine.holdOf` gives all > project > pipeline), or a stopped pipeline stops new steps. `Engine.setRunning(id, false)` (`pipeline.stop`) also removes the
+  - Two holds. The **intake hold** (`engine.holdOf`: all > project > pipeline > focus) gates trigger
+    polling, Check now (`checkTrigger`, `checkNow`: refused when held), Run again and Cancel and run
+    again (refused when held), and `pipeline.live`/`overview`. The **step hold** (`stepHold`: all >
+    project > focus) gates `dispatch()`. A paused pipeline (setting `pausedPipelines`, not in the
+    config; `pipeline.pause`/`pipeline.resume`) is in the intake hold only, so its items **drain**:
+    they run to the end. A check already under way when it is paused takes nothing (`pollConnector`
+    passes no space; `fireSchedule` returns), so the next check after Resume finds the items. A
+    stopped pipeline also stops new steps. `Engine.setRunning(id, false)` (`pipeline.stop`) also removes the
     id from `pausedPipelines` (only if present, so no spurious `app.paused`); config writes of
     `running: false` (put with errors, copy, import) don't. **Start now** on an
-    item (and a test item) runs while its pipeline is stopped; the global pause, a paused project,
-    a paused pipeline and the cap still hold it.
+    item (and a test item) runs while its pipeline is stopped or paused; the global pause, a paused
+    project, a focus and the cap still hold it. A test item in a paused pipeline still stops before every action.
   - A pipeline's `maxItems` (Most items at once) holds an item's branches before they start while that
     many of its items are being worked on. An item counts while `work.slot` is 1: set when a step
     starts, cleared when no branch is ready or running (it waits only on the owner) and when it
@@ -803,7 +809,7 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
     and Main prints it and exits 1. Secrets stay in Main (`safeStorage`), so they're per Windows
     user. `AppStatus.headless` and `AppStatus.focus` report the mode.
   - **Focus.** `pipeline.focus {ids|null}` (`Engine.setFocus`) is a session-only hold in memory:
-    `holdOf` returns `"focus"` for a pipeline outside it, after `all`, `project` and `pipeline`.
+    `holdOf` returns `"focus"` for a pipeline outside it, after `all`, `project` and `pipeline`. It is part of the step hold too (a focused-out pipeline doesn't drain).
     The engine publishes `app.paused {focus}`; the host posts `{type:"focus"}` to Main, which keeps
     it and returns it as `NIGHT_SHIFT_FOCUS` on every `startHost()`, so it survives a host restart
     and ends when Main quits.

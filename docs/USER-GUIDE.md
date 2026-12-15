@@ -58,7 +58,7 @@ Every work item is in one stage. The app shows these names:
 
 | Stage | Shown as | Meaning |
 |---|---|---|
-| `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, a paused pipeline, the pause, the machine's limit, its pipeline's **Most items at once**, a provider or budget hold) or waiting on a monitor or a Wait step. |
+| `running` | Running | Taken in and moving through its pipeline. A step may be running for it now, or it may be queued, paused before a step, held (a stopped pipeline, the pause, the machine's limit, its pipeline's **Most items at once**, a provider or budget hold) or waiting on a monitor or a Wait step. |
 | `needs_you` | Needs you | An Ask me, a failed step, a decision or an approval is waiting for you. |
 | `done` | Done | Every branch has ended. |
 | `failed` | Failed | Every branch has ended and at least one was stopped: you pressed **Stop branch** on a failed step or a question. **Retry** starts the stopped branches again; **Retry from…** carries it on from a step you pick. |
@@ -79,11 +79,18 @@ live branch is at.
 - **Pause all** (top right of each page) stops new steps everywhere; steps already running finish. With a
   project chosen you can pause just that project.
 - **Pause** on a pipeline (its canvas, its Home row, or **Pause all** → **Pause <pipeline> only**
-  while its canvas is open), while it is running, puts that one pipeline on hold: its triggers aren't checked and none of
-  its steps start, **not even Start now or test items**. Steps already running finish. Other
-  pipelines carry on. It differs from **Stop**: Stop is saved in the pipeline (and exported and
-  copied with it) and still lets Start now and test items run; Pause is not saved in the pipeline,
-  holds those too, and **Resume** always works without checking the pipeline first. A paused pipeline's
+  while its canvas is open), while it is running, **drains** that one pipeline: its triggers aren't
+  checked (and **Check now** is refused), so nothing new is taken in, but every item it already has
+  **runs through to the end**, step after step. **Pause before this step**, Ask me, Needs you, retries,
+  **Most items at once** and **Steps at once** still apply to those items. Start now and test items run
+  too, and **Run again** is refused. Next to **Resume** a note shows how it is going: **Finishing N**,
+  **N waiting on you** or **Empty**. When it reads **Empty** you can change the pipeline (or put in a
+  new version) and press **Resume**. Items keep the version they started with, so editing the
+  pipeline while it drains doesn't change them. Other pipelines carry on. It differs from **Stop**:
+  Stop holds the items at their next step (except Start now and test items) and is saved in the
+  pipeline (and exported and copied with it); Pause lets items finish, is not saved in the pipeline,
+  and **Resume** always works without checking the pipeline first. To hold a pipeline's items too, use
+  Stop; to stop all AI work at once, use **Pause all**. A paused pipeline's
   **Pause** button turns yellow and reads **Resume** on its canvas, on its Home row and in the
   Pipelines list. A row's dot is green when the pipeline is running, amber when it is paused and red
   when it is stopped. **Stop** also lifts the pipeline's own pause, so
@@ -92,8 +99,8 @@ live branch is at.
   Assistant's `/pause`) shows an amber dot, keeps **Resume**, and stays paused after Start until **Resume**. Stop doesn't lift Pause all or a
   project's pause. A copy of a paused pipeline isn't paused, and deleting a
   pipeline forgets its pause. After Resume each trigger is checked when it is next due, or with **Check now**.
-- **Held (focus):** `ns run --only` holds every pipeline outside the ones it names, as Pause does,
-  for this session only (see "Running without the window"). The app shows **Running only: …** with
+- **Held (focus):** `ns run --only` holds every pipeline outside the ones it names, as Pause all does
+  (triggers aren't checked and no new steps start), for this session only (see "Running without the window"). The app shows **Running only: …** with
   **Run all**, and the held pipelines read **Held (ns run --only)** instead of Pause or Resume.
   Nothing is saved; **Run all** or `ns pipeline focus --clear` lifts it, and so does quitting Night Shift.
 
@@ -288,7 +295,7 @@ Under the card, a bar shows where the run time went: one segment per step, in th
 first ran, as wide as the time it took, coloured by how its last run ended (green done, red failed,
 amber waiting, pulsing blue running). Names under it mark steps that ran more than once ("implement
 ×4"), failed or are running. Hover a segment for its runs, time and cost. When it is held,
-a box says why (pipeline stopped, everything paused, project paused, the pipeline paused, or waiting its turn under its
+a box says why (pipeline stopped, everything paused, project paused, or waiting its turn under its
 pipeline's **Most items at once**). A branch paused before a step
 shows **Let it go on**.
 
@@ -313,8 +320,8 @@ shows **Let it go on**.
   a chat reply is still coming.
 - **Start now:** runs its next step now, even while its pipeline is stopped or already working on
   its **Most items at once**. The global pause, a
-  paused project, a paused pipeline and the machine's limit still hold it. When the pipeline
-  is paused the box says "Held: the pipeline <name> is paused." and there is no Start now.
+  paused project, a focus (`ns run --only`) and the machine's limit still hold it. In a paused
+  pipeline the item runs anyway, since a paused pipeline lets its items finish.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
   posted, restores files it changed. The dialog lists what will be undone and what can't be (a
@@ -330,7 +337,7 @@ shows **Let it go on**.
   of them (newest first, never forcing); merge commits are left alone, and a revert that conflicts
   with later commits is noted on the timeline for you to do by hand. `ns work cancel 42 --revert`
   does the same.
-- **Run again:** on a done, cancelled or failed item. Starts it over as a new item from the same source
+- **Run again:** (refused while the pipeline, Night Shift or its project is paused) on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
   is kept; both items' timelines name the other, and later changes at the source go to the new one.
@@ -1971,7 +1978,10 @@ are listed by `ns connector tools <id>`.
 - **Items sit at a step:** select the step in Live. They may be paused before it (**Let N paused
   items go on**), waiting for a free slot (Settings → App → **Steps at once**), waiting their turn (the
   pipeline's **Most items at once**), held by the pause, a
-  paused project or pipeline, a provider or a budget, or a monitor or Wait still waiting.
+  paused project or a stopped pipeline, a provider or a budget, or a monitor or Wait still waiting.
+- **A paused pipeline doesn't empty:** an item is waiting on you (Needs you, Ask me), or is stopped
+  before a step (Pause before, a test item before an action). Answer it, or select the step in Live
+  and let it go on. The note next to **Resume** says how many are left.
 - **The AI picks the wrong output:** sharpen the Decide step's prompt (say what belongs in each output),
   and try it with a test item.
 - **A step fails:** open the item, then the step run under **Steps**: its input, the AI request and
@@ -2869,7 +2879,7 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/status` | What's active, what needs you, and any problems. |
 | `/needs` | The questions and approvals waiting for you. |
 | `/commands [filter]` | The engine commands `/run` can run. |
-| `/pause [pipeline]` / `/resume [pipeline]` | Pauses everything, or one pipeline / lifts the pause, or one pipeline's pause. |
+| `/pause [pipeline]` / `/resume [pipeline]` | Pauses everything, or one pipeline's intake / lifts the pause, or one pipeline's pause. |
 | `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline (stop also lifts its own pause). |
 | `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
 | `/retry <work id> [step]` | Runs a failed item's step again; with a step, carries the item on from that step with the pipeline as it is now (see **Retry from…**). |
@@ -2959,7 +2969,7 @@ ns pipeline check-now support    # check its triggers now
 ns pipeline check-now support --trigger issues   # check one trigger now; its countdown starts again
 ns pipeline test support "A test title" --body "..."
 ns pipeline start support
-ns pipeline pause support        # nothing in it starts, not even Start now
+ns pipeline pause support        # takes in nothing new; items already in it finish
 ns pipeline resume support
 ns pipeline focus support        # run only this pipeline this session (--clear lifts it)
 ns run support                   # run it without the window, with a live dashboard (see Running without the window)
@@ -3027,7 +3037,7 @@ ns pipeline focus --clear        # lift an --only focus
   with errors doesn't start; `ns run` says why and exits 1 (and stops Night Shift if it started it).
   Names are matched like other `ns` commands (a unique prefix is enough).
 - **`--only` and the focus.** `--only` needs at least one pipeline name. It holds every other
-  pipeline for this session, as Pause does: triggers aren't checked and no new steps start, running
+  pipeline for this session, as Pause all does: triggers aren't checked and no new steps start, running
   steps finish. The hold isn't saved anywhere and ends when Night Shift quits. While it is on, the
   app shows **Running only: a, b (ns run --only)** with a **Run all** button, held pipelines on Home
   read **Held (ns run --only)**, and `ns status` prints `Focus: a, b`. Quitting `ns run` lifts the

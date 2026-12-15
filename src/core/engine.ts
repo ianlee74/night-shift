@@ -277,6 +277,16 @@ export class Engine {
   private onHold(p: { id: string; project?: string } | undefined) {
     return this.holdOf(p) !== null;
   }
+  /** What holds a pipeline's steps. A pipeline's own pause isn't one: it only stops intake, and its items finish. */
+  private stepHold(p: { id: string; project?: string } | undefined): "all" | "project" | "focus" | null {
+    if (this.paused) return "all";
+    if (p?.project && this.pausedProjects.includes(p.project)) return "project";
+    if (p && this.focus && !this.focus.has(p.id)) return "focus";
+    return null;
+  }
+  private holdMessage(hold: "all" | "project" | "pipeline" | "focus") {
+    return `${hold === "all" ? "Night Shift is paused." : hold === "project" ? "This pipeline's project is paused." : hold === "focus" ? "Night Shift is running only some pipelines (ns run --only). Lift it with `ns pipeline focus --clear` or Run all." : "This pipeline is paused."}${hold === "focus" ? "" : " Resume it first."}`;
+  }
   private machineCap() {
     return this.store.setting("machineCap", 4);
   }
@@ -680,7 +690,7 @@ export class Engine {
     const forced = w.force === FORCE;
     if (!p && !forced) return this.note(b, `Pipeline "${w.pipeline}" no longer exists.`);
     if (p && !p.running && !forced) return this.note(b, `${p.name} is stopped; start it, or use Start now on this item.`);
-    if (this.onHold(p)) return;
+    if (this.stepHold(p)) return;
     if (this.hiding.has(w.id)) return;
     if (this.running.size >= this.machineCap()) return "full";
     const g = this.graphOf(w);
@@ -2053,6 +2063,8 @@ ${shape}`,
   /** Checks a pipeline's triggers now, whatever their intervals. */
   async checkNow(pipelineId: string) {
     const p = this.mustPipeline(pipelineId);
+    const hold = this.holdOf(p);
+    if (hold) throw new Error(this.holdMessage(hold));
     await Promise.allSettled(this.pollDue(p, this.clock(), true));
   }
 
@@ -2065,7 +2077,7 @@ ${shape}`,
     if (!p.triggers.some((t) => t.id === triggerId)) throw new Error(`No trigger "${triggerId}" in pipeline "${p.id}"`);
     if (!p.running) throw new Error("The pipeline is stopped. Start it first.");
     const hold = this.holdOf(p);
-    if (hold) throw new Error(`${hold === "all" ? "Night Shift is paused." : hold === "project" ? "This pipeline's project is paused." : hold === "focus" ? "Night Shift is running only some pipelines (ns run --only). Lift it with `ns pipeline focus --clear` or Run all." : "This pipeline is paused."}${hold === "focus" ? "" : " Resume it first."}`);
+    if (hold) throw new Error(this.holdMessage(hold));
     if (this.heldByLimit(p, p.triggers.find((t) => t.id === triggerId)!)) throw new Error(`${p.name} is working on its Most items at once (${p.maxItems}). The trigger is checked when there's space.`);
     const started = this.pollDue(p, this.clock(), true, undefined, triggerId);
     if (!started.length) return { started: false, error: null };
@@ -2163,7 +2175,9 @@ ${shape}`,
     const key = `${p.id}:${t.id}`;
     this.skipped.delete(key);
     await this.recheckBlocked(p, t, impl, r.items, now);
-    for (const item of r.items) if (this.take(p, t, item, all || this.hasSpace(limit)) === "left") left = true;
+    // Paused while this check was under way: take nothing new (a one-pass connector can't give items twice).
+    const held = !all && this.onHold(limit);
+    for (const item of r.items) if (this.take(p, t, item, all || (!held && this.hasSpace(limit))) === "left") left = true;
     if (r.public !== undefined) this.runs.setTriggerPublic(p.id, t.id, r.public);
     this.noteSkipped(p, t, key);
     this.setLeft(key, left ? (this.leftBehind[key] ?? now) : null);
@@ -2557,6 +2571,8 @@ ${shape}`,
     const def = await this.gateway.tool(t.connector, t.tool, p.id);
     if (def.access !== "read") throw new Error(`${t.tool} writes; a schedule may only read`);
     const result = await this.gateway.callAsOwner(t.connector, t.tool, fillValue(t.input ?? {}, () => undefined), undefined, p.id);
+    // Paused while the read was under way: make nothing. A keyed schedule finds the same rows after Resume.
+    if (this.onHold(this.store.getConfig("pipeline", p.id) ?? p)) return;
     const list = pick(result, t.items);
     // Without a key, a later firing couldn't tell what was taken from what was left, so all of it is taken.
     const lkey = `${p.id}:${t.id}`;
@@ -2925,6 +2941,8 @@ ${shape}`,
     if (!FINAL.has(w.stage)) throw new Error(`#${id} is ${w.stage}; only a done, cancelled or failed item can be run again`);
     if (w.graph_version === null || !w.trigger) throw new Error(`#${id} was made by the old pipeline engine and can't be run again`);
     const p = this.mustPipeline(w.pipeline);
+    const hold = this.holdOf(p);
+    if (hold) throw new Error(this.holdMessage(hold));
     const t = p.triggers.find((x) => x.id === w.trigger);
     if (!t) throw new Error(`${p.name} no longer has the trigger "${w.trigger}" that made #${id}`);
     const data = w.origin_data ? (JSON.parse(w.origin_data) as unknown) : undefined;
@@ -2958,6 +2976,10 @@ ${shape}`,
   cancel(id: number, o: { again?: boolean; revert?: boolean } = {}) {
     const w = this.mustWork(id);
     if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
+    if (o.again) {
+      const hold = this.holdOf(this.store.getConfig("pipeline", w.pipeline));
+      if (hold) throw new Error(this.holdMessage(hold));
+    }
     const steps = this.stopLive(id);
     this.chatting.get(id)?.abort();
     this.finish(id, "cancelled", "cancelled", `Cancelled by you. Undoing what was done for it${o.again ? ", then running it again" : ""}.`);

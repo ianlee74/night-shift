@@ -1353,7 +1353,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.pause": {
       access: "write",
-      summary: "Pauses one pipeline: its triggers aren't checked and none of its steps start, not even Start now or test items. Running steps finish. Not saved in the pipeline.",
+      summary: "Pauses one pipeline's intake: its triggers aren't checked and nothing new is taken in, while items already in it run through to the end (Start now and test items run too). Not saved in the pipeline.",
       run: (a: { id: string }) => {
         const id = resolve("pipeline", a.id);
         e.setPipelinePaused(id, true);
@@ -1569,7 +1569,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: async (a: { id: string }) => {
         const id = resolve("pipeline", a.id);
         const before = s.listWork({ pipeline: id, limit: 1 })[0]?.id ?? 0;
-        await e.checkNow(id);
+        try {
+          await e.checkNow(id);
+        } catch (err) {
+          throw bad((err as Error).message);
+        }
         // Items skipped for who wrote them (`:untrusted`) are a note, not a failed check.
         const problem = [...e.attention.entries()].find(([k]) => k.startsWith(`trigger:${id}:`) && !k.endsWith(":untrusted"))?.[1]?.text;
         if (problem) throw new CommandFailure("failed", problem);

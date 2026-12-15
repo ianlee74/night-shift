@@ -3,6 +3,7 @@ import { Err } from "../../components";
 import { age, call, cls, money, useAction, useCall, useNav, useNow, useProject } from "../../lib";
 import { byPipelineName } from "../../../shared/pipeline-order";
 import { ProjectTag } from "./ProjectNote";
+import { drainLabel, drainTitle } from "../pipeline/drain";
 
 /**
  * The overview's pipelines: one row each, in name order (A to Z), with a state dot (green running, amber paused, red stopped),
@@ -157,13 +158,24 @@ export function PipelineRows() {
               <button
                 className={r.paused ? "pause on" : ""}
                 disabled={toggle.busy || (!r.running && !r.paused)}
-                title={!r.running && !r.paused ? "Start it first: a stopped pipeline has nothing to pause." : r.paused ? "Resume: lift the pause so its triggers and steps run again." : "Pause: nothing new starts in this pipeline, not even Start now. Running steps finish."}
+                title={!r.running && !r.paused ? "Start it first: a stopped pipeline has nothing to pause." : r.paused ? "Resume: check its triggers and take in new work again." : "Pause: take in nothing new. Items already in it run through to the end. To hold them too, use Stop."}
                 data-testid={`ov-pause-${r.id}`}
                 onClick={() => setPaused(r.id, !r.paused)}
               >
                 {r.paused ? "Resume" : "Pause"}
               </button>
               )}
+              {r.heldBy === "pipeline" && r.running && (() => {
+                const d = drainLabel(r.inFlight, r.needsYou);
+                return (
+                  <>
+                    {" "}
+                    <span className={d.empty ? "small ok-text" : "small dim"} title={drainTitle(r.inFlight, r.needsYou)} data-testid={`ov-drain-${r.id}`}>
+                      {d.text}
+                    </span>
+                  </>
+                );
+              })()}
               {toggling === r.id && <Err error={toggle.error} />}
             </td>
           </tr>

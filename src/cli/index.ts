@@ -58,7 +58,7 @@ Usage: ns <command> [--json]
   pipeline|preset|connector|provider|project remove <id>
   overview                            One row per pipeline
   pipeline start|stop <id>            (a pipeline with errors doesn't start)
-  pipeline pause|resume <id>          Pauses one pipeline (nothing starts, not even Start now) / lifts it
+  pipeline pause|resume <id>          Pauses one pipeline's intake (items already in it finish) / lifts it
   pipeline focus <id>… | --clear      Runs only these pipelines this session (every other is held); --clear lifts it; alone: shows it
   pipeline check <id>                 Its errors and warnings
   pipeline check-now <id> [--trigger id]  Checks its triggers (or one) now; its countdown starts again

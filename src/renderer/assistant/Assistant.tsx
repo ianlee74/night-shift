@@ -1291,7 +1291,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
           const open = [{ label: `Open ${p.name}`, go: { page: "pipelines" as const, params: { id: p.id } } }];
           if (name === "pause") {
             await exec("pipeline.pause", { id: p.id });
-            return note(`Paused ${p.name}: nothing new starts in it, not even Start now. Running steps finish. /resume ${p.name} lifts it.`, "ok", open);
+            return note(`Paused ${p.name}: it takes in nothing new; items already in it run through to the end. /resume ${p.name} lifts it. To hold its items too, /stop ${p.name}.`, "ok", open);
           }
           await exec("pipeline.resume", { id: p.id });
           return note(`Resumed ${p.name}.`, "ok", open);
@@ -1312,7 +1312,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         const st = name === "start" ? await exec<{ pausedPipelines?: string[]; focus?: string[] | null }>("app.status") : null;
         const own = st?.pausedPipelines?.includes(p.id);
         const focusHeld = !!st?.focus && !st.focus.includes(p.id);
-        return note(name === "start" ? `Started ${p.name}: it now takes in and works by itself.${paused ? " Everything is paused, though, so nothing starts until you /resume." : own ? ` It's paused, though: /resume ${p.name} to run it.` : focusHeld ? " It's held, though: Night Shift is running only some pipelines (ns run --only). Run all (the banner) or `ns pipeline focus --clear` lifts it." : ""}` : `Stopped ${p.name}: nothing new starts in it. Steps already running finish.${res?.resumed ? " Its pause is lifted too, so Start runs it." : ""}`, "ok", [{ label: `Open ${p.name}`, go: { page: "pipelines", params: { id: p.id } } }]);
+        return note(name === "start" ? `Started ${p.name}: it now takes in and works by itself.${paused ? " Everything is paused, though, so nothing starts until you /resume." : own ? ` It's paused, though: it takes nothing in until you /resume ${p.name}.` : focusHeld ? " It's held, though: Night Shift is running only some pipelines (ns run --only). Run all (the banner) or `ns pipeline focus --clear` lifts it." : ""}` : `Stopped ${p.name}: nothing new starts in it. Steps already running finish.${res?.resumed ? " Its pause is lifted too, so Start runs it." : ""}`, "ok", [{ label: `Open ${p.name}`, go: { page: "pipelines", params: { id: p.id } } }]);
       }
       case "check": {
         const p = await onePipeline(rest, "/check <pipeline>");

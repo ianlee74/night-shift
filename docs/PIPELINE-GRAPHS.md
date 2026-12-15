@@ -300,7 +300,8 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
 
 - Test items stop before every Action until released, so trying a pipeline never writes by surprise.
 - `Start now` / an answer only lets an item run while its pipeline is stopped; the global pause, a paused
-  project, a paused pipeline and the machine cap still apply.
+  project, a focus (`ns run --only`) and the machine cap still apply. A pipeline's own pause only
+  stops intake, so its items (and Start now and test items) run.
 - A module function used by an Action or Monitor must list its outputs on the step (the editor
   copies them when placing it); the checker says when one is missing.
 - Agent builds in a git worktree get the old builder's tools by default (read, edit, git
