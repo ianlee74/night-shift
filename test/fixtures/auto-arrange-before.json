@@ -1,0 +1,294 @@
+{
+ "folder-summarizer/folder-summarizer": {
+  "files": {
+   "x": 0,
+   "y": 0
+  },
+  "summarize": {
+   "x": 280,
+   "y": 0
+  },
+  "save-it": {
+   "x": 560,
+   "y": 0
+  },
+  "write-summary": {
+   "x": 840,
+   "y": 0
+  }
+ },
+ "folder-organizer/folder-organizer": {
+  "files": {
+   "x": 0,
+   "y": 151
+  },
+  "sort": {
+   "x": 280,
+   "y": 151
+  },
+  "documents": {
+   "x": 560,
+   "y": 0
+  },
+  "spreadsheets": {
+   "x": 560,
+   "y": 126
+  },
+  "notes": {
+   "x": 560,
+   "y": 252
+  },
+  "ask": {
+   "x": 560,
+   "y": 378
+  },
+  "manual-documents": {
+   "x": 840,
+   "y": 266
+  },
+  "manual-spreadsheets": {
+   "x": 840,
+   "y": 392
+  },
+  "manual-notes": {
+   "x": 840,
+   "y": 518
+  }
+ },
+ "support-reply-drafts/support-reply-drafts": {
+  "tickets": {
+   "x": 0,
+   "y": 53
+  },
+  "draft": {
+   "x": 280,
+   "y": 53
+  },
+  "choose": {
+   "x": 560,
+   "y": 53
+  },
+  "send-reply": {
+   "x": 840,
+   "y": 0
+  },
+  "add-note": {
+   "x": 840,
+   "y": 126
+  }
+ },
+ "request-routing/request-routing": {
+  "requests": {
+   "x": 0,
+   "y": 76
+  },
+  "sort": {
+   "x": 280,
+   "y": 76
+  },
+  "confirm": {
+   "x": 560,
+   "y": 106
+  },
+  "post-billing": {
+   "x": 840,
+   "y": 0
+  },
+  "tell-billing": {
+   "x": 1120,
+   "y": 0
+  },
+  "post-technical": {
+   "x": 840,
+   "y": 126
+  },
+  "tell-technical": {
+   "x": 1120,
+   "y": 126
+  },
+  "post-sales": {
+   "x": 840,
+   "y": 252
+  },
+  "tell-sales": {
+   "x": 1120,
+   "y": 252
+  }
+ },
+ "weekly-digest/weekly-digest": {
+  "friday": {
+   "x": 0,
+   "y": 0
+  },
+  "write-digest": {
+   "x": 280,
+   "y": 0
+  },
+  "ok-post": {
+   "x": 560,
+   "y": 0
+  },
+  "post": {
+   "x": 840,
+   "y": 0
+  }
+ },
+ "issue-to-pr/issue-to-pr": {
+  "issues": {
+   "x": 0,
+   "y": 0
+  },
+  "build": {
+   "x": 280,
+   "y": 0
+  },
+  "check": {
+   "x": 560,
+   "y": 0
+  },
+  "push": {
+   "x": 840,
+   "y": 0
+  },
+  "open-pr": {
+   "x": 1120,
+   "y": 0
+  },
+  "tell": {
+   "x": 1400,
+   "y": 0
+  }
+ },
+ "stuck-prs/stuck-prs": {
+  "morning": {
+   "x": 0,
+   "y": 53
+  },
+  "decide": {
+   "x": 280,
+   "y": 53
+  },
+  "nudge": {
+   "x": 560,
+   "y": 0
+  },
+  "close": {
+   "x": 560,
+   "y": 126
+  }
+ },
+ "ask-the-bot/ask-the-bot": {
+  "slack": {
+   "x": 0,
+   "y": 263
+  },
+  "issues": {
+   "x": 560,
+   "y": 226
+  },
+  "what": {
+   "x": 280,
+   "y": 263
+  },
+  "punchline": {
+   "x": 560,
+   "y": 100
+  },
+  "ok-joke": {
+   "x": 840,
+   "y": 69
+  },
+  "tell-joke": {
+   "x": 1120,
+   "y": 47
+  },
+  "ok-sorry": {
+   "x": 840,
+   "y": 433
+  },
+  "cant-help": {
+   "x": 1120,
+   "y": 498
+  },
+  "which-app": {
+   "x": 560,
+   "y": 312
+  },
+  "app-a-kind": {
+   "x": 840,
+   "y": 215
+  },
+  "severe": {
+   "x": 1120,
+   "y": 173
+  },
+  "implement": {
+   "x": 1400,
+   "y": 10
+  },
+  "check": {
+   "x": 1680,
+   "y": 0
+  },
+  "push": {
+   "x": 1960,
+   "y": 9
+  },
+  "open-pr": {
+   "x": 2240,
+   "y": 15
+  },
+  "tell-pr": {
+   "x": 2520,
+   "y": 17
+  },
+  "ok-backlog": {
+   "x": 1400,
+   "y": 282
+  },
+  "backlog": {
+   "x": 1680,
+   "y": 292
+  },
+  "tell-backlog": {
+   "x": 1960,
+   "y": 233
+  },
+  "ok-app-b": {
+   "x": 1400,
+   "y": 136
+  },
+  "app-b-ticket": {
+   "x": 1680,
+   "y": 166
+  },
+  "from-github": {
+   "x": 1120,
+   "y": 352
+  },
+  "ok-dup": {
+   "x": 1400,
+   "y": 428
+  },
+  "merge-dup": {
+   "x": 1680,
+   "y": 439
+  },
+  "point-dup": {
+   "x": 1960,
+   "y": 446
+  },
+  "close-dup": {
+   "x": 2240,
+   "y": 450
+  },
+  "ok-tell-dup": {
+   "x": 1400,
+   "y": 574
+  },
+  "tell-dup": {
+   "x": 1680,
+   "y": 578
+  }
+ }
+}

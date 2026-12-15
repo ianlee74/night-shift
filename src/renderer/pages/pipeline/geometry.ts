@@ -43,6 +43,25 @@ export const portY = (b: { y: number }, i: number) => b.y + HEAD + i * ROW + ROW
 /** A line comes in level with a box's first output, so a chain of boxes sits in one straight row. */
 export const entryY = (b: { y: number }) => b.y + HEAD + ROW / 2;
 
+/** How far a sub-pipeline's frame stands out from the boxes in it (the top has more room, for its title). */
+export const FRAME_PAD = 16;
+const FRAME_TOP = 34;
+
+/** The rectangle of a sub-pipeline's frame round its boxes. */
+export function frameOf(members: { x: number; y: number; outs: string[] }[]): { x: number; y: number; w: number; h: number } {
+  const x0 = Math.min(...members.map((b) => b.x)) - FRAME_PAD;
+  const y0 = Math.min(...members.map((b) => b.y)) - FRAME_TOP;
+  const x1 = Math.max(...members.map((b) => b.x + W)) + FRAME_PAD;
+  const y1 = Math.max(...members.map((b) => b.y + boxHeight(b))) + FRAME_PAD;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** An estimate of how far a port's tags reach right of its box (layout can't measure text). */
+export function tagsWidth(names: string[]): number {
+  if (!names.length) return 0;
+  return 8 + names.reduce((n, s) => n + 18 + Math.ceil(6.5 * s.length), 0) + 4 * (names.length - 1);
+}
+
 /** Which of a box's ports a line leaves from: its output, or (with none named) its first own output. */
 export function portIndex(a: Placed, e: Edge): number {
   if (a.trigger) return 0;

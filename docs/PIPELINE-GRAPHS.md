@@ -341,7 +341,7 @@ an item silently), worker prompt history and prompt files, a pipeline's per-conn
   along a free lane between the boxes, the nearest above or below that crosses fewest lines already
   drawn; loops go round). **Live** shows pipeline totals (items, not branches) under the top bar, counts per step (hover for the items) and per line (`pipeline.live`), a countdown to each trigger's next check (also in Edit; none for a connection that hears about new work live), Start/Stop,
   problems, and Release for paused items. **Edit** keeps a draft: add steps and triggers from the
-  Add panel (grouped, click or drag onto the canvas; `pipeline/AddTools.tsx`), drag boxes, **Auto-arrange** (`pipeline/layout.ts`: a layered layout; loops set
+  Add panel (grouped, click or drag onto the canvas; `pipeline/AddTools.tsx`), drag boxes (Shift/Ctrl/⌘-click or Shift-drag a rectangle to select several and move them together, drag a sub-pipeline's frame border to move it with its steps: `pipeline/selection.ts`), **Auto-arrange** (`pipeline/layout.ts`: the main flow, then each sub-pipeline in a band of its own below it, columns spaced for output tags; each flow a layered layout; loops set
   aside, columns by longest path then pulled right, a slot held for each line that skips a column,
   columns ordered by barycentre sweeps and swaps to cut crossings, heights settled toward each box's
   neighbours keeping order and gaps), drag from a port onto a step to draw a line, edit the selected step, trigger

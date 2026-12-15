@@ -10,7 +10,7 @@ import { heightOf, W } from "./geometry";
 import { autoArrange } from "./layout";
 import { ProjectChoiceField, projectFor, slugId, useProjectChoice } from "./parts";
 import { needsAnswer, SamplePicker } from "./SamplePicker";
-import { outputsOf, type Pipeline, type Problem } from "./types";
+import { outputsOf, subsOf, type Pipeline, type Problem } from "./types";
 import type { SampleAdded, SampleInfo } from "../../../shared/samples";
 import type { Workspace } from "../../../shared/workspace";
 import "./new-pipeline.css";
@@ -52,15 +52,15 @@ export function drawable(text: string): Pipeline | null {
 
 /** Boxes without a place get one from the auto-arrange. */
 function arranged(p: Pipeline): Pipeline {
-  if (![...p.triggers, ...p.steps].some((b) => b.x === undefined || b.y === undefined)) return p;
+  if (![...p.triggers, ...p.steps, ...subsOf(p)].some((b) => b.x === undefined || b.y === undefined)) return p;
   const at = autoArrange(p);
-  return { ...p, triggers: p.triggers.map((t) => ({ ...t, ...(at[t.id] ?? {}) })), steps: p.steps.map((s) => ({ ...s, ...(at[s.id] ?? {}) })) };
+  return { ...p, triggers: p.triggers.map((t) => ({ ...t, ...(at[t.id] ?? {}) })), steps: p.steps.map((s) => ({ ...s, ...(at[s.id] ?? {}) })), ...(p.subpipelines ? { subpipelines: p.subpipelines.map((x) => ({ ...x, ...(at[x.id] ?? {}) })) } : {}) };
 }
 
 /** The canvas's size, for shrinking it to fit. */
 function sizeOf(p: Pipeline) {
-  const xs = [...p.triggers, ...p.steps].map((b) => (b.x ?? 0) + W);
-  const ys = [...p.triggers.map((t) => (t.y ?? 0) + heightOf(1)), ...p.steps.map((s) => (s.y ?? 0) + heightOf(outputsOf(s).length))];
+  const xs = [...p.triggers, ...p.steps, ...subsOf(p)].map((b) => (b.x ?? 0) + W);
+  const ys = [...p.triggers.map((t) => (t.y ?? 0) + heightOf(1)), ...p.steps.map((s) => (s.y ?? 0) + heightOf(outputsOf(s).length)), ...subsOf(p).map((x) => (x.y ?? 0) + heightOf(1))];
   return { w: Math.max(800, ...xs) + 120, h: Math.max(400, ...ys) + 120 };
 }
 
