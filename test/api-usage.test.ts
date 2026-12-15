@@ -95,6 +95,33 @@ describe("api usage", () => {
     for (const secret of ["IN-SECRET", "OUT-SECRET", "abc123SECRET"]) expect(json).not.toContain(secret);
   });
 
+  it("breakdown rows carry prev when comparing", () => {
+    const e = engine();
+    // Range is T0+4h..T0+6h; the previous range is T0+2h..T0+4h.
+    call(e, T0 + 5 * HOUR, "acct", "get", false, 100, "pw");
+    call(e, T0 + 5 * HOUR, "acct", "get", true, 100, "pw");
+    call(e, T0 + 5 * HOUR, "new", "get", true, 100, null);
+    call(e, T0 + 3 * HOUR, "acct", "get", true, 300, "pw");
+    call(e, T0 + 3 * HOUR, "gone", "get", true, 300, null);
+    const args = { from: T0 + 4 * HOUR, to: T0 + 6 * HOUR };
+    const u = apiUsage(e, { ...args, compare: "previous" });
+    expect(u.breakdown.find((b) => b.key === "acct")?.prev).toEqual({ calls: 1, failed: 0, avgMs: 300 });
+    expect(u.breakdown.find((b) => b.key === "new")?.prev).toBeNull();
+    const explicit = apiUsage(e, { ...args, compare: { from: T0 + 2 * HOUR, to: T0 + 4 * HOUR } });
+    expect(explicit.breakdown.find((b) => b.key === "acct")?.prev?.calls).toBe(1);
+    for (const b of apiUsage(e, args).breakdown) expect("prev" in b).toBe(false);
+  });
+
+  it("splits the previous range by outcome the same way", () => {
+    const e = engine();
+    call(e, T0 + 5 * HOUR, "acct", "get", false, 100, "pw");
+    call(e, T0 + 3 * HOUR, "acct", "get", false, 100, "pw");
+    call(e, T0 + 3 * HOUR, "acct", "get", true, 100, "pw");
+    const u = apiUsage(e, { from: T0 + 4 * HOUR, to: T0 + 6 * HOUR, by: "outcome", compare: "previous" });
+    expect(u.breakdown.find((b) => b.key === "failed")?.prev?.calls).toBe(1);
+    expect(u.breakdown.find((b) => b.key === "ok")).toBeUndefined();
+  });
+
   it("rejects bad arguments", () => {
     const e = engine();
     expect(() => apiUsage(e, { from: 5, to: 5 })).toThrow();

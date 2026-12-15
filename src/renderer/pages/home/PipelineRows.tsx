@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Err } from "../../components";
+import { Err, TrendArrow } from "../../components";
 import { age, call, cls, money, useAction, useCall, useNav, useNow, useProject } from "../../lib";
+import type { TrendInfo } from "../../../shared/trend";
 import { byPipelineName } from "../../../shared/pipeline-order";
 import { ProjectTag } from "./ProjectNote";
 import { drainLabel, drainTitle } from "../pipeline/drain";
@@ -32,8 +33,27 @@ export interface OverviewRow {
   /** Average run time of a finished item (its step runs added up); absent from older engines. */
   avgMs?: number;
   finished: number;
+  /** Current version vs the previous one with finished items; null or absent: no arrow. */
+  trend?: { current: TrendSide; previous: TrendSide } | null;
   starts: number[];
   ends: { at: number; stage: string }[];
+}
+
+interface TrendSide {
+  version: number;
+  label: string;
+  finished: number;
+  avgUsd: number;
+  avgMs: number;
+}
+
+const items = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
+/** The tooltip for a row's arrow: both versions' figures and item counts. */
+function trendTitle(t: TrendInfo, tr: { current: TrendSide; previous: TrendSide }, key: "avgUsd" | "avgMs") {
+  const fmt = key === "avgUsd" ? (n: number) => money(n) : (n: number) => age(n);
+  const { current: c, previous: p } = tr;
+  const head = t.pct === null ? `Up from ${fmt(p[key])} on ${p.label}` : `${t.dir === "up" ? "Up" : "Down"} ${Math.abs(t.pct).toFixed(Math.abs(t.pct) < 10 ? 1 : 0)}% vs ${p.label}`;
+  return `${head}: ${fmt(c[key])} a finished item on ${c.label} (${items(c.finished)}), ${fmt(p[key])} on ${p.label} (${items(p.finished)})`;
 }
 
 const focusHeld = (r: OverviewRow) => r.heldBy === "focus" && !r.paused;
@@ -86,10 +106,10 @@ export function PipelineRows() {
           <th scope="col" className="num">
             Today
           </th>
-          <th scope="col" className="num" title="Average AI cost of a finished item">
+          <th scope="col" className="num" title="Average AI cost of a finished item (latest 200). The arrow compares this version with the previous one.">
             Avg cost
           </th>
-          <th scope="col" className="num" title="Average run time of a finished item: how long its steps ran, added up (waits on you or on a timer don't count)">
+          <th scope="col" className="num" title="Average run time of a finished item: how long its steps ran, added up (waits on you or on a timer don't count). The arrow compares this version with the previous one.">
             Avg run time
           </th>
           <th scope="col" />
@@ -136,9 +156,13 @@ export function PipelineRows() {
               )}
             </td>
             <td className="num mono">{r.today}</td>
-            <td className="num mono">{r.finished ? money(r.avgUsd) : <span className="dim">–</span>}</td>
+            <td className="num mono" data-testid={`ov-cost-${r.id}`}>
+              {r.finished ? money(r.avgUsd) : <span className="dim">–</span>}
+              {r.finished > 0 && r.trend && <TrendArrow cur={r.trend.current.avgUsd} prev={r.trend.previous.avgUsd} lowerIsBetter flatBelowPct={1} title={(t) => trendTitle(t, r.trend!, "avgUsd")} testId={`ov-cost-trend-${r.id}`} />}
+            </td>
             <td className="num mono" data-testid={`ov-runtime-${r.id}`}>
               {r.finished && r.avgMs !== undefined ? age(r.avgMs) : <span className="dim">–</span>}
+              {r.finished > 0 && r.avgMs !== undefined && r.trend && <TrendArrow cur={r.trend.current.avgMs} prev={r.trend.previous.avgMs} lowerIsBetter flatBelowPct={1} title={(t) => trendTitle(t, r.trend!, "avgMs")} testId={`ov-runtime-trend-${r.id}`} />}
             </td>
             <td className="ov-act" onClick={(e) => e.stopPropagation()}>
               <button

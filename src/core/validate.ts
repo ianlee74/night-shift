@@ -59,6 +59,8 @@ export function normalize(p: PipelineConfig): PipelineConfig {
   const out = { ...p, steps: p.steps.some((s) => s.disabled === false) ? p.steps.map(clean) : p.steps, edges };
   // No sub-pipelines is stored as none at all, so hashes of pipelines without them stay as they were.
   if (out.subpipelines && !out.subpipelines.length) delete out.subpipelines;
+  // The same for requirements: an older build rejects the key, so an empty list is left out.
+  if (out.requirements && !out.requirements.length) delete out.requirements;
   return out;
 }
 

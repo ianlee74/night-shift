@@ -1,23 +1,65 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 /**
- * Night Shift 2 keeps everything on this machine under one folder in the user profile. It is a
- * different folder from Night Shift 1's (`night-shift`), so the two never share settings, tokens or
- * a database; importing Night Shift 1 is an explicit step.
+ * Night Shift keeps everything on this machine under one folder in the user profile:
+ * `night-shift` for the installed app and `night-shift-dev` for development builds.
  *
- * `NIGHT_SHIFT_HOME` overrides the folder (tests and side-by-side setups). Development builds use
- * their own default folder so a dev run never touches the installed app's data.
+ * Up to v2.0.8 the folder was `night-shift-2` (`night-shift-2-dev`). The app moves it to the new name
+ * at its next start (`moveHome` in `src/main/home-move.ts`) and leaves a link at the old name so work
+ * in flight keeps working. A Night Shift 1 folder that already has the name `night-shift` is set aside
+ * as `night-shift-1`, never merged into. `resolveHome` is read-only and picks the folder the app uses.
+ *
+ * `NIGHT_SHIFT_HOME` overrides the folder (tests and side-by-side setups); it is never moved.
+ *
+ * macOS note: an unpackaged Electron's profile is `~/Library/Application Support/night-shift`, the same
+ * path as the installed home. Dev uses `night-shift-dev` and no macOS installed build exists today; a
+ * future one must keep its profile out of the home.
  */
-export function defaultHome(dev: boolean): string {
-  const name = dev ? "night-shift-2-dev" : "night-shift-2";
-  if (process.platform === "win32") {
-    const base = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
-    return path.join(base, name);
+export function homeBase(): string {
+  if (process.platform === "win32") return process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
+  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Application Support");
+  return process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share");
+}
+
+export function defaultHome(dev: boolean, base: string = homeBase()): string {
+  return path.join(base, dev ? "night-shift-dev" : "night-shift");
+}
+
+/** The home's name up to v2.0.8. */
+export function legacyHome(dev: boolean, base: string = homeBase()): string {
+  return path.join(base, dev ? "night-shift-2-dev" : "night-shift-2");
+}
+
+export function isLink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
   }
-  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Application Support", name);
-  return path.join(process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share"), name);
+}
+
+/** A real directory (not a symlink or junction). */
+export function isRealDir(p: string): boolean {
+  try {
+    const st = fs.lstatSync(p);
+    return !st.isSymbolicLink() && st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** A Night Shift 2 home holds `night-shift.db`. */
+export function isNs2Home(p: string): boolean {
+  return fs.existsSync(path.join(p, "night-shift.db"));
+}
+
+/** A Night Shift 1 folder holds `nightshift.db` or `daemon.json`, and no `night-shift.db`. */
+export function isNs1Folder(p: string): boolean {
+  if (!isRealDir(p) || isNs2Home(p)) return false;
+  return fs.existsSync(path.join(p, "nightshift.db")) || fs.existsSync(path.join(p, "daemon.json"));
 }
 
 /**
@@ -29,20 +71,26 @@ export function cliIsDev(fileUrl: string): boolean {
   return !/[\\/]app\.asar[\\/]/i.test(decodeURIComponent(fileUrl));
 }
 
-export function resolveHome(dev: boolean): string {
-  return process.env.NIGHT_SHIFT_HOME || defaultHome(dev);
+/** Read-only: the folder the app uses (the CLI never moves anything). */
+export function resolveHome(dev: boolean, base: string = homeBase()): string {
+  if (process.env.NIGHT_SHIFT_HOME) return process.env.NIGHT_SHIFT_HOME;
+  const old = legacyHome(dev, base);
+  if (isRealDir(old)) return old;
+  if (isNs1Folder(defaultHome(dev, base))) return old;
+  return defaultHome(dev, base);
 }
 
 /**
- * The pipe the CLI talks to. One per user and home: the default home of a build gets the plain
- * name, and any other home gets a short hash of its path, so a test or dev instance never answers
- * for the installed app.
+ * The pipe the CLI talks to. One per user and home: the default home of a build (under its new or
+ * its legacy name) gets the plain name, and any other home gets a short hash of its path, so a test
+ * or dev instance never answers for the installed app.
  */
 export function pipeName(home: string, dev: boolean): string {
   const user = (os.userInfo().username || "user").replace(/[^\w.-]/g, "_");
   let name = `night-shift-${user}`;
-  if (path.resolve(home).toLowerCase() !== path.resolve(defaultHome(dev)).toLowerCase()) {
-    name += "-" + createHash("sha256").update(path.resolve(home).toLowerCase()).digest("hex").slice(0, 10);
+  const h = path.resolve(home).toLowerCase();
+  if (h !== path.resolve(defaultHome(dev)).toLowerCase() && h !== path.resolve(legacyHome(dev)).toLowerCase()) {
+    name += "-" + createHash("sha256").update(h).digest("hex").slice(0, 10);
   } else if (dev) {
     name += "-dev";
   }

@@ -77,6 +77,9 @@ live organization in CI; the REST paths and bodies follow Microsoft's api-versio
   Update branch, so merge the base in with an AI Work step on the branch.
 - **Branches:** `delete_branch` reads the ref and updates it to forty zeros; never the default.
 - **Labels:** `list_labels` lists the project's tags; PR labels through the PR labels API.
+  `create_label` throws: Azure DevOps makes a tag the first time it is put on a work item, and its
+  REST API has no "create tag" call. **Setup…** therefore shows a missing tag as **Missing (made on
+  first use)**, and work item types (`list_issue_types`) are only reported, never created.
 - **No equivalents:** `co_author` is null (no bot e-mail); `list_comments` gives `canWrite: null`;
   `assign` on a pull request is refused.
 - **No trust gate:** Azure DevOps has no author association and its public projects are rare, so its

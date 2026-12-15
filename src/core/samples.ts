@@ -78,6 +78,16 @@ export function parseSample(id: string, yaml: string): Sample {
 
 const stepsOf = (doc: any): any[] => doc.pipelines?.[0]?.steps ?? [];
 
+/** Whether the sample's pipeline declares labels, or searches or steps that need some on the repo. */
+function needsLabels(doc: any): boolean {
+  const p = doc.pipelines?.[0];
+  if (!p) return false;
+  if (Array.isArray(p.requirements) && p.requirements.some((r: any) => r?.label)) return true;
+  const searched = (p.triggers ?? []).some((t: any) => typeof t?.query?.search === "string" && /(^|\s)-?label:/i.test(t.query.search));
+  const tooled = stepsOf(doc).some((s) => ["add_labels", "remove_label"].includes(s.tool) || (s.tool === "create_issue" && Array.isArray(s.input?.labels) && s.input.labels.length));
+  return searched || tooled;
+}
+
 function needsOf(doc: any, inputs: SampleInput[]): string[] {
   const out: string[] = [];
   const steps = stepsOf(doc);
@@ -87,6 +97,7 @@ function needsOf(doc: any, inputs: SampleInput[]): string[] {
     if (i.kind === "folder") out.push("A folder");
   }
   if (steps.some((s) => s.workspace?.type === "git" || s.workspace?.type === "repo")) out.push("A repo with its local checkout");
+  if (needsLabels(doc)) out.push("Labels on the repo");
   return out;
 }
 

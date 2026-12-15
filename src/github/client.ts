@@ -249,6 +249,8 @@ export interface GitHub {
   minimizeComment(repo: string, id: number): Promise<boolean>;
   postComment(repo: string, n: number, body: string): Promise<Comment>;
   addLabels(repo: string, n: number, labels: string[]): Promise<void>;
+  /** Makes a label (default color ededed). `created: false` when it was already there. */
+  createLabel(repo: string, label: { name: string; color?: string; description?: string }): Promise<{ created: boolean }>;
   removeLabel(repo: string, n: number, label: string): Promise<void>;
   addAssignees(repo: string, n: number, logins: string[]): Promise<void>;
   removeAssignees(repo: string, n: number, logins: string[]): Promise<void>;
@@ -865,6 +867,17 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     },
     async addLabels(repo, n, labels) {
       await json("POST", `/repos/${repo}/issues/${n}/labels`, { labels });
+    },
+    async createLabel(repo, label) {
+      const res = await request("POST", `/repos/${repo}/labels`, { body: { name: label.name, color: label.color ?? "ededed", ...(label.description ? { description: label.description } : {}) } });
+      if (res.ok) return { created: true };
+      if (res.status === 422) {
+        const body = (await res.json().catch(() => ({}))) as { errors?: { code?: string }[] };
+        if (body.errors?.some((e) => e.code === "already_exists")) return { created: false };
+        throw new GitHubError(`GitHub 422 creating the label "${label.name}"`, 422, false);
+      }
+      if (res.status === 403 || res.status === 404) throw new GitHubError(`This connection can't create labels on ${repo}; use the script instead.`, res.status, false);
+      throw new GitHubError(`GitHub ${res.status} creating a label`, res.status);
     },
     async removeLabel(repo, n, label) {
       const res = await request("DELETE", `/repos/${repo}/issues/${n}/labels/${encodeURIComponent(label)}`);

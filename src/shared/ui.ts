@@ -146,7 +146,7 @@ export interface UsageSummary {
   totals: UsageTotals;
   compare: { from: number; to: number; totals: UsageTotals } | null;
   series: { bucket: "hour" | "day"; keys: string[]; points: { start: number; values: Record<string, number> }[] };
-  breakdown: { key: string; cost: number; apiEquivalent: number; unknownCost: number; tokens: number; runs: number; avgCost: number }[];
+  breakdown: { key: string; cost: number; apiEquivalent: number; unknownCost: number; tokens: number; runs: number; avgCost: number; /** Same key in the comparison range (null: not there); absent when not comparing. */ prev?: { cost: number; runs: number; avgCost: number } | null }[];
 }
 
 export type ApiBy = "connection" | "type" | "tool" | "pipeline" | "step" | "project" | "kind" | "access" | "outcome";
@@ -170,7 +170,7 @@ export interface ApiUsage {
   totals: ApiTotals;
   compare: { from: number; to: number; totals: ApiTotals } | null;
   series: { bucket: "hour" | "day"; keys: string[]; points: { start: number; values: Record<string, number>; failed: number }[] };
-  breakdown: { key: string; label: string; calls: number; failed: number; reads: number; writes: number; avgMs: number; p90Ms: number }[];
+  breakdown: { key: string; label: string; calls: number; failed: number; reads: number; writes: number; avgMs: number; p90Ms: number; /** Same key in the comparison range (null: not there); absent when not comparing. */ prev?: { calls: number; failed: number; avgMs: number } | null }[];
 }
 
 /** A project's Summary: history over a range. */

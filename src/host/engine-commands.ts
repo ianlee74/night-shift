@@ -13,6 +13,7 @@ import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js
 import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, PROJECT_LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
 import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step, type Trigger } from "../core/graph.js";
+import { checkRequirements, setupRequirements } from "./requirements-check.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import { scrub, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
@@ -224,6 +225,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
 
   /** A pipeline's problems (errors and warnings), from the graph checker. */
   const problemsOf = (p: PipelineConfig) => e.check(p);
+
+  const pipelineOf = (a: { id?: string; config?: unknown }): PipelineConfig => (a.config !== undefined ? (validate("pipeline", a.config) as PipelineConfig) : s.getConfig("pipeline", resolve("pipeline", a.id))!);
+
+  /** What the live requirements check needs: the connections, and the gateway as the owner. */
+  const requirementsDeps = (p: PipelineConfig) => {
+    const scope = s.getConfig("pipeline", p.id) ? p.id : undefined;
+    return {
+      connectors: s.listConfig("connector").map((c) => ({ id: c.id, type: c.type, enabled: c.enabled })),
+      scope,
+      call: (connector: string, tool: string, input: unknown, sc?: string) => e.gateway.callAsOwner(connector, tool, input, undefined, sc),
+    };
+  };
 
   /**
    * Imports a parsed pipeline file: its pipelines (arriving stopped, in `project`), connections and
@@ -1328,6 +1341,22 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return problemsOf(p);
       },
     },
+    "pipeline.requirements": {
+      access: "read",
+      summary: "What a pipeline needs set up on its code host (labels, issue types) and whether it's there: {id} or {config}. Returns {items: [{kind, name, connector, host, repo, status: present|missing|unknown|unresolved, usedBy, color?, description?, error?, madeOnUse?}], canCreate}. A failed read gives unknown, never an error.",
+      run: async (a: { id?: string; config?: unknown }) => {
+        const p = pipelineOf(a);
+        return checkRequirements(p, requirementsDeps(p));
+      },
+    },
+    "pipeline.setup": {
+      access: "write",
+      summary: "Makes the labels a pipeline needs that its GitHub connections don't have yet: {id | config, labels?: [{connector, repo, name}] (only these)}. Checks again first. Returns {results: [{connector, repo, name, result: created|exists|failed, error?}]}. Issue types, Azure DevOps tags and names with item fields are never made.",
+      run: async (a: { id?: string; config?: unknown; labels?: { connector: string; repo: string; name: string }[] }) => {
+        const p = pipelineOf(a);
+        return setupRequirements(p, requirementsDeps(p), a.labels);
+      },
+    },
     "pipeline.start": {
       access: "write",
       summary: "Starts a pipeline: its triggers are watched and its items run. A pipeline with errors doesn't start.",
@@ -1436,9 +1465,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.overview": {
       access: "read",
-      summary: "One row per pipeline, in name order: name, description, running or not, items in flight, needs you, today's runs, average cost and run time of a finished item, and starts and ends in the last hour.",
+      summary: "One row per pipeline, in name order: name, description, running or not, items in flight, needs you, today's runs, average cost and run time of a finished item, starts and ends in the last hour, and a trend (the current version's average cost and run time against the previous version with finished items, or null).",
       run: () =>
-        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id) })).sort(byPipelineName),
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id), trend: e.runs.versionTrend(p.id) })).sort(byPipelineName),
     },
     "pipeline.versions": {
       access: "read",

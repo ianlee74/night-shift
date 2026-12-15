@@ -781,6 +781,11 @@ export default defineConnector({
             await g.addLabels(repo, number, a.labels);
             return { ref: refOf(repo, number), added: a.labels };
           }
+          case "create_label": {
+            const r = repoOf(a.repo);
+            const res = await g.createLabel(r.repo, { name: a.name, color: a.color, description: a.description });
+            return { repo: r.repo, name: a.name, created: res.created };
+          }
           case "remove_label": {
             const { repo, number } = refIn(a.ref);
             const i = await g.getIssue(repo, number);

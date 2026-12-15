@@ -742,6 +742,29 @@ pipeline schema), so the engine (git workspaces, `git-push`, `repos`, `co_author
 trigger search designer treat them alike. A pipeline moves between them by changing connection
 ids.
 
+### Pipeline requirements (Setup)
+
+What a pipeline needs on its code host (labels; GitHub issue types and Azure DevOps work item
+types):
+
+- `src/core/requirements.ts`: `requirementsOf(pipeline, connectors, projectRepos)` works the list out
+  with no network, from trigger searches (`label:`, `type:` via `qualifiers`/`reposIn` in
+  `src/shared/github-search.ts`), `add_labels`, `remove_label`, `create_issue`, `set_issue_type`, a
+  schedule's `list_issues` and `labels contains '…'` rules, plus the optional `requirements` key of
+  `PipelineConfig` (`Requirement` in `graph.ts`: `connector`, one of `label`/`issueType`, `repo?`,
+  `color?`, `description?`). `expandRows` makes one row per repo. `normalize` drops an empty list.
+- `src/shared/requirements-script.ts` (pure, also used by the window): `requirementsScript(rows,
+  "bash" | "powershell")` writes one `gh label create` per missing GitHub label with per-shell
+  single-quote escaping, and comments for what it can't create.
+- `src/host/requirements-check.ts`: `checkRequirements` reads `list_labels` / `list_issue_types`
+  once per connection and repo with `callAsOwner`, 4 at a time, and never throws for a failed read
+  (`unknown`); `setupRequirements` checks again and calls `create_label` for labels still missing on
+  GitHub.
+- Commands: `pipeline.requirements` (read), `pipeline.setup` (write); `ns pipeline requirements
+  <id> [--script bash|powershell]` and `ns pipeline setup <id> [--yes]` (y/N prompt in the CLI).
+- `create_label` (write) is in the shared code host tool list; Azure DevOps throws.
+- UI: **Setup…** (`pipeline/Setup.tsx`), and a notice after Start and after a sample import.
+
 ### Project backup
 
 `ProjectConfig.backup` (`src/core/config.ts`) keeps a project's configuration in a folder of a
@@ -896,8 +919,12 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
   risks), plugins and modules, and the local pipe. Change it in the same commit as any change to
   what those parts can do.
 
-**Home:** `%LOCALAPPDATA%\night-shift-2`, or `night-shift-2-dev` for unpackaged runs, or
-`NIGHT_SHIFT_HOME` when set. It holds:
+**Home:** `%LOCALAPPDATA%\night-shift`, or `night-shift-dev` for unpackaged runs, or
+`NIGHT_SHIFT_HOME` when set. Up to v2.0.8 the names ended in `-2`: at start (after the single-instance
+lock, never for `NIGHT_SHIFT_HOME`) `moveHome` (`src/main/home-move.ts`) renames an old home to the new
+name and leaves a link at the old one; a Night Shift 1 `night-shift` folder is renamed `night-shift-1`
+first; if anything fails the app keeps using the old folder and retries next start. `resolveHome` (used
+by the CLI) is read-only. It holds:
 - `night-shift.db` (SQLite);
 - `secrets.json` (encrypted values);
 - `modules/`, `transcripts/` and `workspaces/`;
@@ -1107,7 +1134,7 @@ resolver:
 Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Home:** totals, Needs attention (grouped problems, each with one action), and one row per
   pipeline (`pipeline.overview`, sorted by name with `byPipelineName` in `shared/pipeline-order.ts`, id breaking ties): a state dot (green running, amber paused, red stopped), the description, problems to fix, Start/Stop, Pause/Resume (Pause disabled when stopped), items in flight, needs you, today's runs and average
-  cost. A row opens the pipeline's canvas.
+  cost and run time, each with a trend arrow (`RunStore.versionTrend`: the current build's average per finished non-test item against the newest earlier build that has finished items; ▼ green / ▲ red, none under 1% or on a first build; `trendOf` in `shared/trend.ts`). On Spend, `usage.summary` and `api.usage` breakdown rows carry `prev` (the same key in the comparison range, null when absent) while compare is on, and tiles colour their delta when lower is better. A row opens the pipeline's canvas.
 - **Work:** every item across pipelines, with search and filters, and Needs you. An item's page
   shows its fields, branches, step runs and timeline, and the Ask me card. Its header has a summary card (Stage, Cost, Run time, and Attempt when retrying) and a step bar of run time per step; Steps lists runs one per line with running totals, folding back-to-back repeats. The sums are pure helpers in `pages/work/totals.ts` (`itemCost` also feeds the AI calls tab; run time follows the ledger's `runMs` rule). `work.list` returns `ref` (an `ItemRef` from `shared/reference.ts`: `label`, `full`, `url`; null when the source has no number) and `needs.list` returns `workRef`. `work.list` and `work.ledger` take a `ref` filter, run in `Store.listWork` over the origin ref, the release tag and every link's ref (exact; a digits value matches a `#N` or `!N` suffix), so a `ref:` search on the Work page reaches past the loaded rows. Both also take `project` (its pipelines via `workScope` in `reports.ts` → `Store.listWork({ pipelines })`; a project with no pipelines returns nothing, and a `pipeline` outside the project returns nothing) and, for `work.ledger`, `active`. The Work page pages with a growing limit: `work.list`/`work.ledger` with `limit: shown + 1` (`PAGE` = 100, `pages/work/paging.ts`; the extra row says whether **More** shows), plus an `active: true, limit: 500` pair merged in by `mergeRows` so old active items stay under the Active, Running and Waiting chips. Opened plainly (page `work`, no params) it starts on the Needs you chip if any open need is in scope (project and pipeline), else All. This is decided once, when `needs.list` first answers (`pages/work/chips.ts`).
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (a strip of whole-pipeline totals under the top bar: `pipeline.live` returns `summary` from `RunStore.liveSummary`, counts of items not branches: active, running, waiting, needs you, done and failed in the last 24 hours; each count links to Work or Needs you; counts per step, with the items behind each count on hover: `pipeline.live` returns `items` beside `live`; items per line,
