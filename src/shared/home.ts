@@ -106,4 +106,5 @@ export const files = {
   update: (home: string) => path.join(home, "update.json"),
   modules: (home: string) => path.join(home, "modules"),
   reports: (home: string) => path.join(home, "reports"),
+  updateBackups: (home: string) => path.join(home, "update-backups"),
 };
