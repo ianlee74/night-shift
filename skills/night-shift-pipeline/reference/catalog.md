@@ -197,125 +197,125 @@ Its triggers have `untrusted`: what to do with an item by someone who can't writ
 Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input` is the fields under each):
 - `repos` (reads): Lists the project's repos on this connection: owner/name, short name, default branch and local checkout path. Empty when the project has no repos.
 - `repo_info` (reads): Reads a repo's settings on GitHub: default branch and whether it's private.
-  - `repo` (Repo; text)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
 - `list_labels` (reads): Lists the labels issues can have in a repo: name, color and description.
-  - `repo` (Repo; text)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
 - `list_issue_types` (reads): Lists the types an issue can have in a repo (Bug, Task, Feature…): name and description. Empty when the repo has none.
-  - `repo` (Repo; text)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
 - `account_repos` (reads): Lists the repos the signed-in account can reach on GitHub: owner/name, private, default branch.
 - `viewer` (reads): The GitHub login the connector works as.
 - `co_author` (reads): Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null.
 - `get_issue` (reads): Reads an issue: title, body, type, labels, assignees, state.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The issue, e.g. owner/repo#123.
 - `list_issue_links` (reads): Lists an issue's links to others (blocked_by, parent, child…), each with the other's title and state. blocked is true while one that blocks it is open.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The issue, e.g. owner/repo#123.
 - `list_comments` (reads): Lists an issue's or PR's conversation comments, oldest first, as { comments, withheld }. With access, says whether each commenter can write to the repo. In a public repo, an AI step doesn't get comments by people who can't write to it (withheld counts them).
-  - `ref` (Ref; text; required)
-  - `access` (Access; true or false)
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
+  - `access` (Access; true or false): Also say whether each commenter can write to the repo. Off by default.
 - `list_issues` (reads): Lists issues in a repo, optionally with a label.
-  - `repo` (Repo; text)
-  - `label` (Label; text)
-  - `state` (State; one of `"open"` (open), `"closed"` (closed), `"all"` (all); default `"open"`)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `label` (Label; text): Only issues with this label, e.g. bug. Leave empty for all.
+  - `state` (State; one of `"open"` (open), `"closed"` (closed), `"all"` (all); default `"open"`): Which issues to list: open ones, closed ones or all. Open by default.
 - `search_issues` (reads): Searches open issues in a repo with the trigger search's qualifiers (e.g. 'label:bug crash').
-  - `repo` (Repo; text)
-  - `query` (Query; text; required)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `query` (Query; text; required): What to search for, with the trigger search's qualifiers, e.g. label:bug crash.
 - `get_pr` (reads): Reads a pull request: branch, base, mergeability (mergeState BEHIND: the base has moved on), checks, review decision, whether auto-merge is on, and its merge commit once merged.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
 - `find_pr` (reads): Finds the open pull request from a branch of the repo.
-  - `repo` (Repo; text)
-  - `branch` (Branch; text; required)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `branch` (Branch; text; required): The branch the pull request is from, e.g. feature/login-fix.
 - `list_prs` (reads): Lists open pull requests in a repo.
-  - `repo` (Repo; text)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
 - `pr_reviews` (reads): Lists a pull request's reviews, oldest first, as { reviews, withheld }. In a public repo, an AI step doesn't get the text of reviews by people who can't write to it (withheld counts them).
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
 - `read_file` (reads): Reads a text file from a repo at a branch or commit (default: the default branch).
-  - `repo` (Repo; text)
-  - `path` (Path; text; required)
-  - `ref` (Ref; text)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `path` (Path; text; required): The file's path in the repo, e.g. docs/README.md.
+  - `ref` (Branch or commit; text): The branch, tag or commit to read it at, e.g. main or v1.2.0. Leave empty for the default branch.
 - `comment` (writes): Posts a comment on an issue or PR.
-  - `ref` (Ref; text; required)
-  - `body` (Body; text (can be long); required)
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
+  - `body` (Body; text (can be long); required): The comment, e.g. "Fixed in the latest commit". Markdown works.
 - `add_labels` (writes): Adds labels to an issue or PR.
-  - `ref` (Ref; text; required)
-  - `labels` (Labels; list of string; required)
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
+  - `labels` (Labels; list of string; required): The labels to add, e.g. bug and needs-review.
 - `remove_label` (writes): Removes a label from an issue or PR (no error when it isn't there).
-  - `ref` (Ref; text; required)
-  - `label` (Label; text; required)
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
+  - `label` (Label; text; required): The label to remove, e.g. needs-review.
 - `set_issue_type` (writes): Sets an issue's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where GitHub allows. Cancelling the item puts the old type back.
-  - `ref` (Ref; text; required)
-  - `type` (Type; text; required)
+  - `ref` (Ref; text; required): The issue, e.g. owner/repo#123.
+  - `type` (Type; text; required): The type, as list_issue_types gives it, e.g. Bug. Empty clears it where GitHub allows.
 - `link_issues` (writes): Links an issue to one or more others, all or none of them. relation is what the other (to) is to it: blocked_by, blocks, parent, child, related. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An issue has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child (sub-issue)), `"related"` (Related); required): What the other issue (to) is to this one.
-  - `to` (To; list of string; required): The other issue, or several. A {field} can hold one or a list.
-  - `replace` (Replace; true or false; default `false`): For parent and child: move it when it already has another parent.
+  - `to` (To; list of string; required): The other issue, or several, e.g. owner/repo#456. A {field} can hold one or a list.
+  - `replace` (Replace; true or false; default `false`): For parent and child: move it when it already has another parent. Off: fail instead.
 - `unlink_issues` (writes): Removes links link_issues makes, to one or more issues (no error when one isn't there). Cancelling the item puts them back.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child (sub-issue)), `"related"` (Related); required): What the other issue (to) is to this one.
-  - `to` (To; list of string; required): The other issue, or several. A {field} can hold one or a list.
+  - `to` (To; list of string; required): The other issue, or several, e.g. owner/repo#456. A {field} can hold one or a list.
 - `assign` (writes): Assigns people to an issue or PR (default: the connector's own login).
-  - `ref` (Ref; text; required)
-  - `logins` (Logins; list of string)
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
+  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. Leave empty for the connector's own login.
 - `unassign` (writes): Removes people from an issue or PR (default: the connector's own login).
-  - `ref` (Ref; text; required)
-  - `logins` (Logins; list of string)
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
+  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. Leave empty for the connector's own login.
 - `close_issue` (writes): Closes an issue as completed or not planned.
-  - `ref` (Ref; text; required)
-  - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`)
+  - `ref` (Ref; text; required): The issue, e.g. owner/repo#123.
+  - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.
 - `create_issue` (writes): Opens an issue, optionally of a type (Bug, Task, Feature…).
-  - `repo` (Repo; text)
-  - `title` (Title; text; required)
-  - `body` (Body; text (can be long); required)
-  - `labels` (Labels; list of string)
-  - `type` (Type; text)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `title` (Title; text; required): The issue's title, e.g. "Login fails on Safari".
+  - `body` (Body; text (can be long); required): The issue's description, e.g. "Steps to reproduce: …". Markdown works.
+  - `labels` (Labels; list of string): Labels to put on it, e.g. bug.
+  - `type` (Type; text): The issue's type, as list_issue_types gives it, e.g. Bug. Leave empty for none.
 - `create_pr` (writes): Opens a pull request from a pushed branch (or returns the one already open from it).
-  - `repo` (Repo; text)
-  - `head` (Head; text; required)
-  - `base` (Base; text)
-  - `title` (Title; text; required)
-  - `body` (Body; text (can be long); required)
-  - `draft` (Draft; true or false; default `false`)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `head` (From branch; text; required): The pushed branch to open it from, e.g. feature/login-fix.
+  - `base` (Into branch; text): The branch to merge into, e.g. main. Leave empty for the default branch.
+  - `title` (Title; text; required): The pull request's title, e.g. "Fix the login redirect".
+  - `body` (Body; text (can be long); required): The pull request's description, e.g. "Fixes #123 by …". Markdown works.
+  - `draft` (Draft; true or false; default `false`): Open it as a draft, not yet ready for review.
 - `approve_pr` (writes): Approves a pull request with a review.
-  - `ref` (Ref; text; required)
-  - `body` (Body; text (can be long))
+  - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
+  - `body` (Body; text (can be long)): A note with the approval, e.g. "Looks good". Markdown works.
 - `merge_pr` (writes): Merges a pull request when GitHub says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch. With sha, only if the head is still that commit.
-  - `ref` (Ref; text; required)
-  - `sha` (Sha; text)
-  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+  - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
+  - `sha` (Head commit; text): Merge only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to merge whatever is there.
+  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
 - `mark_pr_ready` (writes): Marks a draft pull request ready for review (no change when it isn't a draft).
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
 - `enable_auto_merge` (writes): Turns on GitHub's auto-merge for a pull request, so GitHub merges it by itself once the checks and reviews the repo requires allow, with the connection's merge method. enabled is false when it can't: reason not_allowed (the repo doesn't allow auto-merge), clean (it can merge now: use merge_pr) or draft.
-  - `ref` (Ref; text; required)
-  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+  - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
+  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
 - `disable_auto_merge` (writes): Turns GitHub's auto-merge off for a pull request.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
 - `update_pr_branch` (writes): Brings a pull request's branch up to date with its base: GitHub merges the base in, with no worktree and no force push. updated is false and conflict true when they conflict (an agent or a person has to merge them).
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
 - `get_checks` (reads): Reads the checks on a branch, tag or commit (default: the default branch): each check's state, whether all are done, the overall state and the failed ones with links.
-  - `repo` (Repo; text)
-  - `ref` (Ref; text)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `ref` (Branch or commit; text): The branch, tag or commit to read the checks of, e.g. main or 4f9c2ab. Leave empty for the default branch.
 - `close_pr` (writes): Closes a pull request without merging, with an optional comment.
-  - `ref` (Ref; text; required)
-  - `comment` (Comment; text)
+  - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
+  - `comment` (Comment; text): A comment to post as it closes, e.g. "Superseded by #124". Markdown works.
 - `reopen_issue` (writes): Reopens a closed issue.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The issue, e.g. owner/repo#123.
 - `update_issue` (writes): Changes an issue's or PR's title or body (or both). Cancelling the item puts the old ones back.
-  - `ref` (Ref; text; required)
-  - `title` (Title; text)
-  - `body` (Body; text (can be long))
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
+  - `title` (Title; text): The new title, e.g. "Login fails on Safari". Leave empty to keep it. Give a title, a body, or both.
+  - `body` (Body; text (can be long)): The new description, e.g. "Steps to reproduce: …". Markdown works. Leave empty to keep it.
 - `delete_comment` (writes): Deletes a comment (by id) on an issue or PR.
-  - `ref` (Ref; text; required)
-  - `id` (Id; whole number; required)
+  - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
+  - `id` (Comment id; whole number; required): The comment's id, e.g. 1234567890 (comment gives it back as id).
 - `delete_branch` (writes): Deletes a branch in a configured repo. Never the default branch.
-  - `repo` (Repo; text)
-  - `branch` (Branch; text; required)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `branch` (Branch; text; required): The branch to delete, e.g. feature/login-fix.
 - `list_releases` (reads): Lists published releases by publication date, newest first. Excludes prereleases by default. Scans up to 2,000 entries.
-  - `repo` (Repo; text)
-  - `includePrereleases` (Include prereleases; true or false)
-  - `limit` (Limit; whole number, at least 1, at most 2000)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `includePrereleases` (Include prereleases; true or false): Also list prereleases. Off by default.
+  - `limit` (Limit; whole number, at least 1, at most 2000): How many releases to list at most, 1 to 2000, e.g. 10. Leave it empty for all.
 - `get_release` (reads): Reads a published release by tag, including notes and assets. Omit tag for GitHub's latest stable release.
-  - `repo` (Repo; text)
-  - `tag` (Tag; text)
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `tag` (Tag; text): The release's tag, e.g. v1.2.0. Leave it empty for the latest stable release.
 
 ### `azure-devops`: Azure DevOps
 
@@ -347,118 +347,118 @@ Items from it can be marked with the `mark-blocked` action (input `on`: issues t
 Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input` is the fields under each):
 - `repos` (reads): Lists the project's repos on this connection: project/repo, short name, default branch and local checkout path. Empty when the project has no repos.
 - `repo_info` (reads): Reads a repo's settings on Azure DevOps: default branch and whether it's private.
-  - `repo` (Repo; text)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
 - `list_labels` (reads): Lists the tags work items can have in a repo: name, color and description.
-  - `repo` (Repo; text)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
 - `list_issue_types` (reads): Lists the types an work item can have in a repo (Bug, Task, Feature…): name and description. Empty when the repo has none.
-  - `repo` (Repo; text)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
 - `account_repos` (reads): Lists the repos the signed-in account can reach on Azure DevOps: project/repo, private, default branch.
 - `viewer` (reads): The Azure DevOps login the connector works as.
 - `co_author` (reads): Signed in as an app with a bot account: the bot as a commit co-author ({name, email}). Otherwise null.
 - `get_issue` (reads): Reads an work item: title, body, type, tags, assignees, state.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The work item, e.g. project/repo#123.
 - `list_issue_links` (reads): Lists an work item's links to others (blocked_by, parent, child…), each with the other's title and state. blocked is true while one that blocks it is open.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The work item, e.g. project/repo#123.
 - `list_comments` (reads): Lists an work item's or PR's conversation comments, oldest first, as { comments, withheld }. With access, says whether each commenter can write to the repo. In a public repo, an AI step doesn't get comments by people who can't write to it (withheld counts them).
-  - `ref` (Ref; text; required)
-  - `access` (Access; true or false)
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
+  - `access` (Access; true or false): Also say whether each commenter can write to the repo. Off by default.
 - `list_issues` (reads): Lists work items in a repo's project, optionally with a label.
-  - `repo` (Repo; text)
-  - `label` (Label; text)
-  - `state` (State; one of `"open"` (open), `"closed"` (closed), `"all"` (all); default `"open"`)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
+  - `label` (Label; text): Only work items with this label, e.g. bug. Leave empty for all.
+  - `state` (State; one of `"open"` (open), `"closed"` (closed), `"all"` (all); default `"open"`): Which work items to list: open ones, closed ones or all. Open by default.
 - `search_issues` (reads): Searches open work items in a repo's project with the trigger search's qualifiers (e.g. 'label:bug crash').
-  - `repo` (Repo; text)
-  - `query` (Query; text; required)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
+  - `query` (Query; text; required): What to search for, with the trigger search's qualifiers, e.g. label:bug crash.
 - `get_pr` (reads): Reads a pull request: branch, base, mergeability (mergeState BEHIND: the base has moved on), checks, review decision, whether auto-merge is on, and its merge commit once merged.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
 - `find_pr` (reads): Finds the open pull request from a branch of the repo.
-  - `repo` (Repo; text)
-  - `branch` (Branch; text; required)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
+  - `branch` (Branch; text; required): The branch the pull request is from, e.g. feature/login-fix.
 - `list_prs` (reads): Lists open pull requests in a repo.
-  - `repo` (Repo; text)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
 - `pr_reviews` (reads): Lists a pull request's reviews, oldest first, as { reviews, withheld }. In a public repo, an AI step doesn't get the text of reviews by people who can't write to it (withheld counts them).
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
 - `read_file` (reads): Reads a text file from a repo at a branch or commit (default: the default branch).
-  - `repo` (Repo; text)
-  - `path` (Path; text; required)
-  - `ref` (Ref; text)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
+  - `path` (Path; text; required): The file's path in the repo, e.g. docs/README.md.
+  - `ref` (Branch or commit; text): The branch, tag or commit to read it at, e.g. main or v1.2.0. Leave empty for the default branch.
 - `comment` (writes): Posts a comment on an work item or PR.
-  - `ref` (Ref; text; required)
-  - `body` (Body; text (can be long); required)
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
+  - `body` (Body; text (can be long); required): The comment, e.g. "Fixed in the latest commit". Markdown works.
 - `add_labels` (writes): Adds tags to an work item or PR.
-  - `ref` (Ref; text; required)
-  - `labels` (Labels; list of string; required)
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
+  - `labels` (Labels; list of string; required): The tags to add, e.g. bug and needs-review.
 - `remove_label` (writes): Removes a label from an work item or PR (no error when it isn't there).
-  - `ref` (Ref; text; required)
-  - `label` (Label; text; required)
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
+  - `label` (Label; text; required): The label to remove, e.g. needs-review.
 - `set_issue_type` (writes): Sets an work item's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where Azure DevOps allows. Cancelling the item puts the old type back.
-  - `ref` (Ref; text; required)
-  - `type` (Type; text; required)
+  - `ref` (Ref; text; required): The work item, e.g. project/repo#123.
+  - `type` (Type; text; required): The type, as list_issue_types gives it, e.g. Bug. Empty clears it where Azure DevOps allows.
 - `link_issues` (writes): Links an work item to one or more others, all or none of them. relation is what the other (to) is to it: blocked_by, blocks, parent, child, related, duplicate_of, duplicated_by, tests, tested_by, affects, affected_by. With blocked_by, to has to be done first; with blocks, it has to be done before to; with parent, to becomes its parent; with child, to becomes its child. An work item has one parent: replace moves it from the one it has. Cancelling the item puts the links back as they were.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child), `"related"` (Related), `"duplicate_of"` (Duplicate of), `"duplicated_by"` (Duplicate (the other one is)), `"tests"` (Tests), `"tested_by"` (Tested by), `"affects"` (Affects), `"affected_by"` (Affected by); required): What the other work item (to) is to this one.
-  - `to` (To; list of string; required): The other work item, or several. A {field} can hold one or a list.
-  - `replace` (Replace; true or false; default `false`): For parent and child: move it when it already has another parent.
+  - `to` (To; list of string; required): The other work item, or several, e.g. project/repo#456. A {field} can hold one or a list.
+  - `replace` (Replace; true or false; default `false`): For parent and child: move it when it already has another parent. Off: fail instead.
 - `unlink_issues` (writes): Removes links link_issues makes, to one or more work items (no error when one isn't there). Cancelling the item puts them back.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child), `"related"` (Related), `"duplicate_of"` (Duplicate of), `"duplicated_by"` (Duplicate (the other one is)), `"tests"` (Tests), `"tested_by"` (Tested by), `"affects"` (Affects), `"affected_by"` (Affected by); required): What the other work item (to) is to this one.
-  - `to` (To; list of string; required): The other work item, or several. A {field} can hold one or a list.
+  - `to` (To; list of string; required): The other work item, or several, e.g. project/repo#456. A {field} can hold one or a list.
 - `assign` (writes): Assigns people to an work item or PR (default: the connector's own login).
-  - `ref` (Ref; text; required)
-  - `logins` (Logins; list of string)
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
+  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. Leave empty for the connector's own login.
 - `unassign` (writes): Removes people from an work item or PR (default: the connector's own login).
-  - `ref` (Ref; text; required)
-  - `logins` (Logins; list of string)
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
+  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. Leave empty for the connector's own login.
 - `close_issue` (writes): Closes an work item as completed or not planned.
-  - `ref` (Ref; text; required)
-  - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`)
+  - `ref` (Ref; text; required): The work item, e.g. project/repo#123.
+  - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.
 - `create_issue` (writes): Opens an work item, optionally of a type (Bug, Task, Feature…).
-  - `repo` (Repo; text)
-  - `title` (Title; text; required)
-  - `body` (Body; text (can be long); required)
-  - `labels` (Labels; list of string)
-  - `type` (Type; text)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
+  - `title` (Title; text; required): The work item's title, e.g. "Login fails on Safari".
+  - `body` (Body; text (can be long); required): The work item's description, e.g. "Steps to reproduce: …". Markdown works.
+  - `labels` (Labels; list of string): Tags to put on it, e.g. bug.
+  - `type` (Type; text): The work item's type, as list_issue_types gives it, e.g. Bug. Leave empty for none.
 - `create_pr` (writes): Opens a pull request from a pushed branch (or returns the one already open from it).
-  - `repo` (Repo; text)
-  - `head` (Head; text; required)
-  - `base` (Base; text)
-  - `title` (Title; text; required)
-  - `body` (Body; text (can be long); required)
-  - `draft` (Draft; true or false; default `false`)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
+  - `head` (From branch; text; required): The pushed branch to open it from, e.g. feature/login-fix.
+  - `base` (Into branch; text): The branch to merge into, e.g. main. Leave empty for the default branch.
+  - `title` (Title; text; required): The pull request's title, e.g. "Fix the login redirect".
+  - `body` (Body; text (can be long); required): The pull request's description, e.g. "Fixes #123 by …". Markdown works.
+  - `draft` (Draft; true or false; default `false`): Open it as a draft, not yet ready for review.
 - `approve_pr` (writes): Approves a pull request with a review.
-  - `ref` (Ref; text; required)
-  - `body` (Body; text (can be long))
+  - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
+  - `body` (Body; text (can be long)): A note with the approval, e.g. "Looks good". Markdown works.
 - `merge_pr` (writes): Merges a pull request when Azure DevOps says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch. With sha, only if the head is still that commit.
-  - `ref` (Ref; text; required)
-  - `sha` (Sha; text)
-  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+  - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
+  - `sha` (Head commit; text): Merge only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to merge whatever is there.
+  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
 - `mark_pr_ready` (writes): Marks a draft pull request ready for review (no change when it isn't a draft).
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
 - `enable_auto_merge` (writes): Turns on Azure DevOps's auto-merge for a pull request, so Azure DevOps merges it by itself once the checks and reviews the repo requires allow, with the connection's merge method. enabled is false when it can't: reason not_allowed (the repo doesn't allow auto-merge), clean (it can merge now: use merge_pr) or draft.
-  - `ref` (Ref; text; required)
-  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase))
+  - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
+  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
 - `disable_auto_merge` (writes): Turns Azure DevOps's auto-merge off for a pull request.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
 - `update_pr_branch` (writes): Brings a pull request's branch up to date with its base: Azure DevOps merges the base in, with no worktree and no force push. updated is false and conflict true when they conflict (an agent or a person has to merge them).
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
 - `get_checks` (reads): Reads the checks on a branch, tag or commit (default: the default branch): each check's state, whether all are done, the overall state and the failed ones with links.
-  - `repo` (Repo; text)
-  - `ref` (Ref; text)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
+  - `ref` (Branch or commit; text): The branch, tag or commit to read the checks of, e.g. main or 4f9c2ab. Leave empty for the default branch.
 - `close_pr` (writes): Closes a pull request without merging, with an optional comment.
-  - `ref` (Ref; text; required)
-  - `comment` (Comment; text)
+  - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
+  - `comment` (Comment; text): A comment to post as it closes, e.g. "Superseded by #124". Markdown works.
 - `reopen_issue` (writes): Reopens a closed work item.
-  - `ref` (Ref; text; required)
+  - `ref` (Ref; text; required): The work item, e.g. project/repo#123.
 - `update_issue` (writes): Changes an work item's or PR's title or body (or both). Cancelling the item puts the old ones back.
-  - `ref` (Ref; text; required)
-  - `title` (Title; text)
-  - `body` (Body; text (can be long))
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
+  - `title` (Title; text): The new title, e.g. "Login fails on Safari". Leave empty to keep it. Give a title, a body, or both.
+  - `body` (Body; text (can be long)): The new description, e.g. "Steps to reproduce: …". Markdown works. Leave empty to keep it.
 - `delete_comment` (writes): Deletes a comment (by id) on an work item or PR.
-  - `ref` (Ref; text; required)
-  - `id` (Id; whole number; required)
+  - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
+  - `id` (Comment id; whole number; required): The comment's id, e.g. 1234567890 (comment gives it back as id).
 - `delete_branch` (writes): Deletes a branch in a configured repo. Never the default branch.
-  - `repo` (Repo; text)
-  - `branch` (Branch; text; required)
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
+  - `branch` (Branch; text; required): The branch to delete, e.g. feature/login-fix.
 
 ### `mcp`: MCP server
 

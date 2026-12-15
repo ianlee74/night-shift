@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckField, Field, FieldOffers, JsonField, SchemaForm, Toggle, type JsonSchema, type ModelsByProvider } from "../../components";
 import { FieldText } from "../../FieldText";
+import { ToolInput, useTools } from "../../ToolInput";
 import { fieldsBefore, groupLabel, type FieldOffer } from "./fields";
 import { call, money, ms, useAction, useCall } from "../../lib";
 import { SlackChannels } from "../settings/shared";
@@ -299,10 +300,6 @@ function ConnectorSelect({ value, onChange, connectors, none = "Choose…" }: { 
   );
 }
 
-function useTools(connector: string | undefined) {
-  return useCall<Tool[]>(connector ? "connector.tools" : null, { id: connector }, []);
-}
-
 function ToolSelect({ connector, value, onChange, access }: { connector?: string; value?: string; onChange(v: string | undefined): void; access?: "read" | "write" }) {
   const tools = useTools(connector);
   const ts = (tools.data ?? []).filter((t) => !access || t.access === access);
@@ -319,64 +316,6 @@ function ToolSelect({ connector, value, onChange, access }: { connector?: string
         ))}
       </select>
       {tools.error && <span className="bad small">{tools.error}</span>}
-    </>
-  );
-}
-
-/** A tool's input: the tool's own form when it has one, JSON otherwise. `{field}` fills in item fields. */
-function ToolInput({ connector, type, tool, value, onChange, fields }: { connector?: string; type?: string; tool?: string; value: unknown; onChange(v: unknown): void; fields?: { offered: FieldOffer[]; known: Set<string> } }) {
-  const tools = useTools(connector);
-  const schema = (tools.data?.find((t) => t.name === tool)?.input ?? null) as JsonSchema | null;
-  const [raw, setRaw] = useState(false);
-  const [copied, setCopied] = useState("");
-  const offers = useMemo(() => (fields ? { offers: fields.offered, known: fields.known } : null), [fields]);
-  if (schema?.properties && Object.keys(schema.properties).length && !raw)
-    return (
-      <>
-        <SlackChannels key={connector} connector={connector ?? null} type={type}>
-          <FieldOffers.Provider value={offers}>
-            <SchemaForm schema={schema} value={value ?? {}} onChange={onChange} />
-          </FieldOffers.Provider>
-        </SlackChannels>
-        <button className="link small" onClick={() => setRaw(true)}>
-          Edit as JSON
-        </button>
-      </>
-    );
-  return (
-    <>
-      {fields && (
-        <>
-          <select
-            className="small"
-            value=""
-            aria-label="Insert field"
-            data-testid="json-insert-field"
-            onChange={(e) => {
-              const name = e.target.value;
-              if (!name) return;
-              void navigator.clipboard?.writeText(`"{${name}}"`);
-              setCopied(name);
-            }}
-          >
-            <option value="">Insert field…</option>
-            {(["item", "trigger", "step"] as const).map((g) => {
-              const rows = fields.offered.filter((o) => o.group === g);
-              return (
-                rows.length > 0 && (
-                  <optgroup key={g} label={groupLabel(g)}>
-                    {rows.map((o) => (
-                      <option key={o.name} value={o.name}>{`{${o.name}} ${o.hint}`}</option>
-                    ))}
-                  </optgroup>
-                )
-              );
-            })}
-          </select>
-          {copied && <span className="dim small"> Copied {`{${copied}}`}: paste it as a string value</span>}
-        </>
-      )}
-      <JsonField value={value ?? {}} onChange={onChange} rows={4} label="Input" />
     </>
   );
 }

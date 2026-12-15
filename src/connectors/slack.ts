@@ -121,6 +121,107 @@ function postFailed(e: unknown, channel: string): never {
   throw e;
 }
 
+const ch = (z: any) =>
+  z
+    .string()
+    .regex(CHANNEL, "a channel name, e.g. #builds, or its ID, e.g. C0123ABCD")
+    .describe("A channel name, e.g. #builds, or its ID, e.g. C0123ABCD. Night Shift has to be in the channel.")
+    .meta({ title: "Channel" });
+const ts = (z: any) =>
+  z
+    .string()
+    .regex(/^\d+\.\d+$/, "a message ts, e.g. 1712345678.000100")
+    .describe("The message's ts (its time stamp), e.g. 1712345678.000100.")
+    .meta({ title: "Message ts" });
+const thread = (z: any) =>
+  z
+    .string()
+    .regex(/^\d+\.\d+$/, "a message ts, e.g. 1712345678.000100")
+    .describe("The thread's first message ts, e.g. 1712345678.000100.")
+    .meta({ title: "Thread" });
+const emoji = (z: any) => z.string().min(1).describe("The emoji's Slack name without colons, e.g. eyes or white_check_mark.").meta({ title: "Emoji" });
+
+/** Slack's tools: every one's input is described, so the app can draw a form for it. */
+export function slackTools(): ToolDef[] {
+  return [
+    {
+      name: "read_thread",
+      access: "read",
+      description: "Every message in a thread, oldest first.",
+      input: (z) => z.object({ channel: ch(z), threadTs: thread(z) }),
+    },
+    {
+      name: "read_channel",
+      access: "read",
+      description: "Recent top-level messages in a channel, newest first.",
+      input: (z) => z.object({ channel: ch(z), limit: z.number().int().min(1).max(200).default(30).describe("How many messages to read, 1 to 200, e.g. 30.") }),
+    },
+    {
+      name: "get_user",
+      access: "read",
+      description: "A user's name, display name, title and time zone.",
+      input: (z) => z.object({ user: z.string().min(1).describe("A Slack member ID, e.g. U0123ABCD (in Slack: profile → ⋮ → Copy member ID).").meta({ title: "Member ID" }) }),
+    },
+    { name: "list_channels", access: "read", description: "Channels the bot can see.", input: (z) => z.object({}) },
+    {
+      name: "search_messages",
+      access: "read",
+      description: "Search messages (needs the user token).",
+      input: (z) =>
+        z.object({
+          query: z.string().min(1).max(500).describe("What to search for, with Slack's search words, e.g. deploy failed in:#builds."),
+          count: z.number().int().min(1).max(100).default(20).describe("How many results to return, 1 to 100, e.g. 20."),
+        }),
+    },
+    {
+      name: "reply_in_thread",
+      access: "write",
+      description: "Reply in a thread.",
+      input: (z) => z.object({ channel: ch(z), threadTs: thread(z), text: z.string().min(1).max(40_000).describe("The reply, e.g. \"Done: the build passes now.\" Up to 40,000 characters.") }),
+      creates: { ref: "{ref}/{ts}" },
+      undo: { tool: "delete_message", input: { channel: "{channel}", ts: "{ts}" }, summary: "Delete the reply" },
+    },
+    {
+      name: "send",
+      access: "write",
+      description: "Post a notice to a channel (notices use this).",
+      input: (z) =>
+        z.object({
+          channel: ch(z)
+            .optional()
+            .describe("The channel to post to. Night Shift has to be in it: in Slack, send /invite @your-app-name in the channel to add it.")
+            .meta({ title: "Channel", suggest: "slackChannel" }),
+          text: z.string().min(1).max(40_000).describe("The message, e.g. \"Build failed on main\". Up to 40,000 characters."),
+          title: z.string().max(300).optional().describe("A heading shown above the text, e.g. \"Needs you\"."),
+        }),
+    },
+    {
+      name: "post_message",
+      access: "write",
+      description: "Post a new top-level message to a channel or DM.",
+      input: (z) => z.object({ channel: ch(z), text: z.string().min(1).max(40_000).describe("The message, e.g. \"Build failed on main\". Up to 40,000 characters.") }),
+      creates: {},
+      undo: { tool: "delete_message", input: { channel: "{channel}", ts: "{ts}" }, summary: "Delete the message" },
+    },
+    { name: "add_reaction", access: "write", description: "Add an emoji reaction (name without colons) to a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: emoji(z) }) },
+    { name: "delete_message", access: "write", description: "Delete a message the bot posted.", input: (z) => z.object({ channel: ch(z), ts: ts(z) }) },
+    { name: "remove_reaction", access: "write", description: "Remove the bot's emoji reaction from a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: emoji(z) }) },
+    {
+      name: "upload_file",
+      access: "write",
+      description: "Upload a text file to a channel, optionally in a thread.",
+      input: (z) =>
+        z.object({
+          channel: ch(z),
+          threadTs: thread(z).optional().describe("Optional. Post it in this thread: the thread's first message ts, e.g. 1712345678.000100."),
+          filename: z.string().min(1).max(200).describe("The file's name, e.g. report.md."),
+          content: z.string().max(5_000_000).describe("The file's text."),
+          title: z.string().optional().describe("Optional. A title shown in Slack, e.g. \"Nightly report\". Defaults to the file name."),
+        }),
+    },
+  ];
+}
+
 export const threadRef = (channel: string, ts: string) => `${channel}:${ts}`;
 export function parseRef(ref: string) {
   const i = ref.indexOf(":");
@@ -455,8 +556,6 @@ export default defineConnector({
     }
 
     // ── Tools ──
-    const ch = (z: any) => z.string().regex(CHANNEL, "a channel name, e.g. #builds, or its ID, e.g. C0123ABCD");
-
     /**
      * Every channel this connector can see. With the bot token Slack lists public channels and only
      * the private channels the bot is in; with a user token (and its groups:read scope) the private
@@ -500,53 +599,7 @@ export default defineConnector({
         if (fresh) throw new Error(`${ctx.name} can't find a Slack channel named #${name}. Check the name; for a private channel, add Night Shift to it first (in Slack, send /invite @the app's name in the channel).`);
       }
     }
-    const ts = (z: any) => z.string().regex(/^\d+\.\d+$/, "a message ts, e.g. 1712345678.000100");
-    const tools: ToolDef[] = [
-      { name: "read_thread", access: "read", description: "Every message in a thread, oldest first.", input: (z) => z.object({ channel: ch(z), threadTs: ts(z) }) },
-      { name: "read_channel", access: "read", description: "Recent top-level messages in a channel, newest first.", input: (z) => z.object({ channel: ch(z), limit: z.number().int().min(1).max(200).default(30) }) },
-      { name: "get_user", access: "read", description: "A user's name, display name, title and time zone.", input: (z) => z.object({ user: z.string().min(1) }) },
-      { name: "list_channels", access: "read", description: "Channels the bot can see.", input: (z) => z.object({}) },
-      { name: "search_messages", access: "read", description: "Search messages (needs the user token).", input: (z) => z.object({ query: z.string().min(1).max(500), count: z.number().int().min(1).max(100).default(20) }) },
-      {
-        name: "reply_in_thread",
-        access: "write",
-        description: "Reply in a thread.",
-        input: (z) => z.object({ channel: ch(z), threadTs: ts(z), text: z.string().min(1).max(40_000) }),
-        creates: { ref: "{ref}/{ts}" },
-        undo: { tool: "delete_message", input: { channel: "{channel}", ts: "{ts}" }, summary: "Delete the reply" },
-      },
-      {
-        name: "send",
-        access: "write",
-        description: "Post a notice to a channel (notices use this).",
-        input: (z) =>
-          z.object({
-            channel: ch(z)
-              .optional()
-              .describe("The channel to post to. Night Shift has to be in it: in Slack, send /invite @your-app-name in the channel to add it.")
-              .meta({ title: "Channel", suggest: "slackChannel" }),
-            text: z.string().min(1).max(40_000),
-            title: z.string().max(300).optional(),
-          }),
-      },
-      {
-        name: "post_message",
-        access: "write",
-        description: "Post a new top-level message to a channel or DM.",
-        input: (z) => z.object({ channel: ch(z), text: z.string().min(1).max(40_000) }),
-        creates: {},
-        undo: { tool: "delete_message", input: { channel: "{channel}", ts: "{ts}" }, summary: "Delete the message" },
-      },
-      { name: "add_reaction", access: "write", description: "Add an emoji reaction (name without colons) to a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: z.string().min(1) }) },
-      { name: "delete_message", access: "write", description: "Delete a message the bot posted.", input: (z) => z.object({ channel: ch(z), ts: ts(z) }) },
-      { name: "remove_reaction", access: "write", description: "Remove the bot's emoji reaction from a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: z.string().min(1) }) },
-      {
-        name: "upload_file",
-        access: "write",
-        description: "Upload a text file to a channel, optionally in a thread.",
-        input: (z) => z.object({ channel: ch(z), threadTs: ts(z).optional(), filename: z.string().min(1).max(200), content: z.string().max(5_000_000), title: z.string().optional() }),
-      },
-    ];
+    const tools = slackTools();
 
     const slim = (m: Msg) => ({ ts: m.ts, user: m.user ?? null, bot: !!m.bot_id, text: m.text ?? "", replies: m.latest_reply ? true : undefined });
 

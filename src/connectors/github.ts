@@ -7,7 +7,7 @@ import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/
 import type { Priority } from "../shared/priority.js";
 import { parseSearch, reposIn, scopeOf, splitList, triggerQuery } from "../shared/github-search.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type LinkHost, type LinkInput } from "../codehost/links.js";
-import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
+import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, repoArg, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
 export type { RepoEntry };
 
@@ -119,18 +119,23 @@ export function normaliseConfig(raw: any): GitHubConfig {
 /** How the code-host tools name things on GitHub. */
 const WORDS = { host: "GitHub", issue: "issue", labels: "labels", repo: "owner/name", where: "a repo", relations: { ...RELATIONS, child: "Child (sub-issue)" } };
 
-function githubTools(): ToolDef[] {
+export function githubTools(): ToolDef[] {
   return [
     ...codeHostTools(WORDS),
     {
       name: "list_releases", access: "read",
       description: "Lists published releases by publication date, newest first. Excludes prereleases by default. Scans up to 2,000 entries.",
-      input: (z) => z.object({ repo: z.string().optional(), includePrereleases: z.boolean().optional(), limit: z.number().int().min(1).max(2000).optional() }),
+      input: (z) =>
+        z.object({
+          repo: repoArg(z, WORDS),
+          includePrereleases: z.boolean().optional().describe("Also list prereleases. Off by default."),
+          limit: z.number().int().min(1).max(2000).optional().describe("How many releases to list at most, 1 to 2000, e.g. 10. Leave it empty for all."),
+        }),
     },
     {
       name: "get_release", access: "read",
       description: "Reads a published release by tag, including notes and assets. Omit tag for GitHub's latest stable release.",
-      input: (z) => z.object({ repo: z.string().optional(), tag: z.string().trim().min(1).optional() }),
+      input: (z) => z.object({ repo: repoArg(z, WORDS), tag: z.string().trim().min(1).optional().describe("The release's tag, e.g. v1.2.0. Leave it empty for the latest stable release.") }),
     },
   ];
 }

@@ -1,55 +1,56 @@
-import { useEffect, useState } from "react";
-import { Err, Field, Loading, Toggle } from "../../components";
+import { useEffect, useMemo, useState } from "react";
+import { Err, Field, Loading, Toggle, type JsonSchema } from "../../components";
 import { call, useAction, useCall } from "../../lib";
+import { ToolInput, useTools } from "../../ToolInput";
+import type { FieldOffer } from "../../template";
+import { keepKeys, missingRequired, labelOf } from "../../../shared/form";
 import "./settings.css";
 
 /**
  * You (Settings → App): your name, how Night Shift tells you an Ask me step is waiting (Windows
- * notifications, and optionally a message through one connector tool), and quiet hours.
+ * notifications, and optionally a message through one connector tool, filled in as the tool's own
+ * form), and quiet hours.
  */
 
 interface Owner {
   name?: string;
   notify?: { connector: string; tool: string; input: unknown };
 }
+
+/** What a message's text fields may use: the question and the item it is about. */
+const ASK: FieldOffer[] = [
+  { name: "question", hint: "the question", group: "ask" },
+  { name: "title", hint: "the item's title", group: "ask" },
+  { name: "id", hint: "the item's number", group: "ask" },
+  { name: "pipeline", hint: "the pipeline's name", group: "ask" },
+  { name: "url", hint: "the item's link", group: "ask" },
+];
+const ASK_FIELDS = { offered: ASK, known: new Set(ASK.map((o) => o.name)) };
+const ASK_HELP = "Text fields may use {question}, {title}, {id}, {pipeline} and {url}: type { to pick one. Example: {title}: {question} {url}";
 interface NotifySettings {
   enabled: boolean;
   quiet: { from: string; to: string } | null;
   flash: boolean;
 }
 
-const VARS = "{question}, {title}, {id}, {pipeline}, {url}";
-
 export function OwnerCard() {
   const owner = useCall<Owner>("owner.get", {}, ["config.changed", "app.ready"]);
   const connectors = useCall<{ id: string; name: string; type: string; enabled: boolean }[]>("connector.list", {}, ["config.changed"]);
   const [draft, setDraft] = useState<Owner | null>(null);
-  const [inputText, setInputText] = useState("");
   const act = useAction();
   useEffect(() => {
-    if (owner.data && draft === null) {
-      setDraft(owner.data);
-      setInputText(owner.data.notify ? JSON.stringify(owner.data.notify.input ?? {}, null, 2) : "");
-    }
+    if (owner.data && draft === null) setDraft(owner.data);
   }, [owner.data, draft]);
-  const tools = useCall<{ name: string; access: string; description: string }[]>(draft?.notify?.connector ? "connector.tools" : null, { id: draft?.notify?.connector }, ["config.changed"]);
+  const tools = useTools(draft?.notify?.connector || undefined);
+  const n = draft?.notify;
+  const tool = tools.data?.find((t) => t.name === n?.tool);
+  const schema = (tool?.input ?? null) as JsonSchema | null;
+  const missing = useMemo(() => missingRequired(schema, n?.input), [schema, n?.input]);
+  const fields = ASK_FIELDS;
   if (owner.error) return <Err error={owner.error} />;
   if (!draft) return <Loading />;
-  const n = draft.notify;
-  const save = () =>
-    act
-      .run(async () => {
-        let input: unknown = {};
-        if (n) {
-          try {
-            input = inputText.trim() ? JSON.parse(inputText) : {};
-          } catch {
-            throw new Error("The message input isn't valid JSON.");
-          }
-        }
-        return call<Owner>("owner.set", { name: draft.name, ...(n ? { notify: { ...n, input } } : {}) });
-      }, "Saved.")
-      .then((r) => r && (owner.setData(r), setDraft(r)));
+  const fill = missing.length ? `Fill in ${labelOf(missing[0]!, schema?.properties?.[missing[0]!] ?? {})}` : undefined;
+  const save = () => act.run(() => call<Owner>("owner.set", { name: draft.name, ...(n ? { notify: { ...n, input: n.input ?? {} } } : {}) }), "Saved.").then((r) => r && (owner.setData(r), setDraft(r)));
   return (
     <section className="card" data-testid="owner">
       <h2>You</h2>
@@ -71,7 +72,7 @@ export function OwnerCard() {
           <>
             <div className="row">
               <Field label="Connector">
-                <select value={n.connector} onChange={(e) => setDraft({ ...draft, notify: { ...n, connector: e.target.value, tool: "" } })}>
+                <select value={n.connector} onChange={(e) => setDraft({ ...draft, notify: { ...n, connector: e.target.value, tool: "", input: {} } })}>
                   {(connectors.data ?? []).map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.type})
@@ -80,8 +81,16 @@ export function OwnerCard() {
                 </select>
               </Field>
               <Field label="Tool">
-                <select value={n.tool} onChange={(e) => setDraft({ ...draft, notify: { ...n, tool: e.target.value } })} data-testid="owner-tool">
+                <select
+                  value={n.tool}
+                  onChange={(e) => {
+                    const next = tools.data?.find((t) => t.name === e.target.value);
+                    setDraft({ ...draft, notify: { ...n, tool: e.target.value, input: keepKeys((next?.input ?? null) as JsonSchema | null, n.input) } });
+                  }}
+                  data-testid="owner-tool"
+                >
                   <option value="">Choose…</option>
+                  {n.tool && !(tools.data ?? []).some((t) => t.name === n.tool && t.access === "write") && <option value={n.tool}>{n.tool}</option>}
                   {(tools.data ?? [])
                     .filter((t) => t.access === "write")
                     .map((t) => (
@@ -92,15 +101,21 @@ export function OwnerCard() {
                 </select>
               </Field>
             </div>
-            <Field label="Input (JSON)" help={`The tool's input. Text in it may use ${VARS}.`}>
-              <textarea className="mono" rows={4} value={inputText} onChange={(e) => setInputText(e.target.value)} placeholder={'{ "channel": "@me", "text": "{title}: {question} {url}" }'} />
-            </Field>
+            <ToolInput
+              connector={n.connector || undefined}
+              type={connectors.data?.find((c) => c.id === n.connector)?.type}
+              tool={n.tool || undefined}
+              value={n.input ?? {}}
+              onChange={(input) => setDraft({ ...draft, notify: { ...n, input } })}
+              fields={fields}
+              help={ASK_HELP}
+            />
           </>
         )}
       </div>
       <div className="row">
         <span className="grow" />
-        <button className="primary" disabled={act.busy || (!!n && (!n.connector || !n.tool))} title={n && !n.tool ? "Choose the tool that sends the message" : undefined} onClick={() => void save()} data-testid="owner-save">
+        <button className="primary" disabled={act.busy || (!!n && (!n.connector || !n.tool || missing.length > 0))} title={n && !n.tool ? "Choose the tool that sends the message" : fill} onClick={() => void save()} data-testid="owner-save">
           Save
         </button>
       </div>
