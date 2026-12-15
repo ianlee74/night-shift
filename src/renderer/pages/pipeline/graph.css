@@ -456,3 +456,84 @@
 .vs-diff { max-height: 60vh; overflow: auto; font-size: 12px; }
 .vs-diff .ok { color: var(--ok, #2a8); }
 .vs-diff .bad { color: var(--bad, #c44); }
+
+/* Sub-pipelines: the marker box, the frame round its steps, tags for hidden lines, the picker. */
+.gc-box.marker {
+  border: 1.5px dashed var(--accent);
+  background: var(--raised);
+}
+.gc-box.marker.sel {
+  border-style: solid;
+}
+.gc-frame {
+  position: absolute;
+  border: 1.5px dashed var(--axis);
+  border-radius: 12px;
+  pointer-events: none;
+}
+.gc-frame.sel {
+  border-color: var(--accent);
+}
+.gc-wire.hidden {
+  stroke: var(--accent);
+  stroke-dasharray: 5 5;
+  opacity: 0.8;
+}
+.gc-tags {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 0;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.gc-tag {
+  height: 18px;
+  padding: 0 12px 0 6px;
+  border: 0;
+  border-radius: 0;
+  font-size: 10.5px;
+  line-height: 18px;
+  color: var(--accent);
+  background: var(--raised);
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 0 100%);
+  cursor: pointer;
+}
+.gc-tag.bad {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+.gc-tag.sel {
+  font-weight: 600;
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+.gc-picker {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 180px;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  cursor: default;
+}
+.gc-picker button {
+  text-align: left;
+}
+.pc-sub-list {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+.pc-sub-note {
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}

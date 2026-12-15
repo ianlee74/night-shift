@@ -409,6 +409,35 @@ describe("graph engine", () => {
     expect(u.item().stage).toBe("failed");
   });
 
+  it("a line into a sub-pipeline runs on to the step it starts at; an unused one never runs", async () => {
+    const steps = [
+      { id: "kind", name: "Kind", kind: "decision", method: "ai", outputs: ["a"], retries: [] },
+      { id: "oops", name: "Oops", kind: "action", function: "reply-to-source", input: { text: "failed: {error}" } },
+      { id: "never", name: "Never", kind: "action", function: "reply-to-source", input: { text: "unused" } },
+    ];
+    const t = setup({
+      steps: steps as never,
+      subpipelines: [
+        { id: "on-error", name: "On error" },
+        { id: "spare", name: "Spare" },
+      ],
+      edges: [
+        { from: "in", to: "kind" },
+        { from: "kind", output: "error", to: "on-error" },
+        { from: "on-error", to: "oops" },
+        { from: "spare", to: "never" },
+      ],
+    });
+    st.ai = () => new Error("model exploded");
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    expect(t.item().stage).toBe("done");
+    // Kind failed; its error went through the sub-pipeline to Oops. Never, behind the unused one, didn't run.
+    expect(t.path(t.item().id)).toEqual(["oops:done"]);
+    expect(t.e.runs.stepRuns(t.item().id).map((r) => r.step)).not.toContain("never");
+    expect(st.replies.map((r) => r.text)).toEqual([expect.stringContaining("model exploded")]);
+  });
+
   it("an error that says retrying can't help comes to you at once, without using the step's retries", async () => {
     const t = setup({ retries: [60, 600], steps: [{ id: "pr", name: "Open the PR", kind: "action", connector: "repo", tool: "open_pr" }] as never, edges: [{ from: "in", to: "pr" }] });
     st.msgs = [msg("1", "x")];

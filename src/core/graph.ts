@@ -222,6 +222,20 @@ export const Edge = z
   .strict();
 export type Edge = z.infer<typeof Edge>;
 
+/**
+ * A sub-pipeline: a named marker that lines can go to instead of being drawn across the canvas.
+ * Lines out of it (`from` its id) lead to the step(s) it starts at; a line into it (`to` its id)
+ * shows as a tag on the output. When items run it is a hidden line: see `flattenSubpipelines`.
+ */
+export const Subpipeline = z
+  .object({
+    id,
+    name: outputName.describe("The marker's name, shown on its entry and on every output that goes to it."),
+    ...Pos,
+  })
+  .strict();
+export type Subpipeline = z.infer<typeof Subpipeline>;
+
 export const PipelineConfig = z
   .object({
     id,
@@ -234,6 +248,7 @@ export const PipelineConfig = z
     triggers: z.array(Trigger).default([]),
     steps: z.array(Step).default([]),
     edges: z.array(Edge).default([]),
+    subpipelines: z.array(Subpipeline).optional().describe("Named markers: a line to one runs on to the step(s) it leads to, without being drawn."),
     retries: z.array(z.number().int().min(0)).default([60, 600]),
   })
   .strict();
@@ -322,7 +337,8 @@ export function graphOf(p: PipelineConfig) {
     const { description: _d, ...rest } = strip(s);
     return rest;
   };
-  return { triggers: p.triggers.map(strip), steps: p.steps.map(stripStep), edges: p.edges, retries: p.retries };
+  // Sub-pipelines are hidden lines: the graph that runs has the plain lines they stand for.
+  return { triggers: p.triggers.map(strip), steps: p.steps.map(stripStep), edges: flattenSubpipelines(p).edges, retries: p.retries };
 }
 export type Graph = ReturnType<typeof graphOf>;
 export const graphHash = (p: PipelineConfig) => createHash("sha256").update(stableJson(graphOf(p))).digest("hex").slice(0, 16);
@@ -348,4 +364,31 @@ export function parseVersion(x: unknown): { version: number; major?: number; min
 /** Where an output goes: the edges leaving it. */
 export function targets(g: { edges: Edge[] }, from: string, output?: string): string[] {
   return g.edges.filter((e) => e.from === from && (e.output ?? "") === (output ?? "")).map((e) => e.to);
+}
+
+/**
+ * The pipeline as it runs: every line into a sub-pipeline replaced by lines straight to the step(s)
+ * the sub-pipeline leads to, and the sub-pipelines themselves left out. A sub-pipeline nothing goes
+ * to adds no lines, so its steps never run. A pipeline without sub-pipelines comes back unchanged.
+ */
+export function flattenSubpipelines<T extends { edges: Edge[]; subpipelines?: Subpipeline[] }>(p: T): T {
+  const subs = new Set((p.subpipelines ?? []).map((x) => x.id));
+  if (!subs.size) return p;
+  const leadsTo = (sub: string, seen: Set<string>): string[] =>
+    p.edges
+      .filter((e) => e.from === sub)
+      .flatMap((e) => (!subs.has(e.to) ? [e.to] : seen.has(e.to) ? [] : leadsTo(e.to, new Set([...seen, e.to]))));
+  const edges: Edge[] = [];
+  const have = new Set<string>();
+  for (const e of p.edges) {
+    if (subs.has(e.from)) continue;
+    for (const to of subs.has(e.to) ? leadsTo(e.to, new Set([e.to])) : [e.to]) {
+      const k = `${e.from}:${e.output ?? ""}->${to}`;
+      if (have.has(k)) continue;
+      have.add(k);
+      edges.push({ ...e, to });
+    }
+  }
+  const { subpipelines: _s, ...rest } = p;
+  return { ...rest, edges } as T;
 }

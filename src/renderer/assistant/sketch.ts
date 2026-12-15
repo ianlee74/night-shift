@@ -18,5 +18,5 @@ export function readSketch(text: string): (DiagramInput & { name?: string }) | n
   if (!isObj(doc) || !withId(doc.steps) || !withId(doc.triggers ?? [])) return null;
   const edges = doc.edges ?? [];
   if (!Array.isArray(edges) || !edges.every((e) => isObj(e) && typeof e.from === "string" && typeof e.to === "string" && (e.output === undefined || typeof e.output === "string"))) return null;
-  return { name: typeof doc.name === "string" ? doc.name : undefined, triggers: (doc.triggers ?? []) as any[], steps: doc.steps as any[], edges: edges as any[] };
+  return { name: typeof doc.name === "string" ? doc.name : undefined, triggers: (doc.triggers ?? []) as any[], steps: doc.steps as any[], edges: edges as any[], ...(Array.isArray(doc.subpipelines) ? { subpipelines: doc.subpipelines.filter((x: unknown) => isObj(x) && typeof (x as any).id === "string") as any[] } : {}) };
 }

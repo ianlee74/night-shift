@@ -20,7 +20,7 @@ import { migrateGitHubRepos } from "./migrate-github.js";
 import { migrateLoosePipelines } from "./migrate-projects.js";
 import { reposIn } from "../shared/github-search.js";
 import { ACCESS_LABEL, atLeast, allowedProviders, providerAllowed, branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, repoAccess, runAccess, runEnv, scratchAccess, runSetup, worktreeRoot } from "./projects.js";
-import { ERROR, NEEDS_YOU, outputsOf, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
+import { ERROR, NEEDS_YOU, flattenSubpipelines, outputsOf, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { pruneTranscripts, retentionDays } from "./retention.js";
 import { pruneWorkspaceFolders, removeEmptyDirs, removeIfEmpty } from "./workspace-folders.js";
@@ -526,7 +526,8 @@ export class Engine {
     if (!g) {
       const raw = w.graph_version != null ? this.runs.graphAt(w.pipeline, w.graph_version) : undefined;
       if (!raw) return undefined;
-      g = normalize(raw);
+      // Items run on the plain lines sub-pipelines stand for.
+      g = flattenSubpipelines(normalize(raw));
       this.graphs.set(key, g);
     }
     return g;
@@ -2532,7 +2533,7 @@ ${shape}`,
   private newItem(p: PipelineConfig, t: Trigger, o: { connector: string; ref: string; url?: string; title: string; body?: string; data?: unknown; fields: Record<string, unknown>; force?: boolean; hold?: boolean; trust?: WorkRow["trust"]; approvedAt?: number | null }): number {
     const g = normalize(p);
     const version = this.runs.versionOf(g);
-    const first = targets(g, t.id).map((step) => ({ step, via: `${t.id}:` }));
+    const first = targets(flattenSubpipelines(g), t.id).map((step) => ({ step, via: `${t.id}:` }));
     const id = this.runs.createItem({ pipeline: p.id, version, trigger: t.id, connector: o.connector, ref: o.ref, url: o.url, title: o.title, body: o.body, data: o.data, fields: o.fields, first: [], trust: o.trust, approvedAt: o.approvedAt });
     if (o.force) this.store.update(id, { force: FORCE });
     const pinned = this.graphOf(this.store.work(id)!)!;
