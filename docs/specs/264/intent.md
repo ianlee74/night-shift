@@ -33,7 +33,8 @@ issue asks for a better way to enter input and one UI rule for the whole app.
   `{question}`, `{title}`, `{id}`, `{pipeline}` and `{url}` still work.
 - Saved notify input loads into the form. A JSON box appears only for a tool that doesn't describe
   its input.
-- Built-in tools describe their fields.
+- Built-in tools describe their fields. The comment says "send-style tools"; widening this to
+  every built-in tool follows from assumed answer 3.
 - The user guide states the rule: tool input is always a form.
 
 ## Open questions and the defaults chosen (assumed)

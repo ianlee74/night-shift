@@ -35,6 +35,9 @@
      `HostWords` so the text fits both GitHub and Azure DevOps.
    - Do the same in GitHub's own two tools and in each connector from step 3.
    - Fix `link_issues.to` if the test says it's drawn as JSON (spec Edge cases).
+   - Give `repos`, `account_repos`, `viewer` and `co_author` `input: (z) => z.object({})`.
+     Check `test/codehost*.test.ts` and the GitHub and Azure DevOps call paths still accept a call
+     with no input.
    - Keep types, limits, names and defaults unchanged; only add `.describe()`, plus `.meta({ title })`
      where the auto label reads badly (e.g. `threadTs` → "Thread").
 
@@ -51,8 +54,8 @@
      - add the "* required" key and the `help` prop.
    - Import it in the Inspector. `ToolSelect` there keeps using `useTools` from the new file.
    - In `src/renderer/template.ts`, add the `"ask"` group to `FieldOffer` and have `groupLabel`
-     return "The question". Check `FieldText` lists any group it is given; the `Insert field…`
-     picker loop in `ToolInput` must include `"ask"`.
+     return "The question". `FieldText` already heads rows by `groupLabel`, so it needs no change.
+     The `Insert field…` picker loop in `ToolInput` must include `"ask"`.
 
    *Check:*
    - `npm run typecheck`.
@@ -63,7 +66,8 @@
 6. **Required and optional in forms.** In `src/renderer/components.tsx`:
    - `Field` gets `optional?: boolean` and renders the **optional** tag.
    - `SchemaField` passes `isOptional(...)` to every `Field` it draws, except the switch, check and
-     group cases.
+     group cases. `ListField`, `RowsField`, `PairsField` and the advanced `<details>` show the same
+     tag in their `<legend>` or `<summary>`.
    - Its `select` case uses `choicesWithSaved`.
    - In `src/renderer/styles.css`, add `.field-opt`: small, dim, a little left margin, no caps.
 

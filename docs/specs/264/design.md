@@ -49,7 +49,8 @@ The field texts above are examples. The real texts come from each tool's schema 
 ## Pipeline editor: Action, Monitor and schedule-trigger Input
 
 - The same form, with the same states. **Edit as JSON** under the input is gone.
-- To edit the raw input, use the step's own **Edit as JSON** at the bottom of the Inspector.
+- To edit the raw input, use the step's own **Edit as JSON** at the bottom of the Inspector. For a
+  schedule trigger, use the pipeline's **File** tab.
 - **Insert field…** stays only beside the JSON box for a tool that doesn't describe its input.
 - A choice field whose saved value isn't one of its choices (e.g. `{priority}`) lists it as
   "{priority} (saved)".
@@ -75,7 +76,7 @@ The field texts above are examples. The real texts come from each tool's schema 
 
    > A tool that doesn't describe its input gets a JSON box instead, with **Insert field…** to copy
    > `"{name}"` and paste it as a string value. To edit any input as JSON, use the step's
-   > **Edit as JSON**.
+   > **Edit as JSON** (for a schedule trigger, the pipeline's **File** tab).
 
 3. **A new short rule**, in the chapter that describes forms and settings, next to where module
    settings forms are explained. Call it "Forms, not JSON":

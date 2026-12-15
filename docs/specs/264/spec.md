@@ -74,7 +74,12 @@ tool that doesn't describe its input.
    - `githubTools()` and `codeHostTools(w)` exist already; export `githubTools`.
 
    `connect` returns the same list, so behaviour is unchanged. A new test checks every field of
-   every one of those tools.
+   every one of those tools. Code hosts are reached through `toolList()` on their `BUILTINS`
+   entries, because Azure DevOps's `WORDS` isn't exported.
+8. **Every built-in tool has an `input`.** Four code-host tools take no input and have no `input`:
+   `repos`, `account_repos`, `viewer` and `co_author`. Each gets `input: (z) => z.object({})`. The
+   form then says "This tool takes no input." instead of showing the JSON box meant for tools that
+   don't describe their input. The test requires `input` on every built-in tool.
 7. **Docs.** Update the user guide and WRITING-MODULES (see design.md), and regenerate the skill
    catalog.
 
@@ -119,7 +124,8 @@ says "Choose…").
 | `connector.tools` failed | The error, in red. Value untouched, nothing saved over it. |
 | Tool not in the list (removed, or the connection is off) | "This connection doesn't list {tool} now; its saved input is kept." Value untouched. |
 | Tool's `input` has fields | `SchemaForm` inside `SlackChannels` (channel suggestions) and `FieldOffers` (when `fields` is given), then "* required" and `help`. |
-| Tool's `input` is an object with no fields | "This tool takes no input." |
+| Tool's `input` has no properties and `additionalProperties` isn't `true` or a schema | "This tool takes no input." |
+| Tool's `input` has no properties but takes any keys (`additionalProperties` is `true` or a schema, e.g. an open MCP schema) | Same as the next row: the JSON box. |
 | Tool's `input` is `null` (it doesn't describe its input) | "This tool doesn't describe its input. Enter it as JSON if its instructions say how." Then today's **Insert field…** picker (when `fields` is given) and the `JsonField` labelled "Input". |
 
 Values the form doesn't draw aren't lost:
@@ -134,6 +140,9 @@ Values the form doesn't draw aren't lost:
 - **Optional:** neither required nor a switch, check group or group. `Field` gets an
   `optional?: boolean` prop. It renders `<span className="field-opt dim">optional</span>` after
   the label text inside `.field-label`.
+- **Lists, rows, pairs and the advanced JSON field** have no `Field`; they draw a `<legend>` or
+  `<summary>`. They show the same tag inside it, after the label text. `ListField`, `RowsField`
+  and `PairsField` get an `optional` prop for this.
 - The tag is part of the visible label only. The `label` string passed as `ariaLabel` and to
   `ModelPick`/`ChoicePick` is unchanged.
 - A field with a default still shows "Default: …" as its placeholder, and also gets the tag.
@@ -193,8 +202,12 @@ Values the form doesn't draw aren't lost:
   the same way the Inspector's `ToolSelect` does.
 - **The connection is turned off or deleted:** `connector.tools` errors or the connector is
   missing. The error shows, and the input stays.
-- **A number or switch field in notify input** can't take `{question}` (only pipeline steps have
-  **Use a field**). That is fine: the variables are text.
+- **A number or switch field in notify input** shows **Use a field**, because Owner passes
+  `FieldOffers`. That is accepted: `tellOwner`'s `fillValue` keeps a whole `{id}` as a number, so
+  it works.
+- **Raw edits without a whole-step JSON editor.** A schedule trigger has no **Edit as JSON** of its
+  own. Its input can still be edited raw in the pipeline's **File** tab (the YAML), and the guide
+  says so.
 - **`link_issues.to`** (`z.preprocess` to an array) must draw as a list, not JSON. The new test
   catches it. If its `io: "input"` JSON Schema isn't `array` of `string`, fix the schema so it is,
   and keep the preprocess, so one value on its own is still a list of one.
@@ -205,10 +218,13 @@ Values the form doesn't draw aren't lost:
 
 ## Tests
 
-1. **`test/forms.test.ts`, new `describe("tool inputs")`:** for each built-in tool list (as listed
-   in Scope 6, with `codeHostTools` for both hosts' words), and for each tool with an `input`,
-   convert it as `toolInfo` does (`io: "input"`). `problems()` must be `[]` for each: every field
-   is described, and none is drawn as JSON. The test name names connector and tool.
+1. **`test/forms.test.ts`, new `describe("tool inputs")`:** for each built-in tool list (Scope 6,
+   plus `toolList()` of every `BUILTINS` connector that has one), and for each tool:
+   - it has an `input`;
+   - converted as `toolInfo` does (`io: "input"`), `problems()` is `[]`: every field is described,
+     and none is drawn as JSON.
+
+   The test name names the connector and the tool.
 The repo has no React component tests (vitest runs in node, with no DOM library). So the form's
 decisions live in pure helpers in `src/shared/form.ts`, which `ToolInput`, `SchemaField` and
 Owner.tsx call. The tests cover those helpers, and the UI is checked by hand.
@@ -234,6 +250,7 @@ Owner.tsx call. The tests cover those helpers, and the UI is checked by hand.
      - a tool that isn't listed → `missing`;
      - a schema with properties → `form`;
      - `{type:"object",properties:{}}` → `empty`;
+     - `{type:"object",additionalProperties:true}` → `json`;
      - `input: null` → `json`.
    - `choicesWithSaved(choices, value)`: a value outside the choices is added as "`<value>` (saved)";
      a value among them, or `undefined`, leaves the list unchanged.
@@ -259,8 +276,8 @@ Owner.tsx call. The tests cover those helpers, and the UI is checked by hand.
 ## Risks
 
 - **Removing the per-input Edit as JSON** takes away a shortcut pipeline authors may use, e.g. for
-  a value the form can't hold. The whole-step **Edit as JSON** still edits it, and the "(saved)"
-  option keeps such values visible.
+  a value the form can't hold. The whole-step **Edit as JSON** (steps) and the **File** tab
+  (triggers) still edit it, and the "(saved)" option keeps such values visible.
 - **The optional tag shows on every settings form too.** This is intended (one rule), but it adds
   text to many forms. Because a `<label>` wraps its input, the tag becomes part of the field's
   accessible name. `aria-label`s that are set explicitly aren't affected.
