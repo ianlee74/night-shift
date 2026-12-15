@@ -40,8 +40,10 @@ red when worse.
 3. **Spend → Summary and API usage Breakdown tables**: an arrow on chosen columns that compares each
    row with the same key in the comparison range, while **Compare to previous** is on.
 4. One shared pure function (`trendOf`) that decides direction, percentage and tone, and one
-   renderer component (`Trend`) that draws it.
-5. The user guide (Home, Pipelines, Spend) and `docs/SPEC.md` (the `pipeline.overview` row shape).
+   renderer component (`TrendArrow`) that draws it.
+5. The user guide (Home, Pipelines, Spend) and `docs/SPEC.md`. Its overview paragraph (around line
+   1106) lists the row's fields: add "and a trend arrow on each average (current version vs the
+   previous one with finished items)". Its Spend paragraph gets the breakdown `prev` figures.
 
 ## Non-goals
 
@@ -60,10 +62,21 @@ red when worse.
 ### `trendOf` (new, `src/shared/trend.ts`)
 
 ```ts
-export interface Trend { dir: "up" | "down" | "flat"; pct: number | null; tone: "good" | "bad" | null }
+export interface TrendInfo { dir: "up" | "down" | "flat"; pct: number | null; tone: "good" | "bad" | null }
 export function trendOf(cur: number | null | undefined, prev: number | null | undefined,
-  o?: { lowerIsBetter?: boolean; flatBelowPct?: number }): Trend | null
+  o?: { lowerIsBetter?: boolean; flatBelowPct?: number }): TrendInfo | null
 ```
+
+The renderer component is `TrendArrow` (in `src/renderer/components.tsx`). Its props are
+`{ cur, prev, lowerIsBetter?, flatBelowPct?, title: (t: TrendInfo) => string, testId? }`, and the
+caller builds the tooltip sentence, because only the caller knows the format and what is being
+compared.
+
+**A previous value of zero is handled the same way everywhere:** `trendOf` gives `up` with
+`pct: null`, and the tone follows `lowerIsBetter` (red for cost, time and Failed, uncoloured for
+counts). Pipeline rows and breakdown cells draw ▲ with a tooltip that reads "Up from …". The tile
+keeps its existing text "new", now coloured by the same tone. The breakdown's dim **new** is a
+different thing: it means the key wasn't in the previous range at all (`prev: null`).
 
 - If either value is missing or not finite, it returns `null` (draw nothing).
 - If `prev === 0`, then `cur === 0` gives `flat` (pct 0), and `cur > 0` gives `up` with `pct: null`
@@ -83,8 +96,10 @@ export function trendOf(cur: number | null | undefined, prev: number | null | un
 - **Previous:** the newest build with `version < current.version` that has at least one finished
   (`done` or `failed`) non-test item (`origin_ref NOT LIKE 'test-%'`). Builds with none are skipped.
 - An item counts under its `work.graph_version`, as it does in `compare()`.
-- Each side's figures cover all of that build's finished non-test items. They use the **same
-  formulas as `overview()`**, so the arrow and the cell measure the same thing:
+- Each side's figures cover all of that build's finished non-test items. Cost and time per item use
+  the **same formulas as `overview()`**. The selection is different: `overview()` takes the latest
+  200 items of any version, test items included, while `versionTrend` takes one build's items with
+  test items left out. The formulas are:
   - cost: `SUM(ai_calls.cost_usd)` by `work_id`;
   - time: step runs' `ended_at - started_at` added up, ended runs only, each item floored at 0.
 - It returns `null` when:
@@ -100,7 +115,7 @@ mentions it. `OverviewRow` in `PipelineRows.tsx` gains an optional `trend?` fiel
 engines means no arrow).
 
 **Display.** In the **Avg cost** cell, after the money figure, comes
-`<Trend cur={trend.current.avgUsd} prev={trend.previous.avgUsd} lowerIsBetter flatBelowPct={1} …/>`.
+`<TrendArrow cur={trend.current.avgUsd} prev={trend.previous.avgUsd} lowerIsBetter flatBelowPct={1} title={…} />`.
 The **Avg run time** cell works the same way with `avgMs`. There is no arrow when `trend` is null,
 when `trendOf` is null or `flat`, or when the cell itself shows "–". The arrow is a glyph only (▲ or
 ▼). The percentage and both sides go in its `title` and `aria-label` (see design.md for exact text).
@@ -112,8 +127,9 @@ Green is `var(--ok)` and red is `var(--bad)`.
 - The text stays as it is: "▲ 12% vs previous", "▼ 3.4% vs previous", "new" (prev 0, cur > 0), and
   "no change".
 - The one fix: equal non-zero values now read "no change" instead of "▲ 0%".
-- The delta line gets class `trend good` or `trend bad` when `tone` is set. "new" and "no change"
-  are never coloured, so the "new" tile text stays neutral even for cost.
+- The delta line gets class `trend good` or `trend bad` when `tone` is set. That includes "new" on a
+  lower-is-better tile (red), and a tiny change such as "▲ 0.0% vs previous". "no change" is never
+  coloured.
 - Lower-is-better tiles (callers already pass the flag, no change there):
   - Summary: Cost, Average per call, Median per call, Per completed item;
   - API usage: Failed, Average time, 90th percentile.
@@ -133,7 +149,7 @@ is off, the field is absent.
   **outcome split** of counted rows, into one helper used for both ranges, so the two sides are
   keyed the same way.
 
-**Display.** Each listed cell gets `<Trend … flatBelowPct={1} />` after its value, and a dim "new"
+**Display.** Each listed cell gets `<TrendArrow … flatBelowPct={1} />` after its value, and a dim "new"
 when `prev` is `null`.
 
 | Table | Column | Tone |
@@ -186,7 +202,8 @@ With **Compare to previous** off there are no arrows and no "new".
   - a previous build with no finished non-test items is skipped for an older one;
   - a current build with no finished items gives null;
   - running, needs-you and cancelled items are left out;
-  - on a single build the cost and time formulas match `overview()`.
+  - with a single build, fewer than 200 items and no test items, the cost and time per item match
+    `overview()`.
 - `test/ui-commands.test.ts`: `pipeline.overview` rows carry `trend` (null for a fresh pipeline,
   filled after two builds with finished items).
 - `test/api-usage.test.ts`:
@@ -209,7 +226,8 @@ There are no renderer component tests in this repo (vitest runs in node). The di
   on a large dev database, and use the existing `work` indexes.
 - **Arrow vs cell mismatch:** the cell is "latest 200, any version" and the arrow is "this version
   vs the last". They can disagree (e.g. the cell went up because older cheap items aged out, while
-  the arrow says down). The tooltip states both per-version figures to make that clear. If the owner
+  the arrow says down). The cell also counts test items and the arrow doesn't. The tooltip states
+  both per-version figures to make that clear. If the owner
   prefers the cell to show the current version only, that is a small follow-up.
 - **Small samples:** one finished item can swing the arrow. The item counts in the tooltip mitigate
   this, and there is no minimum (an assumed default).

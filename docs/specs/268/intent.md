@@ -26,6 +26,17 @@ version made a pipeline cheaper or faster.
   **Compare to previous** is on. It ignores `lowerIsBetter` (`void lowerIsBetter`), so the arrows
   are never green or red. The breakdown tables (Summary and API usage) have no trend.
 
+## Affected areas
+
+- `src/core/runs.ts` (`overview`, `compare`)
+- `src/host/engine-commands.ts` (`pipeline.overview`)
+- `src/renderer/pages/home/PipelineRows.tsx`
+- `src/renderer/pages/spend/shared.tsx` (`Stat`), `Summary.tsx`, `ApiUsage.tsx`
+- `src/host/reports.ts`, `src/shared/ui.ts` (breakdown and compare shapes)
+- `src/cli/dashboard.ts`: optional in the intent. The spec leaves it out (a non-goal).
+- styles (green/red trend classes)
+- `docs/USER-GUIDE.md` (Home, Pipelines and Spend sections)
+
 ## Acceptance
 
 - Pipeline rows show ▲/▼ next to Avg cost and Avg run time: green when lower (better), red when

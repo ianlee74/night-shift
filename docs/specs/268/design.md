@@ -2,7 +2,8 @@
 
 ## The trend arrow (shared)
 
-`Trend` in `src/renderer/components.tsx` draws one `<span className="trend …">` with the following:
+`TrendArrow` in `src/renderer/components.tsx` draws one `<span className="trend …">` with the
+following:
 
 - **Glyph:** `▲` (up) or `▼` (down). Nothing is drawn for flat or no trend.
 - **Colour:**
@@ -30,18 +31,21 @@ arrow after the value.
 | State | Avg cost cell | Avg run time cell |
 |---|---|---|
 | No finished items | `–` | `–` |
-| First version, or no earlier version with finished items, or current version has none yet | `$0.12` | `4m 10s` |
-| Cheaper / faster than the previous version (≥ 1%) | `$0.12 ▼` (green) | `4m 10s ▼` (green) |
-| Dearer / slower (≥ 1%) | `$0.15 ▲` (red) | `5m 02s ▲` (red) |
+| First version, or no earlier version with finished items, or current version has none yet | `$0.120` | `4m` |
+| Cheaper / faster than the previous version (≥ 1%) | `$0.120 ▼` (green) | `4m ▼` (green) |
+| Dearer / slower (≥ 1%) | `$0.150 ▲` (red) | `5m ▲` (red) |
 | Within 1% | no arrow | no arrow |
+
+(Money and times use the existing `money()` and `age()` formats.)
 
 The tooltip (`title` and `aria-label`) uses the version labels as the Versions tab shows them
 (`major.minor.build`, no "v"):
 
-- Cost, down: `Down 20% vs 1.2.16: $0.12 a finished item on 1.2.17 (14 items), $0.15 on 1.2.16 (120 items)`
+- Cost, down: `Down 20% vs 1.2.16: $0.120 a finished item on 1.2.17 (14 items), $0.150 on 1.2.16 (120 items)`
 - Cost, up: `Up 25% vs 1.2.16: …` (same tail)
-- Previous was zero: `Up from $0.00 on 1.2.16: $0.04 a finished item on 1.2.17 (3 items)`
-- Run time: the same sentences with times (`4m 10s`) instead of money.
+- Previous was zero: `Up from $0.0000 on 1.2.16: $0.040 a finished item on 1.2.17 (3 items)`
+- Run time: the same sentences with `age()` times (`4m`, `45s`) instead of money.
+- Test items are left out of both sides. The tooltip doesn't say so, but the guide does.
 
 Test ids are `ov-cost-trend-<id>` and `ov-runtime-trend-<id>`.
 
@@ -57,7 +61,8 @@ The tile layout stays the same. The delta line under the value:
 - "▲ 12% vs previous" is red on those tiles.
 - On Tokens, AI calls, API calls, Reads, Writes and Trigger checks the text is unchanged and
   uncoloured.
-- "new" and "no change" are never coloured. Equal non-zero values now read "no change" (before:
+- "new" (the previous value was 0) is coloured like ▲: red on a lower-is-better tile, uncoloured
+  otherwise. "no change" is never coloured. Equal non-zero values now read "no change" (before:
   "▲ 0%").
 - With **Compare to previous** off there is no delta line, as now.
 
@@ -70,7 +75,9 @@ With **Compare to previous** on, these columns show an arrow after their value:
   (green/red).
 
 The tooltip reads `Up 30% vs previous range ($1.20 → $1.56)`, or the same with the column's own
-format. A row whose key wasn't in the previous range shows a dim `new` (title: "Not in the previous
+format. When the previous value was 0 (e.g. **Failed** going from 0 to 3), the cell shows ▲ (red
+on a lower-is-better column) with the tooltip `Up from 0 in the previous range`. A row whose key
+wasn't in the previous range shows a dim `new` (title: "Not in the previous
 range") after the value instead of an arrow. Changes under 1% show nothing. With **Compare to
 previous** off, no arrows and no `new`. Column headers don't change.
 

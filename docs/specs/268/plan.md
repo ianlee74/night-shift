@@ -1,6 +1,6 @@
 # Plan for #268: Show pipeline stat trends
 
-1. **The trend rule.** Add `src/shared/trend.ts` with `trendOf` and the `Trend` type (spec,
+1. **The trend rule.** Add `src/shared/trend.ts` with `trendOf` and the `TrendInfo` type (spec,
    "Behaviour"), and `test/trend.test.ts`.
    *Check:* `npx vitest run test/trend.test.ts`.
 
@@ -12,8 +12,8 @@
 
 3. **Overview rows.** In `src/host/engine-commands.ts` `pipeline.overview`, add
    `trend: e.runs.versionTrend(p.id)` and mention it in the summary string. Extend
-   `test/ui-commands.test.ts`. Update the `pipeline.overview` row description in `docs/SPEC.md` if it
-   lists the fields.
+   `test/ui-commands.test.ts`. Add the trend to the overview row description in `docs/SPEC.md`
+   (around line 1106), and add the breakdown `prev` figures to its Spend paragraph.
    *Check:* `npx vitest run test/ui-commands.test.ts`.
 
 4. **Spend breakdown figures.** In `src/host/reports.ts`:
@@ -26,14 +26,14 @@
    `test/api-usage.test.ts` and add `test/usage-trend.test.ts`.
    *Check:* `npx vitest run test/api-usage.test.ts test/usage-trend.test.ts`.
 
-5. **The `Trend` component and styles.** Add `Trend` to `src/renderer/components.tsx` (glyph, tone
-   class, `title`/`aria-label`, `data-testid`) and the `.trend`, `.trend.good`, `.trend.bad` rules to
+5. **The `TrendArrow` component and styles.** Add `TrendArrow` to `src/renderer/components.tsx`
+   (glyph, tone class, caller-built `title`/`aria-label`, `data-testid`) and the `.trend`, `.trend.good`, `.trend.bad` rules to
    `src/renderer/styles.css`.
    *Check:* `npm run typecheck`.
 
 6. **Pipeline rows.** In `src/renderer/pages/home/PipelineRows.tsx`:
    - add `trend?` to `OverviewRow`;
-   - render `Trend` in the **Avg cost** and **Avg run time** cells with the tooltip text from
+   - render `TrendArrow` in the **Avg cost** and **Avg run time** cells with the tooltip text from
      design.md;
    - update both headers' `title`.
 
