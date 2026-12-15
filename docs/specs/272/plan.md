@@ -38,9 +38,10 @@ Build in this order. After each step run `npm run typecheck`. Run `npm test` aft
 5. **Main wiring.** `src/main/index.ts`
    - `ns:update` handles `check` (same sender check). Pass `current: app.getVersion()`, `memory`
      (read and write `files.update(home)`, with errors ignored like `window-state`), and `ask`
-     (the dialog from `design.md`: it waits for the window's first `show` when it isn't visible, is
-     parented to `win`, and lists running steps with `runningList`). `enabled` returns `null` when
-     the host call fails.
+     (the dialog from `design.md`: when the window is minimized or not visible, as after a `--hidden`
+     sign-in start, it waits for `restore`/`show`; it is parented to `win`, and lists running steps
+     with `runningList`). `enabled` returns `null` when the host call fails, and `tryInstall`
+     treats `null` as off.
    - Headless still returns before `startUpdater`.
    - Check: typecheck. Run `npm run dev` and confirm `ns:update` `check` returns `unavailable`
      (development build).
@@ -57,7 +58,7 @@ Build in this order. After each step run `npm run typecheck`. Run `npm test` aft
 7. **Docs.**
    - `docs/USER-GUIDE.md`: the title bar paragraph (about line 177) and Settings → Starting and
      updates (about line 2796), using the text in `design.md`.
-   - `docs/SPEC.md`: the `ns:update` ops (about line 818: `state` / `install` / `check`) and the
+   - `docs/SPEC.md`: `update.json` in the home folder's file list (about line 931); the `ns:update` ops (about line 818: `state` / `install` / `check`) and the
      updater paragraph (about line 1037: 5 s first check, the `check` result, `update.json`
      pending/declined, the startup prompt, silent install on quit only when a download finished).
    - `docs/RELEASING.md` step 4 (about line 215): also press **Check for updates**, and quit and
@@ -68,4 +69,4 @@ Build in this order. After each step run `npm run typecheck`. Run `npm test` aft
 8. **Manual check in the installed app** (test feed, `docs/RELEASING.md`). Up to date →
    available; quitting with **Update automatically** off → the prompt on the next startup within
    seconds; **Later** doesn't come back for that version; **Update now** installs and relaunches.
-   Sign-in start (`--hidden`) shows the prompt only when the window opens.
+   Sign-in start (`--hidden`) shows the prompt only when the window is restored.

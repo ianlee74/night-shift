@@ -34,10 +34,11 @@ When the check finds an update, the title bar's **Update Now** appears at the sa
 ## Startup prompt
 
 A native message box (like the existing **Update Night Shift?** confirm), parented to the main
-window and shown once the window is visible.
+window and shown once the window is visible and not minimized (after a sign-in start, when the
+user restores it).
 
 - Title: **Update Night Shift?**
-- Message: `Version 2.1.0 is ready to install.`
+- Message: `Version 2.1.0 is available.`
 - Detail: `Night Shift closed last time before this update was installed. Updating restarts Night Shift.`
   When steps are running, this is added after a blank line: `Running steps stop now and pick up
   again after the restart.`, then the bullet list of steps (at most six, then `…and N more`,
@@ -46,8 +47,9 @@ window and shown once the window is visible.
   Type `info`, or `warning` when steps are running.
 
 **Update now** → the title bar shows **Updating… n%**, then Night Shift restarts on the new version.
-**Later** → nothing else changes this time. **Update Now** stays in the title bar, and this version
-isn't asked about again.
+**Later** → no prompt for this version again. **Update Now** stays in the title bar. With **Update
+automatically** on, the background download carries on, and the update installs when nothing is
+running or when Night Shift quits, as before.
 
 ## Title bar
 
@@ -67,7 +69,9 @@ No change. **Update Now** still shows before the Assistant button while an updat
 > If you close Night Shift while an update is waiting and it wasn't installed, the next start
 > asks **Update Night Shift?**: **Update now** installs it and restarts; **Later** keeps
 > **Update Now** in the title bar and doesn't ask again about that version (a newer one asks
-> again). When Night Shift started minimized at sign-in, it asks when you open the window.
+> again). With **Update automatically** on, **Later** doesn't stop the update: it still installs
+> when nothing is running or when Night Shift quits. When Night Shift started minimized at sign-in,
+> it asks when you open the window.
 
 **Settings → App, Starting and updates (about lines 2796–2800)**: replace the bullet with:
 

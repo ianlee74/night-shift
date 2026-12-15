@@ -38,7 +38,8 @@ The answers to the intent's open questions are assumed defaults; see `intent.md`
 - Remembering a found version across restarts (main-side file `update.json` in the Night Shift home
   folder), and a startup prompt when the remembered version is newer than the running one.
 - **Later** remembers the declined version: no prompt again until a newer version is found.
-- Docs: `docs/USER-GUIDE.md`, `docs/SPEC.md`, `docs/RELEASING.md` (test-feed check), and the comment
+- Docs: `docs/USER-GUIDE.md`, `docs/SPEC.md` (including `update.json` in the home folder's file
+  list, about line 931), `docs/RELEASING.md` (test-feed check), and the comment
   at the top of `src/main/updater.ts`.
 
 ## Non-goals
@@ -95,9 +96,10 @@ interface UpdateDeps {
 type UpdateMemory = { pending?: string; declined?: string };
 ```
 
-`enabled()` changes to `Promise<boolean | null>`: `null` when the host can't be asked yet (today a
-failed `update.settings` call counts as on, which at 5 s could start a download with **Update
-automatically** off).
+`enabled()` changes to `Promise<boolean | null>`: `null` when the `update.settings` call fails (the
+host is down or not answering). Today a failed call counts as on, which could start a download with
+**Update automatically** off. `check()` skips on `null` (below) and `tryInstall()` treats `null` as
+off.
 
 "Newer" means `compareVersions(a, b) > 0` from `src/shared/release.ts`, and **false** when either
 version isn't a plain `X.Y.Z` (it throws on those: catch it). So a `-dev` build never prompts.
@@ -135,9 +137,11 @@ counts as the confirm and no second dialog follows.
 - If the prompt's answer arrives after the phase moved on (for example the user pressed **Update
   Now** in the title bar meanwhile, so it's `installing`), the answer is ignored.
 
-Main's `ask` waits until the window has been shown before it opens the dialog. When Night Shift
-started minimized at sign-in (`--hidden`), the prompt appears the first time the window is shown,
-not over the desktop. If the window was already shown, it opens at once, parented to the window.
+Main's `ask` waits until the window is visible and not minimized before it opens the dialog. At
+sign-in, `--hidden` shows the window inactive and minimizes it (`ready-to-show` in
+`src/main/index.ts`), so the prompt waits for the window's first `restore` (or `show`/`focus` while
+not minimized), not over the desktop. If the window is already up, it opens at once, parented to the
+window.
 
 ### Checks
 
@@ -197,13 +201,16 @@ returns `null` before any of this.
   there's no prompt.
 - **No network at startup:** the check errors and there's no prompt this run. `pending` is kept;
   the prompt can show on the 6-hour check or at the next startup.
+- **Later with Update automatically on:** the background download carries on. As today, the
+  update then installs once nothing is running (the 5-minute idle install) or on quit. **Later**
+  only stops the prompt.
 - **Declined V, then V+1 is published:** `declined = V`, the check finds V+1, and the next startup
   prompts for V+1 (or this run already shows **Update Now** for it).
 - **The user installed by hand** (a winget or manual installer of the same or a newer version):
   current ≥ `pending`, so it's dropped. No prompt.
 - **Steps running at startup:** a single prompt lists them; **Update now** stops them and they
   resume after the restart, as with the title bar.
-- **Started at sign-in minimized:** no dialog until the user opens the window. The title bar shows
+- **Started at sign-in minimized:** no dialog until the user restores the window. The title bar shows
   **Update Now** in the meantime.
 - **Manual check during a background check:** both get the same result.
 - **Manual check while downloading or ready:** returns "available" right away; no feed call.
@@ -255,9 +262,9 @@ off, start again and get the prompt within a few seconds; **Later** stops it fro
   on next startup") could be read as wanting the prompt in every case. This spec keeps the
   current, documented behaviour (an assumed default). The owner can overrule it on the PR; switching
   would mean setting `autoInstallOnAppQuit` from the toggle.
-- **5 s startup check vs. host readiness:** `enabled()` reads a host setting. The `null` path keeps
-  a not-yet-ready host from turning on a download the user switched off, at the cost of a retry
-  timer.
+- **Host down:** `enabled()` reads a host setting. `callHost` fails only when the host process is
+  missing (`startHost()` runs before `startUpdater`), so the risk is small. The `null` path keeps a
+  dead host from turning on a download the user switched off, at the cost of a retry timer.
 - **Event-based check results:** they rely on electron-updater 6.8.11 firing `update-available`,
   `update-not-available` or `error` during `checkForUpdates()`. A check that fires none falls back
   to `unavailable`, never hangs.

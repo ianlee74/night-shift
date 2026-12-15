@@ -33,6 +33,24 @@ The goal:
 - If the app quit while an update was pending, ask on the next startup whether to update now.
 - Add a Settings button that checks for an update immediately.
 
+## Affected areas (file paths)
+
+- `src/main/updater.ts`: timers and `autoInstallOnAppQuit`
+- `src/main/update-state.ts`: `UpdateController`, `check()`
+- `src/main/index.ts`: updater wiring, dialogs, startup
+- `src/preload/index.ts`: `ns:update` ops (`state`/`install`)
+- `src/renderer/env.d.ts`: the renderer's type for `ns.update` (added by the spec)
+- `src/host/desktop.ts`: `update.settings` / `update.set` commands (read only; the spec keeps the
+  remembered versions in main instead)
+- `src/shared/home.ts`: the path of the remembered-versions file (added by the spec)
+- `src/renderer/pages/Settings.tsx`: the "Starting and updates" section
+- `src/renderer/TitleBar.tsx`: `UpdateNow` (no change expected)
+- `src/shared/update.ts`: `UpdateState`
+- `test/update-state.test.ts`
+- `docs/USER-GUIDE.md` (title bar section around line 177; Settings, Starting and updates, around
+  line 2796), `docs/SPEC.md` (updater paragraph around line 1037) and `docs/RELEASING.md` (test-feed
+  check, added by the spec)
+
 ## Open questions and the answers used (assumed defaults)
 
 | Question | Answer used |
