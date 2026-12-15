@@ -45,6 +45,13 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
   - `x` (X; number): (no description)
   - `y` (Y; number): (no description)
 - `retries` (Retries; list of integer; default `[60,600]`): (no description)
+- `requirements` (Requirements; list of objects): What the pipeline needs set up on its code host (labels, issue types), beyond what Night Shift works out from its searches and steps. Setup… checks them.
+  - `connector` (Connector; text; required): The code connection (GitHub or Azure DevOps) it must exist on.
+  - `label` (Label; text): A label (Azure DevOps: tag) the pipeline needs, e.g. ready-for-build. Give this or issueType.
+  - `issueType` (Issue type; text): An issue type (Azure DevOps: work item type) the pipeline needs, e.g. Bug. Give this or label.
+  - `repo` (Repo; text): The repo it must exist on, e.g. owner/name. Left out: the connection's project repos.
+  - `color` (Color; text): A label's color as six hex digits, no #, e.g. 0e8a16. Used when Setup creates the label.
+  - `description` (Description; text (can be long)): A label's description, up to 100 characters. Used when Setup creates the label.
 
 ### Trigger
 - `id` (Id; text; required): (no description)
@@ -241,6 +248,11 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `remove_label` (writes): Removes a label from an issue or PR (no error when it isn't there).
   - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
   - `label` (Label; text; required): The label to remove, e.g. needs-review.
+- `create_label` (writes): Makes a label in a repo, so issues can have it (no error when it is already there). Never changes a label that exists.
+  - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
+  - `name` (Name; text; required): The label's name, e.g. ready-for-build.
+  - `color` (Color; text): The label's color as six hex digits, no #, e.g. 0e8a16. Leave empty for grey (ededed).
+  - `description` (Description; text (can be long)): What the label is for, up to 100 characters, e.g. Night Shift builds issues with this label.
 - `set_issue_type` (writes): Sets an issue's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where GitHub allows. Cancelling the item puts the old type back.
   - `ref` (Ref; text; required): The issue, e.g. owner/repo#123.
   - `type` (Type; text; required): The type, as list_issue_types gives it, e.g. Bug. Empty clears it where GitHub allows.
@@ -391,6 +403,11 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `remove_label` (writes): Removes a label from an work item or PR (no error when it isn't there).
   - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
   - `label` (Label; text; required): The label to remove, e.g. needs-review.
+- `create_label` (writes): Makes a label in a repo, so work items can have it (no error when it is already there). Azure DevOps makes a tag the first time it is used, so there is nothing to create.
+  - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
+  - `name` (Name; text; required): The label's name, e.g. ready-for-build.
+  - `color` (Color; text): The label's color as six hex digits, no #, e.g. 0e8a16. Leave empty for grey (ededed).
+  - `description` (Description; text (can be long)): What the label is for, up to 100 characters, e.g. Night Shift builds issues with this label.
 - `set_issue_type` (writes): Sets an work item's type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where Azure DevOps allows. Cancelling the item puts the old type back.
   - `ref` (Ref; text; required): The work item, e.g. project/repo#123.
   - `type` (Type; text; required): The type, as list_issue_types gives it, e.g. Bug. Empty clears it where Azure DevOps allows.
@@ -1075,7 +1092,7 @@ pipelines:
 
 Labelled GitHub issues are built by an AI agent in its own worktree. You check the change, then it is pushed and a pull request is opened.
 
-Needs: An AI provider; A GitHub connection; A repo with its local checkout.
+Needs: An AI provider; A GitHub connection; A repo with its local checkout; Labels on the repo.
 
 Questions:
 - `github` (connection): GitHub connection
@@ -1166,6 +1183,8 @@ pipelines:
         input: { text: "Opened {pr_url}" }
         x: 1200
         y: -60
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "${label}", color: 0e8a16, description: Night Shift builds issues with this label }
     edges:
       - { from: issues, to: build }
       - { from: build, to: check }
@@ -1263,7 +1282,7 @@ pipelines:
 
 People ask the bot in Slack and new issues come in from GitHub. Jokes get a punchline; bugs and features are checked against what's already reported, then fixed now or put on the backlog. Every reply and every ticket waits for your OK.
 
-Needs: An AI provider; A Slack connection; A GitHub connection; A repo with its local checkout.
+Needs: An AI provider; A Slack connection; A GitHub connection; A repo with its local checkout; Labels on the repo.
 
 Questions:
 - `slack` (connection): Slack connection

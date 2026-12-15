@@ -10,6 +10,7 @@ import { LiveSummary } from "./pipeline/LiveSummary";
 import { drainLabel, drainTitle } from "./pipeline/drain";
 import { ToolPanel } from "./pipeline/AddTools";
 import { Versions } from "./pipeline/Versions";
+import { Setup, missingNotice, type RequirementsResult } from "./pipeline/Setup";
 import { snap } from "./pipeline/geometry";
 import { autoArrange } from "./pipeline/layout";
 import { boxes } from "./pipeline/boxes";
@@ -32,14 +33,22 @@ export function Pipelines() {
   // Home's first run links here with `new`: the wizard opens once. It lives here, not in the list,
   // so coming back from a canvas shows the list again.
   const [making, setMaking] = useState(!!nav.params.new && !nav.params.id);
-  if (open) return <Canvas key={open} id={open} onBack={() => setOpen(null)} />;
-  return <List onOpen={setOpen} making={making} setMaking={setMaking} />;
+  // A pipeline just made (a sample, an import) is checked for what it needs set up when it opens.
+  const [fresh, setFresh] = useState<string | null>(null);
+  if (open) return <Canvas key={open} id={open} check={fresh === open} onBack={() => setOpen(null)} />;
+  return <List onOpen={setOpen} onMade={setFresh} making={making} setMaking={setMaking} />;
 }
 
 // ───────────────────────── list and new ─────────────────────────
 
-function List({ onOpen, making, setMaking }: { onOpen(id: string): void; making: boolean; setMaking(v: boolean): void }) {
-  if (making) return <NewPipeline onClose={() => setMaking(false)} onOpen={onOpen} />;
+function List({ onOpen, onMade, making, setMaking }: { onOpen(id: string): void; onMade(id: string): void; making: boolean; setMaking(v: boolean): void }) {
+  if (making)
+    return (
+      <NewPipeline
+        onClose={() => setMaking(false)}
+        onOpen={(id) => (onMade(id), onOpen(id))}
+      />
+    );
   return (
     <div className="stack">
       <section className="card">
@@ -64,7 +73,7 @@ function useModules() {
   return { querySchema: (type: string) => find(type)?.querySchema ?? null, itemData: (type: string) => find(type)?.itemData ?? null, codeHost: (type: string) => !!find(type)?.codeHost, wholeResults: (type: string) => !!find(type)?.wholeResults, trustGate: (type: string) => !!find(type)?.trustGate, hideable: (type: string) => !!find(type)?.hideable };
 }
 
-function Canvas({ id, onBack }: { id: string; onBack(): void }) {
+function Canvas({ id, onBack, check }: { id: string; onBack(): void; check?: boolean }) {
   const saved = useCall<Pipeline>("pipeline.show", { id }, ["config.changed"]);
   const live = useCall<Live>("pipeline.live", { id }, ["work.changed", "branch.changed", "needs.changed", "config.changed", "app.ready", "trigger.checked", "app.paused"], 15_000);
   const connectors = useCall<Connector[]>("connector.list", {}, ["config.changed"]);
@@ -77,8 +86,18 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
   const [sel, setSel] = useState<Sel>(null);
   useViewing({ pipeline: id, ...(sel?.kind === "step" ? { step: sel.id } : sel?.kind === "trigger" ? { trigger: sel.id } : {}) });
   const [checked, setChecked] = useState<Problem[] | null>(null);
-  const [modal, setModal] = useState<"test" | "file" | "delete" | "versions" | null>(null);
+  const [modal, setModal] = useState<"test" | "file" | "delete" | "versions" | "setup" | null>(null);
   const act = useAction();
+  /** After Start and after an import: what the pipeline needs that its code host doesn't have. It never blocks. */
+  const [notice, setNotice] = useState<string | null>(null);
+  const checkNeeds = () =>
+    call<RequirementsResult>("pipeline.requirements", { id }).then(
+      (r) => setNotice(missingNotice(r.items)),
+      () => {},
+    );
+  useEffect(() => {
+    if (check) void checkNeeds();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The draft holds a change the Assistant made (until it's saved or discarded). */
   const [fromAssistant, setFromAssistant] = useState(false);
@@ -232,7 +251,7 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
               Stop
             </button>
           ) : (
-            <button className="primary" disabled={act.busy || errors.length > 0} title={errors.length ? "Fix its problems first" : "Watch its triggers and run its items"} onClick={() => void act.run(() => call("pipeline.start", { id })).then(() => saved.reload())} data-testid="start">
+            <button className="primary" disabled={act.busy || errors.length > 0} title={errors.length ? "Fix its problems first" : "Watch its triggers and run its items"} onClick={() => void act.run(() => call("pipeline.start", { id })).then((r) => (void saved.reload(), r && void checkNeeds()))} data-testid="start">
               Start
             </button>
           ))}
@@ -268,6 +287,9 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
         >
           AI Analysis
         </button>
+        <button onClick={() => setModal("setup")} title="What this pipeline needs set up on its code host (labels, issue types), and whether it's there" data-testid="open-setup">
+          Setup…
+        </button>
         <button onClick={() => setModal("versions")} data-testid="open-versions">
           Versions…
         </button>
@@ -277,8 +299,21 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
         </button>
       </div>
       {mode === "live" && live.data?.summary && <LiveSummary id={id} s={live.data.summary} />}
+      {notice && (
+        <p className="pc-notice" data-testid="setup-notice">
+          <span aria-hidden>⚠</span>
+          <span>{notice}</span>
+          <button className="link" onClick={() => setModal("setup")}>
+            Setup…
+          </button>
+          <span className="dim">·</span>
+          <button className="link" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </p>
+      )}
       <Err error={act.error} />
-      {act.done && <p className="ok small" style={{ margin: 0 }}>{act.done}</p>}
+      {act.done &&<p className="ok small" style={{ margin: 0 }}>{act.done}</p>}
       {fromAssistant && dirty && (
         <p className="small warn-text" style={{ margin: 0 }} data-testid="assistant-change-note">
           The Assistant's change is in the editor but not saved. Check it, then Save to keep it or Discard to drop it.
@@ -385,7 +420,8 @@ function Canvas({ id, onBack }: { id: string; onBack(): void }) {
         </aside>
       </div>
       {modal === "test" && <TestItem p={p} dirty={dirty} onClose={() => setModal(null)} onStarted={(wid) => (setModal(null), nav.go("work", { id: String(wid) }))} />}
-      {modal === "versions" && <Versions id={id} name={p.name} dirty={dirty} onClose={() => (setModal(null), void live.reload(), void saved.reload())} />}
+      {modal === "setup" && <Setup p={p} id={id} dirty={dirty} onClose={() => (setModal(null), void checkNeeds())} />}
+      {modal === "versions" &&<Versions id={id} name={p.name} dirty={dirty} onClose={() => (setModal(null), void live.reload(), void saved.reload())} />}
       {modal === "file" && (
         <Modal title={`${p.name} as a file`} onClose={() => setModal(null)} wide>
           <ExportView id={id} dirty={dirty} />

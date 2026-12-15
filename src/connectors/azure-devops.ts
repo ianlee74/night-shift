@@ -817,6 +817,8 @@ export default defineConnector({
             if (had) await patchWI(w.id, [{ op: "add", path: "/fields/System.Tags", value: w.tags.filter((x) => x.toLowerCase() !== a.label.toLowerCase()).join("; ") }]);
             return { ref: wiRef(w), removed: had ? a.label : null };
           }
+          case "create_label":
+            throw new Error("Azure DevOps makes a tag the first time it is used; there is nothing to create");
           case "set_issue_type": {
             if (a.type === null) throw new Error("Every Azure DevOps work item has a type: give one (list_issue_types lists them)");
             const before = await getWI(wiId(a.ref));
