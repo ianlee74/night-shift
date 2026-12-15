@@ -196,6 +196,24 @@ describe("turned-off steps", () => {
     expect(msgs(mk({}, true)).some((m) => m.includes("turning it off has no effect"))).toBe(true);
   });
 
+  it("a tool call's rules may read its result and its own saved fields, but its input may not", () => {
+    const call = (step: Record<string, unknown>) =>
+      PipelineConfig.parse({
+        id: "c",
+        name: "C",
+        triggers: [{ id: "in", kind: "connector", connector: "repo" }],
+        steps: [{ id: "find", name: "Find", ...step }],
+        edges: [{ from: "in", to: "find" }],
+      });
+    const reads = (p: PipelineConfig) => msgs(p).filter((m) => m.includes("nothing before it writes"));
+    const action = { kind: "action", connector: "repo", tool: "find_pr", save: { pr: "number" }, rules: [{ if: "not result.number or pr == 0", then: "none" }], outputs: ["none"] };
+    expect(reads(call(action))).toEqual([]);
+    const monitor = { kind: "monitor", connector: "repo", tool: "get_pr", everySec: 60, save: { state: "state" }, rules: [{ if: "result.merged or state == 'closed'", then: "over" }], outputs: ["over"] };
+    expect(reads(call(monitor))).toEqual([]);
+    expect(reads(call({ ...action, input: { number: "{pr}" } }))).toEqual([`"Find" reads {pr}, which nothing before it writes.`]);
+    expect(reads(call({ kind: "decision", method: "rule", rules: [{ if: "result.number > 0", then: "none" }], outputs: ["none"] }))).toEqual([`"Find" reads {result}, which nothing before it writes.`]);
+  });
+
   it("normalize drops disabled: false, so hashes stay as they were", () => {
     const on = mk({ disabled: false });
     expect(normalize(on).steps[0]).not.toHaveProperty("disabled");

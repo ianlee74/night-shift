@@ -776,7 +776,8 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   exist at that step, grouped as **Item**, **From the trigger** and **From earlier steps**, each with
   where it comes from. Arrow keys and **Enter**, or a click, put `{name}` in the text at the caret;
   **Esc** closes the list. Typing still works, and text mixed with fields (`Fixed in {branch}`) is
-  fine. A `{field}` that nothing before the step writes shows a warning under the box. In an Action
+  fine. A `{field}` that nothing before the step writes shows a warning under the box; an Action's or
+Monitor's rules may also read `result` (what its tool returned) and the fields it saves. In an Action
   **Input**, a number or switch has **Use a field** to take a whole `{field}` instead (it keeps its
   type); **Use a value** goes back. With **Edit as JSON**, **Insert field…** copies `"{name}"` to
   paste as a string value. **Fields at this step** (on Decide rule, Action, Monitor and Wait steps)
