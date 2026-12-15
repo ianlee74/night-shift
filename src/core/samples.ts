@@ -86,7 +86,7 @@ function needsOf(doc: any, inputs: SampleInput[]): string[] {
     if (i.kind === "connection") out.push(i.codeHost ? "A GitHub or Azure DevOps connection" : `A ${(i.types ?? []).map((t) => TYPE_NAME[t] ?? t).join(" or ")} connection`);
     if (i.kind === "folder") out.push("A folder");
   }
-  if (steps.some((s) => s.workspace?.type === "git")) out.push("A repo with its local checkout");
+  if (steps.some((s) => s.workspace?.type === "git" || s.workspace?.type === "repo")) out.push("A repo with its local checkout");
   return out;
 }
 

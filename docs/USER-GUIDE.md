@@ -443,7 +443,7 @@ The starting points:
 
 - **Start from a sample** ("Ready-made pipelines for common jobs. Each asks for what it needs."):
   a ready-made pipeline, added Stopped, and opened on its canvas. Details shows the gallery:
-  samples grouped by team (**Everyone**, **Support**, **Operations**, **Development**), with
+  samples grouped by team (**Everyone**, **Support**, **Operations**, **Software Development**), with
   **Ask the bot** last under **Advanced**. Each tile has its title, what it does and a **Needs:**
   line of chips: **An AI provider**, **A Slack connection**, **A folder**, **A repo with its local
   checkout** and so on. A chip shows ✓ when you have it (an AI provider is set up, or a connection
@@ -472,15 +472,17 @@ The starting points:
   or "Gives My pipelines a boundary: what its pipelines use now, plus org/app". A project with a
   boundary (Projects → Settings) gets the sample's repo and connections added, with access raised
   to what the sample needs and never lowered. A project without one is left alone, except when the
-  sample works in a git worktree (**Issue to PR**, **Ask the bot**): that needs the repo and its
-  checkout in the project, so the project gets a boundary, filled in with what its pipelines use
+  sample asks for a local checkout (**Issue to PR**, **Ask the bot**, and the SDLC set except SDLC
+  Reset): that needs the repo and its checkout in the project, so the project gets a boundary, filled in with what its pipelines use
   now. **Create pipeline** adds it. The pipeline is named after the sample. Adding the same sample
   again gives the second copy its own id (`stuck-prs-2`) and its own connections, so a second
   **Folder summarizer** watches its own folder.
 
-  Every sample except Folder organizer puts an **Ask me** before each action that writes outside
-  Night Shift (a reply, a post, a ticket, a file, a push), on every path. Folder organizer moves
-  clear matches automatically within its chosen folder and asks when the AI is uncertain.
+  Every sample except Folder organizer and the SDLC set puts an **Ask me** before each action that
+  writes outside Night Shift (a reply, a post, a ticket, a file, a push), on every path. Folder
+  organizer moves clear matches automatically within its chosen folder and asks when the AI is
+  uncertain. The SDLC set works on its own, from a new issue to a merged pull request; you hold it
+  with labels instead (see below).
   The samples:
   - `folder-summarizer` (**Folder summarizer**, Everyone): asks for **Folder to watch** and makes a
     Folder connection for it. Each file in the folder gets a five-point summary by an AI Work step; an
@@ -505,14 +507,53 @@ The starting points:
     **Channel to sum up** and the **Channel to post the digest in**. Every Friday at 16:00 (change the
     time on the **Weekly digest** trigger) an AI Work step, allowed to read Slack, writes a digest of the
     last 7 days; an Ask me shows it; **post** sends it. The bot must be a member of both channels.
-  - `issue-to-pr` (**Issue to PR**, Development): asks for a **GitHub connection**, a **Repo**, its
+  - `issue-to-pr` (**Issue to PR**, Software Development): asks for a **GitHub connection**, a **Repo**, its
     **Local checkout** and **Label that starts it** (default `ready`). Open issues with the label are
     built by an AI Work agent in a git worktree; an Ask me ("Check it") lets you approve, ask for
     changes or drop it; only after **approved** is the branch pushed (`git-push`), the pull request
     opened and the issue told. GitHub only, because the trigger is a GitHub search.
-  - `stuck-prs` (**Stuck pull requests**, Development): asks for a **code connection** (GitHub or
+  - `stuck-prs` (**Stuck pull requests**, Software Development): asks for a **code connection** (GitHub or
     Azure DevOps) and a **Repo**. Every weekday at 9:00, open pull requests with merge conflicts come
     to you one at a time: nudge the author, close it, or leave it.
+  - The SDLC set (Software Development): five samples that work together to take a GitHub issue
+    from triage to a merged pull request, with no Ask me. Add all five to one project, each with the
+    same **GitHub connection** and **Repo** (and **Local checkout**, where asked). They hand an issue on
+    through its labels, and share one branch and one pull request per issue, `sdlc/issue-<n>`. Their
+    prompts and tool inputs use the item's own repo (`{data.repo}`), so only the trigger's search
+    names it. The AI steps use **Auto (the app chooses)**; pick a model on a step to change that. The
+    build and fix steps run the project's own build, type checks and tests (as its CLAUDE.md,
+    AGENTS.md, CONTRIBUTING.md or README.md says), but their allowed tools are git and `npm ci`,
+    `npm test` and `npm run`: for a project that isn't built with npm, add its commands to the
+    step's tools. Labels:
+    `sdlc:running` is the lock while one works on an issue; `sdlc:needs-you` stops them all until you
+    remove it (they add it, with a comment saying why, when a step fails after its retries or they
+    run out of tries); `review:intent`, `review:spec`, `review:design` and `review:code` hold an issue
+    after that stage for a person; `sdlc:reset` starts it over. Each arrives Stopped, like every sample.
+    - `sdlc-intent` (**SDLC 1 Intent (triage)**): asks for **Label that starts it** too (default
+      `needs-triage`). An AI reads the issue and the checkout (read only), writes its intent (summary,
+      type, problem, affected areas, acceptance hints, open questions), posts it as a comment, sets
+      the issue type to Bug or Feature, and swaps the starting label for `stage:intent-ready`.
+    - `sdlc-spec` (**SDLC 2 Spec and plan**): issues at `stage:intent-ready`. An AI decides to spec
+      it, close it (no change needed: it says why and closes it), ask you (not sure: an Ask me, **close
+      it** or **spec it**), or wait (blocked: it links the blocking issues). A spec is written under
+      `docs/specs/<n>/` (intent, spec, plan, and design for UI changes) on `sdlc/issue-<n>`, pushed and
+      opened as a draft pull request labelled `sdlc`; the issue moves to `stage:spec-ready`. Comment
+      on the spec in the pull request, and set the issue back to `stage:intent-ready` to rewrite it.
+    - `sdlc-build` (**SDLC 3 Build**): issues at `stage:spec-ready`. An AI agent builds it on the
+      same branch following `plan.md`, with tests; another writes a decision record in
+      `docs/decisions/` and removes the spec. It pushes, comments the build summary, marks the pull
+      request ready, moves the issue to `stage:built` and turns on auto-merge, unless the issue has
+      `review:code` (then it says it waits for a review).
+    - `sdlc-mergeable` (**SDLC 4 Keep PRs mergeable**): issues at `stage:built`. It finds the
+      issue's pull request (from `sdlc/issue-<n>`) and watches it until it merges or closes: brings it up to date, has an AI resolve conflicts and fix failing
+      checks (three tries each, then `sdlc:needs-you`), re-runs a flaky check once, marks a draft
+      ready, and turns on auto-merge or merges it, unless the issue has `review:code`. After the merge
+      it waits for the base branch's checks and marks the issue `sdlc:needs-you` if they fail; it
+      never reverts anything.
+    - `sdlc-reset` (**SDLC Reset**): asks for **Label that starts it** too (use the same as SDLC 1).
+      An issue labelled `sdlc:reset` has every open item for it in the project cancelled (with their
+      undo), its pull request closed, its branch deleted, and its stage and lock labels removed
+      (`review:*` labels stay); it is told it starts over and gets the starting label back, for SDLC 1.
   - `ask-the-bot` (**Ask the bot**, Advanced): asks for a **Slack connection**, a **Channel**, a
     **GitHub connection**, **App A repo** with its **Local checkout**, and **App B repo**. Slack
     questions and new GitHub issues. Jokes get a punchline; bugs and features about App A are

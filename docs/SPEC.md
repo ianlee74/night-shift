@@ -721,10 +721,13 @@ disk too), works out the change to the project (a boundary gains the repo and co
 without one gets one only when the sample needs a repo's checkout for worktrees), checks the pipeline
 against the project as it would be, and imports through the same code as `pipeline.import`
 (`importDoc`) in one transaction; `dryRun` writes nothing. Every sample except Folder organizer
-puts an Ask me before each action. Folder organizer moves clear matches automatically and asks
-when uncertain; `test/samples.test.ts` checks this and `test/e2e-samples.test.ts` runs each against fakes.
-The format is in `samples/README.md`: `ask-the-bot`, `stuck-prs`, `folder-summarizer`,
-`support-reply-drafts`, `request-routing`, `weekly-digest` and `issue-to-pr`.
+and the SDLC set puts an Ask me before each action. Folder organizer moves clear matches automatically
+and asks when uncertain; the SDLC set (`sdlc-intent`, `sdlc-spec`, `sdlc-build`, `sdlc-mergeable`,
+`sdlc-reset`) runs issues to merged pull requests on its own, held by labels, and uses the item's
+`{data.repo}` everywhere but its trigger's search. `test/samples.test.ts` checks this (its `UNATTENDED`
+list) and `test/e2e-samples.test.ts` runs the others against fakes.
+The format is in `samples/README.md`: `ask-the-bot`, `stuck-prs`, `folder-summarizer`, `folder-organizer`,
+`support-reply-drafts`, `request-routing`, `weekly-digest`, `issue-to-pr` and the SDLC set.
 
 ## 6. GitHub and Azure DevOps (code hosts)
 

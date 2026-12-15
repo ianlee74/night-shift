@@ -39,9 +39,9 @@ pipelines:
   - `folder`: the absolute path of an existing folder.
   - `text`: may have a `default`.
 - **Placeholders** are written `${input-id}`. They are filled in on the parsed document, in string values only, so paths and colons need no escaping. A string that is exactly `${x}` becomes the answer itself. Inside a flow mapping (`{ a: b }`), quote a value that has a placeholder. They avoid `{x}`, which is the item-field template.
-- Every `${x}` names a declared input, and every input is used (a checkout is used by the project). Nothing is hard-coded: every connection, repo, channel and `repo:` search term comes from an input or from the sample's own `connectors:`. Connections the sample makes get ids that aren't taken, with every reference rewritten.
+- Every `${x}` names a declared input, and every input is used (a checkout is used by the project). Nothing is hard-coded: every connection, repo, channel and `repo:` search term comes from an input or from the sample's own `connectors:`. A step's repo may also be the item's own, `{data.repo}` (or, for a workspace, left out), so prompts and tool inputs work in whatever repo the trigger searches. Connections the sample makes get ids that aren't taken, with every reference rewritten.
 - **What it needs** is worked out from the pipeline: an AI step needs an AI provider, a `connection` input a connection of that type, a `folder` input a folder, a git workspace a repo with its checkout.
-- **Every action has an Ask me before it, on every path.** `test/samples.test.ts` walks the graph and fails otherwise. Writing a file into a watched folder counts as an action.
+- **Every action has an Ask me before it, on every path.** `test/samples.test.ts` walks the graph and fails otherwise. Writing a file into a watched folder counts as an action. The exceptions are listed in that test (`UNATTENDED`): Folder organizer, and the SDLC set (`sdlc-*`), which is held by labels instead.
 - Prompts treat outside text as data. Leave `untrusted` unset, so public repos skip items from strangers.
 - Give every trigger and step `x` and `y`, so the canvas is tidy.
 - Quote a `help` or `description` that has `: ` or ` #` in it; YAML would read them as syntax.

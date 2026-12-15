@@ -118,7 +118,7 @@ export const HOME = {
     title: "You decide what runs automatically",
     items: [
       "AI steps only read. Every write (a reply, a comment, a push, a pull request) is an action step you can see on the canvas.",
-      "Most samples ask before an action. Folder organizer moves clear matches automatically and asks about uncertain files.",
+      "Most samples ask before an action. Folder organizer moves clear matches automatically and asks about uncertain files; the SDLC set runs on its own, held by labels.",
       "New pipelines arrive stopped.",
       "A test item stops before every action.",
       "Budgets and a cost record for every step.",
