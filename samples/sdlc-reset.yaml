@@ -1,4 +1,4 @@
-nightShift: 2
+nightShift: 3
 sample:
   title: SDLC Reset
   description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1."
@@ -50,7 +50,7 @@ pipelines:
         outputs: [ no pr ]
         connector: ${github}
         tool: find_pr
-        input: { repo: "{data.repo}", branch: "sdlc/issue-{data.number}" }
+        input: { repo: "{{data.repo}}", branch: "sdlc/issue-{{data.number}}" }
         save: { pr: ref }
         x: 615
         y: 237
@@ -60,7 +60,7 @@ pipelines:
         description: Closes the PR without merging.
         connector: ${github}
         tool: close_pr
-        input: { ref: "{pr}", comment: "Reset: starting over." }
+        input: { ref: "{{pr}}", comment: "Reset: starting over." }
         x: 950
         y: 290
       - id: delete-branch
@@ -69,7 +69,7 @@ pipelines:
         description: Deletes sdlc/issue-<n> (no force push; its commits stay reachable from the closed PR). Already gone is fine.
         connector: ${github}
         tool: delete_branch
-        input: { repo: "{data.repo}", branch: "sdlc/issue-{data.number}" }
+        input: { repo: "{{data.repo}}", branch: "sdlc/issue-{{data.number}}" }
         x: 1285
         y: 279
       - id: clear-1
@@ -78,7 +78,7 @@ pipelines:
         description: Takes stage:intent-ready off.
         connector: ${github}
         tool: remove_label
-        input: { ref: "{ref}", label: stage:intent-ready }
+        input: { ref: "{{ref}}", label: stage:intent-ready }
         x: 1565
         y: 504
       - id: clear-2
@@ -87,7 +87,7 @@ pipelines:
         description: Takes stage:spec-ready off.
         connector: ${github}
         tool: remove_label
-        input: { ref: "{ref}", label: stage:spec-ready }
+        input: { ref: "{{ref}}", label: stage:spec-ready }
         x: 1565
         y: 0
       - id: clear-3
@@ -96,7 +96,7 @@ pipelines:
         description: Takes stage:built off.
         connector: ${github}
         tool: remove_label
-        input: { ref: "{ref}", label: stage:built }
+        input: { ref: "{{ref}}", label: stage:built }
         x: 1565
         y: 126
       - id: clear-4
@@ -105,7 +105,7 @@ pipelines:
         description: Takes sdlc:running off.
         connector: ${github}
         tool: remove_label
-        input: { ref: "{ref}", label: sdlc:running }
+        input: { ref: "{{ref}}", label: sdlc:running }
         x: 1565
         y: 378
       - id: clear-5
@@ -114,7 +114,7 @@ pipelines:
         description: Takes sdlc:needs-you off.
         connector: ${github}
         tool: remove_label
-        input: { ref: "{ref}", label: sdlc:needs-you }
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 1565
         y: 252
       - id: say-reset
@@ -124,7 +124,7 @@ pipelines:
         connector: ${github}
         tool: comment
         input:
-          ref: "{ref}"
+          ref: "{{ref}}"
           body: "Reset: the pipelines' work on this issue was cancelled, its pull request closed and its branch deleted. It starts again at triage. Review labels (`review:*`) are kept."
         x: 2180
         y: 220
@@ -134,7 +134,7 @@ pipelines:
         description: Takes sdlc:reset off.
         connector: ${github}
         tool: remove_label
-        input: { ref: "{ref}", label: sdlc:reset }
+        input: { ref: "{{ref}}", label: sdlc:reset }
         x: 2515
         y: 206
       - id: retriage
@@ -144,7 +144,7 @@ pipelines:
         connector: ${github}
         tool: add_labels
         input:
-          ref: "{ref}"
+          ref: "{{ref}}"
           labels: [ "${label}" ]
         x: 2850
         y: 199
@@ -155,7 +155,7 @@ pipelines:
         connector: ${github}
         tool: add_labels
         input:
-          ref: "{ref}"
+          ref: "{{ref}}"
           labels: [ sdlc:needs-you ]
         x: 280
         y: 682
@@ -166,11 +166,11 @@ pipelines:
         connector: ${github}
         tool: comment
         input:
-          ref: "{ref}"
+          ref: "{{ref}}"
           body: |-
             Night Shift's SDLC Reset stage stopped: a step failed after its retries.
 
-            {error}
+            {{error}}
 
             Fix the cause, then remove `sdlc:needs-you` to let it run again.
         x: 560

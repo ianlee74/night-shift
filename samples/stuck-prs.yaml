@@ -1,4 +1,4 @@
-nightShift: 2
+nightShift: 3
 sample:
   title: Stuck pull requests
   description: Every weekday morning, open pull requests with merge conflicts come to you one at a time. You choose to nudge the author, close it, or leave it.
@@ -32,8 +32,8 @@ pipelines:
         tool: list_prs
         input: { repo: "${repo}" }
         filter: "mergeable == 'CONFLICTING'"
-        key: "{ref}"
-        title: "Conflicts: {title}"
+        key: "{{ref}}"
+        title: "Conflicts: {{title}}"
         save: { pr: ref }
         repeat: { mode: cooldown, cooldownMin: 1440 }
         x: 0
@@ -43,7 +43,7 @@ pipelines:
         name: What now?
         description: Asks you whether to nudge the author, close the pull request or leave it.
         kind: ask
-        question: "{title} has merge conflicts. Nudge its author, close it, or leave it?"
+        question: "{{title}} has merge conflicts. Nudge its author, close it, or leave it?"
         outputs: [nudge, close, leave]
         x: 240
         y: 0
@@ -53,7 +53,7 @@ pipelines:
         kind: action
         connector: "${code}"
         tool: comment
-        input: { ref: "{pr}", body: "This has merge conflicts with the base branch. Could you take a look?" }
+        input: { ref: "{{pr}}", body: "This has merge conflicts with the base branch. Could you take a look?" }
         x: 480
         y: -60
       - id: close
@@ -62,7 +62,7 @@ pipelines:
         kind: action
         connector: "${code}"
         tool: close_pr
-        input: { ref: "{pr}", comment: "Closing for now. Reopen any time." }
+        input: { ref: "{{pr}}", comment: "Closing for now. Reopen any time." }
         x: 480
         y: 60
     edges:

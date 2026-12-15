@@ -7,10 +7,11 @@ import type { ProjectBackup, ProjectConfig } from "./config.js";
 import type { PipelineConfig } from "./graph.js";
 import type { Registry } from "./modules.js";
 import type { Store } from "./store.js";
+import { FILE_FORMAT } from "./template-upgrade.js";
 
 /**
  * Backing a project up to a Git repo: its configuration as YAML files in a folder of a repo the
- * owner already has. The files are the same `nightShift: 2` documents Export makes, so a pipeline
+ * owner already has. The files are the same `nightShift: 3` documents Export makes, so a pipeline
  * comes back with Import. A backup is a pure function of the database: each run rebuilds the
  * folder, so nothing is merged and an unchanged project makes no commit.
  */
@@ -34,7 +35,7 @@ export function exportDoc(s: Pick<Store, "getConfig">, registry: Registry, saved
     for (const name of new Set([...(registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]))
       secrets.push({ scope: "connector", id: c.id, name });
   const presets = [...new Set(p.steps.map((st) => st.preset?.id).filter((x): x is string => !!x))].map((id) => s.getConfig("preset", id)).filter((x) => !!x);
-  const doc = { nightShift: 2, connectors, presets, pipelines: [{ ...p, running: false }], secrets, ...(version ? { versions: { [p.id]: version } } : {}) };
+  const doc = { nightShift: FILE_FORMAT, connectors, presets, pipelines: [{ ...p, running: false }], secrets, ...(version ? { versions: { [p.id]: version } } : {}) };
   return { doc, yaml: stringifyYaml(doc), secrets };
 }
 
@@ -70,7 +71,7 @@ To bring a pipeline back, open **Pipelines → New pipeline → Import a file** 
 export function backupFiles(i: BackupInput): Map<string, string> {
   const out = new Map<string, string>();
   const secrets = [...new Set(i.secretNames)].sort().map((name) => ({ scope: "project", id: i.project.id, name }));
-  out.set("project.yaml", stringifyYaml({ nightShift: 2, project: i.project, budgets: i.budgets, secrets }));
+  out.set("project.yaml", stringifyYaml({ nightShift: FILE_FORMAT, project: i.project, budgets: i.budgets, secrets }));
   for (const id of [...i.pipelines.keys()].sort()) out.set(`pipelines/${id}.yaml`, i.pipelines.get(id)!);
   out.set("README.md", README(i.project));
   return out;

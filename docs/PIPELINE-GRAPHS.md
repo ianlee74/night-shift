@@ -60,7 +60,8 @@ takes it today.
 - Every step **declares the fields it writes**, with a type: `severity: low | medium | high |
   critical`, `duplicate_of: issue`, `pr: url`. AI steps get the declared fields as their output
   schema.
-- Prompts, rules and action inputs read fields with `{field}`. The editor autocompletes them and
+- Prompts, questions and action inputs read fields with `{{field}}` (single braces are plain
+  text); rules name fields directly. The editor autocompletes them and
   flags a field that nothing upstream writes, or a rule comparing a field to a value it can't hold.
 - Code Decide steps and code functions run **sandboxed**: they get the item's fields they declare they
   read, and return outputs and fields. No network, files or connectors. The code is written by
@@ -198,7 +199,7 @@ A short example (part of the `ask-the-bot` sample in `samples/ask-the-bot.yaml`;
 in the skill's catalog):
 
 ```yaml
-nightShift: 2
+nightShift: 3
 pipelines:
   - id: ask-the-bot
     name: Ask the bot
@@ -209,7 +210,7 @@ pipelines:
         name: What is it?
         kind: decision
         method: ai
-        prompt: "Someone asked the bot in Slack: {body}\n\nIs it a request for a joke, a bug report, a feature idea, or something else?"
+        prompt: "Someone asked the bot in Slack: {{body}}\n\nIs it a request for a joke, a bug report, a feature idea, or something else?"
         outputs: [joke, bug, feature, other]
         x: 240
         y: 220
@@ -225,7 +226,7 @@ pipelines:
         kind: decision
         method: ai
         grants: [{ connector: github }]
-        prompt: "This is about App A: {title}\n{body}\n\nIs it a bug, a feature, or already reported? Rate how severe it is."
+        prompt: "This is about App A: {{title}}\n{{body}}\n\nIs it a bug, a feature, or already reported? Rate how severe it is."
         outputs: [bug, feature, already reported]
         writes:
           severity: { enum: [low, medium, high, critical] }
@@ -281,7 +282,7 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
 
 **Built**
 
-- `src/core/graph.ts` (schemas), `rules.ts` (safe rule language and `{field}` templates),
+- `src/core/graph.ts` (schemas), `rules.ts` (safe rule language and `{{field}}` templates),
   `validate.ts` (graph checks), `runs.ts` (versions, branches, step runs, full logs, trigger
   state), migration 7 in `store.ts` (additive; old config kinds renamed `legacy-*`, nothing dropped).
 - `src/core/engine.ts` rewritten as the graph engine: triggers (connector intake with echo guard and
@@ -316,7 +317,7 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
 - Host commands and `ns` CLI moved to graphs: `pipeline.check/start/stop/live/overview/test-item`,
   `work.step/release`, `ask.*` (was `verify.*`), presets, `function.list`, `example.list`,
   `owner.*`, `retention.*` with `logDays`. `pipeline.put` saves drafts and stops a pipeline with
-  errors. Import takes `nightShift: 2` only and checks a file's pipelines against its own
+  errors. Import takes `nightShift: 2` only (now 3, with format 2 files upgraded on import) and checks a file's pipelines against its own
   connections too. Worker, template, notifications, `import.nightshift1` and `flow.graph` commands
   are gone. The design chat and the skill catalog now speak graphs.
 - An Action running when Night Shift stopped never runs again on its own: its branch asks you

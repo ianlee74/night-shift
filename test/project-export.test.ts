@@ -60,7 +60,7 @@ const pipe = (id: string, over: Record<string, unknown> = {}) =>
     retries: [],
     project: "web",
     triggers: [{ id: "in", kind: "connector", connector: "acct", intervalSec: 60 }],
-    steps: [{ id: "tell", name: "Tell", kind: "action", connector: "acct", tool: "send", input: { text: "{title}" } }],
+    steps: [{ id: "tell", name: "Tell", kind: "action", connector: "acct", tool: "send", input: { text: "{{title}}" } }],
     edges: [{ from: "in", to: "tell" }],
     ...over,
   });
@@ -83,7 +83,7 @@ function seeded() {
     }),
   );
   s.putConfig("pipeline", pipe("one"));
-  s.putConfig("pipeline", pipe("two", { triggers: [{ id: "in", kind: "connector", connector: "inbox", intervalSec: 60 }], steps: [{ id: "tell", name: "Tell", kind: "action", connector: "acct", tool: "send", model: "claude/opus", input: { text: "{title}" } }] }));
+  s.putConfig("pipeline", pipe("two", { triggers: [{ id: "in", kind: "connector", connector: "inbox", intervalSec: 60 }], steps: [{ id: "tell", name: "Tell", kind: "action", connector: "acct", tool: "send", model: "claude/opus", input: { text: "{{title}}" } }] }));
   return t;
 }
 
@@ -147,7 +147,7 @@ describe("matching", () => {
 
   it("ranks same-type candidates and offers none across types", () => {
     const doc = {
-      nightShift: 2,
+      nightShift: 3,
       kind: "project",
       project: { id: "p", name: "P" },
       connectors: [{ id: "fd", name: "Support", type: "freshdesk", config: { domain: "a.freshdesk.com" } }],

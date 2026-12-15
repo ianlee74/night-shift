@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { upgradeFile } from "../core/template-upgrade.js";
 import { z } from "zod";
 import GUIDE from "../../docs/USER-GUIDE.md?raw";
 import type { Engine } from "../core/engine.js";
@@ -328,8 +329,9 @@ export function readChange(yaml: string, editor: { id: string; running?: boolean
   } catch (err) {
     throw new Error(`not valid YAML: ${(err as Error).message.split("\n")[0]}`);
   }
-  const d = doc as { pipelines?: unknown } | null;
-  const raw = d && typeof d === "object" && Array.isArray(d.pipelines) ? d.pipelines[0] : doc;
+  // An old (nightShift: 2) file's {field} templates are read as {{field}}.
+  const d = ((doc as { nightShift?: unknown } | null)?.nightShift === 2 ? upgradeFile(doc) : doc) as { pipelines?: unknown } | null;
+  const raw = d && typeof d === "object" && Array.isArray(d.pipelines) ? d.pipelines[0] : d;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("not a pipeline");
   const o: Record<string, unknown> = { ...(raw as Record<string, unknown>), id: editor.id, running: editor.running ?? false };
   placeNew(o, editor);

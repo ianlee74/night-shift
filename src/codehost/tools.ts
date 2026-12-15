@@ -141,11 +141,11 @@ export function codeHostTools(w: HostWords): ToolDef[] {
   const linkInput = (z: Z) => ({
     ref: ref(z),
     relation: z.enum(Object.keys(w.relations) as [string, ...string[]]).describe(`What the other ${issue} (to) is to this one.`).meta({ title: "Relation", options: w.relations }),
-    // One on its own is a list of one, and a `{field}` holding a list, put in a row of the list, is its items.
+    // One on its own is a list of one, and a `{{field}}` holding a list, put in a row of the list, is its items.
     // The meta says what the form draws: the preprocess has no input shape of its own.
     to: z
       .preprocess((v) => (v === undefined || v === null ? v : [v].flat(2)), z.array(z.string().min(3)))
-      .describe(`The other ${issue}, or several, e.g. ${w.repo.replace("name", "repo")}#456. A {field} can hold one or a list.`)
+      .describe(`The other ${issue}, or several, e.g. ${w.repo.replace("name", "repo")}#456. A {{field}} can hold one or a list.`)
       .meta({ type: "array", items: { type: "string", description: `The other ${issue}, e.g. ${w.repo.replace("name", "repo")}#456.` } }),
   });
   return [
@@ -216,8 +216,8 @@ export function codeHostTools(w: HostWords): ToolDef[] {
       access: "write",
       description: `Posts a comment on an ${issue} or PR.`,
       input: (z) => z.object({ ref: ref(z), body: z.string().min(1).max(60_000).describe(bodyText("The comment", "Fixed in the latest commit")) }),
-      creates: { ref: "{ref}#comment-{id}" },
-      undo: { tool: "delete_comment", input: { ref: "{ref}", id: "{id}" }, summary: "Delete the comment on" },
+      creates: { ref: "{{ref}}#comment-{{id}}" },
+      undo: { tool: "delete_comment", input: { ref: "{{ref}}", id: "{{id}}" }, summary: "Delete the comment on" },
     },
     {
       name: "add_labels",
@@ -291,7 +291,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
           type: z.string().min(1).optional().describe(`The ${issue}'s type, as list_issue_types gives it, e.g. Bug. Leave empty for none.`),
         }),
       creates: {},
-      undo: { tool: "close_issue", input: { ref: "{ref}", reason: "not_planned" }, summary: `Close ${issue}` },
+      undo: { tool: "close_issue", input: { ref: "{{ref}}", reason: "not_planned" }, summary: `Close ${issue}` },
     },
     {
       name: "create_pr",

@@ -93,7 +93,7 @@ const rowsOf = (s: Engine["store"], project: string) => s.projectLog({ project, 
 describe("Write to the project log", () => {
   it("writes one entry with the project, pipeline, item and filled text, and logs a tool call", async () => {
     const t = setup();
-    t.s.putConfig("pipeline", logPipeline("pl", "proj-p", { text: "Done: {title}", level: "success" }));
+    t.s.putConfig("pipeline", logPipeline("pl", "proj-p", { text: "Done: {{title}}", level: "success" }));
     const id = await t.item("pl");
     const rows = rowsOf(t.s, "proj-p");
     expect(rows).toHaveLength(1);
@@ -106,7 +106,7 @@ describe("Write to the project log", () => {
 
   it("fails the step when the text comes out empty", async () => {
     const t = setup();
-    t.s.putConfig("pipeline", logPipeline("pl", "proj-p", { text: "{fields.nothing}" }));
+    t.s.putConfig("pipeline", logPipeline("pl", "proj-p", { text: "{{fields.nothing}}" }));
     const id = await t.item("pl");
     expect(rowsOf(t.s, "proj-p")).toHaveLength(0);
     expect(t.s.work(id)?.stage).not.toBe("done");

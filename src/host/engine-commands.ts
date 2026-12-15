@@ -13,6 +13,7 @@ import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js
 import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, PROJECT_LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
 import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step, type Trigger } from "../core/graph.js";
+import { fileFormatProblem, upgradeFile } from "../core/template-upgrade.js";
 import { checkRequirements, setupRequirements } from "./requirements-check.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import { scrub, type WorkRow } from "../core/store.js";
@@ -981,7 +982,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "owner.get": { access: "read", summary: "Who Ask me steps go to, and how they're told a question is waiting.", run: () => e.owner },
     "owner.set": {
       access: "write",
-      summary: "Sets the owner: name, and optionally notify {connector, tool, input} (input may use {question}, {title}, {id}, {pipeline}, {url}).",
+      summary: "Sets the owner: name, and optionally notify {connector, tool, input} (input may use {{question}}, {{title}}, {{id}}, {{pipeline}}, {{url}}).",
       run: (a: OwnerSettings) => {
         const o: OwnerSettings = { ...(a.name ? { name: String(a.name) } : {}) };
         if (a.notify) {
@@ -1577,7 +1578,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "pipeline.import": {
       access: "write",
       summary:
-        "Imports a pipeline file (nightShift: 2): {yaml, project?, dryRun?}. Pipelines arrive stopped, in `project` (or the project the file names, when it's here; every pipeline needs one, a dry run doesn't). Connections already here are kept as they are. dryRun checks it and saves nothing.",
+        "Imports a pipeline file (nightShift: 3; a nightShift: 2 file's {field} templates are read as {{field}}): {yaml, project?, dryRun?}. Pipelines arrive stopped, in `project` (or the project the file names, when it's here; every pipeline needs one, a dry run doesn't). Connections already here are kept as they are. dryRun checks it and saves nothing.",
       run: (a: { yaml: string; dryRun?: boolean; project?: string }) => {
         if (typeof a.yaml !== "string" || !a.yaml.trim()) throw bad("The file's YAML is needed.");
         let doc: any;
@@ -1586,7 +1587,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         } catch (err) {
           throw bad(`Not valid YAML: ${(err as Error).message}`);
         }
-        if (!doc || doc.nightShift !== 2) throw bad(doc?.nightShift === 1 ? "This is a Night Shift pipeline file from before pipelines were graphs; it can't be imported. Make the pipeline again on the canvas." : "Not a Night Shift pipeline file (no `nightShift: 2`).");
+        const raw = doc;
+        doc = upgradeFile(raw);
+        if (!doc) throw bad(raw?.nightShift === 1 ? `${fileFormatProblem(raw)} Make the pipeline again on the canvas.` : fileFormatProblem(raw, "Night Shift pipeline"));
         if (doc.kind === "project") throw bad("This is a project file: use Settings → Projects → Import project (ns project import).");
         return importDoc(doc, { project: a.project ? resolve("project", a.project) : undefined, dryRun: a.dryRun });
       },

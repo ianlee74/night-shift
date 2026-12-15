@@ -60,7 +60,7 @@ function engine() {
         retries: [],
         ...(project ? { project } : {}),
         triggers: [{ id: "in", kind: "connector", connector: "acct", intervalSec: 60 }],
-        steps: [{ id: "tell", name: "Tell", kind: "action", connector: "acct", tool: "send", input: { text: `${id}: {title}` } }],
+        steps: [{ id: "tell", name: "Tell", kind: "action", connector: "acct", tool: "send", input: { text: `${id}: {{title}}` } }],
         edges: [{ from: "in", to: "tell" }],
       }),
     );
@@ -303,7 +303,7 @@ describe("every pipeline belongs to a project", () => {
     expect((await run("pipeline.put", { config: bare }) as { error?: { message: string } }).error?.message).toMatch(/Loose needs a project: every pipeline belongs to one\. Pick one\./);
     expect((await run("pipeline.put", { config: { ...bare, project: "web" } })).ok).toBe(true);
     expect((await run("pipeline.start", { id: "pn" }) as { error?: { message: string } }).error?.message).toMatch(/pn needs a project/);
-    const yaml = `nightShift: 2
+    const yaml = `nightShift: 3
 pipelines:
   - { id: py, name: Imported }
 `;

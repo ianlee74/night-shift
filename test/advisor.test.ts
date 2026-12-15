@@ -81,7 +81,7 @@ function setup(step: Record<string, unknown> = {}) {
     running: true,
     retries: [],
     triggers: [{ id: "in", kind: "connector", connector: "notes", intervalSec: 60 }],
-    steps: [{ id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make {title}", ...step }],
+    steps: [{ id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make {{title}}", ...step }],
     edges: [{ from: "in", to: "build" }],
   } as never);
   const settle = async () => {

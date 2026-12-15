@@ -25,6 +25,7 @@ import type { Registry } from "./modules.js";
 import { pruneTranscripts, retentionDays } from "./retention.js";
 import { pruneWorkspaceFolders, removeEmptyDirs, removeIfEmpty } from "./workspace-folders.js";
 import { fillTemplate, fillValue, pick, testRule, type RuleEnv } from "./rules.js";
+import { moduleTemplate } from "./template-upgrade.js";
 import { Runs, type BranchRow } from "./runs.js";
 import { FINAL, scrub, Store, type NeedsRow, type Stage, type WorkRow } from "./store.js";
 import { PluginCache } from "./plugins.js";
@@ -897,17 +898,10 @@ ${shape}`,
       fresh: true,
     });
     const text = r.text.trim();
-    const start = findOpening(text);
-    const raw = start >= 0 ? text.slice(start, text.lastIndexOf("}") + 1) : "";
-    let json: unknown;
-    try {
-      json = JSON.parse(raw);
-    } catch {
-      throw new Error(`The answer wasn't JSON: ${text.slice(-300)}`);
-    }
-    const parsed = o.schema.safeParse(json);
-    if (!parsed.success) throw new Error(`The answer didn't match: ${z.prettifyError(parsed.error)}`);
-    return parsed.data;
+    const got = readAgentFields(text, o.schema);
+    if ("fields" in got) return got.fields;
+    if (got.problem === NO_JSON) throw new Error(`The answer had no JSON object at the end. Its last 300 characters: …${text.slice(-300)}`);
+    throw new Error(`The answer didn't match: ${got.problem}`);
   }
 
   private async textBuild(w: WorkRow, step: Step, sr: number, signal: AbortSignal): Promise<StepOut> {
@@ -990,7 +984,7 @@ ${shape}`,
         // A named branch (the step's Branch) is shared with other items: one item works on it at a time.
         const named = ws?.shared ? ws.branch : git.branch ? branchFromTemplate(git.branch, (p) => this.env(w).path(p)) : undefined;
         if (named) {
-          if (named === info.defaultBranch) throw new Error(`${step.name}'s shared branch is ${named}, the default branch of ${info.repo}: agents never work on it directly. Use a branch of its own, such as sdlc/issue-{data.number}.`);
+          if (named === info.defaultBranch) throw new Error(`${step.name}'s shared branch is ${named}, the default branch of ${info.repo}: agents never work on it directly. Use a branch of its own, such as sdlc/issue-{{data.number}}.`);
           const key = `${info.repo.toLowerCase()}@${named}`;
           const taking = this.takingBranches.get(key);
           // Only live items hold it: a failed or cancelled item's kept worktree doesn't.
@@ -1310,10 +1304,10 @@ ${shape}`,
     if (!r || typeof r !== "object" || r.existing) return;
     const vars: Record<string, unknown> = { ...(input && typeof input === "object" ? (input as Record<string, unknown>) : {}), ...(r as Record<string, unknown>) };
     const get = (p: string[]) => p.reduce<unknown>((c, k) => (c == null || typeof c !== "object" ? undefined : (c as Record<string, unknown>)[k]), vars);
-    const ref = fillTemplate(def.creates?.ref ?? "{ref}", get);
+    const ref = fillTemplate(moduleTemplate(def.creates?.ref ?? "{{ref}}"), get);
     if (!ref) return;
     const u = def.undo;
-    const undo: UndoCall | undefined = u ? { tool: u.tool, input: fillValue(u.input ?? { ref: "{ref}" }, get), summary: `${u.summary ?? u.tool} ${typeof r.ref === "string" ? r.ref : ref}` } : undefined;
+    const undo: UndoCall | undefined = u ? { tool: u.tool, input: fillValue(moduleTemplate(u.input ?? { ref: "{{ref}}" }), get), summary: `${u.summary ?? u.tool} ${typeof r.ref === "string" ? r.ref : ref}` } : undefined;
     this.store.tx(() => {
       // The item's own origin (a comment on its issue returns the issue) is never "made here".
       if (!(connector === w.origin_connector && ref === w.origin_ref)) this.runs.noteCreated(w.pipeline, connector, ref, w.id);
@@ -1382,7 +1376,7 @@ ${shape}`,
 
   private async replyToSource(w: WorkRow, step: Step, sr: number): Promise<StepOut> {
     const env = this.env(w);
-    const tpl = (step.input as { text?: string } | undefined)?.text ?? "{result}";
+    const tpl = (step.input as { text?: string } | undefined)?.text ?? "{{result}}";
     const text = fillTemplate(tpl, env.path).trim();
     if (!text) throw new Error("Reply to source has nothing to say: its text came out empty");
     const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
@@ -3396,16 +3390,6 @@ function pickWrites(step: Step, v: Record<string, unknown>): Record<string, unkn
   return out;
 }
 
-/** Where the JSON object that ends `text` starts (matching braces back from the last "}"). */
-function findOpening(text: string): number {
-  let depth = 0;
-  for (let i = text.lastIndexOf("}"); i >= 0; i--) {
-    if (text[i] === "}") depth++;
-    else if (text[i] === "{" && --depth === 0) return i;
-  }
-  return -1;
-}
-
 /** Fields Night Shift fills in itself after an agent run, so the run isn't asked for them. */
 const ENGINE_FIELDS = ["session", "workspace"];
 const REPO_FIELDS = ["repo", "scratch"];
@@ -3423,10 +3407,12 @@ function agentFields(step: Step, filled: string[]): { names: string[]; schema: z
   return { names, schema, note };
 }
 
+const NO_JSON = "it has no JSON object at the end";
+
 /** The fields an agent run's reply ends with, and what it said before them. */
-function readAgentFields(text: string, schema: z.ZodObject): { fields: Record<string, unknown>; before: string } | { problem: string } {
+export function readAgentFields(text: string, schema: z.ZodObject): { fields: Record<string, unknown>; before: string } | { problem: string } {
   const end = text.lastIndexOf("}") + 1;
-  let problem = "it has no JSON object at the end";
+  let problem = NO_JSON;
   // Not by matching braces: a field's text may hold unbalanced ones. The first opening that parses is the whole object.
   for (let i = text.indexOf("{"); i >= 0 && i < end; i = text.indexOf("{", i + 1)) {
     let json: unknown;

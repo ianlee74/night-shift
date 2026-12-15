@@ -428,7 +428,7 @@ describe("a project's workspace in the engine", () => {
         retries: [],
         triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
         steps: [
-          { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "github", repo: "org/app", branch: "sdlc/issue-{data.number}" } },
+          { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "github", repo: "org/app", branch: "sdlc/issue-{{data.number}}" } },
           { id: "push", name: "Push", kind: "action", function: "git-push", pauseBefore: true },
         ],
         edges: [{ from: "in", to: "build" }, { from: "build", to: "push" }],
@@ -471,7 +471,7 @@ describe("a project's workspace in the engine", () => {
         retries: [],
         triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
         steps: [
-          { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "github", repo: "org/app", branch: "sdlc/issue-{data.number}" } },
+          { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "github", repo: "org/app", branch: "sdlc/issue-{{data.number}}" } },
           { id: "push", name: "Push", kind: "action", function: "git-push" },
           { id: "check", name: "Check", kind: "ask", question: "OK?", outputs: ["ok"] },
         ],
@@ -536,7 +536,7 @@ describe("a project's workspace in the engine", () => {
   });
 
   /** A pipeline whose agent steps share sdlc/issue-{data.number}, with the given steps after the trigger, in a line. */
-  const sharedLine = async (t: Awaited<ReturnType<typeof setup>>, id: string, steps: Record<string, unknown>[], branch = "sdlc/issue-{data.number}") => {
+  const sharedLine = async (t: Awaited<ReturnType<typeof setup>>, id: string, steps: Record<string, unknown>[], branch = "sdlc/issue-{{data.number}}") => {
     await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "push", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt") } }) } });
     const full = steps.map((x) => (x.kind === "build" ? { mode: "agent", prompt: "Fix it", workspace: { type: "git", connector: "github", repo: "org/app", branch }, ...x } : x));
     await t.call("pipeline.put", {
@@ -636,10 +636,10 @@ describe("a project's workspace in the engine", () => {
     const { branchFromTemplate } = await import("../src/core/git-workspace.js");
     const fields: Record<string, unknown> = { data: { number: 12, title: "Fix it; rm -rf", repo: "org/app" } };
     const value = (p: string[]) => p.reduce<any>((o, k) => o?.[k], fields);
-    expect(branchFromTemplate("sdlc/issue-{data.number}", value)).toBe("sdlc/issue-12");
-    expect(() => branchFromTemplate("sdlc/{data.title}", value)).toThrow(/needs \{data.title\} to be a number or a plain word/);
-    expect(() => branchFromTemplate("sdlc/{data.repo}", value)).toThrow(/plain word/);
-    expect(() => branchFromTemplate("sdlc/{data.missing}", value)).toThrow(/it is empty/);
+    expect(branchFromTemplate("sdlc/issue-{{data.number}}", value)).toBe("sdlc/issue-12");
+    expect(() => branchFromTemplate("sdlc/{{data.title}}", value)).toThrow(/needs \{\{data.title\}\} to be a number or a plain word/);
+    expect(() => branchFromTemplate("sdlc/{{data.repo}}", value)).toThrow(/plain word/);
+    expect(() => branchFromTemplate("sdlc/{{data.missing}}", value)).toThrow(/it is empty/);
   });
 
   it("lets a plain agent step work in the worktree a git step made, when the project requires one", async () => {

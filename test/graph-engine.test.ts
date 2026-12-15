@@ -215,11 +215,11 @@ const msg = (ref: string, body: string, title = `Message ${ref}`): IntakeItem =>
 
 const SLACK: Pick<PipelineConfig, "steps" | "edges"> = {
   steps: [
-    { id: "kind", name: "What is it?", kind: "decision", method: "ai", prompt: "Classify: {body}", outputs: ["joke", "feature", "bug", "other"] },
-    { id: "punch", name: "Punchline", kind: "build", mode: "text", prompt: "Finish the joke: {body}", writes: { punchline: "text" } },
-    { id: "laugh", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "{punchline}" } },
+    { id: "kind", name: "What is it?", kind: "decision", method: "ai", prompt: "Classify: {{body}}", outputs: ["joke", "feature", "bug", "other"] },
+    { id: "punch", name: "Punchline", kind: "build", mode: "text", prompt: "Finish the joke: {{body}}", writes: { punchline: "text" } },
+    { id: "laugh", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "{{punchline}}" } },
     { id: "sorry", name: "Sorry", kind: "action", function: "reply-to-source", input: { text: "Sorry, I don't know what to do with this." } },
-    { id: "ticket", name: "Ticket", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{title}", body: "{body}" }, save: { issue: "ref" } },
+    { id: "ticket", name: "Ticket", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{{title}}", body: "{{body}}" }, save: { issue: "ref" } },
   ] as never,
   edges: [
     { from: "in", to: "kind" },
@@ -258,8 +258,8 @@ describe("graph engine", () => {
     jevAsked.length = 0;
     const t = setup({
       steps: [
-        { id: "kind", name: "Kind", kind: "decision", method: "decider", prompt: "Is {title} a bug report?", outputs: ["bug", "other"] },
-        { id: "llm", name: "LLM", kind: "decision", method: "ai", prompt: "Classify: {body}", outputs: ["fine"] },
+        { id: "kind", name: "Kind", kind: "decision", method: "decider", prompt: "Is {{title}} a bug report?", outputs: ["bug", "other"] },
+        { id: "llm", name: "LLM", kind: "decision", method: "ai", prompt: "Classify: {{body}}", outputs: ["fine"] },
       ] as never,
       edges: [
         { from: "in", to: "kind" },
@@ -386,7 +386,7 @@ describe("graph engine", () => {
   });
 
   it("retries a failing step, then takes its error output; unwired, the error comes to you", async () => {
-    const steps = [{ id: "kind", name: "Kind", kind: "decision", method: "ai", outputs: ["a"], retries: [60] }, { id: "oops", name: "Oops", kind: "action", function: "reply-to-source", input: { text: "failed: {error}" } }];
+    const steps = [{ id: "kind", name: "Kind", kind: "decision", method: "ai", outputs: ["a"], retries: [60] }, { id: "oops", name: "Oops", kind: "action", function: "reply-to-source", input: { text: "failed: {{error}}" } }];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "kind" }, { from: "kind", output: "error", to: "oops" }] });
     st.ai = () => new Error("model exploded");
     st.msgs = [msg("1", "x")];
@@ -412,7 +412,7 @@ describe("graph engine", () => {
   it("a line into a sub-pipeline runs on to the step it starts at; an unused one never runs", async () => {
     const steps = [
       { id: "kind", name: "Kind", kind: "decision", method: "ai", outputs: ["a"], retries: [] },
-      { id: "oops", name: "Oops", kind: "action", function: "reply-to-source", input: { text: "failed: {error}" } },
+      { id: "oops", name: "Oops", kind: "action", function: "reply-to-source", input: { text: "failed: {{error}}" } },
       { id: "never", name: "Never", kind: "action", function: "reply-to-source", input: { text: "unused" } },
     ];
     const t = setup({
@@ -454,7 +454,7 @@ describe("graph engine", () => {
 
   it("asks you: your choice is the output and your note becomes the feedback field", async () => {
     const steps = [
-      { id: "check", name: "Check it", kind: "ask", question: "Ship {title}?", outputs: ["approved", "changes"], checklist: ["Read it"] },
+      { id: "check", name: "Check it", kind: "ask", question: "Ship {{title}}?", outputs: ["approved", "changes"], checklist: ["Read it"] },
       { id: "fix", name: "Fix", kind: "decision", method: "rule", rules: [], else: "done" },
     ];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "check" }, { from: "check", output: "changes", to: "fix" }, { from: "fix", output: "done", to: "check" }] });
@@ -476,7 +476,7 @@ describe("graph engine", () => {
 
   describe("asks you with questions", () => {
     const steps = [
-      { id: "spec", name: "Spec", kind: "build", mode: "text", prompt: "Spec: {body}", writes: { qs: "questions" } },
+      { id: "spec", name: "Spec", kind: "build", mode: "text", prompt: "Spec: {{body}}", writes: { qs: "questions" } },
       { id: "check", name: "Check it", kind: "ask", question: "Review", outputs: ["build", "changes"], questions: "qs", goOn: "build" },
       { id: "fix", name: "Fix", kind: "decision", method: "rule", rules: [], else: "done" },
     ];
@@ -594,7 +594,7 @@ describe("graph engine", () => {
 
   it("cancel stops every branch and undoes what actions made, newest first", async () => {
     const steps = [
-      { id: "mk", name: "Make", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{title}" } },
+      { id: "mk", name: "Make", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{{title}}" } },
       { id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] },
     ];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "mk" }, { from: "mk", output: "done", to: "hold" }] });
@@ -611,7 +611,7 @@ describe("graph engine", () => {
 
   it("a cancelled item isn't picked up again; cancel with again runs it anew on the current pipeline", async () => {
     const steps = [
-      { id: "mk", name: "Make", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{title}" } },
+      { id: "mk", name: "Make", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{{title}}" } },
       { id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] },
     ];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "mk" }, { from: "mk", output: "done", to: "hold" }] });
@@ -696,7 +696,7 @@ describe("graph engine", () => {
 
   it("a schedule makes one open item per key, with a cooldown before it comes back", async () => {
     const t = setup({
-      triggers: [{ id: "old", kind: "schedule", connector: "repo", tool: "list_old", items: "items", everySec: 600, key: "{number}", title: "Stale: {title}", filter: "age > 2", repeat: { mode: "cooldown", cooldownMin: 60 } }] as never,
+      triggers: [{ id: "old", kind: "schedule", connector: "repo", tool: "list_old", items: "items", everySec: 600, key: "{{number}}", title: "Stale: {{title}}", filter: "age > 2", repeat: { mode: "cooldown", cooldownMin: 60 } }] as never,
       steps: [{ id: "hold", name: "Hold", kind: "ask", question: "?", outputs: ["ok"] }] as never,
       edges: [{ from: "old", to: "hold" }],
     });
@@ -789,7 +789,7 @@ describe("graph engine", () => {
 
   it("a schedule key that comes back in needs-you mode waits for your go-ahead", async () => {
     const t = setup({
-      triggers: [{ id: "old", kind: "schedule", connector: "repo", tool: "list_old", items: "items", everySec: 600, key: "{number}", repeat: { mode: "needs-you" } }] as never,
+      triggers: [{ id: "old", kind: "schedule", connector: "repo", tool: "list_old", items: "items", everySec: 600, key: "{{number}}", repeat: { mode: "needs-you" } }] as never,
       steps: [{ id: "end", name: "End", kind: "decision", method: "rule", rules: [], else: "fin" }] as never,
       edges: [{ from: "old", to: "end" }],
     });
@@ -835,7 +835,7 @@ describe("graph engine", () => {
 
   it("an agent build resumes its own session on rework, with your notes", async () => {
     const steps = [
-      { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make {title}" },
+      { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make {{title}}" },
       { id: "check", name: "Check it", kind: "ask", question: "Good?", outputs: ["approved", "changes"], session: "build" },
     ];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "build" }, { from: "build", output: "done", to: "check" }, { from: "check", output: "changes", to: "build" }] });
@@ -869,8 +869,8 @@ describe("graph engine", () => {
     const agent = (o: object = {}) => {
       const t = setup({
         steps: [
-          { id: "research", name: "Research", kind: "build", mode: "agent", prompt: "Look at {title}", writes, ...o },
-          { id: "file", name: "File", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{type}: {intent}" } },
+          { id: "research", name: "Research", kind: "build", mode: "agent", prompt: "Look at {{title}}", writes, ...o },
+          { id: "file", name: "File", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{{type}}: {{intent}}" } },
         ] as never,
         edges: [{ from: "in", to: "research" }, { from: "research", output: "done", to: "file" }],
       });
@@ -953,7 +953,7 @@ describe("graph engine", () => {
 
 describe("kept from the stage engine", () => {
   const TICKET = {
-    steps: [{ id: "ticket", name: "Ticket", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{title}" } }] as never,
+    steps: [{ id: "ticket", name: "Ticket", kind: "action", connector: "repo", tool: "create_issue", input: { title: "{{title}}" } }] as never,
     edges: [{ from: "in", to: "ticket" }],
   };
 
@@ -1095,7 +1095,7 @@ describe("kept from the stage engine", () => {
 
   it("an open Ask me survives a restart and answering it goes on", async () => {
     const steps = [
-      { id: "check", name: "Check", kind: "ask", question: "Ship {title}?", outputs: ["yes", "no"] },
+      { id: "check", name: "Check", kind: "ask", question: "Ship {{title}}?", outputs: ["yes", "no"] },
       { id: "sorry", name: "Sorry", kind: "action", function: "reply-to-source", input: { text: "shipped" } },
     ];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "check" }, { from: "check", output: "yes", to: "sorry" }] });
@@ -1428,7 +1428,7 @@ describe("most items at once (maxItems)", () => {
     const t = setup({
       steps: WAIT.steps,
       edges: [{ from: "s", to: "hold" }],
-      triggers: [{ id: "s", kind: "schedule", everySec: 86_400, connector: "repo", tool: "list_old", items: "items", key: "{number}", repeat: { mode: "cooldown", cooldownMin: 1 } }] as never,
+      triggers: [{ id: "s", kind: "schedule", everySec: 86_400, connector: "repo", tool: "list_old", items: "items", key: "{{number}}", repeat: { mode: "cooldown", cooldownMin: 1 } }] as never,
       maxItems: 1,
     });
     const refs = () => t.s.listWork({ limit: 50 }).map((w) => w.origin_ref).sort();
@@ -1460,7 +1460,7 @@ describe("most items at once (maxItems)", () => {
       const t = setup({
         steps: WAIT.steps,
         edges: [{ from: "s", to: "hold" }],
-        triggers: [{ id: "s", kind: "schedule", everySec: 60, ...(tool ? { connector: "repo", tool, items: "items", key: "{number}" } : {}) }] as never,
+        triggers: [{ id: "s", kind: "schedule", everySec: 60, ...(tool ? { connector: "repo", tool, items: "items", key: "{{number}}" } : {}) }] as never,
         maxItems: 1,
       });
       await t.settle();
@@ -1501,7 +1501,7 @@ describe("a step that's turned off", () => {
     st.msgs = [msg("1", "x")];
     await t.settle();
     expect(calls).toBe(0);
-    // The reply needs {punchline}, which the skipped step would have written, so it stops there.
+    // The reply needs {{punchline}}, which the skipped step would have written, so it stops there.
     expect(t.path(t.item().id).slice(0, 2)).toEqual(["kind:joke", "punch:done"]);
     expect(t.e.runs.stepRuns(t.item().id).some((r) => r.step === "laugh")).toBe(true);
     expect(t.e.runs.stepRuns(t.item().id).find((r) => r.step === "punch")!.status).toBe("skipped");

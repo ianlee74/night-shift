@@ -55,7 +55,7 @@ export function folderTools(): ToolDef[] {
     {
       name: "write",
       access: "write",
-      creates: { ref: "{path}" },
+      creates: { ref: "{{path}}" },
       description: "Writes a text file, creating folders as needed. Replaces an existing file unless overwrite is false.",
       input: (z) =>
         z.object({
@@ -67,14 +67,14 @@ export function folderTools(): ToolDef[] {
     {
       name: "append",
       access: "write",
-      creates: { ref: "{path}" },
+      creates: { ref: "{{path}}" },
       description: "Adds text to the end of a file (creating it if needed).",
       input: (z) => z.object({ path: filePath(z, "The file to add to"), content: z.string().describe("The text to add at the end of the file.") }),
     },
     {
       name: "move",
       access: "write",
-      creates: { ref: "{to}" },
+      creates: { ref: "{{to}}" },
       description: "Moves a file to another path in the folder, creating folders as needed.",
       input: (z) =>
         z.object({
@@ -86,7 +86,7 @@ export function folderTools(): ToolDef[] {
     {
       name: "copy",
       access: "write",
-      creates: { ref: "{to}" },
+      creates: { ref: "{{to}}" },
       description: "Copies a file to another path in the folder, creating folders as needed.",
       input: (z) =>
         z.object({

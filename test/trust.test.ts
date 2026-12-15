@@ -34,7 +34,7 @@ afterEach(() => {
 const ASK = { id: "go", name: "Go?", kind: "ask", question: "Go ahead?", outputs: ["yes"] };
 const trigger = (search: string, extra: Record<string, unknown> = {}) => ({ id: "in", kind: "connector", connector: "gh", query: { search }, intervalSec: 60, ...extra });
 /** Adds a label as Night Shift (the signed-in account) on every item it takes. */
-const LABEL = (label: string) => ({ id: "lab", name: "Label", kind: "action", connector: "gh", tool: "add_labels", input: { ref: "{ref}", labels: [label] } });
+const LABEL = (label: string) => ({ id: "lab", name: "Label", kind: "action", connector: "gh", tool: "add_labels", input: { ref: "{{ref}}", labels: [label] } });
 
 function setup(o: { app?: boolean } = {}) {
   const f = new FakeGitHub("bot");
@@ -465,7 +465,7 @@ describe("what AI tool reads return on a public repo", () => {
     // A triage report, quoting a stranger, posted on a trusted issue.
     t.f.addIssue(R, 1, { labels: ["needs"], author: "owner", association: "OWNER" });
     stranger(t.f, 2, { labels: ["stranger"] });
-    const REPORT = { id: "rep", name: "Report", kind: "action", connector: "gh", tool: "comment", input: { ref: `${R}#1`, body: "A stranger said: {body}" } };
+    const REPORT = { id: "rep", name: "Report", kind: "action", connector: "gh", tool: "comment", input: { ref: `${R}#1`, body: "A stranger said: {{body}}" } };
     t.pipeline("triage", { triggers: [trigger(`repo:${R} label:stranger`, { untrusted: "take" })], steps: [REPORT], edges: [{ from: "in", to: "rep" }] } as never);
     t.pipeline("build", { triggers: [trigger(`repo:${R} label:needs`)] } as never);
     await t.settle(4);

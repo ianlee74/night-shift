@@ -23,7 +23,7 @@ export interface Needed {
   /** The triggers and steps that use it ("Pipeline file" for a declared one). */
   usedBy: string[];
   declared: boolean;
-  /** The name still holds an item field such as {data.kind}: it can't be checked ahead of time. */
+  /** The name still holds an item field such as {{data.kind}}: it can't be checked ahead of time. */
   unresolved?: string;
 }
 
@@ -37,7 +37,7 @@ export interface ConnectorInfo {
 const HOSTS: string[] = ["github", "azure-devops"];
 export const isHost = (type: string | undefined): type is Host => !!type && HOSTS.includes(type);
 
-const FIELD = /\{[^}]*\}/;
+const FIELD = /\{\{[^}]*\}\}/;
 const LABEL_RULE = /\b(?:data\.)?labels\s+contains\s+(?:'([^']*)'|"([^"]*)")/g;
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);

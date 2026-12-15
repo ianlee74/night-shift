@@ -179,7 +179,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
               </button>
             </p>
           ) : (
-            <textarea rows={10} aria-label="Project file (YAML)" placeholder="nightShift: 2&#10;kind: project" value={yaml} onChange={(e) => (setYaml(e.target.value), setPlan(null))} spellCheck={false} />
+            <textarea rows={10} aria-label="Project file (YAML)" placeholder="nightShift: 3&#10;kind: project" value={yaml} onChange={(e) => (setYaml(e.target.value), setPlan(null))} spellCheck={false} />
           )}
           <div className="row">
             <button disabled={(!zip && !yaml.trim()) || act.busy} onClick={() => void check()} data-testid="import-check-file">

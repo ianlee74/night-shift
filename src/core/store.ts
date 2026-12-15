@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Answer, Link, WorkResult, WorkView } from "../sdk/index.js";
 import { CONFIG_KINDS, type ConfigKind } from "./config.js";
+import { migrateTemplates } from "./template-upgrade.js";
 
 /**
  * The work store. One SQLite file, opened by the engine host only. Every stage change is one
@@ -33,7 +34,7 @@ export const verifyOf = (w: { verify: string | null }): VerifyState | null => (w
 
 export const FINAL: ReadonlySet<string> = new Set(["done", "failed", "cancelled"]);
 
-export const MIGRATIONS: string[] = [
+export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   // 1: the core.
   `
   CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -245,6 +246,8 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (hour, connector, pipeline, trigger, kind)
   );
   `,
+  // 18: templates are written {{field}}, not {field}: saved pipelines, presets, versions and the owner's notice.
+  migrateTemplates,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -267,7 +270,9 @@ export function migrate(db: DatabaseSync): number {
   let v = row ? Number(row.value) : 0;
   while (v < MIGRATIONS.length) {
     tx(db, () => {
-      db.exec(MIGRATIONS[v]!);
+      const m = MIGRATIONS[v]!;
+      if (typeof m === "string") db.exec(m);
+      else m(db);
       v++;
       db.prepare("INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(v));
     });

@@ -30,10 +30,10 @@ describe("rules", () => {
     expect(ruleRefs("a.b == 1 and visits('x') > 0")).toEqual({ fields: ["a"], visits: ["x"] });
   });
 
-  it("fills templates; a lone {field} keeps its type", () => {
+  it("fills templates; a lone {{field}} keeps its type", () => {
     const get = (p: string[]) => p.reduce<unknown>((c, k) => (c as Record<string, unknown> | undefined)?.[k], { title: "Hi", n: 3, pr: { url: "u" } });
-    expect(fillTemplate("{title} ({pr.url}) {{x}}", get)).toBe("Hi (u) {x}");
-    expect(fillValue({ count: "{n}", text: "n={n}", list: ["{title}"] }, get)).toEqual({ count: 3, text: "n=3", list: ["Hi"] });
+    expect(fillTemplate("{{title}} ({{pr.url}}) {{x}} {y}", get)).toBe("Hi (u)  {y}");
+    expect(fillValue({ count: "{{n}}", text: "n={{n}}", list: ["{{title}}"] }, get)).toEqual({ count: 3, text: "n=3", list: ["Hi"] });
   });
 });
 
@@ -53,7 +53,7 @@ const base = (over: Partial<PipelineConfig> = {}) =>
     triggers: [{ id: "in", kind: "connector", connector: "slack" }],
     steps: [
       { id: "kind", name: "Kind", kind: "decision", method: "ai", prompt: "x", outputs: ["joke", "other"] },
-      { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "{result}" } },
+      { id: "reply", name: "Reply", kind: "action", function: "reply-to-source", input: { text: "{{result}}" } },
       { id: "punch", name: "Punch", kind: "build", mode: "text", prompt: "go" },
     ],
     edges: [
@@ -68,6 +68,15 @@ const base = (over: Partial<PipelineConfig> = {}) =>
 const errors = (p: PipelineConfig) => checkPipeline(p, ctx).filter((x) => x.level === "error").map((x) => x.message);
 
 describe("validator", () => {
+  it("warns when a known field is written in single braces, but not other braces", () => {
+    const p = base({ steps: base().steps.map((st) => (st.id === "punch" ? { ...st, prompt: "Finish {title}; code: if (x) {return} {\"a\": 1}" } : st)) });
+    const plain = checkPipeline(p, ctx).filter((x) => x.message.includes("plain text")).map((x) => x.message);
+    expect(plain).toEqual([`"Punch" has {title}, which is plain text. Write {{title}} to fill in the field.`]);
+    const esc = base({ steps: base().steps.map((st) => (st.id === "punch" ? { ...st, prompt: "out\\{{title}}.md, in\\\\{{body}}" } : st)) });
+    expect(checkPipeline(esc, ctx).filter((x) => x.message.includes("plain text")).map((x) => x.message)).toEqual([
+      `"Punch" has \\{{title}}, which is plain text: \\{{ writes a literal {{. To put a backslash before the field, write \\\\{{title}}.`,
+    ]);
+  });
   it("passes a good pipeline and fills single outputs on edges", () => {
     expect(errors(base())).toEqual([]);
     expect(normalize(base()).edges.find((e) => e.from === "punch")!.output).toBe("done");
@@ -121,7 +130,7 @@ describe("validator", () => {
       steps: [...base().steps, { id: "p2", name: "Punch 2", kind: "build", mode: "text", prompt: "go" } as never],
       edges: [...base().edges, { from: "kind", output: "joke", to: "p2" }],
     });
-    expect(errors(p).join("\n")).toMatch(/write \{result\}/);
+    expect(errors(p).join("\n")).toMatch(/write \{\{result\}\}/);
   });
 
   it("outputs: built-ins last; the graph hash ignores positions", () => {
@@ -138,8 +147,8 @@ describe("text from people who can't write to a public repo", () => {
     functions: new Map(),
     repoVisibility: () => vis,
   });
-  const AGENT = { id: "fix", name: "Fix", kind: "build", mode: "agent", prompt: "fix {body}", workspace: { type: "git", connector: "gh", repo: "o/app" } };
-  const WRITE = { id: "lab", name: "Label", kind: "action", connector: "gh", tool: "add_labels", input: { ref: "{ref}", labels: ["x"] } };
+  const AGENT = { id: "fix", name: "Fix", kind: "build", mode: "agent", prompt: "fix {{body}}", workspace: { type: "git", connector: "gh", repo: "o/app" } };
+  const WRITE = { id: "lab", name: "Label", kind: "action", connector: "gh", tool: "add_labels", input: { ref: "{{ref}}", labels: ["x"] } };
   const ASK = { id: "ok", name: "OK?", kind: "ask", question: "Go?", outputs: ["yes"] };
   const make = (trigger: Record<string, unknown>, steps: unknown[], edges: { from: string; output?: string; to: string }[]) =>
     PipelineConfig.parse({ id: "p", name: "P", triggers: [{ id: "in", kind: "connector", connector: "gh", query: { search: "repo:o/app label:x" }, ...trigger }], steps, edges });
@@ -162,7 +171,7 @@ describe("text from people who can't write to a public repo", () => {
   });
 
   it("warns for a schedule on a code host that reads issue text, not for one that lists repos", () => {
-    const sched = (tool: string) => make({ kind: "schedule", everySec: 3600, tool, items: "", key: "{number}" }, [AGENT], [{ from: "in", to: "fix" }]);
+    const sched = (tool: string) => make({ kind: "schedule", everySec: 3600, tool, items: "", key: "{{number}}" }, [AGENT], [{ from: "in", to: "fix" }]);
     expect(warns(sched("list_issues"), gctx("unknown")).map((x) => x.at)).toEqual(["fix"]);
     expect(warns(sched("account_repos"), gctx("unknown"))).toEqual([]);
   });
@@ -176,7 +185,7 @@ describe("turned-off steps", () => {
       triggers: [{ id: "in", kind: "schedule", everySec: 3600, tool: "t", connector: "slack" }],
       steps: [
         { id: "w", name: "Writer", kind: "build", mode: "text", prompt: "x", writes: { note: "text" }, ...extra },
-        { id: "r", name: "Reader", kind: "build", mode: "text", prompt: "uses {note}" },
+        { id: "r", name: "Reader", kind: "build", mode: "text", prompt: "uses {{note}}" },
         { id: "a", name: "Gate", kind: "ask", question: "ok?", outputs: ["yes"], ...(askOff ? { disabled: true } : {}) },
       ],
       edges: [
@@ -210,8 +219,8 @@ describe("turned-off steps", () => {
     expect(reads(call(action))).toEqual([]);
     const monitor = { kind: "monitor", connector: "repo", tool: "get_pr", everySec: 60, save: { state: "state" }, rules: [{ if: "result.merged or state == 'closed'", then: "over" }], outputs: ["over"] };
     expect(reads(call(monitor))).toEqual([]);
-    expect(reads(call({ ...action, input: { number: "{pr}" } }))).toEqual([`"Find" reads {pr}, which nothing before it writes.`]);
-    expect(reads(call({ kind: "decision", method: "rule", rules: [{ if: "result.number > 0", then: "none" }], outputs: ["none"] }))).toEqual([`"Find" reads {result}, which nothing before it writes.`]);
+    expect(reads(call({ ...action, input: { number: "{{pr}}" } }))).toEqual([`"Find" reads {{pr}}, which nothing before it writes.`]);
+    expect(reads(call({ kind: "decision", method: "rule", rules: [{ if: "result.number > 0", then: "none" }], outputs: ["none"] }))).toEqual([`"Find" reads {{result}}, which nothing before it writes.`]);
   });
 
   it("normalize drops disabled: false, so hashes stay as they were", () => {

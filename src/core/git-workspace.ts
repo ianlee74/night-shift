@@ -42,12 +42,12 @@ export interface GitWorkspace {
   start?: string;
 }
 
-/** A branch named by a template, e.g. `sdlc/issue-{data.number}`: each field must be a plain word or number, so outside text can't shape it. */
+/** A branch named by a template, e.g. `sdlc/issue-{{data.number}}`: each field must be a plain word or number, so outside text can't shape it. */
 export function branchFromTemplate(template: string, value: (path: string[]) => unknown): string {
-  const b = template.replace(/\{\s*([A-Za-z_][\w.]*)\s*\}/g, (_m, p: string) => {
+  const b = template.replace(/\{\{\s*([A-Za-z_][\w.]*)\s*\}\}/g, (_m, p: string) => {
     const v = value(p.split("."));
     if ((typeof v !== "string" && typeof v !== "number") || !/^[A-Za-z0-9_-]{1,64}$/.test(String(v)))
-      throw new Error(`The branch ${template} needs {${p}} to be a number or a plain word (letters, digits, - and _), and it is ${v === undefined || v === null ? "empty" : JSON.stringify(String(v).slice(0, 40))}`);
+      throw new Error(`The branch ${template} needs {{${p}}} to be a number or a plain word (letters, digits, - and _), and it is ${v === undefined || v === null ? "empty" : JSON.stringify(String(v).slice(0, 40))}`);
     return String(v);
   });
   if (!safeBranch(b)) throw new Error(`"${b}" isn't a branch name Night Shift will use`);

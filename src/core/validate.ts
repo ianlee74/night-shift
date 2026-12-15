@@ -1,5 +1,5 @@
 import { BUILT_IN_OUTPUTS, ITEM_FIELDS, flattenSubpipelines, outputsOf, type Edge, type PipelineConfig, type Step, type Trigger } from "./graph.js";
-import { RuleError, ruleRefs, templateRefs, valueRefs } from "./rules.js";
+import { RuleError, escapedRefs, ruleRefs, singleBraceRefs, stringsIn, templateRefs, valueRefs } from "./rules.js";
 import { reposIn } from "../shared/github-search.js";
 
 /**
@@ -334,8 +334,14 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       if (known.has(f)) continue;
       if (own?.has(f) && !beforeCall!.has(f)) continue;
       const d = offWriters.get(f);
-      warn(d ? `"${s.name}" reads {${f}}, which only "${d}" writes, and "${d}" is turned off.` : `"${s.name}" reads {${f}}, which nothing before it writes.`, s.id);
+      warn(d ? `"${s.name}" reads {{${f}}}, which only "${d}" writes, and "${d}" is turned off.` : `"${s.name}" reads {{${f}}}, which nothing before it writes.`, s.id);
     }
+    // The old single-brace form is plain text now: a field written that way is almost surely a slip.
+    const texts = [s.prompt, s.question, s.until, ...s.checklist, ...stringsIn(s.input), s.workspace?.type === "git" ? s.workspace.branch : undefined];
+    const single = new Set(texts.flatMap((t) => (t ? singleBraceRefs(t) : [])).filter((f) => known.has(f) || offWriters.has(f)));
+    for (const f of single) warn(`"${s.name}" has {${f}}, which is plain text. Write {{${f}}} to fill in the field.`, s.id);
+    const escaped = new Set(texts.flatMap((t) => (t ? escapedRefs(t) : [])).filter((f) => known.has(f) || offWriters.has(f)));
+    for (const f of escaped) warn(`"${s.name}" has \\{{${f}}}, which is plain text: \\{{ writes a literal {{. To put a backslash before the field, write \\\\{{${f}}}.`, s.id);
   }
 
   // ── no parallel writes: branches that can run at once may not write the same field ──
@@ -351,7 +357,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
           if (!st || st.kind === "join") continue;
           for (const f of writesOf(st)) {
             const prev = writer.get(f);
-            if (prev !== undefined && prev !== i) err(`After "${s.name}" (${o}) splits, two branches write {${f}}. Branches must write different fields.`, st.id);
+            if (prev !== undefined && prev !== i) err(`After "${s.name}" (${o}) splits, two branches write {{${f}}}. Branches must write different fields.`, st.id);
             else writer.set(f, i);
           }
         }

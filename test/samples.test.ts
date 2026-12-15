@@ -66,8 +66,8 @@ describe("the sample files", () => {
       expect(s.title && s.description && s.team).toBeTruthy();
       for (const i of s.inputs) expect(i.label && i.help, `${f.id}/${i.id}`).toBeTruthy();
     }
-    expect(() => parseSample("x", "nightShift: 2\npipelines: []\n")).toThrow(/samples\/x\.yaml/);
-    expect(() => parseSample("x", "nightShift: 2\nsample: {title: T}\npipelines: [{id: x}]\n")).toThrow(/samples\/x\.yaml: sample\.description/);
+    expect(() => parseSample("x", "nightShift: 3\npipelines: []\n")).toThrow(/samples\/x\.yaml/);
+    expect(() => parseSample("x", "nightShift: 3\nsample: {title: T}\npipelines: [{id: x}]\n")).toThrow(/samples\/x\.yaml: sample\.description/);
   });
 
   it("work out what they need from the pipeline", () => {
@@ -100,7 +100,7 @@ describe("the sample files", () => {
       const p = s.doc.pipelines[0];
       const ok = (id: unknown) => typeof id === "string" && (/^\$\{[^}]+\}$/.test(id) || own.has(id));
       // A repo may also be the item's own (`{data.repo}`), so the pipeline works in any repo it is pointed at.
-      const okRepo = (r: unknown) => ok(r) || r === "{data.repo}";
+      const okRepo = (r: unknown) => ok(r) || r === "{{data.repo}}";
       for (const t of p.triggers) if (t.connector) expect(ok(t.connector), `${s.id}: trigger ${t.id}`).toBe(true);
       for (const st of p.steps) {
         if (st.connector) expect(ok(st.connector), `${s.id}: ${st.id}`).toBe(true);
@@ -156,8 +156,8 @@ describe("the sample files", () => {
     for (const step of p.steps.filter((s: any) => s.kind === "action")) {
       expect(step.connector).toBe("organizer-folder");
       expect(step.tool).toBe("move");
-      expect(step.input?.from).toBe("{data.path}");
-      expect(step.input?.to).toMatch(/^(Documents|Spreadsheets|Notes)\/\{data\.path\}$/);
+      expect(step.input?.from).toBe("{{data.path}}");
+      expect(step.input?.to).toMatch(/^(Documents|Spreadsheets|Notes)\/\{\{data\.path\}\}$/);
       expect(step.input?.overwrite).toBe(false);
     }
   });

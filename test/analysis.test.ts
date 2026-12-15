@@ -259,7 +259,7 @@ const plain = () => ({
   running: false,
   triggers: [],
   steps: [
-    { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make {title}" },
+    { id: "build", name: "Build", kind: "build", mode: "agent", prompt: "Make {{title}}" },
     { id: "wait", name: "Wait", kind: "ask", question: "ok?", outputs: ["ok"] },
   ],
   edges: [{ from: "build", to: "wait" }],

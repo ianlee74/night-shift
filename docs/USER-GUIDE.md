@@ -392,7 +392,7 @@ log was removed. Cost, timing and the path are kept forever.
 Everything waiting for you, across pipelines:
 
 - **Ask me:** the question, any checklist, and one button per choice (the step's outputs), with an
-  optional **Note with your answer** (it reaches later steps as `{feedback}`). Web links in the
+  optional **Note with your answer** (it reaches later steps as `{{feedback}}`). Web links in the
   question text, checklist and proposed actions are links that open in your browser, and file
   paths are links too (a relative path is looked up in the item's folder). A path to a document
   (html, htm, md, markdown, txt, log, pdf, json, csv, tsv, xml, yaml, yml, diff, patch, svg, or an
@@ -533,7 +533,7 @@ The starting points:
     from triage to a merged pull request, with no Ask me. Add all five to one project, each with the
     same **GitHub connection** and **Repo** (and **Local checkout**, where asked). They hand an issue on
     through its labels, and share one branch and one pull request per issue, `sdlc/issue-<n>`. Their
-    prompts and tool inputs use the item's own repo (`{data.repo}`), so only the trigger's search
+    prompts and tool inputs use the item's own repo (`{{data.repo}}`), so only the trigger's search
     names it. The AI steps use **Auto (the app chooses)**; pick a model on a step to change that. The
     build and fix steps run the project's own build, type checks and tests (as its CLAUDE.md,
     AGENTS.md, CONTRIBUTING.md or README.md says), but their allowed tools are git and `npm ci`,
@@ -643,7 +643,8 @@ the next column cross when the upper output goes to the lower box; swap the boxe
 **Auto-arrange**) to uncross them. Problems are listed under the canvas and flag their boxes; click one to select its box. Errors
 (a connection that doesn't exist, a line from an output the step doesn't have, two branches
 writing the same field) keep the pipeline from starting; warnings (a step nothing leads to, a
-`{field}` that nothing before it writes, a schedule with no key) don't.
+`{{field}}` that nothing before it writes, a known field written in single braces such as `{title}`,
+a schedule with no key) don't.
 
 Above each saved trigger, in Live and Edit, a countdown shows how long until it next checks for
 work: **next check 4:05** (or **1:02:05**, or **2d 3h** for a schedule days away), **checking…**
@@ -890,7 +891,7 @@ plain labels.
 ### Anatomy of a pipeline
 
 ```yaml
-nightShift: 2
+nightShift: 3
 pipelines:
   - id: support
     name: Support
@@ -936,22 +937,27 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   from their result with `save` (**Save from the result**: field name → where in the result).
   An AI Work agent also writes `result`, `session` and `workspace`; in a git worktree it writes
   `branch`, `base`, `repo`, `head` and `worktree` too; `git-push` writes `branch`, `head`, `repo` and `base`.
-- **Templates:** `{field}` and `{field.sub}` fill in a field, e.g. `{title}`, `{data.repo}`. A
-  value that is only `{field}` keeps the field's type (a list stays a list).
+- **Templates:** `{{field}}` and `{{field.sub}}` fill in a field, e.g. `{{title}}`, `{{data.repo}}`;
+  spaces inside are fine (`{{ title }}`). A field that doesn't exist becomes empty text. A value
+  that is only `{{field}}` keeps the field's type (a number stays a number, a list stays a list).
+  Single braces are always plain text, so code and JSON in a prompt need no escaping: `{title}`
+  is just the word in braces (the pipeline check warns when it names a known field). To write a
+  literal `{{`, type `\{{`. To put a backslash just before a field (a Windows path such as
+  `done\{{ref}}`), double it: `done\\{{ref}}`; the check warns about a field written `\{{field}}`.
 - **Picking fields:** in a step's text boxes (a Decide **Question**, an AI **Prompt**, an Action
   **Input**, **Reply text**, an Ask me **Question** and **Checklist**, a Wait's **Or until**) you
-  don't have to remember field names. Type `{`, or press **Insert field**, to see the fields that can
+  don't have to remember field names. Type `{{`, or press **Insert field**, to see the fields that can
   exist at that step, grouped as **Item**, **From the trigger** and **From earlier steps**, each with
-  where it comes from. Arrow keys and **Enter**, or a click, put `{name}` in the text at the caret;
-  **Esc** closes the list. Typing still works, and text mixed with fields (`Fixed in {branch}`) is
-  fine. A `{field}` that nothing before the step writes shows a warning under the box; an Action's or
+  where it comes from. Arrow keys and **Enter**, or a click, put `{{name}}` in the text at the caret;
+  **Esc** closes the list. Typing still works, and text mixed with fields (`Fixed in {{branch}}`) is
+  fine. A `{{field}}` that nothing before the step writes shows a warning under the box; an Action's or
 Monitor's rules may also read `result` (what its tool returned) and the fields it saves. In an Action
-  **Input**, a number or switch has **Use a field** to take a whole `{field}` instead (it keeps its
+  **Input**, a number or switch has **Use a field** to take a whole `{{field}}` instead (it keeps its
   type); **Use a value** goes back. A tool that doesn't describe its input gets a JSON box instead,
-  with **Insert field…** to copy `"{name}"` and paste it as a string value. To edit any input as
+  with **Insert field…** to copy `"{{name}}"` and paste it as a string value. To edit any input as
   JSON, use the step's **Edit as JSON** (for a schedule trigger, the pipeline's **File** tab). **Fields at this step** (on Decide rule, Action, Monitor and Wait steps)
   lists the same fields; rules use the bare name (`data.labels contains 'x'`), text boxes use
-  `{name}`. The list holds every field that any path leading to the step writes, so a field only
+  `{{name}}`. The list holds every field that any path leading to the step writes, so a field only
   some branches write is listed and may be empty when the step runs. Schedule triggers get no field
   list: their **Key** and **Item title** read the tool's result row, and their **Input** is filled
   with no item fields.
@@ -966,7 +972,7 @@ module describes. Each field has its help, with an example where the value has a
 fields are marked `*` and the rest say **optional**; a tool's form ends with a "* required" key. A
 tool that takes no input says so. A JSON box appears only when a third-party tool or module doesn't
 describe its input. The step's **Edit as JSON** and a custom step's **Settings** are there for
-advanced edits. A choice whose saved value isn't one of its choices (for example a `{field}`) is
+advanced edits. A choice whose saved value isn't one of its choices (for example a `{{field}}`) is
 listed as "(saved)" so it isn't lost.
 
 **Rules** are used by rule Decide steps, monitors, action outputs and schedule filters. They are
@@ -1192,14 +1198,14 @@ pipeline on the same bot won't reply again. One exception: a thread started by t
   the tool, takes the list at `items` (**List in the result**), keeps the results that pass
   `filter` (**Only results where**, a rule), and makes one item per result, titled by `title`.
   **Save from each result** (`save`) copies values onto the item.
-- **Key** (`key`, a template over the result row such as `{number}` or `{html_url}`; **Item title**
+- **Key** (`key`, a template over the result row such as `{{number}}` or `{{html_url}}`; **Item title**
   reads the result row the same way): one open item per key, so the same thing is never
   worked on twice at once. When a key comes up again after its item ended, `repeat` decides:
   - **Make a new item after a cooldown** (`cooldown`, after `cooldownMin` minutes, default 60);
   - **Ask me** (`needs-you`): the new item waits in Needs you for Run or Skip.
 
 The `stuck-prs` sample is a schedule: weekdays at 9:00, `list_prs`, keep
-`mergeable == 'CONFLICTING'`, key `{ref}`, a cooldown of a day. The `weekly-digest` sample is a
+`mergeable == 'CONFLICTING'`, key `{{ref}}`, a cooldown of a day. The `weekly-digest` sample is a
 schedule with no tool: Fridays at 16:00 it makes one item.
 
 #### Echo guard: a pipeline never feeds itself
@@ -1234,7 +1240,7 @@ threshold, any choice of way. In a pipeline file it is `kind: decision`.
   the item to you to pick. Its **Model** list shows language models (decision makers such as
   Jev can't write the reason this asks for).
 - **AI Decision Maker** (`decider`): a decision maker, a classifier such as TypeSafe.ai's Jev,
-  picks one of the **Outputs**. Give it a short **Question** (`prompt`, e.g. `Is {title} a bug
+  picks one of the **Outputs**. Give it a short **Question** (`prompt`, e.g. `Is {{title}} a bug
   report?`); the outputs are its choices and the item's fields are its context. Its **Model** list
   shows decision makers (models tagged `decide`) and models that can answer such a question; `auto`
   uses the **Decisions** job's chain in Settings → **AI**. It is quick and cheap, but it only picks:
@@ -1327,7 +1333,7 @@ An AI Work step leaves by `done`. It can also have **Extra outputs**: an agent p
 line `OUTPUT: <name>`.
 
 When an AI Work step is reached again (a rework loop, an Ask me's `changes` drawn back to it), an
-agent run resumes the same session in the same workspace, with your note as `{feedback}`. With no new
+agent run resumes the same session in the same workspace, with your note as `{{feedback}}`. With no new
 note since it last ran, it gets its own prompt instead.
 
 #### Action: one write
@@ -1335,7 +1341,7 @@ note since it last ran, it gets its own prompt instead.
 An action is the only kind of step that writes. **Does**:
 
 - **Call a connection's tool:** **Connection**, a write **Tool** and its **Input**, a form made from
-  the tool's fields (see [Forms, not JSON](#forms-not-json); type `{` or press **Insert field** to
+  the tool's fields (see [Forms, not JSON](#forms-not-json); type `{{` or press **Insert field** to
   use a field from the item or an earlier step). **Save from the result** keeps values from what the tool returned, e.g. `{pr: ref,
   pr_url: url}` after `create_pr`.
 - **Reply to source** (`function: reply-to-source`): answers wherever the item came from, with
@@ -1357,12 +1363,12 @@ An action is the only kind of step that writes. **Does**:
   and leaves by **blocked**, otherwise by **not blocked**. The item ends there (done, outcome
   `<step> → blocked`), and its trigger runs the issue again as a new item once every blocker is
   closed (see [Blocked items](#blocked-items)). **Blocked by (optional)** (`input: {on: ...}`)
-  lists issues (templates allowed, e.g. `{blockers}`) to link as blocking this one first; left
+  lists issues (templates allowed, e.g. `{{blockers}}`) to link as blocking this one first; left
   empty, it uses the links as they are. Cancelling the item takes the links it added off again. On
   any other item the step takes its error output; on a test item it takes **blocked** and marks
   nothing.
 - **Write to the project log** (`function: project-log`): adds an entry to the log of the project
-  the pipeline is in (see [Projects](#projects)). **Text** (`input: {text: "Done: {title} {url}"}`,
+  the pipeline is in (see [Projects](#projects)). **Text** (`input: {text: "Done: {{title}} {{url}}"}`,
   required) and **Title (optional)** (`title`) are filled in from the item's fields like a notice.
   **Level** (`level`: `info`, `success`, `warning` or `error`; the default is info) sets the badge
   the Log shows. Text is cut at 20,000 characters and the title at 300, secret values are
@@ -1393,21 +1399,21 @@ branch deleted, a folder write restored). What can't be undone (a sent email) is
 `send` tool: `discord`, `email` (to the connector's fixed recipients), `slack` (its `channel`, picked from the same channel list as a Slack trigger's **Channels**, or
 the connector's default channel), `webhook` (Teams, Slack or Discord incoming webhooks, any JSON
 endpoint). Its input is `{text, title?}` with templates, e.g.
-`{text: "Done: {title} {url}"}`. Draw it from whatever output should announce it. To keep a record
+`{text: "Done: {{title}} {{url}}"}`. Draw it from whatever output should announce it. To keep a record
 inside Night Shift instead, use **Write to the project log**, which takes the same `{text, title?}`.
 
 #### Monitor: waiting on something outside
 
 A monitor calls a read tool every **Check every (seconds)** (`everySec`, default 600, at least
 10) until one of its **Rules** picks an output. The item waits there meanwhile. For example a pull
-request: `connector: github`, `tool: get_pr`, `input: {ref: "{pr}"}`, and rules
+request: `connector: github`, `tool: get_pr`, `input: {ref: "{{pr}}"}`, and rules
 `result.state == 'MERGED'` → `merged`, `result.state == 'CLOSED'` → `closed`.
 
 #### Ask me: asking you
 
 An Ask me puts a **Question** to you (templates fill in fields); its **Choices (its outputs)**
 are the buttons you get, and the one you press is the way it goes on. Your note becomes
-`{feedback}`. Questions always go to the app's owner (you): they show in Needs you, you get a
+`{{feedback}}`. Questions always go to the app's owner (you): they show in Needs you, you get a
 Windows notification, and, if set in Settings → App → **Also message me**, a message too.
 
 - **Checklist** (`checklist`): lines for you to tick.
@@ -1421,8 +1427,8 @@ Windows notification, and, if set in Settings → App → **Also message me**, a
   writes** with the type `questions`). Each question shows as a row of option buttons. Questions
   with fewer than two options are dropped, and if the field can't be read the card is asked
   without them. Pick one option per question (or any number when `multiple` is true), or
-  **Other…** for your own words. Your picks reach later steps as `{answers}` (a list of
-  `{question, answer}`) and are added to `{feedback}` as `<question>`, a new line and
+  **Other…** for your own words. Your picks reach later steps as `{{answers}}` (a list of
+  `{question, answer}`) and are added to `{{feedback}}` as `<question>`, a new line and
   `→ <answer>`, one block per question, followed by your note.
 - **When every question is answered, go on by** (`goOn`): one of the step's outputs. Once every
   question has an answer the card shows "Going on by **<output>** in 5 s" with **Wait**. The
@@ -1432,7 +1438,7 @@ Windows notification, and, if set in Settings → App → **Also message me**, a
 
 For example: an AI Work step "Spec" writes `questions: questions` ("open questions, each with
 options"). An Ask me "Review spec" has `questions: questions`, `goOn: build` and outputs `build`,
-`changes` and `drop`. The "build" AI Work step's prompt includes `{feedback}`, so it reads your
+`changes` and `drop`. The "build" AI Work step's prompt includes `{{feedback}}`, so it reads your
 answers.
 
 A "Check it" Ask me after an AI Work step, with `approved`, `changes` and `drop`, is how you review work
@@ -1508,7 +1514,7 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 
 - **Retries:** a failing step waits and runs again: the step's `retries` if set, else the
   pipeline's **Retries** (default 60 then 600 seconds). After the last, it takes its `error`
-  output, with the reason in `{error}`. An empty list means no retries.
+  output, with the reason in `{{error}}`. An empty list means no retries.
 - **Errors a retry can't fix** skip the retries and take `error` at once. Today that is a pull
   request from a branch with no commits the base doesn't have.
 - **GitHub's reason:** a failed GitHub call shows the reason GitHub gave, e.g. "Validation Failed
@@ -1534,7 +1540,7 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 
 ### AI steps: prompts, grants and models
 
-- **Prompt:** say what to decide or make, and use `{field}` for the item's text (type `{` to pick one). The fields are
+- **Prompt:** say what to decide or make, and use `{{field}}` for the item's text (type `{{` to pick one). The fields are
   also given to the AI as marked, untrusted data.
 - **Connections it may read** (`grants`): read only, whatever the file says. A step with grants
   runs as an agent with only those connections' read tools, so it costs an agent run rather than
@@ -1580,7 +1586,7 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   it still changes nothing), or choose **Go on with no change** to take the step's output as it
   is. Answering a conflicts question checks again, so resolve them first. Otherwise the item gets `branch`, `base`, `repo`,
   `head`, `worktree`, `result` (the run's summary) and `session`.
-- **Rework** resumes the same session in the same worktree, with `{feedback}`.
+- **Rework** resumes the same session in the same worktree, with `{{feedback}}`.
 - **One worktree per item and repo:** a later agent step on the same repo works in the worktree an
   earlier step of the item made, on the same branch, rather than making another.
 - **Required by the project:** with the project's **Every agent run works in a worktree** on
@@ -1597,7 +1603,7 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 
 **`git-push`** (an action, **Push the AI work branch**) pushes the branch of the latest AI Work step with a
 git workspace (or a worktree the project required) in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
-as an action calling `create_pr` with `head: "{branch}"`. Cancelling the item deletes a branch the
+as an action calling `create_pr` with `head: "{{branch}}"`. Cancelling the item deletes a branch the
 push created. Pushing uses this PC's own git credentials, so the commits are yours.
 When the branch has no commits its base doesn't have (you chose **Go on with no change**, or a
 worktree the project required changed nothing), there's nothing to push or open a pull request
@@ -1609,9 +1615,9 @@ ends there, without following any line. With no other branch still going, the it
 Several items, in one pipeline or several, can take turns on one branch: for example one pipeline
 writes a spec on `sdlc/issue-12`, the next builds the code on the same branch, and a third keeps its
 pull request mergeable. Set the git workspace's **Shared branch** (`branch:` in the file) to a name
-with fields, such as `sdlc/issue-{data.number}`:
+with fields, such as `sdlc/issue-{{data.number}}`:
 
-- **Its name:** each `{field}` must hold a number or a plain word (letters, digits, `-` and `_`,
+- **Its name:** each `{{field}}` must hold a number or a plain word (letters, digits, `-` and `_`,
   up to 64), so text someone else wrote, like an issue title, can't shape it; anything else fails
   the step with a message saying which field. **Branch prefix** isn't used.
 - **Where it starts:** from the branch on the remote when it's there (so it picks up what earlier
@@ -1715,7 +1721,7 @@ then set **Watch for** to **Published releases**. Enter the repository as `owner
 leave it blank for the project's default repository. The connection needs Contents read access.
 
 The first check records existing releases. Later checks start one item per new release with
-the release notes as its body. Use `{data.tag}` and `{url}` in a notification. Drafts are always
+the release notes as its body. Use `{{data.tag}}` and `{{url}}` in a notification. Drafts are always
 excluded. Turn on **Include prereleases** to watch preview builds too. Changing that option
 or the repository resets the baseline. Publication can happen before all downloads are ready.
 
@@ -1775,7 +1781,7 @@ On Azure DevOps the tool says there is nothing to create: a tag is made the firs
 a work item.
 
 To set an issue's type, add an action step with the `set_issue_type` tool and an input such as
-`input: {ref: "{ref}", type: Bug}`. `list_issue_types` lists the names the repo accepts, and
+`input: {ref: "{{ref}}", type: Bug}`. `list_issue_types` lists the names the repo accepts, and
 `get_issue` gives an issue's `type`. `create_issue` takes an optional `type` too (on Azure DevOps it
 wins over **New work item type**). Cancelling the item puts the old type back. A type is not a
 label: on GitHub the defaults are Task, Bug and Feature, so `enhancement` fails unless the
@@ -1809,7 +1815,7 @@ a build pipeline on that label. A label added by the same account that Night Shi
 taken as yours with `gh` sign-in or a saved token, and as unknown (not trusted) with a GitHub App.
 **Your OK** is **Take it**, or any **Ask me** answered for the item, with any choice.
 
-**After the OK.** The item keeps the text it was taken with (`{body}` doesn't change). If the issue is
+**After the OK.** The item keeps the text it was taken with (`{{body}}` doesn't change). If the issue is
 edited on GitHub, a note on the item's timeline says so. For an item whose author can't write,
 `get_issue` and `get_pr` on its own issue give the saved text, with `editedSinceOk: true`, when it was
 edited after your OK (or after it was taken in) by someone who can't write. If the issue leaves the
@@ -1842,7 +1848,7 @@ is its **parent** or **child** (a sub-issue on GitHub). Three tools do it, on Gi
 
 To link an issue from a pipeline, add an action step with `link_issues` and fill in **Ref**,
 **Relation** and **To**, for example
-`input: {ref: "{ref}", relation: blocked_by, to: "{blocker}"}`, where an earlier step filled in the
+`input: {ref: "{{ref}}", relation: blocked_by, to: "{{blocker}}"}`, where an earlier step filled in the
 field `blocker` with a ref such as `owner/name#12`. The relation says what `to` is to `ref`:
 
 | Relation | Means | On |
@@ -1857,8 +1863,8 @@ field `blocker` with a ref such as `owner/name#12`. The relation says what `to` 
 | `affects`, `affected_by` | `ref` affects `to`, or the other way round (CMMI process) | Azure DevOps |
 
 - **Several at once:** **To** is a list, all with the same relation: add a row for each, or put one
-  field holding a list in a row, such as `{blockers}` (in JSON, `to: ["owner/name#12", "owner/name#15"]` or
-  `to: "{blockers}"`). An empty list links nothing. If one can't be linked, none are. The result's
+  field holding a list in a row, such as `{{blockers}}` (in JSON, `to: ["owner/name#12", "owner/name#15"]` or
+  `to: "{{blockers}}"`). An empty list links nothing. If one can't be linked, none are. The result's
   `changedTo` lists the issues whose link changed.
 - An issue has one parent. Linking it to a second one is an error unless **Replace** (`replace: true`)
   is on, which moves it.
@@ -1940,10 +1946,10 @@ they can be turned on again.
 **Which repo.** A trigger's `repo:` qualifiers name the repos. A tool step acts on an item whose
 repo comes from the item, so it takes the repos of the pipeline's triggers on the same connection;
 if there are none (and for a search with no `repo:`), the connection's project repos. `create_issue`
-and the schedule's `list_issues` use their own `repo` when it has no `{field}` in it. With nothing
+and the schedule's `list_issues` use their own `repo` when it has no `{{field}}` in it. With nothing
 to go on the row says **Can't tell which repo** and isn't checked.
 
-**Can't tell.** A name that still holds an item field (`{data.kind}`) is only known per item. It is
+**Can't tell.** A name that still holds an item field (`{{data.kind}}`) is only known per item. It is
 listed as **Can't tell**, and never checked or created.
 
 **The `requirements` key** lists what a pipeline needs that can't be worked out, or gives a label a
@@ -1977,7 +1983,7 @@ are reported, and the script has a comment for them. The check reads up to 500 l
 
 Slack trigger (`mentions: true`) → AI Decide step with outputs `question`, `other` → for `question`,
 a text AI Work step that drafts an answer (with **Connections it may read** on a knowledge base `mcp`
-connector) → **Reply to source** with `{result}`; for `other`, Reply to source with a fixed "Sorry"
+connector) → **Reply to source** with `{{result}}`; for `other`, Reply to source with a fixed "Sorry"
 text.
 
 #### One pipeline for @mentions, another for everything else
@@ -2002,8 +2008,8 @@ thread until it has what it needs.
   changes** set to **Start a new item** (`changedItems: new`), so each answer in the thread is a new item.
 - → an AI Decide step, "Given `data.conversation`, is anything still unanswered?", with outputs
   `ask` and `complete`.
-- `ask` → a text AI Work step that writes the next questions from `{body}` (the latest answer) and
-  `data.conversation` → **Reply to source** with `{result}`.
+- `ask` → a text AI Work step that writes the next questions from `{{body}}` (the latest answer) and
+  `data.conversation` → **Reply to source** with `{{result}}`.
 - `complete` → whatever comes next (a summary reply, an issue, a note), or nothing.
 
 Each answer runs the pipeline again on the same thread; once the bot stops replying, the thread
@@ -2027,8 +2033,8 @@ it on what the item brought, e.g. `data.labels contains 'confirm-intent'` → `c
 
 GitHub trigger (`search: "label:ready"`) → AI Work agent in a git worktree → Ask me "Check it" (`session` the
 AI Work step; `approved`, `changes`, `drop`; `changes` drawn back to it) → `git-push` → action
-`create_pr` (`head: "{branch}"`, save `pr` and `pr_url`) → **Reply to source** "I'm on it:
-{pr_url}" → monitor on `get_pr` (`merged`, `closed`). Add an Ask me and a `merge_pr` action if you
+`create_pr` (`head: "{{branch}}"`, save `pr` and `pr_url`) → **Reply to source** "I'm on it:
+{{pr_url}}" → monitor on `get_pr` (`merged`, `closed`). Add an Ask me and a `merge_pr` action if you
 want Night Shift to merge. The sample declares its starting label (with a color and description) in
 `requirements`, so **Setup…** can create it.
 
@@ -2040,10 +2046,10 @@ pipeline for each and let them share the issue's branch and pull request:
 1. Each pipeline's trigger watches GitHub issues with the label for its stage (for example
    `stage:intent-ready`, then `stage:spec-approved`), and its last step swaps that label for the next
    stage's.
-2. Every AI Work step that writes code sets **Shared branch** to `sdlc/issue-{data.number}`, so
+2. Every AI Work step that writes code sets **Shared branch** to `sdlc/issue-{{data.number}}`, so
    each stage starts from what the last one pushed, one at a time (see
    [Shared branches](#shared-branches)).
-3. The first pipeline that pushes opens a draft pull request (`create_pr` with `head: "{branch}"`,
+3. The first pipeline that pushes opens a draft pull request (`create_pr` with `head: "{{branch}}"`,
    `draft: true`); later ones find it with `find_pr` and push to it, and the last build stage calls
    `mark_pr_ready`.
 4. A "keep it mergeable" pipeline on the merge stage's label watches the pull request with a
@@ -2124,10 +2130,10 @@ them to the new one.
 
 ### The pipeline file
 
-A pipeline file is YAML with `nightShift: 2`:
+A pipeline file is YAML with `nightShift: 3`:
 
 ```yaml
-nightShift: 2
+nightShift: 3
 connectors: [...]   # optional: {id, name, type, config, enabled}, made only when missing
 presets: [...]      # optional: saved steps for the library
 pipelines: [...]    # usually one; a pipeline may have requirements: (see "Requirements")
@@ -2139,6 +2145,9 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
   the file's own connectors and those already here.
 - **Everything imported arrives Stopped.** The import lists the secrets to set (Settings, or `ns
   secret set`).
+- A `nightShift: 2` file (from an older Night Shift) still imports: its `{field}` templates are
+  turned into `{{field}}` for you. Pipelines you already had were converted the same way when the
+  app updated.
 - A `nightShift: 1` file (the old worker model) is refused.
 - A **project file** (`kind: project`, with a `project:` block and a `needs:` list of values left
   out) is a different file: **Import a file** points it to **Import project** (see
@@ -2741,7 +2750,8 @@ connection settings, channel ids and variables are in the file.
 **Import:** **Settings → Projects → + Import project…** (or, when you paste a project file into
 **Pipelines → New pipeline → Import a file**, **Open Import project**). It always makes a **new**
 project and never changes anything you have; to add single pipelines to a project use **Import a
-file**. The wizard's steps:
+file**. A project file from an older Night Shift (`nightShift: 2`) still imports: its `{field}`
+templates are turned into `{{field}}`. The wizard's steps:
 
 1. **File**: choose the file (a `.zip`, or an older `.yml`) or paste a project file's text, then **Check the file**. A chosen zip shows "<name>: a project zip (n KB)." with **Use pasted text instead**. Notes appear when something was left out, for example an icon that isn't a PNG, JPEG or WebP image.
 2. **Project**: **Project name**, **What it is**, the file's icon ("The file's icon comes with it.") and the id it will get (a taken id gets the next free one).
@@ -2805,7 +2815,7 @@ steps pick the skills they may use under **Skills it may use** (see
   - **Also message me:** **Send a message when a question is waiting** through a connector's tool
     (a Slack DM, an email). Pick the **Connector** and **Tool**, then fill in the tool's fields.
     Required ones are marked `*` and the rest say **optional**, and each has help with an example.
-    Text fields may use `{question}`, `{title}`, `{id}`, `{pipeline}` and `{url}`: type `{` to pick
+    Text fields may use `{{question}}`, `{{title}}`, `{{id}}`, `{{pipeline}}` and `{{url}}`: type `{{` to pick
     one. **Save** stays off until every required field is filled in. A failed message never affects
     the work.
   - **Windows notifications:** **Show a Windows notification** when something needs you, a
@@ -3336,7 +3346,7 @@ ns pipeline focus --clear        # lift an --only focus
 - **Decision maker:** a classifier model, such as TypeSafe.ai's Jev, for short pick-one questions (task kind `decide`); a Decide step uses one with **AI Decision Maker**.
 - **Echo guard:** a pipeline's triggers skip what its own actions made.
 - **Grant:** an AI step's read access to a connection (**Connections it may read**).
-- **Key:** what makes a schedule trigger's items unique, e.g. `{ref}`.
+- **Key:** what makes a schedule trigger's items unique, e.g. `{{ref}}`.
 - **Line (edge):** joins an output to the next step.
 - **Most items at once:** the most items a pipeline works on at the same time; items waiting on you don't count.
 - **Needs you:** an Ask me, a failed step, a decision or an approval waiting for you.

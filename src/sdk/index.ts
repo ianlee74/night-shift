@@ -33,13 +33,14 @@ export interface ToolDef {
   inputSchema?: Record<string, unknown>;
   /**
    * This write makes something new (an issue, a comment, a message). `ref` names it, as a template
-   * over the call's input and result (default `{ref}`). Night Shift links it on the item, and a
+   * over the call's input and result (default `{{ref}}`; a module written for single braces, `{ref}`,
+   * with no `{{` in it, is read that way). Night Shift links it on the item, and a
    * pipeline's own triggers skip what its actions made.
    */
   creates?: { ref?: string };
   /**
    * How to reverse what this write made: a tool of the same connector. `input` is a template over
-   * the call's input and result (default `{ref: "{ref}"}`). Cancelling an item runs it, e.g.
+   * the call's input and result (default `{ref: "{{ref}}"}`). Cancelling an item runs it, e.g.
    * create_issue → close_issue.
    */
   undo?: { tool: string; input?: Record<string, unknown>; summary?: string };

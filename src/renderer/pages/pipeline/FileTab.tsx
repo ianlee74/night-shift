@@ -97,7 +97,7 @@ export function ImportFields({ s, onMade, intro = true }: { s: ImportState; onMa
           }}
         />
       </div>
-      <textarea rows={10} aria-label="Pipeline file (YAML)" placeholder="nightShift: 2&#10;pipelines: …" value={yaml} onChange={(e) => edit(e.target.value)} spellCheck={false} />
+      <textarea rows={10} aria-label="Pipeline file (YAML)" placeholder="nightShift: 3&#10;pipelines: …" value={yaml} onChange={(e) => edit(e.target.value)} spellCheck={false} />
       {isProjectFile && (
         <div className="pl-note" data-testid="import-project-file">
           <p style={{ margin: "0 0 6px" }}>This is a project file. Import it with the project wizard, which asks which pipelines and connections to use.</p>

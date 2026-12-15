@@ -2,6 +2,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { SAMPLE_TEAMS, type SampleInput, type SampleTeam } from "../shared/samples.js";
 import { SAMPLE_FILES } from "./samples.generated.js";
+import { FILE_FORMAT } from "./template-upgrade.js";
 
 /**
  * Sample pipelines: one YAML file each in samples/ (see samples/README.md), bundled into
@@ -44,7 +45,7 @@ export function parseSample(id: string, yaml: string): Sample {
   } catch (err) {
     return fail(id, `not valid YAML: ${(err as Error).message}`);
   }
-  if (!doc || doc.nightShift !== 2) fail(id, "missing `nightShift: 2`");
+  if (!doc || doc.nightShift !== FILE_FORMAT) fail(id, `missing \`nightShift: ${FILE_FORMAT}\``);
   const pipelines = Array.isArray(doc.pipelines) ? doc.pipelines : [];
   if (pipelines.length !== 1) fail(id, "a sample holds exactly one pipeline");
   if (pipelines[0].id !== id) fail(id, `its pipeline's id is "${pipelines[0].id}"; it must equal the file name`);

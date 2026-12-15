@@ -72,7 +72,7 @@ function ToolInputFor({ connector, type, tool, value, onChange, fields, help }: 
                 onChange={(e) => {
                   const name = e.target.value;
                   if (!name) return;
-                  void navigator.clipboard?.writeText(`"{${name}}"`);
+                  void navigator.clipboard?.writeText(`"{{${name}}}"`);
                   setCopied(name);
                 }}
               >
@@ -83,14 +83,14 @@ function ToolInputFor({ connector, type, tool, value, onChange, fields, help }: 
                     rows.length > 0 && (
                       <optgroup key={g} label={groupLabel(g)}>
                         {rows.map((o) => (
-                          <option key={o.name} value={o.name}>{`{${o.name}} ${o.hint}`}</option>
+                          <option key={o.name} value={o.name}>{`{{${o.name}}} ${o.hint}`}</option>
                         ))}
                       </optgroup>
                     )
                   );
                 })}
               </select>
-              {copied && <span className="dim small"> Copied {`{${copied}}`}: paste it as a string value</span>}
+              {copied && <span className="dim small"> Copied {`{{${copied}}}`}: paste it as a string value</span>}
             </>
           )}
           <JsonField value={value ?? {}} onChange={onChange} rows={4} label="Input" />

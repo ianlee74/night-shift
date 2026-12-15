@@ -54,7 +54,7 @@ function Status({ r, outcome }: { r: RequirementRow; outcome?: Outcome }) {
   if (r.status === "missing") return r.madeOnUse ? <span className="dim">Missing (made on first use)</span> : <span className="bad">✗ <b>Missing</b></span>;
   if (r.status === "unknown") return <span className="warn-text" title={r.error}>? <b>Couldn't check</b></span>;
   return (
-    <span className="dim" title={r.unresolved ? `Worked out from each item (${r.unresolved.match(/\{[^}]*\}/)?.[0] ?? "{field}"}), so it can't be checked ahead of time` : "The repo isn't known ahead of time"}>
+    <span className="dim" title={r.unresolved ? `Worked out from each item (${r.unresolved.match(/\{\{[^}]*\}\}/)?.[0] ?? "{{field}}"}), so it can't be checked ahead of time` : "The repo isn't known ahead of time"}>
       ? <b>Can't tell</b>
     </span>
   );

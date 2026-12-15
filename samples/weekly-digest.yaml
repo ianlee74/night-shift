@@ -1,4 +1,4 @@
-nightShift: 2
+nightShift: 3
 sample:
   title: Weekly digest
   description: Every Friday at 16:00 a Slack channel's last week is summed up. You see the digest and choose whether to post it.
@@ -43,7 +43,7 @@ pipelines:
         name: Post the digest?
         description: Shows you the digest and waits for your OK before it is posted.
         kind: ask
-        question: "Post this digest to ${digest}?\n\n{digest}"
+        question: "Post this digest to ${digest}?\n\n{{digest}}"
         outputs: [post, drop]
         x: 480
         y: 0
@@ -53,7 +53,7 @@ pipelines:
         kind: action
         connector: "${slack}"
         tool: post_message
-        input: { channel: "${digest}", text: "{digest}" }
+        input: { channel: "${digest}", text: "{{digest}}" }
         x: 720
         y: -60
     edges:

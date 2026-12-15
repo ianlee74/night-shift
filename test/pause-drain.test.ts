@@ -64,8 +64,8 @@ function setup(o: { pauseBeforeB?: boolean } = {}) {
       project: "web",
       triggers: [{ id: "in", kind: "connector", connector: "acct", intervalSec: 60 }],
       steps: [
-        { id: "a", name: "A", kind: "action", connector: "acct", tool: "send", input: { text: "a: {title}" } },
-        { id: "b", name: "B", kind: "action", connector: "acct", tool: "send", input: { text: "b: {title}" }, ...(o.pauseBeforeB ? { pauseBefore: true } : {}) },
+        { id: "a", name: "A", kind: "action", connector: "acct", tool: "send", input: { text: "a: {{title}}" } },
+        { id: "b", name: "B", kind: "action", connector: "acct", tool: "send", input: { text: "b: {{title}}" }, ...(o.pauseBeforeB ? { pauseBefore: true } : {}) },
       ],
       edges: [{ from: "in", to: "a" }, { from: "a", to: "b" }],
     }),
