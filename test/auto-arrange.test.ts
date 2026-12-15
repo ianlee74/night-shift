@@ -273,3 +273,60 @@ describe("auto-arrange", () => {
     expect(autoArrange(pipe([], [], []))).toEqual({});
   });
 });
+
+describe("line routing", () => {
+  const box = (id: string, x: number, y: number, outs = [""]): Placed => ({ id, trigger: false, x, y, outs });
+  const clear = (boxes: Placed[], routes: Route[]) => {
+    for (const r of routes) for (const p of samples(r.curves)) for (const b of boxes) expect(inside(b, p), `${r.edge.from}->${r.edge.to} in ${b.id}`).toBe(false);
+  };
+  const fan = () => {
+    const boxes = [box("P", 0, 0, ["a", "b"]), box("T1", 300, 90), box("T2", 900, 50)];
+    const edges = [{ from: "P", output: "a", to: "T1" }, { from: "P", output: "b", to: "T2" }];
+    return { boxes, edges };
+  };
+
+  it("leaves a clean curve as it was", () => {
+    const boxes = [box("A", 0, 0), box("B", 400, 0)];
+    const [r] = routeEdges(boxes, [{ from: "A", to: "B" }]);
+    expect(r!.curves).toEqual([[[200, 40], [300, 40], [300, 40], [400, 40]]]);
+  });
+
+  it("goes under a box rather than cross the line into it", () => {
+    const { boxes, edges } = fan();
+    const routes = routeEdges(boxes, edges);
+    expect(crossings(boxes, routes)).toBe(0);
+    clear(boxes, routes);
+  });
+
+  it("gives the same routes whatever the order of the edges", () => {
+    const same = (boxes: Placed[], edges: { from: string; output?: string; to: string }[], what: string) => {
+      const a = routeEdges(boxes, edges);
+      const b = routeEdges(boxes, [...edges].reverse());
+      for (const r of a) expect(b.find((x) => x.edge === r.edge)!.d, what).toBe(r.d);
+    };
+    const { boxes, edges } = fan();
+    same(boxes, edges, "fan");
+    for (const ex of filledSamples())
+      for (const p of ex.doc.pipelines as Pipeline[]) {
+        const hand: Placed[] = [
+          ...p.triggers.map((t) => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? 0, outs: [""] })),
+          ...p.steps.map((s) => ({ id: s.id, trigger: false, x: s.x ?? 0, y: s.y ?? 0, outs: outputsOf(s) })),
+        ];
+        same(hand, p.edges, `${ex.id}/${p.id}`);
+      }
+  });
+
+  it("keeps a curve, bent later, where the middle curve would clip a box", () => {
+    const boxes = [box("A", 0, 0), box("M", 400, 140), box("T", 700, 200)];
+    const [r] = routeEdges(boxes, [{ from: "A", to: "T" }]);
+    expect(r!.curves).toHaveLength(1);
+    clear(boxes, [r!]);
+  });
+
+  it("leaves an unavoidable crossing as two curves", () => {
+    const boxes = [box("P", 0, 0, ["a", "b"]), box("T1", 400, 100), box("T2", 400, 0)];
+    const routes = routeEdges(boxes, [{ from: "P", output: "a", to: "T1" }, { from: "P", output: "b", to: "T2" }]);
+    expect(crossings(boxes, routes)).toBe(1);
+    expect(routes.every((r) => r.curves.length === 1)).toBe(true);
+  });
+});

@@ -3,9 +3,9 @@ import { ERROR, NEEDS_YOU, type Edge } from "./types.js";
 /**
  * The canvas's geometry, shared by the canvas, Auto-arrange and their tests: box sizes, where a
  * box's ports and entry are, and the path each line takes. A line is one curve from an output's
- * dot to the next box's header when that curve misses every other box; otherwise (a line that
- * skips columns past boxes in its way, or one that loops back to the left) it runs along a free
- * lane between the boxes, and no two lanes share the same stretch.
+ * dot to the next box's header. Each line picks, from a few curves (the middle bend, an early one,
+ * a late one) and the free lanes between the boxes, the shape that crosses the fewest other lines,
+ * preferring a plain curve; no two lanes share the same stretch.
  */
 
 export const W = 200;
@@ -101,19 +101,46 @@ function crosses(a: Pt[], b: Pt[]): boolean {
   return false;
 }
 
+type Box4 = [number, number, number, number];
+const boundsOf = (pts: Pt[]): Box4 => [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+const apart = (a: Box4, b: Box4) => a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1];
+
+/** One shape a line could take. */
+interface Cand {
+  curves: Pt[][];
+  pts: Pt[];
+  bounds: Box4;
+  /** What the shape costs on top of its crossings. */
+  cost: number;
+  /** A lane's height (a curve has none). */
+  y?: number;
+}
+
+interface Line {
+  e: Edge;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** The curves that miss every box, in the order tried. */
+  curveCands: Cand[];
+  pick?: Cand;
+}
+
 /**
  * The paths of every line, in edge order (an edge to or from a box that isn't there has none).
- * Lines that one curve can draw go first; then each of the others takes the nearest free lane
- * above or below that crosses the fewest lines already drawn.
+ * Every line picks from a few curves (the middle bend, one that bends early, one that bends late)
+ * and the free lanes round the boxes in its way (up to three each side). A candidate scores 400 per
+ * other line it crosses plus its shape (a curve 0 or 40, a lane its extra rise and fall plus 80);
+ * the lowest wins, ties to the one listed first. Lines are placed in a fixed geometric order, not
+ * edge order, then each re-picks once against all the others, so the same boxes always give the
+ * same routes.
  */
 export function routeEdges(boxes: Placed[], edges: Edge[]): Route[] {
   const byId = new Map(boxes.map((b) => [b.id, b]));
-  const lanes: { lo: number; hi: number; y: number }[] = [];
-  const drawn: { e: Edge; pts: Pt[] }[] = [];
   // Lines into the same box, or out of the same output, meet by design.
   const meets = (e: Edge, o: Edge) => e.to === o.to || (e.from === o.from && portIndex(byId.get(e.from)!, e) === portIndex(byId.get(o.from)!, o));
-  const routes = new Map<Edge, Route>();
-  const later: { e: Edge; x1: number; y1: number; x2: number; y2: number }[] = [];
+  const lines: Line[] = [];
   for (const e of edges) {
     const a = byId.get(e.from);
     const b = byId.get(e.to);
@@ -122,47 +149,88 @@ export function routeEdges(boxes: Placed[], edges: Edge[]): Route[] {
     const y1 = portY(a, portIndex(a, e));
     const x2 = b.x;
     const y2 = entryY(b);
+    const curveCands: Cand[] = [];
     if (x2 >= x1 + TURN) {
       const c = Math.max(TURN, (x2 - x1) / 2);
-      const direct: Pt[] = [[x1, y1], [x1 + c, y1], [x2 - c, y2], [x2, y2]];
-      if (!samples([direct]).some((p) => boxes.some((o) => inside(o, p)))) {
-        routes.set(e, { edge: e, curves: [direct], d: path([direct]), label: pointAt(direct, 0.5) });
-        drawn.push({ e, pts: samples([direct], 12) });
-        continue;
+      const shapes: [Pt, Pt, number][] = [[[x1 + c, y1], [x2 - c, y2], 0]];
+      if (x2 - x1 > 2 * TURN) shapes.push([[x1 + TURN, y1], [x1 + TURN, y2], 40], [[x2 - TURN, y1], [x2 - TURN, y2], 40]);
+      for (const [p, q, cost] of shapes) {
+        const curve: Pt[] = [[x1, y1], p, q, [x2, y2]];
+        if (samples([curve]).some((s) => boxes.some((o) => inside(o, s)))) continue;
+        const pts = samples([curve], 12);
+        curveCands.push({ curves: [curve], pts, bounds: boundsOf(pts), cost });
       }
     }
-    later.push({ e, x1, y1, x2, y2 });
+    lines.push({ e, x1, y1, x2, y2, curveCands });
   }
-  for (const { e, x1, y1, x2, y2 } of later) {
+  // A fixed order: left to right, top to bottom, then by name.
+  const key = (l: Line) => [byId.get(l.e.from)!.x, l.y1, byId.get(l.e.to)!.x, l.y2];
+  lines.sort((p, q) => {
+    const kp = key(p);
+    const kq = key(q);
+    for (let i = 0; i < kp.length; i++) if (kp[i] !== kq[i]) return kp[i]! - kq[i]!;
+    const cmp = (s: string, t: string) => (s < t ? -1 : s > t ? 1 : 0);
+    return cmp(p.e.from, q.e.from) || cmp(p.e.output ?? "", q.e.output ?? "") || cmp(p.e.to, q.e.to);
+  });
+
+  const span = (l: Line) => (l.x2 >= l.x1 + TURN ? { lo: l.x1 + TURN, hi: l.x2 - TURN } : { lo: Math.min(l.x1, l.x2) - TURN, hi: Math.max(l.x1, l.x2) + TURN });
+  const held = new Map<Line, { lo: number; hi: number; y: number }>();
+  const score = (l: Line, c: Cand, others: Line[]) => {
+    let n = 0;
+    for (const o of others) if (o !== l && o.pick && !meets(l.e, o.e) && !apart(c.bounds, o.pick.bounds) && crosses(c.pts, o.pick.pts)) n++;
+    return n * 400 + c.cost;
+  };
+  const candidates = (l: Line): Cand[] => {
+    const { x1, y1, x2, y2 } = l;
     const fwd = x2 >= x1 + TURN;
     // Forward: along a lane between the columns. Back to the left (a loop), or to a box above or
     // below: out right, along a lane past both boxes, in from the left.
-    const lo = fwd ? x1 + TURN : Math.min(x1, x2) - TURN;
-    const hi = fwd ? x2 - TURN : Math.max(x1, x2) + TURN;
+    const { lo, hi } = span(l);
     const shape = (ly: number): Pt[][] =>
       fwd
         ? [ess([x1, y1], [x1 + TURN, ly]), straight([x1 + TURN, ly], [x2 - TURN, ly]), ess([x2 - TURN, ly], [x2, y2])]
         : [[[x1, y1], [x1 + TURN, y1], [x1 + TURN, ly], [x1, ly]], straight([x1, ly], [x2, ly]), [[x2, ly], [x2 - TURN, ly], [x2 - TURN, y2], [x2, y2]]];
     const blocked: [number, number][] = [
       ...boxes.filter((b) => b.x < hi && b.x + W > lo).map((b): [number, number] => [b.y - MARGIN, b.y + boxHeight(b) + MARGIN]),
-      ...lanes.filter((l) => l.lo < hi && l.hi > lo).map((l): [number, number] => [l.y - LANE, l.y + LANE]),
+      ...[...held].filter(([o, h]) => o !== l && h.lo < hi && h.hi > lo).map(([, h]): [number, number] => [h.y - LANE, h.y + LANE]),
     ];
     const free = (y: number) => blocked.every(([p, q]) => y <= p || y >= q);
     const dist = (y: number) => Math.abs(y - y1) + Math.abs(y - y2);
-    const ys = [y1, y2, (y1 + y2) / 2, ...blocked.flat()].filter(free).sort((p, q) => dist(p) - dist(q) || p - q);
+    const ys = [...new Set([y1, y2, (y1 + y2) / 2, ...blocked.flat()])].filter(free).sort((p, q) => dist(p) - dist(q) || p - q);
     const mid = (y1 + y2) / 2;
-    // The nearest two on each side (a line skipping columns may also run straight through between).
-    const tries = [...ys.filter((y) => y < mid).slice(0, 2), ...ys.filter((y) => y >= mid).slice(0, 2)];
-    let best = { y: ys[0]!, score: Infinity, pts: [] as Pt[] };
-    for (const y of tries) {
-      const pts = samples(shape(y), 12);
-      const score = drawn.filter((o) => !meets(e, o.e) && crosses(pts, o.pts)).length * 400 + dist(y);
-      if (score < best.score) best = { y, score, pts };
+    // The nearest three on each side (a line skipping columns may also run straight through between).
+    const near = new Set([...ys.filter((y) => y < mid).slice(0, 3), ...ys.filter((y) => y >= mid).slice(0, 3)]);
+    const heights = ys.filter((y) => near.has(y));
+    if (!heights.length) heights.push(ys[0] ?? y1);
+    const lanes = heights.map((y): Cand => {
+      const curves = shape(y);
+      const pts = samples(curves, 12);
+      return { curves, pts, bounds: boundsOf(pts), cost: dist(y) + 80, y };
+    });
+    return [...l.curveCands, ...lanes];
+  };
+  const choose = (l: Line, others: Line[], current?: Cand) => {
+    let best = current;
+    let bestScore = current ? score(l, current, others) : Infinity;
+    for (const c of candidates(l)) {
+      const s = score(l, c, others);
+      if (s < bestScore) [best, bestScore] = [c, s];
     }
-    lanes.push({ lo, hi, y: best.y });
-    drawn.push({ e, pts: best.pts });
-    const curves = shape(best.y);
-    routes.set(e, { edge: e, curves, d: path(curves), label: [(x1 + x2) / 2, best.y] });
+    l.pick = best;
+    if (best?.y !== undefined) held.set(l, { ...span(l), y: best.y });
+  };
+  // First each line against those placed before it, then once more against all the others.
+  lines.forEach((l, i) => choose(l, lines.slice(0, i)));
+  for (const l of lines) {
+    const current = l.pick;
+    held.delete(l);
+    choose(l, lines, current);
+  }
+
+  const routes = new Map<Edge, Route>();
+  for (const l of lines) {
+    const c = l.pick!;
+    routes.set(l.e, { edge: l.e, curves: c.curves, d: path(c.curves), label: c.y === undefined ? pointAt(c.curves[0]!, 0.5) : [(l.x1 + l.x2) / 2, c.y] });
   }
   return edges.flatMap((e) => routes.get(e) ?? []);
 }

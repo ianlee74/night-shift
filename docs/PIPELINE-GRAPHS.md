@@ -338,9 +338,10 @@ an item silently), worker prompt history and prompt files, a pipeline's per-conn
   pulses, in flight, needs you, today, average cost); a row opens the canvas.
 - Pipelines: the list plus a New pipeline wizard (describe it to the Assistant, example, empty, copy, import). The canvas
   (`pipeline/GraphCanvas.tsx`) draws triggers and steps at their x/y with a port per output and
-  lines between them (`pipeline/geometry.ts`: one curve when it misses every other box, otherwise
-  along a free lane between the boxes, the nearest above or below that crosses fewest lines already
-  drawn; loops go round). **Live** shows pipeline totals (items, not branches) under the top bar, counts per step (hover for the items) and per line (`pipeline.live`), a countdown to each trigger's next check (also in Edit; none for a connection that hears about new work live), Start/Stop,
+  lines between them (`pipeline/geometry.ts`: each line picks the lowest score of a few
+  curves (middle, early or late bend, when they miss every box) and up to three free lanes each side
+  between the boxes: 400 per line crossed plus a small shape cost, in a fixed geometric order and
+  then one refining pass; loops always take a lane). **Live** shows pipeline totals (items, not branches) under the top bar, counts per step (hover for the items) and per line (`pipeline.live`), a countdown to each trigger's next check (also in Edit; none for a connection that hears about new work live), Start/Stop,
   problems, and Release for paused items. **Edit** keeps a draft: add steps and triggers from the
   Add panel (grouped, click or drag onto the canvas; `pipeline/AddTools.tsx`), drag boxes (Shift/Ctrl/⌘-click or Shift-drag a rectangle to select several and move them together, drag a sub-pipeline's frame border to move it with its steps: `pipeline/selection.ts`), **Auto-arrange** (`pipeline/layout.ts`: the main flow, then each sub-pipeline in a band of its own below it, columns spaced for output tags; each flow a layered layout; loops set
   aside, columns by longest path then pulled right, a slot held for each line that skips a column,
