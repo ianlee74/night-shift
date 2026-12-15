@@ -318,6 +318,15 @@ try {
     await page.getByTestId(waiting ? "work-filter-needs" : "work-filter-all").waitFor();
     assert.equal(await page.getByTestId(waiting ? "work-filter-needs" : "work-filter-all").getAttribute("aria-pressed"), "true", "Work opens on its default chip");
     await page.getByTestId("work-filter-all").click();
+    // All has no count; there is no More button; the count reads "N shown"; the checkbox sits by its label.
+    assert.equal((await page.getByTestId("work-filter-all").innerText()).trim(), "All", "the All chip shows no number");
+    assert.equal(await page.getByTestId("work-more").count(), 0, "no More button");
+    assert.match((await page.getByTestId("work-count").innerText()).trim(), /^\d+ shown$/);
+    {
+      const box = await page.getByTestId("work-group-ref").boundingBox();
+      const label = await page.getByText("Group by ref", { exact: true }).boundingBox();
+      assert.ok(box && label && label.x - (box.x + box.width) < 16, "Group by ref checkbox is next to its label");
+    }
     await page.getByTestId(`work-row-${w.id}`).click();
     await page.getByTestId("work-path").waitFor();
     await page.getByTestId("work-tab-steps").click();

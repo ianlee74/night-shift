@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeRows, pageOf } from "../src/renderer/pages/work/paging.js";
+import { PAGE, mergeRows, nextShown, pageOf, wantMore } from "../src/renderer/pages/work/paging.js";
 import type { Need, WorkItem } from "../src/renderer/pages/work/types.js";
 
 const item = (id: number, title = `w${id}`): WorkItem => ({ id, pipeline: "p", stage: "building", title, type: null, target: null, reason: null, running: false, updatedAt: 0, createdAt: 0, stageSince: 0 });
@@ -11,6 +11,22 @@ describe("pageOf", () => {
     expect(pageOf([1, 2], 2)).toEqual({ rows: [1, 2], more: false });
     expect(pageOf([1], 2)).toEqual({ rows: [1], more: false });
     expect(pageOf(null, 2)).toEqual({ rows: [], more: false });
+  });
+});
+
+describe("scroll paging", () => {
+  it("loads 25 at a time", () => {
+    expect(PAGE).toBe(25);
+    expect(nextShown(25)).toBe(50);
+  });
+  it("wantMore is true only near the end, idle, with an answer for the current shown that holds more", () => {
+    const ok = { nearEnd: true, loading: false, loaded: 26, shown: 25 };
+    expect(wantMore(ok)).toBe(true);
+    expect(wantMore({ ...ok, nearEnd: false })).toBe(false);
+    expect(wantMore({ ...ok, loading: true })).toBe(false);
+    expect(wantMore({ ...ok, loaded: null })).toBe(false);
+    expect(wantMore({ ...ok, loaded: 25 })).toBe(false);
+    expect(wantMore({ ...ok, shown: 50 })).toBe(false);
   });
 });
 

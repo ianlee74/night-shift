@@ -264,10 +264,11 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
 
 - Filter chips: **All**, **Active**, **Needs you**, **Running** (a step is running for it now),
   **Waiting** (active, but queued, held, paused or waiting a while), **Failed**, **Done**.
-- The list loads the newest 100 items. **More**, under the list, loads the next 100 while there
-  are older ones. Items still active or waiting on you are always listed, however old. The chips,
-  their counts, **Stage** and the count beside the search work on the items loaded so far; with a
-  project chosen, only its pipelines' items are loaded.
+- The list loads the newest 25 items, and 25 more each time you scroll near its end, until
+  there are no older ones. Items still active or waiting on you are always listed, however old.
+  **All** has no count, because the list doesn't know how many items there are in total. The
+  other chips' counts, **Stage** and the count beside the search ("N shown") work on the items
+  loaded so far. With a project chosen, only its pipelines' items are loaded.
 - The search box matches title, id, reference, kind and step in the rows the page has loaded. Type `ref:1234` to find work by its reference instead: it matches exactly (`1234`
   or `#1234` finds issue or PR 1234, `ref:v1.2.3` a release tag, `ref:owner/repo#1234` the full
   reference), never a Night Shift id, and it searches all history, including items that link to
