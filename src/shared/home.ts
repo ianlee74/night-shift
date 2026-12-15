@@ -103,6 +103,7 @@ export const files = {
   logs: (home: string) => path.join(home, "logs"),
   secrets: (home: string) => path.join(home, "secrets.json"),
   windowState: (home: string) => path.join(home, "window-state.json"),
+  update: (home: string) => path.join(home, "update.json"),
   modules: (home: string) => path.join(home, "modules"),
   reports: (home: string) => path.join(home, "reports"),
 };

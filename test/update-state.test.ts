@@ -3,18 +3,31 @@ import { describe, expect, it, vi } from "vitest";
 import { UpdateController } from "../src/main/update-state.js";
 import type { UpdateState } from "../src/shared/update.js";
 
-function setup(o: { auto?: boolean; idle?: boolean; running?: number; confirm?: boolean } = {}) {
+type Mem = { pending?: string; declined?: string };
+
+function setup(o: { auto?: boolean | null; idle?: boolean; running?: number; confirm?: boolean; current?: string; memory?: Mem; ask?: boolean } = {}) {
   const ev = new EventEmitter();
   const u = Object.assign(ev, {
     autoDownload: true,
-    checkForUpdates: vi.fn(async () => undefined),
+    checkForUpdates: vi.fn(async (): Promise<unknown> => undefined),
     downloadUpdate: vi.fn(async () => undefined),
     quitAndInstall: vi.fn(),
   });
   const published: UpdateState[] = [];
+  let stored: Mem = { ...o.memory };
+  const writes: Mem[] = [];
   const d = {
     idle: vi.fn(async () => o.idle ?? true),
-    enabled: vi.fn(async () => o.auto ?? true),
+    enabled: vi.fn(async () => (o.auto === undefined ? true : o.auto)),
+    current: o.current ?? "1.0.0",
+    memory: {
+      get: () => stored,
+      set: (m: Mem) => {
+        stored = { ...m };
+        writes.push({ ...m });
+      },
+    },
+    ask: vi.fn(async (_v: string, _r: unknown[]) => o.ask ?? true),
     running: vi.fn(async () => Array.from({ length: o.running ?? 0 }, (_, i) => ({ title: `s${i}`, stage: "build" }))),
     confirm: vi.fn(async () => o.confirm ?? true),
     publish: (s: UpdateState) => void published.push(s),
@@ -23,8 +36,9 @@ function setup(o: { auto?: boolean; idle?: boolean; running?: number; confirm?: 
     installFailed: vi.fn(),
   };
   const c = new UpdateController(u, d);
-  return { c, u, d, published, ev };
+  return { c, u, d, published, ev, mem: () => stored, writes };
 }
+const flush = () => new Promise((r) => setTimeout(r, 0));
 const avail = (s: ReturnType<typeof setup>) => s.ev.emit("update-available", { version: "2.0.0" });
 
 describe("UpdateController", () => {
@@ -174,5 +188,162 @@ describe("UpdateController", () => {
     await s.c.install();
     await vi.waitFor(() => expect(s.u.downloadUpdate).toHaveBeenCalledTimes(2));
     expect(s.u.checkForUpdates).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("UpdateController checks", () => {
+  it("returns up-to-date on update-not-available", async () => {
+    const s = setup({ current: "1.0.0" });
+    s.u.checkForUpdates.mockImplementationOnce(async () => void s.ev.emit("update-not-available", {}));
+    expect(await s.c.check()).toEqual({ result: "up-to-date", current: "1.0.0" });
+  });
+
+  it("returns available or the error, and never publishes a check error", async () => {
+    const s = setup({ auto: false });
+    s.u.checkForUpdates.mockImplementationOnce(async () => void avail(s));
+    expect(await s.c.check({ manual: true })).toEqual({ result: "available", version: "2.0.0" });
+    const t = setup();
+    t.u.checkForUpdates.mockImplementationOnce(async () => void t.ev.emit("error", new Error("offline\nmore")));
+    expect(await t.c.check()).toEqual({ result: "error", message: "offline" });
+    expect(t.published).toEqual([]);
+    expect(t.c.state().phase).toBe("none");
+    const v = setup();
+    v.u.checkForUpdates.mockRejectedValueOnce(new Error("boom"));
+    expect(await v.c.check()).toEqual({ result: "error", message: "boom" });
+  });
+
+  it("returns unavailable when the check fires nothing", async () => {
+    expect(await setup().c.check()).toEqual({ result: "unavailable" });
+  });
+
+  it("returns available without calling the feed while downloading or ready", async () => {
+    const s = setup();
+    avail(s);
+    expect(await s.c.check()).toEqual({ result: "available", version: "2.0.0" });
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    expect(await s.c.check()).toEqual({ result: "available", version: "2.0.0" });
+    expect(s.u.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it("overlapping checks make one feed call and share the result", async () => {
+    const s = setup();
+    s.u.checkForUpdates.mockImplementationOnce(async () => {
+      await flush();
+      s.ev.emit("update-not-available", {});
+    });
+    const [a, b] = await Promise.all([s.c.check(), s.c.check({ manual: true })]);
+    expect(a).toEqual(b);
+    expect(a.result).toBe("up-to-date");
+    expect(s.u.checkForUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  it("enabled() null: no feed call, an engine-not-ready error, autoDownload untouched", async () => {
+    const s = setup({ auto: null });
+    expect(await s.c.check()).toEqual({ result: "error", message: "The engine isn't ready yet." });
+    expect(s.u.checkForUpdates).not.toHaveBeenCalled();
+    expect(s.u.autoDownload).toBe(true);
+    expect(s.published).toEqual([]);
+  });
+});
+
+describe("UpdateController remembered versions and the startup prompt", () => {
+  it("writes pending on update-available (auto on and off) and drops it on update-not-available", () => {
+    for (const auto of [true, false]) {
+      const s = setup({ auto });
+      s.u.autoDownload = auto;
+      avail(s);
+      expect(s.mem()).toEqual({ pending: "2.0.0" });
+      s.ev.emit("update-not-available", {});
+      expect(s.mem()).toEqual({});
+    }
+  });
+
+  it("startup drops a pending or declined that isn't newer, and non-plain versions", () => {
+    const a = setup({ current: "2.0.0", memory: { pending: "2.0.0", declined: "1.9.0" } });
+    expect(a.mem()).toEqual({});
+    const b = setup({ current: "2.0.0", memory: { pending: "2.1.0", declined: "2.1.0" } });
+    expect(b.mem()).toEqual({ pending: "2.1.0", declined: "2.1.0" });
+    expect(b.writes).toEqual([]);
+    const c = setup({ current: "2.0.0-dev", memory: { pending: "2.1.0" } });
+    expect(c.mem()).toEqual({});
+    const d = setup({ current: "2.0.0", memory: { pending: "2.1.0-rc1" } });
+    expect(d.mem()).toEqual({});
+  });
+
+  it("asks once, with the version and running steps, when pending was newer at startup", async () => {
+    const s = setup({ auto: false, running: 2, memory: { pending: "2.0.0" } });
+    avail(s);
+    await flush();
+    expect(s.d.ask).toHaveBeenCalledTimes(1);
+    expect(s.d.ask).toHaveBeenCalledWith("2.0.0", [
+      { title: "s0", stage: "build" },
+      { title: "s1", stage: "build" },
+    ]);
+    avail(s);
+    await flush();
+    expect(s.d.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't ask without a pending version, or when the version isn't newer than declined", async () => {
+    const a = setup({ auto: false });
+    avail(a);
+    await flush();
+    expect(a.d.ask).not.toHaveBeenCalled();
+    const b = setup({ auto: false, memory: { pending: "2.0.0", declined: "2.0.0" } });
+    avail(b);
+    await flush();
+    expect(b.d.ask).not.toHaveBeenCalled();
+  });
+
+  it("Update now with auto off downloads with installAfter, installs when done, and doesn't confirm", async () => {
+    const s = setup({ auto: false, running: 1, memory: { pending: "2.0.0" } });
+    s.u.autoDownload = false;
+    avail(s);
+    await flush();
+    expect(s.c.state()).toMatchObject({ phase: "downloading", installAfter: true });
+    expect(s.u.downloadUpdate).toHaveBeenCalledTimes(1);
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    expect(s.u.quitAndInstall).toHaveBeenCalledWith(true, true);
+    expect(s.d.confirm).not.toHaveBeenCalled();
+  });
+
+  it("Update now during a background download keeps the percent and installs when it finishes", async () => {
+    let answer!: (v: boolean) => void;
+    const s = setup({ memory: { pending: "2.0.0" } });
+    s.d.ask.mockImplementationOnce(() => new Promise<boolean>((r) => (answer = r)));
+    avail(s);
+    s.ev.emit("download-progress", { percent: 40 });
+    await flush();
+    answer(true);
+    await flush();
+    expect(s.c.state()).toMatchObject({ phase: "downloading", percent: 40, installAfter: true });
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
+  });
+
+  it("Later sets declined and leaves the state available", async () => {
+    const s = setup({ auto: false, ask: false, memory: { pending: "2.0.0" } });
+    s.u.autoDownload = false;
+    avail(s);
+    await flush();
+    expect(s.mem()).toEqual({ pending: "2.0.0", declined: "2.0.0" });
+    expect(s.c.state()).toEqual({ phase: "available", version: "2.0.0" });
+    expect(s.u.downloadUpdate).not.toHaveBeenCalled();
+  });
+
+  it("an answer that arrives after installing started does nothing", async () => {
+    let answer!: (v: boolean) => void;
+    const s = setup({ auto: false, memory: { pending: "2.0.0" } });
+    s.u.autoDownload = false;
+    s.d.ask.mockImplementationOnce(() => new Promise<boolean>((r) => (answer = r)));
+    avail(s);
+    await flush();
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    await s.c.install();
+    expect(s.c.state().phase).toBe("installing");
+    answer(false);
+    await flush();
+    expect(s.mem().declined).toBeUndefined();
+    expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
   });
 });

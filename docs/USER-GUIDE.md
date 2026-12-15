@@ -174,11 +174,19 @@ paused, so an account that is signed out or not paused hides it. When the vendor
 time is an estimate (30 minutes); if the account is still limited then, it pauses again and the
 notice returns.
 
-When a newer version is available, **Update Now** appears in the title bar before the Assistant
+Night Shift checks for a newer version a few seconds after it starts, then every six hours.
+When one is available, **Update Now** appears in the title bar before the Assistant
 button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
 first when steps are running, then installs and restarts Night Shift. Running steps pick up
 again after the restart. If the update fails, the button stays and you can press it again;
 its tooltip says what went wrong. Only the installed app updates, never a development build.
+
+If you close Night Shift while an update is waiting and it wasn't installed, the next start
+asks **Update Night Shift?**: **Update now** installs it and restarts; **Later** keeps
+**Update Now** in the title bar and doesn't ask again about that version (a newer one asks
+again). With **Update automatically** on, **Later** doesn't stop the update: it still installs
+when nothing is running or when Night Shift quits. When Night Shift started minimized at sign-in,
+it asks when you open the window.
 
 ### First run
 
@@ -2797,7 +2805,10 @@ steps pick the skills they may use under **Skills it may use** (see
   and runs nothing until a pipeline is started) and **Update automatically**. On: it downloads in
   the background and installs when nothing is running. Off: it checks only, and nothing
   downloads until you press **Update Now** in the title bar. An update that is downloaded but
-  not yet installed installs the next time Night Shift quits.
+  not yet installed installs the next time Night Shift quits. Below them are the version you're
+  running and **Check for updates**, which checks right away and says whether Night Shift is up
+  to date, a newer version is available (then **Update Now** appears in the title bar), or the
+  check failed and why.
 - **Steps at once:** the most steps that run at the same time across all pipelines on this
   computer (1 to 32, default 4). More finishes sooner but uses more of the PC and more AI at once.
   Running steps finish; the rest wait for a free slot.

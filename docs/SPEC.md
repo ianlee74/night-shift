@@ -815,7 +815,7 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
   going through the same confirm), single-instance lock, close = quit
   (with a confirm when steps are running), login item (`--hidden` starts minimized), notifications,
   secrets (Electron `safeStorage`), opening a file with its default app for the host's `open.path`
-  desktop op (only folders and allow-listed document types, `opensInApp`, checked again in main), updater. `ns:update` (`state` / `install`, same sender check as
+  desktop op (only folders and allow-listed document types, `opensInApp`, checked again in main), updater. `ns:update` (`state` / `install` / `check`, same sender check as
   `ns:window`) serves the title bar's Update Now; main pushes the `update.state` topic.
 - **Host** (`src/host`, a utilityProcess): store, modules, engine, command table, pipe server.
   - Secrets are asked from main per use. They are never sent to the renderer, logged, or passed to
@@ -929,6 +929,7 @@ by the CLI) is read-only. It holds:
 - `secrets.json` (encrypted values);
 - `modules/`, `transcripts/` and `workspaces/`;
 - `window-state.json`;
+- `update.json` (the app update found but not yet installed, and the one declined; main only);
 - `install-token` (the CLI's key to the pipe);
 - `logs/`.
 
@@ -1035,9 +1036,19 @@ resolver:
   - Bundled skills go in `resources\skills`.
   - `LICENSE.txt` and `THIRD-PARTY-NOTICES.md` go in `resources` through `extraResources`. `npm run notices` generates the notices from `package-lock.json` and `node_modules`; `test/third-party-notices.test.ts` fails when they are stale.
 - The updater (`UpdateController`, `src/main/update-state.ts`) always checks the GitHub release
-  feed (`ianlee74/night-shift`). `update.auto` gates the background download and the idle
+  feed (`ianlee74/night-shift`): 5 s after start (retried every 30 s while the engine can't say
+  whether `update.auto` is on) and every 6 hours. `check()` returns a `CheckResult`
+  (`up-to-date` / `available` / `error` / `unavailable`) taken from the updater's events, shares
+  one in-flight check, and skips the feed while downloading or installing. Background errors are
+  only logged. `update.auto` gates the background download and the idle
   install (only when nothing is running). Update Now in the title bar runs
   `quitAndInstall(silent, runAfter)` right away, after a confirm when steps are running.
+  A found version is remembered as `pending` in `update.json` (dropped on `update-not-available`
+  or once the running version is not older). If it is still pending at the next start, the first
+  `update-available` shows the startup prompt (Update now / Later, waiting for the window to be
+  restored after a `--hidden` start); Later stores `declined` so that version doesn't prompt
+  again. A downloaded update still installs silently on quit (`autoInstallOnAppQuit`), which only
+  happens when a download finished.
 - CI (`.github/workflows/ci.yml`): on every pull request and push to `main`, on `windows-latest`,
   in parallel jobs: `typecheck` (`npm ci`, `npm run typecheck`) and four `tests` shards
   (`npm test -- --shard=i/4`). A last `test` job, the check `main`'s ruleset requires, passes only
