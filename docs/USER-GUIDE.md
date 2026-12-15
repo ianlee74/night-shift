@@ -632,7 +632,9 @@ The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** an
 **Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
-next step, coming in level with the step's first output. Lines are drawn so they cross as few other
+next step, coming in level with the step's first output. The lower-left corner of each box shows its
+kind's icon, the same one as in the **Add** panel (↯ for a trigger, ◆ Decide, ✦ AI Work, ➤ Action,
+◷ Monitor, ? Ask me, ⋈ Join, ◔ Wait); hover over it to see the kind's name. Lines are drawn so they cross as few other
 lines as they can and stay curves where possible. A line that would run through another box first
 tries a curve that bends sooner or later. If no curve misses the boxes, or if every curve would cross
 another line that a short detour avoids, it goes round the boxes along a gap between them instead. A

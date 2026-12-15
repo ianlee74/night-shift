@@ -12,12 +12,12 @@
   h1 { font-size: 20px; margin: 0 0 4px; }
   p.lead { color: var(--dim); margin: 0 0 20px; max-width: 70ch; }
   h2 { font-size: 15px; margin: 28px 0 10px; }
-  .grid { display: grid; grid-template-columns: 80px 270px 270px 270px; gap: 14px 20px; align-items: start; }
-  .grid .hd { font-weight: 600; color: var(--soft); border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  .mk-grid { display: grid; grid-template-columns: 80px 270px 270px 270px; gap: 14px 20px; align-items: start; }
+  .mk-grid .hd { font-weight: 600; color: var(--soft); border-bottom: 1px solid var(--border); padding-bottom: 4px; }
   .lbl { font-size: 11.5px; color: var(--dim); padding-top: 22px; }
-  .cell { position: relative; padding: 26px 20px 8px 8px; min-height: 40px; background: var(--bg); border-radius: 6px; }
-  .cell .gc-box { position: relative; }
-  .cell .note { position: absolute; top: 4px; left: 8px; font-size: 10.5px; color: var(--dim); }
+  .mk-cell { position: relative; padding: 26px 20px 8px 8px; min-height: 40px; background: var(--bg); border-radius: 6px; }
+  .mk-cell .gc-box { position: relative; flex-shrink: 0; }
+  .mk-cell .note { position: absolute; top: 4px; left: 8px; font-size: 10.5px; color: var(--dim); }
   .theme-toggle { margin: 0 0 12px; }
 
   /* shared by both options (spec.md) */
@@ -30,13 +30,14 @@
   .optA .gc-title { padding-right: 16px; }
 
   /* Option B: body, left */
-  .optB .gc-icon { position: absolute; left: 10px; top: 33px; width: 20px; font-size: 18px; line-height: 20px; text-align: center; }
-  .optB .gc-port { padding-left: 36px; }
+  /* 28px square, 8px from the left and the bottom; the box grows so there is at least 6px under the header */
+  .optB .gc-icon { position: absolute; left: 8px; bottom: 8px; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; font-size: 27px; line-height: 1; }
+  .optB .gc-port { padding-left: 42px; }
   .gc-box .gc-port { position: absolute; }
   /* the dashed trigger border and the countdown, as on the canvas */
-  .cell .gc-box .gc-countdown { position: absolute; top: -19px; left: 0; font-size: 10.5px; color: var(--dim); }
-  .cell .gc-box .gc-pills { position: absolute; top: -19px; left: 0; display: flex; gap: 4px; font-size: 10.5px; }
-  .cell .gc-box .gc-pills span { border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; background: var(--panel); }
+  .mk-cell .gc-box .gc-countdown { position: absolute; top: -19px; left: 0; font-size: 10.5px; color: var(--dim); }
+  .mk-cell .gc-box .gc-pills { position: absolute; top: -19px; left: 0; display: flex; gap: 4px; font-size: 10.5px; }
+  .mk-cell .gc-box .gc-pills span { border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; background: var(--panel); }
 </style>
 </head>
 <body>
@@ -45,17 +46,19 @@
 title bar) and Option B (larger icon, left of the body). Glyphs are the Add panel's. Pick A or B on the pull request.</p>
 <label class="theme-toggle"><input type="checkbox" id="light" /> Light theme</label>
 
-<div class="grid" id="grid"></div>
+<div class="mk-grid" id="grid"></div>
 
 <h2>All kinds</h2>
-<div class="grid" id="kinds"></div>
+<div class="mk-grid" id="kinds"></div>
 
 <script>
   const HEAD = 30, ROW = 20;
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   // b: {title, sub, glyph, kind, outs, trigger, off, sel, flagged, busy, count, pills}
   function box(b, opt) {
-    const h = HEAD + Math.max(b.outs.length, 1) * ROW + 6;
+    const ICON = 28, ICON_MARGIN = 8, ICON_GAP = 7; // (6px visible after the box border) Option B: icon size, left/bottom margin, minimum gap under the header
+    const base = HEAD + Math.max(b.outs.length, 1) * ROW + 6;
+    const h = opt === "B" ? Math.max(base, HEAD + ICON_GAP + ICON + ICON_MARGIN) : base;
     const cls = ["gc-box", b.trigger && "trigger", b.sel && "sel", b.flagged && "flagged", b.busy && "busy", b.off && "off"].filter(Boolean).join(" ");
     const icon = `<span class="gc-icon" aria-hidden="true" title="${b.kind}">${b.glyph}</span>`;
     const offtag = b.off ? `<span class="gc-offtag">off</span>` : "";
@@ -69,7 +72,7 @@ title bar) and Option B (larger icon, left of the body). Glyphs are the Add pane
       ${above}${opt === "B" ? icon : ""}${ports}</div>`;
   }
   function row(label, b, container) {
-    const cell = (opt) => `<div class="cell opt${opt}">${opt === "-" ? box(b, "-") : box(b, opt)}</div>`;
+    const cell = (opt) => `<div class="mk-cell opt${opt}">${opt === "-" ? box(b, "-") : box(b, opt)}</div>`;
     container.insertAdjacentHTML("beforeend", `<div class="lbl">${label}</div>${cell("-")}${cell("A")}${cell("B")}`);
   }
   const grid = document.getElementById("grid");
