@@ -259,7 +259,7 @@ Home (the **Overview** view) is the at-a-glance page.
   its description under it (cut short with … where the column ends; hover for all of it) and "N problems to fix" when it
   has any, its **Start**/**Stop** and **Pause**/**Resume** buttons (Pause is disabled while stopped), a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
-  **In flight**, **Needs you**, **Today** (today's runs), **Avg cost** (average AI cost of a
+  **In flight**, **Needs you**, **Today** (today's runs; a count of 0 in these three shows grayed out, so pipelines with activity stand out), **Avg cost** (average AI cost of a
   finished item) and **Avg run time** (how long a finished item's steps ran, added up, on average;
   time waiting on you or on a timer doesn't count). Both averages cover its latest 200 finished
   items. An arrow after each average compares the current version with the previous one (the

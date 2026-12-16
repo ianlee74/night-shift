@@ -3,6 +3,7 @@ import { Err, TrendArrow } from "../../components";
 import { age, call, cls, money, useAction, useCall, useNav, useNow, useProject } from "../../lib";
 import type { TrendInfo } from "../../../shared/trend";
 import { byPipelineName } from "../../../shared/pipeline-order";
+import { Count } from "./Count";
 import { ProjectIcon, ProjectTag } from "./ProjectNote";
 import { drainLabel, drainTitle } from "../pipeline/drain";
 
@@ -10,7 +11,7 @@ import { drainLabel, drainTitle } from "../pipeline/drain";
  * The overview's pipelines: one row each, in name order (A to Z), with a state dot (green running, amber paused, red stopped),
  * its project's icon (while all projects are shown), its description, Start/Stop, Pause/Resume (Pause is disabled while stopped), a strip of the last hour's runs (a tick
  * when one starts, a dot when one ends) that pulses as they happen, items in flight, needs you,
- * today's runs and the average cost and run time of a finished item. A row opens the pipeline's canvas.
+ * today's runs (a count of 0 shows dimmed) and the average cost and run time of a finished item. A row opens the pipeline's canvas.
  */
 
 export interface OverviewRow {
@@ -156,7 +157,9 @@ export function PipelineRows() {
             <td>
               <Strip starts={r.starts} ends={r.ends} now={now} />
             </td>
-            <td className="num mono">{r.inFlight}</td>
+            <td className="num mono" data-testid={`ov-inflight-${r.id}`}>
+              <Count n={r.inFlight} />
+            </td>
             <td className="num mono">
               {r.needsYou > 0 ? (
                 <button className="link warn-text" onClick={(e) => (e.stopPropagation(), nav.go("needs", { pipeline: r.id }))}>
@@ -166,7 +169,9 @@ export function PipelineRows() {
                 <span className="dim">0</span>
               )}
             </td>
-            <td className="num mono">{r.today}</td>
+            <td className="num mono" data-testid={`ov-today-${r.id}`}>
+              <Count n={r.today} />
+            </td>
             <td className="num mono" data-testid={`ov-cost-${r.id}`}>
               {r.finished ? money(r.avgUsd) : <span className="dim">–</span>}
               {r.finished > 0 && r.trend && <TrendArrow cur={r.trend.current.avgUsd} prev={r.trend.previous.avgUsd} lowerIsBetter flatBelowPct={1} title={(t) => trendTitle(t, r.trend!, "avgUsd")} testId={`ov-cost-trend-${r.id}`} />}
