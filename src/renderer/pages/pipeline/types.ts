@@ -17,7 +17,7 @@ export const STEP_KINDS: { kind: StepKind; label: string; help: string; group: E
 /** The Trigger entry of the Add panel (it isn't a step kind). */
 export const TRIGGER_TOOL = { label: "Trigger", glyph: "↯", help: "Where items come from: a connection's new work, or a schedule." };
 /**
- * The icon a canvas box shows in its lower-left corner and the kind it names on hover: the same
+ * The icon a canvas box shows at the top right of its header and the kind it names on hover: the same
  * glyph as the Add panel's entry, so the canvas and the panel always match. An unknown kind gets "•".
  */
 export function glyphOf(kind: string, trigger = false): { glyph: string; label: string } {
