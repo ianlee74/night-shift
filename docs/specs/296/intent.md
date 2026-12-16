@@ -49,8 +49,9 @@ icon and name so projects read as section titles.
 
 ## Open questions, settled by default
 
-- **Colour** (*default*): a new token, `--group-band`, a faint accent tint that differs from the
-  row hover colour (`--raised`), so a heading never looks like a hovered row. Light and dark values.
+- **Colour** (*default*): a new token, `--group-band`, an accent tint clearly apart from the row
+  hover colour (`--raised`), plus a thin accent edge on the left that hover never has, so a heading
+  never looks like a hovered row. Light and dark values.
 - **Sizes** (*default*): name 16px (pipeline names are 14px), icon 24px (from 16px), initials in
   the icon 11px (from 8px).
 - **Count** (*default*): "· N pipelines" stays 12px and dim.

@@ -1,13 +1,14 @@
 # Plan for #296: Pipeline lists formatting updates
 
-1. **Add the band token.** `src/renderer/styles.css`: add `--group-band: #272d41;` after
-   `--raised` in `:root`, and `--group-band: #e4eafc;` after `--raised` in
+1. **Add the band token.** `src/renderer/styles.css`: add `--group-band: #303852;` after
+   `--raised` in `:root`, and `--group-band: #dce4fa;` after `--raised` in
    `:root[data-theme="light"]` and in the `@media (prefers-color-scheme: light)`
    `:root[data-theme="system"]` block.
    Check: `grep -c -- "--group-band:" src/renderer/styles.css` prints 3.
 
 2. **Restyle the heading row.** `src/renderer/pages/home/home.css`, rule `.ov-rows .ov-group th`:
-   add `background: var(--group-band);` and `border-top: 1px solid var(--border);`, change
+   add `background: var(--group-band);`, `border-top: 1px solid var(--border);` and
+   `box-shadow: inset 3px 0 0 var(--accent);`, change
    `font-size` to `16px` and `padding` to `10px`; keep `text-align`, `color`, `font-weight`,
    `cursor: default`. Update the comment above it ("shaded band; no hover, not clickable").
    Check: `npm run dev`, Home with All projects: headings sit on a tinted band, name larger than
@@ -30,7 +31,7 @@
 
 4. **Test.** New `test/pipeline-group-heading.test.ts` with the four cases in spec.md "Tests"
    (token count equals `--raised:` count; heading rule uses `var(--group-band)`, not
-   `var(--raised)`, font-size > 14px; scoped `.proj-icon` rule at 24×24; shared `.proj-icon` still
+   `var(--raised)`, font-size > 14px, accent inset edge; scoped `.proj-icon` rule at 24×24; shared `.proj-icon` still
    16px). Parse rules with a regex on the selector, as `test/theme-tokens.test.ts` does.
    Check: `npx vitest run test/pipeline-group-heading.test.ts` passes.
 

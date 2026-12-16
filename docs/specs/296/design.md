@@ -23,12 +23,12 @@ page, only while all projects are shown and the list is grouped.
 ```
 │ Pipeline            Last hour  In flight  Needs you  Today  …   │
 ├─────────────────────────────────────────────────────────────────┤
-│▓[ AC ] Acme · 2 pipelines▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│ ← band, 16px name, 24px icon
+┃▓[ AC ] Acme · 2 pipelines▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│ ← accent edge, band, 16px name, 24px icon
 ├─────────────────────────────────────────────────────────────────┤
 │ ● Triage                                                        │ ← 14px, unchanged
 │ ● Release notes                                                 │
 ├─────────────────────────────────────────────────────────────────┤
-│▓No project · 1 pipeline▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
+┃▓No project · 1 pipeline▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓│
 ├─────────────────────────────────────────────────────────────────┤
 │ ● Scratch                                                       │
 ```
@@ -37,10 +37,10 @@ page, only while all projects are shown and the list is grouped.
 
 | State | Heading looks |
 |---|---|
-| All projects, grouped (dark theme) | band `#272d41`, name 16px `--text`, icon 24px |
-| All projects, grouped (light / follow-Windows light) | band `#e4eafc`, same sizes |
+| All projects, grouped (dark theme) | band `#303852`, 3px accent edge on the left, name 16px `--text`, icon 24px |
+| All projects, grouped (light / follow-Windows light) | band `#dce4fa`, same edge and sizes |
 | Pointer over a heading | unchanged: no hover colour, default cursor, no click |
-| Pointer over a pipeline row | row turns `--raised` (grey), visibly different from the band |
+| Pointer over a pipeline row | row turns `--raised`, darker/greyer than the band and with no accent edge |
 | Project with an uploaded icon | image fills the 24px rounded square |
 | Project with no icon | initials, 11px, in the 24px square |
 | **No project** heading | same band and name size, no icon |
