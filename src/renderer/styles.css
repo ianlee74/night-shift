@@ -825,6 +825,10 @@ h3 {
   gap: 8px;
   flex-wrap: wrap;
 }
+.ov-bulk {
+  gap: 6px;
+  margin-bottom: 8px;
+}
 .row.top-align {
   align-items: flex-start;
 }

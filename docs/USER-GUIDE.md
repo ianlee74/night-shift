@@ -77,7 +77,9 @@ live branch is at.
 - **Test items** run even while the pipeline is stopped, and **stop before every action** until
   you let them go on, so trying a pipeline never writes anything by surprise.
 - **Pause all** (top right of each page) stops new steps everywhere; steps already running finish. With a
-  project chosen you can pause just that project.
+  project chosen you can pause just that project. It differs from **Pause all listed** on the
+  Pipelines page, which pauses each listed pipeline on its own (like pressing each row's **Pause**);
+  the header's **Pause all** leaves the pipelines' own pauses alone, and its Resume doesn't lift them.
 - **Pause** on a pipeline (its canvas, its Home row, or **Pause all** → **Pause <pipeline> only**
   while its canvas is open), while it is running, **drains** that one pipeline: its triggers aren't
   checked (and **Check now** is refused), so nothing new is taken in, but every item it already has
@@ -454,6 +456,14 @@ Everything waiting for you, across pipelines:
 
 The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the project's icon, the name, the description from its info panel, **Avg cost** and **Avg run time** with their trend arrows, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
 at the top right of the list. Click a pipeline to open its canvas. While all projects are shown, the small icon before a pipeline's name is its project's icon (or its initials when the project has none), with the project's name beside the pipeline and on hover; pipelines in no project have none. With one project chosen in the side menu the icon is hidden.
+
+**Pause all listed** and **Stop all listed**, above the list, pause or stop every pipeline the
+list shows: with one project chosen in the side menu, only that project's pipelines; with all
+projects shown, all of them. **Pause all listed** pauses each running pipeline that isn't paused
+yet, as its row's **Pause** does (stopped ones are skipped). **Stop all listed** asks first, then
+stops each running pipeline, as its row's **Stop** does. A button is greyed out when nothing listed
+would change. There is no Start all or Resume all: use each row's **Start** or **Resume**. Home
+doesn't have these buttons.
 
 ### Making a pipeline
 
