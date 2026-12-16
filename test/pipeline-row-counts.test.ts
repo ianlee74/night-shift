@@ -25,4 +25,11 @@ describe("PipelineRows", () => {
     expect(src).not.toContain("{r.inFlight}</td>");
     expect(src).not.toContain("{r.today}</td>");
   });
+  it("groups by project and keeps the project icon and tag off the rows", () => {
+    expect(src).not.toContain("<ProjectIcon");
+    expect(src).not.toContain("<ProjectTag");
+    expect(src).toContain("groupByProject");
+    expect(src).toContain("ov-group");
+    expect(src).toContain("project.id === null");
+  });
 });

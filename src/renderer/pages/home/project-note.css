@@ -17,7 +17,7 @@
   font: inherit;
 }
 /* A pipeline's project, named beside it while all projects are shown. */
-/* A project's icon or initials before a pipeline's name; the dot's own right margin spaces it. */
+/* A project's icon or initials in its heading on the pipeline list. */
 .proj-icon {
   display: inline-grid;
   place-items: center;

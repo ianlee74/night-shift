@@ -1,6 +1,5 @@
 import { GRID_STAGES, type GridRow, type UsageSummary } from "../../../shared/ui";
 import { useCall, useNow, useProject } from "../../lib";
-import { projectRowIcon } from "../../project-avatar";
 import "./project-note.css";
 
 /**
@@ -42,11 +41,6 @@ export function ProjectTag({ pipeline }: { pipeline: string | null | undefined }
       {name}
     </span>
   );
-}
-
-/** The project's icon (or initials) before a pipeline's name. Nothing when `projectRowIcon` has none. */
-export function ProjectIcon({ pipeline }: { pipeline: string | null | undefined }) {
-  return projectRowIcon(useProject(), pipeline);
 }
 
 /** The totals line's figures;"done today" is null while it loads. */

@@ -1,14 +1,6 @@
 import { projectInitials } from "../shared/nav.js";
 import { AllProjectsIcon } from "./icons.js";
 
-/** The parts of `ProjectScope` (lib.ts) a row icon needs; declared here so tests needn't load the renderer's lib. */
-export interface RowIconScope {
-  id: string | null;
-  projects: { id: string; name: string }[];
-  icons: Record<string, string>;
-  of(pipeline: string | null | undefined): { id: string; name: string } | null;
-}
-
 /** The parts of the project scope the avatar needs. */
 export interface AvatarProject {
   id: string | null;
@@ -24,18 +16,13 @@ export function projectAvatarFace(project: AvatarProject) {
 }
 
 /**
- * The small project icon on a pipeline row, while all projects are shown. Null when one project is
- * chosen, there are no projects, the pipeline is in none, or its project has no name and no icon
- * (so the All projects star never shows on a row).
+ * A project's icon (its uploaded image, else the initials of its name or id) for its heading on the
+ * pipeline list. Hidden from screen readers: the heading says the name. Never the All projects star.
  */
-export function projectRowIcon(scope: RowIconScope, pipeline: string | null | undefined) {
-  if (scope.id !== null || scope.projects.length === 0) return null;
-  const p = scope.of(pipeline);
-  if (!p) return null;
-  if (!p.name.trim() && !scope.icons[p.id]) return null;
+export function projectGroupIcon(project: { id: string; name: string }, icons: Record<string, string>) {
   return (
-    <span className="proj-icon" role="img" aria-label={`Project: ${p.name}`} title={`Project: ${p.name}`} data-testid="project-icon" data-project={p.id}>
-      {projectAvatarFace({ id: p.id, name: p.name, icons: scope.icons })}
+    <span className="proj-icon" aria-hidden="true">
+      {projectAvatarFace({ id: project.id, name: project.name.trim() || project.id, icons })}
     </span>
   );
 }
