@@ -7,12 +7,15 @@ import { projectGroupIcon } from "../../project-avatar";
 import { Count } from "./Count";
 import { drainLabel, drainTitle } from "../pipeline/drain";
 import { countLabel, pausable, runBulk, stoppable } from "./bulk";
+import { activeOnly, hiddenCounts } from "./active";
 
 /**
  * The overview's pipelines: one row each, in name order (A to Z), grouped under a heading per project (A to Z, then
  * "No project") while all projects are shown, with a state dot (green running, amber paused, red stopped), its description, Start/Stop, Pause/Resume (Pause is disabled while stopped), a strip of the last hour's runs (a tick
  * when one starts, a dot when one ends) that pulses as they happen, items in flight, needs you,
  * today's runs (a count of 0 shows dimmed) and the average cost and run time of a finished item. A row opens the pipeline's canvas.
+ * With `activeOnly` (Home), only pipelines with items in flight are listed, with a "Nothing in flight right now" message when none
+ * are and an "N more not active" line linking to Pipelines.
  * With `bulk` (the Pipelines page), a bar above the table has Pause all listed and Stop all listed for the rows in view.
  */
 
@@ -65,7 +68,7 @@ const focusHeld = (r: OverviewRow) => r.heldBy === "focus" && !r.paused;
 const stateOf = (r: OverviewRow): "paused" | "running" | "stopped" => (r.paused || focusHeld(r) ? "paused" : r.running ? "running" : "stopped");
 const stateLabel = (r: OverviewRow) => (focusHeld(r) ? "Held (ns run --only)" : r.paused ? (r.running ? "Paused" : "Paused (stopped)") : r.running ? "Running" : "Stopped");
 
-export function PipelineRows({ bulk = false }: { bulk?: boolean } = {}) {
+export function PipelineRows({ bulk = false, activeOnly: onlyActive = false }: { bulk?: boolean; activeOnly?: boolean } = {}) {
   const rows = useCall<OverviewRow[]>("pipeline.overview", {}, ["work.changed", "needs.changed", "config.changed", "app.ready", "app.paused"], 30_000);
   const nav = useNav();
   const project = useProject();
@@ -75,8 +78,15 @@ export function PipelineRows({ bulk = false }: { bulk?: boolean } = {}) {
   const pulse = usePulse(rows.data);
 
   if (rows.error) return <Err error={rows.error} />;
-  const list = (rows.data ?? []).filter((r) => project.has(r.id));
-  if (rows.data && !list.length)
+  const scoped = (rows.data ?? []).filter((r) => project.has(r.id));
+  const list = onlyActive ? activeOnly(scoped) : scoped;
+  const hide = onlyActive ? hiddenCounts(scoped) : { hidden: 0, withProblems: 0 };
+  const problems = hide.withProblems > 0 && (
+    <span className="bad" data-testid="ov-hidden-problems">
+      {hide.withProblems} with problems to fix
+    </span>
+  );
+  if (rows.data && !scoped.length)
     return (
       <p className="dim">
         No pipelines yet.{" "}
@@ -84,6 +94,16 @@ export function PipelineRows({ bulk = false }: { bulk?: boolean } = {}) {
           Make one
         </button>
         .
+      </p>
+    );
+  if (rows.data && onlyActive && !list.length)
+    return (
+      <p className="dim" data-testid="ov-none-active">
+        Nothing in flight right now.{" "}
+        <button className="link" onClick={() => nav.go("pipelines")}>
+          All pipelines
+        </button>
+        {problems && <> · {problems}</>}
       </p>
     );
   // Grouped only while all projects are shown and some listed pipeline is in one.
@@ -275,6 +295,15 @@ export function PipelineRows({ bulk = false }: { bulk?: boolean } = {}) {
       </tbody>
       ))}
     </table>
+    {hide.hidden > 0 && (
+      <p className="small dim ov-hidden" data-testid="ov-hidden">
+        {hide.hidden} more not active.{" "}
+        <button className="link" onClick={() => nav.go("pipelines")}>
+          All pipelines
+        </button>
+        {problems && <> · {problems}</>}
+      </p>
+    )}
     </>
   );
 }
