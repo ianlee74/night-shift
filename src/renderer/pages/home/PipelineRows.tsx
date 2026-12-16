@@ -3,12 +3,12 @@ import { Err, TrendArrow } from "../../components";
 import { age, call, cls, money, useAction, useCall, useNav, useNow, useProject } from "../../lib";
 import type { TrendInfo } from "../../../shared/trend";
 import { byPipelineName } from "../../../shared/pipeline-order";
-import { ProjectTag } from "./ProjectNote";
+import { ProjectIcon, ProjectTag } from "./ProjectNote";
 import { drainLabel, drainTitle } from "../pipeline/drain";
 
 /**
  * The overview's pipelines: one row each, in name order (A to Z), with a state dot (green running, amber paused, red stopped),
- * its description, Start/Stop, Pause/Resume (Pause is disabled while stopped), a strip of the last hour's runs (a tick
+ * its project's icon (while all projects are shown), its description, Start/Stop, Pause/Resume (Pause is disabled while stopped), a strip of the last hour's runs (a tick
  * when one starts, a dot when one ends) that pulses as they happen, items in flight, needs you,
  * today's runs and the average cost and run time of a finished item. A row opens the pipeline's canvas.
  */
@@ -129,6 +129,7 @@ export function PipelineRows() {
                 data-testid={`ov-state-${r.id}`}
                 data-state={stateOf(r)}
               />
+              <ProjectIcon pipeline={r.id} />
               <button className="link ov-name" onClick={(e) => (e.stopPropagation(), nav.go("pipelines", { id: r.id }))}>
                 {r.name}
               </button>{" "}
