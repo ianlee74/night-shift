@@ -54,7 +54,8 @@ describe("wiring", () => {
   const read = (p: string) => readFileSync(p, "utf8");
   it("only the Pipelines page turns the bar on", () => {
     expect(read("src/renderer/pages/Pipelines.tsx")).toMatch(/<PipelineRows bulk \/>/);
-    expect(read("src/renderer/pages/Overview.tsx")).toMatch(/<PipelineRows \/>/);
+    expect(read("src/renderer/pages/Overview.tsx")).toMatch(/<PipelineRows activeOnly \/>/);
+    expect(read("src/renderer/pages/Pipelines.tsx")).not.toContain("activeOnly");
   });
   it("PipelineRows has the labels and confirms before stopping", () => {
     const src = read("src/renderer/pages/home/PipelineRows.tsx");

@@ -9,7 +9,7 @@ import "./home/home.css";
 
 /**
  * Home: what needs the owner first (approvals, checks, failures: one row and one action each),
- * then every pipeline with its Start/Stop and its stages (cells flash when their count changes:
+ * then the pipelines with work in flight (with their Start/Stop) and its stages (cells flash when their count changes:
  * green when work leaves, blue when it arrives, red on a failure), what is running now, and
  * today's spend in one line. With no pipeline and no provider yet, the first-run steps instead.
  * With a project chosen in the side menu, all of it covers that project's pipelines only; problems
@@ -120,8 +120,8 @@ export function Overview() {
       </section>
 
       <section className="home-section">
-        <h2 className="cap">Pipelines</h2>
-        <PipelineRows />
+        <h2 className="cap">Active pipelines</h2>
+        <PipelineRows activeOnly />
       </section>
 
       {running.length > 0 && (

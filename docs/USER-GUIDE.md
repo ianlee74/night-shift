@@ -25,7 +25,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | Part | What it is | Where you set it up |
 |---|---|---|
 | **Connector** | How Night Shift reaches one system: a folder, Freshdesk, Slack, GitHub, Azure DevOps, an MCP server, web search, a webhook, Discord, email or a script of yours. It only connects; it doesn't decide anything. | Settings → Connectors |
-| **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop and its own Pause. One row on Home. | Pipelines |
+| **Pipeline** | A graph of triggers, steps and lines, with one Start/Stop and its own Pause. One row on Pipelines, and on Home while it has work in flight. | Pipelines |
 | **Trigger** | Makes items: from a connector (a new Slack thread, a new issue, a new file) or on a schedule. | On the pipeline's canvas |
 | **Step** | One thing done to an item: a Decide step, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
@@ -257,7 +257,7 @@ Home (the **Overview** view) is the at-a-glance page.
     read, a usage limit, a model that disappeared, a budget past its warning level;
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
-- **Pipelines:** one row per pipeline, in name order (A to Z, case ignored). While all projects are shown, the rows are grouped by project: a shaded heading with the project's icon (or initials) and name, larger than the pipeline names, and how many pipelines it has, projects A to Z, and pipelines in no project last under **No project**. Each row has a dot (green running, amber paused, red stopped), its name with
+- **Active pipelines:** the pipelines with work in flight (at least one item running or waiting on you), in name order (A to Z, case ignored). A pipeline's row appears when an item starts and goes when its last item finishes; idle and stopped pipelines with nothing in flight are listed on Pipelines only. Under the table, "N more not active" with **All pipelines** opens the full list, and "K with problems to fix" says when some of those hidden pipelines can't start. With pipelines but nothing in flight, Home says "Nothing in flight right now" with **All pipelines**. While all projects are shown, the rows are grouped by project: a shaded heading with the project's icon (or initials) and name, larger than the pipeline names, and how many of its pipelines are listed, projects A to Z, and pipelines in no project last under **No project**. Each row has a dot (green running, amber paused, red stopped), its name with
   its description under it (cut short with … where the column ends; hover for all of it) and "N problems to fix" when it
   has any, its **Start**/**Stop** and **Pause**/**Resume** buttons (Pause is disabled while stopped), a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
@@ -454,7 +454,7 @@ Everything waiting for you, across pipelines:
 
 ## Pipelines
 
-The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the name, the description from its info panel, **Avg cost** and **Avg run time** with their trend arrows, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
+The Pipelines section lists every pipeline in name order (the same rows as Home's **Active pipelines**, but every pipeline, active or not: a state dot, the name, the description from its info panel, **Avg cost** and **Avg run time** with their trend arrows, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
 at the top right of the list. Click a pipeline to open its canvas. While all projects are shown, the list is grouped by project: each project has a shaded heading with its icon (or its initials when it has none) and its name, larger than the pipeline names below, and its number of pipelines. Projects are listed A to Z, and pipelines in no project come last under **No project**. With one project chosen in the side menu, or with no projects, the list isn't grouped.
 
 **Pause all listed** and **Stop all listed**, above the list, pause or stop every pipeline the
@@ -3326,7 +3326,7 @@ ns pipeline focus --clear        # lift an --only focus
 - **`--only` and the focus.** `--only` needs at least one pipeline name. It holds every other
   pipeline for this session, as Pause all does: triggers aren't checked and no new steps start, running
   steps finish. The hold isn't saved anywhere and ends when Night Shift quits. While it is on, the
-  app shows **Running only: a, b (ns run --only)** with a **Run all** button, held pipelines on Home
+  app shows **Running only: a, b (ns run --only)** with a **Run all** button, held pipelines on Pipelines (and on Home, while they have work in flight)
   read **Held (ns run --only)**, and `ns status` prints `Focus: a, b`. Quitting `ns run` lifts the
   focus it set; **detaching** (`d` or `--detach`) keeps it. Lift a focus that is still on with **Run
   all** or `ns pipeline focus --clear`. `ns pipeline focus a b` sets one directly, and `ns pipeline
