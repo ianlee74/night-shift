@@ -653,8 +653,8 @@ The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** an
 **Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
-next step, coming in level with the step's first output. The lower-left corner of each box shows its
-kind's icon, the same one as in the **Add** panel (↯ for a trigger, ◆ Decide, ✦ AI Work, ➤ Action,
+next step, coming in level with the step's first output. The top-right corner of each box's header shows a small
+icon for its kind, the same one as in the **Add** panel (↯ for a trigger, ◆ Decide, ✦ AI Work, ➤ Action,
 ◷ Monitor, ? Ask me, ⋈ Join, ◔ Wait); hover over it to see the kind's name. Lines are drawn so they cross as few other
 lines as they can and stay curves where possible. A line that would run through another box first
 tries a curve that bends sooner or later. If no curve misses the boxes, or if every curve would cross
@@ -2124,7 +2124,7 @@ me offering what to do, like the `stuck-prs` sample.
 
 Set **Turn off this step** in a step's inspector (`disabled: true` in the pipeline file) to
 switch it off without deleting it or its lines. On the canvas the step's outputs are blurred and
-dimmed and its header is greyed, with an **OFF** badge in its top-right corner. Hover over the
+dimmed and its header is greyed, with an **OFF** badge at the top right, just left of its kind icon. Hover over the
 badge to see whether items skip the step or wait for you there. Selecting the step shows it
 normally. Lines into and out of the step are faint but can still be selected and edited. When
 items skip the step, a dotted green **bypass** line shows where they go instead, from each step

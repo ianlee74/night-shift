@@ -3,7 +3,7 @@ import { outputsOf as engineOutputs, Step } from "../src/core/graph.js";
 import { boxes } from "../src/renderer/pages/pipeline/boxes.js";
 import { mergeDescriptions } from "../src/renderer/pages/pipeline/merge-descriptions.js";
 import { freshId, glyphOf, outputsOf as canvasOutputs, STEP_KINDS, TRIGGER_TOOL, type Pipeline } from "../src/renderer/pages/pipeline/types.js";
-import { HEAD, heightOf, ICON, ICON_PAD, ROW } from "../src/renderer/pages/pipeline/geometry.js";
+import { HEAD, heightOf, ROW } from "../src/renderer/pages/pipeline/geometry.js";
 
 /**
  * The canvas draws a port per output, so its outputsOf must match the engine's exactly: a port the
@@ -73,8 +73,8 @@ describe("canvas model", () => {
     expect(glyphOf("nope")).toEqual({ glyph: "•", label: "nope" });
   });
 
-  it("makes every box tall enough for its icon, with room under the header", () => {
-    expect(heightOf(1)).toBe(HEAD + 7 + ICON + ICON_PAD);
+  it("keeps box heights to the header and its output rows (the icon sits in the header)", () => {
+    expect(heightOf(1)).toBe(HEAD + ROW + 6);
     expect(heightOf(2)).toBe(HEAD + 2 * ROW + 6);
     expect(heightOf(4)).toBe(HEAD + 4 * ROW + 6);
   });
