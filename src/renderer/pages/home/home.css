@@ -230,6 +230,18 @@ table.stage-grid.home-grid .cell .old {
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
+/* A project's heading row in the grouped list; no hover, not clickable. */
+.ov-rows .ov-group th {
+  text-align: left;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 18px 10px 6px;
+  cursor: default;
+}
+.ov-group-name {
+  vertical-align: middle;
+}
 .ov-row {
   cursor: pointer;
   transition: background 0.6s;
