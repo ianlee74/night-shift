@@ -950,6 +950,7 @@ by the CLI) is read-only. It holds:
 - `modules/`, `transcripts/` and `workspaces/`;
 - `window-state.json`;
 - `update.json` (the app update found but not yet installed, and the one declined; main only);
+- `update-backups/` (database copies taken before each update, 10 newest; main only);
 - `install-token` (the CLI's key to the pipe);
 - `logs/`.
 
@@ -1069,6 +1070,14 @@ resolver:
   restored after a `--hidden` start); Later stores `declined` so that version doesn't prompt
   again. A downloaded update still installs silently on quit (`autoInstallOnAppQuit`), which only
   happens when a download finished.
+  Before any install the controller calls its `backup()` dependency
+  (`writeUpdateBackup`, `src/main/update-backup.ts`): `VACUUM INTO` a `.tmp` file in
+  `<home>/update-backups/`, renamed to `night-shift-v<version>-<YYYYMMDD>-<HHMMSS>.db` (UTC, `-n`
+  on a clash), then pruned to the 10 newest by the name's stamp. `start()` backs up when the
+  `backedUp` flag is false; `beforeQuit()` (called first in `before-quit`) does the same in `ready`
+  or `error` with `downloaded`, covering install on quit. A failure is logged
+  (`update backup failed: …`) and never blocks the update; the flag stays false so a later attempt
+  retries. Only `night-shift.db` is copied.
 - CI (`.github/workflows/ci.yml`): on every pull request and push to `main`, on `windows-latest`,
   in parallel jobs: `typecheck` (`npm ci`, `npm run typecheck`) and four `tests` shards
   (`npm test -- --shard=i/4`). A last `test` job, the check `main`'s ruleset requires, passes only

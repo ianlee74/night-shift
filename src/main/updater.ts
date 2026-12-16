@@ -10,6 +10,7 @@ import { UpdateController, type UpdateDeps } from "./update-state.js";
  * is on, the update downloads in the background and installs while nothing is running (checked
  * every five minutes), then restarts. When it is off, nothing downloads or installs until Update
  * Now in the title bar (or the startup prompt) is used, which installs immediately. Development
+ * Before any install (including install on quit) the database is copied to `update-backups/`.
  * builds never update (returns null). Failures (no network, no releases yet) are logged and
  * otherwise ignored.
  */

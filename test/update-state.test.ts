@@ -5,13 +5,16 @@ import type { UpdateState } from "../src/shared/update.js";
 
 type Mem = { pending?: string; declined?: string };
 
-function setup(o: { auto?: boolean | null; idle?: boolean; running?: number; confirm?: boolean; current?: string; memory?: Mem; ask?: boolean } = {}) {
+function setup(
+  o: { auto?: boolean | null; idle?: boolean; running?: number; confirm?: boolean; current?: string; memory?: Mem; ask?: boolean; backup?: () => string } = {},
+) {
+  const order: string[] = [];
   const ev = new EventEmitter();
   const u = Object.assign(ev, {
     autoDownload: true,
     checkForUpdates: vi.fn(async (): Promise<unknown> => undefined),
     downloadUpdate: vi.fn(async () => undefined),
-    quitAndInstall: vi.fn(),
+    quitAndInstall: vi.fn(() => void order.push("quitAndInstall")),
   });
   const published: UpdateState[] = [];
   let stored: Mem = { ...o.memory };
@@ -32,11 +35,18 @@ function setup(o: { auto?: boolean | null; idle?: boolean; running?: number; con
     confirm: vi.fn(async () => o.confirm ?? true),
     publish: (s: UpdateState) => void published.push(s),
     log: vi.fn(),
-    beforeInstall: vi.fn(),
+    backup: vi.fn(
+      o.backup ??
+        (() => {
+          order.push("backup");
+          return "/b/x.db";
+        }),
+    ),
+    beforeInstall: vi.fn(() => void order.push("beforeInstall")),
     installFailed: vi.fn(),
   };
   const c = new UpdateController(u, d);
-  return { c, u, d, published, ev, mem: () => stored, writes };
+  return { c, u, d, published, ev, order, mem: () => stored, writes };
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const avail = (s: ReturnType<typeof setup>) => s.ev.emit("update-available", { version: "2.0.0" });
@@ -345,5 +355,107 @@ describe("UpdateController remembered versions and the startup prompt", () => {
     await flush();
     expect(s.mem().declined).toBeUndefined();
     expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("UpdateController backups", () => {
+  const ready = (s: ReturnType<typeof setup>) => {
+    avail(s);
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+  };
+
+  it("Update Now backs up once, before beforeInstall and quitAndInstall", async () => {
+    const s = setup();
+    ready(s);
+    await s.c.install();
+    expect(s.order).toEqual(["backup", "beforeInstall", "quitAndInstall"]);
+    expect(s.c.state().phase).toBe("installing");
+  });
+
+  it("tryInstall while idle backs up first", async () => {
+    const s = setup();
+    ready(s);
+    await s.c.tryInstall();
+    expect(s.order).toEqual(["backup", "beforeInstall", "quitAndInstall"]);
+  });
+
+  it("the startup prompt's Update now backs up first", async () => {
+    const s = setup({ memory: { pending: "2.0.0" }, auto: false });
+    await s.c.check();
+    avail(s);
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    await flush();
+    await flush();
+    expect(s.order[0]).toBe("backup");
+    expect(s.d.backup).toHaveBeenCalledTimes(1);
+  });
+
+  it("a backup failure is logged and the install goes ahead", async () => {
+    const s = setup({
+      backup: () => {
+        throw new Error("disk full\nmore");
+      },
+    });
+    ready(s);
+    await s.c.install();
+    expect(s.d.log).toHaveBeenCalledWith("update backup failed: disk full");
+    expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
+    expect(s.c.state().phase).toBe("installing");
+  });
+
+  it("beforeQuit on ready backs up once; again does nothing; after start does nothing", async () => {
+    const s = setup();
+    ready(s);
+    s.c.beforeQuit();
+    s.c.beforeQuit();
+    expect(s.d.backup).toHaveBeenCalledTimes(1);
+    const t = setup();
+    ready(t);
+    await t.c.install();
+    t.c.beforeQuit();
+    expect(t.d.backup).toHaveBeenCalledTimes(1);
+  });
+
+  it("beforeQuit does nothing on none, available and downloading", async () => {
+    const s = setup();
+    s.c.beforeQuit();
+    avail(s);
+    s.c.beforeQuit();
+    const t = setup({ auto: false });
+    await t.c.check();
+    avail(t);
+    expect(t.c.state().phase).toBe("available");
+    t.c.beforeQuit();
+    expect(s.d.backup).not.toHaveBeenCalled();
+    expect(t.d.backup).not.toHaveBeenCalled();
+  });
+
+  it("beforeQuit backs up on error with downloaded", async () => {
+    const s = setup();
+    ready(s);
+    s.u.quitAndInstall.mockImplementation(() => {
+      throw new Error("x");
+    });
+    s.d.backup.mockImplementation(() => {
+      throw new Error("no");
+    });
+    await s.c.install();
+    expect(s.c.state()).toMatchObject({ phase: "error", downloaded: true });
+    s.d.backup.mockImplementation(() => "/b/y.db");
+    s.c.beforeQuit();
+    expect(s.d.backup).toHaveBeenCalledTimes(2);
+  });
+
+  it("after a failed backup, beforeQuit tries again", () => {
+    const s = setup();
+    ready(s);
+    s.d.backup.mockImplementationOnce(() => {
+      throw new Error("no");
+    });
+    s.c.beforeQuit();
+    s.c.beforeQuit();
+    expect(s.d.backup).toHaveBeenCalledTimes(2);
+    s.c.beforeQuit();
+    expect(s.d.backup).toHaveBeenCalledTimes(2);
   });
 });

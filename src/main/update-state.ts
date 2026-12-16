@@ -30,6 +30,8 @@ export interface UpdateDeps {
   confirm(running: RunningStep[]): Promise<boolean>;
   publish(state: UpdateState): void;
   log(m: string): void;
+  /** Saves a copy of the database before an update installs; returns the file's path. May throw. */
+  backup(): string;
   /** Called just before the installer starts, so nothing can cancel the quit. */
   beforeInstall(): void;
   /** Called when the installer didn't start. */
@@ -56,6 +58,7 @@ export class UpdateController {
   private inflight: Promise<CheckResult> | null = null;
   private checking = false;
   private outcome: CheckResult | null = null;
+  private backedUp = false;
 
   constructor(
     private u: UpdaterLike,
@@ -255,8 +258,26 @@ export class UpdateController {
     }
   }
 
+  /** Saves a copy of the database; a failure is logged and never stops the update. */
+  private takeBackup() {
+    try {
+      this.d.log(`update backup saved: ${this.d.backup()}`);
+      this.backedUp = true;
+    } catch (e) {
+      this.d.log(`update backup failed: ${msg(e)}`);
+    }
+  }
+
+  /** Called when Night Shift is about to quit: a downloaded update installs on quit, so back up first. */
+  beforeQuit() {
+    const s = this.s;
+    if (this.backedUp) return;
+    if (s.phase === "ready" || (s.phase === "error" && s.downloaded)) this.takeBackup();
+  }
+
   private start(version: string) {
     if (this.s.phase === "installing") return;
+    if (!this.backedUp) this.takeBackup();
     this.d.beforeInstall();
     this.set({ phase: "installing", version });
     try {
