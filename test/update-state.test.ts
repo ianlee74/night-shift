@@ -459,3 +459,45 @@ describe("UpdateController backups", () => {
     expect(s.d.backup).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("UpdateController updateNow (Settings → About)", () => {
+  it("up to date: returns the check result and installs nothing", async () => {
+    const s = setup();
+    s.u.checkForUpdates.mockImplementationOnce(async () => void s.ev.emit("update-not-available", {}));
+    expect(await s.c.updateNow()).toEqual({ result: "up-to-date", current: "1.0.0" });
+    expect(s.u.downloadUpdate).not.toHaveBeenCalled();
+    expect(s.u.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it("a newer version with auto off downloads and installs without asking when nothing runs", async () => {
+    const s = setup({ auto: false });
+    s.u.checkForUpdates.mockImplementationOnce(async () => void avail(s));
+    expect(await s.c.updateNow()).toEqual({ result: "updating", version: "2.0.0" });
+    expect(s.d.confirm).not.toHaveBeenCalled();
+    expect(s.u.downloadUpdate).toHaveBeenCalled();
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
+  });
+
+  it("already downloaded: installs at once", async () => {
+    const s = setup();
+    avail(s);
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    expect(await s.c.updateNow()).toEqual({ result: "updating", version: "2.0.0" });
+    expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
+  });
+
+  it("steps running and the confirm declined: cancelled, nothing installs", async () => {
+    const s = setup({ auto: false, running: 1, confirm: false });
+    s.u.checkForUpdates.mockImplementationOnce(async () => void avail(s));
+    expect(await s.c.updateNow()).toEqual({ result: "cancelled", version: "2.0.0" });
+    expect(s.d.confirm).toHaveBeenCalled();
+    expect(s.c.state()).toEqual({ phase: "available", version: "2.0.0" });
+  });
+
+  it("a failed check returns the error", async () => {
+    const s = setup();
+    s.u.checkForUpdates.mockImplementationOnce(async () => void s.ev.emit("error", new Error("offline")));
+    expect(await s.c.updateNow()).toEqual({ result: "error", message: "offline" });
+  });
+});

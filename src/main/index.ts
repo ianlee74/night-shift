@@ -380,6 +380,7 @@ app.whenReady().then(() => {
     if (op === "state") return updates?.state() ?? { phase: "none" };
     if (op === "install") return updates?.install() ?? { phase: "none" };
     if (op === "check") return updates?.check({ manual: true }) ?? { result: "unavailable" };
+    if (op === "update-now") return updates?.updateNow() ?? { result: "unavailable" };
     return null;
   });
   ipcMain.handle("ns:call", (e, cmd: unknown, args: unknown) => {

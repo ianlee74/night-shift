@@ -3,14 +3,14 @@ import electronUpdater from "electron-updater";
 import { UpdateController, type UpdateDeps } from "./update-state.js";
 
 /**
- * Updates: the installed app checks the release feed 5 seconds after it starts and every six
- * hours, whether or not **Update automatically** is on (Settings → App has a Check for updates
- * button for a check on demand). A found version is remembered in `update.json`; if Night Shift
+ * Updates: the installed app checks the release feed 5 seconds after it starts and every
+ * hour, whether or not **Update automatically** is on (Settings → App has Check for updates, and
+ * About has Update now, which checks and installs straight away). A found version is remembered in `update.json`; if Night Shift
  * quits before installing it, the next start asks Update now or Later. When Update automatically
  * is on, the update downloads in the background and installs while nothing is running (checked
  * every five minutes), then restarts. When it is off, nothing downloads or installs until Update
- * Now in the title bar (or the startup prompt) is used, which installs immediately. Development
- * Before any install (including install on quit) the database is copied to `update-backups/`.
+ * Now in the title bar (or the startup prompt) is used, which installs immediately. Before any
+ * install (including install on quit) the database is copied to `update-backups/`. Development
  * builds never update (returns null). Failures (no network, no releases yet) are logged and
  * otherwise ignored.
  */
@@ -26,7 +26,7 @@ export function startUpdater(o: UpdateDeps): UpdateController | null {
     if (r.result === "error" && /engine isn't ready/.test(r.message)) setTimeout(() => void first(), 30_000).unref?.();
   };
   setTimeout(() => void first(), 5_000).unref?.();
-  setInterval(() => void c.check(), 6 * 3600_000).unref?.();
+  setInterval(() => void c.check(), 3600_000).unref?.();
   setInterval(() => void c.tryInstall(), 5 * 60_000).unref?.();
   return c;
 }

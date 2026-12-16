@@ -40,7 +40,7 @@ sentences back in the README, user guide, QUICKSTART, SECURITY.md and website no
    submits the release to winget. If winget fails, check winget-pkgs for an open PR for that version
    (a re-run can open a duplicate), then re-run just that job.
 
-Installed apps pick a release up within about 6 hours.
+Installed apps pick a release up within about an hour (or at once with Settings → About → **Update now**).
 
 **If something fails.** A failed Release now publishes nothing: fix it on `main`, and the merge
 starts a new release. If Publish failed before committing the version, re-run it (only while `main`

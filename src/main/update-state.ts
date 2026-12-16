@@ -1,5 +1,5 @@
 import { compareVersions } from "../shared/release.js";
-import type { CheckResult, UpdateState } from "../shared/update.js";
+import type { CheckResult, UpdateNowResult, UpdateState } from "../shared/update.js";
 
 /** The part of electron-updater's `autoUpdater` the controller uses (injected, so tests need no Electron). */
 export interface UpdaterLike {
@@ -230,6 +230,16 @@ export class UpdateController {
     if (running.length && !(await this.d.confirm(running))) return this.s;
     this.installConfirmed();
     return this.s;
+  }
+
+  /** Settings' Update now: check the feed, and when a newer version is found update to it straight away. */
+  async updateNow(): Promise<UpdateNowResult> {
+    const r = await this.check({ manual: true });
+    if (r.result !== "available") return r;
+    const s = await this.install();
+    if (s.phase === "installing" || (s.phase === "downloading" && s.installAfter)) return { result: "updating", version: s.version };
+    if (s.phase === "error") return { result: "error", message: s.message };
+    return { result: "cancelled", version: r.version };
   }
 
   /** Update now, already confirmed: install if downloaded, else download then install. */

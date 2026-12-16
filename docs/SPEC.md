@@ -1058,12 +1058,14 @@ resolver:
   - `LICENSE.txt` and `THIRD-PARTY-NOTICES.md` go in `resources` through `extraResources`. `npm run notices` generates the notices from `package-lock.json` and `node_modules`; `test/third-party-notices.test.ts` fails when they are stale.
 - The updater (`UpdateController`, `src/main/update-state.ts`) always checks the GitHub release
   feed (`ianlee74/night-shift`): 5 s after start (retried every 30 s while the engine can't say
-  whether `update.auto` is on) and every 6 hours. `check()` returns a `CheckResult`
+  whether `update.auto` is on) and every hour. `check()` returns a `CheckResult`
   (`up-to-date` / `available` / `error` / `unavailable`) taken from the updater's events, shares
   one in-flight check, and skips the feed while downloading or installing. Background errors are
   only logged. `update.auto` gates the background download and the idle
   install (only when nothing is running). Update Now in the title bar runs
   `quitAndInstall(silent, runAfter)` right away, after a confirm when steps are running.
+  Settings → About's Update now (`ns:update` `update-now`, `updateNow()`) checks, then does the
+  same as Update Now when a newer version is found, and returns an `UpdateNowResult`.
   A found version is remembered as `pending` in `update.json` (dropped on `update-not-available`
   or once the running version is not older). If it is still pending at the next start, the first
   `update-available` shows the startup prompt (Update now / Later, waiting for the window to be
@@ -1163,7 +1165,7 @@ resolver:
   it. electron-builder takes the version from `package.json`, which Build installer sets to the
   planned version before building.
 - The local scripts (`npm run dist`) keep `--publish never`.
-- A published release reaches installed apps through the updater above within about 6 hours.
+- A published release reaches installed apps through the updater above within about an hour.
   Builds at `2.0.0-dev.*` use electron-updater's `dev` channel and never see a plain release, so the
   first release must be installed by hand.
 - Releases are unsigned until signing is set up (see above), so SmartScreen warns about them. Once

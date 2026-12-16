@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { SETTINGS_TABS } from "../../shared/nav";
 import type { AppStatus } from "../../shared/protocol";
-import type { CheckResult } from "../../shared/update";
+import type { CheckResult, UpdateNowResult } from "../../shared/update";
 import { Err, Field, Tabs, Toggle } from "../components";
 import { call, useAction, useCall, useNav } from "../lib";
 import { getTheme, setTheme, type Theme } from "../theme";
@@ -109,7 +109,45 @@ function AppTab({ status }: { status: AppStatus | null }) {
               {status.electron ? ` · Electron ${status.electron}` : ""}
             </dd>
           </dl>
+          <UpdateNow />
         </section>
+      )}
+    </div>
+  );
+}
+
+/** About's Update now: checks the feed and, when a newer version is found, updates to it straight away. */
+function UpdateNow() {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ text: string; error?: boolean } | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setSaid(null);
+    let r: UpdateNowResult | null | undefined;
+    try {
+      r = await window.nightShift.update?.("update-now");
+    } catch (e) {
+      r = { result: "error", message: String((e as Error)?.message ?? e) };
+    }
+    setBusy(false);
+    if (r?.result === "up-to-date") setSaid({ text: "Night Shift is up to date." });
+    else if (r?.result === "updating") setSaid({ text: `Updating to version ${r.version}. Night Shift restarts when it's installed.` });
+    else if (r?.result === "cancelled") setSaid({ text: `Version ${r.version} wasn't installed. Press Update Now in the title bar when you're ready.` });
+    else if (r?.result === "available") setSaid({ text: `Version ${r.version} is available. Press Update Now in the title bar to install it.` });
+    else if (r?.result === "error") setSaid({ text: `Couldn't update: ${r.message}`, error: true });
+    else setSaid({ text: "Updates work only in the installed app." });
+  };
+  return (
+    <div className="row" style={{ marginTop: 8 }}>
+      <button disabled={busy} onClick={() => void run()} data-testid="update-now-settings">
+        {busy ? "Checking…" : "Update now"}
+      </button>
+      {said ? (
+        <span className={said.error ? "bad small" : "dim small"} data-testid="update-now-result">
+          {said.text}
+        </span>
+      ) : (
+        <span className="dim small">Checks for a newer version and, if there is one, installs it and restarts Night Shift.</span>
       )}
     </div>
   );

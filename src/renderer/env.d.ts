@@ -1,5 +1,5 @@
 import type { CallResult } from "../shared/protocol";
-import type { CheckResult, UpdateState } from "../shared/update";
+import type { CheckResult, UpdateNowResult, UpdateState } from "../shared/update";
 
 export type { UpdateState };
 
@@ -11,6 +11,7 @@ declare global {
       window(op: "minimize" | "maximize" | "close" | "state"): Promise<{ maximized: boolean; fullScreen: boolean } | null>;
       update?(op: "state" | "install"): Promise<UpdateState | null>;
       update?(op: "check"): Promise<CheckResult | null>;
+      update?(op: "update-now"): Promise<UpdateNowResult | null>;
       platform: string;
     };
   }
