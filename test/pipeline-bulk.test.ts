@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { countLabel, pausable, runBulk, stoppable, type BulkRow } from "../src/renderer/pages/home/bulk";
+import { countLabel, pausable, runBulk, stoppable, type BulkRow } from "../src/renderer/pages/home/bulk.js";
 
 const row = (id: string, o: Partial<BulkRow> = {}): BulkRow => ({ id, name: `Name ${id}`, running: true, ...o });
 const rows = [
@@ -38,7 +38,7 @@ describe("runBulk", () => {
     const seen: string[] = [];
     const list = [row("a"), row("b"), row("c")];
     await expect(
-      runBulk(list, "stop", async (id) => {
+      runBulk(list, "stop", async (id: string) => {
         seen.push(id);
         if (id === "b") throw new Error("Unknown pipeline");
       }),
