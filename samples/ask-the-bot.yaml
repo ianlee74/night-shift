@@ -48,9 +48,12 @@ pipelines:
       ticket waits for your OK first. On a public repo, issues opened by people who can't write to it
       are skipped unless someone who can labels them "needs-triage"; change "From people who can't
       write to the repo" on the GitHub trigger to ask you first or to take them.
+    requirements:
+      - { connector: "${github}", repo: "${app_a}", label: needs-triage, color: fbca04, description: New issues with this label come in to the bot for checking }
+      - { connector: "${github}", repo: "${app_a}", label: backlog, color: c5def5, description: Reports put on the backlog instead of being fixed now }
     triggers:
-      - { id: slack, name: "Slack ${channel}", kind: connector, connector: "${slack}", query: { channels: ["${channel}"] }, x: 0, y: 220 }
-      - { id: issues, name: New App A issues, kind: connector, connector: "${github}", query: { search: "repo:${app_a} label:needs-triage" }, x: 0, y: 760 }
+      - { id: slack, name: "Slack ${channel}", description: "Listens to the chosen Slack channel and takes in each message people post there, so asking the bot is just writing in the channel.", kind: connector, connector: "${slack}", query: { channels: ["${channel}"] }, x: 0, y: 220 }
+      - { id: issues, name: New App A issues, description: "Watches App A's open issues labelled needs-triage and takes each one in to be checked for duplicates and then fixed or put on the backlog.", kind: connector, connector: "${github}", query: { search: "repo:${app_a} label:needs-triage" }, x: 0, y: 760 }
     steps:
       - id: what
         name: What is it?
@@ -63,7 +66,7 @@ pipelines:
         y: 220
       - id: punchline
         name: Write the joke
-        description: AI writes a short, friendly joke for the request.
+        description: AI writes a short, friendly joke for the request and keeps it as the joke field, ready for you to approve.
         kind: build
         mode: text
         prompt: "Write a short, friendly joke for this request: {{body}}"
@@ -72,7 +75,7 @@ pipelines:
         y: 0
       - id: ok-joke
         name: Reply with this joke?
-        description: Shows you the joke and waits for your OK before it is sent.
+        description: Shows you the joke and waits for your OK before it is sent as a reply in Slack.
         kind: ask
         question: "Reply with this joke?\n\n{{joke}}"
         outputs: [send, drop]
@@ -80,7 +83,7 @@ pipelines:
         y: 0
       - id: tell-joke
         name: Reply with the joke
-        description: Posts the joke as a reply where the question was asked.
+        description: Posts the approved joke as a reply in Slack, in the place where the question was asked, to the person who asked.
         kind: action
         function: reply-to-source
         input: { text: "{{joke}}" }
@@ -88,7 +91,7 @@ pipelines:
         y: 0
       - id: ok-sorry
         name: Send the sorry?
-        description: Waits for your OK before the bot says it can't help.
+        description: Stops and waits for your OK before the bot tells the person it doesn't know what to do with their message.
         kind: ask
         question: "Send the 'sorry'?"
         outputs: [send, drop]
@@ -154,14 +157,14 @@ pipelines:
         y: 240
       - id: push
         name: Push the branch
-        description: Pushes the approved branch to the repo.
+        description: Pushes the branch you approved to App A's repo, so the pull request has something to open from.
         kind: action
         function: git-push
         x: 1680
         y: 240
       - id: open-pr
         name: Open the PR
-        description: Opens a pull request for the pushed branch.
+        description: Opens a pull request in App A for the pushed branch, with the agent's summary of the change as its text.
         kind: action
         connector: "${github}"
         tool: create_pr
@@ -171,7 +174,7 @@ pipelines:
         y: 240
       - id: tell-pr
         name: Tell them
-        description: Replies with a link to the new pull request.
+        description: Replies where the report came from with a link to the new pull request, so the reporter can follow the fix.
         kind: action
         function: reply-to-source
         input: { text: "I'm on it: {{pr_url}}" }
@@ -179,7 +182,7 @@ pipelines:
         y: 240
       - id: ok-backlog
         name: File it on the backlog?
-        description: Waits for your OK before a backlog ticket is created.
+        description: Stops and waits for your OK before a backlog ticket is created in App A for this lower-severity report.
         kind: ask
         question: "File it on the backlog?\n\n{{title}}\nSeverity: {{severity}}"
         outputs: [file, drop]
@@ -197,7 +200,7 @@ pipelines:
         y: 500
       - id: tell-backlog
         name: Tell them
-        description: Replies with a link to the new ticket.
+        description: Replies where the report came from with a link to the new ticket, so the reporter knows where it went.
         kind: action
         function: reply-to-source
         input: { text: "Thanks! It's on the backlog: {{issue_url}}" }
@@ -205,7 +208,7 @@ pipelines:
         y: 500
       - id: ok-app-b
         name: File it in App B?
-        description: Waits for your OK before a ticket is created in App B.
+        description: Stops and waits for your OK before a ticket about the other app is created in App B's repo.
         kind: ask
         question: "File it in App B?\n\n{{title}}"
         outputs: [file, drop]
@@ -213,7 +216,7 @@ pipelines:
         y: 360
       - id: app-b-ticket
         name: App B ticket
-        description: Creates an issue in App B from the report.
+        description: Creates an issue in App B's repo from the report, with a link back to where it was reported.
         kind: action
         connector: "${github}"
         tool: create_issue
@@ -240,7 +243,7 @@ pipelines:
         y: 700
       - id: merge-dup
         name: Note it on the original
-        description: Comments on the original issue that it was reported again.
+        description: Comments on the original issue that it was reported again, with the new report's text, so nothing is lost.
         kind: action
         connector: "${github}"
         tool: comment
@@ -249,7 +252,7 @@ pipelines:
         y: 700
       - id: point-dup
         name: Point to the original
-        description: Replies on the duplicate with a link to the original issue.
+        description: Replies on the duplicate issue with a link to the original one, so the reporter can find it.
         kind: action
         function: reply-to-source
         input: { text: "Duplicate of {{duplicate_of}}." }
@@ -257,7 +260,7 @@ pipelines:
         y: 700
       - id: close-dup
         name: Close the duplicate
-        description: Closes the duplicate issue as not planned.
+        description: Closes the duplicate issue as not planned, once the original has been noted and pointed to.
         kind: action
         connector: "${github}"
         tool: close_issue
@@ -274,7 +277,7 @@ pipelines:
         y: 840
       - id: tell-dup
         name: Already reported
-        description: Replies with a link to the issue that already covers it.
+        description: Replies in Slack with a link to the issue that already covers the report, so the person needn't wait for a fix.
         kind: action
         function: reply-to-source
         input: { text: "Thanks! That's already reported: {{duplicate_of}}" }

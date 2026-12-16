@@ -129,7 +129,8 @@ describe("design a pipeline", () => {
     const { overview, parts } = catalogParts();
     expect(overview).toContain("## The pipeline file");
     expect(overview.length).toBeLessThan(20_000);
-    for (const [name, part] of parts) expect(part.length, name).toBeLessThan(20_000);
+    // A sample's part is its whole file, now with a description on every trigger and step and its declared requirements.
+    for (const [name, part] of parts) expect(part.length, name).toBeLessThan(25_000);
     const { SAMPLES } = await import("../src/core/samples.js");
     for (const name of ["slack", "github", ...SAMPLES.map((x) => x.id)]) expect(parts.has(name), name).toBe(true);
 

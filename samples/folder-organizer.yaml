@@ -16,7 +16,7 @@ pipelines:
     name: Folder organizer
     description: AI chooses a destination from each file's details. Clear matches move automatically; uncertain files wait for your choice.
     triggers:
-      - { id: files, name: New files, kind: connector, connector: organizer-folder, query: { include: ["*"] }, x: 0, y: 160 }
+      - { id: files, name: New files, description: "Watches the chosen folder and takes in each file that appears at its top level, so the AI can decide where it belongs.", kind: connector, connector: organizer-folder, query: { include: ["*"] }, x: 0, y: 160 }
     steps:
       - id: sort
         name: Decide where it belongs
@@ -27,20 +27,20 @@ pipelines:
         outputs: [documents, spreadsheets, notes, uncertain]
         x: 240
         y: 160
-      - { id: documents, name: Move to Documents, description: "Moves the file into the Documents folder.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Documents/{{data.path}}", overwrite: false }, x: 500, y: -80 }
-      - { id: spreadsheets, name: Move to Spreadsheets, description: "Moves the file into the Spreadsheets folder.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Spreadsheets/{{data.path}}", overwrite: false }, x: 500, y: 40 }
-      - { id: notes, name: Move to Notes, description: "Moves the file into the Notes folder.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Notes/{{data.path}}", overwrite: false }, x: 500, y: 160 }
+      - { id: documents, name: Move to Documents, description: "Moves the file into the Documents folder inside the watched folder, because the AI was sure it is a document. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Documents/{{data.path}}", overwrite: false }, x: 500, y: -80 }
+      - { id: spreadsheets, name: Move to Spreadsheets, description: "Moves the file into the Spreadsheets folder inside the watched folder, because the AI was sure it is tabular data. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Spreadsheets/{{data.path}}", overwrite: false }, x: 500, y: 40 }
+      - { id: notes, name: Move to Notes, description: "Moves the file into the Notes folder inside the watched folder, because the AI was sure it is a short note. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Notes/{{data.path}}", overwrite: false }, x: 500, y: 160 }
       - id: ask
         name: Where should this go?
-        description: Asks you where an uncertain file belongs.
+        description: Stops and asks you where a file belongs when the AI wasn't sure, offering Documents, Spreadsheets, Notes, or leaving it.
         kind: ask
         question: "I'm unsure where {{title}} belongs. Where should I put it?"
         outputs: [documents, spreadsheets, notes, leave]
         x: 500
         y: 320
-      - { id: manual-documents, name: Move to Documents, description: "Moves the file into Documents, as you chose.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Documents/{{data.path}}", overwrite: false }, x: 760, y: 260 }
-      - { id: manual-spreadsheets, name: Move to Spreadsheets, description: "Moves the file into Spreadsheets, as you chose.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Spreadsheets/{{data.path}}", overwrite: false }, x: 760, y: 380 }
-      - { id: manual-notes, name: Move to Notes, description: "Moves the file into Notes, as you chose.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Notes/{{data.path}}", overwrite: false }, x: 760, y: 500 }
+      - { id: manual-documents, name: Move to Documents, description: "Moves the file into the Documents folder because you chose it when the AI was unsure. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Documents/{{data.path}}", overwrite: false }, x: 760, y: 260 }
+      - { id: manual-spreadsheets, name: Move to Spreadsheets, description: "Moves the file into the Spreadsheets folder because you chose it when the AI was unsure. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Spreadsheets/{{data.path}}", overwrite: false }, x: 760, y: 380 }
+      - { id: manual-notes, name: Move to Notes, description: "Moves the file into the Notes folder because you chose it when the AI was unsure. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Notes/{{data.path}}", overwrite: false }, x: 760, y: 500 }
     edges:
       - { from: files, to: sort }
       - { from: sort, output: documents, to: documents }

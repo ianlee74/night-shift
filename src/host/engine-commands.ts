@@ -26,6 +26,11 @@ import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
 import type { ProjectLogEntry } from "../shared/ui.js";
 import { fillSample, SAMPLE_GROUPS, SAMPLES } from "../core/samples.js";
+import { sampleRequirements } from "../core/sample-requirements.js";
+import type { SampleCodeHostNeed } from "../shared/samples.js";
+
+/** Each sample's labels and issue types, worked out the first time it is listed. */
+const sampleCodeHost = new Map<string, SampleCodeHostNeed[]>();
 import { ExportRefused, ProjectFileError, exportProject, planImport, rewriteImport, type Need } from "../core/project-export.js";
 import { atLeast } from "../core/projects.js";
 import { IconError, iconFromInput, iconOf, toDataUrl, type ProjectIcon } from "../core/project-icon.js";
@@ -1719,8 +1724,14 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "example.list": {
       access: "read",
-      summary: "Sample pipelines to start from: {id, title, description, team, order, advanced, needs, inputs (the questions each asks), yaml, group?}. Add one with example.add; example.groups describes the groups.",
-      run: (): SampleInfo[] => SAMPLES.map(({ id, title, description, team, order, advanced, needs, inputs, yaml, group }) => ({ id, title, description, team, order, advanced, needs, inputs, yaml, ...(group ? { group } : {}) })),
+      summary: "Sample pipelines to start from: {id, title, description, team, order, advanced, needs, inputs (the questions each asks), yaml, codeHost (the labels and issue types it needs on the repo, each with what it is for), group?}. Add one with example.add; example.groups describes the groups.",
+      run: (): SampleInfo[] =>
+        SAMPLES.map((s) => {
+          const { id, title, description, team, order, advanced, needs, inputs, yaml, group } = s;
+          let codeHost = sampleCodeHost.get(id);
+          if (!codeHost) sampleCodeHost.set(id, (codeHost = sampleRequirements(s)));
+          return { id, title, description, team, order, advanced, needs, inputs, yaml, codeHost, ...(group ? { group } : {}) };
+        }),
     },
     "example.groups": {
       access: "read",

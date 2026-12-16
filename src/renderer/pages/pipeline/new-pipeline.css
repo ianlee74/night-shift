@@ -74,8 +74,17 @@
 }
 .np-pv-box .gc {
   overflow: hidden;
-  pointer-events: none;
   border: 0;
+}
+.np-pv-box.pan {
+  cursor: grab;
+  touch-action: none;
+}
+.np-pv-box.pan.dragging {
+  cursor: grabbing;
+}
+.np-pv-box:focus-visible {
+  outline: 2px solid var(--accent);
 }
 .np-pv-box.tiny .gc-sub,
 .np-pv-box.tiny .gc-port-label {
@@ -258,19 +267,12 @@
   align-items: center;
   gap: 10px;
 }
-.np-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.np-reqs h4 {
+  margin: 10px 0 4px;
 }
-.np-step {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 2px 8px;
-  font-size: 12px;
-}
-.np-step.trig {
-  border-color: var(--accent);
+.np-reqs ul {
+  margin: 0 0 6px;
+  padding-left: 20px;
 }
 .np-cart-on {
   gap: 8px;

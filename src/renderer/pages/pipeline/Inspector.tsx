@@ -907,6 +907,9 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
         <Field label="Name">
           <input value={t.name ?? ""} placeholder={t.id} onChange={(e) => set({ name: e.target.value || undefined })} data-testid="trigger-name" />
         </Field>
+        <Field label="Description" help="Shown when you hover over the trigger on the canvas.">
+          <textarea rows={2} maxLength={500} value={t.description ?? ""} onChange={(e) => set({ description: e.target.value || undefined })} data-testid="trigger-description" />
+        </Field>
         <Field label="Id" help="Items' source field and rules like source == '…' use it; renaming it moves its lines with it.">
           <IdInput value={t.id} onRename={onRename} />
         </Field>

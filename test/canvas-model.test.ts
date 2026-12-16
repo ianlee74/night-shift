@@ -48,8 +48,9 @@ describe("canvas model", () => {
     } as unknown as Pipeline;
     const b = boxes(p);
     expect(b.find((x) => x.id === "a")!.description).toBe("Asks you.");
-    expect(b.find((x) => x.id === "b")!.description).toBeUndefined();
-    expect(b.find((x) => x.id === "t")!.description).toBeUndefined();
+    // Without one, a step or trigger shows text written from its settings.
+    expect(b.find((x) => x.id === "b")!.description).toContain("Waits for side-by-side branches");
+    expect(b.find((x) => x.id === "t")!.description).toContain("Watches");
   });
 
   it("gives every box the Add panel's glyph for its kind, triggers ↯, and markers none", () => {

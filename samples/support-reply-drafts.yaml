@@ -22,11 +22,11 @@ pipelines:
       Each open ticket gets a drafted reply. Nothing reaches the customer, and no note is added,
       until you choose Send or Note.
     triggers:
-      - { id: tickets, name: Open tickets, kind: connector, connector: "${helpdesk}", query: { search: "${search}" }, x: 0, y: 0 }
+      - { id: tickets, name: Open tickets, description: "Watches the help desk for tickets matching the search and takes in each one so a reply can be drafted for it.", kind: connector, connector: "${helpdesk}", query: { search: "${search}" }, x: 0, y: 0 }
     steps:
       - id: draft
         name: Draft a reply
-        description: AI reads the ticket and drafts a friendly, concise reply.
+        description: AI reads the ticket, its earlier replies and the customer if it helps, and drafts a friendly, concise reply.
         kind: build
         mode: text
         grants: [{ connector: "${helpdesk}" }]
@@ -44,7 +44,7 @@ pipelines:
         y: 0
       - id: send-reply
         name: Reply to the customer
-        description: Sends the draft to the customer as a public reply.
+        description: Sends the draft you approved to the customer as a public reply on the ticket. Nothing is sent before you choose.
         kind: action
         function: reply-to-source
         input: { text: "{{draft}}" }
@@ -52,7 +52,7 @@ pipelines:
         y: -60
       - id: add-note
         name: Add a private note
-        description: Saves the draft on the ticket as a private note.
+        description: Saves the draft on the ticket as a private note, visible to your team only, so an agent can edit it before replying.
         kind: action
         connector: "${helpdesk}"
         tool: add_note

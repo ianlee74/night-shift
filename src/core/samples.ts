@@ -161,6 +161,10 @@ export function checkAnswers(sample: Sample, answers: Record<string, unknown>): 
 const PLACEHOLDER = /\$\{([A-Za-z][\w-]*)\}/g;
 
 /** Fills `${id}` in every string of a parsed document. A string that is only a placeholder becomes the answer itself. */
+export function fillPlaceholders(v: unknown, values: Record<string, unknown>): unknown {
+  return substitute(v, values);
+}
+
 function substitute(v: unknown, values: Record<string, unknown>): unknown {
   if (typeof v === "string") {
     const whole = /^\$\{([A-Za-z][\w-]*)\}$/.exec(v);

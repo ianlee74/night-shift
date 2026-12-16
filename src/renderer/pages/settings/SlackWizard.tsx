@@ -3,7 +3,7 @@ import { Err, Field } from "../../components";
 import { call, cls, copy, useNav } from "../../lib";
 import { explainSlackError, tokenProblem } from "../../../shared/slack-setup";
 import type { SlackChannel } from "./shared";
-import { WizardShell } from "./wizard/Frame";
+import { WizardCancel, WizardShell } from "./wizard/Frame";
 
 /**
  * Setting up Slack, one step at a time, for someone who has never made a Slack app: what Night
@@ -141,6 +141,7 @@ export function SlackWizard({ existing, taken, startMode = "notices", onClose, o
               </p>
             )}
             <div className="wizard-nav">
+              <WizardCancel />
               <span className="grow" />
               {mode === "full" && <button onClick={() => (onDone(id), nav.go("pipelines"))}>Go to Pipelines</button>}
               <button className="primary" onClick={() => onDone(id)}>
@@ -167,6 +168,7 @@ function Nav({ onBack, onNext, nextLabel = "Next", nextDisabled, busy }: { onBac
           ← Back
         </button>
       )}
+      <WizardCancel />
       <span className="grow" />
       <button className="primary" disabled={nextDisabled || busy} onClick={onNext}>
         {busy ? "Checking…" : nextLabel}
@@ -355,6 +357,7 @@ function LiveStep({ id, onBack, onNext, onSkip, turnOn }: { id: string; onBack()
         <button className="ghost" onClick={onBack}>
           ← Back
         </button>
+        <WizardCancel />
         <span className="grow" />
         <button disabled={busy} onClick={() => void onSkip()}>
           Skip this

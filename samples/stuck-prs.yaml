@@ -25,6 +25,7 @@ pipelines:
     triggers:
       - id: morning
         name: Weekday mornings
+        description: At 09:00 on weekdays, lists the repo's open pull requests and takes in each one that has merge conflicts, at most once a day.
         kind: schedule
         at: ["09:00"]
         days: [mon, tue, wed, thu, fri]

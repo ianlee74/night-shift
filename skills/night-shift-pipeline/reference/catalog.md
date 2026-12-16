@@ -57,6 +57,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 ### Trigger
 - `id` (Id; text; required): (no description)
 - `name` (Name; text): (no description)
+- `description` (Description; text (can be long)): What the trigger watches for and why, in a sentence or two; shown when you hover over it on the canvas.
 - `kind` (Kind; one of `"connector"` (connector), `"schedule"` (schedule); required): (no description)
 - `connector` (Connector; text): (no description)
 - `query` (Query; any value): (no description)
@@ -695,11 +696,11 @@ pipelines:
       New files in the folder get a five-point summary. Nothing is written until you say Save: then
       the summary goes next to the file, as its name plus .summary.md.
     triggers:
-      - { id: files, name: New files, kind: connector, connector: summaries-folder, x: 0, y: 0 }
+      - { id: files, name: New files, description: "Watches the chosen folder, ignoring the summary files this pipeline writes, and takes in each file that appears so it can be summarized.", kind: connector, connector: summaries-folder, x: 0, y: 0 }
     steps:
       - id: summarize
         name: Summarize
-        description: Reads the new file and writes a five-point summary of it.
+        description: AI reads the new file, or reads it from the folder when it is cut off, and writes a five-point summary of it.
         kind: build
         mode: text
         grants: [{ connector: summaries-folder }]
@@ -758,7 +759,7 @@ pipelines:
     name: Folder organizer
     description: AI chooses a destination from each file's details. Clear matches move automatically; uncertain files wait for your choice.
     triggers:
-      - { id: files, name: New files, kind: connector, connector: organizer-folder, query: { include: ["*"] }, x: 0, y: 160 }
+      - { id: files, name: New files, description: "Watches the chosen folder and takes in each file that appears at its top level, so the AI can decide where it belongs.", kind: connector, connector: organizer-folder, query: { include: ["*"] }, x: 0, y: 160 }
     steps:
       - id: sort
         name: Decide where it belongs
@@ -769,20 +770,20 @@ pipelines:
         outputs: [documents, spreadsheets, notes, uncertain]
         x: 240
         y: 160
-      - { id: documents, name: Move to Documents, description: "Moves the file into the Documents folder.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Documents/{{data.path}}", overwrite: false }, x: 500, y: -80 }
-      - { id: spreadsheets, name: Move to Spreadsheets, description: "Moves the file into the Spreadsheets folder.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Spreadsheets/{{data.path}}", overwrite: false }, x: 500, y: 40 }
-      - { id: notes, name: Move to Notes, description: "Moves the file into the Notes folder.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Notes/{{data.path}}", overwrite: false }, x: 500, y: 160 }
+      - { id: documents, name: Move to Documents, description: "Moves the file into the Documents folder inside the watched folder, because the AI was sure it is a document. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Documents/{{data.path}}", overwrite: false }, x: 500, y: -80 }
+      - { id: spreadsheets, name: Move to Spreadsheets, description: "Moves the file into the Spreadsheets folder inside the watched folder, because the AI was sure it is tabular data. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Spreadsheets/{{data.path}}", overwrite: false }, x: 500, y: 40 }
+      - { id: notes, name: Move to Notes, description: "Moves the file into the Notes folder inside the watched folder, because the AI was sure it is a short note. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Notes/{{data.path}}", overwrite: false }, x: 500, y: 160 }
       - id: ask
         name: Where should this go?
-        description: Asks you where an uncertain file belongs.
+        description: Stops and asks you where a file belongs when the AI wasn't sure, offering Documents, Spreadsheets, Notes, or leaving it.
         kind: ask
         question: "I'm unsure where {{title}} belongs. Where should I put it?"
         outputs: [documents, spreadsheets, notes, leave]
         x: 500
         y: 320
-      - { id: manual-documents, name: Move to Documents, description: "Moves the file into Documents, as you chose.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Documents/{{data.path}}", overwrite: false }, x: 760, y: 260 }
-      - { id: manual-spreadsheets, name: Move to Spreadsheets, description: "Moves the file into Spreadsheets, as you chose.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Spreadsheets/{{data.path}}", overwrite: false }, x: 760, y: 380 }
-      - { id: manual-notes, name: Move to Notes, description: "Moves the file into Notes, as you chose.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Notes/{{data.path}}", overwrite: false }, x: 760, y: 500 }
+      - { id: manual-documents, name: Move to Documents, description: "Moves the file into the Documents folder because you chose it when the AI was unsure. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Documents/{{data.path}}", overwrite: false }, x: 760, y: 260 }
+      - { id: manual-spreadsheets, name: Move to Spreadsheets, description: "Moves the file into the Spreadsheets folder because you chose it when the AI was unsure. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Spreadsheets/{{data.path}}", overwrite: false }, x: 760, y: 380 }
+      - { id: manual-notes, name: Move to Notes, description: "Moves the file into the Notes folder because you chose it when the AI was unsure. It never overwrites.", kind: action, connector: organizer-folder, tool: move, input: { from: "{{data.path}}", to: "Notes/{{data.path}}", overwrite: false }, x: 760, y: 500 }
     edges:
       - { from: files, to: sort }
       - { from: sort, output: documents, to: documents }
@@ -829,11 +830,11 @@ pipelines:
       Each open ticket gets a drafted reply. Nothing reaches the customer, and no note is added,
       until you choose Send or Note.
     triggers:
-      - { id: tickets, name: Open tickets, kind: connector, connector: "${helpdesk}", query: { search: "${search}" }, x: 0, y: 0 }
+      - { id: tickets, name: Open tickets, description: "Watches the help desk for tickets matching the search and takes in each one so a reply can be drafted for it.", kind: connector, connector: "${helpdesk}", query: { search: "${search}" }, x: 0, y: 0 }
     steps:
       - id: draft
         name: Draft a reply
-        description: AI reads the ticket and drafts a friendly, concise reply.
+        description: AI reads the ticket, its earlier replies and the customer if it helps, and drafts a friendly, concise reply.
         kind: build
         mode: text
         grants: [{ connector: "${helpdesk}" }]
@@ -851,7 +852,7 @@ pipelines:
         y: 0
       - id: send-reply
         name: Reply to the customer
-        description: Sends the draft to the customer as a public reply.
+        description: Sends the draft you approved to the customer as a public reply on the ticket. Nothing is sent before you choose.
         kind: action
         function: reply-to-source
         input: { text: "{{draft}}" }
@@ -859,7 +860,7 @@ pipelines:
         y: -60
       - id: add-note
         name: Add a private note
-        description: Saves the draft on the ticket as a private note.
+        description: Saves the draft on the ticket as a private note, visible to your team only, so an agent can edit it before replying.
         kind: action
         connector: "${helpdesk}"
         tool: add_note
@@ -926,7 +927,7 @@ pipelines:
       Each request is sorted into billing, technical, sales or other. You confirm or change the
       route; only then is it posted to that channel and the requester told.
     triggers:
-      - { id: requests, name: Requests, kind: connector, connector: "${slack}", query: { channels: ["${intake}"] }, x: 0, y: 160 }
+      - { id: requests, name: Requests, description: "Listens to the intake Slack channel and takes in each message posted there as a request to be sorted and passed to a team.", kind: connector, connector: "${slack}", query: { channels: ["${intake}"] }, x: 0, y: 160 }
     steps:
       - id: sort
         name: Sort it
@@ -950,7 +951,7 @@ pipelines:
         y: 160
       - id: post-billing
         name: Post to billing
-        description: Posts the request to the billing channel.
+        description: Posts the request, with a link back to where it came from, to the billing team's Slack channel.
         kind: action
         connector: "${slack}"
         tool: post_message
@@ -959,7 +960,7 @@ pipelines:
         y: 0
       - id: tell-billing
         name: Tell them
-        description: Tells the requester it was passed to the billing team.
+        description: Replies where the request was made, telling the requester it was passed to the billing team.
         kind: action
         function: reply-to-source
         input: { text: "Passed to the billing team." }
@@ -967,7 +968,7 @@ pipelines:
         y: 0
       - id: post-technical
         name: Post to technical
-        description: Posts the request to the technical channel.
+        description: Posts the request, with a link back to where it came from, to the technical team's Slack channel.
         kind: action
         connector: "${slack}"
         tool: post_message
@@ -976,7 +977,7 @@ pipelines:
         y: 160
       - id: tell-technical
         name: Tell them
-        description: Tells the requester it was passed to the technical team.
+        description: Replies where the request was made, telling the requester it was passed to the technical team.
         kind: action
         function: reply-to-source
         input: { text: "Passed to the technical team." }
@@ -984,7 +985,7 @@ pipelines:
         y: 160
       - id: post-sales
         name: Post to sales
-        description: Posts the request to the sales channel.
+        description: Posts the request, with a link back to where it came from, to the sales team's Slack channel.
         kind: action
         connector: "${slack}"
         tool: post_message
@@ -993,7 +994,7 @@ pipelines:
         y: 320
       - id: tell-sales
         name: Tell them
-        description: Tells the requester it was passed to the sales team.
+        description: Replies where the request was made, telling the requester it was passed to the sales team.
         kind: action
         function: reply-to-source
         input: { text: "Passed to the sales team." }
@@ -1054,7 +1055,7 @@ pipelines:
       Fridays at 16:00 (change the time on the Weekly digest trigger) the last 7 days of the channel
       are summed up. Nothing is posted until you say Post.
     triggers:
-      - { id: friday, name: Weekly digest, kind: schedule, at: ["16:00"], days: [fri], x: 0, y: 0 }
+      - { id: friday, name: Weekly digest, description: "Fires every Friday at 16:00 and starts one digest run; change the time or day here to move it.", kind: schedule, at: ["16:00"], days: [fri], x: 0, y: 0 }
     steps:
       - id: write-digest
         name: Write the digest
@@ -1076,7 +1077,7 @@ pipelines:
         y: 0
       - id: post
         name: Post it
-        description: Posts the digest to the digest channel.
+        description: Posts the approved digest to the Slack channel chosen for it, so the team sees the week's summary in one place.
         kind: action
         connector: "${slack}"
         tool: post_message
@@ -1138,7 +1139,7 @@ pipelines:
       then is the branch pushed, the pull request opened and the issue told. On a public repo, issues
       from people who can't write to it are skipped.
     triggers:
-      - { id: issues, name: Labelled issues, kind: connector, connector: "${github}", query: { search: "repo:${repo} label:${label} is:open" }, x: 0, y: 0 }
+      - { id: issues, name: Labelled issues, description: "Watches the repo's open issues that carry the starting label and takes each one in, so labelling an issue is how you ask for it to be built.", kind: connector, connector: "${github}", query: { search: "repo:${repo} label:${label} is:open" }, x: 0, y: 0 }
     steps:
       - id: build
         name: Build it
@@ -1161,14 +1162,14 @@ pipelines:
         y: 0
       - id: push
         name: Push the branch
-        description: Pushes the approved branch to the repo.
+        description: Pushes the branch you approved to the repo, so the pull request has something to open from. Nothing is pushed before you approve.
         kind: action
         function: git-push
         x: 720
         y: -60
       - id: open-pr
         name: Open the PR
-        description: Opens a pull request that closes the issue.
+        description: Opens a pull request from the pushed branch that closes the issue when it is merged, with the agent's summary as its text.
         kind: action
         connector: "${github}"
         tool: create_pr
@@ -1178,7 +1179,7 @@ pipelines:
         y: -60
       - id: tell
         name: Tell the issue
-        description: Comments on the issue with a link to the pull request.
+        description: Comments on the original issue with a link to the new pull request, so whoever filed it can follow the change.
         kind: action
         function: reply-to-source
         input: { text: "Opened {{pr_url}}" }
@@ -1233,6 +1234,7 @@ pipelines:
     triggers:
       - id: morning
         name: Weekday mornings
+        description: At 09:00 on weekdays, lists the repo's open pull requests and takes in each one that has merge conflicts, at most once a day.
         kind: schedule
         at: ["09:00"]
         days: [mon, tue, wed, thu, fri]
@@ -1325,9 +1327,18 @@ pipelines:
   - id: sdlc-intent
     name: SDLC 1 Intent (triage)
     description: "Issues with the starting label: writes the intent (read only), posts it as a comment, sets the issue type and swaps the label for stage:intent-ready. sdlc:running is the lock while it works. A review:intent label on the issue holds SDLC 2 after this."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "${label}", color: "c5def5", description: "Issues with this label are triaged by SDLC 1" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
         name: Starting label, no stage yet
+        description: Watches the repo's open issues with the starting label that have no SDLC stage, aren't locked, marked needs-you or reset, and takes them one at a time.
         kind: connector
         connector: ${github}
         query:
@@ -1401,7 +1412,7 @@ pipelines:
       - id: set-type
         name: Set the type
         kind: action
-        description: Sets the issue type to Bug or Feature.
+        description: Sets the issue type to Bug or Feature, as decided when the intent was written, so it can be filtered later.
         connector: ${github}
         tool: set_issue_type
         input: { ref: "{{ref}}", type: "{{type}}" }
@@ -1410,7 +1421,7 @@ pipelines:
       - id: stage
         name: Add stage:intent-ready
         kind: action
-        description: Hands the issue to SDLC 2 (unless it has review:intent).
+        description: Adds stage:intent-ready, which hands the issue to SDLC 2 to write its spec (unless it has review:intent).
         connector: ${github}
         tool: add_labels
         input:
@@ -1421,7 +1432,7 @@ pipelines:
       - id: untriage
         name: Remove the starting label
         kind: action
-        description: Takes the issue out of triage.
+        description: Removes the starting label so the issue leaves triage and this pipeline doesn't take it a second time.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: "${label}" }
@@ -1430,7 +1441,7 @@ pipelines:
       - id: unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the issue so the other SDLC pipelines can pick it up again.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -1472,7 +1483,7 @@ pipelines:
       - id: action
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the issue after a failure, so the lock doesn't outlast the run that took it.
         connector: ${github}
         tool: remove_label
         input: { text: "", ref: "{{ref}}", label: sdlc:running }
@@ -1544,9 +1555,19 @@ pipelines:
   - id: sdlc-spec
     name: SDLC 2 Spec and plan
     description: "Issues at stage:intent-ready (held by review:intent): decides whether to build, close or wait for blockers, then writes docs/specs/<n>/ (intent, spec, plan, design for UI) on sdlc/issue-<n>, pushes it and opens a draft PR, and moves the issue to stage:spec-ready. When the spec needs the owner to decide something first, it adds review:design and asks on the issue, so SDLC 3 waits. Reviewers comment on the spec in the PR; setting the issue back to stage:intent-ready rewrites it from their comments."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "review:intent", color: "fbca04", description: "Holds an issue after its intent until a person lifts it" }
+      - { connector: "${github}", repo: "${repo}", label: "review:design", color: "fbca04", description: "The spec needs an owner decision; SDLC 3 waits" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc", color: "5319e7", description: "Marks a pull request opened by the SDLC pipelines" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
         name: stage:intent-ready, not held
+        description: Takes open issues at stage:intent-ready that aren't held by review:intent, locked, marked needs-you, reset or blocked, one at a time.
         kind: connector
         connector: ${github}
         query:
@@ -1558,7 +1579,7 @@ pipelines:
       - id: lock
         name: Add sdlc:running
         kind: action
-        description: Locks the issue while the spec is written.
+        description: Adds sdlc:running so the other SDLC pipelines leave the issue alone while its spec is written.
         connector: ${github}
         tool: add_labels
         input:
@@ -1657,7 +1678,7 @@ pipelines:
       - id: say-hold
         name: Ask for the decision
         kind: action
-        description: Comments on the issue with what the owner has to decide.
+        description: Comments on the issue with what the owner has to decide and how to answer it.
         connector: ${github}
         tool: comment
         input:
@@ -1702,7 +1723,7 @@ pipelines:
       - id: label-pr
         name: Label the PR sdlc
         kind: action
-        description: Marks it as a pipeline PR.
+        description: Adds the sdlc label to the draft pull request, marking it as one the SDLC pipelines opened.
         connector: ${github}
         tool: add_labels
         input:
@@ -1724,7 +1745,7 @@ pipelines:
       - id: unstage
         name: Remove stage:intent-ready
         kind: action
-        description: Takes the issue out of this stage.
+        description: Removes stage:intent-ready so this pipeline doesn't take the issue again now its spec is written.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:intent-ready }
@@ -1733,7 +1754,7 @@ pipelines:
       - id: unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the issue so the other SDLC pipelines can pick it up again.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -1742,7 +1763,7 @@ pipelines:
       - id: say-why
         name: Say why
         kind: action
-        description: Posts why no change is needed.
+        description: Comments on the issue why no change is needed, written for whoever filed it, before it is closed.
         connector: ${github}
         tool: comment
         input:
@@ -1758,7 +1779,7 @@ pipelines:
       - id: close
         name: Close the issue
         kind: action
-        description: Closes the issue as not planned.
+        description: Closes the issue as not planned, because no change is needed.
         connector: ${github}
         tool: close_issue
         input: { ref: "{{ref}}", reason: not_planned }
@@ -1767,7 +1788,7 @@ pipelines:
       - id: unlock-closed
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the closed issue so it no longer looks in progress.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -1798,7 +1819,7 @@ pipelines:
       - id: say-blocked
         name: Say it's blocked
         kind: action
-        description: Comments why it waits.
+        description: Comments on the issue why it waits for other issues, and that it is taken again once they close.
         connector: ${github}
         tool: comment
         input:
@@ -1812,7 +1833,7 @@ pipelines:
       - id: unlock-blocked
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the blocked issue so it can be taken once its blockers close.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -1848,7 +1869,7 @@ pipelines:
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off the issue.
+        description: Removes sdlc:running from the issue after a failure so the lock doesn't outlast the run.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -1951,9 +1972,20 @@ pipelines:
   - id: sdlc-build
     name: SDLC 3 Build
     description: "Issues at stage:spec-ready (held by review:spec or review:design): builds the change on sdlc/issue-<n> following docs/specs/<n>/plan.md, then distills a decision record into docs/decisions/ and deletes the spec. Pushes to the draft PR, marks it ready, moves the issue to stage:built and turns on auto-merge unless the issue has review:code. SDLC 4 keeps the PR mergeable. If the spec waits on an owner decision the comments don't answer, it builds only what doesn't depend on it, pushes that to the draft PR, asks on the issue and adds sdlc:needs-you instead."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
+      - { connector: "${github}", repo: "${repo}", label: "review:spec", color: "fbca04", description: "Holds an issue after its spec until a person lifts it" }
+      - { connector: "${github}", repo: "${repo}", label: "review:design", color: "fbca04", description: "The spec needs an owner decision; the build waits" }
+      - { connector: "${github}", repo: "${repo}", label: "review:code", color: "fbca04", description: "Stops auto-merge so a person reviews the code first" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
         name: stage:spec-ready, not held
+        description: Watches the repo's open issues at stage:spec-ready that aren't held by a review label, locked, marked needs-you or reset, and takes them one at a time.
         kind: connector
         connector: ${github}
         query:
@@ -1965,7 +1997,7 @@ pipelines:
       - id: lock
         name: Add sdlc:running
         kind: action
-        description: Locks the issue while it is built.
+        description: Adds sdlc:running to the issue so the other SDLC pipelines leave it alone while it is being built.
         connector: ${github}
         tool: add_labels
         input:
@@ -1976,7 +2008,7 @@ pipelines:
       - id: find-pr
         name: Find the PR
         kind: action
-        description: Finds the draft PR SDLC 2 opened from sdlc/issue-<n>.
+        description: Finds the draft pull request SDLC 2 opened from sdlc/issue-<n>; with none, the issue is marked needs-you.
         rules:
           - { if: not result.number, then: no pr }
         outputs: [ no pr ]
@@ -2057,7 +2089,7 @@ pipelines:
       - id: say-built
         name: Comment the build summary
         kind: action
-        description: Posts what was built on the PR.
+        description: Comments on the pull request with a summary of what was built, so reviewers can see what changed and why.
         connector: ${github}
         tool: comment
         input: { ref: "{{pr}}", body: "## Built\n\n{{build_summary}}" }
@@ -2066,7 +2098,7 @@ pipelines:
       - id: ready
         name: Mark the PR ready
         kind: action
-        description: Takes the PR out of draft.
+        description: Takes the pull request out of draft so it can be reviewed and merged once its checks pass.
         connector: ${github}
         tool: mark_pr_ready
         input: { ref: "{{pr}}" }
@@ -2075,7 +2107,7 @@ pipelines:
       - id: stage
         name: Add stage:built
         kind: action
-        description: Hands the issue to SDLC 4.
+        description: Adds stage:built to the issue, which hands it to SDLC 4 to keep its pull request mergeable until it merges.
         connector: ${github}
         tool: add_labels
         input:
@@ -2086,7 +2118,7 @@ pipelines:
       - id: unstage
         name: Remove stage:spec-ready
         kind: action
-        description: Takes the issue out of this stage.
+        description: Removes stage:spec-ready from the issue so this pipeline doesn't pick it up again now it is built.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:spec-ready }
@@ -2116,7 +2148,7 @@ pipelines:
       - id: say-review
         name: Say it waits for review
         kind: action
-        description: Comments on the PR that it waits for a code review.
+        description: Comments on the pull request that it waits for a code review, because the issue has review:code and won't auto-merge.
         connector: ${github}
         tool: comment
         input:
@@ -2127,7 +2159,7 @@ pipelines:
       - id: unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the issue so the other SDLC pipelines can pick it up again.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -2143,7 +2175,7 @@ pipelines:
       - id: hold-say
         name: Ask the owner
         kind: action
-        description: Comments on the issue with what the owner has to decide.
+        description: Comments on the issue with what the owner has to decide and how to answer, so the build can carry on.
         connector: ${github}
         tool: comment
         input:
@@ -2197,7 +2229,7 @@ pipelines:
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off the issue.
+        description: Removes sdlc:running from the issue after a failure, so the lock doesn't outlast the run that took it.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -2206,7 +2238,7 @@ pipelines:
       - id: nopr-label
         name: Needs you
         kind: action
-        description: "No PR to work on: marks the issue sdlc:needs-you."
+        description: "No pull request to work on: marks the issue sdlc:needs-you so no pipeline takes it until a person looks."
         connector: ${github}
         tool: add_labels
         input:
@@ -2217,7 +2249,7 @@ pipelines:
       - id: nopr-say
         name: Say there's no PR
         kind: action
-        description: Comments that there's no PR to work on.
+        description: Comments on the issue that there is no draft pull request to build on, and what to do about it.
         connector: ${github}
         tool: comment
         input:
@@ -2322,9 +2354,18 @@ pipelines:
   - id: sdlc-mergeable
     name: SDLC 4 Keep PRs mergeable
     description: "Issues at stage:built: follows the issue's PR (sdlc/issue-<n>) until it merges or closes. Brings it up to date (update_pr_branch), resolves conflicts and fixes failing checks with AI (3 tries each, then sdlc:needs-you), re-runs a flaky check once, turns on auto-merge (or merges when GitHub won't) unless the issue has review:code, then checks the base branch's checks on the merge commit. Once merged it removes stage:built from the issue."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "review:code", color: "fbca04", description: "Stops auto-merge so a person reviews the code first" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
         name: stage:built
+        description: Watches the repo's open issues at stage:built that aren't locked, marked needs-you or reset, and takes them one at a time to keep their pull requests mergeable.
         kind: connector
         connector: ${github}
         query:
@@ -2336,7 +2377,7 @@ pipelines:
       - id: find-pr
         name: Find the PR
         kind: action
-        description: Finds the PR from sdlc/issue-<n>.
+        description: Finds the pull request from sdlc/issue-<n>; with none, the issue is marked needs-you.
         rules:
           - { if: not result.number, then: no pr }
         outputs: [ no pr ]
@@ -2382,7 +2423,7 @@ pipelines:
       - id: conflict-tries
         name: Conflict tries left?
         kind: decision
-        description: Three tries at resolving conflicts per PR.
+        description: Allows three tries at resolving conflicts per pull request; after that the issue is marked needs-you.
         method: rule
         rules:
           - { if: visits('resolve') < 3, then: resolve }
@@ -2412,7 +2453,7 @@ pipelines:
       - id: push-fix
         name: Push the fix
         kind: action
-        description: Pushes the fix to the PR so checks run again.
+        description: Pushes the fix to the pull request's branch so its checks run again, merging in anything pushed meanwhile.
         function: git-push
         x: 2290
         y: 189
@@ -2438,7 +2479,7 @@ pipelines:
       - id: check-tries
         name: Check fixes left?
         kind: decision
-        description: Three tries at fixing checks per PR.
+        description: Allows three tries at fixing failing checks per pull request; after that the issue is marked needs-you.
         method: rule
         rules:
           - { if: visits('fix-checks') < 3, then: fix }
@@ -2483,7 +2524,7 @@ pipelines:
       - id: review-wait
         name: Wait for review
         kind: wait
-        description: Checks again in five minutes.
+        description: Waits five minutes, then reads the issue's labels again, so removing review:code lets the merge go ahead.
         waitSec: 300
         x: 1620
         y: 516
@@ -2512,7 +2553,7 @@ pipelines:
       - id: ready
         name: Mark the PR ready
         kind: action
-        description: A PR still in draft is marked ready.
+        description: Marks the pull request ready for review when it is still a draft, since a draft can't be merged.
         connector: ${github}
         tool: mark_pr_ready
         input: { ref: "{{pr}}" }
@@ -2528,7 +2569,7 @@ pipelines:
       - id: stuck-label
         name: Needs you
         kind: action
-        description: "Out of tries: marks the issue sdlc:needs-you."
+        description: "Out of tries: marks the issue sdlc:needs-you so no SDLC pipeline takes it until a person looks."
         connector: ${github}
         tool: add_labels
         input:
@@ -2539,7 +2580,7 @@ pipelines:
       - id: stuck-say
         name: Say what's stuck
         kind: action
-        description: Comments on the PR saying what is stuck.
+        description: Comments on the pull request saying what is stuck and what a person has to do to unblock it.
         connector: ${github}
         tool: comment
         input:
@@ -2562,7 +2603,7 @@ pipelines:
       - id: after-merge
         name: Wait 10 minutes
         kind: wait
-        description: Lets the base branch's checks start on the merge commit.
+        description: Waits ten minutes so the base branch's checks can start on the merge commit before they are watched.
         waitSec: 600
         x: 1620
         y: 65
@@ -2584,7 +2625,7 @@ pipelines:
       - id: broken-label
         name: Needs you
         kind: action
-        description: Marks the issue sdlc:needs-you.
+        description: Marks the issue sdlc:needs-you because the base branch's checks failed after the merge.
         connector: ${github}
         tool: add_labels
         input:
@@ -2595,7 +2636,7 @@ pipelines:
       - id: broken-say
         name: Say the base broke
         kind: action
-        description: Comments on the issue with the failing checks.
+        description: Comments on the issue with the checks that failed on the base branch after the merge. Nothing is reverted.
         connector: ${github}
         tool: comment
         input:
@@ -2638,7 +2679,7 @@ pipelines:
       - id: nopr-label
         name: Needs you
         kind: action
-        description: "No PR to work on: marks the issue sdlc:needs-you."
+        description: "No pull request to work on: marks the issue sdlc:needs-you so no pipeline takes it until a person looks."
         connector: ${github}
         tool: add_labels
         input:
@@ -2649,7 +2690,7 @@ pipelines:
       - id: nopr-say
         name: Say there's no PR
         kind: action
-        description: Comments that there's no PR to work on.
+        description: Comments on the issue that there is no pull request from sdlc/issue-<n> to keep mergeable, and what to do.
         connector: ${github}
         tool: comment
         input:
@@ -2759,9 +2800,18 @@ pipelines:
   - id: sdlc-reset
     name: SDLC Reset
     description: "Issues labelled sdlc:reset: cancels every open item for the issue in this project (each with its own undo), closes its PR, deletes sdlc/issue-<n>, clears the stage and lock labels (review:* labels stay) and sends it back to SDLC 1 with its starting label."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "${label}", color: "c5def5", description: "Issues with this label are triaged by SDLC 1" }
     triggers:
       - id: issues
         name: sdlc:reset
+        description: Watches the repo's open issues labelled sdlc:reset, which a person adds to make an issue start over, and takes them one at a time.
         kind: connector
         connector: ${github}
         query: { search: 'repo:${repo} is:issue is:open label:"sdlc:reset"', sort: priority }
@@ -2791,7 +2841,7 @@ pipelines:
       - id: close-pr
         name: Close the PR
         kind: action
-        description: Closes the PR without merging.
+        description: Closes the issue's pull request without merging it, with a comment that the work is starting over.
         connector: ${github}
         tool: close_pr
         input: { ref: "{{pr}}", comment: "Reset: starting over." }
@@ -2809,7 +2859,7 @@ pipelines:
       - id: clear-1
         name: Remove stage:intent-ready
         kind: action
-        description: Takes stage:intent-ready off.
+        description: Removes stage:intent-ready from the issue, if it has it, so it no longer waits for a spec.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:intent-ready }
@@ -2818,7 +2868,7 @@ pipelines:
       - id: clear-2
         name: Remove stage:spec-ready
         kind: action
-        description: Takes stage:spec-ready off.
+        description: Removes stage:spec-ready from the issue, if it has it, so it no longer waits to be built.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:spec-ready }
@@ -2827,7 +2877,7 @@ pipelines:
       - id: clear-3
         name: Remove stage:built
         kind: action
-        description: Takes stage:built off.
+        description: Removes stage:built from the issue, if it has it, so SDLC 4 stops following its pull request.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:built }
@@ -2836,7 +2886,7 @@ pipelines:
       - id: clear-4
         name: Remove sdlc:running
         kind: action
-        description: Takes sdlc:running off.
+        description: Removes sdlc:running from the issue, if it has it, so a stuck lock doesn't keep it from starting over.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -2845,7 +2895,7 @@ pipelines:
       - id: clear-5
         name: Remove sdlc:needs-you
         kind: action
-        description: Takes sdlc:needs-you off.
+        description: Removes sdlc:needs-you from the issue, if it has it, so the SDLC pipelines will take it again.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:needs-you }
@@ -2854,7 +2904,7 @@ pipelines:
       - id: say-reset
         name: Say it was reset
         kind: action
-        description: Comments that the issue starts over.
+        description: Comments on the issue that its work was cancelled and it starts again at triage, so people know why.
         connector: ${github}
         tool: comment
         input:
@@ -2865,7 +2915,7 @@ pipelines:
       - id: unreset
         name: Remove sdlc:reset
         kind: action
-        description: Takes sdlc:reset off.
+        description: Removes sdlc:reset from the issue so this pipeline doesn't reset it again once it has started over.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:reset }
@@ -2874,7 +2924,7 @@ pipelines:
       - id: retriage
         name: Add the starting label
         kind: action
-        description: Sends the issue back to SDLC 1.
+        description: Adds the starting label, which sends the issue back to SDLC 1 to have its intent written again.
         connector: ${github}
         tool: add_labels
         input:
@@ -3022,9 +3072,12 @@ pipelines:
       ticket waits for your OK first. On a public repo, issues opened by people who can't write to it
       are skipped unless someone who can labels them "needs-triage"; change "From people who can't
       write to the repo" on the GitHub trigger to ask you first or to take them.
+    requirements:
+      - { connector: "${github}", repo: "${app_a}", label: needs-triage, color: fbca04, description: New issues with this label come in to the bot for checking }
+      - { connector: "${github}", repo: "${app_a}", label: backlog, color: c5def5, description: Reports put on the backlog instead of being fixed now }
     triggers:
-      - { id: slack, name: "Slack ${channel}", kind: connector, connector: "${slack}", query: { channels: ["${channel}"] }, x: 0, y: 220 }
-      - { id: issues, name: New App A issues, kind: connector, connector: "${github}", query: { search: "repo:${app_a} label:needs-triage" }, x: 0, y: 760 }
+      - { id: slack, name: "Slack ${channel}", description: "Listens to the chosen Slack channel and takes in each message people post there, so asking the bot is just writing in the channel.", kind: connector, connector: "${slack}", query: { channels: ["${channel}"] }, x: 0, y: 220 }
+      - { id: issues, name: New App A issues, description: "Watches App A's open issues labelled needs-triage and takes each one in to be checked for duplicates and then fixed or put on the backlog.", kind: connector, connector: "${github}", query: { search: "repo:${app_a} label:needs-triage" }, x: 0, y: 760 }
     steps:
       - id: what
         name: What is it?
@@ -3037,7 +3090,7 @@ pipelines:
         y: 220
       - id: punchline
         name: Write the joke
-        description: AI writes a short, friendly joke for the request.
+        description: AI writes a short, friendly joke for the request and keeps it as the joke field, ready for you to approve.
         kind: build
         mode: text
         prompt: "Write a short, friendly joke for this request: {{body}}"
@@ -3046,7 +3099,7 @@ pipelines:
         y: 0
       - id: ok-joke
         name: Reply with this joke?
-        description: Shows you the joke and waits for your OK before it is sent.
+        description: Shows you the joke and waits for your OK before it is sent as a reply in Slack.
         kind: ask
         question: "Reply with this joke?\n\n{{joke}}"
         outputs: [send, drop]
@@ -3054,7 +3107,7 @@ pipelines:
         y: 0
       - id: tell-joke
         name: Reply with the joke
-        description: Posts the joke as a reply where the question was asked.
+        description: Posts the approved joke as a reply in Slack, in the place where the question was asked, to the person who asked.
         kind: action
         function: reply-to-source
         input: { text: "{{joke}}" }
@@ -3062,7 +3115,7 @@ pipelines:
         y: 0
       - id: ok-sorry
         name: Send the sorry?
-        description: Waits for your OK before the bot says it can't help.
+        description: Stops and waits for your OK before the bot tells the person it doesn't know what to do with their message.
         kind: ask
         question: "Send the 'sorry'?"
         outputs: [send, drop]
@@ -3128,14 +3181,14 @@ pipelines:
         y: 240
       - id: push
         name: Push the branch
-        description: Pushes the approved branch to the repo.
+        description: Pushes the branch you approved to App A's repo, so the pull request has something to open from.
         kind: action
         function: git-push
         x: 1680
         y: 240
       - id: open-pr
         name: Open the PR
-        description: Opens a pull request for the pushed branch.
+        description: Opens a pull request in App A for the pushed branch, with the agent's summary of the change as its text.
         kind: action
         connector: "${github}"
         tool: create_pr
@@ -3145,7 +3198,7 @@ pipelines:
         y: 240
       - id: tell-pr
         name: Tell them
-        description: Replies with a link to the new pull request.
+        description: Replies where the report came from with a link to the new pull request, so the reporter can follow the fix.
         kind: action
         function: reply-to-source
         input: { text: "I'm on it: {{pr_url}}" }
@@ -3153,7 +3206,7 @@ pipelines:
         y: 240
       - id: ok-backlog
         name: File it on the backlog?
-        description: Waits for your OK before a backlog ticket is created.
+        description: Stops and waits for your OK before a backlog ticket is created in App A for this lower-severity report.
         kind: ask
         question: "File it on the backlog?\n\n{{title}}\nSeverity: {{severity}}"
         outputs: [file, drop]
@@ -3171,7 +3224,7 @@ pipelines:
         y: 500
       - id: tell-backlog
         name: Tell them
-        description: Replies with a link to the new ticket.
+        description: Replies where the report came from with a link to the new ticket, so the reporter knows where it went.
         kind: action
         function: reply-to-source
         input: { text: "Thanks! It's on the backlog: {{issue_url}}" }
@@ -3179,7 +3232,7 @@ pipelines:
         y: 500
       - id: ok-app-b
         name: File it in App B?
-        description: Waits for your OK before a ticket is created in App B.
+        description: Stops and waits for your OK before a ticket about the other app is created in App B's repo.
         kind: ask
         question: "File it in App B?\n\n{{title}}"
         outputs: [file, drop]
@@ -3187,7 +3240,7 @@ pipelines:
         y: 360
       - id: app-b-ticket
         name: App B ticket
-        description: Creates an issue in App B from the report.
+        description: Creates an issue in App B's repo from the report, with a link back to where it was reported.
         kind: action
         connector: "${github}"
         tool: create_issue
@@ -3214,7 +3267,7 @@ pipelines:
         y: 700
       - id: merge-dup
         name: Note it on the original
-        description: Comments on the original issue that it was reported again.
+        description: Comments on the original issue that it was reported again, with the new report's text, so nothing is lost.
         kind: action
         connector: "${github}"
         tool: comment
@@ -3223,7 +3276,7 @@ pipelines:
         y: 700
       - id: point-dup
         name: Point to the original
-        description: Replies on the duplicate with a link to the original issue.
+        description: Replies on the duplicate issue with a link to the original one, so the reporter can find it.
         kind: action
         function: reply-to-source
         input: { text: "Duplicate of {{duplicate_of}}." }
@@ -3231,7 +3284,7 @@ pipelines:
         y: 700
       - id: close-dup
         name: Close the duplicate
-        description: Closes the duplicate issue as not planned.
+        description: Closes the duplicate issue as not planned, once the original has been noted and pointed to.
         kind: action
         connector: "${github}"
         tool: close_issue
@@ -3248,7 +3301,7 @@ pipelines:
         y: 840
       - id: tell-dup
         name: Already reported
-        description: Replies with a link to the issue that already covers it.
+        description: Replies in Slack with a link to the issue that already covers the report, so the person needn't wait for a fix.
         kind: action
         function: reply-to-source
         input: { text: "Thanks! That's already reported: {{duplicate_of}}" }

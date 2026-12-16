@@ -468,9 +468,11 @@ doesn't have these buttons.
 ### Making a pipeline
 
 **New pipeline** opens a full-width wizard, **Pipelines › New pipeline**, with its steps across
-the top. Nothing is made until the last button, so ✕, Esc or **← Back** loses nothing; Enter does
-what the main button does. The **← Back** and **Next** buttons stay at the bottom of the window
-while the step scrolls. Errors show in the wizard, which stays open.
+the top. Nothing is made until the last button, so **Cancel**, Esc or **← Back** loses nothing; Enter does
+what the main button does. The **← Back**, **Cancel** and **Next** buttons stay at the bottom of the
+window while the step scrolls. Every guided setup (the connector guides and the Slack guide too)
+has the same **Cancel** button at the bottom, beside **← Back**; it closes the guide, and anything
+already saved stays. Errors show in the wizard, which stays open.
 
 1. **Project** asks **Which project is it for?** and shows each project by its icon (or initials)
    and name. The project you are looking at is picked to start with. **A new project** asks for
@@ -483,7 +485,9 @@ while the step scrolls. Errors show in the wizard, which stays open.
    **Review**; **Start empty**, **Copy a pipeline** and **Import a file** go on to **Details** and
    **Review**; **Describe it to the Assistant** has **Details** only. Beside Details and Review a
    **Preview** draws what will be made: it shrinks to fit, hides labels when it is too small to
-   read, and has **Expand** / **Shrink** and **Hide** / **Show** buttons.
+   read, and has **Expand** / **Shrink** and **Hide** / **Show** buttons. A drawing bigger than
+   its box can be dragged with the mouse (or moved with the arrow keys) to see the rest, and
+   hovering over a trigger or step shows its description.
 4. **Review** starts with **Review every step before you start it**: once started, a pipeline acts
    for you in the places you connected, so open it and go through every step (what it watches for,
    what the AI is told to do, and what it changes or sends). It arrives **stopped**. Then it lists
@@ -509,8 +513,20 @@ The starting points:
   it: **SDLC: issue to merged PR** holds the SDLC set. Click one to see its page on the right:
   - a sample's page has what it does, a **Needs:** line of chips (**An AI provider**, **A Slack
     connection**, **A folder**, **A repo with its local checkout** and so on; ✓ when you have it,
-    ○ when you don't), its steps in order (AI steps marked), **See it drawn**, and **What setting
-    it up asks**. **Add to cart** puts it in the cart; then it shows **✓ In cart** and **Remove**;
+    ○ when you don't), **What it does, step by step** and **Requirements**. **Add to cart** puts
+    it in the cart; then it shows **✓ In cart** and **Remove**;
+  - **What it does, step by step** is the pipeline drawn, open straight away and never below 60%
+    size. Drag it with the mouse (or the arrow keys) to see the part that is cut off, and hover
+    over any trigger or step to read what it does, in detail. **Expand** / **Shrink** and **Hide** /
+    **Show** work as in Preview;
+  - **Requirements** lists what to gather before you add it, each with what it is for:
+    **Connections** (each connection it uses, and **An AI provider** with the names of its AI
+    steps), **Where it works** (the repo, with the access its connection's account needs on it,
+    the local checkout, folders and channels), **Labels on the repo** and **Issue types** (each
+    one the pipeline uses, with what it is for; **Setup…** on the pipeline's canvas checks them
+    after it is made and can create the missing labels), and **Settings with a default** (such
+    as **Label that starts it**, which starts as the sample has it). A sample with nothing to
+    gather says "Nothing: it can be added as it is.";
   - a group's page is a guide: how its samples work together, what to add first, and each sample
     with its own **Add to cart**. A group isn't added as a whole; add the ones you want.
 
@@ -542,7 +558,8 @@ The starting points:
   question on the page is answered and none is wrong. Each pipeline is checked against the project
   as you answer ("✓ Checked against My pipelines: nothing to fix", or how many problems there are);
   the **Preview** beside it draws the pipeline with your answers (a tab for each when a page sets
-  up several) and lists its problems. Problems don't stop you, because the pipelines arrive Stopped.
+  up several; drag it, or use the arrow keys, to see the rest, and hover over a step for its
+  description) and lists its problems. Problems don't stop you, because the pipelines arrive Stopped.
 
   **Review** has the warning above and a table: each pipeline with your answers under its name,
   its **Steps to review** (with how many are AI and Ask me steps), and **What it can change**: its
@@ -782,7 +799,7 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   **Delete step** removes it with its lines.
 - **Describe a step.** Every step has a **Description**, a sentence on what it does (up to 500
   characters; `description` in the file). Hover over a step's header on the canvas, in Edit or Live,
-  to see it; a step with none shows no tip. A step you save without one gets one written by AI a few
+  to see it; a step with none shows text made from its settings until AI writes one. A step you save without one gets one written by AI a few
   seconds after the save, as its own version (**Descriptions by AI** in Versions). The same happens
   once when Night Shift starts and every 10 minutes after, for steps in older pipelines, and
   `ns pipeline describe <id>` (or `--all`) does it now. AI only fills empty descriptions: it never
@@ -792,7 +809,8 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   over a budget or offline. A description doesn't count as a change to the graph: it doesn't split
   version analysis or flag a preset as changed. The AI is sent the step's name, kind, prompt,
   question, rules, outputs and neighbours, never its `input`, `config`, scripts, item data or secrets.
-  The samples come with descriptions written, and the Assistant writes one for each step it makes.
+  The samples come with descriptions written (for triggers too), and the Assistant writes one for
+  each step it makes. A trigger's **Description** is a field in its inspector; its text is for people, and changing it doesn't change the graph.
 - **Rename** a step or trigger by changing its **Id**: its lines and an Ask me step's chat step follow. `visits('old-id')` and `source == 'old-id'` in rules do not, so fix them by hand. Ids must be unique. Renaming a saved trigger restarts its check timer and keys, and items it made earlier can't **Run again**.
 - The pipeline's own settings (with nothing selected): **Name**, **Description**, **Project**,
   **Most items at once** (see [How many items at once](#how-many-items-at-once)) and
@@ -940,10 +958,13 @@ unsaved changes it checks the draft and says "Checking your unsaved changes."
   the connection can't create labels there, so use the script), and checks again. It never changes
   a label that exists.
 - **Check again** reads the connection again.
-- **After Start and after an import:** the pipeline is checked once Start has worked, or once a
-  sample or file has made it. If anything is missing, a notice under the canvas bar reads "This
-  pipeline needs 2 labels that owner/repo doesn't have." with **Setup…** and **Dismiss**. A failed
-  check shows nothing. It never stops Start, Save or an import.
+- **After Start, after an import, and when you open it:** the pipeline is checked once Start has
+  worked, once a sample or file has made it, and every time you open the canvas of a pipeline that
+  is **Not reviewed** (so each pipeline of a multi-sample create shows the notice, not only the
+  first). If anything is missing, a notice under the canvas bar reads "This pipeline needs 2 labels
+  that owner/repo doesn't have." with **Setup…** and **Dismiss**. **Dismiss** hides it until the
+  canvas is next opened. After **Mark reviewed**, opening it doesn't check (Start and closing
+  **Setup…** still do). A failed check shows nothing. It never stops Start, Save or an import.
 
 #### File
 
@@ -1294,7 +1315,10 @@ pipeline until someone asks again (see **Slack threads are answered once** above
 Every step, of any kind, can have a **Description** (`description`, up to 500 characters): a
 sentence on what it does, shown when you hover over the step on the canvas. Leave it out and AI
 writes one after you save (see [Describe a step](#the-canvas)). Give each step you write in a file
-a one-sentence `description`.
+a one-sentence `description`. Triggers can have a **Description** too (`description`, up to 500
+characters, shown when you hover over the trigger); AI doesn't write one for triggers. Without a
+description, the canvas shows text made from the settings, such as "Watches github for items
+matching: repo:org/app label:ready. Checks every 5 minutes."
 
 #### Decide: deciding which way an item goes
 

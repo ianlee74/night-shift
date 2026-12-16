@@ -26,9 +26,20 @@ pipelines:
   - id: sdlc-build
     name: SDLC 3 Build
     description: "Issues at stage:spec-ready (held by review:spec or review:design): builds the change on sdlc/issue-<n> following docs/specs/<n>/plan.md, then distills a decision record into docs/decisions/ and deletes the spec. Pushes to the draft PR, marks it ready, moves the issue to stage:built and turns on auto-merge unless the issue has review:code. SDLC 4 keeps the PR mergeable. If the spec waits on an owner decision the comments don't answer, it builds only what doesn't depend on it, pushes that to the draft PR, asks on the issue and adds sdlc:needs-you instead."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
+      - { connector: "${github}", repo: "${repo}", label: "review:spec", color: "fbca04", description: "Holds an issue after its spec until a person lifts it" }
+      - { connector: "${github}", repo: "${repo}", label: "review:design", color: "fbca04", description: "The spec needs an owner decision; the build waits" }
+      - { connector: "${github}", repo: "${repo}", label: "review:code", color: "fbca04", description: "Stops auto-merge so a person reviews the code first" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
         name: stage:spec-ready, not held
+        description: Watches the repo's open issues at stage:spec-ready that aren't held by a review label, locked, marked needs-you or reset, and takes them one at a time.
         kind: connector
         connector: ${github}
         query:
@@ -40,7 +51,7 @@ pipelines:
       - id: lock
         name: Add sdlc:running
         kind: action
-        description: Locks the issue while it is built.
+        description: Adds sdlc:running to the issue so the other SDLC pipelines leave it alone while it is being built.
         connector: ${github}
         tool: add_labels
         input:
@@ -51,7 +62,7 @@ pipelines:
       - id: find-pr
         name: Find the PR
         kind: action
-        description: Finds the draft PR SDLC 2 opened from sdlc/issue-<n>.
+        description: Finds the draft pull request SDLC 2 opened from sdlc/issue-<n>; with none, the issue is marked needs-you.
         rules:
           - { if: not result.number, then: no pr }
         outputs: [ no pr ]
@@ -132,7 +143,7 @@ pipelines:
       - id: say-built
         name: Comment the build summary
         kind: action
-        description: Posts what was built on the PR.
+        description: Comments on the pull request with a summary of what was built, so reviewers can see what changed and why.
         connector: ${github}
         tool: comment
         input: { ref: "{{pr}}", body: "## Built\n\n{{build_summary}}" }
@@ -141,7 +152,7 @@ pipelines:
       - id: ready
         name: Mark the PR ready
         kind: action
-        description: Takes the PR out of draft.
+        description: Takes the pull request out of draft so it can be reviewed and merged once its checks pass.
         connector: ${github}
         tool: mark_pr_ready
         input: { ref: "{{pr}}" }
@@ -150,7 +161,7 @@ pipelines:
       - id: stage
         name: Add stage:built
         kind: action
-        description: Hands the issue to SDLC 4.
+        description: Adds stage:built to the issue, which hands it to SDLC 4 to keep its pull request mergeable until it merges.
         connector: ${github}
         tool: add_labels
         input:
@@ -161,7 +172,7 @@ pipelines:
       - id: unstage
         name: Remove stage:spec-ready
         kind: action
-        description: Takes the issue out of this stage.
+        description: Removes stage:spec-ready from the issue so this pipeline doesn't pick it up again now it is built.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:spec-ready }
@@ -191,7 +202,7 @@ pipelines:
       - id: say-review
         name: Say it waits for review
         kind: action
-        description: Comments on the PR that it waits for a code review.
+        description: Comments on the pull request that it waits for a code review, because the issue has review:code and won't auto-merge.
         connector: ${github}
         tool: comment
         input:
@@ -202,7 +213,7 @@ pipelines:
       - id: unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the issue so the other SDLC pipelines can pick it up again.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -218,7 +229,7 @@ pipelines:
       - id: hold-say
         name: Ask the owner
         kind: action
-        description: Comments on the issue with what the owner has to decide.
+        description: Comments on the issue with what the owner has to decide and how to answer, so the build can carry on.
         connector: ${github}
         tool: comment
         input:
@@ -272,7 +283,7 @@ pipelines:
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off the issue.
+        description: Removes sdlc:running from the issue after a failure, so the lock doesn't outlast the run that took it.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -281,7 +292,7 @@ pipelines:
       - id: nopr-label
         name: Needs you
         kind: action
-        description: "No PR to work on: marks the issue sdlc:needs-you."
+        description: "No pull request to work on: marks the issue sdlc:needs-you so no pipeline takes it until a person looks."
         connector: ${github}
         tool: add_labels
         input:
@@ -292,7 +303,7 @@ pipelines:
       - id: nopr-say
         name: Say there's no PR
         kind: action
-        description: Comments that there's no PR to work on.
+        description: Comments on the issue that there is no draft pull request to build on, and what to do about it.
         connector: ${github}
         tool: comment
         input:

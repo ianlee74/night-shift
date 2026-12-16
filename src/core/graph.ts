@@ -168,6 +168,7 @@ export const Trigger = z
   .object({
     id: id,
     name: z.string().max(60).optional(),
+    description: z.string().max(500).optional().describe("What the trigger watches for and why, in a sentence or two; shown when you hover over it on the canvas."),
     kind: z.enum(["connector", "schedule"]),
     connector: id.optional(),
     /** Connector triggers: what to watch, in the connector's own shape. */
@@ -366,7 +367,11 @@ export function graphOf(p: PipelineConfig) {
     return rest;
   };
   // Sub-pipelines are hidden lines: the graph that runs has the plain lines they stand for.
-  return { triggers: p.triggers.map(strip), steps: p.steps.map(stripStep), edges: flattenSubpipelines(p).edges, retries: p.retries };
+  const stripTrigger = (t: Trigger) => {
+    const { description: _d, ...rest } = strip(t);
+    return rest;
+  };
+  return { triggers: p.triggers.map(stripTrigger), steps: p.steps.map(stripStep), edges: flattenSubpipelines(p).edges, retries: p.retries };
 }
 export type Graph = ReturnType<typeof graphOf>;
 export const graphHash = (p: PipelineConfig) => createHash("sha256").update(stableJson(graphOf(p))).digest("hex").slice(0, 16);
