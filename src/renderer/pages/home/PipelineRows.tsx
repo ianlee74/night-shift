@@ -20,6 +20,8 @@ export interface OverviewRow {
   description?: string;
   project: string | null;
   running: boolean;
+  /** Added from a sample or copied and not marked reviewed yet. */
+  unreviewed?: boolean;
   /** Paused on its own (not Start/Stop). */
   paused?: boolean;
   /** What holds it (`focus`: not in this session's `ns run --only`); absent from older engines. */
@@ -131,6 +133,14 @@ export function PipelineRows() {
                 {r.name}
               </button>{" "}
               <ProjectTag pipeline={r.id} />
+              {r.unreviewed && (
+                <>
+                  {" "}
+                  <span className="badge warn" title="Go through every step before you start it, then press Mark reviewed on its canvas." data-testid={`ov-unreviewed-${r.id}`}>
+                    Not reviewed
+                  </span>
+                </>
+              )}
               {r.description?.trim() && (
                 <div className="small dim ov-desc" title={r.description.trim()} data-testid={`ov-desc-${r.id}`}>
                   {r.description.trim().replace(/\s+/g, " ")}

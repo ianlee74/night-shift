@@ -1,7 +1,7 @@
 import path from "node:path";
 import { parse } from "yaml";
-import { SAMPLE_TEAMS, type SampleInput, type SampleTeam } from "../shared/samples.js";
-import { SAMPLE_FILES } from "./samples.generated.js";
+import { SAMPLE_TEAMS, type SampleGroup, type SampleInput, type SampleTeam } from "../shared/samples.js";
+import { SAMPLE_FILES, SAMPLE_GROUP_FILES } from "./samples.generated.js";
 import { FILE_FORMAT } from "./template-upgrade.js";
 
 /**
@@ -10,7 +10,7 @@ import { FILE_FORMAT } from "./template-upgrade.js";
  * block with its title and the questions it asks; `${id}` in its strings is filled from the answers.
  */
 
-export type { SampleInput };
+export type { SampleGroup, SampleInput };
 
 export interface Sample {
   id: string;
@@ -26,6 +26,8 @@ export interface Sample {
   doc: any;
   /** What it needs, worked out from the pipeline and its questions. */
   needs: string[];
+  /** The group it belongs to, if any. */
+  group?: string;
 }
 
 const KINDS = ["connection", "channel", "repo", "checkout", "folder", "text"] as const;
@@ -55,6 +57,7 @@ export function parseSample(id: string, yaml: string): Sample {
   const description = text(id, m.description, "sample.description");
   if (!SAMPLE_TEAMS.includes(m.team)) fail(id, `sample.team must be one of ${SAMPLE_TEAMS.join(", ")}`);
   if (typeof m.order !== "number") fail(id, "sample.order must be a number");
+  if (m.group !== undefined && (typeof m.group !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(m.group))) fail(id, "sample.group must be a group's id (lower case letters, digits and -)");
   const inputs: SampleInput[] = [];
   for (const raw of Array.isArray(m.inputs) ? m.inputs : []) {
     const i = raw as SampleInput;
@@ -74,7 +77,7 @@ export function parseSample(id: string, yaml: string): Sample {
     const ref = i.kind === "channel" || i.kind === "repo" ? i.connection : i.kind === "checkout" ? i.repo : undefined;
     if (ref && !inputs.some((x) => x.id === ref)) fail(id, `input "${i.id}" refers to "${ref}", which isn't an input`);
   }
-  return { id, title, description, team: m.team, order: m.order, advanced: !!m.advanced, inputs, yaml, doc, needs: needsOf(doc, inputs) };
+  return { id, title, description, team: m.team, order: m.order, advanced: !!m.advanced, inputs, yaml, doc, needs: needsOf(doc, inputs), ...(m.group ? { group: m.group } : {}) };
 }
 
 const stepsOf = (doc: any): any[] => doc.pipelines?.[0]?.steps ?? [];
@@ -103,6 +106,37 @@ function needsOf(doc: any, inputs: SampleInput[]): string[] {
 }
 
 export const SAMPLES: Sample[] = SAMPLE_FILES.map((f) => parseSample(f.id, f.text)).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+
+/**
+ * Reads a group file (samples/groups/<id>.yaml): its title, description, team and guide. Its members
+ * are the samples whose `sample.group` names it, in the order given. Throws, naming the file, when it's wrong.
+ */
+export function parseGroup(id: string, yaml: string, samples: Pick<Sample, "id" | "group">[]): SampleGroup {
+  const at = `groups/${id}`;
+  let doc: any;
+  try {
+    doc = parse(yaml);
+  } catch (err) {
+    return fail(at, `not valid YAML: ${(err as Error).message}`);
+  }
+  if (!doc || typeof doc !== "object") return fail(at, "empty");
+  const title = text(at, doc.title, "title");
+  const description = text(at, doc.description, "description");
+  const guide = text(at, doc.guide, "guide");
+  if (!SAMPLE_TEAMS.includes(doc.team)) fail(at, `team must be one of ${SAMPLE_TEAMS.join(", ")}`);
+  const members = samples.filter((s) => s.group === id).map((s) => s.id);
+  if (members.length < 2) fail(at, `a group needs at least two samples with \`sample.group: ${id}\``);
+  return { id, title, description, team: doc.team, guide: guide.trim(), members };
+}
+
+/** Reads the group files and checks that every sample's group has one. */
+export function parseGroups(files: { id: string; text: string }[], samples: Pick<Sample, "id" | "group">[]): SampleGroup[] {
+  const groups = files.map((f) => parseGroup(f.id, f.text, samples));
+  for (const s of samples) if (s.group && !groups.some((g) => g.id === s.group)) fail(s.id, `sample.group "${s.group}" has no samples/groups/${s.group}.yaml`);
+  return groups;
+}
+
+export const SAMPLE_GROUPS: SampleGroup[] = parseGroups(SAMPLE_GROUP_FILES, SAMPLES);
 
 const CHANNEL = /^(#[^\s#]+|[CGD][A-Z0-9]{6,})$/;
 const REPO = /^[^/\\\s]+\/[^/\\\s]+$/;

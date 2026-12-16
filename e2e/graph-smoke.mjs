@@ -124,14 +124,29 @@ try {
     await page.locator("main h1", { hasText: "Pipelines" }).waitFor();
     await page.getByRole("button", { name: "New pipeline" }).first().click();
     await page.getByTestId("new-pipeline-wizard").waitFor();
+    // Project first (#274): a new one by name when there are none, else the first.
+    const pickProject = async () => {
+      const projectName = page.getByTestId("new-project-name");
+      if (await projectName.count()) await projectName.fill("Sample test");
+      else await page.locator("[data-testid=new-project] label").first().click();
+      await page.getByRole("button", { name: "Next", exact: true }).click();
+    };
+    await pickProject();
     await page.getByTestId("start-example").click();
-    const projectName = page.getByTestId("new-project-name");
-    if (await projectName.count()) await projectName.fill("Sample test");
-    else if (await page.getByTestId("new-project").count()) await page.getByTestId("new-project").selectOption({ index: 1 });
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByTestId("example-folder-summarizer").waitFor();
     await page.getByTestId("example-folder-summarizer").click();
+    await page.getByTestId("add-folder-summarizer").click();
+    await page.getByTestId("in-cart-folder-summarizer").waitFor();
+    await page.getByTestId("group-sdlc").click();
+    await page.getByTestId("group-page-sdlc").waitFor();
+    await page.screenshot({ path: path.join(shots, "new-pipeline-choose.png") });
+    await page.getByTestId("wizard-next").click();
     await page.getByTestId("sample-questions").waitFor();
+    // The answer is checked against the project with a dry run (nothing is made).
+    await page.getByTestId("sample-q-folder").fill(extra);
+    await page.getByTestId("setup-checked").waitFor();
+    await page.screenshot({ path: path.join(shots, "new-pipeline-setup.png") });
     assert.equal(await page.getByTestId("page-error").count(), 0, "no error panel in the sample gallery");
     assert.deepEqual(consoleErrors.slice(errorsBefore), [], "no console errors in the sample gallery");
     await page.keyboard.press("Escape");
@@ -142,6 +157,7 @@ try {
     // New pipeline → Describe it to the Assistant → Open the Assistant (no brief, so no AI call): full screen.
     await page.getByRole("button", { name: "New pipeline" }).first().click();
     await page.getByTestId("new-pipeline-wizard").waitFor();
+    await pickProject();
     await page.getByTestId("start-assistant").click();
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByRole("button", { name: "Open the Assistant" }).click();
@@ -208,6 +224,8 @@ try {
     for (const until = Date.now() + 5000; Date.now() < until; await page.waitForTimeout(100)) if ((await call("pipeline.show", { id: "notes" })).steps.some((x) => x.id === "wait")) break;
     const saved = await call("pipeline.show", { id: "notes" });
     assert.ok(saved.steps.some((x) => x.id === "wait" && x.kind === "wait"), "the added step is saved");
+    // "Saved." pushes the canvas down: wait for it before measuring where to drag.
+    await page.getByText("Saved.", { exact: true }).waitFor();
     // Drawing a line: drag from kind's "other" port onto the new step.
     const port = await page.getByTestId("port-kind-other").boundingBox();
     const target = await page.getByTestId("node-wait").boundingBox();

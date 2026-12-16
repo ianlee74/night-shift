@@ -4,6 +4,7 @@ sample:
   description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, and adds sdlc:needs-you).
   team: development
   order: 72
+  group: sdlc
   inputs:
     - id: github
       kind: connection

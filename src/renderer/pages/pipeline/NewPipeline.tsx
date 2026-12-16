@@ -1,126 +1,42 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { parse } from "yaml";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Err, Field } from "../../components";
-import { askInAssistant, call, cls, designInAssistant, useAction, useCall, useNav } from "../../lib";
+import { askInAssistant, call, cls, designInAssistant, useAction, useCall, useNav, useProject } from "../../lib";
 import { AssistantIcon, BlankIcon, CopyIcon, ImportIcon, SampleIcon } from "../../icons";
+import { projectAvatarFace } from "../../project-avatar";
 import { StepBody, StepRail, WizardNav, WizardShell } from "../settings/wizard/Frame";
 import { ImportFields, useImport } from "./FileTab";
-import { GraphCanvas } from "./GraphCanvas";
-import { heightOf, W } from "./geometry";
-import { autoArrange } from "./layout";
-import { ProjectChoiceField, projectFor, slugId, useProjectChoice } from "./parts";
-import { needsAnswer, SamplePicker } from "./SamplePicker";
-import { outputsOf, subsOf, type Pipeline, type Problem } from "./types";
-import type { SampleAdded, SampleInfo } from "../../../shared/samples";
+import { projectFor, slugId, useProjectChoice, type ProjectChoice } from "./parts";
+import { arranged, drawable, Preview } from "./preview";
+import { allAnswered, answersFor, asked, planPages, questionKey, usersOf, type CartAnswers } from "./sample-cart";
+import { SampleChooser, type Picked } from "./SampleChooser";
+import { SampleSetup } from "./SampleSetup";
+import type { Pipeline, Problem } from "./types";
+import type { SampleAdded, SampleGroup, SampleInfo } from "../../../shared/samples";
 import type { Workspace } from "../../../shared/workspace";
 import "./new-pipeline.css";
 
+export { drawable } from "./preview";
+
 /**
- * Pipelines → New pipeline: a full-width wizard (Start, Details, Review) with a preview of what will
- * be made. Nothing is written until the last button, so closing it at any point leaves nothing behind.
- * Everything it makes arrives stopped.
+ * Pipelines → New pipeline: a full-width wizard. First the project it goes in, then how to start.
+ * From samples: Choose (put any number in the cart), Set up (their questions, each asked once) and
+ * Review. Otherwise: Details and Review. Nothing is written until the last button, so closing it at
+ * any point leaves nothing behind. Everything it makes arrives stopped.
  */
 
 type Start = "assistant" | "example" | "empty" | "copy" | "import";
 
 const STARTS: { id: Start; title: string; hint: string; icon: (p: { size?: number }) => ReactElement }[] = [
   { id: "assistant", icon: AssistantIcon, title: "Describe it to the Assistant", hint: "Say what you want, and the Assistant designs it with you." },
-  { id: "example", icon: SampleIcon, title: "Start from a sample", hint: "Ready-made pipelines for common jobs. Each asks for what it needs." },
+  { id: "example", icon: SampleIcon, title: "Start from a sample", hint: "Ready-made pipelines for common jobs. Pick one or several." },
   { id: "empty", icon: BlankIcon, title: "Start empty", hint: "A blank canvas." },
   { id: "copy", icon: CopyIcon, title: "Copy a pipeline", hint: "From this or any project." },
   { id: "import", icon: ImportIcon, title: "Import a file", hint: "A pipeline file (YAML)." },
 ];
 
-const STEPS = [
-  { id: "start", label: "Start" },
-  { id: "details", label: "Details" },
-  { id: "review", label: "Review" },
-];
-
-/** The first pipeline in a pipeline file, drawn-ready (positions filled in), or null when it isn't one. */
-export function drawable(text: string): Pipeline | null {
-  let doc: unknown;
-  try {
-    doc = parse(text);
-  } catch {
-    return null;
-  }
-  const first = (doc as { pipelines?: unknown[] } | null)?.pipelines?.[0] as Partial<Pipeline> | undefined;
-  if (!first || typeof first !== "object") return null;
-  return arranged({ id: "preview", name: "", running: false, retries: [], ...first, triggers: first.triggers ?? [], steps: first.steps ?? [], edges: first.edges ?? [] } as Pipeline);
-}
-
-/** Boxes without a place get one from the auto-arrange. */
-function arranged(p: Pipeline): Pipeline {
-  if (![...p.triggers, ...p.steps, ...subsOf(p)].some((b) => b.x === undefined || b.y === undefined)) return p;
-  const at = autoArrange(p);
-  return { ...p, triggers: p.triggers.map((t) => ({ ...t, ...(at[t.id] ?? {}) })), steps: p.steps.map((s) => ({ ...s, ...(at[s.id] ?? {}) })), ...(p.subpipelines ? { subpipelines: p.subpipelines.map((x) => ({ ...x, ...(at[x.id] ?? {}) })) } : {}) };
-}
-
-/** The canvas's size, for shrinking it to fit. */
-function sizeOf(p: Pipeline) {
-  const xs = [...p.triggers, ...p.steps, ...subsOf(p)].map((b) => (b.x ?? 0) + W);
-  const ys = [...p.triggers.map((t) => (t.y ?? 0) + heightOf(1)), ...p.steps.map((s) => (s.y ?? 0) + heightOf(outputsOf(s).length)), ...subsOf(p).map((x) => (x.y ?? 0) + heightOf(1))];
-  return { w: Math.max(800, ...xs) + 120, h: Math.max(400, ...ys) + 120 };
-}
-
-/** What will be made, drawn small. It shrinks to fit; labels hide when it's too small to read; it can be expanded or hidden. */
-function Preview({ pipeline, empty, problems }: { pipeline: Pipeline | null; empty?: ReactNode; problems?: Problem[] }) {
-  const [view, setView] = useState<"fit" | "wide" | "hidden">("fit");
-  const box = useRef<HTMLDivElement>(null);
-  const [avail, setAvail] = useState(420);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    setAvail(el.clientWidth || 420);
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setAvail(el.clientWidth || 420));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [view, pipeline]);
-  const size = pipeline ? sizeOf(pipeline) : { w: 800, h: 400 };
-  const scale = Math.min(1, avail / size.w);
-  return (
-    <div className={cls("np-pv", view)} data-testid="new-preview">
-      <div className="row">
-        <h3 style={{ margin: 0 }}>Preview</h3>
-        <span className="grow" />
-        {pipeline && view !== "hidden" && (
-          <button className="ghost" onClick={() => setView(view === "wide" ? "fit" : "wide")}>
-            {view === "wide" ? "Shrink" : "Expand"}
-          </button>
-        )}
-        <button className="ghost" onClick={() => setView(view === "hidden" ? "fit" : "hidden")}>
-          {view === "hidden" ? "Show" : "Hide"}
-        </button>
-      </div>
-      {view !== "hidden" &&
-        (pipeline ? (
-          <div ref={box} className={cls("np-pv-box", scale < 0.45 && "tiny")} style={{ height: size.h * scale }}>
-            <div style={{ width: size.w, height: size.h, transform: `scale(${scale})`, transformOrigin: "0 0" }}>
-              <GraphCanvas pipeline={pipeline} mode="live" sel={null} onSelect={() => {}} />
-            </div>
-          </div>
-        ) : (
-          <div ref={box} className="np-pv-empty dim">
-            {empty ?? "Nothing to show yet."}
-          </div>
-        ))}
-      {view !== "hidden" && pipeline && scale < 0.45 && <p className="dim small">Too small to read here: Expand it, or look it over on its canvas after it's made.</p>}
-      {view !== "hidden" && !!problems?.length && (
-        <ul className="small" data-testid="new-problems">
-          {problems.map((m, i) => (
-            <li key={i} className={m.level === "error" ? "bad" : "dim"}>
-              {m.at ? `${m.at}: ` : ""}
-              {m.message}
-              {m.level === "error" ? " (it can't start until this is fixed)" : ""}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
+type StepId = "project" | "start" | "choose" | "setup" | "details" | "review";
+const LABEL: Record<StepId, string> = { project: "Project", start: "Start", choose: "Choose", setup: "Set up", details: "Details", review: "Review" };
+const stepsFor = (start: Start | null): StepId[] => (start === "example" ? ["project", "start", "choose", "setup", "review"] : start === "assistant" ? ["project", "start", "details"] : ["project", "start", "details", "review"]);
 
 /** What `pipeline.copy` answers to a dry run: the copy as it would be made, and its problems in the project. */
 interface CopyDry {
@@ -131,17 +47,7 @@ interface CopyDry {
   problems: Problem[];
 }
 
-const ACCESS_NAME ={ read: "Read", branch: "Branch", push: "Push", pr: "Open PR", merge: "Merge" } as const;
-
-/** One answer in the Review list, by its question's label. */
-function Answer({ label, value }: { label: string; value: string }) {
-  return (
-    <>
-      <dt>{label}</dt>
-      <dd>{value || "—"}</dd>
-    </>
-  );
-}
+const ACCESS_NAME = { read: "Read", branch: "Branch", push: "Push", pr: "Open PR", merge: "Merge" } as const;
 
 /** What adding the sample does to its project, in a sentence. */
 function projectChangeText(change: NonNullable<SampleAdded["projectChange"]>, where: string, sample?: SampleInfo): string {
@@ -153,63 +59,141 @@ function projectChangeText(change: NonNullable<SampleAdded["projectChange"]>, wh
   return change.boundary === "added" ? `Gives ${where} a boundary: what its pipelines use now, plus ${things}` : `Adds ${things} to ${where}`;
 }
 
+/** A sample's steps to review: how many, and how many are AI or Ask me. */
+function stepCount(s: SampleInfo) {
+  const p = drawable(s.yaml);
+  const steps = p?.steps ?? [];
+  return { all: steps.length, ai: steps.filter((x) => x.kind === "build" || (x.kind === "decision" && (x.method === "ai" || x.method === "decider"))).length, ask: steps.filter((x) => x.kind === "ask").length };
+}
+
+/** What a pipeline can change outside Night Shift: its actions by name, and code its agents change in a worktree. */
+function changesOf(yaml: string): string {
+  const p = drawable(yaml);
+  if (!p) return "";
+  const asks = new Set(p.steps.filter((x) => x.kind === "ask").map((x) => x.id));
+  const actions = p.steps.filter((x) => x.kind === "action");
+  const code = p.steps.some((x) => x.kind === "build" && x.mode === "agent" && x.workspace?.type === "git");
+  const parts = [...(code ? ["Changes code on a branch of its own"] : []), ...new Set(actions.map((x) => x.name))];
+  if (!parts.length) return "Nothing outside Night Shift";
+  const held = actions.length > 0 && actions.every((a) => p.edges.some((e) => e.to === a.id && asks.has(e.from)));
+  return `${parts.join("; ")}${held ? ", after you say yes" : ""}`;
+}
+
+/** Step 1: the project, by icon and name, or a new one by name. */
+function ProjectStep({ into, fresh, setFresh }: { into: ReturnType<typeof useProjectChoice>; fresh: boolean; setFresh(v: boolean): void }) {
+  const scope = useProject();
+  if (!into.loaded) return null;
+  const newOne = (
+    <input value={into.name} onChange={(e) => into.setName(e.target.value)} placeholder="Name of a new project" aria-label="Name of a new project" data-testid="new-project-name" />
+  );
+  return (
+    <>
+      <h3 style={{ margin: 0 }}>Which project is it for?</h3>
+      <p className="dim" style={{ margin: 0 }}>
+        The new pipelines go in this project, and their setup questions are filled in from it.
+      </p>
+      {into.none ? (
+        <Field label="Project" help="Every pipeline belongs to a project. This makes one; give it repos, folders and limits later in Projects → Settings.">
+          {newOne}
+        </Field>
+      ) : (
+        <div className="np-projects" role="radiogroup" aria-label="Project" data-testid="new-project">
+          {into.projects.map((p) => (
+            <label key={p.id} className={cls("np-project", !fresh && into.id === p.id && "on")} data-testid={`new-project-${p.id}`}>
+              <input type="radio" name="np-project" checked={!fresh && into.id === p.id} onChange={() => (setFresh(false), into.setId(p.id))} />
+              <span className="proj-avatar np-av" aria-hidden="true">
+                {projectAvatarFace({ id: p.id, name: p.name, icons: scope.icons })}
+              </span>
+              <b>{p.name}</b>
+            </label>
+          ))}
+          <label className={cls("np-project", "np-project-new", fresh && "on")} data-testid="new-project-fresh">
+            <input type="radio" name="np-project" checked={fresh} onChange={() => setFresh(true)} />
+            <span className="proj-avatar np-av" aria-hidden="true">
+              +
+            </span>
+            <span className="np-project-name">
+              <b>A new project</b>
+              {fresh && newOne}
+            </span>
+          </label>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: string): void }) {
   const nav = useNav();
-  const into = useProjectChoice();
+  const scope = useProject();
+  const into = useProjectChoice({ changeable: true });
+  /** A new project by name, though there are projects to pick from. */
+  const [fresh, setFresh] = useState(false);
+  const choice: ProjectChoice | null = fresh ? (into.name.trim() ? { name: into.name.trim() } : null) : into.choice;
   const examples = useCall<SampleInfo[]>("example.list", {}, []);
+  const groups = useCall<SampleGroup[]>("example.groups", {}, []);
   const all = useCall<Pipeline[]>("pipeline.list", {}, ["config.changed"]);
   const act = useAction();
-  const imp = useImport(into.choice);
+  const imp = useImport(choice);
   const [at, setAt] = useState(0);
   const [start, setStart] = useState<Start | null>(null);
   const [brief, setBrief] = useState("");
-  const [exId, setExId] = useState("");
   const [name, setName] = useState("");
   const [from, setFrom] = useState("");
   const [copyName, setCopyName] = useState("");
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  /** What the last dry run of example.add said, and the answers it was for. */
-  const [dry, setDry] = useState<{ key: string; r: SampleAdded } | null>(null);
-  const project = useCall<{ name: string; workspace?: Workspace }>(into.choice && "id" in into.choice ? "project.show" : null, { id: into.choice && "id" in into.choice ? into.choice.id : "" }, ["config.changed"]);
+  const project = useCall<{ name: string; workspace?: Workspace }>(choice && "id" in choice ? "project.show" : null, { id: choice && "id" in choice ? choice.id : "" }, ["config.changed"]);
 
-  const example = examples.data?.find((x) => x.id === exId);
-  const pickSample = (id: string) => {
-    setExId(id);
-    setDry(null);
-    setAnswers(Object.fromEntries((examples.data?.find((x) => x.id === id)?.inputs ?? []).filter((i) => i.default !== undefined).map((i) => [i.id, i.default!])));
-  };
-  const answerKey = example && into.choice ? JSON.stringify([example.id, answers, into.choice]) : "";
-  const source = all.data?.find((p) => p.id === from);
-  const projectName = (id?: string) => into.projects.find((x) => x.id === id)?.name ?? id ?? "no project";
-  const groups = useMemo(() => {
-    const by = new Map<string, Pipeline[]>();
-    for (const p of [...(all.data ?? [])].sort((a, b) => a.name.localeCompare(b.name))) by.set(p.project ?? "", [...(by.get(p.project ?? "") ?? []), p]);
-    return [...by.entries()].sort(([a], [b]) => projectName(a).localeCompare(projectName(b)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all.data, into.projects]);
+  const steps = stepsFor(start);
+  const step = steps[at]!;
 
-  // A sample is added as a dry run 300 ms after its answers stop changing: it fills in the preview,
-  // lists the pipeline's problems and says which answers are wrong. Nothing is made.
+  // ── samples: the cart, its questions and their dry runs ──
+  const [cart, setCart] = useState<string[]>([]);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const [answers, setAnswers] = useState<CartAnswers>({ shared: {}, own: {} });
+  /** Set up's pages answered sample by sample, by the page's first sample. */
+  const [split, setSplit] = useState<Record<string, boolean>>({});
+  const [page, setPage] = useState(0);
+  /** The last dry run of example.add for each sample, and the answers it was for. */
+  const [dry, setDry] = useState<Record<string, { key: string; r: SampleAdded }>>({});
+  const [made, setMade] = useState<string[]>([]);
+  const cartSamples = useMemo(() => (examples.data ?? []).filter((s) => cart.includes(s.id)), [examples.data, cart]);
+  const pages = useMemo(() => planPages(cartSamples), [cartSamples]);
+  const users = useMemo(() => usersOf(cartSamples), [cartSamples]);
+  const onPage = step === "setup" ? (pages[page]?.samples ?? []) : step === "review" ? cart : [];
+  const keyOf = (s: SampleInfo) => JSON.stringify([s.id, answersFor(s, answers), choice]);
+  const dryOf = (s: SampleInfo) => (dry[s.id]?.key === keyOf(s) ? dry[s.id]!.r : null);
+  const toggle = (id: string) => setCart((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
+  useEffect(() => setPage((p) => Math.min(p, Math.max(0, pages.length - 1))), [pages.length]);
+
+  // Each sample on the page is added as a dry run 300 ms after its answers stop changing: it fills in
+  // the preview, lists the pipeline's problems and says which answers are wrong. Nothing is made.
+  const wanted = onPage
+    .map((id) => cartSamples.find((s) => s.id === id))
+    .filter((s): s is SampleInfo => !!s && allAnswered(s, answers) && !!choice)
+    .map((s) => ({ s, key: keyOf(s) }));
+  const wantedKey = JSON.stringify(wanted.map((w) => w.key));
   useEffect(() => {
-    if (!answerKey || start !== "example") return;
+    const todo = wanted.filter((w) => dry[w.s.id]?.key !== w.key);
+    if (!todo.length) return;
     let live = true;
     const timer = setTimeout(() => {
-      call<SampleAdded>("example.add", { id: example!.id, answers, project: into.choice, dryRun: true })
-        .then((r) => live && setDry({ key: answerKey, r }))
-        .catch(() => {});
+      for (const { s, key } of todo)
+        call<SampleAdded>("example.add", { id: s.id, answers: answersFor(s, answers), project: "id" in choice! ? choice.id : choice, dryRun: true })
+          .then((r) => live && setDry((d) => ({ ...d, [s.id]: { key, r } })))
+          .catch(() => {});
     }, 300);
     return () => {
       live = false;
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answerKey, start]);
-  const dryNow = dry && dry.key === answerKey ? dry.r : null;
+  }, [wantedKey]);
+  const dryNow: Record<string, SampleAdded | null> = Object.fromEntries(cartSamples.map((s) => [s.id, dryOf(s)]));
+  const ready = (s: SampleInfo) => allAnswered(s, answers) && !!dryOf(s) && Object.keys(dryOf(s)!.answerErrors).length === 0;
 
-  // A copy into an existing project is a dry run too: it draws the copy as it would be made (repos moved)
-  // and lists what doesn't fit the project. A new project has no boundary, so there is nothing to check.
-  const copyInto = into.choice && "id" in into.choice ? into.choice.id : "";
-  const copyKey = start === "copy" && from && copyInto ? JSON.stringify([from, into.choice, copyName.trim()]) : "";
+  // ── copy ──
+  const copyInto = choice && "id" in choice ? choice.id : "";
+  const copyKey = start === "copy" && from && copyInto ? JSON.stringify([from, choice, copyName.trim()]) : "";
   const [copyDry, setCopyDry] = useState<{ key: string; r: CopyDry } | null>(null);
   useEffect(() => {
     if (!copyKey) return;
@@ -226,39 +210,55 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [copyKey]);
   const copyDryNow = copyDry && copyDry.key === copyKey ? copyDry.r : null;
-  const answerErrors = dryNow?.answerErrors ?? {};
-  const allAnswered = !!example && example.inputs.every((i) => !needsAnswer(i) || !!answers[i.id]?.trim());
+  const source = all.data?.find((p) => p.id === from);
+  const projectName = (id?: string) => into.projects.find((x) => x.id === id)?.name ?? id ?? "no project";
+  const groupsByProject = useMemo(() => {
+    const by = new Map<string, Pipeline[]>();
+    for (const p of [...(all.data ?? [])].sort((a, b) => a.name.localeCompare(b.name))) by.set(p.project ?? "", [...(by.get(p.project ?? "") ?? []), p]);
+    return [...by.entries()].sort(([a], [b]) => projectName(a).localeCompare(projectName(b)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all.data, into.projects]);
 
   const preview = useMemo(() => {
-    if (start === "example") return dry && example ? drawable(dry.r.pipeline.yaml) : example ? drawable(example.yaml) : null;
     if (start === "copy") return copyDryNow ? arranged(copyDryNow.pipeline) : source ? arranged(source) : null;
     if (start === "import") return imp.yaml.trim() ? drawable(imp.yaml) : null;
     return null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [start, example, source, imp.yaml, dry, copyDryNow]);
-  // An imported file's problems are listed under its box; a sample's and a copy's come from their dry runs.
-  const previewProblems: Problem[] = start === "example" ? (dryNow?.problems ?? []) : start === "copy" ? (copyDryNow?.problems ?? []) : [];
-  const emptyNote =
-    start === "assistant" ? "The Assistant will draw it with you." : start === "empty" ? "Add a trigger to start." : start === "import" && imp.yaml.trim() ? "This file can't be drawn here; checking it lists what it would make." : "Pick a starting point to see what it makes.";
+  }, [start, source, imp.yaml, copyDryNow]);
+  const previewProblems: Problem[] = start === "copy" ? (copyDryNow?.problems ?? []) : [];
+  const emptyNote = start === "empty" ? "Add a trigger to start." : start === "import" && imp.yaml.trim() ? "This file can't be drawn here; checking it lists what it would make." : "Pick a starting point to see what it makes.";
 
-  const finalName = start === "empty" ? name.trim() || "New pipeline" : start === "copy" ? copyName.trim() || (source ? source.name : "") : start === "example" ? (example?.title ?? "") : "";
-  const sameProject = !!source && !!into.choice && "id" in into.choice && source.project === into.choice.id;
-  const where = into.choice ? ("id" in into.choice ? projectName(into.choice.id) : into.choice.name) : "";
+  const finalName = start === "empty" ? name.trim() || "New pipeline" : start === "copy" ? copyName.trim() || (source ? source.name : "") : "";
+  const sameProject = !!source && !!choice && "id" in choice && source.project === choice.id;
+  const where = choice ? ("id" in choice ? projectName(choice.id) : choice.name) : "";
 
+  /** The project the new pipelines go in, made if it's new; the app switches to it when it's looking at another. */
+  const target = async () => {
+    const id = await projectFor(choice!);
+    if (scope.id && scope.id !== id) scope.set(id);
+    return id;
+  };
   const makeEmpty = async () => {
     const id = slugId(name);
-    const project = await projectFor(into.choice!);
+    const project = await target();
     const p: Pipeline = { id, name: name.trim() || "New pipeline", running: false, triggers: [], steps: [], edges: [], retries: [60, 600], project };
     await call("pipeline.put", { config: p });
     return id;
   };
-  const makeExample = async () => {
-    const r = await call<SampleAdded>("example.add", { id: example!.id, answers, project: into.choice });
-    return r.pipeline.id;
+  /** Adds the cart's samples one after another; what's made leaves the cart, so a retry adds only the rest. */
+  const makeSamples = async () => {
+    let first = made[0];
+    const project = await target();
+    for (const s of cartSamples) {
+      const r = await call<SampleAdded>("example.add", { id: s.id, answers: answersFor(s, answers), project });
+      first ??= r.pipeline.id;
+      setMade((m) => [...m, r.pipeline.id]);
+      setCart((c) => c.filter((x) => x !== s.id));
+    }
+    return first;
   };
   /** Copy a pipeline: arrives stopped and opens in Edit; a copy into another project is reviewed by the Assistant. */
   const makeCopy = async () => {
-    const project = await projectFor(into.choice!);
+    const project = await target();
     const r = await call<{ id: string; name: string; problems: Problem[] }>("pipeline.copy", { id: from, project, ...(copyName.trim() ? { name: copyName.trim() } : {}) });
     onClose();
     nav.go("pipelines", { id: r.id, mode: "edit" });
@@ -283,23 +283,44 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
   const create = () => {
     if (start === "import") return void imp.make();
     if (start === "copy") return void act.run(makeCopy);
-    void act.run(start === "example" ? makeExample : makeEmpty).then((id) => id && (onClose(), onOpen(id)));
+    void act.run(start === "example" ? makeSamples : makeEmpty).then((id) => id && (onClose(), onOpen(id)));
   };
-  const openAssistant = () => (onClose(), designInAssistant(brief.trim() || undefined));
-
-  const ready = !!start && (start === "assistant" || !!into.choice);
-  const detailsReady = start === "example" ? allAnswered && !!dryNow && Object.keys(answerErrors).length === 0 : start === "copy" ? !!from : start === "import" ? !!imp.yaml.trim() : !!start;
+  /** The Assistant designs in the project being looked at, so that becomes the chosen one first. */
+  const openAssistant = () =>
+    void act.run(async () => {
+      const id = await projectFor(choice!);
+      if (scope.id !== id) scope.set(id); // the Assistant designs in the project being looked at
+      onClose();
+      designInAssistant(brief.trim() || undefined);
+    });
 
   // Where Next goes, and what it's called, at each step.
+  const here = (pages[page]?.samples ?? []).map((id) => cartSamples.find((s) => s.id === id)).filter((s): s is SampleInfo => !!s);
+  const detailsReady = start === "copy" ? !!from : start === "import" ? !!imp.yaml.trim() : !!start;
   const next = (() => {
-    if (at === 0) return { label: "Next", disabled: !ready, go: () => setAt(1) };
-    if (at === 1) {
-      if (start === "assistant") return { label: "Open the Assistant", disabled: false, go: openAssistant };
-      if (start === "import" && !imp.checked) return { label: "Check it", disabled: !detailsReady || imp.act.busy, go: () => void imp.check() };
-      return { label: "Next", disabled: !detailsReady || (start === "import" && !imp.checked), go: () => setAt(2) };
+    const go = () => setAt(at + 1);
+    switch (step) {
+      case "project":
+        return { label: "Next", disabled: !choice, go };
+      case "start":
+        return { label: "Next", disabled: !start, go };
+      case "choose":
+        return { label: cart.length ? `Next: set up ${cart.length} ${cart.length === 1 ? "pipeline" : "pipelines"}` : "Next", disabled: !cart.length, go: () => (setPage(0), go()) };
+      case "setup": {
+        const last = page >= pages.length - 1;
+        const following = pages[page + 1]?.samples.map((id) => cartSamples.find((s) => s.id === id)?.title ?? id).join(" + ");
+        return { label: last ? "Next: review" : `Next: ${following}`, disabled: !here.length || !here.every(ready), go: () => (last ? go() : setPage(page + 1)) };
+      }
+      case "details":
+        if (start === "assistant") return { label: "Open the Assistant", disabled: !choice, go: openAssistant };
+        if (start === "import" && !imp.checked) return { label: "Check it", disabled: !detailsReady || imp.act.busy, go: () => void imp.check() };
+        return { label: "Next", disabled: !detailsReady || (start === "import" && !imp.checked), go };
+      default:
+        if (start === "example") return { label: `Create ${cart.length} ${cart.length === 1 ? "pipeline" : "pipelines"}, stopped`, disabled: !cart.length || !cartSamples.every(ready), go: create };
+        return { label: start === "import" ? "Import, stopped" : "Create pipeline", disabled: !!imp.made, go: create };
     }
-    return { label: start === "import" ? "Import, stopped" : "Create pipeline", disabled: !!imp.made, go: create };
   })();
+  const back = step === "setup" && page > 0 ? () => setPage(page - 1) : at > 0 ? () => (steps[at - 1] === "setup" && setPage(Math.max(0, pages.length - 1)), setAt(at - 1)) : undefined;
   const busy = act.busy || imp.act.busy;
   const error = act.error;
 
@@ -310,7 +331,7 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
     const h = (e: KeyboardEvent) => {
       if (e.key === "Escape") return keys.current.close();
       const t = e.target as HTMLElement;
-      if (e.key === "Enter" && !["TEXTAREA", "SELECT", "BUTTON", "A"].includes(t.tagName) && !keys.current.next.disabled) keys.current.next.go();
+      if (e.key === "Enter" && !["TEXTAREA", "SELECT", "BUTTON", "A"].includes(t.tagName) && (t as HTMLInputElement).type !== "search" && !keys.current.next.disabled) keys.current.next.go();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -318,12 +339,16 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
 
   const tiles = (
     <>
-      <ProjectChoiceField c={into} />
-      <h3 style={{ marginBottom: 6 }}>How do you want to start?</h3>
+      <h3 style={{ margin: 0 }}>How do you want to start?</h3>
+      <p className="dim small" style={{ margin: 0 }}>
+        In <b>{where}</b>.
+      </p>
       <div className="gallery np-tiles" role="radiogroup" aria-label="Starting point">
         {STARTS.map((s) => (
           <button key={s.id} role="radio" aria-checked={start === s.id} className={cls("tile", start === s.id && "on")} onClick={() => setStart(s.id)} data-testid={`start-${s.id}`}>
-            <span className="np-tile-icon"><s.icon size={40} /></span>
+            <span className="np-tile-icon">
+              <s.icon size={40} />
+            </span>
             <b>{s.title}</b>
             {s.id === "assistant" && <span className="badge ok">Recommended</span>}
             <span className="dim small">{s.hint}</span>
@@ -337,16 +362,9 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
     switch (start) {
       case "assistant":
         return (
-          <Field label="What should it do?" help="Optional. The Assistant opens in a new conversation and starts from this; you can also just open it and talk.">
+          <Field label="What should it do?" help={`Optional. The Assistant opens in a new conversation, in ${where}, and starts from this; you can also just open it and talk.`}>
             <textarea autoFocus rows={5} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="When a GitHub issue gets the label bug, check it and …" data-testid="new-brief" />
           </Field>
-        );
-      case "example":
-        return (
-          <>
-            <SamplePicker samples={examples.data ?? []} picked={exId} onPick={pickSample} answers={answers} setAnswer={(id, v) => setAnswers((a) => ({ ...a, [id]: v }))} errors={answerErrors} workspace={project.data?.workspace} onSetUp={() => (onClose(), nav.go("settings", { tab: "connectors" }))} />
-            {examples.error && <Err error={examples.error} />}
-          </>
         );
       case "empty":
         return (
@@ -369,7 +387,7 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
                 <option value="" disabled>
                   Pick a pipeline
                 </option>
-                {groups.map(([project, ps]) => (
+                {groupsByProject.map(([project, ps]) => (
                   <optgroup key={project} label={projectName(project || undefined)}>
                     {ps.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -397,67 +415,196 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
 
   const copyErrors = copyDryNow?.problems.filter((x) => x.level === "error").length ?? 0;
   const copyWarnings = (copyDryNow?.problems.length ?? 0) - copyErrors;
-  const thenOpens =start === "copy" ? `opens in Edit${source && !sameProject ? ", and the Assistant reviews it" : ""}` : "opens on its canvas";
-  const review = (
+  const thenOpens = start === "copy" ? `opens in Edit${source && !sameProject ? ", and the Assistant reviews it" : ""}` : "opens on its canvas";
+  const reviewWarning = (
+    <section className="np-warn" aria-label="Review every step" data-testid="new-review-warning">
+      <h3>Review every step before you start {start === "example" && cart.length > 1 ? "them" : "it"}</h3>
+      <p>
+        Once started, a pipeline acts for you in the places you connected: it can read, change, send and post things there. {start === "example" ? "A sample is a starting point, not a finished pipeline. " : ""}Before you start
+        {start === "example" && cart.length > 1 ? " each one" : " it"}, open it and go through <b>every step</b>: what it watches for, what the AI is told to do, and what it changes or sends.
+      </p>
+      <p className="small">
+        {start === "example" && cart.length > 1 ? "They arrive" : "It arrives"} <b>stopped</b> and {start === "example" && cart.length > 1 ? "stay" : "stays"} stopped until you start {start === "example" && cart.length > 1 ? "them" : "it"} yourself.
+      </p>
+    </section>
+  );
+  const whereName = where;
+  const sampleReview = (
     <>
-      <dl className="np-summary" data-testid="new-summary">
-        <dt>Starting point</dt>
-        <dd>{STARTS.find((s) => s.id === start)?.title}</dd>
-        {start !== "import" && (
-          <>
-            <dt>Name</dt>
-            <dd>{finalName}</dd>
-          </>
-        )}
-        {start === "example" &&
-          example?.inputs.map((i) => (
-            <Answer key={i.id} label={i.label} value={answers[i.id] ?? ""} />
-          ))}
-        <dt>Project</dt>
-        <dd>{where}</dd>
-        {start === "example" && dryNow?.projectChange && (
-          <>
-            <dt>Project change</dt>
-            <dd data-testid="new-project-change">{projectChangeText(dryNow.projectChange, where, example)}</dd>
-          </>
-        )}
-        {start === "copy" && !!copyDryNow?.problems.length && (
-          <>
-            <dt>Problems in {where}</dt>
-            <dd data-testid="new-copy-problems">
-              {copyErrors} {copyErrors === 1 ? "error" : "errors"}, {copyWarnings} {copyWarnings === 1 ? "warning" : "warnings"}
-              {copyErrors > 0 && "; it can't be started until the errors are fixed"}
-            </dd>
-          </>
-        )}
-        <dt>Arrives</dt>
-        <dd>Stopped</dd>
-        {start !== "import" && (
-          <>
-            <dt>Then</dt>
-            <dd>{thenOpens}</dd>
-          </>
-        )}
-      </dl>
-      {start === "import" && <ImportFields s={imp} intro={false} onMade={(id) => (onClose(), onOpen(id))} />}
+      {reviewWarning}
+      <h3 style={{ margin: 0 }}>What will be made in {whereName}</h3>
+      <table className="np-review" data-testid="new-summary">
+        <thead>
+          <tr>
+            <th>Pipeline</th>
+            <th>Steps to review</th>
+            <th>What it can change</th>
+          </tr>
+        </thead>
+        <tbody>
+          {cartSamples.map((s) => {
+            const n = stepCount(s);
+            const d = dryOf(s);
+            const got = answersFor(s, answers);
+            const errors = d?.problems.filter((x) => x.level === "error").length ?? 0;
+            const extra = [n.ai && `${n.ai} AI`, n.ask && `${n.ask} Ask me`].filter(Boolean).join(", ");
+            const where = s.inputs.filter((i) => asked(i) && i.kind !== "checkout" && got[i.id]).map((i) => got[i.id]);
+            return (
+              <tr key={s.id} data-testid={`review-${s.id}`}>
+                <td>
+                  <b>{s.title}</b>
+                  {where.length > 0 && <div className="small dim">{where.join(" · ")}</div>}
+                  {d?.projectChange && (
+                    <div className="small dim" data-testid={`review-change-${s.id}`}>
+                      {projectChangeText(d.projectChange, whereName, s)}
+                    </div>
+                  )}
+                  {errors > 0 && <div className="small warn-text">{errors} {errors === 1 ? "problem" : "problems"} to fix before it can start</div>}
+                </td>
+                <td>
+                  {n.all}
+                  {extra && <span className="dim small"> ({extra})</span>}
+                </td>
+                <td className="small" data-testid={`review-changes-${s.id}`}>
+                  {changesOf(d?.pipeline.yaml ?? s.yaml)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {made.length > 0 && (
+        <p className="small" data-testid="new-made">
+          Already made: {made.join(", ")}. {cart.length ? "Create adds the rest." : ""}
+        </p>
+      )}
+      <p className="small dim">
+        Then {cartSamples[0]?.title ?? "the first one"} opens on its canvas. Each new pipeline shows <span className="badge warn">Not reviewed</span> in Pipelines and on its canvas until you press <b>Mark reviewed</b> there. It's a reminder: Start still works.
+      </p>
     </>
   );
+  const review =
+    start === "example" ? (
+      sampleReview
+    ) : (
+      <>
+        {reviewWarning}
+        <dl className="np-summary" data-testid="new-summary">
+          <dt>Starting point</dt>
+          <dd>{STARTS.find((s) => s.id === start)?.title}</dd>
+          {start !== "import" && (
+            <>
+              <dt>Name</dt>
+              <dd>{finalName}</dd>
+            </>
+          )}
+          <dt>Project</dt>
+          <dd>{where}</dd>
+          {start === "copy" && !!copyDryNow?.problems.length && (
+            <>
+              <dt>Problems in {where}</dt>
+              <dd data-testid="new-copy-problems">
+                {copyErrors} {copyErrors === 1 ? "error" : "errors"}, {copyWarnings} {copyWarnings === 1 ? "warning" : "warnings"}
+                {copyErrors > 0 && "; it can't be started until the errors are fixed"}
+              </dd>
+            </>
+          )}
+          {start !== "import" && (
+            <>
+              <dt>Then</dt>
+              <dd>{thenOpens}</dd>
+            </>
+          )}
+        </dl>
+        {start === "import" && <ImportFields s={imp} intro={false} onMade={(id) => (onClose(), onOpen(id))} />}
+      </>
+    );
+
+  const splitKey = pages[page]?.samples[0] ?? "";
+  const body = (() => {
+    switch (step) {
+      case "project":
+        return <ProjectStep into={into} fresh={fresh} setFresh={setFresh} />;
+      case "start":
+        return tiles;
+      case "choose":
+        return (
+          <>
+            <SampleChooser samples={examples.data ?? []} groups={groups.data ?? []} cart={cart} onToggle={toggle} picked={picked} onPick={setPicked} />
+            {examples.error && <Err error={examples.error} />}
+          </>
+        );
+      case "setup":
+        return pages.length ? (
+          <SampleSetup
+            cart={cartSamples}
+            pages={pages}
+            at={Math.min(page, pages.length - 1)}
+            users={users}
+            answers={answers}
+            setShared={(key, v) => setAnswers((a) => ({ ...a, shared: { ...a.shared, [key]: v } }))}
+            setOwn={(s, i, v) => setAnswers((a) => ({ ...a, own: { ...a.own, [s]: { ...a.own[s], [i]: v } } }))}
+            split={!!split[splitKey]}
+            setSplit={(on) => {
+              setSplit((x) => ({ ...x, [splitKey]: on }));
+              // Back to one answer each: the page's own answers go, and the shared ones count again.
+              if (!on)
+                setAnswers((a) => {
+                  const own = { ...a.own };
+                  for (const id of pages[page]?.samples ?? []) {
+                    const s = cartSamples.find((x) => x.id === id);
+                    if (!s || !own[id]) continue;
+                    own[id] = Object.fromEntries(Object.entries(own[id]!).filter(([inp]) => {
+                      const i = s.inputs.find((x) => x.id === inp);
+                      return !i || !asked(i) || !pages[page]!.keys.includes(questionKey(s, i));
+                    }));
+                  }
+                  return { ...a, own };
+                });
+              // Split: each starts from the shared answer.
+              else
+                setAnswers((a) => {
+                  const own = { ...a.own };
+                  for (const id of pages[page]?.samples ?? []) {
+                    const s = cartSamples.find((x) => x.id === id);
+                    if (!s) continue;
+                    const now = answersFor(s, a);
+                    own[id] = { ...Object.fromEntries(s.inputs.filter((i) => asked(i) && pages[page]!.keys.includes(questionKey(s, i))).map((i) => [i.id, now[i.id] ?? ""])), ...own[id] };
+                  }
+                  return { ...a, own };
+                });
+            }}
+            dry={dryNow}
+            projectName={where}
+            workspace={project.data?.workspace}
+            onSetUp={() => (onClose(), nav.go("settings", { tab: "connectors" }))}
+          />
+        ) : (
+          <p className="dim">The cart is empty: go back and add a sample.</p>
+        );
+      case "details":
+        return details;
+      default:
+        return review;
+    }
+  })();
+  const sideBySide = (step === "details" || step === "review") && (start === "empty" || start === "copy" || start === "import");
 
   return (
-    <WizardShell title="New pipeline" type="pipeline" crumb="Pipelines" icon={<span aria-hidden="true">⛓</span>} onClose={onClose} testId="new-pipeline-wizard">
-      <StepRail steps={STEPS} at={at} onGo={setAt} />
+    <WizardShell title="New pipeline" type="pipeline" crumb="Pipelines" icon={<span aria-hidden="true">⛓</span>} onClose={onClose} testId="new-pipeline-wizard" className="np-wiz">
+      <StepRail steps={steps.map((id) => ({ id, label: LABEL[id] }))} at={at} onGo={(i) => (setAt(i), steps[i] === "setup" && setPage(0))} />
       <StepBody>
-        <div className="np-cols">
+        <div className={cls("np-cols", sideBySide && "with-preview")}>
           <div className="np-main">
-            {at === 0 && tiles}
-            {at === 1 && details}
-            {at === 2 && review}
+            {body}
             <Err error={error} />
           </div>
-          {at > 0 && start !== "assistant" && <Preview pipeline={preview} empty={emptyNote} problems={previewProblems} />}
+          {sideBySide && <Preview pipeline={preview} empty={emptyNote} problems={previewProblems} />}
         </div>
       </StepBody>
-      <WizardNav onBack={at > 0 ? () => setAt(at - 1) : undefined} onNext={next.go} nextLabel={next.label} nextDisabled={next.disabled} busy={busy} busyLabel={start === "import" && at === 1 ? "Checking…" : "Working…"} />
+      <WizardNav onBack={back} onNext={next.go} nextLabel={next.label} nextDisabled={next.disabled} busy={busy} busyLabel={start === "import" && step === "details" ? "Checking…" : "Working…"}>
+        {step === "choose" && <span className="small dim" data-testid="cart-count">{cart.length ? `${cart.length} in the cart` : "Nothing in the cart yet"}</span>}
+      </WizardNav>
     </WizardShell>
   );
 }

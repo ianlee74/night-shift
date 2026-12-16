@@ -4,6 +4,7 @@ sample:
   description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1."
   team: development
   order: 74
+  group: sdlc
   inputs:
     - id: github
       kind: connection
