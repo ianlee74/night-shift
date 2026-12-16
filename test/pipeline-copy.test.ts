@@ -67,7 +67,8 @@ describe("copying a pipeline", () => {
     const copy = s.getConfig("pipeline", "copy-of-triage")!;
     const source = s.getConfig("pipeline", "triage")!;
     expect(copy.running).toBe(false);
-    expect({ ...copy, id: source.id, name: source.name, running: true }).toEqual(source);
+    expect(copy.unreviewed).toBe(true); // shows Not reviewed until someone marks it
+    expect({ ...copy, id: source.id, name: source.name, running: true, unreviewed: undefined }).toEqual({ ...source, unreviewed: undefined });
     expect(source.running).toBe(true); // the source is left as it was
 
     // Again: the id is taken, so the next one is numbered.

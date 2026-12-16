@@ -40,10 +40,14 @@ shows as ready. If it doesn't, sign in to Claude Code, then press **Check again*
 ## 5. Add the sample pipeline
 
 1. On Home, press **Start from a sample or design one**.
-2. Press **Start from a sample**, then pick **Folder summarizer**.
-3. It asks one question, **Folder to watch**. Choose your practice folder.
-4. Night Shift makes your first project, **My pipelines**, and adds the pipeline to it. A new pipeline
-   always arrives **Stopped**, so nothing runs yet.
+2. It asks for a project. You have none yet, so it offers a new one, **My pipelines**. Press **Next**.
+3. Press **Start from a sample**, then **Next**. Pick **Folder summarizer** in the list, press
+   **Add to cart**, then **Next: set up 1 pipeline**.
+4. It asks one question, **Folder to watch**. Choose your practice folder, then **Next: review**.
+5. Read the review, then press **Create 1 pipeline, stopped**. Night Shift makes your first project,
+   **My pipelines**, and adds the pipeline to it. A new pipeline always arrives **Stopped**, so
+   nothing runs yet. It also shows **Not reviewed** until you press **Mark reviewed** on its canvas;
+   that's only a reminder.
 
 ## 6. Start it
 

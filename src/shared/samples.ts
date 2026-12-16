@@ -37,6 +37,20 @@ export interface SampleInfo {
   needs: string[];
   inputs: SampleInput[];
   yaml: string;
+  /** The group it belongs to (samples/groups/<id>.yaml), if any. */
+  group?: string;
+}
+
+/** A group of samples that work together: a guide to them, not something added as a whole. */
+export interface SampleGroup {
+  id: string;
+  title: string;
+  description: string;
+  team: SampleTeam;
+  /** How its pipelines work together, as Markdown. */
+  guide: string;
+  /** Its samples' ids, in gallery order. */
+  members: string[];
 }
 
 /** What `example.add` says it did (or, in a dry run, would do). */

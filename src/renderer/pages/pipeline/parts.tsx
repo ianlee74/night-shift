@@ -18,17 +18,18 @@ export async function putInProject(project: string, made: { pipelines?: string[]
  */
 export type ProjectChoice = { id: string } | { name: string };
 
-export function useProjectChoice() {
+export function useProjectChoice(o: { changeable?: boolean } = {}) {
   const scope = useProject();
   // Its own copy of the list, so "not loaded yet" is never read as "there are none".
   const list = useCall<{ id: string; name: string }[]>("project.list", {}, ["config.changed"]);
-  const [picked, setId] = useState("");
+  // Changeable: the project being looked at is only where the choice starts.
+  const [picked, setId] = useState(o.changeable ? (scope.id ?? "") : "");
   const [name, setName] = useState("My pipelines");
   const projects = list.data ?? [];
   const loaded = list.data !== null;
   const none = loaded && projects.length === 0;
-  // Worked out on every render: the project being looked at, else the one picked here, else the only one.
-  const id = scope.id ?? (projects.some((p) => p.id === picked) ? picked : projects.length === 1 ? projects[0]!.id : "");
+  // Worked out on every render: the project being looked at (unless changeable), else the one picked here, else the only one.
+  const id = (o.changeable ? null : scope.id) ?? (projects.some((p) => p.id === picked) ? picked : projects.length === 1 ? projects[0]!.id : "");
   const choice: ProjectChoice | null = !loaded ? null : none ? (name.trim() ? { name: name.trim() } : null) : id ? { id } : null;
   return { scope, projects, id, setId, name, setName, none, loaded, choice };
 }

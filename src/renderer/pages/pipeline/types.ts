@@ -133,6 +133,8 @@ export interface Pipeline {
   description?: string;
   project?: string;
   running: boolean;
+  /** Added from a sample or copied, and not marked reviewed yet (a reminder only). */
+  unreviewed?: true;
   /** Most items worked on at once; left out: no limit. */
   maxItems?: number;
   triggers: Trigger[];

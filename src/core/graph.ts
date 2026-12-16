@@ -267,6 +267,10 @@ export const PipelineConfig = z
     project: id.optional().describe("The project it belongs to. Every pipeline has one; left out of a file, the import says which (ns pipeline import --project)."),
     /** On: triggers are watched and items run. New and imported pipelines arrive stopped. */
     running: z.boolean().default(false),
+    unreviewed: z
+      .literal(true)
+      .optional()
+      .describe("Added from a sample or copied, and nobody has marked it reviewed yet: Pipelines and its canvas say Not reviewed until Mark reviewed. Only a reminder; it can still start."),
     maxItems: z.number().int().min(1).optional().describe("Most items worked on at once; more wait their turn. Items waiting on you don't count. Left out: no limit."),
     triggers: z.array(Trigger).default([]),
     steps: z.array(Step).default([]),

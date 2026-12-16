@@ -16,6 +16,7 @@ export function WizardShell({
   crumb = "Connectors",
   icon,
   testId = "wizard",
+  className,
 }: {
   title: string;
   type: string;
@@ -26,9 +27,10 @@ export function WizardShell({
   /** Beside the title; a connector's icon by default. */
   icon?: ReactNode;
   testId?: string;
+  className?: string;
 }) {
   return (
-    <section className="card wiz" aria-label={title} data-testid={testId} data-type={type}>
+    <section className={cls("card wiz", className)} aria-label={title} data-testid={testId} data-type={type}>
       <header className="wiz-head">
         <nav className="wiz-crumbs small dim" aria-label="Where you are">
           <button className="link" onClick={onClose}>

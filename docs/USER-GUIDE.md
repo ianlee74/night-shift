@@ -457,34 +457,65 @@ at the top right of the list. Click a pipeline to open its canvas.
 
 ### Making a pipeline
 
-**New pipeline** opens a full-width wizard, **Pipelines › New pipeline**, with three steps across
-the top: **Start**, **Details** and **Review**. Nothing is made until the last button, so ✕, Esc or
-**← Back** loses nothing; Enter does what the main button does. Errors show in the wizard, which
-stays open.
+**New pipeline** opens a full-width wizard, **Pipelines › New pipeline**, with its steps across
+the top. Nothing is made until the last button, so ✕, Esc or **← Back** loses nothing; Enter does
+what the main button does. The **← Back** and **Next** buttons stay at the bottom of the window
+while the step scrolls. Errors show in the wizard, which stays open.
 
-1. **Start** asks **How do you want to start?** and shows the starting points as tiles, each with a large picture of what it does (below).
-   Above them is **Project**: the project you are looking at ("It goes in … , the project you
-   are looking at."), else the only one, else **Pick a project**. With no projects yet, it asks
-   for the name of a new one (**My pipelines** to start with), made along with the pipeline. Its
-   repos, folders and limits are set later in Projects → Settings. **Describe it to the Assistant**
-   needs no project.
-2. **Details** depend on the tile. Beside them a **Preview** draws what will be made: it shrinks
-   to fit, hides labels when it is too small to read, and has **Expand** / **Shrink** and **Hide**
-   / **Show** buttons. A sample's problems (checked as you answer its questions) are listed under it.
-3. **Review** lists the starting point, name, project, that it arrives Stopped, and what happens
-   next. The main button is **Create pipeline** (**Import, stopped** for a file).
+1. **Project** asks **Which project is it for?** and shows each project by its icon (or initials)
+   and name. The project you are looking at is picked to start with. **A new project** asks for
+   its name, and is made along with the pipeline; with no projects yet that is the only choice
+   (**My pipelines** to start with). Its repos, folders and limits are set later in Projects →
+   Settings.
+2. **Start** asks **How do you want to start?** and shows the starting points as tiles, each with a
+   large picture of what it does (below).
+3. The rest depends on the tile. **Start from a sample** goes on to **Choose**, **Set up** and
+   **Review**; **Start empty**, **Copy a pipeline** and **Import a file** go on to **Details** and
+   **Review**; **Describe it to the Assistant** has **Details** only. Beside Details and Review a
+   **Preview** draws what will be made: it shrinks to fit, hides labels when it is too small to
+   read, and has **Expand** / **Shrink** and **Hide** / **Show** buttons.
+4. **Review** starts with **Review every step before you start it**: once started, a pipeline acts
+   for you in the places you connected, so open it and go through every step (what it watches for,
+   what the AI is told to do, and what it changes or sends). It arrives **stopped**. Then it lists
+   what will be made. The main button is **Create pipeline** (**Import, stopped** for a file;
+   **Create N pipelines, stopped** for samples). If the app is showing another project, it switches
+   to the one the new pipeline went in.
+
+**Not reviewed.** A pipeline added from a sample or copied shows a **Not reviewed** badge on its row
+in Pipelines and Home and in its canvas's top bar, until you press **Mark reviewed** beside the badge
+on the canvas (save your changes first). Saving changes doesn't clear it; only **Mark reviewed** does.
+It is only a reminder: **Start** works either way. Pipelines made empty, imported or designed with
+the Assistant don't get it.
 
 The starting points:
 
-- **Start from a sample** ("Ready-made pipelines for common jobs. Each asks for what it needs."):
-  a ready-made pipeline, added Stopped, and opened on its canvas. Details shows the gallery:
-  samples grouped by team (**Everyone**, **Support**, **Operations**, **Software Development**), with
-  **Ask the bot** last under **Advanced**. Each tile has its title, what it does and a **Needs:**
-  line of chips: **An AI provider**, **A Slack connection**, **A folder**, **A repo with its local
-  checkout** and so on. A chip shows ✓ when you have it (an AI provider is set up, or a connection
-  of that type exists) and ○ when you don't.
+- **Start from a sample** ("Ready-made pipelines for common jobs. Pick one or several."):
+  ready-made pipelines, added Stopped. You can add several at once: put them in the cart, set them
+  up together, and create them in one go.
 
-  Pick a sample and its questions appear under the gallery, one field each:
+  **Choose** has a list down the left with a **Search samples** box, by team (**Everyone**,
+  **Support**, **Operations**, **Software Development**, then **Advanced** with **Ask the bot**).
+  Samples that work together are shown as a **group** (marked **Group**) with its samples under
+  it: **SDLC: issue to merged PR** holds the SDLC set. Click one to see its page on the right:
+  - a sample's page has what it does, a **Needs:** line of chips (**An AI provider**, **A Slack
+    connection**, **A folder**, **A repo with its local checkout** and so on; ✓ when you have it,
+    ○ when you don't), its steps in order (AI steps marked), **See it drawn**, and **What setting
+    it up asks**. **Add to cart** puts it in the cart; then it shows **✓ In cart** and **Remove**;
+  - a group's page is a guide: how its samples work together, what to add first, and each sample
+    with its own **Add to cart**. A group isn't added as a whole; add the ones you want.
+
+  The list marks what's in the cart (**✓ In cart**) and what needs setting up first (**Needs
+  setting up**), and the bottom bar says how many are in the cart. **Next: set up N pipelines**.
+
+  **Set up** asks the cart's questions, a page at a time, with the pages along the top. Each
+  question is asked **once**: when two samples ask the same thing (the same kind of answer with
+  the same wording, such as the GitHub connection and Repo of the SDLC set), one answer fills both,
+  and the field says **Used by both** / **Used by all N** / which ones. Samples that ask the same
+  questions share a page; a sample whose questions were all answered earlier gets no page of its
+  own ("Also uses your earlier answers"). **Answer differently for one of them** splits a page's
+  answers so each sample gets its own (**Use the same answers for all of them** joins them again).
+  Settings that have a default, such as **Label that starts it** or a schedule, aren't asked: each
+  pipeline starts as the sample has it; change it on the pipeline before you start it. The fields:
   - a connection: a list of your connections of that type, preselected when there is only one.
     With none it says "No Slack connection yet." and offers **Set one up in Settings →
     Connectors**, which closes the wizard (nothing was made) and opens Connectors;
@@ -495,23 +526,29 @@ The starting points:
   - a local checkout: where the repo is checked out on this computer, filled in when Night Shift
     knows it. It must be a git checkout; the pipeline works in worktrees made from it;
   - a folder: the full path of an existing folder, e.g. `C:\Users\you\Documents\Inbox`;
-  - other text, with its default filled in.
+  - other text.
 
   A wrong answer is shown on its field ("That folder doesn't exist."). **Next** waits until every
-  question is answered and none is wrong. The **Preview** draws the pipeline with your answers, and
-  its problems are listed under it; they don't stop you, because the pipeline arrives Stopped: "It
-  arrives Stopped. Try it with a test item before you start it."
+  question on the page is answered and none is wrong. Each pipeline is checked against the project
+  as you answer ("✓ Checked against My pipelines: nothing to fix", or how many problems there are);
+  the **Preview** beside it draws the pipeline with your answers (a tab for each when a page sets
+  up several) and lists its problems. Problems don't stop you, because the pipelines arrive Stopped.
 
-  **Review** lists every answer by its question's label. When adding the sample changes the project,
-  a **Project change** line says how: "Adds org/app to My pipelines (Open PR), with its checkout …",
+  **Review** has the warning above and a table: each pipeline with your answers under its name,
+  its **Steps to review** (with how many are AI and Ask me steps), and **What it can change**: its
+  actions by name, "Changes code on a branch of its own" when an AI agent works in a git worktree,
+  and ", after you say yes" when an Ask me comes right before every action. When adding a sample
+  changes the project, a line under its name says how: "Adds org/app to My pipelines (Open PR), with its checkout …",
   or "Gives My pipelines a boundary: what its pipelines use now, plus org/app". A project with a
   boundary (Projects → Settings) gets the sample's repo and connections added, with access raised
   to what the sample needs and never lowered. A project without one is left alone, except when the
   sample asks for a local checkout (**Issue to PR**, **Ask the bot**, and the SDLC set except SDLC
   Reset): that needs the repo and its checkout in the project, so the project gets a boundary, filled in with what its pipelines use
-  now. **Create pipeline** adds it. The pipeline is named after the sample. Adding the same sample
-  again gives the second copy its own id (`stuck-prs-2`) and its own connections, so a second
-  **Folder summarizer** watches its own folder.
+  now. **Create N pipelines, stopped** adds them one after another, each marked **Not reviewed**,
+  and opens the first on its canvas. If one fails, those already made stay made (listed as
+  **Already made**) and leave the cart, so pressing it again adds the rest. Each pipeline is named
+  after its sample. Adding the same sample again gives the second copy its own id (`stuck-prs-2`)
+  and its own connections, so a second **Folder summarizer** watches its own folder.
 
   Every sample except Folder organizer and the SDLC set puts an **Ask me** before each action that
   writes outside Night Shift (a reply, a post, a ticket, a file, a push), on every path. Folder
@@ -608,7 +645,7 @@ The starting points:
   People who want to contribute a sample add a file to `samples/` (see `samples/README.md`).
 - **Describe it to the Assistant:** say what you want, and the Assistant designs it with you.
   Details asks **What should it do?** (optional); the button is **Open the Assistant**, which
-  opens it full screen in a new conversation, designing, and sends what you wrote as the first message (the
+  switches the app to the project you picked (making it, if it's new) and opens the Assistant full screen in a new conversation, designing, and sends what you wrote as the first message (the
   conversation you had open stays in History). Once you import the draft, the Assistant moves to
   the side panel and the new pipeline opens on its canvas. There is no Review step. See [Designing a
   pipeline with the Assistant](#designing-a-pipeline-with-the-assistant).
@@ -618,11 +655,11 @@ The starting points:
   in; **Check it** shows what it would make and any problems, then Review has **Import, stopped**.
   The result lists what it made and the secrets to set, with **Open it**.
 - **Copy a pipeline:** pick **Pipeline to copy** (any pipeline, from any project, listed by
-  project), optionally a **Name**, then **Create pipeline**. The copy goes in the project chosen above, with
+  project), optionally a **Name**, then **Create pipeline**. The copy goes in the project picked first, with
   a new id. It has the same triggers, steps, lines and connections, but none of the source's items
   or history, and the source is left as it was. Left empty, the name stays the same, or becomes
   **Copy of …** when the copy stays in the same project; an id that's taken gets `-2`, `-3`….
-  The copy arrives Stopped and opens on its canvas in **Edit**.
+  The copy arrives Stopped, marked **Not reviewed**, and opens on its canvas in **Edit**.
   - Copied into **another** project, the Assistant also opens in a new conversation and asks for
     a review of the copy. It starts from what the pipeline check found (listed below), then looks
     for settings the check can't see that only fitted the project it came from: channels, folders

@@ -5,9 +5,6 @@
   gap: 20px;
   align-items: start;
 }
-.np-cols:has(.np-pv) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
 .np-cols:has(.np-pv.wide) {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -119,4 +116,254 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* The page scrolls; the wizard's footer stays at the bottom of the window while it does. */
+.np-wiz .wizard-nav {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 12px -18px -16px;
+  padding: 12px 18px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 0 0 10px 10px;
+}
+.np-cols.with-preview {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.np-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Project: icon and name. */
+.np-projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+.np-project {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.np-project input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.np-project.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.np-project:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.np-project-new {
+  border-style: dashed;
+}
+.np-project-name {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.np-av {
+  flex: none;
+  overflow: hidden;
+}
+
+/* Choose: the list on the left, the picked one's page on the right. */
+.np-choose {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.np-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-right: 1px solid var(--border);
+  padding-right: 12px;
+}
+.np-list section {
+  margin-bottom: 10px;
+}
+.np-list h4 {
+  margin: 6px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+.np-it {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: inherit;
+}
+.np-it:hover {
+  background: var(--raised);
+}
+.np-it.on {
+  background: var(--raised);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.np-it.sub {
+  padding-left: 22px;
+}
+.np-it-group .np-it-name {
+  font-weight: 600;
+}
+.np-it-name {
+  flex: 1;
+  min-width: 0;
+}
+.np-it-mark {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.np-page {
+  min-width: 0;
+}
+.np-doc h4 {
+  margin: 16px 0 6px;
+}
+.np-members {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.np-members li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.np-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.np-step {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.np-step.trig {
+  border-color: var(--accent);
+}
+.np-cart-on {
+  gap: 8px;
+}
+
+/* Set up: the page's questions, and a preview of each pipeline on it. */
+.np-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.np-setup-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.np-setup-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.np-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+.np-chip.now {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.np-qs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.np-own {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.np-tab {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.np-tab.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Review: the warning and the table. */
+.np-warn {
+  border: 1px solid var(--warn-text);
+  background: var(--warn-bg);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.np-warn h3 {
+  margin: 0 0 6px;
+}
+.np-warn p {
+  margin: 4px 0;
+}
+.np-review {
+  width: 100%;
+  border-collapse: collapse;
+}
+.np-review th,
+.np-review td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.np-review th {
+  color: var(--dim);
+  font-weight: 500;
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .np-choose,
+  .np-setup,
+  .np-cols.with-preview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .np-list {
+    border-right: 0;
+    padding-right: 0;
+  }
 }

@@ -4,6 +4,7 @@ sample:
   description: "Step 4 of the SDLC set. Follows each built pull request until it merges: brings it up to date, has AI resolve conflicts and fix failing checks (three tries each), re-runs flaky checks, merges it, then watches the base branch's checks."
   team: development
   order: 73
+  group: sdlc
   inputs:
     - id: github
       kind: connection

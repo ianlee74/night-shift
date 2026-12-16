@@ -37,6 +37,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `description` (Description; text (can be long)): (no description)
 - `project` (Project; text): The project it belongs to. Every pipeline has one; left out of a file, the import says which (ns pipeline import --project).
 - `running` (Running; true or false; default `false`): (no description)
+- `unreviewed` (Unreviewed; true or false): Added from a sample or copied, and nobody has marked it reviewed yet: Pipelines and its canvas say Not reviewed until Mark reviewed. Only a reminder; it can still start.
 - `maxItems` (Max items; whole number, at least 1): Most items worked on at once; more wait their turn. Items waiting on you don't count. Left out: no limit.
 - `subpipelines` (Subpipelines; list of objects): Named markers: a line to one runs on to the step(s) it leads to, without being drawn.
   - `id` (Id; text; required): (no description)
@@ -1297,6 +1298,7 @@ sample:
   description: Step 1 of the SDLC set. New GitHub issues get an intent written by AI (what is asked and why), posted as a comment, an issue type, and the stage:intent-ready label for SDLC 2.
   team: development
   order: 70
+  group: sdlc
   inputs:
     - id: github
       kind: connection
@@ -1520,6 +1522,7 @@ sample:
   description: Step 2 of the SDLC set. Issues at stage:intent-ready are closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
   team: development
   order: 71
+  group: sdlc
   inputs:
     - id: github
       kind: connection
@@ -1926,6 +1929,7 @@ sample:
   description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, and adds sdlc:needs-you).
   team: development
   order: 72
+  group: sdlc
   inputs:
     - id: github
       kind: connection
@@ -2296,6 +2300,7 @@ sample:
   description: "Step 4 of the SDLC set. Follows each built pull request until it merges: brings it up to date, has AI resolve conflicts and fix failing checks (three tries each), re-runs flaky checks, merges it, then watches the base branch's checks."
   team: development
   order: 73
+  group: sdlc
   inputs:
     - id: github
       kind: connection
@@ -2732,6 +2737,7 @@ sample:
   description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1."
   team: development
   order: 74
+  group: sdlc
   inputs:
     - id: github
       kind: connection

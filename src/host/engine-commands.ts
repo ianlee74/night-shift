@@ -25,7 +25,7 @@ import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
 import type { ProjectLogEntry } from "../shared/ui.js";
-import { fillSample, SAMPLES } from "../core/samples.js";
+import { fillSample, SAMPLE_GROUPS, SAMPLES } from "../core/samples.js";
 import { ExportRefused, ProjectFileError, exportProject, planImport, rewriteImport, type Need } from "../core/project-export.js";
 import { atLeast } from "../core/projects.js";
 import { IconError, iconFromInput, iconOf, toDataUrl, type ProjectIcon } from "../core/project-icon.js";
@@ -33,7 +33,7 @@ import { ZIP_INPUT_MAX, ZipError, readZip, writeZip } from "../core/zip.js";
 import { freeId } from "../shared/ids.js";
 import { creditWindow } from "../shared/limits.js";
 import { itemRef, normRef, safeJson } from "../shared/reference.js";
-import type { SampleAdded, SampleInfo } from "../shared/samples.js";
+import type { SampleAdded, SampleGroup, SampleInfo } from "../shared/samples.js";
 import { seedWorkspace, type SeedPipeline, type Workspace } from "../shared/workspace.js";
 import type { Capability, Price, ToolDef } from "../sdk/index.js";
 import { slackManifest } from "../connectors/slack.js";
@@ -517,7 +517,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
 
   /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
   const putPipeline = async (raw: unknown, restoredNote?: string) => {
-    const v = validate("pipeline", raw) as PipelineConfig;
+    const { unreviewed, ...given } = validate("pipeline", raw) as PipelineConfig;
+    // Not reviewed is changed only by Mark reviewed: a save (an editor's draft, a restore) keeps what's stored.
+    const prev = s.getConfig("pipeline", given.id);
+    const v: PipelineConfig = { ...given, ...((prev ? prev.unreviewed : unreviewed) ? { unreviewed: true as const } : {}) };
     needProject(v);
     const problems = problemsOf(v);
     const errors = problems.filter((x) => x.level === "error");
@@ -1372,6 +1375,16 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return { id, running: true };
       },
     },
+    "pipeline.mark-reviewed": {
+      access: "write",
+      summary: "Marks a pipeline reviewed: it stops showing Not reviewed. Pipelines added from a sample or copied arrive not reviewed, as a reminder to go through every step before starting them.",
+      run: (a: { id: string }) => {
+        const id = resolve("pipeline", a.id);
+        const { unreviewed: _u, ...p } = s.getConfig("pipeline", id)!; // resolve throws for an unknown id
+        s.putConfig("pipeline", p);
+        return { id, reviewed: true };
+      },
+    },
     "pipeline.stop": {
       access: "write",
       summary: "Stops a pipeline: nothing new comes in, and its items wait where they are. It also lifts the pipeline's own pause, so Start alone runs it again.",
@@ -1466,9 +1479,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.overview": {
       access: "read",
-      summary: "One row per pipeline, in name order: name, description, running or not, items in flight, needs you, today's runs, average cost and run time of a finished item, starts and ends in the last hour, and a trend (the current version's average cost and run time against the previous version with finished items, or null).",
+      summary: "One row per pipeline, in name order: name, description, running or not, unreviewed (when not marked reviewed yet), items in flight, needs you, today's runs, average cost and run time of a finished item, starts and ends in the last hour, and a trend (the current version's average cost and run time against the previous version with finished items, or null).",
       run: () =>
-        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id), trend: e.runs.versionTrend(p.id) })).sort(byPipelineName),
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, ...(p.unreviewed ? { unreviewed: true } : {}), paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id), trend: e.runs.versionTrend(p.id) })).sort(byPipelineName),
     },
     "pipeline.versions": {
       access: "read",
@@ -1548,7 +1561,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "pipeline.copy": {
       access: "write",
       summary:
-        "Copies a pipeline into a project (its own or another): {id, project, name?, dryRun?}. The copy gets a new id and arrives stopped, with the same steps, triggers, lines and connections; its problems in the new project are returned. dryRun returns the copy and its problems and saves nothing.",
+        "Copies a pipeline into a project (its own or another): {id, project, name?, dryRun?}. The copy gets a new id and arrives stopped and marked not reviewed, with the same steps, triggers, lines and connections; its problems in the new project are returned. dryRun returns the copy and its problems and saves nothing.",
       run: async (a: { id: string; project: string; name?: string; dryRun?: boolean }) => {
         const from = s.getConfig("pipeline", resolve("pipeline", a.id))!;
         if (!a.project) throw bad("Which project does the copy go in?");
@@ -1566,7 +1579,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           if (there.length !== 1 || there[0]!.repo.toLowerCase() === ws.repo.toLowerCase()) return st;
           return { ...st, workspace: { ...ws, repo: there[0]!.repo } };
         });
-        const copy = { ...from, steps, id, name, project, running: false };
+        const copy = { ...from, steps, id, name, project, running: false, unreviewed: true as const };
         if (a.dryRun) {
           const v = validate("pipeline", copy) as PipelineConfig;
           return { dryRun: true, id, name, project, from: from.id, problems: e.check(v), pipeline: v };
@@ -1706,13 +1719,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "example.list": {
       access: "read",
-      summary: "Sample pipelines to start from: {id, title, description, team, order, advanced, needs, inputs (the questions each asks), yaml}. Add one with example.add.",
-      run: (): SampleInfo[] => SAMPLES.map(({ id, title, description, team, order, advanced, needs, inputs, yaml }) => ({ id, title, description, team, order, advanced, needs, inputs, yaml })),
+      summary: "Sample pipelines to start from: {id, title, description, team, order, advanced, needs, inputs (the questions each asks), yaml, group?}. Add one with example.add; example.groups describes the groups.",
+      run: (): SampleInfo[] => SAMPLES.map(({ id, title, description, team, order, advanced, needs, inputs, yaml, group }) => ({ id, title, description, team, order, advanced, needs, inputs, yaml, ...(group ? { group } : {}) })),
+    },
+    "example.groups": {
+      access: "read",
+      summary: "Groups of samples that work together: {id, title, description, team, guide (Markdown: how they work together), members (sample ids)}. A group is a guide; its samples are added one by one with example.add.",
+      run: (): SampleGroup[] => SAMPLE_GROUPS,
     },
     "example.add": {
       access: "write",
       summary:
-        "Adds a sample pipeline, with its questions answered: {id, answers: {question: answer}, project: a project id or {name}, dryRun?}. It arrives stopped, with ids that aren't taken, and a project with a boundary gets the repo and connections it needs. Returns {pipeline: {id, name, yaml}, problems, answerErrors, connectors, projectChange}. A dry run writes nothing.",
+        "Adds a sample pipeline, with its questions answered: {id, answers: {question: answer}, project: a project id or {name}, dryRun?}. It arrives stopped and marked not reviewed, with ids that aren't taken, and a project with a boundary gets the repo and connections it needs. Returns {pipeline: {id, name, yaml}, problems, answerErrors, connectors, projectChange}. A dry run writes nothing.",
       run: async (a: { id: string; answers?: Record<string, unknown>; project?: string | { name: string }; dryRun?: boolean }): Promise<SampleAdded> => {
         const sample = SAMPLES.find((x) => x.id === a.id) ?? SAMPLES.find((x) => x.id.startsWith(String(a.id ?? "\0")));
         if (!sample) throw bad(`No sample "${a.id}". Samples: ${SAMPLES.map((x) => x.id).join(", ")}.`);
@@ -1802,7 +1820,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           : s.tx(() => {
               // The new project first, then the pipeline and its connections, then the project's boundary (which names them).
               if (newName) s.putConfig("project", validate("project", { id: projectId, name: newName }) as ProjectConfig);
-              const r = importDoc(filled.doc, { project: into, checkAs });
+              // A sample is a starting point: it says Not reviewed until someone has been through its steps.
+              const r = importDoc({ ...filled.doc, pipelines: [{ ...pipeline, unreviewed: true }] }, { project: into, checkAs });
               if (workspace) s.putConfig("project", validate("project", { ...planned, workspace }) as ProjectConfig);
               return r;
             });

@@ -739,6 +739,12 @@ and asks when uncertain; the SDLC set (`sdlc-intent`, `sdlc-spec`, `sdlc-build`,
 `sdlc-reset`) runs issues to merged pull requests on its own, held by labels, and uses the item's
 `{{data.repo}}` everywhere but its trigger's search. `test/samples.test.ts` checks this (its `UNATTENDED`
 list) and `test/e2e-samples.test.ts` runs the others against fakes.
+**Sample groups** (`samples/groups/*.yaml`, bundled as `SAMPLE_GROUP_FILES`, parsed into
+`SAMPLE_GROUPS`, `example.groups`): a title, description, team and Markdown guide; members are the
+samples whose `sample.group` names the file (at least two). The SDLC set is the `sdlc` group.
+`example.add` and `pipeline.copy` save the pipeline with `unreviewed: true`; `pipeline.overview`
+passes it on, the Pipelines rows and the canvas show **Not reviewed**, and `pipeline.mark-reviewed`
+removes it. It is only a reminder: nothing checks it before Start.
 The format is in `samples/README.md`: `ask-the-bot`, `stuck-prs`, `folder-summarizer`, `folder-organizer`,
 `support-reply-drafts`, `request-routing`, `weekly-digest`, `issue-to-pr` and the SDLC set.
 
@@ -905,7 +911,7 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
     stores the icon inside the import transaction, so a dry run leaves none. `project.remove`
     deletes the icon. `ns project export --out <file> | --yaml`, `ns project icon <id> <file> | --clear`.
   - `ns pipeline copy <id> --project <id> [--name "…"] [--dry-run]` (`pipeline.copy`) saves a copy of a
-    pipeline in a project: a fresh id from the name (taken ids get `-2`, `-3`…), stopped, the same
+    pipeline in a project: a fresh id from the name (taken ids get `-2`, `-3`…), stopped and `unreviewed`, the same
     graph and connections; it returns the copy's problems in that project. `dryRun` returns the
     copy (repos moved) and its problems, and saves nothing; the New pipeline wizard calls it
     (debounced) for an existing target project to draw the Preview and list problems.
@@ -1174,7 +1180,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Pipelines:** the canvas (`pipeline.live`), with **Live** (a strip of whole-pipeline totals under the top bar: `pipeline.live` returns `summary` from `RunStore.liveSummary`, counts of items not branches: active, running, waiting, needs you, done and failed in the last 24 hours; each count links to Work or Needs you; counts per step, with the items behind each count on hover: `pipeline.live` returns `items` beside `live`; items per line,
   time and cost per step) and **Edit** (add steps from the Add panel on the left of the canvas, by click or by dragging a kind onto the canvas; draw lines, select several boxes (Shift/Ctrl/⌘-click, Shift-drag a rectangle) and drag them or a sub-pipeline's frame border as one, Auto-arrange (each sub-pipeline in a band below the main flow), an inspector per step; Save
   checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
-  **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and the **New pipeline** wizard (`pipeline/NewPipeline.tsx`: Start, Details, Review, with a shrink-to-fit preview; nothing is written until the last button; Home's first run opens it with the `new` param). Its **Describe it to the Assistant** start opens the Assistant in design mode (below) and sends the optional brief (`designInAssistant(brief)`) once. **Copy a pipeline** calls `pipeline.copy`, opens the
+  **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and the **New pipeline** wizard (`pipeline/NewPipeline.tsx`: Project, Start, then Choose, Set up, Review for samples or Details, Review for the rest, with a shrink-to-fit preview and the footer pinned; nothing is written until the last button; Home's first run opens it with the `new` param). Samples go in a cart (`SampleChooser.tsx`: a list by team with groups, and a sample or group page); Set up (`SampleSetup.tsx`, `sample-cart.ts`) merges the cart's questions by kind, label and what they refer to (`questionKey`), skips inputs with a default, puts samples with nothing new on the page where their questions were asked (`planPages`), and dry-runs `example.add` for each sample on the page; Create adds them one by one, dropping each from the cart once made. Its **Describe it to the Assistant** start opens the Assistant in design mode (below) and sends the optional brief (`designInAssistant(brief)`) once. **Copy a pipeline** calls `pipeline.copy`, opens the
   copy in Edit and, when it went to another project, asks the Assistant (`askInAssistant`: a new
   conversation, sent once that canvas is open so the editor's pipeline is attached) to review it
   for the new project.

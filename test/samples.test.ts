@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import folder from "../src/connectors/folder.js";
 import freshdesk from "../src/connectors/freshdesk.js";
 import github from "../src/connectors/github.js";
-import { fillSample, parseSample, SAMPLES } from "../src/core/samples.js";
+import { fillSample, parseGroups, parseSample, SAMPLE_GROUPS, SAMPLES } from "../src/core/samples.js";
 import { SAMPLE_FILES } from "../src/core/samples.generated.js";
 import { secretProblems } from "../src/host/designer.js";
 import { generate } from "../scripts/samples.js";
@@ -245,6 +245,23 @@ describe("example.add", () => {
     }
   });
 
+  it("adds it marked not reviewed, until Mark reviewed (#274)", async () => {
+    const t = await setup();
+    t.s.putConfig("project", { id: "p", name: "P" });
+    await t.call("example.add", { id: "folder-summarizer", answers: { folder: t.watched }, project: "p" });
+    expect(t.s.getConfig("pipeline", "folder-summarizer")).toMatchObject({ running: false, unreviewed: true });
+    expect((await t.call("pipeline.overview", {})).find((r: { id: string }) => r.id === "folder-summarizer")).toMatchObject({ unreviewed: true });
+    // A save keeps it: only Mark reviewed clears it.
+    const before = t.s.getConfig("pipeline", "folder-summarizer")!;
+    await t.call("pipeline.put", { config: { ...before, unreviewed: undefined, name: "Renamed" } });
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.unreviewed).toBe(true);
+    await t.call("pipeline.mark-reviewed", { id: "folder-summarizer" });
+    // A stale draft saved afterwards doesn't bring it back.
+    await t.call("pipeline.put", { config: before });
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.unreviewed).toBeUndefined();
+    expect((await t.call("pipeline.overview", {})).find((r: { id: string }) => r.id === "folder-summarizer").unreviewed).toBeUndefined();
+  });
+
   it("adds a sample twice: new ids, and the second folder summarizer watches the second folder", async () => {
     const t = await setup();
     t.s.putConfig("project", { id: "p", name: "P" });
@@ -334,5 +351,26 @@ describe("example.add", () => {
       const needs = s.needs.filter((n) => n.endsWith(" connection")).length;
       expect(needs, s.id).toBe(s.inputs.filter((i) => i.kind === "connection").length);
     }
+  });
+});
+
+describe("sample groups (#274)", () => {
+  it("the SDLC group holds the five SDLC samples, in order, with a guide", () => {
+    const sdlc = SAMPLE_GROUPS.find((g) => g.id === "sdlc")!;
+    expect(sdlc.members).toEqual(["sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset"]);
+    expect(sdlc.team).toBe("development");
+    expect(sdlc.guide).toMatch(/SDLC 1/);
+  });
+
+  it("says which file is wrong", () => {
+    const two = [
+      { id: "a", group: "g" },
+      { id: "b", group: "g" },
+    ];
+    const ok = "title: T\ndescription: D\nteam: development\nguide: G\n";
+    expect(parseGroups([{ id: "g", text: ok }], two)[0]).toMatchObject({ id: "g", members: ["a", "b"] });
+    expect(() => parseGroups([{ id: "g", text: ok }], [{ id: "a", group: "g" }])).toThrow(/groups\/g.*at least two/);
+    expect(() => parseGroups([{ id: "g", text: "title: T\nteam: development\nguide: G\n" }], two)).toThrow(/groups\/g.*description/);
+    expect(() => parseGroups([], two)).toThrow(/samples\/groups\/g\.yaml/);
   });
 });

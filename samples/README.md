@@ -15,6 +15,7 @@ sample:
   team: everyone            # everyone | support | operations | development
   order: 10                 # gallery order
   advanced: false           # true puts it under Advanced, last
+  group: sdlc               # optional: shown under the group samples/groups/<group>.yaml
   inputs:
     - id: folder
       kind: folder          # connection | channel | repo | checkout | folder | text
@@ -38,6 +39,7 @@ pipelines:
   - `checkout`: `repo: <input id>`. The answer is the absolute path of that repo's local checkout. It goes into the project beside the repo, so it need not appear in the pipeline.
   - `folder`: the absolute path of an existing folder.
   - `text`: may have a `default`.
+  - An input with a `default` isn't asked in the New pipeline wizard: the pipeline starts with the default, and is changed on the pipeline before it starts. Two samples' inputs of the same kind with the same `label` (and, for a connection, the same types; for a channel, repo or checkout, the same input they refer to) are asked once when both are added together, so give inputs that mean the same thing the same label.
 - **Placeholders** are written `${input-id}`. They are filled in on the parsed document, in string values only, so paths and colons need no escaping. A string that is exactly `${x}` becomes the answer itself. Inside a flow mapping (`{ a: b }`), quote a value that has a placeholder. They avoid `{{x}}`, which is the item-field template.
 - Every `${x}` names a declared input, and every input is used (a checkout is used by the project). Nothing is hard-coded: every connection, repo, channel and `repo:` search term comes from an input or from the sample's own `connectors:`. A step's repo may also be the item's own, `{{data.repo}}` (or, for a workspace, left out), so prompts and tool inputs work in whatever repo the trigger searches. Connections the sample makes get ids that aren't taken, with every reference rewritten.
 - **What it needs** is worked out from the pipeline: an AI step needs an AI provider, a `connection` input a connection of that type, a `folder` input a folder, a git workspace a repo with its checkout.
@@ -46,5 +48,22 @@ pipelines:
 - Prompts treat outside text as data. Leave `untrusted` unset, so public repos skip items from strangers.
 - Give every trigger and step `x` and `y`, so the canvas is tidy.
 - Quote a `help` or `description` that has `: ` or ` #` in it; YAML would read them as syntax.
+
+## Groups
+
+Samples that work together can be shown as a group: `samples/groups/<id>.yaml` holds its `title`,
+`description`, `team` and `guide` (Markdown: how the samples work together and what to add first),
+and each member sample says `group: <id>` in its `sample:` block. Members are listed in their
+`order`. A group needs at least two members, and a sample's group must have a file. The wizard shows a
+group as a guide page; its samples are still added one by one. `npm run samples` bundles the group
+files too; `example.groups` returns them.
+
+```yaml
+title: "SDLC: issue to merged PR"
+description: Five pipelines that take a GitHub issue from triage to a merged pull request.
+team: development
+guide: |
+  Each pipeline handles one stage …
+```
 
 `test/e2e-samples.test.ts` runs the samples against fakes (a fake Slack and AI, Freshdesk and GitHub over local fakes): add a case there for a new one.
