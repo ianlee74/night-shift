@@ -17,6 +17,28 @@
   font: inherit;
 }
 /* A pipeline's project, named beside it while all projects are shown. */
+/* A project's icon or initials before a pipeline's name; the dot's own right margin spaces it. */
+.proj-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  margin-right: 6px;
+  vertical-align: -3px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  color: var(--dim);
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1;
+  overflow: hidden;
+  flex: none;
+  box-sizing: border-box;
+}
+.proj-icon .proj-avatar-img {
+  border-radius: inherit;
+}
 .proj-tag {
   display: inline-block;
   margin-left: 6px;

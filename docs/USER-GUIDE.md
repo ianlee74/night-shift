@@ -452,8 +452,8 @@ Everything waiting for you, across pipelines:
 
 ## Pipelines
 
-The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the name, the description from its info panel, **Avg cost** and **Avg run time** with their trend arrows, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
-at the top right of the list. Click a pipeline to open its canvas.
+The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the project's icon, the name, the description from its info panel, **Avg cost** and **Avg run time** with their trend arrows, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
+at the top right of the list. Click a pipeline to open its canvas. While all projects are shown, the small icon before a pipeline's name is its project's icon (or its initials when the project has none), with the project's name beside the pipeline and on hover; pipelines in no project have none. With one project chosen in the side menu the icon is hidden.
 
 ### Making a pipeline
 
@@ -2563,7 +2563,7 @@ here doesn't change the side menu's choice (**Show only this** does). The chosen
 below with three tabs: **Summary**, **Log** and **Settings**. With no projects the page says "No
 projects yet. Everything is shown together until you add one."
 
-**Icon:** in **Settings**, the tile left of the project's name shows its icon, or its initials when it has none.
+**Icon:** in **Settings**, the tile left of the project's name shows its icon, or its initials when it has none. The same icon shows on the pipeline rows in **Pipelines** and Home while all projects are shown.
 **Choose icon…** picks an image (it is scaled to fit 256×256 and saved as a PNG; from the command
 line `ns project icon <id> <file>` takes a PNG, JPEG or WebP of up to 256 KB) and **Remove icon** (shown when there is one)
 takes it away. Both apply at once, without **Save**. The icon is shown on the project's card, on the
