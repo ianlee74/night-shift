@@ -1,0 +1,16 @@
+# 0300: Pipeline sample documentation changes (#300)
+
+**What was built.** On **New pipeline → Choose**, a sample's page drops the step pills and the **See it drawn** toggle. **What it does, step by step** always shows `<Preview key={sample.id} title={null} minScale={0.6}>`, open in fit view, never below 60% size. `Preview` everywhere now pans by drag (pointer capture, capture-phase handler so `GraphCanvas` never selects or moves boxes) and arrow keys, with a grab cursor and "Drag the drawing to see the rest." only when the drawing really overflows. The maths is in the pure `preview-pan.ts` (`previewScale`, `clampPan`, `pannable`). Hovering any box shows its native `title`: triggers gained an optional `description` (max 500, a **Description** field in **TriggerInspector**, stripped by `graphOf` so it never makes a new version), and `boxes.ts`'s `tipOf` writes a tooltip from settings when a box has none. All 13 samples got trigger descriptions, longer step descriptions (60–500 chars, no `${`) and declared `requirements:` with descriptions. **What setting it up asks** became **Requirements** (Connections, Where it works, Labels on the repo, Issue types, Settings with a default), built by the pure `requirementSections` from a new `SampleInfo.codeHost`, which `example.list` fills from `sampleRequirements` in `src/core/sample-requirements.ts`. Every `WizardShell` lost its ✕; `WizardNav` and `WizardCancel` (in `wizard/cancel.tsx`) add **Cancel**, including the Slack guide's three hand-written rows. `Canvas` runs `checkNeeds()` once per open when the pipeline is just made or **Not reviewed** (`checkOnOpen`). USER-GUIDE, SPEC, samples/README and catalog.md updated; seven new test files.
+
+**Decisions taken** (open questions settled with the assessment's defaults):
+- The ✕ goes from every wizard, not just New pipeline; Cancel does exactly what the ✕ did.
+- Requirements reuse `requirementsOf`, the same check **Setup…** runs, on a stand-in-filled, unvalidated copy of the sample; each need's text comes from a declared requirement, and a test enforces every need is declared. Declared colours and descriptions now also shape the labels **Setup…** creates.
+- The setup notice checks on every open while **Not reviewed**, not just the first time, so every pipeline from a multi-sample create gets it.
+- Side previews keep fit-to-width scaling; only the sample page gets the 0.6 floor, since the 920 px minimum would overflow a narrow column.
+- Overflow is measured against the boxes' real bounds, not `sizeOf`'s padded minimum, so small pipelines show no drag note.
+- The Cancel context lives in `wizard/cancel.tsx` (the spec's fallback) because importing `Frame.tsx` in a test broke the node typecheck.
+- The design-chat per-part size guard went from 20k to 25k, since sample files with full descriptions exceed 20k.
+
+**Alternatives turned down:** AI-written trigger descriptions; a custom tooltip component; zoom in Preview; live ✓/○ marks inside Requirements; a Cancel in `ProjectImport`'s modal; checking the notice only on first open.
+
+**Notes:** `npm run typecheck` passed; `npm test` had 1671 passed and 1 failed (`test/zz-base.test.ts`, a scratch test whose baseline in `node_modules/.tmp-base` came from the old guide). Drag, hover and Cancel weren't tried in the running app.
