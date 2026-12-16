@@ -257,7 +257,7 @@ Home (the **Overview** view) is the at-a-glance page.
     read, a usage limit, a model that disappeared, a budget past its warning level;
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
-- **Pipelines:** one row per pipeline, in name order (A to Z, case ignored): a dot (green running, amber paused, red stopped), its name with
+- **Pipelines:** one row per pipeline, in name order (A to Z, case ignored). While all projects are shown, the rows are grouped by project: a heading with the project's icon (or initials), its name and how many pipelines it has, projects A to Z, and pipelines in no project last under **No project**. Each row has a dot (green running, amber paused, red stopped), its name with
   its description under it (cut short with … where the column ends; hover for all of it) and "N problems to fix" when it
   has any, its **Start**/**Stop** and **Pause**/**Resume** buttons (Pause is disabled while stopped), a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
@@ -454,8 +454,8 @@ Everything waiting for you, across pipelines:
 
 ## Pipelines
 
-The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the project's icon, the name, the description from its info panel, **Avg cost** and **Avg run time** with their trend arrows, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
-at the top right of the list. Click a pipeline to open its canvas. While all projects are shown, the small icon before a pipeline's name is its project's icon (or its initials when the project has none), with the project's name beside the pipeline and on hover; pipelines in no project have none. With one project chosen in the side menu the icon is hidden.
+The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the name, the description from its info panel, **Avg cost** and **Avg run time** with their trend arrows, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
+at the top right of the list. Click a pipeline to open its canvas. While all projects are shown, the list is grouped by project: each project has a heading with its icon (or its initials when it has none), its name and its number of pipelines. Projects are listed A to Z, and pipelines in no project come last under **No project**. With one project chosen in the side menu, or with no projects, the list isn't grouped.
 
 **Pause all listed** and **Stop all listed**, above the list, pause or stop every pipeline the
 list shows: with one project chosen in the side menu, only that project's pipelines; with all
@@ -2573,7 +2573,7 @@ here doesn't change the side menu's choice (**Show only this** does). The chosen
 below with three tabs: **Summary**, **Log** and **Settings**. With no projects the page says "No
 projects yet. Everything is shown together until you add one."
 
-**Icon:** in **Settings**, the tile left of the project's name shows its icon, or its initials when it has none. The same icon shows on the pipeline rows in **Pipelines** and Home while all projects are shown.
+**Icon:** in **Settings**, the tile left of the project's name shows its icon, or its initials when it has none. The same icon shows on the project's heading in the pipeline list on **Pipelines** and Home while all projects are shown.
 **Choose icon…** picks an image (it is scaled to fit 256×256 and saved as a PNG; from the command
 line `ns project icon <id> <file>` takes a PNG, JPEG or WebP of up to 256 KB) and **Remove icon** (shown when there is one)
 takes it away. Both apply at once, without **Save**. The icon is shown on the project's card, on the
