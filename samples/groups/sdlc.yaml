@@ -1,0 +1,21 @@
+title: "SDLC: issue to merged PR"
+description: Five pipelines that take a GitHub issue from triage to a merged pull request, handing it on through labels.
+team: development
+guide: |
+  A GitHub issue moves through four pipelines. Each one finishes by adding a stage label, and that
+  label is what the next one watches for:
+
+  1. **SDLC 1 Intent** takes in issues with the starting label (`needs-triage`), writes what is asked
+     and why as a comment, sets the issue type and adds `stage:intent-ready`.
+  2. **SDLC 2 Spec and plan** closes the issue, holds it for blockers, or writes a spec and plan under
+     `docs/specs/` as a draft pull request on `sdlc/issue-<n>`, and adds `stage:spec-ready`.
+  3. **SDLC 3 Build** builds it on the same branch, following the plan, marks the pull request ready
+     and turns on auto-merge (unless the issue has `review:code`), and adds `stage:built`.
+  4. **SDLC 4 Keep PRs mergeable** keeps the pull request up to date, fixes conflicts and failing
+     checks, and merges it.
+
+  **SDLC Reset** starts an issue over: label it `sdlc:reset`.
+
+  Put them all in one project, with the same repo. You can start with SDLC 1 alone and add the rest
+  later: an issue waits at its stage label until the next pipeline exists. SDLC 3 and SDLC 4 push and
+  merge, so the project needs Merge access to the repo.

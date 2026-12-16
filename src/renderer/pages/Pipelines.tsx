@@ -221,6 +221,16 @@ function Canvas({ id, onBack, check }: { id: string; onBack(): void; check?: boo
         <span className={saved.data?.running ? "ok small" : "dim small"} data-testid="canvas-state">
           {saved.data?.running ? "● Running" : "○ Stopped"}
         </span>
+        {saved.data?.unreviewed && (
+          <>
+            <span className="badge warn" title="Added from a sample or copied. Go through every step before you start it." data-testid="not-reviewed">
+              Not reviewed
+            </span>
+            <button className="small" disabled={act.busy || dirty} title={dirty ? "Save or discard your changes first" : "You've been through every step: stop showing Not reviewed"} onClick={() => void act.run(() => call("pipeline.mark-reviewed", { id })).then(() => saved.reload())} data-testid="mark-reviewed">
+              Mark reviewed
+            </button>
+          </>
+        )}
         {live.data?.version && (
           <span className="dim small" data-testid="canvas-version">
             v{live.data.version.label}
