@@ -174,7 +174,7 @@ paused, so an account that is signed out or not paused hides it. When the vendor
 time is an estimate (30 minutes); if the account is still limited then, it pauses again and the
 notice returns.
 
-Night Shift checks for a newer version a few seconds after it starts, then every six hours.
+Night Shift checks for a newer version a few seconds after it starts, then every hour.
 When one is available, **Update Now** appears in the title bar before the Assistant
 button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
 first when steps are running, then installs and restarts Night Shift. Running steps pick up
@@ -2906,7 +2906,11 @@ steps pick the skills they may use under **Skills it may use** (see
   logs (days)** (step inputs and outputs, AI requests and responses, tool calls; default 30). 0
   keeps them. **Keep project log (days)** (default 0, forever) removes older project log
   entries. Cost, timing, the path and timeline records are kept forever.
-- **About:** version, data folder, storage and runtime.
+- **About:** version, data folder, storage and runtime, and **Update now**, which checks for a
+  newer version and, if there is one, installs it straight away and restarts Night Shift, whether
+  or not **Update automatically** is on. It asks first when steps are running (if you choose not
+  to, **Update Now** stays in the title bar). When there is nothing newer it says Night Shift is up
+  to date; if the check fails it says why.
 
 Notices to channels aren't a setting: they are action steps in a pipeline (see
 [Action](#action-one-write)).
