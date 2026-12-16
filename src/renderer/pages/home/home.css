@@ -230,16 +230,27 @@ table.stage-grid.home-grid .cell .old {
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
-/* A project's heading row in the grouped list; no hover, not clickable. */
+/* A project's heading row in the grouped list: a shaded band; no hover, not clickable. */
 .ov-rows .ov-group th {
   text-align: left;
   color: var(--text);
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
-  padding: 18px 10px 6px;
+  padding: 10px;
+  background: var(--group-band);
+  border-top: 1px solid var(--border);
+  box-shadow: inset 3px 0 0 var(--accent);
   cursor: default;
 }
 .ov-group-name {
+  vertical-align: middle;
+}
+.ov-rows .ov-group .proj-icon {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+  border-radius: 6px;
+  margin-right: 8px;
   vertical-align: middle;
 }
 .ov-row {
