@@ -7,6 +7,7 @@
   --bg: #12151c;
   --panel: #191d27;
   --raised: #212634;
+  --group-band: #303852;
   --side: #0f1218;
   --text: #e7e9ee;
   --soft: #c5cbd6;
@@ -42,6 +43,7 @@
   --bg: #f5f6f8;
   --panel: #ffffff;
   --raised: #e9ecf2;
+  --group-band: #dce4fa;
   --side: #eceef2;
   --text: #1b1f29;
   --soft: #3d4553;
@@ -76,6 +78,7 @@
     --bg: #f5f6f8;
     --panel: #ffffff;
     --raised: #e9ecf2;
+    --group-band: #dce4fa;
     --side: #eceef2;
     --text: #1b1f29;
     --soft: #3d4553;

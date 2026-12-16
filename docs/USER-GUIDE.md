@@ -257,7 +257,7 @@ Home (the **Overview** view) is the at-a-glance page.
     read, a usage limit, a model that disappeared, a budget past its warning level;
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
-- **Pipelines:** one row per pipeline, in name order (A to Z, case ignored). While all projects are shown, the rows are grouped by project: a heading with the project's icon (or initials), its name and how many pipelines it has, projects A to Z, and pipelines in no project last under **No project**. Each row has a dot (green running, amber paused, red stopped), its name with
+- **Pipelines:** one row per pipeline, in name order (A to Z, case ignored). While all projects are shown, the rows are grouped by project: a shaded heading with the project's icon (or initials) and name, larger than the pipeline names, and how many pipelines it has, projects A to Z, and pipelines in no project last under **No project**. Each row has a dot (green running, amber paused, red stopped), its name with
   its description under it (cut short with … where the column ends; hover for all of it) and "N problems to fix" when it
   has any, its **Start**/**Stop** and **Pause**/**Resume** buttons (Pause is disabled while stopped), a strip of the last hour
   (a tick when a run starts, a dot when one ends, red when it failed) that pulses as they happen,
@@ -455,7 +455,7 @@ Everything waiting for you, across pipelines:
 ## Pipelines
 
 The Pipelines section lists every pipeline in name order (the same rows as Home: a state dot, the name, the description from its info panel, **Avg cost** and **Avg run time** with their trend arrows, and **Start**/**Stop** and **Pause**/**Resume**), with a **New pipeline** button
-at the top right of the list. Click a pipeline to open its canvas. While all projects are shown, the list is grouped by project: each project has a heading with its icon (or its initials when it has none), its name and its number of pipelines. Projects are listed A to Z, and pipelines in no project come last under **No project**. With one project chosen in the side menu, or with no projects, the list isn't grouped.
+at the top right of the list. Click a pipeline to open its canvas. While all projects are shown, the list is grouped by project: each project has a shaded heading with its icon (or its initials when it has none) and its name, larger than the pipeline names below, and its number of pipelines. Projects are listed A to Z, and pipelines in no project come last under **No project**. With one project chosen in the side menu, or with no projects, the list isn't grouped.
 
 **Pause all listed** and **Stop all listed**, above the list, pause or stop every pipeline the
 list shows: with one project chosen in the side menu, only that project's pipelines; with all
