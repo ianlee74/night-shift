@@ -37,14 +37,18 @@ part of the same request.
   `Canvas` gets `check={fresh === open}`, so only the pipeline opened right after creation runs
   `checkNeeds()`.
 
+**Reading of "keep it expanded by default":** the drawing is open, shown in fit view at a
+readable size, the moment the sample's page opens, with no toggle to reveal it. The Preview's
+**Expand** / **Shrink** (wider) and **Hide** / **Show** buttons stay, for anyone who wants them.
+
 ## Open questions, settled
 
 1. **Does removing the ✕ apply to every `WizardShell`?** Yes. The ✕ goes from `WizardShell`, so
    the connector guides, the Slack guide and New pipeline all change together. Each one gets a
    **Cancel** button in its bottom button row instead.
 2. **Where do the step descriptions come from?** From the `description` fields in
-   `samples/*.yaml`. They are filled in where missing and expanded where they're too short, so
-   every step says in detail what it does. Triggers get a new optional `description` field, and
+   `samples/*.yaml`. Every sample step already has one, and the short ones are expanded so every
+   step says in detail what it does. Triggers get a new optional `description` field, and
    every sample trigger gets one. Any box without a description, such as in a user's own pipeline
    or an AI step not described yet, shows a tooltip generated from its settings.
 3. **Should Requirements reuse `pipeline.requirements`?** Yes. The host works out the sample's

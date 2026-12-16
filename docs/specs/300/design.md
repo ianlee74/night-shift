@@ -53,12 +53,14 @@ States:
 Removed: the step pills, "And N more.", **See it drawn** / **Hide the drawing**, the **Preview**
 heading on this page, and **What setting it up asks**.
 
-## Preview elsewhere (Details / Review beside Start empty, Copy, Import)
+## Preview elsewhere (Set up, and Details / Review beside Start empty, Copy, Import)
 
-- The same drag, arrow keys, hover tooltips and 60% minimum size.
+- The same drag, arrow keys and hover tooltips.
+- The scaling is as today: it fits the width, with no 60% floor. A pipeline taller than 520 px can
+  now be dragged up and down.
 - The heading **Preview** stays, with **Expand** / **Shrink** and **Hide** / **Show**.
-- The note "Too small to read here: Expand it, or look it over on its canvas after it's made." is
-  replaced by **Drag the drawing to see the rest.** when it overflows.
+- "Too small to read here: Expand it, or look it over on its canvas after it's made." stays for
+  very small scales. **Drag the drawing to see the rest.** shows when the drawing overflows.
 
 ## Canvas tooltips
 
@@ -94,13 +96,14 @@ is missing.
 - **Making a pipeline** intro (around line 471): "so ✕, Esc or **← Back** loses nothing" becomes
   "so **Cancel**, Esc or **← Back** loses nothing". Add that **Cancel** sits at the bottom beside
   **← Back** in every guided setup.
-- **Step 3**, the Preview sentence (around line 485): replace "shrinks to fit, hides labels when it
-  is too small to read" with: it shrinks to fit down to 60%, a larger one can be dragged (or
-  moved with the arrow keys) to see the rest, and hovering a step shows its description.
+- **Step 3**, the Preview sentence (around line 485): keep "shrinks to fit, hides labels when it
+  is too small to read". Add that a drawing taller than the box can be dragged (or moved with the
+  arrow keys) to see the rest, and that hovering a step shows its description. The same goes for
+  **Set up**'s Preview (around line 544).
 - **Choose, a sample's page** (around lines 510–513): replace "its steps in order (AI steps marked),
   **See it drawn**, and **What setting it up asks**" with **What it does, step by step** (the
-  drawing, open straight away, draggable, with a description on hover for every trigger and step)
-  and **Requirements**. Describe **Connections**, **Where it works** (with the access needed),
+  drawing, open straight away and never below 60% size, draggable, with a description on hover
+  for every trigger and step) and **Requirements**. Describe **Connections**, **Where it works** (with the access needed),
   **Labels on the repo** / **Issue types** (each with what it's for), and **Settings with a
   default**.
 - **After Start and after an import** (around lines 943–946): it is now also checked every time a
