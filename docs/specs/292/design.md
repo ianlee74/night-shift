@@ -13,10 +13,10 @@ Both screens change the same way. The column headers stay the same: **Pipeline**
 ### All projects shown, at least one pipeline in a project (grouped)
 ```
 Pipeline                 Last hour   In flight  Needs you  Today  Avg cost  Avg run time
-[AC] Acme · 2 pipelines
+[A] Acme · 2 pipelines
  ● Fix bugs              ─|──•──        1          0         4     $0.12     3m
  ● Triage                ───────        0          0         0       –        –
-[ée] école · 1 pipeline
+[É] école · 1 pipeline
  ● Summaries             ───|───        0          0         2     $0.03     40s
 No project · 1 pipeline
  ● Scratch               ───────        0          0         0       –        –

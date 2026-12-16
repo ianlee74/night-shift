@@ -8,6 +8,7 @@ files_touched:
   - src/renderer/pages/home/PipelineRows.tsx
   - src/renderer/pages/home/ProjectNote.tsx
   - src/renderer/pages/home/home.css
+  - src/renderer/pages/home/project-note.css
   - test/pipeline-groups.test.ts
   - test/project-row-icon.test.ts
   - test/pipeline-row-counts.test.ts
@@ -32,7 +33,12 @@ project tag.
 - The heading icon. `projectRowIcon(scope, pipeline)` in `src/renderer/project-avatar.tsx` is
   replaced by `projectGroupIcon(project, icons)`, which draws the same `span.proj-icon` tile for a
   known project. `ProjectIcon` in `ProjectNote.tsx` is removed, because nothing else uses it.
-- A style for the heading row (`.ov-group`) in `src/renderer/pages/home/home.css`.
+- A style for the heading row (`.ov-group`) in `src/renderer/pages/home/home.css`, and an updated
+  comment (and vertical alignment, if needed) for `.proj-icon` in
+  `src/renderer/pages/home/project-note.css`. The tile now sits in a heading, not before a pipeline's
+  name.
+- `scripts/site/record-demo.mjs` waits for `data-testid="overview-rows"`. The table keeps that test
+  id, so the script doesn't change.
 - Docs: `docs/USER-GUIDE.md` (Home → Pipelines bullet, the Pipelines section, Projects → Icon) and
   `docs/SPEC.md` (§9 UI, Home).
 
@@ -77,7 +83,7 @@ the rows passed in. It does not decide whether to group. `PipelineRows` makes th
 ```tsx
 <tbody key={g.project?.id ?? "none"}>
   <tr className="ov-group" data-testid={`ov-group-${g.project?.id ?? "none"}`}>
-    <th colSpan={8} scope="colgroup">
+    <th colSpan={8} scope="rowgroup">
       {g.project && projectGroupIcon(g.project, project.icons)}
       <span className="ov-group-name">{g.project ? label(g.project) : "No project"}</span>
       <span className="small dim"> · {n} pipeline{n === 1 ? "" : "s"}</span>
@@ -113,7 +119,8 @@ the "No pipelines yet. Make one." empty state all work as they do today.
 - **Two projects with the same name:** two groups, ordered by id. Each group's icon tells them
   apart.
 - **A project with a blank name:** the heading uses its id as the label, and its initials come from
-  the id.
+  the id (`projectInitials` takes the first letter of up to two words, so an id like `my-game`
+  gives "M").
 - **Accents and case** (for example "école" and "Zeta"): "école" sorts before "Zeta", because
   `sensitivity: "base"` ignores accents and case. "Project 2" sorts before "Project 10".
 - **A pipeline moves between projects:** `config.changed` reloads the rows and `useProject` updates,
