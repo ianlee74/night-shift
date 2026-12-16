@@ -6,12 +6,14 @@ import { byPipelineName, groupByProject } from "../../../shared/pipeline-order";
 import { projectGroupIcon } from "../../project-avatar";
 import { Count } from "./Count";
 import { drainLabel, drainTitle } from "../pipeline/drain";
+import { countLabel, pausable, runBulk, stoppable } from "./bulk";
 
 /**
  * The overview's pipelines: one row each, in name order (A to Z), grouped under a heading per project (A to Z, then
  * "No project") while all projects are shown, with a state dot (green running, amber paused, red stopped), its description, Start/Stop, Pause/Resume (Pause is disabled while stopped), a strip of the last hour's runs (a tick
  * when one starts, a dot when one ends) that pulses as they happen, items in flight, needs you,
  * today's runs (a count of 0 shows dimmed) and the average cost and run time of a finished item. A row opens the pipeline's canvas.
+ * With `bulk` (the Pipelines page), a bar above the table has Pause all listed and Stop all listed for the rows in view.
  */
 
 export interface OverviewRow {
@@ -63,7 +65,7 @@ const focusHeld = (r: OverviewRow) => r.heldBy === "focus" && !r.paused;
 const stateOf = (r: OverviewRow): "paused" | "running" | "stopped" => (r.paused || focusHeld(r) ? "paused" : r.running ? "running" : "stopped");
 const stateLabel = (r: OverviewRow) => (focusHeld(r) ? "Held (ns run --only)" : r.paused ? (r.running ? "Paused" : "Paused (stopped)") : r.running ? "Running" : "Stopped");
 
-export function PipelineRows() {
+export function PipelineRows({ bulk = false }: { bulk?: boolean } = {}) {
   const rows = useCall<OverviewRow[]>("pipeline.overview", {}, ["work.changed", "needs.changed", "config.changed", "app.ready", "app.paused"], 30_000);
   const nav = useNav();
   const project = useProject();
@@ -95,7 +97,43 @@ export function PipelineRows() {
     setToggling(id);
     void toggle.run(() => call(on ? "pipeline.start" : "pipeline.stop", { id })).then(() => rows.reload());
   };
+  const toStop = stoppable(list);
+  const toPause = pausable(list);
+  const stopAll = () => {
+    if (!window.confirm(`Stop ${countLabel(toStop.length)}? Nothing new comes in, and their items wait where they are until you start them again.`)) return;
+    setToggling("*bulk");
+    void toggle.run(() => runBulk(toStop, "stop", (id) => call("pipeline.stop", { id }))).then(() => rows.reload());
+  };
+  const pauseAll = () => {
+    setToggling("*bulk");
+    void toggle.run(() => runBulk(toPause, "pause", (id) => call("pipeline.pause", { id }))).then(() => rows.reload());
+  };
   return (
+    <>
+    {bulk && (
+      <>
+        <div className="row ov-bulk">
+          <span className="grow" />
+          <button
+            disabled={toggle.busy || !toPause.length}
+            title={toPause.length ? `Pause the ${toPause.length} running ${countLabel(toPause.length).replace(/^\d+ /, "")} listed: they take in nothing new; items already in them run through to the end. Unlike Pause all at the top, this sets each pipeline's own pause.` : "Nothing listed to pause: only running pipelines that aren't paused can be paused."}
+            data-testid="pipelines-pause-all"
+            onClick={pauseAll}
+          >
+            Pause all listed
+          </button>
+          <button
+            disabled={toggle.busy || !toStop.length}
+            title={toStop.length ? `Stop the ${toStop.length} running ${countLabel(toStop.length).replace(/^\d+ /, "")} listed: nothing new comes in, and their items wait where they are.` : "Nothing listed to stop: every pipeline listed is already stopped."}
+            data-testid="pipelines-stop-all"
+            onClick={stopAll}
+          >
+            Stop all listed
+          </button>
+        </div>
+        {toggling === "*bulk" && <Err error={toggle.error} />}
+      </>
+    )}
     <table className="ov-rows" data-testid="overview-rows">
       <thead>
         <tr>
@@ -237,6 +275,7 @@ export function PipelineRows() {
       </tbody>
       ))}
     </table>
+    </>
   );
 }
 

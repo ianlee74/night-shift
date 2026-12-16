@@ -59,7 +59,7 @@ function List({ onOpen, onMade, making, setMaking }: { onOpen(id: string): void;
             New pipeline
           </button>
         </div>
-        <PipelineRows />
+        <PipelineRows bulk />
       </section>
     </div>
   );
