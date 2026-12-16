@@ -26,9 +26,19 @@ pipelines:
   - id: sdlc-spec
     name: SDLC 2 Spec and plan
     description: "Issues at stage:intent-ready (held by review:intent): decides whether to build, close or wait for blockers, then writes docs/specs/<n>/ (intent, spec, plan, design for UI) on sdlc/issue-<n>, pushes it and opens a draft PR, and moves the issue to stage:spec-ready. When the spec needs the owner to decide something first, it adds review:design and asks on the issue, so SDLC 3 waits. Reviewers comment on the spec in the PR; setting the issue back to stage:intent-ready rewrites it from their comments."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "review:intent", color: "fbca04", description: "Holds an issue after its intent until a person lifts it" }
+      - { connector: "${github}", repo: "${repo}", label: "review:design", color: "fbca04", description: "The spec needs an owner decision; SDLC 3 waits" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc", color: "5319e7", description: "Marks a pull request opened by the SDLC pipelines" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
         name: stage:intent-ready, not held
+        description: Takes open issues at stage:intent-ready that aren't held by review:intent, locked, marked needs-you, reset or blocked, one at a time.
         kind: connector
         connector: ${github}
         query:
@@ -40,7 +50,7 @@ pipelines:
       - id: lock
         name: Add sdlc:running
         kind: action
-        description: Locks the issue while the spec is written.
+        description: Adds sdlc:running so the other SDLC pipelines leave the issue alone while its spec is written.
         connector: ${github}
         tool: add_labels
         input:
@@ -139,7 +149,7 @@ pipelines:
       - id: say-hold
         name: Ask for the decision
         kind: action
-        description: Comments on the issue with what the owner has to decide.
+        description: Comments on the issue with what the owner has to decide and how to answer it.
         connector: ${github}
         tool: comment
         input:
@@ -184,7 +194,7 @@ pipelines:
       - id: label-pr
         name: Label the PR sdlc
         kind: action
-        description: Marks it as a pipeline PR.
+        description: Adds the sdlc label to the draft pull request, marking it as one the SDLC pipelines opened.
         connector: ${github}
         tool: add_labels
         input:
@@ -206,7 +216,7 @@ pipelines:
       - id: unstage
         name: Remove stage:intent-ready
         kind: action
-        description: Takes the issue out of this stage.
+        description: Removes stage:intent-ready so this pipeline doesn't take the issue again now its spec is written.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:intent-ready }
@@ -215,7 +225,7 @@ pipelines:
       - id: unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the issue so the other SDLC pipelines can pick it up again.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -224,7 +234,7 @@ pipelines:
       - id: say-why
         name: Say why
         kind: action
-        description: Posts why no change is needed.
+        description: Comments on the issue why no change is needed, written for whoever filed it, before it is closed.
         connector: ${github}
         tool: comment
         input:
@@ -240,7 +250,7 @@ pipelines:
       - id: close
         name: Close the issue
         kind: action
-        description: Closes the issue as not planned.
+        description: Closes the issue as not planned, because no change is needed.
         connector: ${github}
         tool: close_issue
         input: { ref: "{{ref}}", reason: not_planned }
@@ -249,7 +259,7 @@ pipelines:
       - id: unlock-closed
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the closed issue so it no longer looks in progress.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -280,7 +290,7 @@ pipelines:
       - id: say-blocked
         name: Say it's blocked
         kind: action
-        description: Comments why it waits.
+        description: Comments on the issue why it waits for other issues, and that it is taken again once they close.
         connector: ${github}
         tool: comment
         input:
@@ -294,7 +304,7 @@ pipelines:
       - id: unlock-blocked
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the blocked issue so it can be taken once its blockers close.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -330,7 +340,7 @@ pipelines:
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off the issue.
+        description: Removes sdlc:running from the issue after a failure so the lock doesn't outlast the run.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }

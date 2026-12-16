@@ -27,7 +27,7 @@ pipelines:
       Fridays at 16:00 (change the time on the Weekly digest trigger) the last 7 days of the channel
       are summed up. Nothing is posted until you say Post.
     triggers:
-      - { id: friday, name: Weekly digest, kind: schedule, at: ["16:00"], days: [fri], x: 0, y: 0 }
+      - { id: friday, name: Weekly digest, description: "Fires every Friday at 16:00 and starts one digest run; change the time or day here to move it.", kind: schedule, at: ["16:00"], days: [fri], x: 0, y: 0 }
     steps:
       - id: write-digest
         name: Write the digest
@@ -49,7 +49,7 @@ pipelines:
         y: 0
       - id: post
         name: Post it
-        description: Posts the digest to the digest channel.
+        description: Posts the approved digest to the Slack channel chosen for it, so the team sees the week's summary in one place.
         kind: action
         connector: "${slack}"
         tool: post_message

@@ -31,9 +31,18 @@ pipelines:
   - id: sdlc-intent
     name: SDLC 1 Intent (triage)
     description: "Issues with the starting label: writes the intent (read only), posts it as a comment, sets the issue type and swaps the label for stage:intent-ready. sdlc:running is the lock while it works. A review:intent label on the issue holds SDLC 2 after this."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "${label}", color: "c5def5", description: "Issues with this label are triaged by SDLC 1" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
         name: Starting label, no stage yet
+        description: Watches the repo's open issues with the starting label that have no SDLC stage, aren't locked, marked needs-you or reset, and takes them one at a time.
         kind: connector
         connector: ${github}
         query:
@@ -107,7 +116,7 @@ pipelines:
       - id: set-type
         name: Set the type
         kind: action
-        description: Sets the issue type to Bug or Feature.
+        description: Sets the issue type to Bug or Feature, as decided when the intent was written, so it can be filtered later.
         connector: ${github}
         tool: set_issue_type
         input: { ref: "{{ref}}", type: "{{type}}" }
@@ -116,7 +125,7 @@ pipelines:
       - id: stage
         name: Add stage:intent-ready
         kind: action
-        description: Hands the issue to SDLC 2 (unless it has review:intent).
+        description: Adds stage:intent-ready, which hands the issue to SDLC 2 to write its spec (unless it has review:intent).
         connector: ${github}
         tool: add_labels
         input:
@@ -127,7 +136,7 @@ pipelines:
       - id: untriage
         name: Remove the starting label
         kind: action
-        description: Takes the issue out of triage.
+        description: Removes the starting label so the issue leaves triage and this pipeline doesn't take it a second time.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: "${label}" }
@@ -136,7 +145,7 @@ pipelines:
       - id: unlock
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the issue so the other SDLC pipelines can pick it up again.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -178,7 +187,7 @@ pipelines:
       - id: action
         name: Remove sdlc:running
         kind: action
-        description: Takes the lock off.
+        description: Removes sdlc:running from the issue after a failure, so the lock doesn't outlast the run that took it.
         connector: ${github}
         tool: remove_label
         input: { text: "", ref: "{{ref}}", label: sdlc:running }

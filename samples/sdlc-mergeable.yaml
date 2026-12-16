@@ -26,9 +26,18 @@ pipelines:
   - id: sdlc-mergeable
     name: SDLC 4 Keep PRs mergeable
     description: "Issues at stage:built: follows the issue's PR (sdlc/issue-<n>) until it merges or closes. Brings it up to date (update_pr_branch), resolves conflicts and fixes failing checks with AI (3 tries each, then sdlc:needs-you), re-runs a flaky check once, turns on auto-merge (or merges when GitHub won't) unless the issue has review:code, then checks the base branch's checks on the merge commit. Once merged it removes stage:built from the issue."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "review:code", color: "fbca04", description: "Stops auto-merge so a person reviews the code first" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
         name: stage:built
+        description: Watches the repo's open issues at stage:built that aren't locked, marked needs-you or reset, and takes them one at a time to keep their pull requests mergeable.
         kind: connector
         connector: ${github}
         query:
@@ -40,7 +49,7 @@ pipelines:
       - id: find-pr
         name: Find the PR
         kind: action
-        description: Finds the PR from sdlc/issue-<n>.
+        description: Finds the pull request from sdlc/issue-<n>; with none, the issue is marked needs-you.
         rules:
           - { if: not result.number, then: no pr }
         outputs: [ no pr ]
@@ -86,7 +95,7 @@ pipelines:
       - id: conflict-tries
         name: Conflict tries left?
         kind: decision
-        description: Three tries at resolving conflicts per PR.
+        description: Allows three tries at resolving conflicts per pull request; after that the issue is marked needs-you.
         method: rule
         rules:
           - { if: visits('resolve') < 3, then: resolve }
@@ -116,7 +125,7 @@ pipelines:
       - id: push-fix
         name: Push the fix
         kind: action
-        description: Pushes the fix to the PR so checks run again.
+        description: Pushes the fix to the pull request's branch so its checks run again, merging in anything pushed meanwhile.
         function: git-push
         x: 2290
         y: 189
@@ -142,7 +151,7 @@ pipelines:
       - id: check-tries
         name: Check fixes left?
         kind: decision
-        description: Three tries at fixing checks per PR.
+        description: Allows three tries at fixing failing checks per pull request; after that the issue is marked needs-you.
         method: rule
         rules:
           - { if: visits('fix-checks') < 3, then: fix }
@@ -187,7 +196,7 @@ pipelines:
       - id: review-wait
         name: Wait for review
         kind: wait
-        description: Checks again in five minutes.
+        description: Waits five minutes, then reads the issue's labels again, so removing review:code lets the merge go ahead.
         waitSec: 300
         x: 1620
         y: 516
@@ -216,7 +225,7 @@ pipelines:
       - id: ready
         name: Mark the PR ready
         kind: action
-        description: A PR still in draft is marked ready.
+        description: Marks the pull request ready for review when it is still a draft, since a draft can't be merged.
         connector: ${github}
         tool: mark_pr_ready
         input: { ref: "{{pr}}" }
@@ -232,7 +241,7 @@ pipelines:
       - id: stuck-label
         name: Needs you
         kind: action
-        description: "Out of tries: marks the issue sdlc:needs-you."
+        description: "Out of tries: marks the issue sdlc:needs-you so no SDLC pipeline takes it until a person looks."
         connector: ${github}
         tool: add_labels
         input:
@@ -243,7 +252,7 @@ pipelines:
       - id: stuck-say
         name: Say what's stuck
         kind: action
-        description: Comments on the PR saying what is stuck.
+        description: Comments on the pull request saying what is stuck and what a person has to do to unblock it.
         connector: ${github}
         tool: comment
         input:
@@ -266,7 +275,7 @@ pipelines:
       - id: after-merge
         name: Wait 10 minutes
         kind: wait
-        description: Lets the base branch's checks start on the merge commit.
+        description: Waits ten minutes so the base branch's checks can start on the merge commit before they are watched.
         waitSec: 600
         x: 1620
         y: 65
@@ -288,7 +297,7 @@ pipelines:
       - id: broken-label
         name: Needs you
         kind: action
-        description: Marks the issue sdlc:needs-you.
+        description: Marks the issue sdlc:needs-you because the base branch's checks failed after the merge.
         connector: ${github}
         tool: add_labels
         input:
@@ -299,7 +308,7 @@ pipelines:
       - id: broken-say
         name: Say the base broke
         kind: action
-        description: Comments on the issue with the failing checks.
+        description: Comments on the issue with the checks that failed on the base branch after the merge. Nothing is reverted.
         connector: ${github}
         tool: comment
         input:
@@ -342,7 +351,7 @@ pipelines:
       - id: nopr-label
         name: Needs you
         kind: action
-        description: "No PR to work on: marks the issue sdlc:needs-you."
+        description: "No pull request to work on: marks the issue sdlc:needs-you so no pipeline takes it until a person looks."
         connector: ${github}
         tool: add_labels
         input:
@@ -353,7 +362,7 @@ pipelines:
       - id: nopr-say
         name: Say there's no PR
         kind: action
-        description: Comments that there's no PR to work on.
+        description: Comments on the issue that there is no pull request from sdlc/issue-<n> to keep mergeable, and what to do.
         connector: ${github}
         tool: comment
         input:

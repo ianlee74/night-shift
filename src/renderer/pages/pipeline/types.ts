@@ -90,6 +90,8 @@ export interface Step {
 export interface Trigger {
   id: string;
   name?: string;
+  /** What it watches for and why; shown when you hover over it. */
+  description?: string;
   kind: "connector" | "schedule";
   connector?: string;
   query?: unknown;

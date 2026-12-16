@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { parse } from "yaml";
 import { cls } from "../../lib";
 import { GraphCanvas } from "./GraphCanvas";
 import { heightOf, W } from "./geometry";
 import { autoArrange } from "./layout";
+import { clampPan, pannable, previewScale, type PreviewView } from "./preview-pan";
 import { outputsOf, subsOf, type Pipeline, type Problem } from "./types";
 
 /** New pipeline's small drawing of what will be made, and the helpers that make a file drawable. */
@@ -35,11 +36,28 @@ function sizeOf(p: Pipeline) {
   return { w: Math.max(800, ...xs) + 120, h: Math.max(400, ...ys) + 120 };
 }
 
-/** What will be made, drawn small. It shrinks to fit; labels hide when it's too small to read; it can be expanded or hidden. */
-export function Preview({ pipeline, empty, problems }: { pipeline: Pipeline | null; empty?: ReactNode; problems?: Problem[] }) {
-  const [view, setView] = useState<"fit" | "wide" | "hidden">("fit");
+/** The boxes' real extent: right and bottom edges plus a margin (not the padded minimum of sizeOf). */
+function contentOf(p: Pipeline) {
+  const xs = [...p.triggers, ...p.steps, ...subsOf(p)].map((b) => (b.x ?? 0) + W);
+  const ys = [...p.triggers.map((t) => (t.y ?? 0) + heightOf(1)), ...p.steps.map((s) => (s.y ?? 0) + heightOf(outputsOf(s).length)), ...subsOf(p).map((x) => (x.y ?? 0) + heightOf(1))];
+  return { w: Math.max(0, ...xs) + 40, h: Math.max(0, ...ys) + 40 };
+}
+
+const MAX_BOX_H = 520;
+const KEY_STEP = 40;
+
+/**
+ * What will be made, drawn small. It shrinks to fit (never below `minScale`); labels hide when it's too small
+ * to read; it can be expanded or hidden, dragged (or moved with the arrow keys) when it overflows, and
+ * hovering a box shows its description.
+ */
+export function Preview({ pipeline, empty, problems, minScale = 0, title = "Preview" }: { pipeline: Pipeline | null; empty?: ReactNode; problems?: Problem[]; minScale?: number; title?: string | null }) {
+  const [view, setView] = useState<PreviewView>("fit");
   const box = useRef<HTMLDivElement>(null);
   const [avail, setAvail] = useState(420);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number } | null>(null);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -50,11 +68,49 @@ export function Preview({ pipeline, empty, problems }: { pipeline: Pipeline | nu
     return () => ro.disconnect();
   }, [view, pipeline]);
   const size = pipeline ? sizeOf(pipeline) : { w: 800, h: 400 };
-  const scale = Math.min(1, avail / size.w);
+  const scale = previewScale(view, avail, size.w, minScale);
+  const content = pipeline ? contentOf(pipeline) : { w: 0, h: 0 };
+  const drawing = { w: content.w * scale, h: content.h * scale };
+  const boxH = Math.min(drawing.h, MAX_BOX_H);
+  const view_ = { w: avail, h: boxH };
+  const can = !!pipeline && pannable(view_, drawing);
+  // A new pipeline, view or width starts at the top left.
+  useEffect(() => {
+    setPan({ x: 0, y: 0 });
+  }, [pipeline?.id, content.w, content.h, view, avail]);
+  const move = (x: number, y: number) => setPan(clampPan({ x, y }, view_, drawing));
+  const onDown = (e: PointerEvent<HTMLDivElement>) => {
+    // A drag anywhere, boxes included, pans; the canvas underneath never sees it.
+    e.stopPropagation();
+    if (e.button !== 0 || !can) return;
+    drag.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setDragging(true);
+  };
+  const onMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    e.stopPropagation();
+    move(d.ox + e.clientX - d.sx, d.oy + e.clientY - d.sy);
+  };
+  const onUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    e.stopPropagation();
+    drag.current = null;
+    setDragging(false);
+  };
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!can) return;
+    const keys: Record<string, [number, number]> = { ArrowLeft: [KEY_STEP, 0], ArrowRight: [-KEY_STEP, 0], ArrowUp: [0, KEY_STEP], ArrowDown: [0, -KEY_STEP] };
+    const d = keys[e.key];
+    if (!d) return;
+    e.preventDefault();
+    move(pan.x + d[0], pan.y + d[1]);
+  };
   return (
     <div className={cls("np-pv", view)} data-testid="new-preview">
       <div className="row">
-        <h3 style={{ margin: 0 }}>Preview</h3>
+        {title !== null && <h3 style={{ margin: 0 }}>{title}</h3>}
         <span className="grow" />
         {pipeline && view !== "hidden" && (
           <button className="ghost" onClick={() => setView(view === "wide" ? "fit" : "wide")}>
@@ -67,8 +123,22 @@ export function Preview({ pipeline, empty, problems }: { pipeline: Pipeline | nu
       </div>
       {view !== "hidden" &&
         (pipeline ? (
-          <div ref={box} className={cls("np-pv-box", scale < 0.45 && "tiny")} style={{ height: size.h * scale }}>
-            <div style={{ width: size.w, height: size.h, transform: `scale(${scale})`, transformOrigin: "0 0" }}>
+          <div
+            ref={box}
+            className={cls("np-pv-box", scale < 0.45 && "tiny", can && "pan", dragging && "dragging")}
+            style={{ height: boxH }}
+            tabIndex={0}
+            aria-label="Pipeline drawing: drag or use the arrow keys to see the rest"
+            onPointerDownCapture={onDown}
+            onPointerMoveCapture={onMove}
+            onPointerUpCapture={onUp}
+            onPointerCancelCapture={onUp}
+            onMouseDownCapture={(e) => e.stopPropagation()}
+            onClickCapture={(e) => e.stopPropagation()}
+            onDoubleClickCapture={(e) => e.stopPropagation()}
+            onKeyDown={onKey}
+          >
+            <div style={{ width: size.w, height: size.h, transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`, transformOrigin: "0 0" }}>
               <GraphCanvas pipeline={pipeline} mode="live" sel={null} onSelect={() => {}} />
             </div>
           </div>
@@ -77,6 +147,7 @@ export function Preview({ pipeline, empty, problems }: { pipeline: Pipeline | nu
             {empty ?? "Nothing to show yet."}
           </div>
         ))}
+      {view !== "hidden" && can && <p className="dim small">Drag the drawing to see the rest.</p>}
       {view !== "hidden" && pipeline && scale < 0.45 && <p className="dim small">Too small to read here: Expand it, or look it over on its canvas after it's made.</p>}
       {view !== "hidden" && !!problems?.length && (
         <ul className="small" data-testid="new-problems">

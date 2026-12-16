@@ -11,6 +11,7 @@ import { drainLabel, drainTitle } from "./pipeline/drain";
 import { ToolPanel } from "./pipeline/AddTools";
 import { Versions } from "./pipeline/Versions";
 import { Setup, missingNotice, type RequirementsResult } from "./pipeline/Setup";
+import { checkOnOpen } from "./pipeline/setup-notice";
 import { snap } from "./pipeline/geometry";
 import { autoArrange } from "./pipeline/layout";
 import { boxes } from "./pipeline/boxes";
@@ -95,9 +96,13 @@ function Canvas({ id, onBack, check }: { id: string; onBack(): void; check?: boo
       (r) => setNotice(missingNotice(r.items)),
       () => {},
     );
+  // Once, when the pipeline has loaded: a just-made one, or one still Not reviewed, is checked on every open.
+  const checkedOnOpen = useRef(false);
   useEffect(() => {
-    if (check) void checkNeeds();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    if (checkedOnOpen.current || !saved.data) return;
+    checkedOnOpen.current = true;
+    if (checkOnOpen({ check, unreviewed: saved.data.unreviewed })) void checkNeeds();
+  }, [saved.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The draft holds a change the Assistant made (until it's saved or discarded). */
   const [fromAssistant, setFromAssistant] = useState(false);

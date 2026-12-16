@@ -26,9 +26,18 @@ pipelines:
   - id: sdlc-reset
     name: SDLC Reset
     description: "Issues labelled sdlc:reset: cancels every open item for the issue in this project (each with its own undo), closes its PR, deletes sdlc/issue-<n>, clears the stage and lock labels (review:* labels stay) and sends it back to SDLC 1 with its starting label."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
+      - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "${label}", color: "c5def5", description: "Issues with this label are triaged by SDLC 1" }
     triggers:
       - id: issues
         name: sdlc:reset
+        description: Watches the repo's open issues labelled sdlc:reset, which a person adds to make an issue start over, and takes them one at a time.
         kind: connector
         connector: ${github}
         query: { search: 'repo:${repo} is:issue is:open label:"sdlc:reset"', sort: priority }
@@ -58,7 +67,7 @@ pipelines:
       - id: close-pr
         name: Close the PR
         kind: action
-        description: Closes the PR without merging.
+        description: Closes the issue's pull request without merging it, with a comment that the work is starting over.
         connector: ${github}
         tool: close_pr
         input: { ref: "{{pr}}", comment: "Reset: starting over." }
@@ -76,7 +85,7 @@ pipelines:
       - id: clear-1
         name: Remove stage:intent-ready
         kind: action
-        description: Takes stage:intent-ready off.
+        description: Removes stage:intent-ready from the issue, if it has it, so it no longer waits for a spec.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:intent-ready }
@@ -85,7 +94,7 @@ pipelines:
       - id: clear-2
         name: Remove stage:spec-ready
         kind: action
-        description: Takes stage:spec-ready off.
+        description: Removes stage:spec-ready from the issue, if it has it, so it no longer waits to be built.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:spec-ready }
@@ -94,7 +103,7 @@ pipelines:
       - id: clear-3
         name: Remove stage:built
         kind: action
-        description: Takes stage:built off.
+        description: Removes stage:built from the issue, if it has it, so SDLC 4 stops following its pull request.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:built }
@@ -103,7 +112,7 @@ pipelines:
       - id: clear-4
         name: Remove sdlc:running
         kind: action
-        description: Takes sdlc:running off.
+        description: Removes sdlc:running from the issue, if it has it, so a stuck lock doesn't keep it from starting over.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
@@ -112,7 +121,7 @@ pipelines:
       - id: clear-5
         name: Remove sdlc:needs-you
         kind: action
-        description: Takes sdlc:needs-you off.
+        description: Removes sdlc:needs-you from the issue, if it has it, so the SDLC pipelines will take it again.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:needs-you }
@@ -121,7 +130,7 @@ pipelines:
       - id: say-reset
         name: Say it was reset
         kind: action
-        description: Comments that the issue starts over.
+        description: Comments on the issue that its work was cancelled and it starts again at triage, so people know why.
         connector: ${github}
         tool: comment
         input:
@@ -132,7 +141,7 @@ pipelines:
       - id: unreset
         name: Remove sdlc:reset
         kind: action
-        description: Takes sdlc:reset off.
+        description: Removes sdlc:reset from the issue so this pipeline doesn't reset it again once it has started over.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:reset }
@@ -141,7 +150,7 @@ pipelines:
       - id: retriage
         name: Add the starting label
         kind: action
-        description: Sends the issue back to SDLC 1.
+        description: Adds the starting label, which sends the issue back to SDLC 1 to have its intent written again.
         connector: ${github}
         tool: add_labels
         input:

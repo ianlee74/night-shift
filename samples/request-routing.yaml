@@ -37,7 +37,7 @@ pipelines:
       Each request is sorted into billing, technical, sales or other. You confirm or change the
       route; only then is it posted to that channel and the requester told.
     triggers:
-      - { id: requests, name: Requests, kind: connector, connector: "${slack}", query: { channels: ["${intake}"] }, x: 0, y: 160 }
+      - { id: requests, name: Requests, description: "Listens to the intake Slack channel and takes in each message posted there as a request to be sorted and passed to a team.", kind: connector, connector: "${slack}", query: { channels: ["${intake}"] }, x: 0, y: 160 }
     steps:
       - id: sort
         name: Sort it
@@ -61,7 +61,7 @@ pipelines:
         y: 160
       - id: post-billing
         name: Post to billing
-        description: Posts the request to the billing channel.
+        description: Posts the request, with a link back to where it came from, to the billing team's Slack channel.
         kind: action
         connector: "${slack}"
         tool: post_message
@@ -70,7 +70,7 @@ pipelines:
         y: 0
       - id: tell-billing
         name: Tell them
-        description: Tells the requester it was passed to the billing team.
+        description: Replies where the request was made, telling the requester it was passed to the billing team.
         kind: action
         function: reply-to-source
         input: { text: "Passed to the billing team." }
@@ -78,7 +78,7 @@ pipelines:
         y: 0
       - id: post-technical
         name: Post to technical
-        description: Posts the request to the technical channel.
+        description: Posts the request, with a link back to where it came from, to the technical team's Slack channel.
         kind: action
         connector: "${slack}"
         tool: post_message
@@ -87,7 +87,7 @@ pipelines:
         y: 160
       - id: tell-technical
         name: Tell them
-        description: Tells the requester it was passed to the technical team.
+        description: Replies where the request was made, telling the requester it was passed to the technical team.
         kind: action
         function: reply-to-source
         input: { text: "Passed to the technical team." }
@@ -95,7 +95,7 @@ pipelines:
         y: 160
       - id: post-sales
         name: Post to sales
-        description: Posts the request to the sales channel.
+        description: Posts the request, with a link back to where it came from, to the sales team's Slack channel.
         kind: action
         connector: "${slack}"
         tool: post_message
@@ -104,7 +104,7 @@ pipelines:
         y: 320
       - id: tell-sales
         name: Tell them
-        description: Tells the requester it was passed to the sales team.
+        description: Replies where the request was made, telling the requester it was passed to the sales team.
         kind: action
         function: reply-to-source
         input: { text: "Passed to the sales team." }

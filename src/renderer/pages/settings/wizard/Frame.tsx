@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
 import { cls } from "../../../lib";
 import { ConnectorIcon } from "../ConnectorIcon";
+import { WizardCancel, WizardCancelContext } from "./cancel";
 import "./wizard.css";
+
+export { WizardCancel, WizardCancelContext };
 
 /**
  * The frame every connector's guided setup shares: where you are, the step rail, the step's own
@@ -42,13 +45,11 @@ export function WizardShell({
         <div className="row">
           <span className="connector-badge">{icon ?? <ConnectorIcon type={type} size={20} />}</span>
           <h2>{title}</h2>
-          <span className="grow" />
-          <button className="ghost" onClick={onClose} aria-label="Close setup" data-testid="wizard-close">
-            ✕
-          </button>
         </div>
       </header>
-      <div className="wizard">{children}</div>
+      <WizardCancelContext.Provider value={onClose}>
+        <div className="wizard">{children}</div>
+      </WizardCancelContext.Provider>
     </section>
   );
 }
@@ -111,6 +112,7 @@ export function WizardNav({
           ← Back
         </button>
       )}
+      <WizardCancel />
       <span className="grow" />
       {children}
       <button className="primary" disabled={nextDisabled || busy} onClick={onNext} data-testid={nextTestId}>

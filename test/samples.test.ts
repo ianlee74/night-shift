@@ -119,11 +119,14 @@ describe("the sample files", () => {
     }
   });
 
-  it("give every step a description of at most 500 characters", () => {
+  it("give every trigger and step a description of 60 to 500 characters, with no ${…} placeholder", () => {
     for (const s of SAMPLES)
-      for (const st of s.doc.pipelines[0].steps) {
-        expect(typeof (st as any).description, `${s.id}: ${st.id}`).toBe("string");
-        expect((st as any).description.length, `${s.id}: ${st.id}`).toBeLessThanOrEqual(500);
+      for (const st of [...s.doc.pipelines[0].triggers, ...s.doc.pipelines[0].steps]) {
+        const d = (st as any).description;
+        expect(typeof d, `${s.id}: ${st.id}`).toBe("string");
+        expect(d.length, `${s.id}: ${st.id}`).toBeGreaterThanOrEqual(60);
+        expect(d.length, `${s.id}: ${st.id}`).toBeLessThanOrEqual(500);
+        expect(d, `${s.id}: ${st.id}`).not.toContain("${");
       }
   });
 

@@ -26,6 +26,21 @@ export interface SampleInput {
   repo?: string;
 }
 
+/** A label or issue type a sample's pipeline needs on the repo it works on. */
+export interface SampleCodeHostNeed {
+  kind: "label" | "issue-type";
+  /** With text-input placeholders filled from their defaults. */
+  name: string;
+  /** The label of the connection input it is on, e.g. "GitHub connection". */
+  connection: string;
+  /** What it is for: the declared requirement's description. */
+  description: string;
+  /** Trigger and step names that use it. */
+  usedBy: string[];
+  /** The text input it came from, e.g. "Label that starts it". */
+  setting?: string;
+}
+
 /** What the gallery and the CLI show for a sample (the host's `example.list`). */
 export interface SampleInfo {
   id: string;
@@ -37,6 +52,8 @@ export interface SampleInfo {
   needs: string[];
   inputs: SampleInput[];
   yaml: string;
+  /** The labels and issue types it needs on the repo. */
+  codeHost: SampleCodeHostNeed[];
   /** The group it belongs to (samples/groups/<id>.yaml), if any. */
   group?: string;
 }

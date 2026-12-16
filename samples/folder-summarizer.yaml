@@ -18,11 +18,11 @@ pipelines:
       New files in the folder get a five-point summary. Nothing is written until you say Save: then
       the summary goes next to the file, as its name plus .summary.md.
     triggers:
-      - { id: files, name: New files, kind: connector, connector: summaries-folder, x: 0, y: 0 }
+      - { id: files, name: New files, description: "Watches the chosen folder, ignoring the summary files this pipeline writes, and takes in each file that appears so it can be summarized.", kind: connector, connector: summaries-folder, x: 0, y: 0 }
     steps:
       - id: summarize
         name: Summarize
-        description: Reads the new file and writes a five-point summary of it.
+        description: AI reads the new file, or reads it from the folder when it is cut off, and writes a five-point summary of it.
         kind: build
         mode: text
         grants: [{ connector: summaries-folder }]

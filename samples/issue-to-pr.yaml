@@ -34,7 +34,7 @@ pipelines:
       then is the branch pushed, the pull request opened and the issue told. On a public repo, issues
       from people who can't write to it are skipped.
     triggers:
-      - { id: issues, name: Labelled issues, kind: connector, connector: "${github}", query: { search: "repo:${repo} label:${label} is:open" }, x: 0, y: 0 }
+      - { id: issues, name: Labelled issues, description: "Watches the repo's open issues that carry the starting label and takes each one in, so labelling an issue is how you ask for it to be built.", kind: connector, connector: "${github}", query: { search: "repo:${repo} label:${label} is:open" }, x: 0, y: 0 }
     steps:
       - id: build
         name: Build it
@@ -57,14 +57,14 @@ pipelines:
         y: 0
       - id: push
         name: Push the branch
-        description: Pushes the approved branch to the repo.
+        description: Pushes the branch you approved to the repo, so the pull request has something to open from. Nothing is pushed before you approve.
         kind: action
         function: git-push
         x: 720
         y: -60
       - id: open-pr
         name: Open the PR
-        description: Opens a pull request that closes the issue.
+        description: Opens a pull request from the pushed branch that closes the issue when it is merged, with the agent's summary as its text.
         kind: action
         connector: "${github}"
         tool: create_pr
@@ -74,7 +74,7 @@ pipelines:
         y: -60
       - id: tell
         name: Tell the issue
-        description: Comments on the issue with a link to the pull request.
+        description: Comments on the original issue with a link to the new pull request, so whoever filed it can follow the change.
         kind: action
         function: reply-to-source
         input: { text: "Opened {{pr_url}}" }

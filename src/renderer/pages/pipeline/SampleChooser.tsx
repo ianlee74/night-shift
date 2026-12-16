@@ -3,14 +3,14 @@ import { Markdown } from "../../Markdown";
 import { cls, useCall } from "../../lib";
 import { SAMPLE_TEAMS, TEAM_LABEL, type SampleGroup, type SampleInfo, type SampleInput } from "../../../shared/samples";
 import { useModules } from "../settings/shared";
-import { asked } from "./sample-cart";
+import { requirementSections } from "./sample-requirements-view";
 import { sampleChips } from "./sample-needs";
 import { drawable, Preview } from "./preview";
 
 /**
  * New pipeline → Choose: every sample and group in a list down the left (by team, groups with their
  * samples under them, a search box on top), and the one picked on the right. A sample's page says what
- * it does and what setting it up asks, with Add to cart; a group's page is a guide to how its samples
+ * it does (the drawing) and what to gather first (Requirements), with Add to cart; a group's page is a guide to how its samples
  * work together, and its samples are added one by one. The list marks what's in the cart.
  */
 
@@ -40,14 +40,10 @@ export function useNeeds() {
   };
 }
 
-/** The steps a sample's pipeline has, in file order, with its triggers first. */
-function stepNames(s: SampleInfo): { triggers: string[]; steps: { name: string; ai: boolean }[] } {
-  const p = drawable(s.yaml);
-  if (!p) return { triggers: [], steps: [] };
-  return { triggers: p.triggers.map((t) => t.name ?? t.id), steps: p.steps.map((x) => ({ name: x.name, ai: x.kind === "build" || (x.kind === "decision" && (x.method === "ai" || x.method === "decider")) })) };
+/** The names of a sample's AI steps (AI work, and AI or decider decisions), in file order. */
+function aiStepNames(p: ReturnType<typeof drawable>): string[] {
+  return (p?.steps ?? []).filter((x) => x.kind === "build" || (x.kind === "decision" && (x.method === "ai" || x.method === "decider"))).map((x) => x.name);
 }
-
-const SHOWN_STEPS = 11;
 
 export function SampleChooser({ samples, groups, cart, onToggle, picked, onPick }: { samples: SampleInfo[]; groups: SampleGroup[]; cart: string[]; onToggle(id: string): void; picked: Picked | null; onPick(p: Picked): void }) {
   const [q, setQ] = useState("");
@@ -175,10 +171,8 @@ function GroupPage({ group, samples, inCart, onToggle, onPick }: { group: Sample
 }
 
 function SamplePage({ sample, group, inCart, onToggle, onPick, chips }: { sample: SampleInfo; group?: SampleGroup; inCart: boolean; onToggle(): void; onPick(p: Picked): void; chips: ReturnType<ReturnType<typeof useNeeds>["chips"]> }) {
-  const [drawn, setDrawn] = useState(false);
-  const { triggers, steps } = useMemo(() => stepNames(sample), [sample]);
-  const questions = sample.inputs.filter(asked).map((i) => i.label);
-  const defaults = sample.inputs.filter((i) => !asked(i)).map((i) => i.label);
+  const pipeline = useMemo(() => drawable(sample.yaml), [sample.yaml]);
+  const sections = useMemo(() => requirementSections(sample, aiStepNames(pipeline)), [sample, pipeline]);
   return (
     <article className="np-doc" data-testid={`sample-page-${sample.id}`}>
       <div className="row">
@@ -213,29 +207,30 @@ function SamplePage({ sample, group, inCart, onToggle, onPick, chips }: { sample
         )}
       </div>
       <h4>What it does, step by step</h4>
-      <div className="np-steps" aria-label="Its steps">
-        {triggers.map((t) => (
-          <span key={`t-${t}`} className="np-step trig">
-            When: {t}
-          </span>
-        ))}
-        {steps.slice(0, SHOWN_STEPS).map((x, n) => (
-          <span key={n} className="np-step">
-            {x.name}
-            {x.ai && <span className="dim"> · AI</span>}
-          </span>
-        ))}
+      <Preview key={sample.id} pipeline={pipeline} title={null} minScale={0.6} />
+      <h4>Requirements</h4>
+      <div className="np-reqs" data-testid={`requirements-${sample.id}`}>
+        {sections.length ? (
+          <>
+            <p className="small dim">Gather these before you add it.</p>
+            {sections.map((s) => (
+              <div key={s.heading}>
+                <h5 style={{ margin: "8px 0 2px" }}>{s.heading}</h5>
+                <ul className="small">
+                  {s.items.map((x, n) => (
+                    <li key={n}>
+                      {x.code ? <code>{x.name}</code> : <strong>{x.name}</strong>}: {x.text}
+                    </li>
+                  ))}
+                </ul>
+                {s.note && <p className="small dim">{s.note}</p>}
+              </div>
+            ))}
+          </>
+        ) : (
+          <p className="small">Nothing: it can be added as it is.</p>
+        )}
       </div>
-      <p className="small dim">
-        {steps.length > SHOWN_STEPS ? `And ${steps.length - SHOWN_STEPS} more. ` : ""}
-        <button className="link small" onClick={() => setDrawn(!drawn)} data-testid="sample-drawn">
-          {drawn ? "Hide the drawing" : "See it drawn"}
-        </button>
-      </p>
-      {drawn && <Preview pipeline={drawable(sample.yaml)} />}
-      <h4>What setting it up asks</h4>
-      <p className="small">{questions.length ? questions.join(" · ") : "Nothing: it can be added as it is."}</p>
-      {defaults.length > 0 && <p className="small dim">Not asked: {defaults.join(", ")}. It starts as the sample has it; change it on the pipeline before you start it.</p>}
     </article>
   );
 }

@@ -745,6 +745,13 @@ samples whose `sample.group` names the file (at least two). The SDLC set is the 
 `example.add` and `pipeline.copy` save the pipeline with `unreviewed: true`; `pipeline.overview`
 passes it on, the Pipelines rows and the canvas show **Not reviewed**, and `pipeline.mark-reviewed`
 removes it. It is only a reminder: nothing checks it before Start.
+`example.list` returns each sample's `codeHost` (`SampleCodeHostNeed[]`: `kind`, `name`, `connection`,
+`description`, `usedBy`, `setting?`), worked out once per sample by `sampleRequirements`
+(`src/core/sample-requirements.ts`): the sample is filled with stand-ins (connection inputs by their
+ids, `owner/repo`, text inputs as markers swapped for their defaults) and read with `requirementsOf`.
+The sample page's Requirements are built from it by `requirementSections`
+(`renderer/pages/pipeline/sample-requirements-view.ts`). A canvas opened on a pipeline that is
+`unreviewed` (or just made) runs `pipeline.requirements` once per open (`checkOnOpen`).
 The format is in `samples/README.md`: `ask-the-bot`, `stuck-prs`, `folder-summarizer`, `folder-organizer`,
 `support-reply-drafts`, `request-routing`, `weekly-digest`, `issue-to-pr` and the SDLC set.
 
@@ -1228,6 +1235,9 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   `pipeline.version-raise`, `pipeline.restore` (through `putPipeline`), `pipeline.compare`
   (`Runs.compare`: item figures by the item's final version, step figures by each run's own).
   `exportDoc` adds a top-level `versions` map; import reads major.minor from it.
+- **Trigger descriptions**: `Trigger.description` (up to 500 characters) is written by people only;
+  `graphOf` leaves it out, and `boxes()` shows it as the box's hover text, or `tipOf` text made from the
+  trigger's settings when there is none (steps fall back to their kind's help the same way).
 - **Step descriptions** (`src/host/step-describe.ts`, `StepDescriber`): `Step.description` is for
   people, so `graphOf` and `stepHash` leave it out (a description change is not a new graph and
   doesn't flag a preset) while `contentHash` keeps it (it still saves a build). The engine calls
