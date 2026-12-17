@@ -1,5 +1,6 @@
 // A stand-in for the `claude` CLI, for provider tests. Behaviour comes from the prompt (stdin):
 //   HANG        hang after init (for cancel and restart); a resumed session doesn't hang
+//   HANG_EARLY  hang after init, before the session is saved, the first time only
 //   LIMIT       report a usage limit (resets at FAKE_CLAUDE_RESET, epoch seconds)
 //   CALL:<tool>:<json>   call a tool on the run's MCP server (one per line)
 //   ASK:<json>  (ask mode) answer with this JSON instead of {kind:"code"}
@@ -51,9 +52,14 @@ async function main() {
   const resume = opt("--resume");
   const id = resume ?? opt("--session-id");
   if (resume && !fs.existsSync(path.join(sessions, id))) {
+    // Like the real CLI: an error result naming it, as well as stderr.
+    if (process.env.FAKE_CLAUDE_OLD_MISSING !== "1")
+      out({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, session_id: id, errors: [`No conversation found with session ID: ${id}`] });
     process.stderr.write(`No conversation found with session ID: ${id}\n`);
     process.exit(1);
   }
+  // Only the first run hangs (counted from the log, as the test may stop it before it gets here).
+  const early = prompt.includes("HANG_EARLY") && runsLogged((a) => a[0] === "-p") <= 1;
   let mcp = [];
   const cfgFile = opt("--mcp-config");
   const cfg = cfgFile ? JSON.parse(fs.readFileSync(cfgFile, "utf8")) : { mcpServers: {} };
@@ -63,10 +69,10 @@ async function main() {
     mcp.push({ name, status: "connected" });
   }
   out({ type: "system", subtype: "init", session_id: id, model: "fake-model", mcp_servers: mcp, tools: [] });
-  if (prompt.includes("HANG_EARLY")) return hang();
+  if (early) return hang();
   fs.mkdirSync(sessions, { recursive: true });
   fs.writeFileSync(path.join(sessions, id), "x");
-  if (prompt.includes("HANG")) return hang();
+  if (/HANG(?!_EARLY)/.test(prompt)) return hang();
   if (prompt.includes("LIMIT")) {
     out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: Number(process.env.FAKE_CLAUDE_RESET) } });
     out({ type: "result", subtype: "error", is_error: true, result: "usage limit reached", session_id: id });
@@ -83,6 +89,12 @@ async function main() {
   for (const c of Object.values(clients)) c.close();
   out({ type: "assistant", message: { content: [{ type: "text", text: "working" }] } });
   out({ type: "result", subtype: "success", is_error: false, result: JSON.stringify({ resumed: !!resume, prompt, listed, results, allowed: opt("--allowedTools") ?? "", tools: opt("--tools") }), session_id: id, total_cost_usd: 0.01, usage, modelUsage: { "fake-model": {} } });
+}
+
+/** How many invocations in FAKE_CLAUDE_LOG (this one included) match. */
+function runsLogged(match) {
+  if (!log || !fs.existsSync(log)) return 0;
+  return fs.readFileSync(log, "utf8").split("\n").filter(Boolean).filter((l) => match(JSON.parse(l).args)).length;
 }
 
 // While hanging, touches FAKE_CLAUDE_LOG.beat so tests can see whether the process still runs.

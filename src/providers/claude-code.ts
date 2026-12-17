@@ -491,7 +491,7 @@ export default defineProvider({
         // A resume of a session that was never written (stopped before its first turn) starts fresh.
         if (req.resume && first.missingSession) {
           ctx.log(`session ${req.sessionId} wasn't found; starting it fresh`);
-          return finish(await runOnce(req, e, false));
+          return finish(await runOnce({ ...req, prompt: req.freshPrompt ?? req.prompt }, e, false));
         }
         return finish(first);
       },
@@ -539,7 +539,11 @@ export default defineProvider({
       if (r.timedOut) throw new Error(`The run took longer than ${cfg.timeoutMin} minutes and was stopped`);
       const res = r.result;
       if (!res) throw classify(r.stderr) ?? new Error(`Claude Code exited (${r.code}) without a result: ${r.stderr.slice(0, 300)}`);
-      if (res.is_error) throw classify(String(res.result ?? ""), res.api_error_status) ?? new Error(`Claude Code: ${String(res.result ?? res.subtype).slice(0, 300)}`);
+      if (res.is_error) {
+        // Newer Claude Code puts why in `errors` (with no `result`), e.g. on error_during_execution.
+        const why = [res.result, ...(Array.isArray(res.errors) ? res.errors : [])].filter((x) => x != null && x !== "").map(String).join("; ");
+        throw classify(why, res.api_error_status) ?? new Error(`Claude Code: ${(why || String(res.subtype)).slice(0, 300)}`);
+      }
       return { text: String(res.result ?? ""), sessionId: res.session_id ?? r.sessionId, model: modelOf(res) ?? r.model, usage: usageOf(res) };
     }
 
@@ -600,7 +604,9 @@ export default defineProvider({
       st.aborted = o.aborted;
       st.timedOut = o.timedOut;
       if (o.code === 127 && !st.result) st.stderr = notFound().message;
-      if (resume && !st.result && /no conversation found|session .* not found/i.test(st.stderr)) st.missingSession = true;
+      // Older Claude Code only says so on stderr; newer also ends with an error result naming it.
+      const said = [st.stderr, ...(Array.isArray(st.result?.errors) ? st.result.errors : [])].join("\n");
+      if (resume && (!st.result || st.result.is_error) && /no conversation found|session .* not found/i.test(said)) st.missingSession = true;
       if (st.mcpFailed) st.result = { is_error: true, result: st.stderr.trim() };
       return st;
     }

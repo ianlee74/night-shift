@@ -1617,7 +1617,8 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **GitHub's reason:** a failed GitHub call shows the reason GitHub gave, e.g. "Validation Failed
   (No commits between main and night-shift/12-fix)", not just "Validation Failed".
 - A provider that is out of quota, signed out, paused or held by a budget is **not** a failure:
-  the step waits and tries again later without using a retry.
+  the step waits and tries again later without using a retry. When every account is paused, the
+  step waits until the soonest reset and then starts as if for the first time, with its own prompt.
 - **Unwired `error`:** the item comes to Needs you (**Retry** or **Stop branch**).
 - **Questions always come to you:** an Ask me, an AI Decide step that couldn't decide, a module
   function's question. Only a function or script that returns the output `needs you` itself
@@ -1625,7 +1626,8 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **Restarts:** when Night Shift stops while a step runs, a Decide step or a function step simply runs
   again. An **action, monitor or AI Work step** that was running is never rerun on its own (it may already
   have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
-  branch**. Retry of an AI Work step resumes its session.
+  branch**. Retry of an AI Work step resumes its session; if that session was never saved (it
+  stopped before its first turn), a new one starts with the step's own prompt.
 - **Retry from…** (item page, `/retry <work id> <step>`, `ns work retry-from`): after you fix the
   pipeline, a failed or stuck item carries on as the same item from the step where it stopped or an
   earlier step it ran, on the pipeline as it is now. Its worktree, AI sessions, fields, links and

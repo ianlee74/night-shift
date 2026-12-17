@@ -571,6 +571,11 @@ export interface ProviderRunRequest {
   /** The session's id. With `resume`, an existing session to continue; otherwise the id for a new one. */
   sessionId: string;
   resume: boolean;
+  /**
+   * With `resume`: the prompt to use instead if the session can't be found and the provider starts
+   * it fresh (a resume's own prompt may be only "carry on", which means nothing to a new session).
+   */
+  freshPrompt?: string;
   /** Built-in tool names to make available, e.g. ["Read", "Edit"]. */
   tools: string[];
   /** Tool permission rules that are allowed without asking (built-in rules and MCP tool names). */

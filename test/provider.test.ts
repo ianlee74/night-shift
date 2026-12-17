@@ -299,7 +299,51 @@ describe("Claude Code provider", () => {
     expect(opt(after[0]!.args, "--resume")).toBe(session);
     expect(opt(after[1]!.args, "--session-id")).toBe(session);
     expect(t.lastRun(id)).toMatchObject({ resumed: false });
+    // The new session gets the step's own prompt, not just "carry on".
+    expect(t.lastRun(id).prompt).toContain("HANG_EARLY");
     expect(t.s.work(id)!.stage).toBe("done");
+  }, 60_000);
+
+  it("a step held because every provider is paused starts a new session with its own prompt when the pause ends (#456)", async () => {
+    const t = await setup();
+    t.s.setSetting("provider.paused.cc", Date.now() + 3_600_000);
+    const id = t.item("CALL:vault__secret_word:{}");
+    t.engine.tick();
+    await t.engine.idle();
+    // Held: nothing ran, no retry used, the item still running.
+    expect(t.invocations()).toHaveLength(0);
+    expect(t.s.work(id)!.stage).toBe("running");
+    expect(t.branch(id).attempts).toBe(0);
+
+    // The pause ends.
+    t.s.setSetting("provider.paused.cc", null);
+    t.db.prepare("UPDATE branches SET not_before = NULL WHERE work_id = ?").run(id);
+    t.engine.tick();
+    await t.engine.idle();
+    const [inv] = t.invocations();
+    expect(opt(inv!.args, "--resume")).toBeUndefined();
+    expect(opt(inv!.args, "--session-id")).toBeTruthy();
+    const r = t.lastRun(id);
+    expect(r.prompt).toContain("CALL:vault__secret_word");
+    expect(r.prompt).not.toMatch(/You were interrupted/);
+    expect(t.s.work(id)!.stage).toBe("done");
+  }, 60_000);
+
+  it("a resume of a missing session, told only on stderr (older Claude Code), starts it fresh with the step's prompt", async () => {
+    process.env.FAKE_CLAUDE_OLD_MISSING = "1";
+    const t = await setup();
+    const sessionId = "00000000-0000-4000-8000-000000000456";
+    const ac = new AbortController();
+    const r = await t.engine.ai.run(
+      undefined,
+      { prompt: "carry on", freshPrompt: "the real task", cwd: t.home, sessionId, resume: true, tools: [], allowedTools: [], mcpServers: {}, transcriptPath: path.join(t.home, "tr.jsonl"), dryRun: false, signal: ac.signal, onEvent: () => {} },
+      {},
+    );
+    const seen = JSON.parse(r.text);
+    expect(seen).toMatchObject({ resumed: false, prompt: "the real task" });
+    const runs = t.invocations();
+    expect(opt(runs[0]!.args, "--resume")).toBe(sessionId);
+    expect(opt(runs[1]!.args, "--session-id")).toBe(sessionId);
   }, 60_000);
 });
 

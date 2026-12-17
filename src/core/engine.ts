@@ -1196,6 +1196,7 @@ ${shape}`,
           system,
           sessionId,
           resume,
+          ...(resume && prompt !== o.prompt ? { freshPrompt: o.prompt } : {}),
           tools,
           allowedTools: [...new Set(allowed)],
           ...(denied.length ? { deniedTools: [...new Set(denied)] } : {}),
@@ -1216,7 +1217,11 @@ ${shape}`,
       st.set(key, { sessionId: r.sessionId ?? sessionId, status: "done", cwd });
       return { ...r, toolCalls: calls };
     } catch (e) {
-      if ((e as { code?: string }).code !== "aborted") st.set(key, { sessionId: (e as { sessionId?: string }).sessionId ?? sessionId, status: "failed", cwd });
+      // Held before any provider ran (all paused, say): nothing started, so the next try runs as this one meant to.
+      if ((e as { notStarted?: boolean }).notStarted) {
+        if (rec) st.set(key, rec);
+        else st.del(key);
+      } else if ((e as { code?: string }).code !== "aborted") st.set(key, { sessionId: (e as { sessionId?: string }).sessionId ?? sessionId, status: "failed", cwd });
       throw e;
     } finally {
       if (token) this.bridges.revoke(token);

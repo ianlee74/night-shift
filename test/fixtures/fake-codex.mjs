@@ -1,5 +1,5 @@
 // A stand-in for the `codex` CLI, for provider tests. Behaviour comes from the prompt (stdin):
-//   HANG_EARLY  hang before the thread starts; HANG  hang after it starts (a resumed thread doesn't hang)
+//   HANG_EARLY  hang before the thread starts, the first time only; HANG  hang after it starts (a resumed thread doesn't hang)
 //   LIMIT       report a usage limit ("…try again at" FAKE_CODEX_RESET)
 //   CALL:<tool>:<json>   call a tool on the run's MCP server (one per line)
 //   ASK:<json>  (ask mode) answer with this JSON instead of {kind:"code"}
@@ -59,7 +59,8 @@ async function main() {
     process.stderr.write(`Error: thread/resume failed: no rollout found for thread id ${resume}\n`);
     process.exit(1);
   }
-  if (prompt.includes("HANG_EARLY") && !resume) return hang();
+  // Only the first run hangs (counted from the log, as the test may stop it before it gets here).
+  if (prompt.includes("HANG_EARLY") && !resume && runsLogged() <= 1) return hang();
   const thread = resume ?? randomUUID();
   const file = path.join(sessions, thread);
   const prior = resume ? JSON.parse(fs.readFileSync(file, "utf8")) : { input_tokens: 0, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 0 };
@@ -70,7 +71,7 @@ async function main() {
     fs.mkdirSync(sessions, { recursive: true });
     fs.writeFileSync(file, JSON.stringify(prior));
   }
-  if (prompt.includes("HANG") && !resume) return hang();
+  if (/HANG(?!_EARLY)/.test(prompt) && !resume) return hang();
   if (prompt.includes("LIMIT")) {
     const msg = `You’ve hit your usage limit. Try again at ${process.env.FAKE_CODEX_RESET}.`;
     out({ type: "error", message: msg });
@@ -178,6 +179,12 @@ function parseToml(src) {
     return w === "true" ? true : w === "false" ? false : Number(w);
   };
   return val();
+}
+
+/** How many `exec --json` runs FAKE_CODEX_LOG holds, this one included. */
+function runsLogged() {
+  if (!log || !fs.existsSync(log)) return 0;
+  return fs.readFileSync(log, "utf8").split("\n").filter(Boolean).filter((l) => { const a = JSON.parse(l).args; return a[0] === "exec" && a.includes("--json"); }).length;
 }
 
 function hang() {

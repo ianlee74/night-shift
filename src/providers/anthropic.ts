@@ -386,7 +386,7 @@ export default defineProvider({
         const first = await runOnce(req, env, req.resume);
         if (first.missingSession) {
           ctx.log(`session ${req.sessionId} wasn't found; starting it fresh`);
-          const { missingSession: _m, ...r } = await runOnce(req, env, false);
+          const { missingSession: _m, ...r } = await runOnce({ ...req, prompt: req.freshPrompt ?? req.prompt }, env, false);
           return r;
         }
         const { missingSession: _m, ...r } = first;
