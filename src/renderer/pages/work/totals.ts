@@ -1,4 +1,36 @@
-import type { AiCall, StepRun } from "./types.js";
+import type { AiCall, LedgerExtra, StepRun } from "./types.js";
+
+/** How long an item's steps have run so far: finished step runs plus the ones still going. */
+export const ranFor = (x: LedgerExtra, now: number) => (x.runMs ?? 0) + (x.runningSince ?? []).reduce((t, s) => t + Math.max(0, now - s), 0);
+
+export interface RefTotals {
+  /** Sum of ranFor over the items with ledger data. */
+  ms: number;
+  /** Some item has run time or a running step run. */
+  timed: boolean;
+  /** Some item has a step run going now. */
+  running: boolean;
+  /** Sum of the known costs; null when none is known. */
+  cost: number | null;
+  calls: number;
+  /** Items with calls but no known cost. */
+  unknown: number;
+}
+
+/** Run time and cost of one reference's items, added up. Items with no ledger data add nothing. */
+export function refTotals(extras: (LedgerExtra | undefined)[], now: number): RefTotals {
+  const t: RefTotals = { ms: 0, timed: false, running: false, cost: null, calls: 0, unknown: 0 };
+  for (const x of extras) {
+    if (!x) continue;
+    t.ms += ranFor(x, now);
+    if (x.runMs || x.runningSince?.length) t.timed = true;
+    if (x.runningSince?.length) t.running = true;
+    t.calls += x.calls;
+    if (x.costUsd !== null && x.costUsd !== undefined) t.cost = (t.cost ?? 0) + x.costUsd;
+    else if (x.calls > 0) t.unknown++;
+  }
+  return t;
+}
 
 /** Pure sums for the inspector's header and Steps: one place, so the header, AI calls tab and rows agree. */
 

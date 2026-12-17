@@ -18,6 +18,17 @@ export interface WorkItem {
   stageSince: number;
 }
 
+/** What the ledger adds per item when the engine has the `work.ledger` command. */
+export interface LedgerExtra {
+  id: number;
+  worker: string | null;
+  model: string | null;
+  costUsd: number | null;
+  calls: number;
+  runMs?: number;
+  runningSince?: number[];
+}
+
 /** A pipeline as its list command returns it (only what this section reads). */
 export interface PipelineLite {
   id: string;
