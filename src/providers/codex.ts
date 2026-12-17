@@ -259,11 +259,12 @@ export default defineProvider({
         const e = { ...(await env()), ...(req.env ?? {}) };
         const prior = req.resume ? threadOf(req.sessionId, req.transcriptPath) : null;
         if (req.resume && !prior) ctx.log(`session ${req.sessionId} has no Codex thread yet; starting it fresh`);
-        const first = await runOnce(req, e, prior);
+        const fresh = { ...req, prompt: req.freshPrompt ?? req.prompt };
+        const first = await runOnce(prior ? req : fresh, e, prior);
         // A thread Codex no longer has (or never saved) starts fresh.
         if (prior && first.missingSession) {
           ctx.log(`Codex thread ${prior.thread} wasn't found; starting session ${req.sessionId} fresh`);
-          return finish(await runOnce(req, e, null), null, req.model ?? cfg.model);
+          return finish(await runOnce(fresh, e, null), null, req.model ?? cfg.model);
         }
         return finish(first, prior, req.model ?? cfg.model);
       },

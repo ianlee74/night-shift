@@ -346,7 +346,9 @@ export const myProvider = {
   - In both cases the next choice in the routing list is used, and the step is held, not failed.
 - **Optional methods:**
   - `run`: agent runs. The provider gets an MCP config and must keep to the allowed and denied tool
-    rules.
+    rules. A request with `resume` continues `sessionId`; when that session doesn't exist (it
+    stopped before its first turn), start it fresh with `freshPrompt` when given (the resume's own
+    prompt may be only "carry on"), else `prompt`.
   - `loadsSkills: true`, with `run`: the provider loads plugin skills. A run whose step picks
     skills goes only to such providers, and its request carries `skills`: for each, `name`
     (`plugin:skill`), `description`, `dir` (the skill's folder, with its `SKILL.md`) and

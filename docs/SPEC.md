@@ -250,6 +250,10 @@ question) always comes to Needs you; only a function or script that returns the 
   build that was running is never rerun on its own (it may already have written, or left half a
   change in its worktree): it asks you to Retry or Stop branch, and Retry of a build resumes its
   session.
+- **Held before it starts:** a build whose run is held at routing (every account paused, signed out
+  or over budget) leaves its saved session record as it was, so when the hold ends it starts (or
+  resumes) exactly as it was going to. A resume of a session the provider can't find starts it
+  fresh with the step's own prompt (`freshPrompt`), never the resume nudge alone.
 - **Retries:** each failure waits `retries[i]` seconds (the step's, else the pipeline's; default
   60, then 600) and runs again; after the last, the item takes the step's `error` output, with the
   reason in `{{error}}`.
