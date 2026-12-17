@@ -295,10 +295,15 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
   or `#1234` finds issue or PR 1234, `ref:v1.2.3` a release tag, `ref:owner/repo#1234` the full
   reference), never a Night Shift id, and it searches all history, including items that link to
   that reference. **Pipeline** and **Stage** dropdowns narrow further.
-- **Group by ref** puts each source reference's items together under a heading row (the reference
-  and how many items it has), such as one GitHub issue's items across several pipelines: oldest
-  item first in a group, groups in the order of their newest item. Items without a reference stay
-  where they are. It's remembered on this PC. `ns work list --group-ref` does the same.
+- **Group by ref** puts each source reference's items together under a heading row, such as one
+  GitHub issue's items across several pipelines: oldest item first in a group, groups in the
+  order of their newest item. The heading shows the reference and how many items it has, and,
+  under **Run time** and **Cost**, those items' run time and cost added up. The run time keeps
+  counting while one of them runs, and hovering the cost shows how many AI calls it covers. The
+  totals cover the items shown, so filters and items not loaded yet leave some out. Search
+  `ref:1234` to load and total all of an issue's work. Items without a reference stay where they
+  are. It's remembered on this PC. `ns work list --group-ref` groups the same way, without the
+  totals.
 - Columns: **#**, **Ref** (the number people know it by in its source: the GitHub issue or pull
   request number, the release tag, the Azure DevOps work item `#N` or pull request `!N`, the
   Freshdesk ticket number; it links to the source, and is empty for scheduled, Slack, folder and

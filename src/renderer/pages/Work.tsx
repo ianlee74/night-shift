@@ -8,7 +8,8 @@ import { ProjectNote, ProjectTag, useProjectLabel } from "./home/ProjectNote";
 import { Inspector, StageBadge } from "./work/Inspector";
 import { ApprovalGroup, approvalGroups } from "./work/needs";
 import { AskCard } from "./work/AskCard";
-import { FINAL, type Need, type PipelineLite, type WorkItem } from "./work/types";
+import { ranFor, refTotals } from "./work/totals";
+import { FINAL, type LedgerExtra, type Need, type PipelineLite, type WorkItem } from "./work/types";
 import { CHIPS, chipFor, defaultChip, needsInView, type Chip } from "./work/chips";
 import "./work/work.css";
 
@@ -25,20 +26,6 @@ export { AskCard, StageBadge };
 export type { AskCardData } from "./work/types";
 
 const STAGES = ["running", "needs_you", "done", "failed", "cancelled"];
-
-/** What the ledger adds per item when the engine has the `work.ledger` command. */
-interface LedgerExtra {
-  id: number;
-  worker: string | null;
-  model: string | null;
-  costUsd: number | null;
-  calls: number;
-  runMs?: number;
-  runningSince?: number[];
-}
-
-/** How long an item's steps have run so far: finished step runs plus the ones still going. */
-const ranFor = (x: LedgerExtra, now: number) => (x.runMs ?? 0) + (x.runningSince ?? []).reduce((t, s) => t + Math.max(0, now - s), 0);
 
 const stageFor = (nav: Pick<Nav, "params">) => (nav.params.stage && !["needs_you", "failed", "done"].includes(nav.params.stage) ? nav.params.stage : "");
 
@@ -279,18 +266,43 @@ export function Work() {
                   const x = extras.get(w.id);
                   const key = refKey(w);
                   const head = byRef && key && (i === 0 || refKey(rows[i - 1]!) !== key);
-                  const size = head ? rows.filter((r) => refKey(r) === key).length : 0;
+                  const members = head ? rows.filter((r) => refKey(r) === key) : [];
+                  const size = members.length;
+                  const t = head ? refTotals(members.map((r) => extras.get(r.id)), now) : null;
                   return (
                     <Fragment key={w.id}>
                       {head && (
                         <tr className="wk-group" data-testid={`work-group-${key}`}>
-                          <td colSpan={hasExtra ? 9 : 6}>
+                          {/* With the ledger the label spans #, Ref, Title, Pipeline, Stage, Step and Age (7); Run time and Cost follow. */}
+                          <td colSpan={hasExtra ? 7 : 6}>
                             <span className="mono">{w.ref?.label ?? key}</span>{" "}
                             <span className="dim small">
                               {w.ref?.full && w.ref.full !== w.ref.label ? `${w.ref.full} · ` : ""}
                               {size} item{size === 1 ? "" : "s"}
                             </span>
                           </td>
+                          {hasExtra && t && (
+                            <td
+                              className="num mono"
+                              data-testid={`work-group-runtime-${key}`}
+                              title={`Run time of the ${size} item${size === 1 ? "" : "s"} shown, added up${t.running ? " · running now" : ""}`}
+                            >
+                              {t.timed ? age(t.ms) : ""}
+                            </td>
+                          )}
+                          {hasExtra && t && (
+                            <td
+                              className="num mono"
+                              data-testid={`work-group-cost-${key}`}
+                              title={
+                                t.calls > 0
+                                  ? `${t.calls} AI call${t.calls === 1 ? "" : "s"} across the items shown${t.unknown > 0 ? `; ${t.unknown} item${t.unknown === 1 ? "" : "s"} without a known cost` : ""}`
+                                  : "No AI calls"
+                              }
+                            >
+                              {t.calls > 0 ? money(t.cost) : ""}
+                            </td>
+                          )}
                         </tr>
                       )}
                     <tr className={cls(w.id === selected && "sel", w.id === tabId && "cur")} onClick={() => open(w.id)} data-testid={`work-row-${w.id}`}>
