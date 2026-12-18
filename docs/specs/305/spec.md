@@ -7,7 +7,6 @@ files_touched:
   - src/core/engine.ts
   - src/core/store.ts
   - src/core/validate.ts
-  - src/core/requirements.ts
   - src/renderer/pages/pipeline/types.ts
   - src/renderer/pages/pipeline/Inspector.tsx
   - src/renderer/pages/pipeline/boxes.ts
@@ -49,8 +48,8 @@ pipeline.
    - postponing a firing while a provider or budget is blocked;
    - Run again;
    - every `kind === "schedule"` check that is about timing changes to `scheduled(t)`.
-3. **Validation and requirements** (`validate.ts`, `requirements.ts`): checks for the new kind, and
-   AI-trigger items can't be replied or reacted to.
+3. **Validation** (`validate.ts`): checks for the new kind, and AI-trigger items can't be replied
+   or reacted to. `requirements.ts` needs no change; a test proves it.
 4. **Inspector and canvas** (`Inspector.tsx`, `boxes.ts`, `diagram-model.ts`, `fields.ts`): the
    kind option, the AI fields, the box label and tooltip, and the field offers.
 5. **What the designer knows** (`src/skills/catalog.ts`, the regenerated `catalog.md`,
@@ -98,9 +97,10 @@ pipeline.
 
 ### Timing (`engine.ts`)
 
-`isDue`, `nextCheck`, `isDueSoon` and the trigger-times code already treat anything that isn't
-`connector` as a schedule, so `ai` gets schedule timing with no change. These places switch to
-`scheduled(t)`:
+`isDue`, `nextCheck` and `isDueSoon` (engine.ts ~3534–3557) test only `kind === "connector"`, and
+treat everything else as a schedule. `triggerTimes` (~2121) uses `nextCheck`, and its `live` flag
+needs `connector`. So `ai` gets schedule timing with no change there (#306 keeps these rules).
+These places switch to `scheduled(t)`:
 
 - `pollDue`'s baseline for `at` schedules that have never run (line ~2029): an AI trigger with
   `at` times also starts counting from when it is first seen, and doesn't fire at once.
@@ -109,9 +109,8 @@ pipeline.
 
 ### Firing: `fireAi(p, t, now)`
 
-1. **Hold checks, before any spend:**
-   - if `ai.scopeBlocked(p.id, p.project)` returns a block (an app, project or pipeline budget is
-     used up), postpone (see below) and return;
+1. **Hold checks, before any spend.** Budgets and held providers are refused inside `askFull`,
+   before any call (see Blocked provider). Here:
    - space: `room = p.maxItems ? p.maxItems − itemsInProgress − itemsWaiting : Infinity`. The
      trigger is already held by `heldByLimit` when `room ≤ 0` (see Most items at once), so here
      `room ≥ 1`, except with **Check now**'s force, where `room ≤ 0` makes nothing and says why;
@@ -176,28 +175,46 @@ pipeline.
      - `ref`: `key ?? \`${t.id}@${now}#${i}\``.
      - `fields`: each `writes` key present in `r`, then `save` (path → field, read from `r`).
    - With a key, `setTriggerKey(p.id, t.id, key, id)`.
-   - Items are trusted, as schedule items are: the text comes from the owner's own prompt.
+   - `trust` is not passed, as for a no-tool schedule's items (`fireSchedule` passes none), so
+     they get `createItem`'s default. The text comes from the owner's own prompt.
 9. **Result:** a firing that makes nothing is not an error. The canvas's **Check now** message
    reports "Nothing new." or "Took in N new items.", as now.
 
 ### Blocked provider or budget: postpone, don't fail
 
-- `askFull` throws `ProviderBlocked` when every candidate provider is held by a usage limit, a
-  lost sign-in or a provider budget. `fireAi` catches that, and the scope check in step 1 is
-  handled the same way:
-  - It restores the trigger's previous `last_poll` (`setTriggerState(p.id, t.id, st.cursor,
-    st.last_poll)`), so the trigger stays due.
-  - It records `aiHeldUntil[key] = block.until` in an in-memory map on the engine.
-  - It sets the trigger's attention text to "Waiting: {block message}". This is shown in the
-    Inspector, as trigger errors are.
-  - It returns normally, so `startCheck`'s catch does not mark it as a failure, and does not move
-    `last_poll` to now.
-- `pollDue` skips an AI trigger while `now < aiHeldUntil[key]`. Once that time passes, it is due
-  (its last check is still the old one) and fires **once**, even if several slots passed.
-- On a firing that isn't blocked, the map entry and the attention text are cleared.
-- After an app restart the map is empty: the trigger tries on the next tick, `askFull` finds the
-  provider still held without spending anything, and the map is filled again.
-- Any other error (a bad answer, a network failure) goes through `startCheck`'s existing catch:
+- **Where a block comes from:**
+  - `AiGateway.route` (ai.ts ~741) throws before any provider is called, so nothing is spent:
+    - `scopeBlocked(pipeline, project)` (an app, project or pipeline budget);
+    - a `ProviderBlocked` when every candidate is held (usage limit, lost sign-in, provider
+      budget).
+  - A provider can also fail mid-call with `code` `usage_limit` or `signed_out`.
+- **Classification is shared with steps.** The test at engine.ts ~1857–1862 (`instanceof
+  ProviderBlocked`, else a `usage_limit`/`signed_out` code turned into a `ProviderBlocked` until
+  `min(now + 60 s, ai.blocked(provider).until)`) moves into a private helper,
+  `heldBy(e): ProviderBlocked | null`. The step failure path and `fireAi` both use it.
+- **`fireAi`** wraps the `askFull` call. On an error where `heldBy(e)` is a block:
+  - it restores the trigger's previous `last_poll` (`setTriggerState(p.id, t.id, st.cursor,
+    st.last_poll)`), so the trigger stays due;
+  - it records `aiHeldUntil[key] = block.until` in an in-memory map on the engine;
+  - it rethrows the `ProviderBlocked`.
+- **`startCheck`'s catch** (engine.ts ~2053) checks `e instanceof ProviderBlocked` first:
+  - it sets the attention text to `${p.name}: ${t.name ?? t.id}: Waiting: ${e.message}`;
+  - it logs the message, and does **not** call `setTriggerState(…, cursor, now)`.
+
+  Any other error keeps today's handling. Because the block is thrown, not returned, the `.then`
+  that clears attention never runs. So the Inspector shows "Waiting: …", and `checkTrigger`
+  (Check now) returns that text as its `error`.
+- **`pollDue`** skips an AI trigger while `now < aiHeldUntil[key]`, unless `force` (Check now and
+  `checkNow`) is set. A forced check goes through: `route` refuses again with no spend, and the
+  user sees the waiting text. Once the time passes, the trigger is due (its last check is still
+  the old one) and fires **once**, even if several slots passed.
+- **`triggerTimes`** reports `next: aiHeldUntil[key]` for a held AI trigger, so the countdown shows
+  when it will try again.
+- **Clearing:** on a firing that isn't blocked, the map entry is deleted, and the `.then` clears
+  the attention text.
+- **After an app restart** the map is empty. The trigger tries on the next tick, `route` refuses
+  without spending, and the map is filled again: one refused try per restart.
+- **Any other error** (a bad answer, a network failure) goes through `startCheck`'s existing catch:
   the attention text shows the error, `last_poll` becomes now, and the trigger waits for its next
   slot. A failing AI trigger therefore doesn't call again every tick.
 
@@ -242,6 +259,9 @@ pipeline.
 - Untrusted text (~402) and repos (~405): `ai` gives `false` and `[]` (no outside text, no repo).
 - `requirements.ts` (~115) only acts for `schedule` with `list_issues`, and is unchanged; a test
   shows an AI trigger adds no requirement.
+- Templates: `validate.ts` doesn't check the templates in a trigger's `key` or `title` today, and
+  doesn't check its `prompt` either. So `{{date}}`, `{{day}}`, `{{time}}` and row fields are never
+  flagged.
 - `engine.ts:385` (project repo checks for schedule tools) stays `t.kind !== "schedule"` →
   continue, which already skips `ai`.
 
@@ -249,7 +269,10 @@ pipeline.
 
 See design.md for the labels and layout.
 
-- **Kind** gets a third option, **AI on a schedule** (`ai`).
+- **Kind** gets a third option, **AI on a schedule** (`ai`). Adding a trigger is unchanged: the
+  Add panel's single **Trigger** entry (`addTrigger` in `Pipelines.tsx`) still makes a `connector`
+  trigger, and the user picks the kind. `glyphOf(kind, trigger)` gives every trigger the same
+  icon.
 - The header tag: `Trigger`, `Schedule` or `AI trigger`.
 - The schedule timing fields (today **Every (seconds)**, **At times (HH:MM)** and **On days**;
   after #306, its **Repeat** picker and the rest) are moved into a `ScheduleWhen` component in the
@@ -378,5 +401,8 @@ See design.md for the labels and layout.
 - **Duplicate content.** The key and the recent-titles list reduce repeats but can't rule them
   out, since titles from AI vary in wording. The guide advises a key on a stable field the prompt
   asks for (e.g. a `slug` in `writes`).
+- **A new `stage` value.** AI calls record `stage: "trigger"`, where steps record their step kind.
+  Usage views that label stages may show it raw. Check the usage page and add a label ("Trigger")
+  if it has a stage map.
 - **Prompt injection** is low: the prompt is the owner's own text, and there is no outside input.
   Items it makes are trusted, so later agent steps run them without the untrusted-text gate.

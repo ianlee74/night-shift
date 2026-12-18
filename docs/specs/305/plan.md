@@ -26,8 +26,14 @@ Inspector's schedule fields and `tipOf`. Run `npm run typecheck` and `npm test` 
    - Add `fireAi` as specified: hold checks, prompt filling, the recent titles, the schema with
      `max(cap)`, `askFull` with the pipeline meta, the pause check after the answer, and the
      per-row key, repeat and space handling.
-   - Add the `aiHeldUntil` map. Make `pollDue` skip a held trigger, and restore `last_poll` on
-     `ProviderBlocked` or a scope budget block.
+   - Move the step path's block classification (~1857) into a `heldBy(e)` helper, used by both
+     paths.
+   - Add the `aiHeldUntil` map:
+     - `fireAi` restores `last_poll`, records the map entry and rethrows the block;
+     - `startCheck`'s catch shows "Waiting: …" and leaves `last_poll` alone for a
+       `ProviderBlocked`;
+     - `pollDue` skips a held trigger unless forced;
+     - `triggerTimes` reports the held-until time as `next`.
    - Switch the timing checks (~2029, ~2051) to `scheduled(t)`. Make `heldByLimit` never exempt
      `ai`. Make Run again (~2950, ~2958) treat `ai` like a schedule and take back the `writes`
      fields from `data`.
@@ -35,7 +41,7 @@ Inspector's schedule fields and `tipOf`. Run `npm run typecheck` and `npm test` 
    - Check: all the cases listed in spec.md pass, and the existing schedule tests pass unchanged.
 
 4. **Validation.**
-   - Files: `src/core/validate.ts`; `src/core/requirements.ts` stays unchanged, and the test proves
+   - File: `src/core/validate.ts`. `src/core/requirements.ts` stays unchanged, and a test proves
      it.
    - Run the schedule block for `scheduled(t)`, with "AI trigger" wording. Add the AI-only
      errors and warnings, and make the connection, reply, react, untrusted and repo checks handle
