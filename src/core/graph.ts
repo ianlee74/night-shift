@@ -173,7 +173,7 @@ export const Trigger = z
     connector: id.optional(),
     /** Connector triggers: what to watch, in the connector's own shape. */
     query: z.unknown().optional(),
-    intervalSec: z.number().int().min(5).default(300),
+    intervalSec: z.number().int().min(5).default(300).describe("Connection triggers: seconds between checks (at least 5; default 300)."),
     changedItems: z.enum(["ignore", "new", "append"]).optional(),
     /**
      * Connections whose intake returns every match (GitHub, Azure DevOps): what happens when an item
@@ -195,9 +195,18 @@ export const Trigger = z
       .optional()
       .describe("GitHub: an item by someone who can't write to the repo, with no label from someone who can. skip: leave it, and take it later if a trusted person labels it. ask: take it but hold it until you say Take it. take: take it. Left out: skip on a public repo, take on a private one."),
     /** Schedules: every N seconds, or at these times ("08:00") on these days. */
-    everySec: z.number().int().min(60).optional(),
-    at: z.array(z.string().regex(/^\d{2}:\d{2}$/)).default([]),
-    days: z.array(z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])).default([]),
+    everySec: z.number().int().min(60).optional().describe("Schedules: run every this many seconds (at least 60). Wins over at."),
+    at: z.array(z.string().regex(/^\d{2}:\d{2}$/)).default([]).describe("Schedules: times of day (HH:MM, local time) to run."),
+    days: z.array(z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])).default([]).describe("Schedules with at: weekdays to run on; empty means every day."),
+    /** Optional with no default, so parsed triggers (and graphHash) don't change. */
+    monthDays: z
+      .array(z.union([z.number().int().min(1).max(31), z.literal("last")]))
+      .optional()
+      .describe("Schedules with at: days of the month to run on (1-31, or last for the month's last day); empty means any day. A day a month doesn't have is skipped."),
+    months: z
+      .array(z.enum(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]))
+      .optional()
+      .describe("Schedules with at: months to run in; empty means every month."),
     /** Schedules: the read tool to call, where the list is in its result, and what makes one item. */
     tool: z.string().min(1).optional(),
     input: z.unknown().optional(),

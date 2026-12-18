@@ -1,6 +1,7 @@
 import { BUILT_IN_OUTPUTS, ITEM_FIELDS, flattenSubpipelines, outputsOf, type Edge, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import { RuleError, escapedRefs, ruleRefs, singleBraceRefs, stringsIn, templateRefs, valueRefs } from "./rules.js";
 import { reposIn } from "../shared/github-search.js";
+import { fmtInterval, nextSlot } from "../shared/schedule.js";
 
 /**
  * Checks a pipeline graph. One checker serves the canvas (as you draw), import and Start:
@@ -204,7 +205,19 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
     else if (t.connector && !c) err(`Trigger "${t.id}" uses connection "${t.connector}", which doesn't exist.`, t.id);
     if (t.kind === "connector" && c && !c.trigger) err(`"${t.connector}" can't bring work in on its own; use a schedule trigger with one of its read tools.`, t.id);
     if (t.kind === "schedule") {
-      if (!t.everySec && !t.at.length) err(`Schedule "${t.id}" needs "every" seconds or "at" times.`, t.id);
+      const monthDays = t.monthDays ?? [];
+      const months = t.months ?? [];
+      if (!t.everySec && !t.at.length) err(`Schedule "${t.id}" needs an interval ("everySec") or times ("at").`, t.id);
+      if (t.everySec && (t.at.length || t.days.length || monthDays.length || months.length))
+        warn(`Schedule "${t.id}" runs every ${fmtInterval(t.everySec)}; its times and days are ignored.`, t.id);
+      if (!t.at.length && (monthDays.length || months.length)) warn(`Schedule "${t.id}" has days of the month or months but no times ("at"), so they do nothing.`, t.id);
+      if (!t.everySec && t.at.length) {
+        if (nextSlot(t, Date.now()) === null) err(`Schedule "${t.id}" never runs: no month in it has those days.`, t.id);
+        else if (!monthDays.includes("last")) {
+          const odd = monthDays.filter((d): d is number => typeof d === "number" && d >= 29).sort((a, b) => a - b)[0];
+          if (odd !== undefined) warn(`Schedule "${t.id}" skips months that have no day ${odd}; add "last" for the end of the month.`, t.id);
+        }
+      }
       if (t.tool && !t.key) warn(`Schedule "${t.id}" has no key, so the same thing can be taken in again on every check.`, t.id);
       if (t.filter)
         try {
