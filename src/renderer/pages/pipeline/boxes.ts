@@ -28,12 +28,16 @@ export interface Box {
 
 /** Plain text for a trigger or step with no description of its own, written from its settings. */
 export function tipOf(x: Trigger | Step, sub?: string): string {
-  if (x.kind === "schedule" || x.kind === "connector") {
+  if (x.kind === "schedule" || x.kind === "connector" || x.kind === "ai") {
     const t = x as Trigger;
-    if (t.kind === "schedule") {
+    if (t.kind === "schedule" || t.kind === "ai") {
       const when = t.at?.length
         ? `Runs at ${t.at.join(", ")}${t.days?.length ? ` on ${t.days.join(", ")}` : ""}${t.monthDays?.length ? ` on day ${t.monthDays.join(", ")}` : ""}${t.months?.length ? ` in ${t.months.join(", ")}` : ""}`
         : `Runs every ${fmtInterval(t.everySec ?? 300)}`;
+      if (t.kind === "ai") {
+        const text = (t.prompt ?? "").trim();
+        return `${when}, asking AI for up to ${t.perRun ?? 5} items${text ? `: "${text.slice(0, 80)}${text.length > 80 ? "…" : ""}"` : ""}.`;
+      }
       return `${when}${t.tool ? `, calling ${t.tool}${t.connector ? ` on ${t.connector}` : ""}` : ""}.`;
     }
     const q = t.query as { search?: unknown } | undefined;
@@ -56,7 +60,7 @@ export function boxes(p: Pipeline): Box[] {
         : s.kind === "action"
           ? `Action · ${s.function ?? (s.connector ? `${s.connector}/${s.tool ?? "?"}` : "?")}`
           : kindLabel(s.kind);
-  const tsub = (t: Trigger) => (t.kind === "schedule" ? `Schedule${t.connector ? ` · ${t.connector}/${t.tool ?? "?"}` : ""}` : `Trigger · ${t.connector ?? "?"}`);
+  const tsub = (t: Trigger) => (t.kind === "ai" ? `AI trigger · ${t.model && t.model !== "auto" ? t.model : "auto"}` : t.kind === "schedule" ? `Schedule${t.connector ? ` · ${t.connector}/${t.tool ?? "?"}` : ""}` : `Trigger · ${t.connector ?? "?"}`);
   const icon = (kind: string, trigger: boolean) => {
     const g = glyphOf(kind, trigger);
     return { glyph: g.glyph, kind: g.label };

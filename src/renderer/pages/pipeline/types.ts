@@ -92,8 +92,11 @@ export interface Trigger {
   name?: string;
   /** What it watches for and why; shown when you hover over it. */
   description?: string;
-  kind: "connector" | "schedule";
+  kind: "connector" | "schedule" | "ai";
   connector?: string;
+  prompt?: string;
+  model?: string;
+  perRun?: number;
   query?: unknown;
   intervalSec?: number;
   changedItems?: "ignore" | "new" | "append";

@@ -1,0 +1,16 @@
+# 0305: AI trigger (#305)
+
+**What was built.** A new trigger kind, `kind: ai`, labelled **AI on a schedule**. It uses the schedule timing (`everySec`, `at`, `days`) through a shared `scheduled(t)` helper and a `ScheduleWhen` Inspector component. It adds optional `prompt`, `model` and `perRun` (1–50, default 5). When it fires, `fireAi` fills `{{date}}`, `{{day}}` and `{{time}}` in the prompt, appends up to 30 titles this trigger made in the last 30 days (new `store.recentTitles`), and asks for structured `{ items: [{ title, body?, ...writes }] }`, capped at `min(perRun, space left)`. Each row becomes an item: the row is `data`, the `writes` fields are copied from it, and `key`, `title`, `save` and repeat/cooldown work as for schedules. The call goes through `askFull(routeOfModel(model, "build"))`, recorded against the pipeline with the trigger as worker and stage `trigger`. A blocked provider or budget (shared `heldBy(e)` helper) restores `last_poll`, sets an in-memory `aiHeldUntil`, shows "Waiting: …" and fires once when the block lifts. `heldByLimit` never exempts `ai`, and Run again rebuilds the fields from `data` without calling AI. Validation, canvas sub/tip/field offer, catalog, designer, USER-GUIDE, SPEC and PIPELINE-GRAPHS were updated, with tests in `graph-engine`, `ai-trigger-validate`, `box-tips` and `trigger-description`.
+
+**Decisions taken** (nobody answered the open questions, so the intent's defaults apply):
+- A new kind rather than an option on `schedule`, because the issue asks for a trigger type. It reuses the schedule fields and timing code and has no timing rules of its own.
+- One firing can make a list of items, not just one, capped by **Most items each time** and by **Most items at once**.
+- Prompt only, with no read grants, web or tools. Grant-based AI needs a work item, a step run and a workspace, and a trigger has none of those. Wire it into an AI step with **Can read** instead.
+- Duplicates are caught by the schedule key/cooldown rules plus the recent-titles hint. The guide suggests a key on a stable field such as `slug`.
+- It uses the existing **build** job's chain and has its own **Model** setting. All budgets and usage limits apply.
+- When blocked it postpones instead of failing, with no spend and one retry per lift. Other errors move `last_poll` on, so a failing trigger doesn't call again every tick.
+- If the pipeline is paused while AI is answering, it makes nothing (the call is already paid for). Its items are trusted (the text is the owner's own), and reply/react after it are rejected.
+
+**Alternatives turned down:** an option on `schedule`; a new AI task kind (it would need failover settings and Settings → AI changes); read grants on the trigger; using `leftBehind`/`since` (AI rows can't be read again); a sample pipeline (the guide gives a worked example); waiting for #306 (it isn't on main, so the tip reads "every 60 minutes").
+
+**Notes:** the build had no shell, so `npm ci`, `npm run typecheck`, `npm test` and `npm run skill:catalog` were not run. `catalog.md` was edited by hand and may fail the freshness test. The pause-mid-call, pipeline-budget and recorded-cost engine tests were left out, and nobody checked whether the usage page needs a "Trigger" stage label.

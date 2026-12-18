@@ -1551,3 +1551,124 @@ describe("a step that's turned off", () => {
     expect(t.item().stage).toBe("done");
   });
 });
+
+describe("AI triggers", () => {
+  const HOLD: Pick<PipelineConfig, "steps" | "edges"> = {
+    steps: [{ id: "hold", name: "Hold", kind: "wait", waitSec: 600 }] as never,
+    edges: [{ from: "idea", to: "hold" }],
+  };
+  const trig = (o: object = {}) => ({ id: "idea", kind: "ai", everySec: 3600, prompt: "Ideas for {{day}}", writes: { topic: "text" }, at: [], days: [], ...o }) as never;
+  const rows = (...titles: string[]) => ({ items: titles.map((title) => ({ title, body: `about ${title}`, topic: `t-${title}` })) });
+  const all = (t: ReturnType<typeof setup>) => t.s.listWork({ limit: 50 });
+
+  it("makes one item per answer row, with its body, fields and data, from a filled prompt", async () => {
+    const t = setup({ ...HOLD, triggers: [trig()] });
+    const prompts: string[] = [];
+    st.ai = (req) => (prompts.push(req.prompt), rows("a", "b", "c"));
+    await t.settle(1);
+    const w = all(t);
+    expect(w.map((x) => x.title).sort()).toEqual(["a", "b", "c"]);
+    const a = w.find((x) => x.title === "a")!;
+    expect(a.description).toBe("about a");
+    expect(t.e.itemFields(a).topic).toBe("t-a");
+    expect(JSON.parse(a.origin_data!)).toMatchObject({ title: "a", topic: "t-a" });
+    expect(prompts[0]).toContain("Ideas for mon");
+    expect(prompts[0]).toContain("Make at most 5 items");
+  });
+
+  it("caps one firing at perRun", async () => {
+    const t = setup({ ...HOLD, triggers: [trig({ perRun: 2 })] });
+    let schema = "";
+    st.ai = (req) => ((schema = JSON.stringify(req.jsonSchema)), rows("a", "b"));
+    await t.settle(1);
+    expect(schema).toContain('"maxItems":2');
+    expect(all(t)).toHaveLength(2);
+  });
+
+  it("makes nothing and calls no AI while the pipeline has no space, then fires once when there is", async () => {
+    const t = setup({ ...HOLD, maxItems: 1, triggers: [trig({ everySec: 60 })] });
+    let calls = 0;
+    st.ai = () => (calls++, calls === 1 ? rows("a") : rows("b"));
+    await t.settle(1);
+    expect(calls).toBe(1);
+    t.clock.now += 61_000;
+    await t.settle(2);
+    expect(calls).toBe(1);
+    t.e.cancel(all(t)[0]!.id);
+    await t.settle(2);
+    expect(calls).toBe(2);
+  });
+
+  it("skips a keyed row while its item is open, and waits out the cooldown after it ends", async () => {
+    const t = setup({ ...HOLD, triggers: [trig({ everySec: 60, key: "{{title}}", repeat: { mode: "cooldown", cooldownMin: 10 } })] });
+    st.ai = () => rows("a");
+    await t.settle(1);
+    expect(all(t)).toHaveLength(1);
+    t.clock.now += 61_000;
+    await t.settle(1);
+    expect(all(t)).toHaveLength(1);
+    t.e.cancel(all(t)[0]!.id);
+    t.clock.now += 61_000;
+    await t.settle(1);
+    expect(all(t)).toHaveLength(1);
+    t.clock.now += 11 * 60_000;
+    await t.settle(1);
+    expect(all(t)).toHaveLength(2);
+  });
+
+  it("gives the AI the titles it made before", async () => {
+    const t = setup({ ...HOLD, triggers: [trig({ everySec: 60 })] });
+    const prompts: string[] = [];
+    st.ai = (req) => (prompts.push(req.prompt), rows(prompts.length === 1 ? "first idea" : "second idea"));
+    await t.settle(1);
+    t.clock.now += 61_000;
+    await t.settle(1);
+    expect(prompts[0]).not.toContain("first idea");
+    expect(prompts[1]).toContain("first idea");
+  });
+
+  it("postpones while a provider is at its usage limit, without moving its last check", async () => {
+    const t = setup({ ...HOLD, triggers: [trig()] });
+    st.ai = () => rows("a");
+    st.blockOnce = true;
+    await t.settle(1);
+    expect(all(t)).toHaveLength(0);
+    expect(t.e.runs.triggerState("p", "idea").last_poll).toBeNull();
+    t.clock.now += 3_600_000;
+    await t.settle(1);
+    expect(all(t)).toHaveLength(1);
+  });
+
+  it("shows another error, moves its last check to now, and doesn't call again before its next time", async () => {
+    const t = setup({ ...HOLD, triggers: [trig()] });
+    let calls = 0;
+    st.ai = () => (calls++, new Error("model exploded"));
+    await t.settle(2);
+    expect(calls).toBe(1);
+    expect(t.e.runs.triggerState("p", "idea").last_poll).toBe(t.clock.now);
+    expect(all(t)).toHaveLength(0);
+  });
+
+  it("runs an ended item again with the same fields and no AI call", async () => {
+    const t = setup({ ...HOLD, triggers: [trig()] });
+    let calls = 0;
+    st.ai = () => (calls++, rows("a"));
+    await t.settle(1);
+    const first = all(t)[0]!;
+    t.e.cancel(first.id);
+    const nid = t.e.runAgain(first.id);
+    expect(calls).toBe(1);
+    expect(t.e.itemFields(t.s.work(nid)!).topic).toBe("t-a");
+  });
+
+  it("doesn't fire at once when first seen with times, and fires at the next time", async () => {
+    const t = setup({ ...HOLD, triggers: [trig({ everySec: undefined, at: ["10:00"] })] });
+    let calls = 0;
+    st.ai = () => (calls++, rows("a"));
+    await t.settle(1);
+    expect(calls).toBe(0);
+    t.clock.now += 61 * 60_000;
+    await t.settle(1);
+    expect(calls).toBe(1);
+  });
+});

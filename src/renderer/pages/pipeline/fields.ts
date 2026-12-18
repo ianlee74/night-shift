@@ -79,7 +79,8 @@ export function fieldsBefore(
       const data = (ty && itemData(ty)) || {};
       addT("data", "what the source gave (see data.*)");
       for (const k of Object.keys(data)) addT(`data.${k}`, data[k]!);
-    } else if (t.tool) addT("data", "the result it was made from");
+    } else if (t.kind === "ai") addT("data", "the AI's answer row it was made from");
+    else if (t.tool) addT("data", "the result it was made from");
     for (const k of Object.keys(t.save ?? {})) addT(k, `saved by ${label}`);
     for (const k of Object.keys(t.writes ?? {})) addT(k, `written by ${label}`);
   }

@@ -41,7 +41,7 @@ const kindOf = (k: string) => STEP_KINDS.find((x) => x.kind === k);
 
 /** A plain description of what a box is, with no ${...} placeholders. */
 export function subOf(t: any, trigger: boolean): string {
-  if (trigger) return t.connector ? "Trigger" : "Schedule";
+  if (trigger) return t.kind === "ai" ? "AI trigger" : t.connector ? "Trigger" : "Schedule";
   switch (t.kind) {
     case "decision":
       return `Decide · ${t.method === "ai" ? "AI" : t.method === "rule" ? "rule" : t.method === "code" ? "code" : "AI Decision Maker"}`;

@@ -529,7 +529,7 @@ export interface AskAnswer {
 const PIPELINE_WORDS = /\b(pipelines?|connectors?|workers?|routes?|routing|triage|decide|decisions?|builders?|outlets?|monitors?|intake|watch\w*|templates?|ya?ml|import|export|grants?|claims?|verify|notif\w*|config\w*|set ?up|settings?)\b/i;
 
 /** The most catalog sections (module and template settings) one ask carries, in characters. */
-const MAX_CATALOG_CHARS = 30_000;
+const MAX_CATALOG_CHARS = 29_000;
 
 /**
  * The reference that goes with an ask: the user guide always; for a pipeline question, the
