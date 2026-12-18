@@ -210,7 +210,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       if (!t.everySec && !t.at.length) err(`Schedule "${t.id}" needs an interval ("everySec") or times ("at").`, t.id);
       if (t.everySec && (t.at.length || t.days.length || monthDays.length || months.length))
         warn(`Schedule "${t.id}" runs every ${fmtInterval(t.everySec)}; its times and days are ignored.`, t.id);
-      if (!t.at.length && (monthDays.length || months.length)) warn(`Schedule "${t.id}" has days of the month or months but no times ("at"), so they do nothing.`, t.id);
+      if (!t.everySec && !t.at.length && (monthDays.length || months.length)) warn(`Schedule "${t.id}" has days of the month or months but no times ("at"), so they do nothing.`, t.id);
       if (!t.everySec && t.at.length) {
         if (nextSlot(t, Date.now()) === null) err(`Schedule "${t.id}" never runs: no month in it has those days.`, t.id);
         else if (!monthDays.includes("last")) {
