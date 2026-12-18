@@ -741,8 +741,8 @@ work: **next check 4:05** (or **1:02:05**, or **2d 3h** for a schedule days away
 while it checks, **checking soon** when it is due, **waiting for space** while its pipeline is working on its **Most
 items at once**, **stopped** while the pipeline is stopped and
 **paused** while Night Shift, the pipeline's project or the pipeline itself is paused. Hover it for when it last
-checked. A connection trigger and a schedule with **Every (seconds)** count down a full interval
-from their last check; a schedule with **At times** counts down to its next time. It follows the
+checked. A connection trigger and a schedule set to **Every…** count down a full interval
+from their last check; a schedule set to **At set times** counts down to its next time. It follows the
 saved trigger, so a trigger you have just added or changed shows its new countdown once saved.
 A trigger whose connection hears about new work the moment it happens (Slack with **Live
 updates** connected, a folder with **Watch for changes** on) shows no countdown, only
@@ -919,7 +919,7 @@ Other things to know:
 **Check now** on a trigger (in its inspector, beside **Run a test item…**) checks it for work at
 once, a real check that takes items in, and starts its countdown again from that moment, so the
 next check is a full interval later. A schedule fires: it makes its item (or reads its tool) now;
-one with **At times** still fires at its next time too. It runs the saved trigger, so it waits
+one set to **At set times** still fires at its next time too. It runs the saved trigger, so it waits
 while the draft has unsaved changes, and only works while the pipeline is running and Night Shift
 and neither it nor its project nor its pipeline is paused, with space for more work under its **Most items at once**. It says what it took in (**Took in 2 new items.**, **Nothing new.**). A trigger that
 is already checking isn't checked twice. On a GitHub trigger each check is a search, counted
@@ -1084,8 +1084,9 @@ ones. Draw a line from the trigger to the first step. A trigger's **Kind** is `c
 #### Watching a connection
 
 `kind: connector` (**Watch a connection**): **Watch** (`connector`), **Take in** (`query`, that
-connector's own filters) and **Check every** (`intervalSec`: 1, 2, 5, 10, 15 or 30 minutes or an
-hour; default 5 minutes; a file can set any number of seconds, at least 5). The trigger's **Name** (optional; the canvas shows
+connector's own filters) and **Check every** (`intervalSec`: a number and a unit, minutes, hours,
+days or weeks; default 5 minutes; a file can set any number of seconds, at least 5). A long
+**Check every** also means an item that was blocked is noticed as unblocked only that often. The trigger's **Name** (optional; the canvas shows
 its **Id** when it's empty) and **Id** come first in its inspector, as on every step. Watching never uses AI, so make the filter as narrow as the
 source allows.
 
@@ -1284,8 +1285,34 @@ pipeline on the same bot won't reply again. One exception: a thread started by t
 
 #### On a schedule
 
-`kind: schedule` (**On a schedule**) fires every `everySec` seconds (**Every (seconds)**, at least
-60), or at `at` times (**At times (HH:MM)**) on `days` (**On days**; none means every day).
+`kind: schedule` (**On a schedule**) has a **Repeat** choice:
+
+- **Every…** (`everySec`): a number and a unit (minutes, hours, days or weeks; at least 1 minute).
+  The trigger runs a full interval after its last check.
+- **At set times** (`at`, **At times (HH:MM)**): runs at those times on each day that passes every
+  filter that is set: **On days** (`days`: weekdays; none means every day), **On days of the
+  month** (`monthDays`: 1 to 31, or `last` for the month's last day; none means any day) and **In
+  months** (`months`: `jan` to `dec`; none means every month). A day must pass each one that is
+  set. **Next run** shows the next time.
+
+If a file sets both `everySec` and `at`, the interval wins and the times are ignored (Night Shift
+warns about it).
+
+| Wanted | Settings |
+| --- | --- |
+| Every day at 9:00 | At 09:00 |
+| Weekdays at 9:00 | At 09:00, On days mon to fri |
+| The 1st and 15th of every month at 8:00 | At 08:00, On days of the month 1 and 15 |
+| The last day of every month at 17:00 | At 17:00, On days of the month Last |
+| Every year on 1 January at 6:00 | At 06:00, On days of the month 1, In months jan |
+| The first day of each quarter | At 09:00, On days of the month 1, In months jan, apr, jul, oct |
+| Friday the 13th | At 12:00, On days fri, On days of the month 13 |
+
+Times are the machine's local time. A day a month doesn't have (31 in April, 29 to 31 in
+February) is skipped that month, not moved: use **Last** for the end of every month. **In months**
+without a day of the month runs on every day of those months, so for once a year pick a day of the
+month too. If Night Shift was closed when one or more runs fell due, the trigger runs once when it
+starts again, not once per missed run.
 
 - Without a tool, each firing makes one item, titled by **Item title** (`title`).
 - With a read **tool** of a connection (**Connection to read**, **Read tool**, **Input**: a form of
@@ -1308,7 +1335,7 @@ To have AI make the items, use **AI on a schedule** (below).
 #### AI on a schedule
 
 `kind: ai` (**AI on a schedule**) runs on the same timing as [On a schedule](#on-a-schedule):
-**Every (seconds)** or **At times (HH:MM)** on **On days**. When it fires, it asks AI the **Prompt**
+**Repeat** (**Every…** or **At set times**, with days, days of the month and months). When it fires, it asks AI the **Prompt**
 (`prompt`) and turns the answer into zero or more items. Use it when a pipeline should start from
 content AI makes, not from something outside.
 

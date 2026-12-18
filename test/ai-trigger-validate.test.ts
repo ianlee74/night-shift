@@ -24,7 +24,7 @@ describe("AI trigger validation", () => {
     expect(problems(pipe({ prompt: "  " }), "error")).toContain('AI trigger "idea" needs a prompt.');
   });
   it("needs an interval or times", () => {
-    expect(problems(pipe({ everySec: undefined }), "error")).toContain('AI trigger "idea" needs "every" seconds or "at" times.');
+    expect(problems(pipe({ everySec: undefined }), "error")).toContain('AI trigger "idea" needs an interval ("everySec") or times ("at").');
     expect(problems(pipe({ everySec: undefined, at: ["09:00"] }), "error")).toEqual([]);
   });
   it("can't write title or body", () => {

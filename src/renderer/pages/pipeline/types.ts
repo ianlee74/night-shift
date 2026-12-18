@@ -106,6 +106,8 @@ export interface Trigger {
   everySec?: number;
   at?: string[];
   days?: string[];
+  monthDays?: (number | "last")[];
+  months?: string[];
   tool?: string;
   input?: unknown;
   items?: string;

@@ -19,6 +19,7 @@ import { Backups, projectFiles, runBackup } from "./backup.js";
 import { migrateGitHubRepos } from "./migrate-github.js";
 import { migrateLoosePipelines } from "./migrate-projects.js";
 import { reposIn } from "../shared/github-search.js";
+import { lastSlot, nextSlot } from "../shared/schedule.js";
 import { ACCESS_LABEL, atLeast, allowedProviders, providerAllowed, branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, repoAccess, runAccess, runEnv, scratchAccess, runSetup, worktreeRoot } from "./projects.js";
 import { ERROR, NEEDS_YOU, flattenSubpipelines, outputsOf, scheduled, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
@@ -3594,8 +3595,6 @@ export function fmtDelay(sec: number) {
   return sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.round(sec / 60)}m` : `${Math.round(sec / 3600)}h`;
 }
 
-const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
-
 /** The next time `HH:MM` comes round (local time). */
 function nextAt(now: number, hhmm: string) {
   const [h, m] = hhmm.split(":").map(Number);
@@ -3605,43 +3604,7 @@ function nextAt(now: number, hhmm: string) {
   return d.getTime();
 }
 
-/** The latest scheduled moment at or before `now`, for a schedule with `at` times. */
-export function lastSlot(t: Pick<Trigger, "at" | "days">, now: number): number | null {
-  let best: number | null = null;
-  for (let back = 0; back < 8; back++) {
-    const day = new Date(now);
-    day.setDate(day.getDate() - back);
-    if (t.days.length && !t.days.includes(DAYS[day.getDay()]!)) continue;
-    for (const at of t.at) {
-      const [h, m] = at.split(":").map(Number);
-      const d = new Date(day);
-      d.setHours(h!, m!, 0, 0);
-      const ms = d.getTime();
-      if (ms <= now && (best === null || ms > best)) best = ms;
-    }
-    if (best !== null) return best;
-  }
-  return best;
-}
-
-/** The earliest scheduled moment after `now`, for a schedule with `at` times. */
-export function nextSlot(t: Pick<Trigger, "at" | "days">, now: number): number | null {
-  for (let ahead = 0; ahead < 8; ahead++) {
-    const day = new Date(now);
-    day.setDate(day.getDate() + ahead);
-    if (t.days.length && !t.days.includes(DAYS[day.getDay()]!)) continue;
-    let best: number | null = null;
-    for (const at of t.at) {
-      const [h, m] = at.split(":").map(Number);
-      const d = new Date(day);
-      d.setHours(h!, m!, 0, 0);
-      const ms = d.getTime();
-      if (ms > now && (best === null || ms < best)) best = ms;
-    }
-    if (best !== null) return best;
-  }
-  return null;
-}
+export { lastSlot, nextSlot };
 
 /** When a trigger next checks for work (it may already be due: at or before `now`); null if never. */
 export function nextCheck(t: Trigger, last: number | null, now: number): number | null {

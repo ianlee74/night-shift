@@ -392,7 +392,7 @@ export class Runs {
   setTriggerScope(pipeline: string, trigger: string, scope: string) {
     this.db.prepare("INSERT INTO trigger_state (pipeline, trigger, scope) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET scope = excluded.scope").run(pipeline, trigger, scope);
   }
-  setTriggerState(pipeline: string, trigger: string, cursor: string | null, lastPoll: number) {
+  setTriggerState(pipeline: string, trigger: string, cursor: string | null, lastPoll: number | null) {
     this.db
       .prepare("INSERT INTO trigger_state (pipeline, trigger, cursor, last_poll) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET cursor = excluded.cursor, last_poll = excluded.last_poll")
       .run(pipeline, trigger, cursor, lastPoll);
