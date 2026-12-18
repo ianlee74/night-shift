@@ -18,7 +18,7 @@ files_touched:
   - docs/SPEC.md
   - test/schedule-slots.test.ts
   - test/schedule-validate.test.ts
-  - test/interval-picker.test.ts
+  - test/graph-engine.test.ts
   - test/box-tips.test.ts
 ---
 
@@ -49,7 +49,6 @@ loading and behaving exactly as before.
   **On days of the month** and **In months** fields, and a **Next run** line.
 - **Validation** of the new fields, and of schedules that can never fire.
 - **Canvas tooltip text** (`tipOf` in `boxes.ts`) in friendly units and with the new fields.
-- **Blocked recheck** no longer skips every other poll on long intervals (see Behaviour).
 - Docs: `docs/USER-GUIDE.md`, `docs/SPEC.md`, `src/skills/catalog.ts` and the regenerated
   `skills/night-shift-pipeline/reference/catalog.md`.
 
@@ -70,8 +69,12 @@ loading and behaving exactly as before.
   limit (as now).
 - `everySec` (schedules): unchanged, whole number, at least 60, optional.
 - `at`, `days`: unchanged.
-- New `monthDays: z.array(z.union([z.number().int().min(1).max(31), z.literal("last")])).default([])`.
-- New `months: z.array(z.enum(["jan", …, "dec"])).default([])`.
+- New `monthDays: z.array(z.union([z.number().int().min(1).max(31), z.literal("last")])).optional()`.
+- New `months: z.array(z.enum(["jan", …, "dec"])).optional()`.
+- Both are **optional with no default**, and code treats a missing one as empty. A `.default([])`
+  would add the keys to every parsed trigger, which changes `graphHash` (it hashes the parsed
+  triggers: `graphOf` in `graph.ts`) and so would make every existing pipeline look changed after
+  the upgrade. A test pins the samples' graph hashes.
 - Both get a `.describe()` so the skill catalog lists them.
 - The renderer's `types.ts` gets `monthDays?: (number | "last")[]` and `months?: string[]`.
 
@@ -85,6 +88,10 @@ A day matches when it passes every filter that is set (they are combined with AN
   simply skipped that month: it does not move to another day. Use `last` for "the end of every
   month";
 - `months`: its month is in the list.
+
+`months` without `monthDays` means every matching day of those months (`months: [dec]` with
+`at: ["09:00"]` runs every day in December). For once a year, set a day of the month too. The guide
+and the **Next run** line make this visible.
 
 On a matching day it fires at each of the `at` times, in the machine's local time, as now. So:
 
@@ -101,13 +108,15 @@ On a matching day it fires at each of the `at` times, in the machine's local tim
 ### Slot math (`src/shared/schedule.ts`)
 
 - `nextSlot(t, now)`: the earliest matching moment after `now`; `lastSlot(t, now)`: the latest at or
-  before `now`. Both take `Pick<Trigger, "at" | "days" | "monthDays" | "months">` with the two new
-  fields optional (treated as empty when missing), so existing callers keep compiling.
+  before `now`. Both take a structural type declared in the module (`at`, `days`, and optional
+  `monthDays`, `months`, treated as empty when missing), since `src/shared/` can't import
+  `core/graph.ts` under `tsconfig.web.json`. Existing callers passing `{ at, days }` keep compiling.
 - They walk month by month (not day by day) from `now`, skip months not in `months`, list the
   candidate days of each month (from `monthDays`, or all its days), drop those whose weekday isn't
   in `days`, then try the `at` times. The walk stops after **28 years** (336 months; the weekday
-  calendar repeats every 28 years, so 29 February on a given weekday is always found) and returns
-  `null` if nothing matched.
+  calendar repeats every 28 years, so 29 February on a given weekday is always found). The walk is
+  **inclusive**: 337 months counting the current one, because from just after a Tuesday 29
+  February the next one is exactly 336 months later. It returns `null` if nothing matched.
 - Dates are built with the local `Date` constructor (`new Date(y, m, d, h, min)`), never by adding
   24 hours, so daylight-saving changes behave as they do today.
 - With only `at` and `days` set, the results are exactly what today's functions return (a test
@@ -132,12 +141,10 @@ On a matching day it fires at each of the `at` times, in the machine's local tim
   now.
 - **Check now** is unchanged: it runs the trigger now; a connection trigger and an interval
   schedule count their next interval from now; an `at` schedule still fires at its next slot.
-- **Blocked recheck:** `recheckBlocked` currently rereads blockers at most every
-  `max(intervalSec, 5 minutes)`. Since a recheck only happens during a poll, and the blocker is
-  read a few seconds after the poll's start, the next poll one interval later finds it a few
-  seconds too young and skips it, so with a weekly interval blockers would be read every two weeks.
-  Change the limit to `BLOCKED_RECHECK_MS` (5 minutes) alone: polls already space it out, and Check
-  now or a shared early check can't reread more often than every 5 minutes.
+- **Blocked recheck** is unchanged: `recheckBlocked` rereads blockers during a poll, at most every
+  `max(intervalSec, 5 minutes)`, stamping `blocked_checked` with the poll's own `now`. So a
+  connection trigger checked weekly rereads what blocks its items weekly. The guide says that a long
+  **Check every** also means an unblocked item is noticed only that often.
 
 ### Validation (`src/core/validate.ts`)
 
@@ -160,11 +167,14 @@ On a matching day it fires at each of the `at` times, in the machine's local tim
   value set in the file), so the value shows as it is and isn't silently changed.
 - Shown with the largest unit that divides the saved value evenly: 300 → 5 minutes, 7200 → 2 hours,
   86400 → 1 day, 1209600 → 2 weeks, 90 → 90 seconds.
-- Changing the number or unit stores `number × unit seconds`. Values under the trigger's minimum
-  (connection: 1 minute in the UI, the file still allows 5 seconds; schedule: 1 minute) are raised to
-  the minimum. Empty or 0 is not saved; the box shows a red outline until it holds a number.
-- Pure helpers `splitInterval(sec)` → `{ n, unit }` and `joinInterval(n, unit)` → seconds live in
-  `src/shared/schedule.ts` with a friendly formatter `fmtInterval(sec)` ("5 minutes", "1 hour",
+- Changing the number or unit stores `number × unit seconds`. Empty or 0 is not saved: the box
+  shows a red outline and the stored value stays as it was. A positive value under the minimum (1
+  minute for both kinds in the UI; a connection trigger's file may still say 5 seconds) is raised to
+  it when the box loses focus. A legacy file value under a minute (e.g. `intervalSec: 30`) is shown
+  as it is and only raised if the user edits it.
+- Pure helpers `splitInterval(sec)` → `{ n, unit }`, `joinInterval(n, unit)` → seconds (or `null`
+  for empty or 0) and `clampInterval(sec, min)` live in `src/shared/schedule.ts` with a friendly
+  formatter `fmtInterval(sec)` ("5 minutes", "1 hour",
   "2 days", "1 week", "90 seconds").
 
 ### Canvas tooltip (`boxes.ts` `tipOf`)
@@ -182,9 +192,10 @@ away). It reads `next` from `nextCheck`, which now handles the new fields.
 
 ## Edge cases
 
-- Existing YAML without `monthDays` / `months`: defaults to `[]`; behaviour identical. Saved files
-  don't gain the empty fields (the graph writer already leaves out defaults; check it does for the
-  new arrays).
+- Existing YAML without `monthDays` / `months`: the fields stay absent after parsing; behaviour,
+  saved files and `graphHash` are identical. The inspector sets a field to `undefined` when its last
+  entry is unticked, so it never saves an empty list.
+- `months: [dec]` alone: every day in December at the `at` times.
 - `monthDays: [31]`: fires in the seven 31-day months only. `[29]` in February: only in leap years.
 - `monthDays: [last]` in February: the 28th, or the 29th in a leap year.
 - `monthDays: [28, last]` in a 28-day February: one firing per `at` time, not two (days are deduped
@@ -206,7 +217,8 @@ away). It reads `next` from `nextCheck`, which now handles the new fields.
 
 ## Tests that prove it
 
-- `test/schedule-slots.test.ts` (new), with `TZ` fixed in the test (or dates built in local time):
+- `test/schedule-slots.test.ts` (new). Dates are built in local time with `new Date(y, m, d, h, min)`,
+  as `test/graph-engine.test.ts` already does, so it passes in any time zone:
   - with only `at` and `days`, new `nextSlot`/`lastSlot` equal the old ones (copied into the test)
     for every hour across two weeks, including a DST change;
   - monthly: `monthDays: [1, 15]` from 2027-01-20 → 2027-02-01 09:00; `lastSlot` from 2027-01-20 →
@@ -216,18 +228,24 @@ away). It reads `next` from `nextCheck`, which now handles the new fields.
   - yearly: `monthDays: [1], months: [jan]` from 2027-03-01 → 2028-01-01; `lastSlot` → 2027-01-01;
   - leap day: `[29]`, `[feb]` from 2027-03-01 → 2028-02-29; with `days: [tue]` it finds the next
     Tuesday 29 February (2028-02-29 is a Tuesday);
-  - impossible (`[30]`, `[feb]`) → `null` for both;
+  - from 2028-02-29 10:00 with `at: ["09:00"]`, `days: [tue]`, `monthDays: [29]`, `months: [feb]`
+    → 2056-02-29 09:00 (exactly 336 months on: proves the walk is inclusive);
+  - impossible (`[30]`, `[feb]`) → `null` for both, and the walk visits at most 337 months
+    (counted through an optional counter argument; no timing assertions);
+  - `months: [dec]` alone from 2027-12-05 10:00 → 2027-12-06 09:00;
   - `isDue` with `last` two months ago and a monthly schedule → true once; after `last = now` →
     false until the next slot;
   - `splitInterval` / `joinInterval` / `fmtInterval` round-trip 60, 90, 300, 3600, 86400, 604800,
-    1209600.
-- `test/schedule-validate.test.ts` (new): each new error and warning above, and that every sample
-  in `samples/` still validates with no new error.
+    1209600 (7200 → 2 hours, 90 → 90 seconds, 3 days → 259200); `joinInterval(0, …)` and empty
+    give `null`; `clampInterval(30, 60)` → 60. The repo has no component-rendering tests, so the
+    picker is covered through these pure helpers.
+- `test/schedule-validate.test.ts` (new): each new error and warning above; every sample in
+  `samples/` still validates with no new error; parsing every sample gives no `monthDays` or
+  `months` key and the same `graphHash` as before the change (hashes pinned in the test).
 - `test/graph-engine.test.ts` and `test/trigger-sharing.test.ts` (existing): pass unchanged; add a
   case that a connection trigger with `intervalSec: 604800` is due a week after its last check and
-  not before, and that `recheckBlocked` rereads a blocked item on each weekly poll.
-- `test/interval-picker.test.ts` (new): the picker shows 7200 as 2 hours, offers seconds for 90,
-  stores 3 days as 259200, raises 0 minutes to the minimum.
+  not before, and that a monthly `at` schedule whose last check was two months ago fires once and
+  then waits for its next slot.
 - `test/box-tips.test.ts` (existing): add cases for `Checks every 1 day.` and a monthly `at`
   schedule's text.
 - `test/user-guide.test.ts`, `test/doc-links.test.ts` and the catalog freshness test (in `test/forms.test.ts`) pass.
@@ -238,13 +256,14 @@ away). It reads `next` from `nextCheck`, which now handles the new fields.
 - **Slot math regressions** for existing `at`/`days` schedules (the most used kind, e.g. the
   `stuck-prs` and `weekly-digest` samples). Mitigated by the equivalence test against the old
   functions.
-- **Performance:** `isDue` runs every tick for each schedule. The month-by-month walk is at most 336
-  months, and in practice stops in the first one or two; a quick bench in the test keeps one call
-  under 1 ms for the leap-day-on-a-Tuesday case.
+- **Graph hash churn:** a default on the new fields would change every pipeline's `graphHash` on
+  upgrade. They are optional with no default, and a test pins the samples' hashes.
+- **Performance:** `isDue` runs every tick for each schedule. The month-by-month walk is at most 337
+  months, and in practice stops in the first one or two; the test asserts the bound.
 - **Catch-up surprise:** with the longer look-back, a user who stopped the app for weeks gets one
   run at start for a monthly schedule, where today it would have been missed. This is the agreed
   rule and the guide says so.
 - **Moving the slot math** into `src/shared/` means adding it to `tsconfig.web.json`; it must stay
   free of Node imports.
-- **Blocked recheck change** makes rechecks follow polls one-to-one for intervals over 5 minutes;
-  the 5-minute floor still bounds GitHub/Azure calls.
+- **Long connection intervals** also slow down noticing that a blocked item is unblocked (rechecks
+  happen during polls). Documented, not changed.

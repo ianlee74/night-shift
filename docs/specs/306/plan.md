@@ -6,30 +6,31 @@ Build these steps in order. Run `npm run typecheck` and `npm test` before each c
    - Files: `src/shared/schedule.ts` (new), `tsconfig.web.json` (add it to `include`).
    - Move `nextAt`, `lastSlot`, `nextSlot` out of `src/core/engine.ts` into the new module,
      rewritten as a month-by-month walk that also honours `monthDays` (1–31, `last`) and `months`,
-     bounded at 28 years, built with `new Date(y, m, d, h, min)`.
-   - Add `splitInterval`, `joinInterval`, `fmtInterval`. No Node imports.
+     bounded at 337 months inclusive, built with `new Date(y, m, d, h, min)`. Declare its own
+     structural trigger type (`{ at: string[]; days: string[]; monthDays?: …; months?: … }`): it
+     can't import `core/graph.ts` under `tsconfig.web.json`.
+   - Add `splitInterval`, `joinInterval`, `clampInterval`, `fmtInterval`. No Node imports.
    - Add `test/schedule-slots.test.ts`: the equivalence test against copies of the old functions,
-     the monthly, yearly, leap-day, `last`, impossible-schedule and helper cases from the spec.
+     the monthly, yearly, leap-day, 336-month, `last`, `months`-only, impossible-schedule and helper
+     cases from the spec.
    - Check: the new test passes; `npm run typecheck` passes for both configs.
 
 2. **Schema fields.**
    - Files: `src/core/graph.ts`, `src/renderer/pages/pipeline/types.ts`.
-   - Add `monthDays` and `months` (default `[]`, with `.describe()`), and describe `everySec`,
-     `at`, `days` and `intervalSec` if they aren't yet.
-   - Make sure the graph writer leaves the empty arrays out of saved files, like `days`.
-   - Check: every sample in `samples/` loads; saving a pipeline without the new fields produces the
-     same YAML as before (add the case to `test/schedule-validate.test.ts` or an existing graph
-     round-trip test).
+   - Add `monthDays` and `months` as `.optional()` with **no default** (so parsed triggers and
+     `graphHash` don't change), with `.describe()`; describe `everySec`, `at`, `days` and
+     `intervalSec` too (the catalog shows "(no description)" for `everySec` today).
+   - Before changing anything, record each sample's `graphHash` for the pinned-hash test.
+   - Check: every sample in `samples/` loads with no `monthDays`/`months` key and the same
+     `graphHash` (the case lives in `test/schedule-validate.test.ts`, written in step 4).
 
 3. **Engine uses the shared math.**
    - Files: `src/core/engine.ts`.
    - Import `lastSlot`/`nextSlot` from `../shared/schedule.js` and re-export them, so existing
      imports keep working. `nextCheck`, `isDue`, `isDueSoon` keep their bodies.
-   - In `recheckBlocked`, set `every = BLOCKED_RECHECK_MS`; update its doc comment and the
-     `BLOCKED_RECHECK_MS` comment.
+   - `recheckBlocked` is not changed.
    - Add cases to `test/graph-engine.test.ts`: a weekly connection trigger is due after a week and
-     not before; a monthly schedule whose last check was two months ago fires once; a weekly
-     poll rereads a blocked item each time.
+     not before; a monthly schedule whose last check was two months ago fires once, then waits.
    - Check: `test/graph-engine.test.ts` and `test/trigger-sharing.test.ts` pass unchanged plus the
      new cases.
 
@@ -41,7 +42,8 @@ Build these steps in order. Run `npm run typecheck` and `npm test` before each c
 
 5. **Interval picker and schedule inspector.**
    - Files: `src/renderer/pages/pipeline/IntervalPicker.tsx` (new),
-     `src/renderer/pages/pipeline/Inspector.tsx`, `test/interval-picker.test.ts` (new).
+     `src/renderer/pages/pipeline/Inspector.tsx`. (No component tests exist in the repo; the
+     picker's logic is the pure helpers tested in step 1.)
    - Replace the connection trigger's **Check every** select with the picker (keep the label and
      the `!live` condition).
    - In the schedule branch: add **Repeat** (**Every…** / **At set times**); **Every** uses the
@@ -49,7 +51,7 @@ Build these steps in order. Run `npm run typecheck` and `npm test` before each c
      of the month (none: any day)**, **In months (none: every month)** and the **Next run** line
      (from `nextSlot`). Switching **Repeat** clears the other mode's fields. Layout and labels as in
      `design.md`.
-   - Check: the picker tests pass. In `npm run dev`, a new connection trigger can be set to 2 days
+   - Check: in `npm run dev`, a new connection trigger can be set to 2 days
      and the YAML shows `intervalSec: 172800`; a schedule set to the 1st of each month at 08:00 shows
      the right **Next run** and, once saved and started, the right countdown.
 
@@ -62,7 +64,9 @@ Build these steps in order. Run `npm run typecheck` and `npm test` before each c
    - Files: `docs/USER-GUIDE.md`, `docs/SPEC.md`, `src/skills/catalog.ts`,
      `skills/night-shift-pipeline/reference/catalog.md`.
    - Guide: rewrite **Check every** in "Watching a connection", the "On a schedule" section (with
-     the table of examples, local time, the skipped-day rule and the run-once-after-missed rule), and
+     the table of examples, local time, the skipped-day rule, `months` alone meaning every day of
+     those months, and the run-once-after-missed rule), a line that a long **Check every** also
+     slows noticing an unblocked item, and
      the countdown paragraph (labels **Every** and **At set times** instead of **Every (seconds)** /
      **At times**). See `design.md`.
    - SPEC.md: the schedule-trigger bullet and the `nextCheck` bullet; mention

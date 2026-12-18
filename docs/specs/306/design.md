@@ -16,8 +16,9 @@ Check every   [  2 ] [ days    ▾ ]
 - It opens on the largest unit that divides the saved value evenly (7200 s shows as 2 hours).
 - The unit's text follows the number: **minute**, **hour**, **day**, **week** when it is 1, the
   plural otherwise.
-- An empty box or 0 gets a red outline and isn't saved. A value under the minimum (1 minute) is
-  raised to it when the box loses focus.
+- An empty box or 0 gets a red outline and isn't saved (the stored value stays). A value under the
+  minimum (1 minute) is raised to it when the box loses focus. A value under a minute that came from
+  the file is shown as it is until the user edits it.
 
 ## Watch a connection
 
@@ -79,7 +80,8 @@ Next run                     Mon 1 Feb 2027, 09:00
 - **On a schedule**: rewrite the first paragraph around **Repeat**: **Every…** (`everySec`, a number
   and a unit, at least 1 minute) or **At set times** (`at`, **At times (HH:MM)**) narrowed by **On
   days** (`days`), **On days of the month** (`monthDays`: 1–31 or `last`) and **In months**
-  (`months`), all combined (a day must pass each one that is set). Add the examples table from the
+  (`months`), all combined (a day must pass each one that is set). **In months** without a day of
+  the month runs every day of those months; for once a year, pick a day too. Add the examples table from the
   spec, and say: times are the machine's local time; a day a month doesn't have is skipped; **Next
   run** shows the next time; if Night Shift was closed when one or more runs fell due, the trigger
   runs once when it starts again, not once per missed run.
