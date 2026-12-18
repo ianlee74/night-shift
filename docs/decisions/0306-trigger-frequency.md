@@ -1,0 +1,15 @@
+# 0306: Trigger frequency (#306)
+
+**What was built.** A shared `IntervalPicker.tsx` (a number and a unit: minutes, hours, days, weeks; seconds only for a file value under a minute or not a whole number of minutes) replaces the connection trigger's **Check every** dropdown (which stopped at 1 hour) and the schedule's **Every (seconds)** box. It still stores seconds in `intervalSec` / `everySec`. Schedules get a **Repeat** choice (**Every…** / **At set times**, shown, not stored), two new optional fields `monthDays` (1–31 or `last`) and `months` (`jan`–`dec`) shown as **On days of the month** and **In months**, and a **Next run** line. Slot math moved to the pure `src/shared/schedule.ts` (added to `tsconfig.web.json`) so the engine and inspector agree. `engine.ts` re-exports `lastSlot` / `nextSlot` and `nextCheck` / `isDue` / `isDueSoon` keep their rules. `validate.ts` gained a "never runs" error and warnings for an interval plus times, month fields without `at`, and days 29–31 without `last`. `tipOf` uses `fmtInterval` and lists the month fields. USER-GUIDE, SPEC and the skill catalog were updated, with new tests in `schedule-slots`, `schedule-validate`, `graph-engine` and `box-tips`.
+
+**Decisions taken** (nobody answered the open questions, so the assessment's defaults apply):
+- Extend the fields rather than replace them. Existing YAML loads and behaves the same, and nothing is migrated or rewritten on save.
+- `monthDays` and `months` are optional with no default, so parsed triggers and `graphHash` stay the same. A `.default([])` would have made every existing pipeline look changed.
+- Filters combine with AND. A day of the month that a month doesn't have is skipped, not moved, and `last` covers the end of the month. `months` on its own means every day of those months.
+- The walk goes month by month, inclusive over 337 months (28 years, so leap-day-on-a-weekday is always found), and returns `null` if nothing matches. Dates are built with the local `Date` constructor, so DST behaves as before.
+- Missed runs fire once at start, however many slots passed. The longer look-back (previously 8 days) extends this to monthly and yearly slots.
+- `everySec` still wins over `at`, now with a warning. Connection triggers only get longer intervals. Times use the machine's local time.
+
+**Alternatives turned down:** cron expressions; set times or weekdays on connection triggers (use a schedule with a read tool); nth-weekday rules ("first Monday"); other time zones; changing the Monitor step's **Check every (seconds)**; changing the blocked recheck (a long **Check every** also delays noticing unblocked items, which the guide documents); a day-by-day walk.
+
+**Notes:** the build had no shell, so `npm ci`, `npm run typecheck`, `npm test` and `npm run skill:catalog` were not run. `catalog.md` was hand-edited and may need regenerating. The samples' `graphHash` values aren't pinned; the test checks that no sample gains `monthDays` or `months` instead. The inspector wasn't tried in `npm run dev`.

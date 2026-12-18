@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Engine, nextCheck, nextSlot } from "../src/core/engine.js";
+import { Engine, isDue, nextCheck, nextSlot } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import type { PipelineConfig } from "../src/core/graph.js";
 import { hashDir, Registry } from "../src/core/modules.js";
@@ -1269,6 +1269,25 @@ describe("trigger countdown and Check now", () => {
     expect(nextCheck(sched({ everySec: 600 }), now - 60_000, now)).toBe(now + 540_000);
     expect(nextCheck(sched({ everySec: 600 }), null, now)).toBe(now);
     expect(nextCheck(sched({}), null, now)).toBe(null);
+  });
+
+  it("a weekly connection trigger is due a week after its last check, not before", () => {
+    const t = { id: "c", kind: "connector", intervalSec: 604800, at: [], days: [] } as never;
+    const last = new Date(2026, 5, 1, 9, 0).getTime();
+    const week = 604800_000;
+    expect(isDue(t, last, last + week - 1)).toBe(false);
+    expect(isDue(t, last, last + week)).toBe(true);
+    expect(nextCheck(t, last, last + 1000)).toBe(last + week);
+  });
+
+  it("a monthly schedule missed for two months fires once, then waits for its next slot", () => {
+    const t = { id: "s", kind: "schedule", at: ["08:00"], days: [], monthDays: [1] } as never;
+    const last = new Date(2026, 3, 1, 8, 0).getTime();
+    const now = new Date(2026, 5, 15, 12, 0).getTime();
+    expect(isDue(t, last, now)).toBe(true);
+    expect(isDue(t, now, now + 60_000)).toBe(false);
+    expect(nextCheck(t, now, now)).toBe(new Date(2026, 6, 1, 8, 0).getTime());
+    expect(isDue(t, now, new Date(2026, 6, 1, 8, 0).getTime())).toBe(true);
   });
 });
 

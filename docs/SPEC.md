@@ -69,7 +69,12 @@ but doesn't start.
   not refused), aren't checking and aren't `heldByLimit`. `earlyAt` marks them: a trigger whose last
   check was early isn't pulled early again. The early check sets `last_poll` like any check (so it
   counts towards `LEFT_AFTER`). Forced checks pull nothing in.
-- **Schedule triggers** fire every `everySec`, or at `at` times (`"09:00"`) on `days`. With a
+- **Schedule triggers** fire every `everySec`, or at `at` times (`"09:00"`) on days that pass every
+  filter set: `days` (weekdays), `monthDays` (1–31 or `last`; a day a month lacks is skipped) and
+  `months` (`jan`–`dec`). `monthDays` and `months` are optional with no default, so parsed triggers
+  and `graphHash` don't change. The slot maths (`lastSlot`, `nextSlot`, a month-by-month walk of up
+  to 337 months, local time) is pure and lives in `src/shared/schedule.ts`, with the interval
+  helpers the inspector's picker uses; `core/engine.ts` re-exports the slot functions. With a
   `tool` (read only) they call it, take the list at `items`, keep results that pass `filter` (a
   rule), and make an item per result, titled by `title`. A `key` (a template, e.g. `{{ref}}`) allows
   one open item per key. When a key comes back after its item ended, `repeat` decides:

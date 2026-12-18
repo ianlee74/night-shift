@@ -61,14 +61,16 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `kind` (Kind; one of `"connector"` (connector), `"schedule"` (schedule); required): (no description)
 - `connector` (Connector; text): (no description)
 - `query` (Query; any value): (no description)
-- `intervalSec` (Interval sec; whole number, at least 5; default `300`): (no description)
+- `intervalSec` (Interval sec; whole number, at least 5; default `300`): Connection triggers: seconds between checks (at least 5; default 300).
 - `changedItems` (Changed items; one of `"ignore"` (ignore), `"new"` (new), `"append"` (append)): (no description)
 - `whenBack` (When back; one of `"new"` (new), `"ignore"` (ignore)): GitHub and Azure DevOps: an item it took that leaves its search and comes back. new (the default): run it again as a new item; ignore.
 - `hidePrevious` (Hide previous; true or false): GitHub: when an item runs again, first hide the comments the last run posted on it (minimized as outdated).
 - `untrusted` (Untrusted; one of `"skip"` (skip), `"ask"` (ask), `"take"` (take)): GitHub: an item by someone who can't write to the repo, with no label from someone who can. skip: leave it, and take it later if a trusted person labels it. ask: take it but hold it until you say Take it. take: take it. Left out: skip on a public repo, take on a private one.
-- `everySec` (Every sec; whole number, at least 60): (no description)
-- `at` (At; list of string; default `[]`): (no description)
-- `days` (Days; any of `"mon"` (mon), `"tue"` (tue), `"wed"` (wed), `"thu"` (thu), `"fri"` (fri), `"sat"` (sat), `"sun"` (sun); default `[]`): (no description)
+- `everySec` (Every sec; whole number, at least 60): Schedules: run every this many seconds (at least 60). Wins over at.
+- `at` (At; list of string; default `[]`): Schedules: times of day (HH:MM, local time) to run.
+- `days` (Days; any of `"mon"` (mon), `"tue"` (tue), `"wed"` (wed), `"thu"` (thu), `"fri"` (fri), `"sat"` (sat), `"sun"` (sun); default `[]`): Schedules with at: weekdays to run on; empty means every day.
+- `monthDays` (Month days; any value): Schedules with at: days of the month to run on (1-31, or last for the month's last day); empty means any day. A day a month doesn't have is skipped.
+- `months` (Months; any of `"jan"` (jan), `"feb"` (feb), `"mar"` (mar), `"apr"` (apr), `"may"` (may), `"jun"` (jun), `"jul"` (jul), `"aug"` (aug), `"sep"` (sep), `"oct"` (oct), `"nov"` (nov), `"dec"` (dec)): Schedules with at: months to run in; empty means every month.
 - `tool` (Tool; text): (no description)
 - `input` (Input; any value): (no description)
 - `items` (Items; text; default `""`): Path to the list in the result; empty when the result is the list.
@@ -83,7 +85,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `x` (X; number): (no description)
 - `y` (Y; number): (no description)
 
-`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.
+`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`, `monthDays` (1-31 or `last`) and `months` (`jan`-`dec`), all combined; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.
 
 ### Step
 - `id` (Id; text; required): Short id edges and visits() use.

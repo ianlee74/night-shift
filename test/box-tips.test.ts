@@ -17,6 +17,30 @@ describe("box tooltips", () => {
     const [b] = boxes(pipe({ triggers: [{ id: "t", kind: "schedule", at: ["08:00"], days: ["mon"] }] }));
     expect(b!.description).toContain("Runs at 08:00 on mon");
   });
+  it("shows long intervals in friendly units", () => {
+    const [a, b] = boxes(
+      pipe({
+        triggers: [
+          { id: "t", kind: "connector", connector: "github", intervalSec: 86400 },
+          { id: "u", kind: "schedule", everySec: 1209600 },
+        ],
+      }),
+    );
+    expect(a!.description).toContain("Checks every 1 day.");
+    expect(b!.description).toBe("Runs every 2 weeks.");
+  });
+  it("a monthly schedule is described with its days of the month and months", () => {
+    const [a, b] = boxes(
+      pipe({
+        triggers: [
+          { id: "t", kind: "schedule", at: ["09:00"], days: [], monthDays: [1, 15] },
+          { id: "u", kind: "schedule", at: ["06:00"], days: [], monthDays: [1], months: ["jan"] },
+        ],
+      }),
+    );
+    expect(a!.description).toBe("Runs at 09:00 on day 1, 15.");
+    expect(b!.description).toBe("Runs at 06:00 on day 1 in jan.");
+  });
   it("a step without a description gets its kind's help", () => {
     const [b] = boxes(pipe({ steps: [{ id: "s", name: "Wait", kind: "wait", rules: [] }] as any }));
     expect(b!.description).toContain("Waits a while, or until a time.");

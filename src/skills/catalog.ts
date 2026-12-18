@@ -105,7 +105,7 @@ export function catalog(): string {
     "### Trigger",
     ...schema(Trigger),
     "",
-    "`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.",
+    "`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`, `monthDays` (1-31 or `last`) and `months` (`jan`-`dec`), all combined; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.",
     "",
     "### Step",
     ...schema(Step),
