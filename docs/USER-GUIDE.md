@@ -1078,7 +1078,8 @@ checked by Night Shift, never run as code: comparisons (`==`, `!=`, `<`, `>`…)
 ### Triggers
 
 A trigger makes items. A pipeline can have several; they can feed the same steps or different
-ones. Draw a line from the trigger to the first step.
+ones. Draw a line from the trigger to the first step. A trigger's **Kind** is `connector`
+(**Watch a connection**), `schedule` (**On a schedule**) or `ai` (**AI on a schedule**).
 
 #### Watching a connection
 
@@ -1302,6 +1303,57 @@ The `stuck-prs` sample is a schedule: weekdays at 9:00, `list_prs`, keep
 `mergeable == 'CONFLICTING'`, key `{{ref}}`, a cooldown of a day. The `weekly-digest` sample is a
 schedule with no tool: Fridays at 16:00 it makes one item.
 
+To have AI make the items, use **AI on a schedule** (below).
+
+#### AI on a schedule
+
+`kind: ai` (**AI on a schedule**) runs on the same timing as [On a schedule](#on-a-schedule):
+**Every (seconds)** or **At times (HH:MM)** on **On days**. When it fires, it asks AI the **Prompt**
+(`prompt`) and turns the answer into zero or more items. Use it when a pipeline should start from
+content AI makes, not from something outside.
+
+- **Prompt**: what to make each time, e.g. "Three short blog post ideas about {{day}}'s release
+  notes". `{{date}}`, `{{day}}` and `{{time}}` fill in when it runs. Night Shift also gives the AI
+  the titles of up to 30 items this trigger made in the last 30 days, and asks it not to repeat them.
+- The AI answers with a list. Each row becomes one item: its title, its body and the **Fields each
+  item gets** (`writes`) under their names. Later steps read them as `{{field}}`. The row itself is
+  the item's `data`.
+- **Most items each time** (`perRun`, 1 to 50, default 5) caps one run. So does the space left under
+  **Most items at once**. When the pipeline is full, the trigger waits and runs once when there is
+  space, without calling AI.
+- **Key**, **Item title** and **When a key comes up again after its item ended** (with **Cooldown
+  (minutes)**) work as for schedules, reading the answer row. A key on a field you ask for (add a
+  `slug` field and use `{{slug}}`) catches repeats better than the title.
+- **Model** (`model`): **Auto** uses the AI Work (build) job's chain in Settings → AI; or pick a
+  provider or provider/model. Its cost is recorded against the pipeline, and the pipeline, project,
+  provider and app budgets apply.
+- While a provider is paused at its usage limit, or a budget is used up, the run waits and happens
+  once when it lifts. The Inspector shows "Waiting: …". Any other failure shows on the trigger, and
+  it tries again at its next time.
+- If the pipeline is paused or stopped while the AI is answering, it makes nothing, but the call is
+  already paid for.
+- It answers from the prompt alone, with no connections or web. To look things up, wire it into an
+  AI Work or Decide step with **Can read**.
+- **Check now** makes a real, paid AI call. **Run a test item…** makes the item you type and calls
+  no AI. **Run again** on an item it made runs it again with the same fields and calls no AI.
+- Its items can't be replied to or reacted to: there is no source.
+- It ignores **Connection to read** and the other read settings; the pipeline check warns if they
+  are set. It also warns when there is no key, or when it runs more often than every 15 minutes.
+
+```yaml
+triggers:
+  - id: ideas
+    kind: ai
+    at: ["08:00"]
+    days: [mon, tue, wed, thu, fri]
+    prompt: "Three short blog post ideas about {{day}}'s release notes"
+    writes: { topic: text, slug: text }
+    key: "{{slug}}"
+    repeat: { mode: cooldown, cooldownMin: 43200 }   # 30 days
+```
+
+Wire `ideas` to an AI Work step that writes the post from `{{topic}}`.
+
 #### Echo guard: a pipeline never feeds itself
 
 A trigger skips anything its own pipeline's actions made: an issue it created, a comment or reply
@@ -1444,9 +1496,9 @@ An action is the only kind of step that writes. **Does**:
 - **Reply to source** (`function: reply-to-source`): answers wherever the item came from, with
   **Reply text**: in the Slack thread, as a comment on the GitHub issue, or on the Freshdesk ticket.
   One pipeline fed by several triggers can reply without checking the source first. It's allowed
-  only when every trigger that can reach it can be replied to.
+  only when every trigger that can reach it can be replied to (not after a schedule or an AI trigger).
 - **React to source** (`function: react-to-source`): puts an emoji reaction on the message that
-  asked: in Slack, the message the item was taken in for (the thread's first message, or a later
+  asked (not after a schedule or an AI trigger): in Slack, the message the item was taken in for (the thread's first message, or a later
   @mention that started a new item). The bot's own reactions never start work, even with a
   trigger's **When this emoji is added** set to the same emoji. **Emoji** is the Slack name without colons, e.g. `eyes` or `white_check_mark` (templates fill in fields).
   Tick **Take it away instead** (`remove: true`) to remove the bot's reaction with that emoji,

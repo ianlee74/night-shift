@@ -105,7 +105,7 @@ export function catalog(): string {
     "### Trigger",
     ...schema(Trigger),
     "",
-    "`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.",
+    "`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`. `kind: ai` runs a `prompt` on the same schedule (`everySec`, or `at` times on `days`) and makes one item per row of the AI's answer: its title, its body and the fields in `writes`. `perRun` caps the items one run makes (default 5), `model` picks the AI (left out: auto), and `key`, `title` and `repeat` work as for schedules, reading the answer row. It ignores `connector`, `tool`, `items` and `filter`.",
     "",
     "### Step",
     ...schema(Step),

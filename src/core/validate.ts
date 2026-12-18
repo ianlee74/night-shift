@@ -1,4 +1,4 @@
-import { BUILT_IN_OUTPUTS, ITEM_FIELDS, flattenSubpipelines, outputsOf, type Edge, type PipelineConfig, type Step, type Trigger } from "./graph.js";
+import { BUILT_IN_OUTPUTS, ITEM_FIELDS, flattenSubpipelines, outputsOf, scheduled, type Edge, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import { RuleError, escapedRefs, ruleRefs, singleBraceRefs, stringsIn, templateRefs, valueRefs } from "./rules.js";
 import { reposIn } from "../shared/github-search.js";
 
@@ -198,19 +198,28 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
   if (!p.triggers.length) warn("This pipeline has no trigger, so nothing comes in.");
 
   // ── triggers ──
+  const fmtEvery = (s: number) => (s % 60 === 0 ? `${s / 60} minute${s === 60 ? "" : "s"}` : `${s} seconds`);
   for (const t of p.triggers) {
     const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
-    if (!t.connector && (t.kind === "connector" || t.tool)) err(`Trigger "${t.id}" needs a connection.`, t.id);
-    else if (t.connector && !c) err(`Trigger "${t.id}" uses connection "${t.connector}", which doesn't exist.`, t.id);
+    if (!t.connector && (t.kind === "connector" || (t.kind === "schedule" && t.tool))) err(`Trigger "${t.id}" needs a connection.`, t.id);
+    else if (t.connector && !c && t.kind !== "ai") err(`Trigger "${t.id}" uses connection "${t.connector}", which doesn't exist.`, t.id);
     if (t.kind === "connector" && c && !c.trigger) err(`"${t.connector}" can't bring work in on its own; use a schedule trigger with one of its read tools.`, t.id);
-    if (t.kind === "schedule") {
-      if (!t.everySec && !t.at.length) err(`Schedule "${t.id}" needs "every" seconds or "at" times.`, t.id);
-      if (t.tool && !t.key) warn(`Schedule "${t.id}" has no key, so the same thing can be taken in again on every check.`, t.id);
+    if (t.kind === "ai") {
+      if (!t.prompt?.trim()) err(`AI trigger "${t.id}" needs a prompt.`, t.id);
+      for (const f of ["title", "body"]) if (f in t.writes) err(`AI trigger "${t.id}" writes "${f}", which every item already has; rename the field.`, t.id);
+      if (!t.key) warn(`AI trigger "${t.id}" has no key, so it may make the same thing again. A key such as {{title}} stops that.`, t.id);
+      if (t.connector || t.tool || t.items || t.filter) warn(`AI trigger "${t.id}" ignores its connection, read tool, list path and filter; they are for schedules.`, t.id);
+      if (t.everySec && t.everySec < 900) warn(`AI trigger "${t.id}" runs every ${fmtEvery(t.everySec)}; each run is a paid AI call.`, t.id);
+    }
+    if (scheduled(t)) {
+      const what = t.kind === "ai" ? "AI trigger" : "Schedule";
+      if (!t.everySec && !t.at.length) err(`${what} "${t.id}" needs "every" seconds or "at" times.`, t.id);
+      if (t.kind === "schedule" && t.tool && !t.key) warn(`Schedule "${t.id}" has no key, so the same thing can be taken in again on every check.`, t.id);
       if (t.filter)
         try {
           ruleRefs(t.filter);
         } catch (e) {
-          err(`Schedule "${t.id}" filter: ${(e as Error).message}`, t.id);
+          err(`${what} "${t.id}" filter: ${(e as Error).message}`, t.id);
         }
     }
     if (!p.edges.some((e) => e.from === t.id)) warn(`Trigger "${t.id}" isn't joined to a step.`, t.id);
@@ -372,7 +381,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       const t = triggers.get(a);
       if (!t) continue;
       const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
-      if (t.kind === "schedule" || (c && !c.replyable)) err(`"${s.name}" replies to the source, but items from "${t.id}" can't be replied to.`, s.id);
+      if (scheduled(t) || (c && !c.replyable)) err(`"${s.name}" replies to the source, but items from "${t.id}" can't be replied to.`, s.id);
     }
   }
 
@@ -390,7 +399,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       const t = triggers.get(a);
       if (!t) continue;
       const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
-      if (t.kind === "schedule" || (c && !c.reactable)) err(`"${s.name}" reacts to the source, but items from "${t.id}" can't take an emoji reaction.`, s.id);
+      if (scheduled(t) || (c && !c.reactable)) err(`"${s.name}" reacts to the source, but items from "${t.id}" can't take an emoji reaction.`, s.id);
     }
   }
 

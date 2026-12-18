@@ -58,8 +58,11 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `id` (Id; text; required): (no description)
 - `name` (Name; text): (no description)
 - `description` (Description; text (can be long)): What the trigger watches for and why, in a sentence or two; shown when you hover over it on the canvas.
-- `kind` (Kind; one of `"connector"` (connector), `"schedule"` (schedule); required): (no description)
+- `kind` (Kind; one of `"connector"` (connector), `"schedule"` (schedule), `"ai"` (ai); required): (no description)
 - `connector` (Connector; text): (no description)
+- `prompt` (Prompt; text (can be long)): AI triggers: what to make each time. {{date}}, {{day}} and {{time}} fill in when it runs.
+- `model` (Model; text): AI triggers: auto (left out) lets the app choose; otherwise provider or provider/model.
+- `perRun` (Per run; whole number, at least 1, at most 50): AI triggers: the most items one firing makes. Left out: 5.
 - `query` (Query; any value): (no description)
 - `intervalSec` (Interval sec; whole number, at least 5; default `300`): (no description)
 - `changedItems` (Changed items; one of `"ignore"` (ignore), `"new"` (new), `"append"` (append)): (no description)
@@ -83,7 +86,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `x` (X; number): (no description)
 - `y` (Y; number): (no description)
 
-`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`.
+`kind: connector` watches a connection (`query` is what it takes in, its settings below). `kind: schedule` fires on `everySec`, or at `at` times on `days`; with a `tool` it calls that read tool and makes one item per result that passes `filter`, keyed by `key`. `kind: ai` runs a `prompt` on the same schedule (`everySec`, or `at` times on `days`) and makes one item per row of the AI's answer: its title, its body and the fields in `writes`. `perRun` caps the items one run makes (default 5), `model` picks the AI (left out: auto), and `key`, `title` and `repeat` work as for schedules, reading the answer row. It ignores `connector`, `tool`, `items` and `filter`.
 
 ### Step
 - `id` (Id; text; required): Short id edges and visits() use.

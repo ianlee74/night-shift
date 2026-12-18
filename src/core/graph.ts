@@ -169,8 +169,12 @@ export const Trigger = z
     id: id,
     name: z.string().max(60).optional(),
     description: z.string().max(500).optional().describe("What the trigger watches for and why, in a sentence or two; shown when you hover over it on the canvas."),
-    kind: z.enum(["connector", "schedule"]),
+    kind: z.enum(["connector", "schedule", "ai"]),
     connector: id.optional(),
+    /** AI triggers: the prompt, the model and the most items one firing makes. */
+    prompt: z.string().max(40_000).optional().describe("AI triggers: what to make each time. {{date}}, {{day}} and {{time}} fill in when it runs."),
+    model: z.string().min(1).optional().describe("AI triggers: auto (left out) lets the app choose; otherwise provider or provider/model."),
+    perRun: z.number().int().min(1).max(50).optional().describe("AI triggers: the most items one firing makes. Left out: 5."),
     /** Connector triggers: what to watch, in the connector's own shape. */
     query: z.unknown().optional(),
     intervalSec: z.number().int().min(5).default(300),
@@ -213,6 +217,8 @@ export const Trigger = z
   })
   .strict();
 export type Trigger = z.infer<typeof Trigger>;
+/** True for the kinds that run on a clock: a schedule, and an AI trigger. */
+export const scheduled = (t: Pick<Trigger, "kind">) => t.kind === "schedule" || t.kind === "ai";
 
 export const Edge = z
   .object({

@@ -707,6 +707,13 @@ export class Store {
         .get(pipeline) as { n: number }
     ).n;
   }
+  /** Titles of the items a trigger made since `sinceMs`, newest first (test items left out). */
+  recentTitles(pipeline: string, trigger: string, sinceMs: number, limit: number): string[] {
+    const rows = this.db
+      .prepare("SELECT title FROM work WHERE pipeline = ? AND trigger = ? AND created_at >= ? AND origin_ref NOT LIKE 'test-%' ORDER BY id DESC LIMIT ?")
+      .all(pipeline, trigger, sinceMs, limit) as { title: string }[];
+    return rows.map((r) => r.title);
+  }
   /** Items with a branch ready to run that haven't run any step yet. */
   unstarted(): Set<number> {
     const rows = this.db.prepare("SELECT DISTINCT b.work_id AS id FROM branches b WHERE b.status = 'ready' AND NOT EXISTS (SELECT 1 FROM step_runs r WHERE r.work_id = b.work_id)").all() as { id: number }[];

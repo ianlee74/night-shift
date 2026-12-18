@@ -101,6 +101,9 @@ takes it today.
 ## Triggers
 
 - **Connector triggers** make an item per event.
+- **AI triggers** (`kind: ai`) run on a schedule's timing, ask AI a prompt and make one item per
+  row of the answer (title, body and the fields they declare). They look nothing up; the cost is
+  recorded against the pipeline.
 - **Schedule triggers** run a query on an interval or a cron-like schedule (every 10 minutes,
   weekdays at 8:00) and make an item per result, for example "PRs open over 3 days". A schedule
   trigger has a **key** (the PR number). **No new item is made for a key that already has an open

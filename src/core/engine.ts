@@ -20,7 +20,7 @@ import { migrateGitHubRepos } from "./migrate-github.js";
 import { migrateLoosePipelines } from "./migrate-projects.js";
 import { reposIn } from "../shared/github-search.js";
 import { ACCESS_LABEL, atLeast, allowedProviders, providerAllowed, branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, repoAccess, runAccess, runEnv, scratchAccess, runSetup, worktreeRoot } from "./projects.js";
-import { ERROR, NEEDS_YOU, flattenSubpipelines, outputsOf, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
+import { ERROR, NEEDS_YOU, flattenSubpipelines, outputsOf, scheduled, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { pruneTranscripts, retentionDays } from "./retention.js";
 import { pruneWorkspaceFolders, removeEmptyDirs, removeIfEmpty } from "./workspace-folders.js";
@@ -126,6 +126,8 @@ export class Engine {
   private lastPrune = 0;
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly polling = new Set<string>();
+  /** AI triggers ("pipeline:trigger") waiting on a held provider or budget, and when it lifts. In memory only. */
+  private readonly aiHeldUntil = new Map<string, number>();
   /** Triggers ("pipeline:trigger") checked early to share a call, and when: such a trigger isn't pulled early again until it has had a check of its own. */
   private readonly earlyAt = new Map<string, number>();
   /** Items run again whose last run's posts are being hidden: their steps wait until that's done. */
@@ -800,7 +802,10 @@ export class Engine {
 
   /** The AI route a step's model setting asks for: "auto", "provider" or "provider/model". */
   private routeOf(step: Step, task: string): RouteReq {
-    const m = step.model;
+    return this.routeOfModel(step.model, task);
+  }
+
+  private routeOfModel(m: string | undefined, task: string): RouteReq {
     if (!m || m === "auto") return {};
     const [provider, ...rest] = m.split("/");
     const model = rest.join("/");
@@ -1841,6 +1846,17 @@ ${shape}`,
     this.track(this.gateway.callAsOwner(n.connector, n.tool, input, w.id).catch((e) => this.store.event(w.id, "error", `Couldn't tell you about the question: ${(e as Error).message}`)));
   }
 
+  /** The block an AI error means (a held provider or budget, a usage limit or a lost sign-in), or null for any other error. */
+  private heldBy(e: Error): ProviderBlocked | null {
+    if (e instanceof ProviderBlocked) return e;
+    const code = (e as { code?: string }).code;
+    const servedBy = (e as { provider?: string }).provider;
+    if (code === "usage_limit" || code === "signed_out") {
+      return new ProviderBlocked(e.message || String(e), code, Math.min(this.clock() + 60_000, this.ai.blocked(servedBy)?.until ?? Infinity));
+    }
+    return null;
+  }
+
   private failed(branchId: number, token: string | null, sr: number | null, step: Step, g: PipelineConfig, e: Error) {
     if (this.stopping) return;
     if (token && !this.current(branchId, token)) {
@@ -1852,14 +1868,7 @@ ${shape}`,
     const msg = e.message || String(e);
     if (sr) this.runs.endStep(sr, { status: (e as { code?: string }).code === "aborted" ? "stopped" : "error", error: msg });
     // A provider that hit its usage limit or lost its sign-in holds the step; that costs no retry.
-    const code = (e as { code?: string }).code;
-    const servedBy = (e as { provider?: string }).provider;
-    const held =
-      e instanceof ProviderBlocked
-        ? e
-        : code === "usage_limit" || code === "signed_out"
-          ? new ProviderBlocked(msg, code, Math.min(this.clock() + 60_000, this.ai.blocked(servedBy)?.until ?? Infinity))
-          : null;
+    const held = this.heldBy(e);
     if (held) {
       this.store.tx(() => {
         this.runs.setBranch(branchId, { status: "ready", token: null, not_before: held.until, reason: held.message });
@@ -2025,8 +2034,9 @@ ${shape}`,
       const st = this.runs.triggerState(p.id, t.id);
       // It left work at the source for want of space: look again before its interval is up, but not every tick.
       const again = this.leftBehind[key] !== undefined && st.last_poll !== null && now >= st.last_poll + LEFT_AGAIN_MS;
+      if (!force && t.kind === "ai" && now < (this.aiHeldUntil.get(key) ?? 0)) continue;
       if (!force && !wake && !again && !isDue(t, st.last_poll, now)) {
-        if (st.last_poll === null && t.kind === "schedule" && !t.everySec) this.runs.setTriggerState(p.id, t.id, null, now);
+        if (st.last_poll === null && scheduled(t) && !t.everySec) this.runs.setTriggerState(p.id, t.id, null, now);
         continue;
       }
       // Its last check stays as it was, so it's due the moment there's space.
@@ -2048,9 +2058,15 @@ ${shape}`,
     this.polling.add(key);
     this.publish("trigger.checked", { pipeline: p.id, trigger: t.id, checking: true });
     return this.track(
-      (t.kind === "schedule" ? this.fireSchedule(p, t, now) : this.pollConnector(p, t, cursor, now))
+      (t.kind === "ai" ? this.fireAi(p, t, now) : t.kind === "schedule" ? this.fireSchedule(p, t, now) : this.pollConnector(p, t, cursor, now))
         .then(() => this.attention.delete(`trigger:${key}`))
         .catch((e) => {
+          if (e instanceof ProviderBlocked) {
+            // Postponed, not failed: its last check stays as it was, so it fires once when this lifts.
+            this.attention.set(`trigger:${key}`, { at: this.clock(), text: `${p.name}: ${t.name ?? t.id}: Waiting: ${e.message}` });
+            this.log(`trigger ${key}: waiting: ${e.message}`);
+            return;
+          }
           this.attention.set(`trigger:${key}`, { at: this.clock(), text: `${p.name}: ${t.name ?? t.id}: ${(e as Error).message}` });
           this.runs.setTriggerState(p.id, t.id, cursor, now);
           this.log(`trigger ${key}: ${(e as Error).message}`);
@@ -2092,7 +2108,7 @@ ${shape}`,
    */
   private heldByLimit(p: PipelineConfig, t: Trigger): boolean {
     if (!p.maxItems) return false;
-    if (t.kind === "schedule" ? !t.tool : !t.connector || !this.gateway.isMade(t.connector, p.id) || this.gateway.onePassIntake(t.connector, p.id)) return false;
+    if (t.kind === "ai" ? false : t.kind === "schedule" ? !t.tool : !t.connector || !this.gateway.isMade(t.connector, p.id) || this.gateway.onePassIntake(t.connector, p.id)) return false;
     return !this.hasSpace(p);
   }
 
@@ -2125,7 +2141,9 @@ ${shape}`,
       const last = this.runs.triggerState(p.id, t.id).last_poll;
       const live = t.kind === "connector" && !!t.connector && this.gateway.liveIntake(t.connector, p.id);
       const sk = this.skipped.get(`${p.id}:${t.id}`);
-      out[t.id] = { last, next: nextCheck(t, last, now), checking: this.polling.has(`${p.id}:${t.id}`), live, held: this.heldByLimit(p, t), ...(t.connector ? { connector: t.connector } : {}), ...(sk ? { skipped: { count: sk.count, sample: sk.sample.map(({ ref, author }) => ({ ref, author })) } } : {}) };
+      const held = t.kind === "ai" ? this.aiHeldUntil.get(`${p.id}:${t.id}`) : undefined;
+      const next = held !== undefined && held > now ? held : nextCheck(t, last, now);
+      out[t.id] = { last, next, checking: this.polling.has(`${p.id}:${t.id}`), live, held: this.heldByLimit(p, t), ...(t.connector ? { connector: t.connector } : {}), ...(sk ? { skipped: { count: sk.count, sample: sk.sample.map(({ ref, author }) => ({ ref, author })) } } : {}) };
     }
     return out;
   }
@@ -2618,6 +2636,99 @@ ${shape}`,
     this.setLeft(lkey, left ? (since ?? now) : null);
   }
 
+  /** An AI trigger fires: asks AI its prompt and makes one item per row of the answer. */
+  private async fireAi(p: PipelineConfig, t: Trigger, now: number) {
+    const key = `${p.id}:${t.id}`;
+    const room = p.maxItems ? p.maxItems - this.store.itemsInProgress(p.id) - this.store.itemsWaiting(p.id) : Infinity;
+    if (room <= 0) {
+      this.log(`AI trigger ${key}: made nothing; ${p.name} has no space under its Most items at once.`);
+      return;
+    }
+    const cap = Math.max(1, Math.min(t.perRun ?? 5, room));
+    const st = this.runs.triggerState(p.id, t.id);
+    this.runs.setTriggerState(p.id, t.id, st.cursor, now);
+    const d = new Date(now);
+    const two = (n: number) => String(n).padStart(2, "0");
+    const vars: Record<string, string> = {
+      date: `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`,
+      day: ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][d.getDay()]!,
+      time: `${two(d.getHours())}:${two(d.getMinutes())}`,
+    };
+    let prompt = fillTemplate(t.prompt ?? "", (ps) => vars[ps[0]!] ?? "");
+    const recent = this.store.recentTitles(p.id, t.id, now - 30 * 86_400_000, 30);
+    if (recent.length) prompt += `\n\nMade by this trigger recently (avoid making the same thing again unless the prompt asks for it):\n${recent.map((x) => `- ${x}`).join("\n")}`;
+    prompt += `\n\nMake at most ${cap} items. Make none if there is nothing worth making.`;
+    const system = "You make work items for a Night Shift pipeline from the owner's prompt. Each item you return starts the pipeline once.";
+    const schema = z.object({
+      items: z
+        .array(
+          z.object({
+            title: z.string().min(1).max(200).describe("The item's title."),
+            body: z.string().optional().describe("The item's text, if it needs more than the title."),
+            ...writeShape(t.writes),
+          }),
+        )
+        .max(cap),
+    });
+    let rows: Record<string, unknown>[];
+    try {
+      const r = await this.ai.askFull(this.routeOfModel(t.model, "build"), { prompt, schema, system }, { pipeline: p.id, worker: t.id, stage: "trigger", task: "build" });
+      rows = (r.value as { items: Record<string, unknown>[] }).items;
+    } catch (e) {
+      const block = this.heldBy(e as Error);
+      if (block) {
+        this.runs.setTriggerState(p.id, t.id, st.cursor, st.last_poll);
+        this.aiHeldUntil.set(key, block.until);
+        throw block;
+      }
+      throw e;
+    }
+    this.aiHeldUntil.delete(key);
+    const limit = this.store.getConfig("pipeline", p.id) ?? p;
+    if (!limit.running || this.onHold(limit)) {
+      this.log(`AI trigger ${t.id}: made nothing; the pipeline was paused while AI was answering.`);
+      return;
+    }
+    rows = rows.slice(0, cap);
+    let dropped = 0;
+    rows.forEach((r, i) => {
+      if (dropped) {
+        dropped++;
+        return;
+      }
+      const walk = (ps: string[]) => ps.reduce<unknown>((c, k) => (c == null || typeof c !== "object" ? undefined : (c as Record<string, unknown>)[k]), r);
+      const rkey = t.key ? fillTemplate(t.key, walk).trim() || null : null;
+      let hold = false;
+      if (rkey) {
+        const prev = this.runs.triggerKey(p.id, t.id, rkey);
+        if (prev) {
+          const pw = prev.work_id ? this.store.work(prev.work_id) : undefined;
+          if (pw && !FINAL.has(pw.stage)) return;
+          if (t.repeat.mode === "cooldown" && prev.fired_at + t.repeat.cooldownMin * 60_000 > now) return;
+          if (t.repeat.mode === "needs-you") hold = true;
+        }
+      }
+      if (!hold && !this.hasSpace(limit)) {
+        dropped = 1;
+        return;
+      }
+      const title = (t.title ? fillTemplate(t.title, walk) : String(r.title ?? "")).trim() || `${t.name ?? t.id} ${i + 1}`;
+      const fields: Record<string, unknown> = {};
+      for (const k of Object.keys(t.writes)) if (k in r) fields[k] = r[k];
+      for (const [k, path_] of Object.entries(t.save)) fields[k] = pick(r, path_);
+      this.store.tx(() => {
+        const id = this.newItem(p, t, { connector: "", ref: rkey ?? `${t.id}@${now}#${i}`, title, body: typeof r.body === "string" ? r.body : undefined, data: r, fields, hold });
+        if (rkey) this.runs.setTriggerKey(p.id, t.id, rkey, id);
+        if (hold && this.runs.branches(id)[0]) {
+          const nid = this.store.addNeeds(id, "repeat" as Stage, `repeat:${t.id}`, `"${title}" came up again (key ${rkey}). Run it again?`, ["Run", "Skip"], []);
+          this.store.move(id, "needs_you", {}, `${rkey} came up again; waiting for your go-ahead.`);
+          this.publish("needs.changed", { id: nid, workId: id });
+        }
+      });
+    });
+    if (dropped) this.log(`AI trigger ${t.id}: dropped ${dropped} row${dropped === 1 ? "" : "s"}; no space left under Most items at once.`);
+  }
+
   /** Runs a test item through a pipeline from one of its triggers, even while the pipeline is stopped. */
   testItem(pipelineId: string, triggerId: string | undefined, sample: { title: string; body?: string; url?: string; data?: unknown; fields?: Record<string, unknown> }) {
     const p = this.mustPipeline(pipelineId);
@@ -2947,15 +3058,17 @@ ${shape}`,
     const data = w.origin_data ? (JSON.parse(w.origin_data) as unknown) : undefined;
     const url = w.origin_url ?? undefined;
     // Fields are taken afresh by the trigger's save rules, from what it saw (a schedule saves from its result row).
-    const src = t.kind === "schedule" ? (data ?? {}) : { ref: w.origin_ref, url, title: w.title, body: w.description, data };
+    const src = scheduled(t) ? (data ?? {}) : { ref: w.origin_ref, url, title: w.title, body: w.description, data };
     const fields: Record<string, unknown> = {};
+    // An AI trigger's declared fields come back from the saved answer row.
+    if (t.kind === "ai" && data && typeof data === "object") for (const k of Object.keys(t.writes)) if (k in data) fields[k] = (data as Record<string, unknown>)[k];
     for (const [f, path_] of Object.entries(t.save)) fields[f] = pick(src, path_);
     // The new item is made from the same text, so it is as trusted as the old one was; text nobody OK'd stays that way (and is held again when the trigger asks first).
     const hold = w.trust === "untrusted" && t.untrusted === "ask";
     return this.store.tx(() => {
       const nid = this.newItem(p, t, { connector: w.origin_connector, ref: w.origin_ref, url, title: w.title, body: w.description, data, fields, force: isTest(w), trust: w.trust, approvedAt: w.approved_at, hold });
       if (hold) this.askToTake(nid, t.id, `Opened by ${(data as { author?: string } | undefined)?.author ?? "someone"}, who can't write to ${(data as { repo?: string } | undefined)?.repo ?? "the repo"}.`);
-      if (t.kind === "schedule") {
+      if (scheduled(t)) {
         if (t.key && this.runs.triggerKey(p.id, t.id, w.origin_ref)) this.runs.setTriggerKey(p.id, t.id, w.origin_ref, nid);
       } else {
         const seen = this.store.seen(p.id, w.origin_connector, w.origin_ref);

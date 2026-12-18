@@ -226,6 +226,16 @@ question) always comes to Needs you; only a function or script that returns the 
     `running: false` (put with errors, copy, import) don't. **Start now** on an
     item (and a test item) runs while its pipeline is stopped or paused; the global pause, a paused
     project, a focus and the cap still hold it. A test item in a paused pipeline still stops before every action.
+  - **AI triggers** (`kind: ai`; `scheduled(t)` is true for it and `schedule`, so the timing rules
+    are shared). `fireAi` fills `prompt` (`{{date}}`, `{{day}}`, `{{time}}`), appends the titles
+    this trigger made in the last 30 days (`store.recentTitles`), caps the items at
+    `min(perRun ?? 5, room)` and calls `askFull` with the build job's route (`routeOfModel`),
+    recorded against the pipeline (worker = trigger id, stage `trigger`, no work item), so
+    budgets and usage count it. Each answer row becomes an item (`data` = the row; key, repeat and
+    space handling as `fireSchedule`). A blocked provider or budget (`heldBy`) restores `last_poll`,
+    sets `aiHeldUntil` (in memory; `pollDue` skips it until then unless forced) and shows
+    "Waiting: …"; other errors move `last_poll` to now. `heldByLimit` always holds it when the
+    pipeline has no space. Paused or stopped during the call: nothing is made (the call is paid).
   - A pipeline's `maxItems` (Most items at once) holds an item's branches before they start while that
     many of its items are being worked on. An item counts while `work.slot` is 1: set when a step
     starts, cleared when no branch is ready or running (it waits only on the owner) and when it

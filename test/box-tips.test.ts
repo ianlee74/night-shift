@@ -17,6 +17,16 @@ describe("box tooltips", () => {
     const [b] = boxes(pipe({ triggers: [{ id: "t", kind: "schedule", at: ["08:00"], days: ["mon"] }] }));
     expect(b!.description).toContain("Runs at 08:00 on mon");
   });
+  it("an AI trigger is described from its schedule and prompt, and its sub line says AI trigger", () => {
+    const [b] = boxes(pipe({ triggers: [{ id: "t", kind: "ai", everySec: 3600, prompt: "Three blog post ideas about our product" }] }));
+    expect(b!.description).toBe('Runs every 60 minutes, asking AI for up to 5 items: "Three blog post ideas about our product".');
+    expect(b!.sub).toBe("AI trigger · auto");
+  });
+  it("an AI trigger shows its model and perRun", () => {
+    const [b] = boxes(pipe({ triggers: [{ id: "t", kind: "ai", at: ["08:00"], prompt: "x", perRun: 2, model: "anthropic/claude-sonnet-5-5" }] }));
+    expect(b!.description).toContain("up to 2 items");
+    expect(b!.sub).toBe("AI trigger · anthropic/claude-sonnet-5-5");
+  });
   it("a step without a description gets its kind's help", () => {
     const [b] = boxes(pipe({ steps: [{ id: "s", name: "Wait", kind: "wait", rules: [] }] as any }));
     expect(b!.description).toContain("Waits a while, or until a time.");
