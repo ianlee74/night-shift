@@ -797,7 +797,7 @@ types):
   `src/shared/github-search.ts`), `add_labels`, `remove_label`, `create_issue`, `set_issue_type`, a
   schedule's `list_issues` and `labels contains '…'` rules, plus the optional `requirements` key of
   `PipelineConfig` (`Requirement` in `graph.ts`: `connector`, one of `label`/`issueType`, `repo?`,
-  `color?`, `description?`). `expandRows` makes one row per repo. `normalize` drops an empty list.
+  `color?`, `description?`). Names holding `{{…}}` are left out. `expandRows` makes one row per repo (`unresolved` when the repo can't be told). `normalize` drops an empty list.
 - `src/shared/requirements-script.ts` (pure, also used by the window): `requirementsScript(rows,
   "bash" | "powershell")` writes one `gh label create` per missing GitHub label with per-shell
   single-quote escaping, and comments for what it can't create.

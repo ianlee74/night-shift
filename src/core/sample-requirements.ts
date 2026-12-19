@@ -32,7 +32,7 @@ export function sampleRequirements(sample: Sample): SampleCodeHostNeed[] {
 
   const out: SampleCodeHostNeed[] = [];
   for (const n of requirementsOf(pipeline, connectors)) {
-    if (n.unresolved || /\{\{[^}]*\}\}/.test(n.name)) continue;
+    if (/\{\{[^}]*\}\}/.test(n.name)) continue;
     let name = n.name;
     let setting: string | undefined;
     const whole = textInputs.find((i) => marker(i.id) === name);

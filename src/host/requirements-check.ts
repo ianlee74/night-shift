@@ -70,7 +70,7 @@ export async function checkRequirements(p: PipelineConfig, d: RequirementsDeps):
       if (r.status === "missing" && r.kind === "label" && r.host === "azure-devops") r.madeOnUse = true;
     }
   }
-  const canCreate = rows.some((r) => r.kind === "label" && r.host === "github" && r.status === "missing" && !r.unresolved);
+  const canCreate = rows.some((r) => r.kind === "label" && r.host === "github" && r.status === "missing");
   return { items: rows, canCreate };
 }
 
@@ -89,7 +89,7 @@ export interface SetupResult extends LabelRef {
 export async function setupRequirements(p: PipelineConfig, d: RequirementsDeps, only?: LabelRef[]): Promise<{ results: SetupResult[] }> {
   const { items } = await checkRequirements(p, d);
   const wanted = only?.map((l) => `${l.connector}\u0000${l.repo.toLowerCase()}\u0000${l.name.toLowerCase()}`);
-  const todo = items.filter((r) => r.kind === "label" && r.host === "github" && r.status === "missing" && r.repo && !r.unresolved && (!wanted || wanted.includes(`${r.connector}\u0000${r.repo.toLowerCase()}\u0000${r.name.toLowerCase()}`)));
+  const todo = items.filter((r) => r.kind === "label" && r.host === "github" && r.status === "missing" && r.repo && (!wanted || wanted.includes(`${r.connector}\u0000${r.repo.toLowerCase()}\u0000${r.name.toLowerCase()}`)));
   const results: SetupResult[] = [];
   for (const r of todo) {
     const at = { connector: r.connector, repo: r.repo!, name: r.name };

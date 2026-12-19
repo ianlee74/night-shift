@@ -23,8 +23,6 @@ export interface Needed {
   /** The triggers and steps that use it ("Pipeline file" for a declared one). */
   usedBy: string[];
   declared: boolean;
-  /** The name still holds an item field such as {{data.kind}}: it can't be checked ahead of time. */
-  unresolved?: string;
 }
 
 /** The connections the pipeline may use, as the engine lists them. */
@@ -69,6 +67,7 @@ export function requirementsOf(p: PipelineConfig, connectors: ConnectorInfo[], p
 
   const out = new Map<string, Needed>();
   const add = (kind: RequirementKind, name: string, connector: string, repos: string[] | null, usedBy: string, extra: { color?: string; description?: string; declared?: boolean } = {}) => {
+    if (FIELD.test(name)) return; // filled in per item: not something to set up ahead of time
     const key = `${kind}\u0000${connector}\u0000${name.toLowerCase()}`;
     const have = out.get(key);
     if (!have) {
@@ -81,7 +80,6 @@ export function requirementsOf(p: PipelineConfig, connectors: ConnectorInfo[], p
         ...(extra.description ? { description: extra.description } : {}),
         usedBy: [usedBy],
         declared: !!extra.declared,
-        ...(FIELD.test(name) ? { unresolved: name } : {}),
       });
       return;
     }
@@ -176,7 +174,7 @@ export function requirementsOf(p: PipelineConfig, connectors: ConnectorInfo[], p
   return [...out.values()];
 }
 
-/** The rows the check reads: one per repo; a name that holds a field, or a repo that can't be told, is "unresolved". */
+/** The rows the check reads: one per repo; a repo that can't be told is "unresolved". */
 export function expandRows(needed: Needed[], connectors: ConnectorInfo[]): RequirementRow[] {
   const rows: RequirementRow[] = [];
   for (const n of needed) {
@@ -191,10 +189,9 @@ export function expandRows(needed: Needed[], connectors: ConnectorInfo[]): Requi
       ...(n.description ? { description: n.description } : {}),
       usedBy: n.usedBy,
       declared: n.declared,
-      ...(n.unresolved ? { unresolved: n.unresolved } : {}),
     };
     if (!n.repos?.length) rows.push({ ...base, repo: null, status: "unresolved" });
-    else for (const repo of n.repos) rows.push({ ...base, repo, status: n.unresolved ? "unresolved" : "unknown" });
+    else for (const repo of n.repos) rows.push({ ...base, repo, status: "unknown" });
   }
   return rows;
 }
