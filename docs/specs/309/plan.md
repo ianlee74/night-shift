@@ -17,7 +17,7 @@
    *Check:* `npm run typecheck` passes (both tsconfigs). It reports any reader that was missed.
 
 3. **Update the tests** in `test/requirements.test.ts` as listed in spec.md "Tests that prove it"
-   (1–6). Import `expandRows`, and for the sample regression import the generated samples.
+   (1–5). Import `expandRows`.
    *Check:* `npx vitest run test/requirements.test.ts` passes.
 
 4. **Update the docs.**

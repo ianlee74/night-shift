@@ -49,10 +49,10 @@ status. They are not left out.
   any pipeline. That also fixes the same row in custom pipelines, and in `create_issue` types and
   labels made from item fields.
 - *Should the sample declare Bug and Feature as required issue types?*
-  **Decided: no, not in this change.** GitHub issue types exist only on organization repos. On a
-  personal repo, Bug and Feature would show as **Missing**, and neither the script nor
-  **Create missing labels…** can make them. That would swap one confusing row for two. The owner
-  can open a follow-up if they want this.
+  **Decided: no, not in this change.** The issue only asks for the row to go. Neither the script
+  nor **Create missing labels…** can create issue types, so a repo without them would get
+  **Missing** rows it can't fix from Setup. It would also mean regenerating the bundled samples and
+  the skill catalog. The owner can ask for it separately.
 - *Does anything else show up wrongly in Setup for the other SDLC samples?* None of the other SDLC
   samples passes an item field as a label or type name to a code-host step. The rule change above
   covers every pipeline either way.

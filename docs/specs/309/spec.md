@@ -49,10 +49,12 @@ not a requirement. Night Shift stops listing such names. That removes the `{{typ
 
 ## Non-goals
 
-- Declaring the issue types Bug and Feature in `samples/sdlc-intent.yaml`. They exist only on
-  organization repos, and on a personal repo they would show as **Missing** with no way to create
-  them from Setup. The sample YAML, `src/core/samples.generated.ts` and
-  `skills/night-shift-pipeline/reference/catalog.md` are not changed.
+- Declaring the issue types Bug and Feature in `samples/sdlc-intent.yaml` (option B). The issue
+  only asks for the bad row to go. Neither the script nor **Create missing labels…** can create
+  issue types, so a repo without them would get **Missing** rows it can't fix from Setup. B would
+  also mean regenerating `src/core/samples.generated.ts` and
+  `skills/night-shift-pipeline/reference/catalog.md`. It is left for the owner to ask for
+  separately. The sample YAML and those generated files are not changed.
 - Guessing the values an item field can take (for example reading the `enum` of the step that
   writes `type`).
 - Changing how the repo is worked out, or the "Can't tell which repo" rows.
@@ -111,10 +113,9 @@ In `test/requirements.test.ts`:
    gives one row with `repo: null` and `status: "unresolved"` (import `expandRows`).
 5. `setupRequirements` "creates only labels still missing on GitHub" passes unchanged (it already
    has a `{{data.kind}}` step).
-6. New sample regression: `requirementsOf` on the `sdlc-intent` pipeline from
-   `src/core/samples.generated.ts` (filled the way `sampleRequirements` fills it, or via
-   `sampleRequirements` plus a direct `requirementsOf` call on the filled doc) has no name matching
-   `/\{\{/` and no `issue-type` entry.
+6. No separate sample test: `sampleRequirements` already dropped `{{…}}` names, so a test through
+   it would pass before the fix. Tests 1, 2 and 4 cover the `set_issue_type` / `{{type}}` path the
+   sample uses, through `requirementsOf` and `checkRequirements`.
 
 Then `npm run typecheck` (catches any leftover reader of `unresolved`) and `npm test`, including
 `test/user-guide.test.ts` and `test/doc-links.test.ts`.
