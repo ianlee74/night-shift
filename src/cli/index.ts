@@ -699,7 +699,7 @@ async function main(argv: string[]): Promise<number> {
         console.error(look.error.message);
         return EXIT.error;
       }
-      const todo = (look.result as { items: RequirementRow[] }).items.filter((x) => x.kind === "label" && x.host === "github" && x.status === "missing" && x.repo && !x.unresolved);
+      const todo = (look.result as { items: RequirementRow[] }).items.filter((x) => x.kind === "label" && x.host === "github" && x.status === "missing" && x.repo);
       if (!todo.length) {
         console.log("Nothing to create.");
         return EXIT.ok;

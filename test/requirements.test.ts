@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PipelineConfig } from "../src/core/graph.js";
-import { requirementsOf, type ConnectorInfo, type Needed } from "../src/core/requirements.js";
+import { expandRows, requirementsOf, type ConnectorInfo, type Needed } from "../src/core/requirements.js";
 import { checkRequirements, setupRequirements } from "../src/host/requirements-check.js";
 
 const CONNS: ConnectorInfo[] = [
@@ -73,14 +73,43 @@ describe("requirementsOf", () => {
     expect(n.usedBy).toEqual(["s"]);
   });
 
-  it("keeps a name with an item field as unresolved, and a templated repo falls back", () => {
+  it("leaves out a name with an item field, and a templated repo falls back", () => {
     const p = pipe({
       triggers: [trig("repo:o/r is:open")],
       steps: [act("add_labels", { ref: "{{ref}}", labels: ["{{data.kind}}"] }), act("create_issue", { repo: "{{data.repo}}", title: "t", body: "b", labels: ["x"] }, { id: "c" })],
     });
     const l = requirementsOf(p, CONNS);
-    expect(find(l, "{{data.kind}}")!.unresolved).toBe("{{data.kind}}");
+    expect(find(l, "{{data.kind}}")).toBeUndefined();
     expect(find(l, "x")!.repos).toEqual(["o/r"]);
+  });
+
+  it("leaves out an item-field issue type from set_issue_type and create_issue", () => {
+    const p = pipe({
+      triggers: [trig("repo:o/r is:open")],
+      steps: [
+        act("set_issue_type", { ref: "{{ref}}", type: "{{type}}" }),
+        act("create_issue", { repo: "o/r", title: "t", body: "b", type: "{{data.type}}", labels: ["{{data.kind}}", "keep"] }, { id: "c" }),
+      ],
+    });
+    const l = requirementsOf(p, CONNS);
+    expect(l.filter((n) => n.kind === "issue-type")).toEqual([]);
+    expect(l.filter((n) => n.kind === "label").map((n) => n.name)).toEqual(["keep"]);
+  });
+
+  it("leaves out item fields in searches, rules and the requirements key", () => {
+    const p = pipe({
+      triggers: [trig('repo:o/r label:"{{x}}"')],
+      steps: [act("add_labels", { ref: "{{ref}}", labels: ["a"] }, { rules: [{ if: "labels contains '{{y}}'", then: "ok" }] })],
+      requirements: [{ connector: "gh", label: "{{z}}" }],
+    });
+    const names = requirementsOf(p, CONNS).map((n) => n.name);
+    expect(names).not.toContainEqual(expect.stringContaining("{{"));
+  });
+
+  it("a row with no repo to go on is still unresolved", () => {
+    const rows = expandRows(requirementsOf(pipe({ steps: [act("add_labels", { ref: "{{ref}}", labels: ["a"] })] }), CONNS), CONNS);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ repo: null, status: "unresolved" });
   });
 
   it("says it can't tell which repo with nothing to go on", () => {
@@ -162,14 +191,14 @@ function fake(labels: Record<string, string[] | Error>, types: Record<string, st
 describe("checkRequirements", () => {
   const p = pipe({ triggers: [trig("repo:o/r label:ready label:have")], steps: [act("set_issue_type", { ref: "{{ref}}", type: "Bug" }), act("add_labels", { ref: "{{ref}}", labels: ["{{data.kind}}"] }, { id: "u" })] });
 
-  it("marks present, missing and unresolved", async () => {
+  it("marks present and missing, and leaves out item fields", async () => {
     const f = fake({ "gh:o/r": ["Have"] });
     const r = await checkRequirements(p, { connectors: CONNS, call: f.call });
     const by = (n: string) => r.items.find((x) => x.name === n)!;
     expect(by("have").status).toBe("present");
     expect(by("ready").status).toBe("missing");
     expect(by("Bug").status).toBe("missing");
-    expect(by("{{data.kind}}").status).toBe("unresolved");
+    expect(r.items.find((x) => x.name === "{{data.kind}}")).toBeUndefined();
     expect(r.canCreate).toBe(true);
   });
 

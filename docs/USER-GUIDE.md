@@ -949,7 +949,9 @@ unsaved changes it checks the draft and says "Checking your unsaved changes."
     it the first time it is put on a work item, so it isn't a problem.
   - ? **Couldn't check**: the connection couldn't be read (it is off, offline, or has no access to
     the repo). Hover to see why.
-  - ? **Can't tell**: the name or repo comes from an item field, so it is only known per item.
+  - ? **Can't tell**: the repo comes from an item field or isn't known, so it can't be checked ahead of time.
+  A label or issue type whose name comes from an item field (`{{type}}`) isn't listed: it is only
+  known per item.
 - With nothing needed it says "This pipeline needs nothing set up on a code host."; with
   everything there, "Everything this pipeline needs is there."
 - **Script:** when something is missing, a **Script** section gives the commands that create the
@@ -2127,8 +2129,9 @@ if there are none (and for a search with no `repo:`), the connection's project r
 and the schedule's `list_issues` use their own `repo` when it has no `{{field}}` in it. With nothing
 to go on the row says **Can't tell which repo** and isn't checked.
 
-**Can't tell.** A name that still holds an item field (`{{data.kind}}`) is only known per item. It is
-listed as **Can't tell**, and never checked or created.
+**Item fields.** A name that holds an item field (`{{data.kind}}`, `{{type}}`) is only known per
+item, so it is left out: it is never listed, checked or created. List the values it can take with
+the `requirements` key if you want them checked.
 
 **The `requirements` key** lists what a pipeline needs that can't be worked out, or gives a label a
 color and description to be created with:

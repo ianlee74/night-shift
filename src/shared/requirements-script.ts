@@ -24,7 +24,6 @@ export interface RequirementRow {
   error?: string;
   /** Azure DevOps tags: a missing one is made when it is first used. */
   madeOnUse?: boolean;
-  unresolved?: string;
 }
 
 const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]");
