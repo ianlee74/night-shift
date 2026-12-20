@@ -642,8 +642,10 @@ The starting points:
     names it. The AI steps use **Auto (the app chooses)**; pick a model on a step to change that. The
     build and fix steps run the project's own build, type checks and tests (as its CLAUDE.md,
     AGENTS.md, CONTRIBUTING.md or README.md says), but their allowed tools are git and `npm ci`,
-    `npm test` and `npm run`: for a project that isn't built with npm, add its commands to the
-    step's tools. Labels:
+    `npm install`, `npm view`, `npm test` and `npm run`: for a project that isn't built with npm, add its
+    commands to the step's tools. `npm install` lets the agent add a package the change needs, and a
+    package's install scripts can run on this computer; to rule that out, remove `Bash(npm install:*)` from
+    **Tools it may use** on **Build it**, **Resolve conflicts** and **Fix the checks**. Labels:
     `sdlc:running` is the lock while one works on an issue; `sdlc:needs-you` means one is
     waiting for you, and keeps the others off the issue. They add it when a step fails after its
     retries, they run out of tries, they find no pull request, or a spec or build waits on your
@@ -676,8 +678,11 @@ The starting points:
       request's comments for your answers; if the spec still waits on a decision of yours, it builds
       only what doesn't depend on it (such as mockups), pushes that to the draft pull request, adds
       `sdlc:needs-you` and asks you: nothing is marked ready, built or merged until you answer, and the
-      same item then carries on with your answer. An answer can't give the agent more tools: if it
-      says a command isn't allowed, add it to **Build it**'s **Tools it may use**.
+      same item then carries on with your answer. If it can't finish without a command it
+      isn't allowed to run, it asks the same way and names the entry to add. An answer can't give the agent
+      more tools, and the waiting item keeps the version it started on: add the entry to **Build it**'s
+      **Tools it may use** and save, then on the item use **Retry from…** **Build it** with **As it is now**,
+      and remove `sdlc:needs-you` from the issue.
     - `sdlc-mergeable` (**SDLC 4 Keep PRs mergeable**): issues at `stage:built`. It finds the
       issue's pull request (from `sdlc/issue-<n>`) and watches it until it merges or closes: brings it up to date, has an AI resolve conflicts and fix failing
       checks (three tries each, then it asks you; **try again** gives it three more), re-runs a flaky check once, marks a draft

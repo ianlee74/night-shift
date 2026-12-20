@@ -20,16 +20,16 @@
     "hash": "118a51983b096e23"
   },
   "sdlc-build": {
-    "version": 2,
-    "hash": "7f35d2e2e7c72830"
+    "version": 3,
+    "hash": "9ea88dfc2581b653"
   },
   "sdlc-intent": {
-    "version": 1,
+    "version": 2,
     "hash": "4dfea4bd4b569d2a"
   },
   "sdlc-mergeable": {
-    "version": 2,
-    "hash": "24690b1d92ef2151"
+    "version": 3,
+    "hash": "3d03b02f8b10bd84"
   },
   "sdlc-reset": {
     "version": 2,
