@@ -197,6 +197,10 @@ pipelines:
       - { from: close-pr, output: done, to: delete-branch }
       - { from: delete-branch, output: done, to: clear-1 }
       - { from: delete-branch, output: error, to: clear-1 }
+      - { from: delete-branch, output: error, to: clear-2 }
+      - { from: delete-branch, output: error, to: clear-3 }
+      - { from: delete-branch, output: error, to: clear-4 }
+      - { from: delete-branch, output: error, to: clear-5 }
       - { from: say-reset, output: done, to: unreset }
       - { from: unreset, output: done, to: retriage }
       - { from: fail-label, output: done, to: fail-ask }
