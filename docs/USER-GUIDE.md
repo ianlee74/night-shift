@@ -635,7 +635,9 @@ The starting points:
     from triage to a merged pull request on their own, asking you only when they're stuck or need a
     decision (in Needs you and on the issue). Add all five to one project, each with the
     same **GitHub connection** and **Repo** (and **Local checkout**, where asked). They hand an issue on
-    through its labels, and share one branch and one pull request per issue, `sdlc/issue-<n>`. Their
+    through its labels, and share one branch and one pull request per issue, `sdlc/issue-<n>` (and one more
+    of each in any other repo of the project the change needs: see
+    [Work that changes several repos](#work-that-changes-several-repos)). Their
     prompts and tool inputs use the item's own repo (`{{data.repo}}`), so only the trigger's search
     names it. The AI steps use **Auto (the app chooses)**; pick a model on a step to change that. The
     build and fix steps run the project's own build, type checks and tests (as its CLAUDE.md,
@@ -669,7 +671,8 @@ The starting points:
       same branch following `plan.md`, with tests; another writes a decision record in
       `docs/decisions/` and removes the spec. It pushes, comments the build summary, marks the pull
       request ready, moves the issue to `stage:built` and turns on auto-merge, unless the issue has
-      `review:code` (then it says it waits for a review). The build agent reads the issue's and pull
+      `review:code` (then it says it waits for a review). If the change needs other repos of the project, it
+      opens a pull request in each and leaves auto-merge off, so SDLC 4 merges them in order. The build agent reads the issue's and pull
       request's comments for your answers; if the spec still waits on a decision of yours, it builds
       only what doesn't depend on it (such as mockups), pushes that to the draft pull request, adds
       `sdlc:needs-you` and asks you: nothing is marked ready, built or merged until you answer, and the
@@ -678,12 +681,14 @@ The starting points:
     - `sdlc-mergeable` (**SDLC 4 Keep PRs mergeable**): issues at `stage:built`. It finds the
       issue's pull request (from `sdlc/issue-<n>`) and watches it until it merges or closes: brings it up to date, has an AI resolve conflicts and fix failing
       checks (three tries each, then it asks you; **try again** gives it three more), re-runs a flaky check once, marks a draft
-      ready, and turns on auto-merge or merges it, unless the issue has `review:code`. After the merge
+      ready, and turns on auto-merge or merges it, unless the issue has `review:code`. With pull requests in
+      several repos, it merges none until all can merge, and the issue's own repo last; if one is closed, or
+      a later one can't merge, it stops and asks you, saying which have merged. After the merge
       it removes `stage:built` from the issue, waits for the base branch's checks, and marks the issue `sdlc:needs-you` and asks you if they
-      fail; it never reverts anything.
+      fail (the issue's own repo only); it never reverts anything.
     - `sdlc-reset` (**SDLC Reset**): asks for **Label that starts it** too (use the same as SDLC 1).
       An issue labelled `sdlc:reset` has every open item for it in the project cancelled (with their
-      undo), its pull request closed, its branch deleted, and its stage and lock labels removed
+      undo), its pull requests closed, their branches deleted, and its stage and lock labels removed
       (`review:*` labels stay); it is told it starts over and gets the starting label back, for SDLC 1.
   - `ask-the-bot` (**Ask the bot**, Advanced): asks for a **Slack connection**, a **Channel**, a
     **GitHub connection**, **App A repo** with its **Local checkout**, and **App B repo**. Slack
@@ -1143,7 +1148,7 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   AI Work step without `writes` puts its answer in `result`. Actions and schedule triggers keep fields
   from their result with `save` (**Save from the result**: field name → where in the result).
   An AI Work agent also writes `result`, `session` and `workspace`; in a git worktree it writes
-  `branch`, `base`, `repo`, `head` and `worktree` too; `git-push` writes `branch`, `head`, `repo` and `base`.
+  `branch`, `base`, `repo`, `head`, `worktree` and `changed_repos` too; `git-push` writes `branch`, `head`, `repo`, `base` and `changed_repos`.
 - **Templates:** `{{field}}` and `{{field.sub}}` fill in a field, e.g. `{{title}}`, `{{data.repo}}`;
   spaces inside are fine (`{{ title }}`). A field that doesn't exist becomes empty text. A value
   that is only `{{field}}` keeps the field's type (a number stays a number, a list stays a list).
@@ -1668,6 +1673,19 @@ An action is the only kind of step that writes. **Does**:
   PC, so it needs no Ask me, and the pipeline check doesn't warn about public-repo text reaching
   it. A test item writes too (its entries are tagged "test"). **Cancel** doesn't undo it: the log is history.
   A text that comes out empty fails the step.
+- **Open pull requests** (`function: open-prs`): opens a pull request in every repo the item's last
+  `git-push` pushed. **Title** (`title`, required) and **Description** (`body`) are filled in from the
+  item's fields. **Closes (optional)** (`closes`, such as `{{ref}}`): the pull request that merges last
+  says it closes that issue, and the others say they're part of it. **Open as drafts** (`draft: true`);
+  off, one that is already open as a draft is marked ready. One that's already open from the branch is
+  used as it is. Writes `prs` (the list, each with `repo`, `ref`, `url` and `branch`), `pr` and
+  `pr_url` (the one in the repo the work started in), `pr_count`, and `pr_list` (their links, in one
+  text). With more than one, it turns off auto-merge where it was on, as they have to merge in order.
+  Needs **Open PR** in each repo.
+- **Close the pull requests** (`function: close-prs`): closes the open pull requests from **Branch**
+  (`branch`, such as `sdlc/issue-{{data.number}}`) and from its branches in the project's other repos,
+  with an optional **Comment** (`comment`). **Delete the branches too** (`deleteBranches: true`) deletes
+  them. **Repo it started in** (`repo`) is the item's own repo when left out.
 - **Cancel other items for this reference** (`function: cancel-items-for-ref`): cancels every
   other open item of the pipeline's project that came from the same source reference (case
   ignored; items that only link to it are left alone), in any of its pipelines, as if you'd
@@ -1700,6 +1718,25 @@ A monitor calls a read tool every **Check every (seconds)** (`everySec`, default
 10) until one of its **Rules** picks an output. The item waits there meanwhile. For example a pull
 request: `connector: github`, `tool: get_pr`, `input: {ref: "{{pr}}"}`, and rules
 `result.state == 'MERGED'` → `merged`, `result.state == 'CLOSED'` → `closed`.
+
+**Watches** picks what it checks: **What a connection's tool reads**, as above, or **Watch the pull
+requests** (`function: watch-prs`), which follows all the pull requests of work that spans several
+repos, and works the same for one. Give it the shared **Branch** (`branch`), and it finds them in the
+project's repos that have at least **Open PR** access; left empty, it watches the ones the item opened
+with **Open pull requests**. Its `result` is what `get_pr` gives (without the description) for the pull
+request to act on now:
+
+- one that was closed without merging while others are open or have merged (`partial` is then true);
+- else one that has conflicts, failing checks or is a draft or behind its base;
+- else one that still waits (for its checks, say);
+- else, when all of them can merge, the next one to merge: the other repos' first, the one in the repo the
+  work started in last.
+
+It also has `repo`, `ready` (all can merge, and this one is next and hasn't auto-merge on), `count`,
+`partial`, `left` (how many are open), `merged` (the ones that have merged) and `progress` (where they stand, in
+words; empty for one pull request). `state` is `MERGED` only once all are in. A commit that has had
+no checks at all for 10 minutes counts as passing. So `result.ready` → `ok` is the rule to merge on, and
+saving `pr: ref` makes `{{pr}}` the one to act on.
 
 #### Ask me: asking you
 
@@ -1896,10 +1933,12 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   write an answer and the agent carries on in the same session with it (and you're asked again if
   it still changes nothing), or choose **Go on with no change** to take the step's output as it
   is. Answering a conflicts question checks again, so resolve them first. Otherwise the item gets `branch`, `base`, `repo`,
-  `head`, `worktree`, `result` (the run's summary) and `session`.
+  `head`, `worktree`, `changed_repos`, `result` (the run's summary) and `session`.
 - **Rework** resumes the same session in the same worktree, with `{{feedback}}`.
 - **One worktree per item and repo:** a later agent step on the same repo works in the worktree an
   earlier step of the item made, on the same branch, rather than making another.
+- **Other repos of the project:** when the change needs them, the agent can change those too (see
+  [Work that changes several repos](#work-that-changes-several-repos)).
 - **Required by the project:** with the project's **Every agent run works in a worktree** on
   (Projects → Settings → **Worktrees**), an agent AI Work step with no git workspace of its own
   gets one too: of the item's `data.repo`, else the project's first repo. A step that gets its
@@ -1914,12 +1953,47 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 
 **`git-push`** (an action, **Push the AI work branch**) pushes the branch of the latest AI Work step with a
 git workspace (or a worktree the project required) in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
-as an action calling `create_pr` with `head: "{{branch}}"`. Cancelling the item deletes a branch the
+as **Open pull requests** or an action calling `create_pr` with `head: "{{branch}}"`. Cancelling the item deletes a branch the
 push created. Pushing uses this PC's own git credentials, so the commits are yours.
 When the branch has no commits its base doesn't have (you chose **Go on with no change**, or a
 worktree the project required changed nothing), there's nothing to push or open a pull request
 for: `git-push` pushes nothing, the timeline says "nothing to push", and that branch of the item
 ends there, without following any line. With no other branch still going, the item is done.
+
+#### Work that changes several repos
+
+An issue is filed in one repo, but its fix may belong in another, or in both. An AI Work agent in a
+git worktree can change any of its project's repos, with nothing to set on the step:
+
+- **Where:** only in a pipeline that has an **Open pull requests** step (`open-prs`), so no repo is pushed
+  and then forgotten. In any other pipeline, agents change only the repo they start in.
+- **Which repos:** the ones under **Code** in Projects → Settings that steps may go as far as **Open
+  PR** in, with a **Local checkout**. That list is your approval: you aren't asked when an agent adds
+  one. The agent can read the other repos in their local checkouts, but not change them.
+- **Only when needed:** the agent starts with a worktree of one repo, as usual. When the change needs
+  another, it calls its `add_repo` tool in the middle of the run, and Night Shift makes a worktree
+  of that repo beside the first. The item's timeline says which repo was added. Repos the work doesn't
+  touch get no worktree.
+- **The branch** in an added repo has the same name as in the first. With a **Shared branch**, the first
+  repo's name goes on the end (`sdlc/issue-12` becomes `sdlc/issue-12-my-game`), as the added repo
+  may have an issue 12 of its own.
+- **Setup:** the project's **Run after making one** command runs only in the repo the step starts in. For
+  an added repo, set its own **Run after making a worktree** in the repo's panel. If that fails, the
+  agent is told why and can ask for the repo again.
+- **No change** means no change in any of them: a fix that is only in an added repo counts.
+- **`git-push`** pushes the branch in every repo that changed. If one push fails, trying the step again
+  pushes the rest. An added repo with no change gets no branch, and its worktree is removed.
+- **Fields:** `changed_repos` is the list of repos changed, each with `repo`, `branch`, `base` and
+  `head` (and `worktree`, from the agent). `repo`, `branch`, `base` and `head` are those of the repo
+  the step started in, or, after `git-push`, of the first one pushed when that repo has no branch.
+- **Pull requests:** **Open pull requests** opens one in each changed repo, and **Watch the pull requests**
+  follows them as one, merging none until all can merge and the first repo's last (see
+  [Monitor](#monitor-waiting-on-something-outside)). `create_pr` opens only one, in the repo its step
+  names.
+- **A later item on the same shared branch** (the next stage of an issue) starts with a worktree of every
+  other repo that has an open pull request for it.
+- **Later steps** of the item work in the same worktrees. **Cancelling** the item undoes its branches and
+  commits in every repo, and clean-up removes all its worktrees.
 
 #### Shared branches
 
@@ -1950,9 +2024,11 @@ with fields, such as `sdlc/issue-{{data.number}}`:
   since, it's kept, and the timeline says so. Any other item keeps its commits unless you tick
   **Revert my commits** (see **Cancel…** under [An item's page](#an-items-page)).
 - **Which worktree `git-push` pushes:** the item's worktree that's still there, so a later AI Work
-  step that took the branch again pushes its own work.
+  step that took the branch again pushes its own work (and the worktrees of any repos its agents
+  added).
 
-**Following a pull request:** use a monitor on `get_pr` (see Monitor above). **Merging** is a
+**Following a pull request:** use a monitor on `get_pr`, or **Watch the pull requests** when the work may
+span several repos (see Monitor above). **Merging** is a
 `merge_pr` action; put an Ask me before it to approve each merge. `merge_pr` merges only when
 the host allows it (checks, reviews and Azure DevOps branch policies as the repo requires), never a
 draft, and only into the default branch.
@@ -2344,9 +2420,9 @@ it on what the item brought, e.g. `data.labels contains 'confirm-intent'` → `c
 #### Issue to pull request, with your check
 
 GitHub trigger (`search: "label:ready"`) → AI Work agent in a git worktree → Ask me "Check it" (`session` the
-AI Work step; `approved`, `changes`, `drop`; `changes` drawn back to it) → `git-push` → action
-`create_pr` (`head: "{{branch}}"`, save `pr` and `pr_url`) → **Reply to source** "I'm on it:
-{{pr_url}}" → monitor on `get_pr` (`merged`, `closed`). Add an Ask me and a `merge_pr` action if you
+AI Work step; `approved`, `changes`, `drop`; `changes` drawn back to it) → `git-push` → **Open pull
+requests** (`function: open-prs`, `closes: "{{ref}}"`) → **Reply to source** "I'm on it:
+{{pr_list}}" → monitor **Watch the pull requests** (`merged`, `closed`). Add an Ask me and a `merge_pr` action if you
 want Night Shift to merge. The sample declares its starting label (with a color and description) in
 `requirements`, so **Setup…** can create it.
 
@@ -2362,15 +2438,16 @@ pipeline for each and let them share the issue's branch and pull request:
    each stage starts from what the last one pushed, one at a time (see
    [Shared branches](#shared-branches)).
 3. The first pipeline that pushes opens a draft pull request (`create_pr` with `head: "{{branch}}"`,
-   `draft: true`); later ones find it with `find_pr` and push to it, and the last build stage calls
-   `mark_pr_ready`.
+   `draft: true`); later ones find it with `find_pr` and push to it, and the last build stage runs
+   **Open pull requests**, which marks it ready and opens one in any other repo the build changed.
 4. A "keep it mergeable" pipeline on the merge stage's label watches the pull request with a
-   monitor on `get_pr`: `mergeState` `BEHIND` → `update_pr_branch`; `CONFLICTING` → an AI Work
+   **Watch the pull requests** monitor on the shared branch: `mergeState` `BEHIND` → `update_pr_branch`; `CONFLICTING` → an AI Work
    step on the shared branch that merges the base, then `git-push`; failing checks (`get_checks`)
    → an AI Work step to fix them. Use `enable_auto_merge` and fall back to `merge_pr` when it
-   gives `reason: clean`.
-5. A reset pipeline on a `reset` label runs **Cancel other items for this reference**, then
-   `close_pr`, `delete_branch` and `remove_label`, so the issue can start over.
+   gives `reason: clean`, on the rule `result.ready`. Turn auto-merge on nowhere else when there are
+   several pull requests (`pr_count > 1`), or they merge out of order.
+5. A reset pipeline on a `reset` label runs **Cancel other items for this reference**, then **Close the
+   pull requests** (with **Delete the branches too**) and `remove_label`, so the issue can start over.
 
 Turn on **Group by ref** on the Work page to see each issue's items together.
 
@@ -2894,7 +2971,9 @@ tiles; pick a tile to change it in the panel beside them:
 
   The base branch is never pushed to. A repo's panel also has its **Local checkout** (where it's
   checked out on this PC; worktrees are made from it, and without it steps can't work on the
-  code), its **Base branch** (empty: the repo's default branch on its host), **Make it the repo steps
+  code), its **Base branch** (empty: the repo's default branch on its host), **Run after making a
+  worktree** (a setup command for this repo, used instead of the project's; the project's runs only in
+  the repo an item's work starts in), **Make it the repo steps
   use when they name none** (the first repo is that one) and its **Open worktrees**, each linked
   to its item. The project's code connections reach only its repos: a step or trigger on another
   repo fails, saying to change it in Projects → Settings. The pipeline check reports it first: a
@@ -2905,7 +2984,7 @@ tiles; pick a tile to change it in the panel beside them:
   `owner/name#5`) in a schedule trigger's, action's or monitor's tool input that isn't in the
   project (a short name that matches one of its repos is fine, and values with `{…}` are skipped);
   and access levels that are too low: an AI Work git worktree needs **Branch**, `git-push` needs
-  **Push** in the repos of the git steps before it, and `delete_branch` (Push), `create_pr` and
+  **Push** and **Open pull requests** needs **Open PR** in the repos of the git steps before it, and `delete_branch` (Push), `create_pr` and
   `close_pr` (Open PR), `approve_pr` and `merge_pr` (Merge) need that level in their repo (the
   one in the input, or the project's only repo on that connection when the input names none; a
   templated one is skipped). A project with no boundary
@@ -2932,7 +3011,7 @@ tiles; pick a tile to change it in the panel beside them:
   projects that don't limit their accounts.
 - **Folders** (**+ Folder**, a full path): folders agent runs are given in place, never copied.
   **Read only** (the default) or **Read and write**. An agent run may change files only in its
-  own worktree and the folders marked **Read and write**. Its file tools can still read outside
+  own worktrees and the folders marked **Read and write**. Its file tools can still read outside
   the folders: the boundary limits changes, not reading.
 - **Services** (**+ Connection**): the connections its pipelines may use, including the ones its
   repos come from. A pipeline step or trigger using any other connection fails ("The project … can't
@@ -2959,11 +3038,13 @@ tiles; pick a tile to change it in the panel beside them:
     a folder per project inside it (`<folder>\<project id>\<item>-<step>`); when that isn't set,
     it is Night Shift's data folder. **Branches
     start with** (default `night-shift/`; a step's own **Branch prefix** wins). **At most open at
-    once**: more wait their turn ("Waiting for a worktree: …"). **Keep a failed item's worktree**:
+    once**: more wait their turn ("Waiting for a worktree: …"); an item that changes several repos
+    counts once. **Keep a failed item's worktree**:
     **Until I remove it** (the default), **Remove it at the next clean-up**, **1 day**, **7 days**
     or **30 days**; one with uncommitted changes is always kept. **Run after making one**: a setup
     command (for example `npm ci`) run once in each new worktree, with the project's variables,
-    before the agent starts; if it fails, the step fails and shows its output. **Try it: make a
+    before the agent starts (a repo with its own **Run after making a worktree** runs that instead,
+    and a repo an agent adds runs only its own); if it fails, the step fails and shows its output. **Try it: make a
     test worktree** (pick a **Repo to try**) makes one where the saved settings say, runs the
     setup, then removes it; no AI is used.
   - **Variables**: environment variables given to agent runs and the setup command (**Name**,

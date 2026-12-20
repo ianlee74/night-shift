@@ -5,7 +5,7 @@ sample:
   description: People ask the bot in Slack and new issues come in from GitHub. Jokes get a punchline; bugs and features are checked against what's already reported, then fixed now or put on the backlog. Every reply and every ticket waits for your OK.
   team: development
   order: 90
-  version: 1
+  version: 2
   advanced: true
   inputs:
     - id: slack
@@ -166,12 +166,10 @@ pipelines:
         y: 240
       - id: open-pr
         name: Open the PR
-        description: Opens a pull request in App A for the pushed branch, with the agent's summary of the change as its text.
+        description: Opens a pull request in App A (and in any other repo of the project the fix changed) for the pushed branch, with the agent's summary of the change as its text.
         kind: action
-        connector: "${github}"
-        tool: create_pr
-        input: { repo: "${app_a}", head: "{{branch}}", title: "{{title}}", body: "{{result}}" }
-        save: { pr: ref, pr_url: url }
+        function: open-prs
+        input: { title: "{{title}}", body: "{{result}}" }
         x: 1920
         y: 240
       - id: tell-pr
@@ -179,7 +177,7 @@ pipelines:
         description: Replies where the report came from with a link to the new pull request, so the reporter can follow the fix.
         kind: action
         function: reply-to-source
-        input: { text: "I'm on it: {{pr_url}}" }
+        input: { text: "I'm on it: {{pr_list}}" }
         x: 2160
         y: 240
       - id: ok-backlog

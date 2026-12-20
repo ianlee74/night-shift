@@ -138,7 +138,7 @@ describe("pipeline.upgrade", () => {
     const r = await t.call("pipeline.upgrade", { ids: ["sdlc-intent", "sdlc-reset"], answers: { "sdlc-reset": { github: "github" } } });
     expect(r.pipelines.map((x: any) => x.id)).toEqual(["sdlc-intent", "sdlc-reset"]);
     expect(t.s.getConfig("pipeline", "sdlc-intent")!.origin!.version).toBe(2);
-    expect(t.s.getConfig("pipeline", "sdlc-reset")!.origin!.version).toBe(2);
+    expect(t.s.getConfig("pipeline", "sdlc-reset")!.origin!.version).toBe(p.origin!.version + 1);
   });
 
   it("refuses a pipeline that doesn't know its sample, and points to New from latest", async () => {

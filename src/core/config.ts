@@ -35,6 +35,7 @@ export const ProjectWorkspace = z.object({
         access: z.enum(REPO_ACCESS).default("pr").describe("How far steps may go: read, branch (a worktree and local commits), push, pr (open pull requests) or merge."),
         path: z.string().optional().describe("Where the repo is checked out on this computer. Worktrees are made from it; without it, steps can't work on the code."),
         defaultBranch: z.string().optional().describe("The branch work starts from and pull requests go to. Left empty, the repo's default branch on its host."),
+        setup: z.string().optional().describe("A command run in each new worktree of this repo, instead of the project's setup command. The project's is run only for the repo an item starts in."),
       }),
     )
     .default([])

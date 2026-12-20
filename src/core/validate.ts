@@ -34,6 +34,9 @@ export const BUILT_IN_FUNCTIONS = {
   "reply-to-source": { kind: "action", title: "Reply to source", outputs: ["done"] },
   "react-to-source": { kind: "action", title: "React to source", outputs: ["done"] },
   "git-push": { kind: "action", title: "Push the AI work branch", outputs: ["done"] },
+  "open-prs": { kind: "action", title: "Open pull requests", outputs: ["done"] },
+  "watch-prs": { kind: "monitor", title: "Watch the pull requests", outputs: [] },
+  "close-prs": { kind: "action", title: "Close the pull requests", outputs: ["done"] },
   "mark-blocked": { kind: "action", title: "Mark blocked", outputs: ["blocked", "not blocked"] },
   "project-log": { kind: "action", title: "Write to the project log", outputs: ["done"] },
   "cancel-items-for-ref": { kind: "action", title: "Cancel other items for this reference", outputs: ["done"] },
@@ -148,10 +151,11 @@ export function writesOf(s: Step): string[] {
   if (s.kind === "build" && s.mode === "agent") {
     for (const f of ["result", "session", "workspace"]) out.add(f);
     if (s.workspace?.type === "repo") for (const f of ["repo", "scratch"]) out.add(f);
-    if (s.workspace?.type === "git") for (const f of ["branch", "base", "repo", "head", "worktree"]) out.add(f);
+    if (s.workspace?.type === "git") for (const f of ["branch", "base", "repo", "head", "worktree", "changed_repos"]) out.add(f);
   }
   if (s.kind === "ask" && s.questions) out.add("answers");
-  if (s.kind === "action" && s.function === "git-push") for (const f of ["branch", "head", "repo", "base"]) out.add(f);
+  if (s.kind === "action" && s.function === "git-push") for (const f of ["branch", "head", "repo", "base", "changed_repos"]) out.add(f);
+  if (s.kind === "action" && s.function === "open-prs") for (const f of ["prs", "pr", "pr_url", "pr_count", "pr_list"]) out.add(f);
   return [...out];
 }
 
@@ -291,6 +295,8 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         if (s.function) {
           if (!(s.function in BUILT_IN_FUNCTIONS) && !ctx.functions.has(s.function)) err(`"${s.name}" uses "${s.function}", which isn't installed.`, s.id);
           if (s.function === "reply-to-source") need(typeof s.input === "string" || (s.input && typeof (s.input as { text?: unknown }).text === "string"), "the text to reply with");
+          if (s.function === "open-prs") need(typeof (s.input as { title?: unknown } | undefined)?.title === "string" && (s.input as { title: string }).title.trim(), "the pull requests' title");
+          if (s.function === "close-prs") need(typeof (s.input as { branch?: unknown } | undefined)?.branch === "string" && (s.input as { branch: string }).branch.trim(), "the branch the pull requests are from");
           if (s.function === "project-log") {
             const inp = s.input as { text?: unknown; title?: unknown; level?: unknown } | undefined;
             need(typeof inp?.text === "string" && inp.text.trim(), "the text to write");
@@ -303,8 +309,13 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         }
         break;
       case "monitor":
-        need(s.connector, "a connection");
-        need(s.tool, "a read tool to check with");
+        if (s.function === "watch-prs") {
+          const named = typeof (s.input as { branch?: unknown } | undefined)?.branch === "string" && (s.input as { branch: string }).branch.trim();
+          if (!named && !p.steps.some((x) => x.function === "open-prs")) err(`"${s.name}" needs the branch the pull requests are from, or an Open pull requests step before it.`, s.id);
+        } else {
+          need(s.connector, "a connection");
+          need(s.tool, "a read tool to check with");
+        }
         need(s.rules.length, "rules that pick its outputs");
         break;
       case "ask":

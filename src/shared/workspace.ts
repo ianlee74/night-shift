@@ -2,7 +2,7 @@
 export type Access = "read" | "branch" | "push" | "pr" | "merge";
 
 export interface Workspace {
-  repos: { connector: string; repo: string; access: Access; path?: string; defaultBranch?: string }[];
+  repos: { connector: string; repo: string; access: Access; path?: string; defaultBranch?: string; setup?: string }[];
   folders: { path: string; write: boolean }[];
   connectors: string[];
   /** AI accounts the project's work may use. Empty: any. */

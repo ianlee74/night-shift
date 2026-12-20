@@ -42,9 +42,10 @@ export function writesOfStep(s: Step): string[] {
   if (s.kind === "build" && s.mode === "agent") {
     for (const f of ["result", "session", "workspace"]) out.add(f);
     if (s.workspace?.type === "repo") for (const f of ["repo", "scratch"]) out.add(f);
-    if (s.workspace?.type === "git") for (const f of ["branch", "base", "repo", "head", "worktree"]) out.add(f);
+    if (s.workspace?.type === "git") for (const f of ["branch", "base", "repo", "head", "worktree", "changed_repos"]) out.add(f);
   }
-  if (s.kind === "action" && s.function === "git-push") for (const f of ["branch", "head", "repo", "base"]) out.add(f);
+  if (s.kind === "action" && s.function === "git-push") for (const f of ["branch", "head", "repo", "base", "changed_repos"]) out.add(f);
+  if (s.kind === "action" && s.function === "open-prs") for (const f of ["prs", "pr", "pr_url", "pr_count", "pr_list"]) out.add(f);
   if (s.kind === "ask" && s.questions) out.add("answers");
   return [...out];
 }

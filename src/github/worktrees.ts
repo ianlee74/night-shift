@@ -28,12 +28,26 @@ export function safeBranch(b: string): boolean {
   return SAFE_BRANCH.test(b) && !b.includes("..") && !b.startsWith("-") && !b.endsWith(".lock");
 }
 
+/** Worktrees being made, by checkout: git locks the checkout's refs and config, so two at once can fail. */
+const making = new Map<string, Promise<unknown>>();
+
 /**
  * Adds a worktree at `dir`. With `branch`, checks out that existing remote branch (a PR's head).
  * With `newBranch`, makes that branch from the remote default branch. Otherwise detached at the
  * remote default branch.
  */
-export async function addWorktree(opts: {
+export async function addWorktree(opts: AddWorktree): Promise<Worktree & { existed?: boolean }> {
+  const key = path.resolve(opts.checkout).toLowerCase();
+  const mine = (making.get(key) ?? Promise.resolve()).catch(() => {}).then(() => add(opts));
+  making.set(key, mine);
+  try {
+    return await mine;
+  } finally {
+    if (making.get(key) === mine) making.delete(key);
+  }
+}
+
+export interface AddWorktree {
   checkout: string;
   dir: string;
   defaultBranch: string;
@@ -46,7 +60,9 @@ export async function addWorktree(opts: {
    */
   remoteBranch?: string;
   localBranch?: string;
-}): Promise<Worktree & { existed?: boolean }> {
+}
+
+async function add(opts: AddWorktree): Promise<Worktree & { existed?: boolean }> {
   for (const b of [opts.branch, opts.newBranch, opts.defaultBranch, opts.remoteBranch, opts.localBranch]) if (b !== undefined && !safeBranch(b)) throw new Error("unsafe branch name");
   const dir = path.resolve(opts.dir);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
@@ -70,7 +86,7 @@ export async function addWorktree(opts: {
   const args = opts.branch
     ? ["-C", opts.checkout, "worktree", "add", "-B", opts.branch, dir, `origin/${opts.branch}`]
     : opts.newBranch
-      ? ["-C", opts.checkout, "worktree", "add", "-B", opts.newBranch, dir, `origin/${opts.defaultBranch}`]
+      ? ["-C", opts.checkout, "worktree", "add", "--no-track", "-B", opts.newBranch, dir, `origin/${opts.defaultBranch}`]
       : ["-C", opts.checkout, "worktree", "add", "--detach", dir, `origin/${opts.defaultBranch}`];
   const add = await run("git", args, { timeoutMs: 180_000 });
   if (add.code !== 0) throw new Error(`git worktree add failed: ${add.stderr.trim().slice(0, 300)}`);

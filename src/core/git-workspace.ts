@@ -40,6 +40,8 @@ export interface GitWorkspace {
   local?: string;
   /** Where the worktree started: what "no change" is measured from on a shared branch. */
   start?: string;
+  /** The step that added it, when it isn't the repo its step starts in (see multi-repo.ts). */
+  step?: string;
 }
 
 /** A branch named by a template, e.g. `sdlc/issue-{{data.number}}`: each field must be a plain word or number, so outside text can't shape it. */
@@ -80,9 +82,9 @@ export function branchName(prefix: string, id: number, title: string): string {
 }
 
 /** Makes (or reuses) the item's worktree. */
-export async function prepareGitWorkspace(o: { info: RepoInfo; root: string; branch: string; existing: boolean; shared?: { local: string } }): Promise<GitWorkspace> {
+export async function prepareGitWorkspace(o: { info: RepoInfo; root: string; branch: string; existing: boolean; shared?: { local: string }; dir?: string }): Promise<GitWorkspace> {
   if (!o.info.path) throw new Error(`Set where ${o.info.repo} is checked out on this computer: its local checkout, on the repo in Projects → Settings`);
-  const dir = path.join(o.root, repoDirName(o.info.repo));
+  const dir = o.dir ?? path.join(o.root, repoDirName(o.info.repo));
   if (o.shared) {
     if (!fs.existsSync(dir)) await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, remoteBranch: o.branch, localBranch: o.shared.local });
     const start = (await git(dir, ["rev-parse", "HEAD"])).trim();

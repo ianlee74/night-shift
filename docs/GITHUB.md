@@ -278,11 +278,29 @@ works in a git worktree (`src/core/git-workspace.ts`):
   `git-push` merges in a remote that moved, removes the clean worktree to release the lease, and
   records either the branch delete (it created it) or an optional `night-shift:revert-pushed`
   undo of `from..head` (see SPEC.md, "Running").
+- **Other repos** (`src/core/multi-repo.ts`): an agent in a git worktree, in a project with other
+  repos and a pipeline with an `open-prs` step, may change those at `pr` access or more with a `path`. `repoSet` gives the run an `add_repo`
+  tool (through the bridge, beside `ask_advisor`) that makes a worktree next to the first one
+  (`addRepo`, one at a time per item) and saves it in the item's `$repos` state (`extra`:
+  `GitWorkspace[]`, each with the `step` that added it). Its branch is the item's, or for a shared one
+  `<branch>-<home repo>`, so it can't be the other repo's own issue's; the home branch's lease covers it.
+  `repoSetAccess` replaces `Edit(./**)`, which follows the agent's `cd`, with the full path of the
+  `<item>-<step>` folder, gives that folder as an added folder up front (so a worktree made mid-run
+  is in reach), and repeats the step's git rules as `git -C <worktree>`. Other repos' checkouts get
+  only `Read`, `git show` and `git log`, and are never added folders: there, after a `cd`, the plain
+  `git commit` rule would apply. A later agent step makes the worktrees again when a push removed them,
+  and on a shared branch a later item's makes one of each other repo with an open pull request for it.
+- **Their pull requests** (`src/core/item-prs.ts`): `open-prs` calls `create_pr` in each of
+  `changed_repos`, home last, and only the last says `Closes`. `watch-prs` (a monitor) finds them by branch
+  (`workRepos`: home `B`, others `B-<home repo>`, where the project gives `pr` or more), remembers them in the
+  step's `prs` state so one that merged still counts, and `nextPr` picks the one to act on: closed, then
+  needing something, then waiting, then the next to merge. `close-prs` closes them and deletes the branches.
+  All go through the gateway as the step, on each repo's own connection, so access and undo hold.
 - **The run** gets read, edit and git status/diff/log/add/commit by default, and is told to
   commit its work and never push. Read grants add connector tools, read only.
 - **After the run**, Night Shift commits whatever is left. Merge conflicts still in the worktree,
-  or no change at all, go to Needs you. Otherwise the item gets `branch`, `base`, `repo`, `head`,
-  `worktree`, `result` (the run's summary) and `session`.
+  or no change at all in any of the item's worktrees, go to Needs you. Otherwise the item gets `branch`,
+  `base`, `repo`, `head`, `worktree`, `changed_repos` (`{repo, branch, base, head, worktree}[]`), `result` (the run's summary) and `session`.
 - **No change:** the question quotes all the run said; a written answer resumes the run's
   session with it, and **Go on with no change** goes on as it is.
 - **Rework:** when the build is reached again (an Ask me's `changes` wired back to it), it resumes
@@ -294,6 +312,7 @@ works in a git worktree (`src/core/git-workspace.ts`):
   chat with it from an Ask me too), and Codex works in it, reading the checkout by path. Default
   tools add git status/diff/log/show/blame; the project's shell commands aren't added. The repo
   needs `read` access or more.
+- **Making worktrees** takes turns per checkout (`addWorktree`): git locks the checkout's config and refs.
 - **Clean-up:** the worktree is removed when the item is done or cancelled. One with uncommitted
   work is kept and noted on the timeline. The item's empty folders are removed too (including the
   emptied `<item>-<step>` folder); folders holding files stay.
@@ -305,15 +324,20 @@ works in a git worktree (`src/core/git-workspace.ts`):
   `merge`. Its `worktrees` settings choose where the
   worktree goes (`data`: the app's default worktree folder, `<folder>/<project id>`, set in
   Settings → App, else the data folder; `beside` the checkout; or a `folder`), the branch prefix, a setup
-  command run once in each new worktree, a cap on open worktrees, and how long a failed item's
+  command run once in each new worktree (a repo's own `setup` wins, and is the only one run for a
+  repo added with `add_repo`), a cap on items with open worktrees, and how long a failed item's
   worktree is kept.
 
 ## `git-push`
 
 An action with `function: git-push` pushes the branch of the latest git build in the item
 (or the build step named in its `config.step`). It never forces. A push that made the remote
-branch records it, so cancelling the item deletes the branch. It writes `branch`, `head`, `repo`
-and `base` for the steps after it, e.g. an action that calls `create_pr` with
+branch records it, so cancelling the item deletes the branch. It also pushes the item's branch in
+every repo added with `add_repo` that has commits, after checking `push` access to all of them; a push
+that fails leaves the pushed ones marked, and the next try pushes the rest. Shared branches are let go
+only once all are out, and an added repo with no commits loses its worktree. It writes `branch`, `head`,
+`repo`, `base` (the home repo's, or the first pushed one's when home has no branch on the remote) and
+`changed_repos` for the steps after it, e.g. `open-prs`, or an action that calls `create_pr` with
 `head: "{{branch}}"`.
 
 A branch with no commits that `origin/<base>` doesn't have (the build was told **Go on with no
@@ -349,7 +373,7 @@ use GitHub: `issue-to-pr` and `ask-the-bot`; `stuck-prs` works with GitHub or Az
 - **`ask-the-bot`:** Slack questions and new GitHub issues (`{label: needs-triage}`). An AI triage with a
   read grant on GitHub checks App A reports against open issues and rates their severity. Severe
   ones are fixed now: an agent build in a git worktree, an Ask me "Check it" with the build's
-  session (`changes` goes back to the build), `git-push`, `create_pr`, then a reply to the source.
+  session (`changes` goes back to the build), `git-push`, `open-prs`, then a reply to the source.
   The rest go to the backlog with `create_issue`. A duplicate from GitHub gets a comment on the
   original and is closed.
 - **`stuck-prs`:** a schedule trigger at 9:00 on weekdays calls `list_prs`, keeps PRs whose

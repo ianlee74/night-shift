@@ -5,7 +5,7 @@ sample:
   description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1."
   team: development
   order: 74
-  version: 1
+  version: 2
   group: sdlc
   inputs:
     - id: github
@@ -27,7 +27,7 @@ sample:
 pipelines:
   - id: sdlc-reset
     name: SDLC Reset
-    description: "Issues labelled sdlc:reset: cancels every open item for the issue in this project (each with its own undo), closes its PR, deletes sdlc/issue-<n>, clears the stage and lock labels (review:* labels stay) and sends it back to SDLC 1 with its starting label."
+    description: "Issues labelled sdlc:reset: cancels every open item for the issue in this project (each with its own undo), closes its PRs and deletes their branches (sdlc/issue-<n>) in every repo the change is in, clears the stage and lock labels (review:* labels stay) and sends it back to SDLC 1 with its starting label."
     requirements:
       - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
       - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
@@ -44,7 +44,7 @@ pipelines:
         connector: ${github}
         query: { search: 'repo:${repo} is:issue is:open label:"sdlc:reset"', sort: priority }
         x: 0
-        y: 225
+        y: 242
     steps:
       - id: cancel
         name: Cancel its items
@@ -52,38 +52,15 @@ pipelines:
         description: Cancels this issue's other open items in the project, and waits until their undo has finished.
         function: cancel-items-for-ref
         x: 280
-        y: 225
-      - id: find-pr
-        name: Find the PR
+        y: 242
+      - id: close-prs
+        name: Close the PRs
         kind: action
-        description: Finds a PR still open from sdlc/issue-<n> (cancelling may already have closed it).
-        rules:
-          - { if: not result.number, then: no pr }
-        outputs: [ no pr ]
-        connector: ${github}
-        tool: find_pr
-        input: { repo: "{{data.repo}}", branch: "sdlc/issue-{{data.number}}" }
-        save: { pr: ref }
+        description: Closes the pull requests still open from sdlc/issue-<n>, and from its branches in the project's other repos, and deletes the branches (commits stay reachable from the closed PRs). Already gone is fine.
+        function: close-prs
+        input: { repo: "{{data.repo}}", branch: "sdlc/issue-{{data.number}}", comment: "Reset: starting over.", deleteBranches: true }
         x: 615
-        y: 237
-      - id: close-pr
-        name: Close the PR
-        kind: action
-        description: Closes the issue's pull request without merging it, with a comment that the work is starting over.
-        connector: ${github}
-        tool: close_pr
-        input: { ref: "{{pr}}", comment: "Reset: starting over." }
-        x: 950
-        y: 290
-      - id: delete-branch
-        name: Delete the branch
-        kind: action
-        description: Deletes sdlc/issue-<n> (no force push; its commits stay reachable from the closed PR). Already gone is fine.
-        connector: ${github}
-        tool: delete_branch
-        input: { repo: "{{data.repo}}", branch: "sdlc/issue-{{data.number}}" }
-        x: 1285
-        y: 279
+        y: 242
       - id: clear-1
         name: Remove stage:intent-ready
         kind: action
@@ -91,8 +68,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:intent-ready }
-        x: 1565
-        y: 504
+        x: 895
+        y: 0
       - id: clear-2
         name: Remove stage:spec-ready
         kind: action
@@ -100,8 +77,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:spec-ready }
-        x: 1565
-        y: 0
+        x: 895
+        y: 126
       - id: clear-3
         name: Remove stage:built
         kind: action
@@ -109,8 +86,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:built }
-        x: 1565
-        y: 126
+        x: 895
+        y: 252
       - id: clear-4
         name: Remove sdlc:running
         kind: action
@@ -118,8 +95,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
-        x: 1565
-        y: 378
+        x: 895
+        y: 504
       - id: clear-5
         name: Remove sdlc:needs-you
         kind: action
@@ -127,8 +104,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:needs-you }
-        x: 1565
-        y: 252
+        x: 895
+        y: 378
       - id: say-reset
         name: Say it was reset
         kind: action
@@ -137,9 +114,9 @@ pipelines:
         tool: comment
         input:
           ref: "{{ref}}"
-          body: "Reset: the pipelines' work on this issue was cancelled, its pull request closed and its branch deleted. It starts again at triage. Review labels (`review:*`) are kept."
-        x: 2180
-        y: 220
+          body: "Reset: the pipelines' work on this issue was cancelled, its pull requests closed and their branches deleted. It starts again at triage. Review labels (`review:*`) are kept."
+        x: 1510
+        y: 252
       - id: unreset
         name: Remove sdlc:reset
         kind: action
@@ -147,8 +124,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:reset }
-        x: 2515
-        y: 206
+        x: 1845
+        y: 252
       - id: retriage
         name: Add the starting label
         kind: action
@@ -158,8 +135,8 @@ pipelines:
         input:
           ref: "{{ref}}"
           labels: [ "${label}" ]
-        x: 2850
-        y: 199
+        x: 2180
+        y: 252
       - id: fail-label
         name: Needs you
         kind: action
@@ -189,26 +166,21 @@ pipelines:
         name: Join
         kind: join
         description: Waits until all five stage, needs-you, and running label removals finish, then passes the reset issue on to the announcement step.
-        x: 1900
-        y: 238
+        x: 1230
+        y: 252
     edges:
       - { from: issues, to: cancel }
-      - { from: cancel, output: done, to: find-pr }
-      - { from: find-pr, output: done, to: close-pr }
-      - { from: find-pr, output: no pr, to: delete-branch }
-      - { from: close-pr, output: done, to: delete-branch }
-      - { from: delete-branch, output: done, to: clear-1 }
-      - { from: delete-branch, output: error, to: clear-1 }
-      - { from: delete-branch, output: error, to: clear-2 }
-      - { from: delete-branch, output: error, to: clear-3 }
-      - { from: delete-branch, output: error, to: clear-4 }
-      - { from: delete-branch, output: error, to: clear-5 }
+      - { from: cancel, output: done, to: close-prs }
+      - { from: close-prs, output: done, to: clear-1 }
+      - { from: close-prs, output: error, to: clear-1 }
+      - { from: close-prs, output: error, to: clear-2 }
+      - { from: close-prs, output: error, to: clear-3 }
+      - { from: close-prs, output: error, to: clear-4 }
+      - { from: close-prs, output: error, to: clear-5 }
       - { from: say-reset, output: done, to: unreset }
       - { from: unreset, output: done, to: retriage }
       - { from: fail-label, output: done, to: fail-ask }
       - { from: cancel, output: error, to: sub }
-      - { from: find-pr, output: error, to: sub }
-      - { from: close-pr, output: error, to: sub }
       - { from: clear-1, output: error, to: sub }
       - { from: clear-2, output: error, to: sub }
       - { from: clear-3, output: error, to: sub }
@@ -218,14 +190,14 @@ pipelines:
       - { from: unreset, output: error, to: sub }
       - { from: retriage, output: error, to: sub }
       - { from: sub, to: fail-label }
-      - { from: delete-branch, output: done, to: clear-2 }
+      - { from: close-prs, output: done, to: clear-2 }
       - { from: clear-1, output: done, to: join }
-      - { from: delete-branch, output: done, to: clear-3 }
+      - { from: close-prs, output: done, to: clear-3 }
       - { from: clear-2, output: done, to: join }
       - { from: clear-3, output: done, to: join }
-      - { from: delete-branch, output: done, to: clear-5 }
+      - { from: close-prs, output: done, to: clear-5 }
       - { from: clear-5, output: done, to: join }
-      - { from: delete-branch, output: done, to: clear-4 }
+      - { from: close-prs, output: done, to: clear-4 }
       - { from: clear-4, output: done, to: join }
       - { from: join, output: done, to: say-reset }
     maxItems: 2
