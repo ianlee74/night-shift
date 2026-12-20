@@ -230,6 +230,7 @@ section { padding: 56px 0; }
 .sdocs { max-width: 860px; }
 .sdocs li { margin: 6px 0; }
 .sdocs td:first-child { white-space: nowrap; }
+.label-pill { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 0.88em; font-weight: 600; white-space: nowrap; }
 .process { --sd-ink: var(--text); --sd-muted: var(--muted); --sd-box: var(--card); --sd-line: var(--line); --sd-bg: var(--bg-solid); --sd-red: #ff7b72; width: min(1440px, 100vw - 40px); position: relative; left: 50%; transform: translateX(-50%); }
 :root[data-theme="light"] .process { --sd-red: #b60205; }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .process { --sd-red: #b60205; } }

@@ -775,6 +775,9 @@ samples whose `sample.group` names the file (at least two). The SDLC set is the 
 `example.add` and `pipeline.copy` save the pipeline with `unreviewed: true`; `pipeline.overview`
 passes it on, the Pipelines rows and the canvas show **Not reviewed**, and `pipeline.mark-reviewed`
 removes it. It is only a reminder: nothing checks it before Start.
+`pipeline.docs` returns the documentation for a pipeline's canvas (`docsFor`, `src/core/samples.ts`): its
+sample's, or that of the sample's group. Nothing records which sample a pipeline came from; `sampleOf` finds
+the one with the largest share of its steps (id and kind) still there, at least half.
 `example.list` returns each sample's `codeHost` (`SampleCodeHostNeed[]`: `kind`, `name`, `connection`,
 `description`, `usedBy`, `setting?`), worked out once per sample by `sampleRequirements`
 (`src/core/sample-requirements.ts`): the sample is filled with stand-ins (connection inputs by their

@@ -36,8 +36,8 @@ fuller text on the sample's own page.
 ## Documentation
 
 A sample or group can have documentation: `samples/docs/<id>.md`, with the sample's or group's id. The
-app opens it from **Documentation** on its page (Pipelines → New pipeline → Start from a sample), and the
-website shows it on the sample's own page. `npm run samples` bundles it.
+app opens it from **Documentation** on its page (Pipelines → New pipeline → Start from a sample) and on
+the canvas of pipelines made from it, and the website shows it on the sample's own page. `npm run samples` bundles it.
 
 `samples/docs/sdlc.md` is the pattern to follow. Write for someone deciding whether to use the sample,
 then setting it up, with these sections (leave out any that has nothing to say):
@@ -57,7 +57,8 @@ web addresses.
 SDLC one (`src/shared/sdlc-diagram.ts`) reads the labels, their colors and the review holds from the
 pipelines; the words in its boxes are written there, each box naming the steps it stands for.
 `test/sample-docs.test.ts` fails when a step is in no box, a box names a step that is gone, or a label
-change isn't shown. When you change an SDLC pipeline, update its boxes and `samples/docs/sdlc.md` in the
+change isn't shown. A drawing that lists its `labels` also gets them shown as colored pills wherever the
+documentation's tables have them as code. When you change an SDLC pipeline, update its boxes and `samples/docs/sdlc.md` in the
 same change, also when only what a step does has changed, which no test can see.
 
 ## Rules

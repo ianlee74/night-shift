@@ -540,7 +540,8 @@ The starting points:
   - **Documentation** opens the full documentation in a window, on the page of a group or sample
     that has it. The SDLC set has it now (from its group's page or any of its five samples), with a
     drawing of the whole process: what each pipeline does, which labels it adds and removes, and when
-    each label is on the issue. The same documentation is on the website's **Samples** page.
+    each label is on the issue. The labels table shows each label in its color. The same documentation is on the website's **Samples** page, and on
+    the canvas of a pipeline made from the sample (see [Documentation](#documentation)).
 
   The list marks what's in the cart (**✓ In cart**) and what needs setting up first (**Needs
   setting up**), and the bottom bar says how many are in the cart. **Next: set up N pipelines**.
@@ -987,6 +988,15 @@ unsaved changes it checks the draft and says "Checking your unsaved changes."
   that owner/repo doesn't have." with **Setup…** and **Dismiss**. **Dismiss** hides it until the
   canvas is next opened. After **Mark reviewed**, opening it doesn't check (Start and closing
   **Setup…** still do). A failed check shows nothing. It never stops Start, Save or an import.
+
+#### Documentation
+
+**Documentation** (between **Versions…** and **File…**) shows on a pipeline made from a sample that has
+documentation; for now, that is the five SDLC samples. It opens the same window as on the sample's page
+in **New pipeline**. It describes the sample as it comes with Night Shift, not changes you made to your
+pipeline. Night Shift recognizes the sample by the pipeline's steps, so pipelines you added
+earlier, renamed, copied or imported have the button too. It goes away once fewer than half of the
+sample's steps are left (a step whose id you changed counts as gone).
 
 #### File
 

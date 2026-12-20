@@ -4,7 +4,7 @@ import { SAMPLE_DIAGRAMS } from "../../../shared/sample-diagrams";
 import { Modal } from "../../components";
 import { Markdown } from "../../Markdown";
 
-/** **Documentation** on a sample's or group's page: opens its documentation, with its drawing if it has one, in a dialog. */
+/** **Documentation** on a sample's or group's page, and on the canvas of a pipeline made from one: opens its documentation, with its drawing if it has one, in a dialog. */
 export function DocsButton({ id, title, docs, yamls }: { id: string; title: string; docs?: string; yamls: string[] }) {
   const [open, setOpen] = useState(false);
   if (!docs) return null;
@@ -20,7 +20,10 @@ export function DocsButton({ id, title, docs, yamls }: { id: string; title: stri
 
 function SampleDocs({ id, title, docs, yamls, onClose }: { id: string; title: string; docs: string; yamls: string[]; onClose(): void }) {
   const diagram = SAMPLE_DIAGRAMS[id];
-  const svg = useMemo(() => diagram?.draw(yamls.map((y) => parse(y))), [diagram, yamls]);
+  const { svg, pills } = useMemo(() => {
+    const files = yamls.map((y) => parse(y));
+    return { svg: diagram?.draw(files), pills: diagram?.labels?.(files) };
+  }, [diagram, yamls]);
   return (
     <Modal title={title} onClose={onClose} full>
       {diagram && svg && (
@@ -32,7 +35,7 @@ function SampleDocs({ id, title, docs, yamls, onClose }: { id: string; title: st
         </section>
       )}
       <div className="sample-docs">
-        <Markdown text={docs} />
+        <Markdown text={docs} pills={pills} />
       </div>
     </Modal>
   );

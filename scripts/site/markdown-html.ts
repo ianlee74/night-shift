@@ -1,4 +1,5 @@
 import { inlineTokens, type Block, type Inline } from "../../src/shared/markdown.js";
+import type { LabelPills } from "../../src/shared/sample-diagrams.js";
 import { esc } from "./html.js";
 
 /**
@@ -8,17 +9,22 @@ import { esc } from "./html.js";
  */
 export interface RenderOpts {
   link: (href: string) => string;
+  /** Names shown as colored labels where a table has them as code. */
+  pills?: LabelPills;
 }
 
-export function inline(text: string, o: RenderOpts): string {
+export function inline(text: string, o: RenderOpts, pills?: LabelPills): string {
   const html = (ts: Inline[]): string =>
     ts
       .map((t) => {
         switch (t.t) {
           case "text":
             return esc(t.text);
-          case "code":
+          case "code": {
+            const p = pills?.get(t.text);
+            if (p) return `<span class="label-pill" style="background:${esc(p.background)};color:${esc(p.color)}">${esc(t.text)}</span>`;
             return `<code>${esc(t.text)}</code>`;
+          }
           case "strong":
             return `<strong>${html(t.children)}</strong>`;
           case "em":
@@ -52,7 +58,7 @@ export function renderBlocks(blocks: Block[], o: RenderOpts): string {
           return `<${tag}>${b.items.map((i) => `<li${i.task === undefined ? "" : ' class="task"'}>${i.task === undefined ? "" : `<input type="checkbox" disabled${i.task ? " checked" : ""}> `}${inline(i.text, o)}${renderBlocks(i.children, o)}</li>`).join("")}</${tag}>`;
         }
         case "table":
-          return `<div class="scroll" tabindex="0"><table><thead><tr>${b.head.map((c) => `<th scope="col">${inline(c, o)}</th>`).join("")}</tr></thead><tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c, o)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+          return `<div class="scroll" tabindex="0"><table><thead><tr>${b.head.map((c) => `<th scope="col">${inline(c, o)}</th>`).join("")}</tr></thead><tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c, o, o.pills)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
         case "quote":
           return `<blockquote>${renderBlocks(b.blocks, o)}</blockquote>`;
         case "hr":

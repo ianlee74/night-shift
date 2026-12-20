@@ -9,6 +9,8 @@ import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
 import { LiveSummary } from "./pipeline/LiveSummary";
 import { drainLabel, drainTitle } from "./pipeline/drain";
 import { ToolPanel } from "./pipeline/AddTools";
+import { DocsButton } from "./pipeline/SampleDocs";
+import type { SampleDocsInfo } from "../../shared/samples";
 import { Versions } from "./pipeline/Versions";
 import { Setup, missingNotice, type RequirementsResult } from "./pipeline/Setup";
 import { checkOnOpen } from "./pipeline/setup-notice";
@@ -77,6 +79,7 @@ function useModules() {
 function Canvas({ id, onBack, check }: { id: string; onBack(): void; check?: boolean }) {
   const saved = useCall<Pipeline>("pipeline.show", { id }, ["config.changed"]);
   const live = useCall<Live>("pipeline.live", { id }, ["work.changed", "branch.changed", "needs.changed", "config.changed", "app.ready", "trigger.checked", "app.paused"], 15_000);
+  const docs = useCall<SampleDocsInfo | null>("pipeline.docs", { id }, ["config.changed"]);
   const connectors = useCall<Connector[]>("connector.list", {}, ["config.changed"]);
   const functions = useCall<FunctionInfo[]>("function.list", {}, ["config.changed"]);
   const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
@@ -308,6 +311,7 @@ function Canvas({ id, onBack, check }: { id: string; onBack(): void; check?: boo
         <button onClick={() => setModal("versions")} data-testid="open-versions">
           Versions…
         </button>
+        {docs.data && <DocsButton {...docs.data} />}
         <button onClick={() => setModal("file")}>File…</button>
         <button className="ghost" onClick={() => setModal("delete")}>
           Delete…

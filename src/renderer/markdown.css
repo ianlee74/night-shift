@@ -59,6 +59,15 @@
   padding: 1px 4px;
   border-radius: 3px;
 }
+/* A label in its own color (a sample's documentation). */
+.md-pill {
+  display: inline-block;
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-size: 0.88em;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .md pre.md-code {
   background: var(--raised);
   border: 1px solid var(--border);

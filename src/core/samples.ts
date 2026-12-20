@@ -1,6 +1,6 @@
 import path from "node:path";
 import { parse } from "yaml";
-import { SAMPLE_TEAMS, type SampleGroup, type SampleInput, type SampleTeam } from "../shared/samples.js";
+import { SAMPLE_TEAMS, type SampleDocsInfo, type SampleGroup, type SampleInput, type SampleTeam } from "../shared/samples.js";
 import { SAMPLE_DOC_FILES, SAMPLE_FILES, SAMPLE_GROUP_FILES } from "./samples.generated.js";
 import { FILE_FORMAT } from "./template-upgrade.js";
 
@@ -153,6 +153,33 @@ export function parseGroups(files: { id: string; text: string }[], samples: Pick
 export const SAMPLE_GROUPS: SampleGroup[] = parseGroups(SAMPLE_GROUP_FILES, SAMPLES).map(withDocs);
 
 for (const d of SAMPLE_DOC_FILES) if (![...SAMPLES, ...SAMPLE_GROUPS].some((x) => x.id === d.id)) throw new Error(`samples/docs/${d.id}.md: no sample or group has the id "${d.id}"`);
+
+/** How much of a sample's steps a pipeline must still have to count as made from it. The closest sample wins. */
+const SAME_SAMPLE = 0.5;
+
+/**
+ * The sample a pipeline was made from, told by its steps (their ids and kinds), so renamed, edited,
+ * copied and imported pipelines are recognized too; undefined when it has too few of any sample's steps.
+ */
+export function sampleOf(p: { steps: { id: string; kind: string }[] }): Sample | undefined {
+  const has = new Set(p.steps.map((s) => `${s.kind}:${s.id}`));
+  let best: { sample: Sample; share: number } | undefined;
+  for (const sample of SAMPLES) {
+    const own = stepsOf(sample.doc);
+    const share = own.filter((s) => has.has(`${s.kind}:${s.id}`)).length / own.length;
+    if (share >= SAME_SAMPLE && share > (best?.share ?? 0)) best = { sample, share };
+  }
+  return best?.sample;
+}
+
+/** The documentation that goes with a pipeline: its sample's own, or that of the group the sample is in. */
+export function docsFor(p: { steps: { id: string; kind: string }[] }): SampleDocsInfo | null {
+  const sample = sampleOf(p);
+  if (!sample) return null;
+  if (sample.docs) return { id: sample.id, title: sample.title, docs: sample.docs, yamls: [sample.yaml] };
+  const group = SAMPLE_GROUPS.find((g) => g.id === sample.group);
+  return group?.docs ? { id: group.id, title: group.title, docs: group.docs, yamls: group.members.map((m) => SAMPLES.find((s) => s.id === m)!.yaml) } : null;
+}
 
 const CHANNEL = /^(#[^\s#]+|[CGD][A-Z0-9]{6,})$/;
 const REPO = /^[^/\\\s]+\/[^/\\\s]+$/;
