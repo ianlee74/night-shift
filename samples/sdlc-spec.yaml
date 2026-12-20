@@ -5,7 +5,7 @@ sample:
   description: Step 2 of the SDLC set. Issues at stage:intent-ready are closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
   team: development
   order: 71
-  version: 1
+  version: 2
   group: sdlc
   inputs:
     - id: github
@@ -105,6 +105,8 @@ pipelines:
           - spec.md: YAML frontmatter (issue: {{data.number}}, type: Bug or Feature, risk: low, medium or high, files_touched: a list of paths), then goal, scope and non-goals, behaviour, edge cases, the tests that prove it, and risks.
           - plan.md: numbered steps in the order to build them, each naming the files it changes and how to check it.
           - design.md: only for user interface changes: the screens and states, labels as the UI will show them, and what changes in the user docs.
+
+          The build can change the project's other repos as well as this one. If the change belongs in another of them, in part or in whole, say so in the spec, and name the repo of each file there, in files_touched and in the plan. The files above still go here.
 
           Change no other file. Then git add docs/specs/{{data.number}} and git commit with a message like "Spec for #{{data.number}}: <title>".
 

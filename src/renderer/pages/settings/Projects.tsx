@@ -490,10 +490,11 @@ function Level({ access }: { access: Access }) {
 }
 
 /** A repo entry without empty settings. */
-function clean<T extends { path?: string; defaultBranch?: string }>(r: T): T {
+function clean<T extends { path?: string; defaultBranch?: string; setup?: string }>(r: T): T {
   const out = { ...r };
   if (!out.path?.trim()) delete out.path;
   if (!out.defaultBranch?.trim()) delete out.defaultBranch;
+  if (!out.setup?.trim()) delete out.setup;
   return out;
 }
 
@@ -826,6 +827,9 @@ function Panel(props: { pick: Pick; p: Project; ws: Workspace; accounts: Account
         <Field label="Base branch" help="Work starts from it and pull requests go to it. Empty: the repo's default branch on its host.">
           <input className="mono" value={r.defaultBranch ?? ""} placeholder="the repo's default" onChange={(e) => put({ defaultBranch: e.target.value })} />
         </Field>
+        <Field label="Run after making a worktree" help="A setup command for this repo, used instead of the project's. Empty: the project's runs when work starts in this repo, and nothing when an agent adds it to work that started in another.">
+          <input className="mono" value={r.setup ?? ""} placeholder="e.g. npm ci" onChange={(e) => put({ setup: e.target.value })} data-testid="repo-setup" />
+        </Field>
         {i === 0 && ws.repos.length > 1 && <span className="small dim">The first repo is the one steps use when they name none.</span>}
         {i > 0 && (
           <button className="link small" style={{ alignSelf: "start" }} onClick={() => set({ repos: [r, ...ws.repos.filter((_, j) => j !== i)] })}>
@@ -1086,7 +1090,7 @@ function Worktrees(props: { p: Project; ws: Workspace; set(w: Partial<Workspace>
         <Field label="Branches start with" help="A step's own prefix wins.">
           <input className="mono" value={wt.branchPrefix ?? ""} placeholder="night-shift/" onChange={(e) => put({ branchPrefix: e.target.value || undefined })} />
         </Field>
-        <Field label="At most open at once" help="More wait their turn.">
+        <Field label="At most open at once" help="More wait their turn. An item that changes several repos counts once.">
           <input className="mono" inputMode="numeric" value={wt.max ?? ""} placeholder="no limit" onChange={(e) => put({ max: Number(e.target.value) > 0 ? Math.floor(Number(e.target.value)) : undefined })} />
         </Field>
       </div>

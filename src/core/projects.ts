@@ -137,6 +137,12 @@ export function runEnv(p: ProjectConfig | undefined, secrets: Record<string, str
   return p?.workspace ? { ...p.workspace.env, ...secrets } : {};
 }
 
+/** The command run in a new worktree of one of the project's repos: the repo's own, else the project's. */
+export function setupOf(p: ProjectConfig | undefined, connector: string | undefined, repo: string): string | undefined {
+  const own = p?.workspace?.repos.find((r) => same(r.repo, repo) && (!connector || r.connector === connector))?.setup?.trim();
+  return own || p?.workspace?.worktrees.setup?.trim() || undefined;
+}
+
 export interface SetupResult {
   ok: boolean;
   output: string;
@@ -205,7 +211,7 @@ export function preview(p: ProjectConfig, home: string, repo: PreviewRepo | null
   return {
     cwd: repo ? path.join(root, repo.repo.slice(repo.repo.indexOf("/") + 1)) : root,
     branch: repo ? `${prefix}<item>-<title> from ${repo.defaultBranch}` : null,
-    setup: ws?.worktrees.setup ?? null,
+    setup: (repo ? setupOf(p, repo.connector, repo.repo) : ws?.worktrees.setup) ?? null,
     write: ["the worktree", ...folders.filter((f) => f.write).map((f) => f.path)],
     read: folders.filter((f) => !f.write).map((f) => f.path),
     env: [...Object.keys(ws?.env ?? {}).map((k) => `${k}=${ws!.env[k]}`), ...secretNames.map((k) => `${k}=•••• (secret)`)],

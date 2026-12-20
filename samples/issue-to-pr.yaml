@@ -5,7 +5,7 @@ sample:
   description: Labelled GitHub issues are built by an AI agent in its own worktree. You check the change, then it is pushed and a pull request is opened.
   team: development
   order: 50
-  version: 1
+  version: 2
   inputs:
     - id: github
       kind: connection
@@ -66,12 +66,10 @@ pipelines:
         y: -60
       - id: open-pr
         name: Open the PR
-        description: Opens a pull request from the pushed branch that closes the issue when it is merged, with the agent's summary as its text.
+        description: Opens a pull request from the pushed branch that closes the issue when it is merged, with the agent's summary as its text. If the change spans several of the project's repos, opens one in each.
         kind: action
-        connector: "${github}"
-        tool: create_pr
-        input: { repo: "${repo}", head: "{{branch}}", title: "{{title}}", body: "{{result}}\n\nCloses {{url}}" }
-        save: { pr_url: url }
+        function: open-prs
+        input: { title: "{{title}}", body: "{{result}}", closes: "{{ref}}" }
         x: 960
         y: -60
       - id: tell
@@ -79,7 +77,7 @@ pipelines:
         description: Comments on the original issue with a link to the new pull request, so whoever filed it can follow the change.
         kind: action
         function: reply-to-source
-        input: { text: "Opened {{pr_url}}" }
+        input: { text: "Opened {{pr_list}}" }
         x: 1200
         y: -60
     requirements:

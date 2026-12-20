@@ -381,10 +381,10 @@ describe("sample groups (#274)", () => {
     expect(sdlc.guide).toMatch(/SDLC 1/);
   });
 
-  it("SDLC Reset clears every stage and lock label, even when the branch can't be deleted", () => {
+  it("SDLC Reset clears every stage and lock label, even when the pull requests can't be closed", () => {
     const { steps, edges } = (parse(fs.readFileSync(path.join(dir, "sdlc-reset.yaml"), "utf8")) as any).pipelines[0];
     for (const output of ["done", "error"]) {
-      const next = edges.filter((e: any) => e.from === "delete-branch" && e.output === output).map((e: any) => steps.find((s: any) => s.id === e.to));
+      const next = edges.filter((e: any) => e.from === "close-prs" && e.output === output).map((e: any) => steps.find((s: any) => s.id === e.to));
       expect(next.map((s: any) => s.input.label).sort(), output).toEqual(["sdlc:needs-you", "sdlc:running", "stage:built", "stage:intent-ready", "stage:spec-ready"]);
     }
   });

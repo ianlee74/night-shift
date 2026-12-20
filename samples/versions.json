@@ -1,7 +1,7 @@
 {
   "ask-the-bot": {
-    "version": 1,
-    "hash": "3c9e20d793623b32"
+    "version": 2,
+    "hash": "2ba096eb9e8bd9ee"
   },
   "folder-organizer": {
     "version": 1,
@@ -12,32 +12,32 @@
     "hash": "2e008271ac20d8bc"
   },
   "issue-to-pr": {
-    "version": 1,
-    "hash": "0684103c0987c062"
+    "version": 2,
+    "hash": "ae7abb2576af824e"
   },
   "request-routing": {
     "version": 1,
     "hash": "118a51983b096e23"
   },
   "sdlc-build": {
-    "version": 1,
-    "hash": "fdbb23112547fb55"
+    "version": 2,
+    "hash": "7f35d2e2e7c72830"
   },
   "sdlc-intent": {
     "version": 1,
     "hash": "4dfea4bd4b569d2a"
   },
   "sdlc-mergeable": {
-    "version": 1,
-    "hash": "375d3716902496ce"
+    "version": 2,
+    "hash": "24690b1d92ef2151"
   },
   "sdlc-reset": {
-    "version": 1,
-    "hash": "dbd125f63949b252"
+    "version": 2,
+    "hash": "3af4b80a31fc23e2"
   },
   "sdlc-spec": {
-    "version": 1,
-    "hash": "2b2f4f53687732ff"
+    "version": 2,
+    "hash": "9e5f0fbf2c935806"
   },
   "stuck-prs": {
     "version": 1,

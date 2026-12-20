@@ -1,17 +1,23 @@
 ## What you get
 
-You write a GitHub issue. The pipelines work out what it asks for, write a spec, build it, open the pull request and merge it, and ask you only when they are stuck or need a decision. Everything happens on one branch, `sdlc/issue-<n>`, and in one pull request per issue.
+You write a GitHub issue. The pipelines work out what it asks for, write a spec, build it, open the pull request and merge it, and ask you only when they are stuck or need a decision. Everything happens on one branch, `sdlc/issue-<n>`, and in one pull request per issue. If the change also belongs in other repos of the project, each of those gets a branch and a pull request too.
 
-It suits a repo whose tests you trust, because passing checks are what let a change merge. To look at more before it merges, add one of the review labels below. To stop after a written intent, add SDLC 1 on its own.
+It suits a repo whose tests you trust, because passing checks are what let a change merge. A pull request that has had no checks at all for 10 minutes merges too. To look at more before it merges, add one of the review labels below. To stop after a written intent, add SDLC 1 on its own.
 
 ## How an issue moves
 
 1. **SDLC 1 Intent (triage)** reads the issue and the code, changing nothing. It posts what is asked and why as a comment, and sets the issue type to Bug or Feature.
 2. **SDLC 2 Spec and plan** decides whether to go on. It closes an issue that needs no change, links the issues that block it and waits, or writes a spec and plan under `docs/specs/<n>/` and opens a draft pull request. If it isn't sure a change is needed, it asks you.
-3. **SDLC 3 Build** follows the plan on the same branch, with tests. It writes a short decision record in `docs/decisions/`, removes the spec, marks the pull request ready and turns on auto-merge.
+3. **SDLC 3 Build** follows the plan on the same branch, with tests. It writes a short decision record in `docs/decisions/`, removes the spec, marks the pull request ready and turns on auto-merge. If it changed other repos, it opens a pull request in each and leaves auto-merge off.
 4. **SDLC 4 Keep PRs mergeable** follows the pull request until it merges. It brings the branch up to date, resolves conflicts and fixes failing checks, with three tries at each before it asks you. After the merge it looks at the base branch's checks.
 
-**SDLC Reset** works from any stage. It cancels the work on the issue, closes the pull request, deletes the branch, clears the labels and sends the issue back to SDLC 1.
+### When a change needs several repos
+
+An issue is filed in one repo, but its fix may belong in another, or in both. SDLC 3 changes whichever of the project's repos it has to, without asking: the project's list of repos is your approval. In the other repos the branch is named after the issue's repo too, such as `sdlc/issue-12-my-game`.
+
+SDLC 4 then follows all the pull requests together. It merges none until every one of them can merge, then merges the other repos' first and the issue's own last, which closes the issue. If one is closed, or a later one can't merge after another has, it stops and asks you, and says which have merged. Nothing is reverted. Only the issue's own repo has its base branch checked after the merge.
+
+**SDLC Reset** works from any stage. It cancels the work on the issue, closes the pull requests, deletes their branches, clears the labels and sends the issue back to SDLC 1.
 
 ## Labels
 
@@ -43,14 +49,17 @@ Each question waits in **Needs you** and is also a comment on the issue. Answer 
 - SDLC 2 isn't sure a change is needed (this one adds no label);
 - SDLC 3 or 4 finds no open pull request;
 - SDLC 4 has used its three tries;
+- one of several pull requests is closed without merging while the others wait or have merged;
 - the base branch's checks fail after a merge. Nothing is reverted.
 
 ## Set it up
 
-1. Add the pipelines to one project, with the same GitHub connection and repo. The connection needs Merge access, because SDLC 3 and 4 push and merge.
+1. Add the pipelines to one project, with the same GitHub connection and repo. The connection needs Merge access, because SDLC 3 and 4 push and merge. Add any other repos a change may need to the project too, each with its **Local checkout** and Merge access; with Open PR access, SDLC 4 asks you when it's time to merge there.
 2. On each pipeline, press **Setup…** to check the labels and create the missing ones.
 3. Allow auto-merge in the repo's GitHub settings if you can. Without it, SDLC 4 merges the pull request itself.
 4. If the project isn't built with npm, add its commands to **Tools it may use** on the build and fix steps.
 5. Open each pipeline and review every step, then start SDLC 1. Try it on one small issue, with `review:spec` and `review:code` on it, before you start the rest.
+
+If you upgrade pipelines you already have, upgrade **SDLC 3 Build**, **SDLC 4 Keep PRs mergeable** and **SDLC Reset** together: an older SDLC 4 follows only the issue's own pull request, and would merge it without the others.
 
 You can start with SDLC 1 alone. An issue waits at its stage label until the next pipeline is there to take it.

@@ -18,7 +18,7 @@ import { checkRequirements, setupRequirements } from "./requirements-check.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import { scrub, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
-import { preview as projectPreview, runSetup, worktreeRoot } from "../core/projects.js";
+import { preview as projectPreview, runSetup, setupOf, worktreeRoot } from "../core/projects.js";
 import { run } from "../github/exec.js";
 import { addWorktree, removeWorktree, safeBranch } from "../github/worktrees.js";
 import { TASK_KINDS } from "../core/ai.js";
@@ -876,7 +876,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const started = Date.now();
         await addWorktree({ checkout: info.path, dir, defaultBranch: info.defaultBranch });
         try {
-          const setup = p.workspace?.worktrees.setup?.trim();
+          const setup = setupOf(p, entry.connector, entry.repo);
           const pe = await e.projectEnv(p);
           const r = setup ? await runSetup(setup, dir, pe.env, { hide: pe.hide }) : { ok: true, output: "", ms: 0 };
           return { ok: r.ok, dir, setup: setup ?? null, output: r.output, ms: Date.now() - started };

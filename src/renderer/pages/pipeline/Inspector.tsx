@@ -399,6 +399,8 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
   const [json, setJson] = useState(false);
   const fields = useFieldsBefore(ctx, s.id);
   const kind = STEP_KINDS.find((k) => k.kind === s.kind)!;
+  const prInput = (k: string) => String((s.input as Record<string, unknown> | undefined)?.[k] ?? "");
+  const setPr = (o: Record<string, unknown>) => set({ input: { ...((s.input as object) ?? {}), ...o } });
   const fnFor = (k: string) => ctx.functions.filter((f) => f.step === k);
   const counts = ctx.live?.live[s.id] ?? {};
   const stat = ctx.live?.stats[s.id];
@@ -605,15 +607,15 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
 
             {(s.kind === "action" || s.kind === "monitor") && (
               <>
-                {s.kind === "action" && (
-                  <Field label="Does">
+                {(s.kind === "action" || fnFor("monitor").length > 0) && (
+                  <Field label={s.kind === "monitor" ? "Watches" : "Does"}>
                     <select
                       value={s.function ? `fn:${s.function}` : "tool"}
-                      onChange={(e) => (e.target.value === "tool" ? set({ function: undefined }) : set({ function: e.target.value.slice(3), connector: undefined, tool: undefined, ...(e.target.value === "fn:react-to-source" ? { input: { emoji: "eyes" } } : e.target.value === "fn:reply-to-source" ? { input: { text: "" } } : e.target.value === "fn:mark-blocked" ? { input: {} } : e.target.value === "fn:project-log" ? { input: { text: "" } } : {}) }))}
+                      onChange={(e) => (e.target.value === "tool" ? set({ function: undefined }) : set({ function: e.target.value.slice(3), connector: undefined, tool: undefined, ...(e.target.value === "fn:react-to-source" ? { input: { emoji: "eyes" } } : e.target.value === "fn:reply-to-source" ? { input: { text: "" } } : e.target.value === "fn:mark-blocked" ? { input: {} } : e.target.value === "fn:open-prs" ? { input: { title: "{{title}}", body: "{{result}}", closes: "" } } : e.target.value === "fn:watch-prs" || e.target.value === "fn:close-prs" ? { input: {} } : e.target.value === "fn:project-log" ? { input: { text: "" } } : {}) }))}
                       data-testid="action-does"
                     >
-                      <option value="tool">Call a connection's tool</option>
-                      {fnFor("action").map((f) => (
+                      <option value="tool">{s.kind === "monitor" ? "What a connection's tool reads" : "Call a connection's tool"}</option>
+                      {fnFor(s.kind).map((f) => (
                         <option key={f.name} value={`fn:${f.name}`}>
                           {f.title}
                         </option>
@@ -675,12 +677,54 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     </Field>
                   </>
                 )}
+                {s.function === "open-prs" && (
+                  <>
+                    <Field label="Title" help="Opens a pull request in every repo the item changed, the one it started in last.">
+                      <FieldText value={prInput("title")} onChange={(title) => setPr({ title })} offers={fields.offered} known={fields.known} testid="prs-title" />
+                    </Field>
+                    <Field label="Description">
+                      <FieldText multiline value={prInput("body")} onChange={(body) => setPr({ body })} offers={fields.offered} known={fields.known} testid="prs-body" />
+                    </Field>
+                    <Field label="Closes (optional)" help="The issue, e.g. {{ref}}. Only the pull request that merges last closes it; the others say they're part of it.">
+                      <FieldText value={prInput("closes")} onChange={(closes) => setPr({ closes: closes || undefined })} offers={fields.offered} known={fields.known} testid="prs-closes" />
+                    </Field>
+                    <CheckField label="Open as drafts" help="Off: one that is already open as a draft is marked ready." on={(s.input as { draft?: boolean } | undefined)?.draft === true} onChange={(on) => setPr({ draft: on || undefined })} testid="prs-draft" />
+                  </>
+                )}
+                {(s.function === "watch-prs" || s.function === "close-prs") && (
+                  <>
+                    <Field label={s.function === "watch-prs" ? "Branch (optional)" : "Branch"} help={`The branch the work is on in the repo it started in, e.g. sdlc/issue-{{data.number}}. Its branches in the project's other repos are found too.${s.function === "watch-prs" ? " Empty: the pull requests this item opened." : ""}`}>
+                      <FieldText value={prInput("branch")} onChange={(branch) => setPr({ branch: branch || undefined })} offers={fields.offered} known={fields.known} testid="prs-branch" />
+                    </Field>
+                    <Field label="Repo it started in (optional)" help="Empty: the repo the item came from.">
+                      <FieldText value={prInput("repo")} onChange={(repo) => setPr({ repo: repo || undefined })} offers={fields.offered} known={fields.known} testid="prs-repo" />
+                    </Field>
+                  </>
+                )}
+                {s.function === "watch-prs" && (
+                  <>
+                    <Field label="Pull request (optional)" help="The one in the repo it started in, used when none is open from the branch any more, e.g. {{pr}}.">
+                      <FieldText value={prInput("pr")} onChange={(pr) => setPr({ pr: pr || undefined })} offers={fields.offered} known={fields.known} testid="prs-pr" />
+                    </Field>
+                    <Field label="Save from the result">
+                      <Save value={s.save ?? {}} onChange={(save) => set({ save })} />
+                    </Field>
+                  </>
+                )}
+                {s.function === "close-prs" && (
+                  <>
+                    <Field label="Comment (optional)">
+                      <FieldText multiline value={prInput("comment")} onChange={(comment) => setPr({ comment: comment || undefined })} offers={fields.offered} known={fields.known} testid="prs-comment" />
+                    </Field>
+                    <CheckField label="Delete the branches too" on={(s.input as { deleteBranches?: boolean } | undefined)?.deleteBranches === true} onChange={(on) => setPr({ deleteBranches: on || undefined })} testid="prs-delete" />
+                  </>
+                )}
                 {s.function === "cancel-items-for-ref" && (
                   <Field label="Reference (optional)" help="Cancels this project's other open items for it, each with its undo, as if you'd cancelled each. Empty: this item's own source (such as its GitHub issue).">
                     <FieldText value={String((s.input as { ref?: string } | undefined)?.ref ?? "")} onChange={(ref) => set({ input: ref.trim() ? { ref } : {} })} offers={fields.offered} known={fields.known} testid="cancel-ref" />
                   </Field>
                 )}
-                {s.function && s.function !== "reply-to-source" && s.function !== "react-to-source" && s.function !== "git-push" && s.function !== "mark-blocked" && s.function !== "project-log" && s.function !== "cancel-items-for-ref" && (
+                {s.function && s.function !== "reply-to-source" && s.function !== "react-to-source" && s.function !== "git-push" && s.function !== "mark-blocked" && s.function !== "project-log" && s.function !== "cancel-items-for-ref" && !s.function.endsWith("-prs") && (
                   <Field label="Settings">
                     <JsonField value={s.config ?? {}} onChange={(config) => set({ config })} rows={4} label="Settings" />
                   </Field>
