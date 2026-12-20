@@ -1094,6 +1094,13 @@ details.advanced > summary {
 .modal.wide {
   width: min(860px, 94vw);
 }
+.overlay:has(> .modal.full) {
+  padding-top: 2vh;
+}
+.modal.full {
+  width: min(1480px, 96vw);
+  max-height: calc(96vh - var(--titlebar-h));
+}
 .modal-head {
   display: flex;
   align-items: center;

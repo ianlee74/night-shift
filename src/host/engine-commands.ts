@@ -1725,18 +1725,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "example.list": {
       access: "read",
-      summary: "Sample pipelines to start from: {id, title, description, team, order, advanced, needs, inputs (the questions each asks), yaml, codeHost (the labels and issue types it needs on the repo, each with what it is for), group?}. Add one with example.add; example.groups describes the groups.",
+      summary: "Sample pipelines to start from: {id, title, summary, description, team, order, advanced, needs, inputs (the questions each asks), yaml, codeHost (the labels and issue types it needs on the repo, each with what it is for), group?, docs? (Markdown)}. Add one with example.add; example.groups describes the groups.",
       run: (): SampleInfo[] =>
         SAMPLES.map((s) => {
-          const { id, title, description, team, order, advanced, needs, inputs, yaml, group } = s;
+          const { id, title, summary, description, team, order, advanced, needs, inputs, yaml, group, docs } = s;
           let codeHost = sampleCodeHost.get(id);
           if (!codeHost) sampleCodeHost.set(id, (codeHost = sampleRequirements(s)));
-          return { id, title, description, team, order, advanced, needs, inputs, yaml, codeHost, ...(group ? { group } : {}) };
+          return { id, title, summary, description, team, order, advanced, needs, inputs, yaml, codeHost, ...(group ? { group } : {}), ...(docs ? { docs } : {}) };
         }),
     },
     "example.groups": {
       access: "read",
-      summary: "Groups of samples that work together: {id, title, description, team, guide (Markdown: how they work together), members (sample ids)}. A group is a guide; its samples are added one by one with example.add.",
+      summary: "Groups of samples that work together: {id, title, summary, description, team, guide (Markdown: how they work together), members (sample ids), docs? (Markdown: the full documentation)}. A group is a guide; its samples are added one by one with example.add.",
       run: (): SampleGroup[] => SAMPLE_GROUPS,
     },
     "example.add": {

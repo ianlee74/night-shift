@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: Support reply drafts
+  summary: "Freshdesk tickets get a drafted reply. You choose whether to send it."
   description: Open Freshdesk tickets get a drafted reply. You choose to send it to the customer, keep it as a private note, or drop it.
   team: support
   order: 20

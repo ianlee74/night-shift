@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: Folder summarizer
+  summary: "New files in a folder get a short summary, saved next to them if you like it."
   description: New files in a folder get a short summary. You see it, and choose whether to save it next to the file.
   team: everyone
   order: 10

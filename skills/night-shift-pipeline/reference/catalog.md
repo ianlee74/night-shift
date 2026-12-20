@@ -687,6 +687,7 @@ Questions:
 nightShift: 3
 sample:
   title: Folder summarizer
+  summary: "New files in a folder get a short summary, saved next to them if you like it."
   description: New files in a folder get a short summary. You see it, and choose whether to save it next to the file.
   team: everyone
   order: 10
@@ -752,6 +753,7 @@ Questions:
 nightShift: 3
 sample:
   title: Folder organizer
+  summary: "Files are sorted into folders. It asks when it isn't sure."
   description: Use AI to sort clear matches automatically. Ask you when a file's destination is uncertain.
   team: everyone
   order: 15
@@ -817,6 +819,7 @@ Questions:
 nightShift: 3
 sample:
   title: Support reply drafts
+  summary: "Freshdesk tickets get a drafted reply. You choose whether to send it."
   description: Open Freshdesk tickets get a drafted reply. You choose to send it to the customer, keep it as a private note, or drop it.
   team: support
   order: 20
@@ -899,6 +902,7 @@ Questions:
 nightShift: 3
 sample:
   title: Request routing
+  summary: "Requests in a Slack channel are sorted and passed on to the right team."
   description: Requests that come in on a Slack channel are sorted by AI. You confirm or change where each one goes, and it is passed on there.
   team: operations
   order: 30
@@ -1037,6 +1041,7 @@ Questions:
 nightShift: 3
 sample:
   title: Weekly digest
+  summary: "A Slack channel's week is summed up every Friday, for you to post."
   description: Every Friday at 16:00 a Slack channel's last week is summed up. You see the digest and choose whether to post it.
   team: operations
   order: 40
@@ -1114,6 +1119,7 @@ Questions:
 nightShift: 3
 sample:
   title: Issue to PR
+  summary: "An AI agent builds labelled GitHub issues. You check the change before it is pushed."
   description: Labelled GitHub issues are built by an AI agent in its own worktree. You check the change, then it is pushed and a pull request is opened.
   team: development
   order: 50
@@ -1218,6 +1224,7 @@ Questions:
 nightShift: 3
 sample:
   title: Stuck pull requests
+  summary: "Pull requests with merge conflicts come to you each weekday morning."
   description: Every weekday morning, open pull requests with merge conflicts come to you one at a time. You choose to nudge the author, close it, or leave it.
   team: development
   order: 60
@@ -1305,6 +1312,7 @@ Questions:
 nightShift: 3
 sample:
   title: SDLC 1 Intent (triage)
+  summary: "Writes what each new issue asks for, and why."
   description: Step 1 of the SDLC set. New GitHub issues get an intent written by AI (what is asked and why), posted as a comment, an issue type, and the stage:intent-ready label for SDLC 2.
   team: development
   order: 70
@@ -1547,6 +1555,7 @@ Questions:
 nightShift: 3
 sample:
   title: SDLC 2 Spec and plan
+  summary: "Closes the issue, waits for blockers, or writes a spec and plan."
   description: Step 2 of the SDLC set. Issues at stage:intent-ready are closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
   team: development
   order: 71
@@ -1988,6 +1997,7 @@ Questions:
 nightShift: 3
 sample:
   title: SDLC 3 Build
+  summary: "Builds the change from its spec, with tests."
   description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer).
   team: development
   order: 72
@@ -2397,6 +2407,7 @@ Questions:
 nightShift: 3
 sample:
   title: SDLC 4 Keep PRs mergeable
+  summary: "Keeps the pull request up to date and passing, then merges it."
   description: "Step 4 of the SDLC set. Follows each built pull request until it merges: brings it up to date, has AI resolve conflicts and fix failing checks (three tries each), re-runs flaky checks, merges it, then watches the base branch's checks."
   team: development
   order: 73
@@ -2881,6 +2892,7 @@ Questions:
 nightShift: 3
 sample:
   title: SDLC Reset
+  summary: "Clears an issue's work and labels, and starts it over."
   description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1."
   team: development
   order: 74
@@ -3133,6 +3145,7 @@ Questions:
 nightShift: 3
 sample:
   title: Ask the bot
+  summary: "Slack questions and GitHub issues get answered, fixed or put on the backlog."
   description: People ask the bot in Slack and new issues come in from GitHub. Jokes get a punchline; bugs and features are checked against what's already reported, then fixed now or put on the backlog. Every reply and every ticket waits for your OK.
   team: development
   order: 90

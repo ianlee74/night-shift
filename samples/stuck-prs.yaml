@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: Stuck pull requests
+  summary: "Pull requests with merge conflicts come to you each weekday morning."
   description: Every weekday morning, open pull requests with merge conflicts come to you one at a time. You choose to nudge the author, close it, or leave it.
   team: development
   order: 60

@@ -135,6 +135,14 @@ try {
     await page.getByTestId("start-example").click();
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByTestId("example-folder-summarizer").waitFor();
+    // A group's documentation opens over its page, with the process drawing.
+    await page.getByTestId("group-sdlc").click();
+    await page.getByTestId("docs-sdlc").click();
+    await page.locator(".modal svg.sd").waitFor();
+    await page.screenshot({ path: path.join(shots, "sample-docs.png") });
+    await page.keyboard.press("Escape");
+    await page.locator(".modal svg.sd").waitFor({ state: "detached" });
+    await page.getByTestId("new-pipeline-wizard").waitFor();
     await page.getByTestId("example-folder-summarizer").click();
     await page.getByTestId("add-folder-summarizer").click();
     await page.getByTestId("in-cart-folder-summarizer").waitFor();

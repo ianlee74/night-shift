@@ -1,8 +1,7 @@
-import { SAMPLES } from "../../src/core/samples.js";
 import { CONNECTOR_GLYPHS, HOME, type Chat } from "../../site/content/home.js";
 import { esc, REPO_URL, SITE_URL, type Page } from "./html.js";
 import type { Release } from "./release.js";
-import { grouped, sampleCard } from "./samples.js";
+import { entries, entryCard, teamFilter } from "./samples.js";
 
 /** The Home page, from site/content/home.ts. */
 
@@ -59,8 +58,6 @@ function video(m: Media): string {
 export function homePage(release: Release, media: Media): Page {
   const dl = HOME.download;
   const winget = dl.winget ? `<p>Or with winget: <code>${esc(dl.winget)}</code></p>` : "";
-  const groups = grouped();
-  const labelOf = (key: string, label: string) => (key === "advanced" ? "Advanced" : label);
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
@@ -81,8 +78,8 @@ ${assistant()}
 ${video(media)}
 <section aria-labelledby="cost"><div class="wrap"><div class="eyebrow">${esc(HOME.cost.eyebrow)}</div><h2 id="cost">${esc(HOME.cost.title)}</h2><p class="lead">${esc(HOME.cost.lead)}</p><div class="meter">${HOME.cost.tiles.map((t) => `<div>${tag(t.ai)}<b>${esc(t.name)}</b>${esc(t.text)}</div>`).join("")}</div></div></section>
 <section aria-labelledby="teams"><div class="wrap"><h2 id="teams">${esc(HOME.teams.title)}</h2><p class="lead">${esc(HOME.teams.lead)}</p>
-<div class="tabs" role="tablist" data-tabs="team" aria-label="Team" hidden>${[{ key: "all", label: "All" }, ...groups.map((g) => ({ key: g.key, label: labelOf(g.key, g.label) }))].map((g, i) => `<button type="button" role="tab" data-team="${g.key}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${esc(g.label)}</button>`).join("")}</div>
-<div class="cards" id="team-cards" role="tabpanel" data-panel="team">${SAMPLES.map((s) => sampleCard(s, "")).join("")}</div>
+${teamFilter()}
+<div class="cards" id="team-cards" data-cards>${entries().map((e) => entryCard(e, "")).join("")}</div>
 <p><a href="samples/index.html">All samples</a></p>
 <h2 id="connectors" class="sub2">${esc(HOME.connectors.title)}</h2><ul class="connrow">${HOME.connectors.items.map((c) => `<li><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${CONNECTOR_GLYPHS[c] ?? ""}</svg>${esc(c)}</li>`).join("")}</ul></div></section>
 <section aria-labelledby="download"><div class="wrap dl"><div class="card" id="download-card"><div class="eyebrow">Download</div><h2 id="download">${esc(dl.title)}${release.version ? ` ${esc(release.version)}` : ""}</h2>${release.file ? `<p class="file">${esc(release.file)}</p>` : ""}<p><a class="btn primary" href="${esc(release.url)}">⤓ ${esc(dl.button)}</a></p><p class="note">${esc(dl.note)} <a href="${esc(release.notes)}">Release notes</a> · <a href="${REPO_URL}/blob/main/docs/QUICKSTART.md">Quick start</a></p>${winget}</div>

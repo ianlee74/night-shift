@@ -536,7 +536,11 @@ The starting points:
     as **Label that starts it**, which starts as the sample has it). A sample with nothing to
     gather says "Nothing: it can be added as it is.";
   - a group's page is a guide: how its samples work together, what to add first, and each sample
-    with its own **Add to cart**. A group isn't added as a whole; add the ones you want.
+    with its own **Add to cart**. A group isn't added as a whole; add the ones you want;
+  - **Documentation** opens the full documentation in a window, on the page of a group or sample
+    that has it. The SDLC set has it now (from its group's page or any of its five samples), with a
+    drawing of the whole process: what each pipeline does, which labels it adds and removes, and when
+    each label is on the issue. The same documentation is on the website's **Samples** page.
 
   The list marks what's in the cart (**✓ In cart**) and what needs setting up first (**Needs
   setting up**), and the bottom bar says how many are in the cart. **Next: set up N pipelines**.

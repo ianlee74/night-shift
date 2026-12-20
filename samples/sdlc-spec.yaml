@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: SDLC 2 Spec and plan
+  summary: "Closes the issue, waits for blockers, or writes a spec and plan."
   description: Step 2 of the SDLC set. Issues at stage:intent-ready are closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
   team: development
   order: 71

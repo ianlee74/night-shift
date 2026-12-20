@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: Issue to PR
+  summary: "An AI agent builds labelled GitHub issues. You check the change before it is pushed."
   description: Labelled GitHub issues are built by an AI agent in its own worktree. You check the change, then it is pushed and a pull request is opened.
   team: development
   order: 50

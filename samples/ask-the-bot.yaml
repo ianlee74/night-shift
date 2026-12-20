@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: Ask the bot
+  summary: "Slack questions and GitHub issues get answered, fixed or put on the backlog."
   description: People ask the bot in Slack and new issues come in from GitHub. Jokes get a punchline; bugs and features are checked against what's already reported, then fixed now or put on the backlog. Every reply and every ticket waits for your OK.
   team: development
   order: 90

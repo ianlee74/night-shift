@@ -33,6 +33,11 @@ heading that doesn't exist. Fix the guide, not the test.
 Related generated reference: `skills/night-shift-pipeline/reference/catalog.md` (module settings)
 is regenerated with `npm run skill:catalog`; a test fails when it is stale.
 
+**Samples have their own documentation** (`samples/docs/<id>.md`, shown in the app and on the website; see
+`samples/README.md`). Any change to a sample pipeline updates its documentation in the same change. For the
+SDLC set that is `samples/docs/sdlc.md` and the process drawing, `src/shared/sdlc-diagram.ts`;
+`test/sample-docs.test.ts` catches steps and labels the drawing misses, but not wording that has gone stale.
+
 Other docs to keep in step: `docs/SPEC.md` (how it works, for developers),
 `docs/PIPELINE-GRAPHS.md` (the graph design), `docs/GITHUB.md`, `docs/WRITING-MODULES.md`,
 `docs/ARCHITECTURE.md` (the one-page overview), `docs/tutorials/first-connector.md` (built on

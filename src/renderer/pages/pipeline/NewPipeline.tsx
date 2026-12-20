@@ -329,6 +329,8 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
   keys.current = { close: onClose, next };
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
+      // A dialog over the wizard (a sample's Documentation) has the keys to itself.
+      if (document.querySelector(".overlay .modal")) return;
       if (e.key === "Escape") return keys.current.close();
       const t = e.target as HTMLElement;
       if (e.key === "Enter" && !["TEXTAREA", "SELECT", "BUTTON", "A"].includes(t.tagName) && (t as HTMLInputElement).type !== "search" && !keys.current.next.disabled) keys.current.next.go();
