@@ -45,6 +45,8 @@ export interface SampleCodeHostNeed {
 export interface SampleInfo {
   id: string;
   title: string;
+  /** One short sentence, for lists and cards. */
+  summary: string;
   description: string;
   team: SampleTeam;
   order: number;
@@ -56,18 +58,24 @@ export interface SampleInfo {
   codeHost: SampleCodeHostNeed[];
   /** The group it belongs to (samples/groups/<id>.yaml), if any. */
   group?: string;
+  /** Its documentation (samples/docs/<id>.md), as Markdown, if it has any. */
+  docs?: string;
 }
 
 /** A group of samples that work together: a guide to them, not something added as a whole. */
 export interface SampleGroup {
   id: string;
   title: string;
+  /** One short sentence, for lists and cards. */
+  summary: string;
   description: string;
   team: SampleTeam;
   /** How its pipelines work together, as Markdown. */
   guide: string;
   /** Its samples' ids, in gallery order. */
   members: string[];
+  /** Its documentation (samples/docs/<id>.md), as Markdown, if it has any. */
+  docs?: string;
 }
 
 /** What `example.add` says it did (or, in a dry run, would do). */

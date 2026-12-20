@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: SDLC 1 Intent (triage)
+  summary: "Writes what each new issue asks for, and why."
   description: Step 1 of the SDLC set. New GitHub issues get an intent written by AI (what is asked and why), posted as a comment, an issue type, and the stage:intent-ready label for SDLC 2.
   team: development
   order: 70

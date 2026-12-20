@@ -1,7 +1,7 @@
 import path from "node:path";
 import { parse } from "yaml";
 import { SAMPLE_TEAMS, type SampleGroup, type SampleInput, type SampleTeam } from "../shared/samples.js";
-import { SAMPLE_FILES, SAMPLE_GROUP_FILES } from "./samples.generated.js";
+import { SAMPLE_DOC_FILES, SAMPLE_FILES, SAMPLE_GROUP_FILES } from "./samples.generated.js";
 import { FILE_FORMAT } from "./template-upgrade.js";
 
 /**
@@ -15,6 +15,8 @@ export type { SampleGroup, SampleInput };
 export interface Sample {
   id: string;
   title: string;
+  /** One short sentence, for lists and cards. */
+  summary: string;
   description: string;
   team: SampleTeam;
   order: number;
@@ -28,6 +30,8 @@ export interface Sample {
   needs: string[];
   /** The group it belongs to, if any. */
   group?: string;
+  /** Its documentation (samples/docs/<id>.md), as Markdown, if it has any. */
+  docs?: string;
 }
 
 const KINDS = ["connection", "channel", "repo", "checkout", "folder", "text"] as const;
@@ -36,6 +40,11 @@ const TYPE_NAME: Record<string, string> = { slack: "Slack", github: "GitHub", fr
 
 const fail = (id: string, m: string): never => {
   throw new Error(`samples/${id}.yaml: ${m}`);
+};
+/** A one-line summary: short enough for a card. */
+const summaryOf = (id: string, v: unknown, what: string): string => {
+  const s = text(id, v, what);
+  return s.length <= 100 ? s : fail(id, `${what} must be at most 100 characters`);
 };
 const text = (id: string, v: unknown, what: string): string => (typeof v === "string" && v.trim() ? v : fail(id, `${what} is needed`));
 
@@ -54,6 +63,7 @@ export function parseSample(id: string, yaml: string): Sample {
   const m = doc.sample;
   if (!m || typeof m !== "object") return fail(id, "missing the `sample:` block");
   const title = text(id, m.title, "sample.title");
+  const summary = summaryOf(id, m.summary, "sample.summary");
   const description = text(id, m.description, "sample.description");
   if (!SAMPLE_TEAMS.includes(m.team)) fail(id, `sample.team must be one of ${SAMPLE_TEAMS.join(", ")}`);
   if (typeof m.order !== "number") fail(id, "sample.order must be a number");
@@ -77,7 +87,7 @@ export function parseSample(id: string, yaml: string): Sample {
     const ref = i.kind === "channel" || i.kind === "repo" ? i.connection : i.kind === "checkout" ? i.repo : undefined;
     if (ref && !inputs.some((x) => x.id === ref)) fail(id, `input "${i.id}" refers to "${ref}", which isn't an input`);
   }
-  return { id, title, description, team: m.team, order: m.order, advanced: !!m.advanced, inputs, yaml, doc, needs: needsOf(doc, inputs), ...(m.group ? { group: m.group } : {}) };
+  return { id, title, summary, description, team: m.team, order: m.order, advanced: !!m.advanced, inputs, yaml, doc, needs: needsOf(doc, inputs), ...(m.group ? { group: m.group } : {}) };
 }
 
 const stepsOf = (doc: any): any[] => doc.pipelines?.[0]?.steps ?? [];
@@ -105,7 +115,10 @@ function needsOf(doc: any, inputs: SampleInput[]): string[] {
   return out;
 }
 
-export const SAMPLES: Sample[] = SAMPLE_FILES.map((f) => parseSample(f.id, f.text)).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+const docsOf = (id: string) => SAMPLE_DOC_FILES.find((d) => d.id === id)?.text.trim();
+const withDocs = <T extends { id: string }>(x: T): T & { docs?: string } => (docsOf(x.id) ? { ...x, docs: docsOf(x.id)! } : x);
+
+export const SAMPLES: Sample[] = SAMPLE_FILES.map((f) => withDocs(parseSample(f.id, f.text))).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 
 /**
  * Reads a group file (samples/groups/<id>.yaml): its title, description, team and guide. Its members
@@ -121,12 +134,13 @@ export function parseGroup(id: string, yaml: string, samples: Pick<Sample, "id" 
   }
   if (!doc || typeof doc !== "object") return fail(at, "empty");
   const title = text(at, doc.title, "title");
+  const summary = summaryOf(at, doc.summary, "summary");
   const description = text(at, doc.description, "description");
   const guide = text(at, doc.guide, "guide");
   if (!SAMPLE_TEAMS.includes(doc.team)) fail(at, `team must be one of ${SAMPLE_TEAMS.join(", ")}`);
   const members = samples.filter((s) => s.group === id).map((s) => s.id);
   if (members.length < 2) fail(at, `a group needs at least two samples with \`sample.group: ${id}\``);
-  return { id, title, description, team: doc.team, guide: guide.trim(), members };
+  return { id, title, summary, description, team: doc.team, guide: guide.trim(), members };
 }
 
 /** Reads the group files and checks that every sample's group has one. */
@@ -136,7 +150,9 @@ export function parseGroups(files: { id: string; text: string }[], samples: Pick
   return groups;
 }
 
-export const SAMPLE_GROUPS: SampleGroup[] = parseGroups(SAMPLE_GROUP_FILES, SAMPLES);
+export const SAMPLE_GROUPS: SampleGroup[] = parseGroups(SAMPLE_GROUP_FILES, SAMPLES).map(withDocs);
+
+for (const d of SAMPLE_DOC_FILES) if (![...SAMPLES, ...SAMPLE_GROUPS].some((x) => x.id === d.id)) throw new Error(`samples/docs/${d.id}.md: no sample or group has the id "${d.id}"`);
 
 const CHANNEL = /^(#[^\s#]+|[CGD][A-Z0-9]{6,})$/;
 const REPO = /^[^/\\\s]+\/[^/\\\s]+$/;

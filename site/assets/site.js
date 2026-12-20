@@ -55,14 +55,51 @@
     var panels = document.querySelectorAll('[data-panel="ask"]');
     tabs(ask, function (i) { panels.forEach(function (p, j) { p.hidden = i !== j; }); });
   }
-  var team = document.querySelector('[data-tabs="team"]');
-  if (team) {
-    var cards = document.querySelectorAll("#team-cards .scard");
-    tabs(team, function (i, b) {
-      var key = b.getAttribute("data-team");
-      cards.forEach(function (c) { c.hidden = key !== "all" && c.getAttribute("data-team") !== key; });
+  // Sample cards: show one team's, and those that hold every word searched for.
+  var filter = document.querySelector("[data-filter]");
+  if (filter) {
+    var finder = document.querySelector(".finder");
+    var find = document.getElementById("sample-find");
+    var none = document.querySelector(".nomatch");
+    var teamBtns = Array.prototype.slice.call(filter.querySelectorAll("button"));
+    var chosen = "all";
+    var show = function () {
+      var words = find ? find.value.toLowerCase().split(/\s+/).filter(Boolean) : [];
+      var any = false;
+      document.querySelectorAll("[data-cards]").forEach(function (box) {
+        var some = false;
+        box.querySelectorAll(".scard").forEach(function (c) {
+          var hay = c.getAttribute("data-find");
+          var on = (chosen === "all" || c.getAttribute("data-team") === chosen) && words.every(function (w) { return hay.indexOf(w) >= 0; });
+          c.hidden = !on;
+          some = some || on;
+        });
+        if (box.tagName === "SECTION") box.hidden = !some;
+        any = any || some;
+      });
+      if (none) none.hidden = any;
+    };
+    teamBtns.forEach(function (b) {
+      b.addEventListener("click", function () {
+        chosen = b.getAttribute("data-team");
+        teamBtns.forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+        show();
+      });
     });
+    if (find) find.addEventListener("input", show);
+    filter.hidden = false;
+    if (finder) finder.hidden = false;
+    show();
   }
+
+  // A process drawing, full screen.
+  document.querySelectorAll("[data-full]").forEach(function (b) {
+    var fig = document.getElementById(b.getAttribute("data-full"));
+    if (!fig || !fig.requestFullscreen) return;
+    b.hidden = false;
+    b.addEventListener("click", function () { fig.requestFullscreen().catch(function () {}); });
+    fig.querySelector("[data-close]").addEventListener("click", function () { document.exitFullscreen(); });
+  });
 
   // Guide search over guide/search.json.
   var box = document.querySelector(".gsearch");

@@ -6,7 +6,7 @@ import type { SampleInfo } from "../src/shared/samples.js";
 
 const info = (id: string): SampleInfo => {
   const s = SAMPLES.find((x) => x.id === id)!;
-  return { id, title: s.title, description: s.description, team: s.team, order: s.order, advanced: s.advanced, needs: s.needs, inputs: s.inputs, yaml: s.yaml, codeHost: sampleRequirements(s) };
+  return { id, title: s.title, summary: s.summary, description: s.description, team: s.team, order: s.order, advanced: s.advanced, needs: s.needs, inputs: s.inputs, yaml: s.yaml, codeHost: sampleRequirements(s) };
 };
 const section = (list: ReturnType<typeof requirementSections>, heading: string) => list.find((x) => x.heading === heading);
 

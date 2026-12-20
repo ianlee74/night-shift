@@ -6,6 +6,7 @@ import { useModules } from "../settings/shared";
 import { requirementSections } from "./sample-requirements-view";
 import { sampleChips } from "./sample-needs";
 import { drawable, Preview } from "./preview";
+import { DocsButton } from "./SampleDocs";
 
 /**
  * New pipeline → Choose: every sample and group in a list down the left (by team, groups with their
@@ -119,7 +120,7 @@ export function SampleChooser({ samples, groups, cart, onToggle, picked, onPick 
         {group ? (
           <GroupPage group={group} samples={samples} inCart={inCart} onToggle={onToggle} onPick={onPick} />
         ) : sample ? (
-          <SamplePage sample={sample} group={groupOf(sample)} inCart={inCart(sample.id)} onToggle={() => onToggle(sample.id)} onPick={onPick} chips={needs.chips(sample)} />
+          <SamplePage sample={sample} group={groupOf(sample)} groupYamls={samples.filter((s) => s.group && s.group === sample.group).map((s) => s.yaml)} inCart={inCart(sample.id)} onToggle={() => onToggle(sample.id)} onPick={onPick} chips={needs.chips(sample)} />
         ) : (
           <p className="dim">Pick a sample on the left to see what it does. Add as many as you like to the cart; you set them up on the next step.</p>
         )}
@@ -150,6 +151,8 @@ function GroupPage({ group, samples, inCart, onToggle, onPick }: { group: Sample
       <div className="row">
         <h3 style={{ margin: 0 }}>{group.title}</h3>
         <span className="badge accent">Group of {members.length}</span>
+        <span className="grow" />
+        <DocsButton id={group.id} title={group.title} docs={group.docs} yamls={members.map((s) => s.yaml)} />
       </div>
       <p className="dim">{group.description} A group is a guide: add the pipelines you want one by one, here or from the list.</p>
       <h4>How they work together</h4>
@@ -170,7 +173,7 @@ function GroupPage({ group, samples, inCart, onToggle, onPick }: { group: Sample
   );
 }
 
-function SamplePage({ sample, group, inCart, onToggle, onPick, chips }: { sample: SampleInfo; group?: SampleGroup; inCart: boolean; onToggle(): void; onPick(p: Picked): void; chips: ReturnType<ReturnType<typeof useNeeds>["chips"]> }) {
+function SamplePage({ sample, group, groupYamls, inCart, onToggle, onPick, chips }: { sample: SampleInfo; group?: SampleGroup; groupYamls: string[]; inCart: boolean; onToggle(): void; onPick(p: Picked): void; chips: ReturnType<ReturnType<typeof useNeeds>["chips"]> }) {
   const pipeline = useMemo(() => drawable(sample.yaml), [sample.yaml]);
   const sections = useMemo(() => requirementSections(sample, aiStepNames(pipeline)), [sample, pipeline]);
   return (
@@ -190,6 +193,8 @@ function SamplePage({ sample, group, inCart, onToggle, onPick, chips }: { sample
             )}
           </span>
         </div>
+        <DocsButton id={sample.id} title={sample.title} docs={sample.docs} yamls={[sample.yaml]} />
+        {!sample.docs && group && <DocsButton id={group.id} title={group.title} docs={group.docs} yamls={groupYamls} />}
         <CartButton on={inCart} onToggle={onToggle} testId={`add-${sample.id}`} />
       </div>
       <p>{sample.description}</p>

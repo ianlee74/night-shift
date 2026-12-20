@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: Folder organizer
+  summary: "Files are sorted into folders. It asks when it isn't sure."
   description: Use AI to sort clear matches automatically. Ask you when a file's destination is uncertain.
   team: everyone
   order: 15

@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: Request routing
+  summary: "Requests in a Slack channel are sorted and passed on to the right team."
   description: Requests that come in on a Slack channel are sorted by AI. You confirm or change where each one goes, and it is passed on there.
   team: operations
   order: 30

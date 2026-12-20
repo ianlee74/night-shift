@@ -11,7 +11,7 @@ import { boxesOf, pipelineDiagram } from "../scripts/site/diagram.js";
 import { pipelineDiagramBefore } from "./fixtures/site-diagram-before.js";
 import { grouped } from "../scripts/site/samples.js";
 import { W, heightOf } from "../src/renderer/pages/pipeline/geometry.js";
-import { SAMPLES } from "../src/core/samples.js";
+import { SAMPLE_GROUPS, SAMPLES } from "../src/core/samples.js";
 import { headings, parse } from "../src/shared/markdown.js";
 import { SAMPLE_TEAMS } from "../src/shared/samples.js";
 
@@ -122,6 +122,16 @@ describe("samples", () => {
       expect(read(withRelease, `samples/${s.id}.yaml`)).toBe(s.yaml);
       expect(read(withRelease, `samples/${s.id}.html`)).toContain("Start from a sample");
     }
+    for (const g of SAMPLE_GROUPS) {
+      expect(gallery).toContain(`href="${g.id}.html"`);
+      const page = read(withRelease, `samples/${g.id}.html`);
+      for (const id of g.members) {
+        expect(page).toContain(`href="${id}.html"`);
+        expect(read(withRelease, `samples/${id}.html`)).toContain(`href="${g.id}.html"`);
+      }
+      if (g.docs) expect(page).toContain('class="sdocs"');
+    }
+    expect(read(withRelease, "samples/sdlc.html")).toContain('<svg class="sd"');
     const order = grouped().map((g) => g.key);
     expect(order.filter((k) => k !== "advanced")).toEqual(SAMPLE_TEAMS.filter((t) => order.includes(t)));
     if (order.includes("advanced")) expect(order.at(-1)).toBe("advanced");
@@ -148,8 +158,8 @@ describe("sample diagrams", () => {
       expect((svg.match(/class="d-box/g) ?? []).length, s.id).toBe(nodes.length);
       expect((svg.match(/<path class="d-wire/g) ?? []).length, s.id).toBe((p.edges ?? []).filter((e) => ids.has(e.from) && ids.has(e.to)).length);
       for (const n of nodes) expect(svg, `${s.id} ${n.id}`).toContain(esc(String(n.name ?? n.id)).slice(0, 20));
-      expect(html).toContain('<details class="file">');
-      expect(html.indexOf("<pre")).toBeGreaterThan(html.indexOf('<details class="file">'));
+      expect(html).toContain('<details class="more-info yaml">');
+      expect(html.indexOf("<pre")).toBeGreaterThan(html.indexOf('<details class="more-info yaml">'));
       expect(html).not.toContain("<h2>The file</h2>");
       expect(html).toContain(`href="${s.id}.yaml" download`);
     }

@@ -369,3 +369,22 @@
     padding-right: 0;
   }
 }
+
+/* A sample's documentation, in its dialog. */
+.sample-process {
+  --sd-ink: var(--text);
+  --sd-muted: var(--dim);
+  --sd-box: var(--raised);
+  --sd-line: var(--border);
+  --sd-bg: var(--panel);
+  --sd-red: var(--bad);
+}
+.sample-process-scroll {
+  overflow-x: auto;
+}
+.sample-process-scroll svg {
+  min-width: 1180px;
+}
+.sample-docs {
+  max-width: 860px;
+}

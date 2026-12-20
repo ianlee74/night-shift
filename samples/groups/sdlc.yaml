@@ -1,4 +1,5 @@
 title: "SDLC: issue to merged PR"
+summary: "A GitHub issue goes from triage to a merged pull request, handed on by its labels."
 description: Five pipelines that take a GitHub issue from triage to a merged pull request, handing it on through labels.
 team: development
 guide: |

@@ -1,6 +1,7 @@
 nightShift: 3
 sample:
   title: Weekly digest
+  summary: "A Slack channel's week is summed up every Friday, for you to post."
   description: Every Friday at 16:00 a Slack channel's last week is summed up. You see the digest and choose whether to post it.
   team: operations
   order: 40

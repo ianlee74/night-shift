@@ -11,6 +11,7 @@ To add one: write `samples/<id>.yaml`, then run `npm run samples` (it bundles th
 nightShift: 3
 sample:
   title: Folder summarizer
+  summary: New files in a folder get a short summary, saved next to them if you like it.
   description: New files in a folder get a short summary; you choose whether to save it next to the file.
   team: everyone            # everyone | support | operations | development
   order: 10                 # gallery order
@@ -28,6 +29,36 @@ pipelines:
     name: Folder summarizer
     ...
 ```
+
+`summary` is one short sentence (100 characters at most) for the cards on the website. `description` is the
+fuller text on the sample's own page.
+
+## Documentation
+
+A sample or group can have documentation: `samples/docs/<id>.md`, with the sample's or group's id. The
+app opens it from **Documentation** on its page (Pipelines → New pipeline → Start from a sample), and the
+website shows it on the sample's own page. `npm run samples` bundles it.
+
+`samples/docs/sdlc.md` is the pattern to follow. Write for someone deciding whether to use the sample,
+then setting it up, with these sections (leave out any that has nothing to say):
+
+- **What you get**: the result, who it suits, and what it doesn't do.
+- **How it works**: what happens to one item from start to finish, step by step.
+- **Labels**, channels, folders or other things it changes: who adds and removes each, and when.
+- **When it asks you**: each question, and what each answer does.
+- **Set it up**: what to prepare, in order, and a safe first run.
+- **Change it**: the settings and steps people most often change.
+
+Use `##` headings, no title (the page has one), and the Markdown the user guide uses. Link only to full
+web addresses.
+
+**Drawings.** A drawing goes above the documentation. It is code, in `src/shared/`, listed in
+`src/shared/sample-diagrams.ts` under the sample's or group's id, and is drawn from the sample files. The
+SDLC one (`src/shared/sdlc-diagram.ts`) reads the labels, their colors and the review holds from the
+pipelines; the words in its boxes are written there, each box naming the steps it stands for.
+`test/sample-docs.test.ts` fails when a step is in no box, a box names a step that is gone, or a label
+change isn't shown. When you change an SDLC pipeline, update its boxes and `samples/docs/sdlc.md` in the
+same change, also when only what a step does has changed, which no test can see.
 
 ## Rules
 
@@ -53,7 +84,7 @@ pipelines:
 ## Groups
 
 Samples that work together can be shown as a group: `samples/groups/<id>.yaml` holds its `title`,
-`description`, `team` and `guide` (Markdown: how the samples work together and what to add first),
+`summary`, `description`, `team` and `guide` (Markdown: how the samples work together and what to add first),
 and each member sample says `group: <id>` in its `sample:` block. Members are listed in their
 `order`. A group needs at least two members, and a sample's group must have a file. The wizard shows a
 group as a guide page; its samples are still added one by one. `npm run samples` bundles the group
@@ -61,6 +92,7 @@ files too; `example.groups` returns them.
 
 ```yaml
 title: "SDLC: issue to merged PR"
+summary: A GitHub issue goes from triage to a merged pull request, handed on by its labels.
 description: Five pipelines that take a GitHub issue from triage to a merged pull request.
 team: development
 guide: |

@@ -68,7 +68,8 @@ describe("the sample files", () => {
       for (const i of s.inputs) expect(i.label && i.help, `${f.id}/${i.id}`).toBeTruthy();
     }
     expect(() => parseSample("x", "nightShift: 3\npipelines: []\n")).toThrow(/samples\/x\.yaml/);
-    expect(() => parseSample("x", "nightShift: 3\nsample: {title: T}\npipelines: [{id: x}]\n")).toThrow(/samples\/x\.yaml: sample\.description/);
+    expect(() => parseSample("x", "nightShift: 3\nsample: {title: T, summary: S}\npipelines: [{id: x}]\n")).toThrow(/samples\/x\.yaml: sample\.description/);
+    expect(() => parseSample("x", `nightShift: 3\nsample: {title: T, summary: ${"long ".repeat(30)}}\npipelines: [{id: x}]\n`)).toThrow(/sample\.summary must be at most 100/);
   });
 
   it("work out what they need from the pipeline", () => {
@@ -379,10 +380,10 @@ describe("sample groups (#274)", () => {
       { id: "a", group: "g" },
       { id: "b", group: "g" },
     ];
-    const ok = "title: T\ndescription: D\nteam: development\nguide: G\n";
+    const ok = "title: T\nsummary: S\ndescription: D\nteam: development\nguide: G\n";
     expect(parseGroups([{ id: "g", text: ok }], two)[0]).toMatchObject({ id: "g", members: ["a", "b"] });
     expect(() => parseGroups([{ id: "g", text: ok }], [{ id: "a", group: "g" }])).toThrow(/groups\/g.*at least two/);
-    expect(() => parseGroups([{ id: "g", text: "title: T\nteam: development\nguide: G\n" }], two)).toThrow(/groups\/g.*description/);
+    expect(() => parseGroups([{ id: "g", text: "title: T\nsummary: S\nteam: development\nguide: G\n" }], two)).toThrow(/groups\/g.*description/);
     expect(() => parseGroups([], two)).toThrow(/samples\/groups\/g\.yaml/);
   });
 });
