@@ -25,6 +25,8 @@ files_touched:
   - src/shared/samples.ts
   - src/core/graph.ts
   - src/core/runs.ts
+  - src/core/backup.ts
+  - src/core/project-export.ts
   - src/host/engine-commands.ts
   - src/cli/index.ts
   - src/renderer/pages/pipeline/types.ts
@@ -101,10 +103,18 @@ answers given in setup. When a newer version of the sample ships with the app, t
 - `sample.version` is required. `parseSample` fails with `samples/<id>.yaml: sample.version must be
   a whole number, 1 or more` when it is missing or wrong. `Sample` and `SampleInfo` gain
   `version: number`. When this ships, every sample starts at `version: 1`.
-- The **content hash** of a sample is sha256, shortened to 16 hex digits, of the stable JSON of its
-  parsed `pipelines`, `connectors` and `sample.inputs`. These are the parts that decide what gets
-  made and what setup asks. `title`, `summary`, `description`, `team`, `order`, `advanced`, `group`,
-  YAML comments and formatting are left out, so cosmetic edits don't count as new versions.
+- The **content hash** of a sample is sha256, shortened to 16 hex digits, of stable JSON built from
+  the parsed file:
+  - the pipeline as `graphOf` sees it (triggers, steps and lines without positions or
+    descriptions, and retries), plus `maxItems`, `requirements` and `subpipelines`;
+  - `connectors`;
+  - `sample.inputs`.
+
+  These are the parts that decide what runs and what setup asks. The `sample:` block's `title`,
+  `summary`, `description`, `team`, `order`, `advanced` and `group` are left out. So are the
+  pipeline's `name` and `description`, step and trigger descriptions, box positions, YAML comments
+  and formatting. Cosmetic edits therefore don't count as new versions. An author who wants such an
+  edit to reach users raises the version anyway.
 - `samples/versions.json` maps each sample id to `{ "version": n, "hash": "…" }`. It lives in a new
   pure module, `src/core/sample-versions.ts` (`sampleHash`, `checkVersions(record, samples)`), which
   returns the new record and a list of problems:
@@ -115,8 +125,10 @@ answers given in setup. When a newer version of the sample ships with the app, t
   - a new sample → it is recorded;
   - a removed sample → its entry is dropped.
 - `npm run samples` runs the check. On a problem it prints the problem and exits 1 without writing.
-  Otherwise it writes both `samples.generated.ts` and `versions.json`. `npm run samples --check`
+  Otherwise it writes both `samples.generated.ts` and `versions.json`. `npm run samples -- --check`
   (as now) also fails when `versions.json` is out of date.
+- The website (`scripts/site/samples.ts`) reads `SAMPLES`, so the new field reaches it without
+  changes. It isn't shown there.
 
 ### The origin field
 
@@ -142,10 +154,14 @@ given in setup. Set by Night Shift: Pipelines shows Update available when a newe
   `origin` included (`contentHash` covers every field except `running`). `pipeline.restore` saves
   the restored build's `origin`, so rolling back an Upgrade also brings back the old version number,
   and the notice comes back.
-- **Copies** (`pipeline.copy` spreads the source config) and **pipeline export and import** (the
-  config goes into the file as it is) keep `origin` unchanged. Project export and import keep it too.
-  A project import that remaps connections (`--use`) doesn't rewrite the answers. Stale answers are
-  dealt with when they are used (see below).
+- **Copies** (`pipeline.copy` spreads the source config) and **pipeline export and import**
+  (`exportDoc` writes the config as it is, and `importDoc` validates it as it is) keep `origin`
+  unchanged.
+- **Project export and import** should keep it too: `rewriteImport` (`src/core/project-export.ts`)
+  clones the file's pipelines, and `project.import` validates each one. The builder must confirm
+  that `rewriteImport` keeps unknown pipeline fields, and the test covers it.
+- A project import can rename pipeline ids and remap connections (`--use`), but it doesn't rewrite
+  the answers. Stale answers are dealt with when they are used (see below).
 - The renderer's `Pipeline` type gains an optional `origin` so the canvas can show which sample it
   is. Saves ignore it anyway.
 
@@ -165,8 +181,13 @@ A pure function, `updateFor(p, samples, dismissed)` in `src/core/samples.ts`, gi
   whose version is 2 or higher, the result is `{ from: null, to, upgrade: false }`. Otherwise it is
   `null`. Version 1 means the sample hasn't changed since tracking began, so there's nothing to say.
 - **Dismissed:** `null` when `dismissed[p.id] >= to`.
-- `pipeline.list` rows gain `update` (left out when `null`). `dismissed` is the setting
-  `samples.dismissedUpdates` (`{ [pipelineId]: version }`).
+- `pipeline.list` rows gain `update` (left out when `null`). This feeds the Pipelines and Home rows.
+  `dismissed` is the setting `samples.dismissedUpdates` (`{ [pipelineId]: version }`).
+- The canvas doesn't read `pipeline.list`. It reads `pipeline.show`, `pipeline.live` and
+  `pipeline.docs`. A new read command, `pipeline.update-status {id}`, returns the pipeline's
+  `update`, or `null`, plus `setIds`: the ids of the other pipelines in its project that have an
+  `update` with the same `group` and `upgrade: true`. The canvas loads it with
+  `useCall(…, ["config.changed"])` and reloads it after Dismiss and Upgrade.
 - `docsFor` and `pipeline.docs` use the sample named in `origin` when it exists, and fall back to
   `sampleOf()` otherwise.
 
@@ -212,11 +233,15 @@ For each pipeline:
 6. **Dry run** returns, per pipeline, `{ id, name, sample, title, from, to, edited, before (current
    YAML), after (upgraded YAML), answerErrors, inputs, problems (e.check of the upgraded config),
    newConnectors }` and saves nothing.
-7. **Apply:** all pipelines in one transaction, all or none. Any new sample-own connections are
-   added first. Then each pipeline is saved through `putPipeline` with a new option that sets
-   `unreviewed` and `origin` explicitly. The build's source is the new `VersionSource` `"upgrade"`,
-   with the note `Upgraded from <title> version n to m`. As with any save, a running pipeline with
-   errors is stopped. After the commit, each pipeline is reset in the gateway, and its entry in
+7. **Apply:** all pipelines in one synchronous `s.tx`, all or none. `putPipeline` is async, opens
+   its own transaction and resets the gateway itself, so it can't run inside one transaction for a
+   whole set. Split it instead: a synchronous core, `savePipelineSync(v, { source, note, origin,
+   unreviewed })`, does the validation, `putConfig` and `saveVersion`. `putPipeline` becomes that core
+   plus the gateway reset. Inside the transaction, any new sample-own connections are added first,
+   then each pipeline goes through the core with `unreviewed: true` and the new `origin`. The build's
+   source is the new `VersionSource` `"upgrade"`, with the note `Upgraded from <title> version n to
+   m`. As with any save, a running pipeline with errors is stopped. After the commit, each pipeline
+   is reset in the gateway (`await e.gateway.resetPipeline`), and its entry in
    `samples.dismissedUpdates` is removed. The command returns `{ pipelines: [{ id, version, label,
    problems, stopped }] }`.
 8. Items already running keep the version they started with, as with restore.
@@ -293,9 +318,17 @@ The details are in design.md.
   than the dismissed version.
 - **Import of a file whose origin names a sample this app doesn't have:** it imports fine, with no
   notice.
-- **Export privacy:** answers can hold local folder paths and connection ids. The pipeline's steps
-  already hold them, and no secret is ever an answer. The guide notes that exports include the setup
-  answers.
+- **Export privacy:** answers can hold the local checkout path and folder path. Today these live in
+  the project's workspace and in the folder connector's config, not in the pipeline. With this
+  feature, a pipeline export, a project export and the repo backup (`src/core/backup.ts` writes
+  pipeline exports into a git repo) will also carry them. So `exportDoc` and the project export drop
+  the answers to `checkout` and `folder` inputs from `origin.answers`. After an import, those
+  questions are asked again on Upgrade and New from latest. Connection ids, repo names and text
+  answers are kept. No secret is ever an answer.
+- **Older Night Shift builds:** `PipelineConfig` is `.strict()`, so an older app rejects a
+  pipeline file or project file that has `origin` ("unrecognized key"). The guide says that files
+  exported from this version need this version or newer to import. A builder may choose to drop
+  `origin` when exporting, but that loses the link, so this spec keeps it.
 
 ## Tests that prove it
 
@@ -303,7 +336,8 @@ The details are in design.md.
   - Every bundled sample has a version.
   - `versions.json` matches `checkVersions(record, SAMPLES)` with no problems.
   - Changing a step's prompt without raising the version gives the "raise sample.version" problem.
-  - Changing only the `description` or a comment gives none.
+  - Changing only `sample.description`, the pipeline's `description`, a step's `description`, a
+    box position or a comment gives none.
   - Raising the version updates the record.
   - A version that goes down is a problem.
   - A new sample is added to the record and a removed one is dropped.
@@ -322,13 +356,16 @@ The details are in design.md.
   - `example.add` records `{sample, version, answers}`, plus `connectors` for Folder summarizer;
   - `pipeline.put` of the canvas config without `origin` keeps it;
   - `pipeline.copy` keeps it;
-  - `pipeline.export` followed by `pipeline.import` keeps it;
+  - `pipeline.export` followed by `pipeline.import` keeps it, without the `checkout` and `folder`
+    answers;
+  - `project.export` followed by `project.import` keeps it;
   - `pipeline.docs` uses the origin's sample;
   - `pipeline.dismiss-update` makes no build and hides `update` in `pipeline.list`.
-- `test/sample-upgrade.test.ts` (host). The bundled samples are all at version 1, so the test uses
-  `vi.mock` on `src/core/samples.generated.js` to supply a copy of Folder summarizer and two SDLC
-  samples at version 2, with one changed step. Each pipeline is first added at version 1, by setting
-  its `origin.version` to 1 through the store.
+- `test/sample-upgrade.test.ts` (host). The host reads samples through a getter that tests can
+  replace (`setSamplesForTest(list)` in `src/core/samples.ts`, which defaults to `SAMPLES`). The test
+  adds Folder summarizer and two SDLC samples from a version-1 list. That makes real `import`
+  builds, with origin version 1. Then it swaps in a version-2 list where one step's prompt has
+  changed, and checks:
   - the dry run returns before and after, `edited: false` for an untouched pipeline, and saves
     nothing;
   - `edited: true` after a step change;

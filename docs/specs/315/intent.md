@@ -34,6 +34,20 @@ never hear that a better one exists. Goal:
 - Offer **New from latest**: add the new version as a separate pipeline, so the user can switch over
   and retire the old one.
 
+## Affected areas (from the intent)
+
+- `samples/*.yaml`, `samples/README.md`, `scripts/samples.ts` (behind `npm run samples`),
+  `src/core/samples.generated.ts`
+- `src/core/samples.ts` (`parseSample`, `fillSample`, `sampleOf`, `docsFor`)
+- `src/shared/samples.ts` (`SampleInfo`, `SampleAdded`)
+- `src/core/graph.ts` (`PipelineConfig`: a new origin field next to `unreviewed`)
+- `src/host/engine-commands.ts` (`example.add`, `pipeline.list`, `pipeline.versions` and
+  `pipeline.restore`, the new upgrade commands)
+- `src/core/runs.ts` (pipeline versions)
+- `src/renderer/pages/Pipelines.tsx`; `src/renderer/pages/pipeline/*` (NewPipeline, SampleChooser,
+  setup-notice); `src/renderer/pages/home/PipelineRows.tsx`
+- `docs/USER-GUIDE.md`, `docs/SPEC.md`, `samples/docs/*`
+
 ## Acceptance hints (from the intent)
 
 - A pipeline added from a sample records the sample id, its version and the answers. This survives

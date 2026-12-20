@@ -139,7 +139,10 @@ New pipeline → Start from a sample, with a sample picked: the team line gains 
   - Upgrade the whole set for the SDLC set;
   - Dismiss;
   - pipelines made before this feature (only New from latest);
-  - that copies, exports and imports keep the link, and that exports include the setup answers.
+  - that copies, exports and imports keep the link;
+  - that exports include the setup answers, except local folder and checkout paths, which are
+    asked again after an import;
+  - that a file exported with the link needs this version of Night Shift or newer to import.
 - **Versions** section: add **Upgraded** to the list of things that save a build, and note that
   restoring a build from before an upgrade brings the update notice back.
 - **Copying** paragraph (around "The copy arrives Stopped, marked **Not reviewed**"): add that the
@@ -148,5 +151,7 @@ New pipeline → Start from a sample, with a sample picked: the team line gains 
   (not something to write by hand), and say that a save keeps it.
 - **`ns` commands** list: `ns pipeline upgrade`, `ns pipeline dismiss-update`, and
   `ns example add … --from`.
+- `docs/QUICKSTART.md` is unchanged. The Folder summarizer steps it walks through look the same,
+  apart from "Version 1" on the sample page, and it doesn't quote that line.
 - **Samples for authors**: point to `samples/README.md` for `sample.version`, if the guide covers
   writing samples. If it doesn't, nothing is added there.

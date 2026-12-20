@@ -20,19 +20,27 @@ Build these steps in order. Run `npm run typecheck` and `npm test` before each c
 2. **The origin field, and keeping it.**
    - Files: `src/core/graph.ts`, `src/host/engine-commands.ts`, `src/renderer/pages/pipeline/types.ts`.
    - Add `origin` to `PipelineConfig`, with its description.
-   - In `putPipeline`, keep the stored origin on save. Add an option object `{ note?, source?,
-     origin?, unreviewed? }` in place of the bare `restoredNote` argument, and update the callers.
+   - Split `putPipeline` into a synchronous core, `savePipelineSync(v, { note?, source?, origin?,
+     unreviewed? })` (validation, `putConfig`, `saveVersion`), and the async wrapper that resets the
+     gateway. The option object replaces the bare `restoredNote` argument; update the callers.
+   - A save keeps the stored origin.
    - Make `pipeline.restore` pass the restored build's origin.
    - Make `example.add` record the origin. `fillSample` returns the id map for the sample's own
      connections.
    - Make `docsFor` prefer the origin's sample.
+   - Make `exportDoc` (`src/core/backup.ts`) and the project export (`src/core/project-export.ts`)
+     drop the `checkout` and `folder` answers from `origin.answers`. Confirm that `rewriteImport`
+     keeps `origin`.
    - Run `npm run skill:catalog`.
    - Add `test/sample-origin.test.ts` (without the dismiss case yet).
    - Check: the tests pass, and so does the catalog freshness test.
 
 3. **Update status and Dismiss.**
    - Files: `src/core/samples.ts`, `src/host/engine-commands.ts`.
-   - Write `updateFor` and add `update` to `pipeline.list`.
+   - Add the sample getter `samplesNow()` and `setSamplesForTest()`. Make the host's sample
+     lookups use it.
+   - Write `updateFor`, add `update` to `pipeline.list`, and add `pipeline.update-status` (`update`
+     plus `setIds`) for the canvas.
    - Add the `samples.dismissedUpdates` setting and `pipeline.dismiss-update`.
    - Add `test/sample-update-notice.test.ts` and the dismiss case in `test/sample-origin.test.ts`.
    - Check: the tests pass. `ns pipeline list --json` (or `pipeline.list` over the bridge) shows no
@@ -64,7 +72,8 @@ Build these steps in order. Run `npm run typecheck` and `npm test` before each c
      `src/renderer/pages/pipeline/Versions.tsx`, `src/renderer/pages/pipeline/NewPipeline.tsx`,
      `src/renderer/pages/pipeline/SampleSetup.tsx`, `src/renderer/pages/pipeline/SampleChooser.tsx`,
      `src/renderer/pages/pipeline/pipeline.css`.
-   - Build the **Update available** badge, the canvas notice, the dialog (with the diff, reusing
+   - Build the **Update available** badge (from `pipeline.list`), the canvas notice (from
+     `pipeline.update-status`), the dialog (with the diff, reusing
      the `vs-diff` look), New from latest (opening setup prefilled, plus the Stop follow-up),
      **Upgraded** in Versions…, and "Version n" on the sample page.
    - Add the helper tests to `test/sample-update-notice.test.ts`.
