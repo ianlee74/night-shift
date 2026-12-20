@@ -106,6 +106,10 @@ describe("pipeline.upgrade", () => {
     const dry = await t.call("pipeline.upgrade", { ids: ["folder-summarizer"], dryRun: true });
     expect(dry.pipelines[0].answerErrors.extra).toMatch(/needed/);
     expect(dry.pipelines[0].inputs.map((i: any) => i.id)).toEqual(["extra"]);
+    // A question being answered stays in the list, with no error, so its field doesn't vanish while it is typed in.
+    const typing = await t.call("pipeline.upgrade", { ids: ["folder-summarizer"], answers: { "folder-summarizer": { extra: "y" } }, dryRun: true });
+    expect(typing.pipelines[0].answerErrors).toEqual({});
+    expect(typing.pipelines[0].inputs.map((i: any) => i.id)).toEqual(["extra"]);
     await expect(t.call("pipeline.upgrade", { ids: ["folder-summarizer"] })).rejects.toThrow(/Nothing was changed.*extra/);
     expect(t.s.getConfig("pipeline", "folder-summarizer")!.origin!.version).toBe(1);
     await t.call("pipeline.upgrade", { ids: ["folder-summarizer"], answers: { "folder-summarizer": { extra: "yes" } } });

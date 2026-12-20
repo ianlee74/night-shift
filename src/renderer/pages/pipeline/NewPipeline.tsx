@@ -157,7 +157,24 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
   // ── samples: the cart, its questions and their dry runs ──
   const [cart, setCart] = useState<string[]>(latest ? [latest.sampleId] : []);
   const [picked, setPicked] = useState<Picked | null>(null);
-  const [answers, setAnswers] = useState<CartAnswers>({ shared: {}, own: latest ? { [latest.sampleId]: latest.answers } : {} });
+  const [answers, setAnswers] = useState<CartAnswers>({ shared: {}, own: {} });
+  // New from latest: the old pipeline's answers go where Set up reads them, once the sample is known:
+  // each question asked of everyone in the shared answers, the ones with a default in the sample's own.
+  const seeded = useRef(false);
+  useEffect(() => {
+    const s = latest && examples.data?.find((x) => x.id === latest.sampleId);
+    if (!latest || !s || seeded.current) return;
+    seeded.current = true;
+    const shared: Record<string, string> = {};
+    const own: Record<string, string> = {};
+    for (const i of s.inputs) {
+      const v = latest.answers[i.id];
+      if (v === undefined) continue;
+      if (asked(i)) shared[questionKey(s, i)] = v;
+      else own[i.id] = v;
+    }
+    setAnswers({ shared, own: { [s.id]: own } });
+  }, [examples.data]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Set up's pages answered sample by sample, by the page's first sample. */
   const [split, setSplit] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState(0);

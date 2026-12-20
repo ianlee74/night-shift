@@ -67,9 +67,18 @@ describe("a pipeline's origin", () => {
     await b.call("project.import", { yaml: file.yaml, name: "Copy" });
     const got = b.s.listConfig("pipeline").find((x) => x.id === "request-routing")!;
     expect(got.origin).toMatchObject({ sample: "request-routing", version: 1 });
-    // The exported file of a folder sample leaves the folder out.
-    const f = await a.call("project.export", { id: "p", pipelines: ["folder-organizer"] }).catch((e) => e);
-    if (f.yaml) expect(parseYaml(f.yaml).pipelines[0].origin.answers.folder).toBeUndefined();
+  });
+
+  it("leaves the checkout path out of a project export, and keeps the rest of the answers", async () => {
+    const t = await sampleHost();
+    await t.call("example.add", { id: "sdlc-intent", answers: t.answers("sdlc-intent"), project: "p" });
+    expect(t.s.getConfig("pipeline", "sdlc-intent")!.origin!.answers.checkout).toBe(t.repo.checkout);
+    const file = await t.call("project.export", { id: "p", pipelines: ["sdlc-intent"] });
+    const origin = parseYaml(file.yaml).pipelines[0].origin;
+    expect(origin.answers.checkout).toBeUndefined();
+    expect(origin.answers).toMatchObject({ github: "github", repo: t.answers("sdlc-intent").repo });
+    // The stored pipeline keeps its own.
+    expect(t.s.getConfig("pipeline", "sdlc-intent")!.origin!.answers.checkout).toBe(t.repo.checkout);
   });
 
   it("is used by pipeline.docs, whatever the steps now look like", async () => {

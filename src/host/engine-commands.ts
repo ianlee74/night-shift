@@ -632,7 +632,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       before: stringifyYaml(cur),
       after: stringifyYaml(config),
       answerErrors,
-      inputs: sample.inputs.filter((i) => answerErrors[i.id]),
+      // The questions to show: the ones with a problem, and the ones being answered now (so a field stays while it is typed in).
+      inputs: sample.inputs.filter((i) => answerErrors[i.id] || i.id in extra),
       answers: kept,
       problems,
       newConnectors: newConnectors.map((c) => ({ id: c.id as string, name: c.name as string })),
