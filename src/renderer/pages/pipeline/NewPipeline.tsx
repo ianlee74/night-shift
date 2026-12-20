@@ -8,6 +8,7 @@ import { ImportFields, useImport } from "./FileTab";
 import { projectFor, slugId, useProjectChoice, type ProjectChoice } from "./parts";
 import { arranged, drawable, Preview } from "./preview";
 import { allAnswered, answersFor, asked, planPages, questionKey, usersOf, type CartAnswers } from "./sample-cart";
+import type { LatestInfo } from "./sample-update";
 import { SampleChooser, type Picked } from "./SampleChooser";
 import { SampleSetup } from "./SampleSetup";
 import type { Pipeline, Problem } from "./types";
@@ -123,10 +124,17 @@ function ProjectStep({ into, fresh, setFresh }: { into: ReturnType<typeof usePro
   );
 }
 
-export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: string): void }) {
+export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOpen(id: string): void; latest?: LatestInfo }) {
   const nav = useNav();
   const scope = useProject();
   const into = useProjectChoice({ changeable: true });
+  // New from latest: the old pipeline's project is chosen, and the wizard starts at the sample's setup page.
+  useEffect(() => {
+    if (latest?.project && into.loaded) into.setId(latest.project);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [into.loaded]);
+  /** New from latest, made: the new pipeline's id, while the old one is still running. */
+  const [stopOld, setStopOld] = useState<{ id: string; stopped: boolean } | null>(null);
   /** A new project by name, though there are projects to pick from. */
   const [fresh, setFresh] = useState(false);
   const choice: ProjectChoice | null = fresh ? (into.name.trim() ? { name: into.name.trim() } : null) : into.choice;
@@ -135,8 +143,8 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
   const all = useCall<Pipeline[]>("pipeline.list", {}, ["config.changed"]);
   const act = useAction();
   const imp = useImport(choice);
-  const [at, setAt] = useState(0);
-  const [start, setStart] = useState<Start | null>(null);
+  const [at, setAt] = useState(latest ? 3 : 0);
+  const [start, setStart] = useState<Start | null>(latest ? "example" : null);
   const [brief, setBrief] = useState("");
   const [name, setName] = useState("");
   const [from, setFrom] = useState("");
@@ -147,9 +155,9 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
   const step = steps[at]!;
 
   // ── samples: the cart, its questions and their dry runs ──
-  const [cart, setCart] = useState<string[]>([]);
+  const [cart, setCart] = useState<string[]>(latest ? [latest.sampleId] : []);
   const [picked, setPicked] = useState<Picked | null>(null);
-  const [answers, setAnswers] = useState<CartAnswers>({ shared: {}, own: {} });
+  const [answers, setAnswers] = useState<CartAnswers>({ shared: {}, own: latest ? { [latest.sampleId]: latest.answers } : {} });
   /** Set up's pages answered sample by sample, by the page's first sample. */
   const [split, setSplit] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState(0);
@@ -283,7 +291,13 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
   const create = () => {
     if (start === "import") return void imp.make();
     if (start === "copy") return void act.run(makeCopy);
-    void act.run(start === "example" ? makeSamples : makeEmpty).then((id) => id && (onClose(), onOpen(id)));
+    void act.run(start === "example" ? makeSamples : makeEmpty).then((id) => {
+      if (!id) return;
+      // New from latest: the old pipeline is never touched, but if it still runs the result offers to stop it.
+      if (latest?.running) return setStopOld({ id, stopped: false });
+      onClose();
+      onOpen(id);
+    });
   };
   /** The Assistant designs in the project being looked at, so that becomes the chosen one first. */
   const openAssistant = () =>
@@ -592,12 +606,42 @@ export function NewPipeline({ onClose, onOpen }: { onClose(): void; onOpen(id: s
   })();
   const sideBySide = (step === "details" || step === "review") && (start === "empty" || start === "copy" || start === "import");
 
+  if (stopOld && latest)
+    return (
+      <WizardShell title="New pipeline" type="pipeline" crumb="Pipelines" icon={<span aria-hidden="true">⛓</span>} onClose={() => (onClose(), onOpen(stopOld.id))} testId="new-pipeline-wizard" className="np-wiz">
+        <StepBody>
+          <div className="np-main" data-testid="new-latest-done">
+            <h3 style={{ margin: 0 }}>Made {made.join(", ")}, stopped.</h3>
+            <p>
+              {stopOld.stopped ? `${latest.name} is stopped.` : `${latest.name} is still running.`} Nothing was deleted.
+            </p>
+            <Err error={act.error} />
+            <div className="row">
+              {!stopOld.stopped && (
+                <button disabled={act.busy} onClick={() => void act.run(() => call("pipeline.stop", { id: latest.pipelineId })).then((r) => r !== undefined && setStopOld({ ...stopOld, stopped: true }))} data-testid="stop-old">
+                  Stop {latest.name}
+                </button>
+              )}
+              <button className="primary" onClick={() => (onClose(), onOpen(stopOld.id))} data-testid="open-new">
+                Open the new pipeline
+              </button>
+            </div>
+          </div>
+        </StepBody>
+      </WizardShell>
+    );
+
   return (
     <WizardShell title="New pipeline" type="pipeline" crumb="Pipelines" icon={<span aria-hidden="true">⛓</span>} onClose={onClose} testId="new-pipeline-wizard" className="np-wiz">
       <StepRail steps={steps.map((id) => ({ id, label: LABEL[id] }))} at={at} onGo={(i) => (setAt(i), steps[i] === "setup" && setPage(0))} />
       <StepBody>
         <div className={cls("np-cols", sideBySide && "with-preview")}>
           <div className="np-main">
+            {latest && (
+              <p className="small" data-testid="new-from-latest-note">
+                New from latest: version {latest.to} of {latest.title}, beside {latest.name}.
+              </p>
+            )}
             {body}
             <Err error={error} />
           </div>

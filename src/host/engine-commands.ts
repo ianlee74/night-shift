@@ -1591,12 +1591,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.update-status": {
       access: "read",
-      summary: "Whether a newer version of the sample a pipeline was made from is available: {id} gives {update: {sample, title, from, to, upgrade, group?} or null, setIds: the other pipelines in its project with an upgradable update of the same group}.",
+      summary: "Whether a newer version of the sample a pipeline was made from is available: {id} gives {update: {sample, title, from, to, upgrade, group?} or null, setIds: the ids of the other pipelines in its project with an upgradable update of the same group, left: the names of those with one that can only be started over (made before sample versions were tracked)}.",
       run: (a: { id: string }) => {
         const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
         const update = updateOf(p);
-        const setIds = update?.upgrade && update.group ? s.listConfig("pipeline").filter((x) => x.id !== p.id && x.project === p.project && (() => { const u = updateOf(x); return !!u?.upgrade && u.group === update.group; })()).map((x) => x.id) : [];
-        return { update, setIds };
+        const mates = update?.upgrade && update.group ? s.listConfig("pipeline").filter((x) => x.id !== p.id && x.project === p.project).map((x) => ({ x, u: updateOf(x) })).filter((m) => m.u?.group === update.group) : [];
+        return { update, setIds: mates.filter((m) => m.u!.upgrade).map((m) => m.x.id), left: mates.filter((m) => !m.u!.upgrade).map((m) => m.x.name) };
       },
     },
     "pipeline.dismiss-update": {

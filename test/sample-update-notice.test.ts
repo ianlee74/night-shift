@@ -1,7 +1,46 @@
 import { describe, expect, it } from "vitest";
 import { parseSample, SAMPLES, updateFor, type Sample } from "../src/core/samples.js";
 
-/** updateFor: when a pipeline is told that a newer version of its sample is out (#315). */
+import { noticeBlocked, noticeText, setLabel, trimDiff, updateTitle, upgradedText } from "../src/renderer/pages/pipeline/sample-update.js";
+
+/** updateFor: when a pipeline is told that a newer version of its sample is out (#315); and the app's texts for it. */
+
+describe("the update notice's texts", () => {
+  const u = { sample: "folder-summarizer", title: "Folder summarizer", from: 1, to: 2, upgrade: true };
+  const legacy = { ...u, from: null, upgrade: false };
+
+  it("names the sample and the versions", () => {
+    expect(updateTitle(u)).toBe("A newer version of the sample Folder summarizer is available (version 1 → 2). Open the pipeline to review it.");
+    expect(updateTitle(legacy)).toBe("A newer version of the sample Folder summarizer is available. Open the pipeline to add it.");
+    expect(noticeText(u)).toBe("A newer version of the sample Folder summarizer is available (version 1 → 2).");
+    expect(noticeText(legacy)).toMatch(/can't be upgraded in place/);
+  });
+
+  it("offers the whole set only for an upgradable pipeline of a group with others", () => {
+    expect(setLabel({ ...u, group: "sdlc" }, ["a", "b"])).toBe("Upgrade the whole set (3)…");
+    expect(setLabel({ ...u, group: "sdlc" }, [])).toBeNull();
+    expect(setLabel(u, ["a"])).toBeNull();
+    expect(setLabel({ ...legacy, group: "sdlc" }, ["a"])).toBeNull();
+  });
+
+  it("turns the buttons off with unsaved changes", () => {
+    expect(noticeBlocked({ dirty: true, busy: false })).toBe("Save or discard your changes first");
+    expect(noticeBlocked({ dirty: false, busy: true })).toBeTruthy();
+    expect(noticeBlocked({ dirty: false, busy: false })).toBeUndefined();
+  });
+
+  it("says what was upgraded, and what was stopped", () => {
+    expect(upgradedText(1, 0)).toBe("Upgraded to the latest version of the sample. It's marked Not reviewed; Versions… can roll it back.");
+    expect(upgradedText(3, 1)).toMatch(/^Upgraded 3 pipelines .*They're marked Not reviewed.* It has problems to fix, so it was stopped\.$/);
+  });
+
+  it("keeps three lines round each change in a long diff", () => {
+    const lines = Array.from({ length: 20 }, (_, i) => ({ op: (i === 10 ? "+" : " ") as " " | "+", line: `l${i}` }));
+    const out = trimDiff(lines);
+    expect(out.filter((x) => "op" in x)).toHaveLength(7);
+    expect(out.filter((x) => "skipped" in x)).toEqual([{ skipped: 7 }, { skipped: 6 }]);
+  });
+});
 
 /** The bundled samples with some at another version. */
 const at = (versions: Record<string, number>): Sample[] =>

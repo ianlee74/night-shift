@@ -12,6 +12,8 @@ import { ToolPanel } from "./pipeline/AddTools";
 import { DocsButton } from "./pipeline/SampleDocs";
 import type { SampleDocsInfo } from "../../shared/samples";
 import { Versions } from "./pipeline/Versions";
+import { UpgradeDialog } from "./pipeline/UpgradeDialog";
+import { noticeBlocked, noticeText, setLabel, type LatestInfo, type SampleUpdate } from "./pipeline/sample-update";
 import { Setup, missingNotice, type RequirementsResult } from "./pipeline/Setup";
 import { checkOnOpen } from "./pipeline/setup-notice";
 import { snap } from "./pipeline/geometry";
@@ -38,7 +40,17 @@ export function Pipelines() {
   const [making, setMaking] = useState(!!nav.params.new && !nav.params.id);
   // A pipeline just made (a sample, an import) is checked for what it needs set up when it opens.
   const [fresh, setFresh] = useState<string | null>(null);
-  if (open) return <Canvas key={open} id={open} check={fresh === open} onBack={() => setOpen(null)} />;
+  // New from latest: New pipeline at a sample's setup page, prefilled from the pipeline it replaces.
+  const [latest, setLatest] = useState<LatestInfo | null>(null);
+  if (latest)
+    return (
+      <NewPipeline
+        latest={latest}
+        onClose={() => setLatest(null)}
+        onOpen={(id) => (setLatest(null), setFresh(id), setOpen(id))}
+      />
+    );
+  if (open) return <Canvas key={open} id={open} check={fresh === open} onBack={() => setOpen(null)} onNewLatest={setLatest} />;
   return <List onOpen={setOpen} onMade={setFresh} making={making} setMaking={setMaking} />;
 }
 
@@ -70,14 +82,44 @@ function List({ onOpen, onMade, making, setMaking }: { onOpen(id: string): void;
 
 // ───────────────────────── canvas ─────────────────────────
 
+/** The notice under the canvas's top bar when a newer version of the pipeline's sample is out. */
+function SampleUpdateNotice({ u, setIds, blocked, onReview, onSet, onNew, onDismiss }: { u: SampleUpdate; setIds: string[]; blocked?: string; onReview(): void; onSet(): void; onNew(): void; onDismiss(): void }) {
+  const set = setLabel(u, setIds);
+  return (
+    <p className="pc-notice" data-testid="sample-update">
+      <span aria-hidden>ⓘ</span>
+      <span>{noticeText(u)}</span>
+      {u.upgrade && (
+        <button className="small" disabled={!!blocked} title={blocked} onClick={onReview} data-testid="review-upgrade">
+          Review upgrade…
+        </button>
+      )}
+      <button className="small" disabled={!!blocked} title={blocked} onClick={onNew} data-testid="new-from-latest">
+        New from latest…
+      </button>
+      {set && (
+        <button className="small" disabled={!!blocked} title={blocked} onClick={onSet} data-testid="upgrade-set">
+          {set}
+        </button>
+      )}
+      <button className="small" disabled={!!blocked} title={blocked} onClick={onDismiss} data-testid="dismiss-update">
+        Dismiss
+      </button>
+    </p>
+  );
+}
+
 function useModules() {
   const mods = useCall<{ types: { kind: string; name: string; querySchema?: JsonSchema | null; itemData?: Record<string, string> | null; codeHost?: { repoHint: string } | null; wholeResults?: boolean; trustGate?: boolean; hideable?: boolean; answerable?: boolean }[] }>("module.list", {}, []);
   const find = (type: string) => mods.data?.types.find((t) => t.kind === "connector" && t.name === type);
   return { querySchema: (type: string) => find(type)?.querySchema ?? null, itemData: (type: string) => find(type)?.itemData ?? null, codeHost: (type: string) => !!find(type)?.codeHost, wholeResults: (type: string) => !!find(type)?.wholeResults, trustGate: (type: string) => !!find(type)?.trustGate, hideable: (type: string) => !!find(type)?.hideable, answerable: (type: string) => !!find(type)?.answerable };
 }
 
-function Canvas({ id, onBack, check }: { id: string; onBack(): void; check?: boolean }) {
+function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void; check?: boolean; onNewLatest(l: LatestInfo): void }) {
   const saved = useCall<Pipeline>("pipeline.show", { id }, ["config.changed"]);
+  const sampleUpdate = useCall<{ update: SampleUpdate | null; setIds: string[]; left: string[] }>("pipeline.update-status", { id }, ["config.changed"]);
+  /** The pipelines in the upgrade dialog (this one, or the whole set). */
+  const [upgrading, setUpgrading] = useState<{ ids: string[]; left: string[] } | null>(null);
   const live = useCall<Live>("pipeline.live", { id }, ["work.changed", "branch.changed", "needs.changed", "config.changed", "app.ready", "trigger.checked", "app.paused"], 15_000);
   const docs = useCall<SampleDocsInfo | null>("pipeline.docs", { id }, ["config.changed"]);
   const connectors = useCall<Connector[]>("connector.list", {}, ["config.changed"]);
@@ -330,6 +372,36 @@ function Canvas({ id, onBack, check }: { id: string; onBack(): void; check?: boo
             Dismiss
           </button>
         </p>
+      )}
+      {sampleUpdate.data?.update && (
+        <SampleUpdateNotice
+          u={sampleUpdate.data.update}
+          setIds={sampleUpdate.data.setIds}
+          blocked={noticeBlocked({ dirty, busy: act.busy })}
+          onReview={() => setUpgrading({ ids: [id], left: [] })}
+          onSet={() => setUpgrading({ ids: [id, ...sampleUpdate.data!.setIds], left: sampleUpdate.data!.left })}
+          onNew={() => onNewLatest({ pipelineId: id, name: p.name, running: !!saved.data?.running, project: p.project, sampleId: sampleUpdate.data!.update!.sample, title: sampleUpdate.data!.update!.title, to: sampleUpdate.data!.update!.to, answers: saved.data?.origin?.answers ?? {} })}
+          onDismiss={() => void act.run(() => call("pipeline.dismiss-update", { id }), "Hidden until a newer version of the sample comes out.").then(() => sampleUpdate.reload())}
+        />
+      )}
+      {upgrading && (
+        <UpgradeDialog
+          ids={upgrading.ids}
+          left={upgrading.left}
+          onClose={() => setUpgrading(null)}
+          onDone={(message) => {
+            setUpgrading(null);
+            act.setDone(message);
+            void saved.reload();
+            void live.reload();
+            void sampleUpdate.reload();
+          }}
+          onNewInstead={() => {
+            const u = sampleUpdate.data?.update;
+            setUpgrading(null);
+            if (u) onNewLatest({ pipelineId: id, name: p.name, running: !!saved.data?.running, project: p.project, sampleId: u.sample, title: u.title, to: u.to, answers: saved.data?.origin?.answers ?? {} });
+          }}
+        />
       )}
       <Err error={act.error} />
       {act.done &&<p className="ok small" style={{ margin: 0 }}>{act.done}</p>}
