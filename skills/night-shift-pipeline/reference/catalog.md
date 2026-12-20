@@ -38,6 +38,11 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `project` (Project; text): The project it belongs to. Every pipeline has one; left out of a file, the import says which (ns pipeline import --project).
 - `running` (Running; true or false; default `false`): (no description)
 - `unreviewed` (Unreviewed; true or false): Added from a sample or copied, and nobody has marked it reviewed yet: Pipelines and its canvas say Not reviewed until Mark reviewed. Only a reminder; it can still start.
+- `origin` (Origin; object): The sample it was added from, the sample's version then, and the answers given in setup. Set by Night Shift: Pipelines shows Update available when a newer version ships.
+  - `sample` (Sample; text; required): The sample's id.
+  - `version` (Version; whole number, at least 1; required): The sample's version when this was added or last upgraded.
+  - `answers` (Answers; names with values; default `{}`): The setup answers, trimmed; empty ones left out.
+  - `connectors` (Connectors; names with values): The sample's own connection ids, mapped to the ids made here.
 - `maxItems` (Max items; whole number, at least 1): Most items worked on at once; more wait their turn. Items waiting on you don't count. Left out: no limit.
 - `subpipelines` (Subpipelines; list of objects): Named markers: a line to one runs on to the step(s) it leads to, without being drawn.
   - `id` (Id; text; required): (no description)
@@ -691,6 +696,7 @@ sample:
   description: New files in a folder get a short summary. You see it, and choose whether to save it next to the file.
   team: everyone
   order: 10
+  version: 1
   inputs:
     - id: folder
       kind: folder
@@ -757,6 +763,7 @@ sample:
   description: Use AI to sort clear matches automatically. Ask you when a file's destination is uncertain.
   team: everyone
   order: 15
+  version: 1
   inputs:
     - id: folder
       kind: folder
@@ -823,6 +830,7 @@ sample:
   description: Open Freshdesk tickets get a drafted reply. You choose to send it to the customer, keep it as a private note, or drop it.
   team: support
   order: 20
+  version: 1
   inputs:
     - id: helpdesk
       kind: connection
@@ -906,6 +914,7 @@ sample:
   description: Requests that come in on a Slack channel are sorted by AI. You confirm or change where each one goes, and it is passed on there.
   team: operations
   order: 30
+  version: 1
   inputs:
     - id: slack
       kind: connection
@@ -1045,6 +1054,7 @@ sample:
   description: Every Friday at 16:00 a Slack channel's last week is summed up. You see the digest and choose whether to post it.
   team: operations
   order: 40
+  version: 1
   inputs:
     - id: slack
       kind: connection
@@ -1123,6 +1133,7 @@ sample:
   description: Labelled GitHub issues are built by an AI agent in its own worktree. You check the change, then it is pushed and a pull request is opened.
   team: development
   order: 50
+  version: 1
   inputs:
     - id: github
       kind: connection
@@ -1228,6 +1239,7 @@ sample:
   description: Every weekday morning, open pull requests with merge conflicts come to you one at a time. You choose to nudge the author, close it, or leave it.
   team: development
   order: 60
+  version: 1
   inputs:
     - id: code
       kind: connection
@@ -1316,6 +1328,7 @@ sample:
   description: Step 1 of the SDLC set. New GitHub issues get an intent written by AI (what is asked and why), posted as a comment, an issue type, and the stage:intent-ready label for SDLC 2.
   team: development
   order: 70
+  version: 1
   group: sdlc
   inputs:
     - id: github
@@ -1559,6 +1572,7 @@ sample:
   description: Step 2 of the SDLC set. Issues at stage:intent-ready are closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
   team: development
   order: 71
+  version: 1
   group: sdlc
   inputs:
     - id: github
@@ -2001,6 +2015,7 @@ sample:
   description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer).
   team: development
   order: 72
+  version: 1
   group: sdlc
   inputs:
     - id: github
@@ -2411,6 +2426,7 @@ sample:
   description: "Step 4 of the SDLC set. Follows each built pull request until it merges: brings it up to date, has AI resolve conflicts and fix failing checks (three tries each), re-runs flaky checks, merges it, then watches the base branch's checks."
   team: development
   order: 73
+  version: 1
   group: sdlc
   inputs:
     - id: github
@@ -2896,6 +2912,7 @@ sample:
   description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1."
   team: development
   order: 74
+  version: 1
   group: sdlc
   inputs:
     - id: github
@@ -3149,6 +3166,7 @@ sample:
   description: People ask the bot in Slack and new issues come in from GitHub. Jokes get a punchline; bugs and features are checked against what's already reported, then fixed now or put on the backlog. Every reply and every ticket waits for your OK.
   team: development
   order: 90
+  version: 1
   advanced: true
   inputs:
     - id: slack

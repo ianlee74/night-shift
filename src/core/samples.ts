@@ -1,5 +1,6 @@
 import path from "node:path";
 import { parse } from "yaml";
+import type { PipelineConfig } from "./graph.js";
 import { SAMPLE_TEAMS, type SampleDocsInfo, type SampleGroup, type SampleInput, type SampleTeam } from "../shared/samples.js";
 import { SAMPLE_DOC_FILES, SAMPLE_FILES, SAMPLE_GROUP_FILES } from "./samples.generated.js";
 import { FILE_FORMAT } from "./template-upgrade.js";
@@ -157,6 +158,47 @@ export const SAMPLE_GROUPS: SampleGroup[] = parseGroups(SAMPLE_GROUP_FILES, SAMP
 
 for (const d of SAMPLE_DOC_FILES) if (![...SAMPLES, ...SAMPLE_GROUPS].some((x) => x.id === d.id)) throw new Error(`samples/docs/${d.id}.md: no sample or group has the id "${d.id}"`);
 
+let samplesOverride: Sample[] | undefined;
+/** The samples the host works with: the bundled ones. */
+export const samplesNow = (): Sample[] => samplesOverride ?? SAMPLES;
+/** Tests: work with another list of samples (undefined: the bundled ones again). */
+export function setSamplesForTest(list: Sample[] | undefined): void {
+  samplesOverride = list;
+}
+
+/** What a newer sample version means for a pipeline: the notice and what it can offer. */
+export interface SampleUpdate {
+  sample: string;
+  title: string;
+  /** The version the pipeline was made from; null when it wasn't tracked. */
+  from: number | null;
+  to: number;
+  /** Whether Upgrade can work in place (the pipeline knows its sample); otherwise only New from latest. */
+  upgrade: boolean;
+  group?: string;
+}
+
+/**
+ * The update notice for a pipeline, or null: its sample has a newer version than the pipeline's
+ * origin; or, without an origin, it looks like a sample that has since changed (version 2 or more).
+ * A notice dismissed for this version or a later one is hidden.
+ */
+export function updateFor(
+  p: { id: string; steps: { id: string; kind: string }[]; origin?: { sample: string; version: number } },
+  samples: Sample[],
+  dismissed: Record<string, number> = {},
+): SampleUpdate | null {
+  let found: SampleUpdate | null = null;
+  if (p.origin) {
+    const s = samples.find((x) => x.id === p.origin!.sample);
+    if (s && s.version > p.origin.version) found = { sample: s.id, title: s.title, from: p.origin.version, to: s.version, upgrade: true, ...(s.group ? { group: s.group } : {}) };
+  } else {
+    const s = sampleOf(p, samples);
+    if (s && s.version >= 2) found = { sample: s.id, title: s.title, from: null, to: s.version, upgrade: false, ...(s.group ? { group: s.group } : {}) };
+  }
+  return found && (dismissed[p.id] ?? 0) >= found.to ? null : found;
+}
+
 /** How much of a sample's steps a pipeline must still have to count as made from it. The closest sample wins. */
 const SAME_SAMPLE = 0.5;
 
@@ -164,10 +206,10 @@ const SAME_SAMPLE = 0.5;
  * The sample a pipeline was made from, told by its steps (their ids and kinds), so renamed, edited,
  * copied and imported pipelines are recognized too; undefined when it has too few of any sample's steps.
  */
-export function sampleOf(p: { steps: { id: string; kind: string }[] }): Sample | undefined {
+export function sampleOf(p: { steps: { id: string; kind: string }[] }, list: Sample[] = samplesNow()): Sample | undefined {
   const has = new Set(p.steps.map((s) => `${s.kind}:${s.id}`));
   let best: { sample: Sample; share: number } | undefined;
-  for (const sample of SAMPLES) {
+  for (const sample of list) {
     const own = stepsOf(sample.doc);
     const share = own.filter((s) => has.has(`${s.kind}:${s.id}`)).length / own.length;
     if (share >= SAME_SAMPLE && share > (best?.share ?? 0)) best = { sample, share };
@@ -176,15 +218,29 @@ export function sampleOf(p: { steps: { id: string; kind: string }[] }): Sample |
 }
 
 /** The documentation that goes with a pipeline: its sample's own, or that of the group the sample is in. */
-export function docsFor(p: { steps: { id: string; kind: string }[] }): SampleDocsInfo | null {
-  const sample = sampleOf(p);
+export function docsFor(p: { steps: { id: string; kind: string }[]; origin?: { sample: string } }): SampleDocsInfo | null {
+  const sample = samplesNow().find((x) => x.id === p.origin?.sample) ?? sampleOf(p);
   if (!sample) return null;
   if (sample.docs) return { id: sample.id, title: sample.title, docs: sample.docs, yamls: [sample.yaml] };
   const group = SAMPLE_GROUPS.find((g) => g.id === sample.group);
-  return group?.docs ? { id: group.id, title: group.title, docs: group.docs, yamls: group.members.map((m) => SAMPLES.find((s) => s.id === m)!.yaml) } : null;
+  return group?.docs ? { id: group.id, title: group.title, docs: group.docs, yamls: group.members.map((m) => samplesNow().find((s) => s.id === m)!.yaml) } : null;
 }
 
-const CHANNEL = /^(#[^\s#]+|[CGD][A-Z0-9]{6,})$/;
+type Origin = NonNullable<PipelineConfig["origin"]>;
+
+/**
+ * A pipeline for an export: its sample origin without the answers that are local paths (a folder or a
+ * checkout), which belong to this PC; they're asked again on Upgrade and New from latest after an import.
+ */
+export function exportable<T extends { origin?: Origin }>(p: T): T {
+  if (!p.origin) return p;
+  const sample = samplesNow().find((x) => x.id === p.origin!.sample);
+  const local = (k: string, v: string) => (sample ? sample.inputs.some((i) => i.id === k && (i.kind === "folder" || i.kind === "checkout")) : /^([A-Za-z]:[\\/]|\/|\\\\)/.test(v));
+  const answers = Object.fromEntries(Object.entries(p.origin.answers ?? {}).filter(([k, v]) => !local(k, v)));
+  return { ...p, origin: { ...p.origin, answers } };
+}
+
+const CHANNEL =/^(#[^\s#]+|[CGD][A-Z0-9]{6,})$/;
 const REPO = /^[^/\\\s]+\/[^/\\\s]+$/;
 
 /** What's wrong with each answer, by input id. Only checks the shape; whether a folder exists is the host's to check. */
@@ -227,8 +283,18 @@ export interface Filled {
   pipelineId: string;
   /** The ids of the sample's own connections, as they were given here. */
   connectorIds: string[];
+  /** The sample's own connections: its id for each, and the id it got here. */
+  connectorMap: Record<string, string>;
+  /** Of `connectorIds`, the ones that already exist and are used again (only with `keep`). */
+  reused: string[];
   /** Answers that are wrong, by input id. */
   errors: Record<string, string>;
+}
+
+/** Upgrade: the pipeline keeps its id, and each of the sample's own connections its id from last time when it still exists. */
+export interface KeepIds {
+  pipelineId: string;
+  connectors?: Record<string, string>;
 }
 
 /**
@@ -236,7 +302,7 @@ export interface Filled {
  * the sample's own connections given ids that aren't taken (and every reference to them rewritten),
  * and the `sample:` block dropped. With wrong answers, `errors` says which, and the document is still filled as far as it can be.
  */
-export function fillSample(sample: Sample, answers: Record<string, unknown>, taken: { pipelineTaken(id: string): boolean; connectorTaken(id: string): boolean }): Filled {
+export function fillSample(sample: Sample, answers: Record<string, unknown>, taken: { pipelineTaken(id: string): boolean; connectorTaken(id: string): boolean }, keep?: KeepIds): Filled {
   const errors = checkAnswers(sample, answers);
   const values: Record<string, unknown> = {};
   for (const i of sample.inputs) {
@@ -253,13 +319,22 @@ export function fillSample(sample: Sample, answers: Record<string, unknown>, tak
     return free;
   };
   const pipeline = doc.pipelines[0];
-  const pipelineId = pick(pipeline.id, taken.pipelineTaken, new Set());
+  const pipelineId = keep ? keep.pipelineId : pick(pipeline.id, taken.pipelineTaken, new Set());
   pipeline.id = pipelineId;
 
   const renamed = new Map<string, string>();
   const usedConnectors = new Set<string>();
+  const connectorMap: Record<string, string> = {};
+  const reused: string[] = [];
   for (const c of doc.connectors ?? []) {
-    const id = pick(c.id, taken.connectorTaken, usedConnectors);
+    const was = keep?.connectors?.[c.id];
+    let id: string;
+    if (was && taken.connectorTaken(was) && !usedConnectors.has(was)) {
+      id = was;
+      usedConnectors.add(id);
+      reused.push(id);
+    } else id = pick(c.id, taken.connectorTaken, usedConnectors);
+    connectorMap[c.id] = id;
     if (id !== c.id) renamed.set(c.id, id);
     c.id = id;
   }
@@ -272,5 +347,5 @@ export function fillSample(sample: Sample, answers: Record<string, unknown>, tak
     for (const g of s.grants ?? []) fix(g);
     fix(s.workspace);
   }
-  return { doc, pipelineId, connectorIds: (doc.connectors ?? []).map((c: { id: string }) => c.id), errors };
+  return { doc, pipelineId, connectorIds: (doc.connectors ?? []).map((c: { id: string }) => c.id), connectorMap, reused, errors };
 }

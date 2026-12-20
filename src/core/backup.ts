@@ -6,6 +6,7 @@ import { addWorktree, removeWorktree, repoDirName, safeBranch } from "../github/
 import type { ProjectBackup, ProjectConfig } from "./config.js";
 import type { PipelineConfig } from "./graph.js";
 import type { Registry } from "./modules.js";
+import { exportable } from "./samples.js";
 import type { Store } from "./store.js";
 import { FILE_FORMAT } from "./template-upgrade.js";
 
@@ -35,7 +36,7 @@ export function exportDoc(s: Pick<Store, "getConfig">, registry: Registry, saved
     for (const name of new Set([...(registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]))
       secrets.push({ scope: "connector", id: c.id, name });
   const presets = [...new Set(p.steps.map((st) => st.preset?.id).filter((x): x is string => !!x))].map((id) => s.getConfig("preset", id)).filter((x) => !!x);
-  const doc = { nightShift: FILE_FORMAT, connectors, presets, pipelines: [{ ...p, running: false }], secrets, ...(version ? { versions: { [p.id]: version } } : {}) };
+  const doc = { nightShift: FILE_FORMAT, connectors, presets, pipelines: [{ ...exportable(p), running: false }], secrets, ...(version ? { versions: { [p.id]: version } } : {}) };
   return { doc, yaml: stringifyYaml(doc), secrets };
 }
 
