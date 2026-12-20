@@ -5,6 +5,7 @@ import type { TrendInfo } from "../../../shared/trend";
 import { byPipelineName, groupByProject } from "../../../shared/pipeline-order";
 import { projectGroupIcon } from "../../project-avatar";
 import { Count } from "./Count";
+import { updateTitle, type SampleUpdate } from "../pipeline/sample-update";
 import { drainLabel, drainTitle } from "../pipeline/drain";
 import { countLabel, pausable, runBulk, stoppable } from "./bulk";
 import { activeOnly, hiddenCounts } from "./active";
@@ -28,6 +29,8 @@ export interface OverviewRow {
   running: boolean;
   /** Added from a sample or copied and not marked reviewed yet. */
   unreviewed?: boolean;
+  /** A newer version of the sample it was made from is available. */
+  update?: SampleUpdate;
   /** Paused on its own (not Start/Stop). */
   paused?: boolean;
   /** What holds it (`focus`: not in this session's `ns run --only`); absent from older engines. */
@@ -212,6 +215,14 @@ export function PipelineRows({ bulk = false, activeOnly: onlyActive = false }: {
                   {" "}
                   <span className="badge warn" title="Go through every step before you start it, then press Mark reviewed on its canvas." data-testid={`ov-unreviewed-${r.id}`}>
                     Not reviewed
+                  </span>
+                </>
+              )}
+              {r.update && (
+                <>
+                  {" "}
+                  <span className="badge info" title={updateTitle(r.update)} data-testid="update-available">
+                    Update available
                   </span>
                 </>
               )}

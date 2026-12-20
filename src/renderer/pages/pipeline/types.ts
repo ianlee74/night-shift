@@ -144,6 +144,8 @@ export interface Pipeline {
   running: boolean;
   /** Added from a sample or copied, and not marked reviewed yet (a reminder only). */
   unreviewed?: true;
+  /** The sample it was added from, its version then and the setup answers. Set by Night Shift; a save keeps it. */
+  origin?: { sample: string; version: number; answers: Record<string, string>; connectors?: Record<string, string> };
   /** Most items worked on at once; left out: no limit. */
   maxItems?: number;
   triggers: Trigger[];

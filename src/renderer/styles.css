@@ -857,6 +857,10 @@ h3 {
   background: var(--warn-bg);
   color: var(--warn-text);
 }
+.badge.info {
+  background: var(--info-bg, rgba(59, 130, 246, 0.14));
+  color: var(--info, #2563eb);
+}
 .badge.bad,
 .badge.red {
   background: var(--bad-bg);

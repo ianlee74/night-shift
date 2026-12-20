@@ -509,6 +509,10 @@ on the canvas (save your changes first). Saving changes doesn't clear it; only *
 It is only a reminder: **Start** works either way. Pipelines made empty, imported or designed with
 the Assistant don't get it.
 
+**Update available.** A pipeline added from a sample remembers which sample it came from, that
+sample's version and the answers you gave in setup. When a newer version of the sample ships with
+Night Shift, its row shows **Update available** (see [Sample updates](#sample-updates)).
+
 The starting points:
 
 - **Start from a sample** ("Ready-made pipelines for common jobs. Pick one or several."):
@@ -707,7 +711,8 @@ The starting points:
   a new id. It has the same triggers, steps, lines and connections, but none of the source's items
   or history, and the source is left as it was. Left empty, the name stays the same, or becomes
   **Copy of …** when the copy stays in the same project; an id that's taken gets `-2`, `-3`….
-  The copy arrives Stopped, marked **Not reviewed**, and opens on its canvas in **Edit**.
+  The copy arrives Stopped, marked **Not reviewed**, and opens on its canvas in **Edit**. It keeps
+  the link to its sample (see [Sample updates](#sample-updates)).
   - Copied into **another** project, the Assistant also opens in a new conversation and asks for
     a review of the copy. It starts from what the pipeline check found (listed below), then looks
     for settings the check can't see that only fitted the project it came from: channels, folders
@@ -728,6 +733,78 @@ The starting points:
 A pipeline moves to another project with its **Project** field on the canvas (with nothing
 selected). Pipelines made before every pipeline had a project were put into **My pipelines** (a
 project with no boundary, so they reach what they did before); rename it or move them.
+
+### Sample updates
+
+Samples have a **version** (shown on a sample's page in **Start from a sample**, beside its team:
+"Everyone · Version 2"). When a pipeline is added from a sample, Night Shift records the sample, its
+version and your setup answers on the pipeline (the `origin` in its file; Night Shift sets it, so
+don't write it by hand, and a save from the canvas keeps it). Copies, pipeline exports and imports,
+project exports and imports and the project's repo backup keep it too.
+
+When a newer version of that sample comes with an update of Night Shift:
+
+- **Update available** (a blue badge) shows on the pipeline's row in **Pipelines** and **Home**;
+  its tooltip says "version 1 → 2".
+- The canvas shows a notice under its top bar: "A newer version of the sample … is available
+  (version 1 → 2)." with **Review upgrade…**, **New from latest…**, **Upgrade the whole set…** (for
+  the SDLC samples, see below) and **Dismiss**. The buttons are off while the canvas has unsaved
+  changes ("Save or discard your changes first").
+- **Dismiss** hides the notice for that version only ("Hidden until a newer version of the sample
+  comes out."); it comes back when the sample goes up again. `ns pipeline dismiss-update <id>` does
+  the same.
+
+**Upgrade** (**Review upgrade…**) brings the pipeline itself to the sample's new version:
+
+1. The dialog "Upgrade <pipeline> to version N of its sample" shows **Changes**: a line-by-line
+   difference between the pipeline's YAML now and after the upgrade (the same look as **Versions…**
+   → **View**). **Cancel** leaves everything as it was.
+2. It **keeps** the pipeline's id, name, project, whether it is running and its connections. It
+   **replaces** everything else with the sample's new version: description, triggers, steps, lines,
+   retries, limits, requirements and box positions. Your own edits to those are replaced too.
+3. A warning says "You've changed this pipeline since it was made from the sample" when you have
+   (moving boxes and writing descriptions don't count). The changes stay in **Versions…**, where you
+   can restore them. To keep both, use **New from latest instead**.
+4. **Questions** appear when the new version asks something new, or an answer you gave no longer
+   fits (a connection that is gone, a folder that has moved). **Upgrade** stays off until each is
+   answered. Setup answers are reused, so there is nothing to type otherwise. The sample's own
+   connections (the folder samples') are reused, not made again; **New connections** lists any that
+   are made. Upgrade never changes a connection's settings or the project's boundary.
+5. **Problems after the upgrade** lists what the pipeline check finds in the result. They don't
+   stop you: it is saved with them, and a running pipeline with errors is stopped.
+6. **Upgrade** saves it. A running pipeline keeps running, and items already in it finish on the
+   version they started with. It is marked **Not reviewed** again (go through the changed steps, then
+   **Mark reviewed**), and **Versions…** has a new build with **How** = **Upgraded** and the note
+   "Upgraded from <sample> version 1 to 2". **Restore…** on the build before it rolls the upgrade
+   back, and brings the update notice back too.
+
+`ns pipeline upgrade <id> [--set name=value]… [--dry-run]` does the same: `--dry-run` prints the
+version change, the warning, the questions to answer with `--set`, the difference and the problems.
+
+**New from latest…** adds the new version as a separate pipeline and leaves the old one alone. It
+opens **New pipeline** at the sample's setup page, in the old pipeline's project, with the answers
+filled in from it. The header says "New from latest: version 2 of <sample>, beside <old name>."
+**Create pipeline** makes it Stopped and Not reviewed, as for any sample. If the old pipeline is
+running, the result says "<old name> is still running." with **Stop <old name>**. Nothing is ever
+deleted: retire the old one by stopping it (and deleting it later if you like). The command line has
+`ns example add <sample> --project <id> --from <old pipeline>`.
+
+**The whole set.** The SDLC samples are a group. When one of them has an update, **Upgrade the whole
+set (N)…** upgrades it and the other SDLC pipelines in the same project that have one, together:
+one tab per pipeline, **Upgrade all (N)**, and either all are saved or none are (an unanswered
+question on one tab stops them all). `ns pipeline upgrade <id> <id>…` takes several.
+
+**Pipelines made before versions were tracked.** A pipeline with no recorded sample (made before this
+existed, or restored from a build older than it) that still looks like a sample (by its steps) gets
+**Update available** only when that sample has changed since (version 2 or more). It can't be
+upgraded in place, so the notice offers **New from latest…** and **Dismiss**. A pipeline you imported
+from a file or built yourself gets no notice unless it looks like a sample. A sample that has been
+renamed or removed gives no notice.
+
+**Files and privacy.** Exports carry the setup answers (connection ids, repo names, text), but not
+the folder and checkout paths: those are asked again on Upgrade and New from latest after an import.
+A file exported with the recorded sample can only be imported by this version of Night Shift or a
+newer one.
 
 ### The canvas
 
@@ -891,8 +968,8 @@ say "Pipeline version 1.2.17".
 
 - **Build** goes up by one on every save that changes anything except Running: steps, triggers,
   lines, retries, names, **Most items at once** and box positions all count. Saving with no change,
-  and Start, Stop and Pause, make no build. Importing a pipeline, copying one and restoring a version
-  save one too. A build number never resets, so a label is unique within a pipeline.
+  and Start, Stop and Pause, make no build. Importing a pipeline, copying one, restoring a version
+  and [upgrading it to a newer sample version](#sample-updates) save one too. A build number never resets, so a label is unique within a pipeline.
 - **Major** and **minor** are raised by hand: **Versions…** on the canvas bar, then **Raise minor**
   (`1.2.17` → `1.3.18`) or **Raise major** (`1.3.18` → `2.0.19`), with an optional **Note** (up to 200
   characters). A raise makes a new build at once with the same settings, and new items start on it.
@@ -903,7 +980,7 @@ say "Pipeline version 1.2.17".
 
 **Versions…** opens "<pipeline>: versions": the current and next number, **Raise minor** and
 **Raise major**, and a table, newest first, of **Version** (with a "current" tag), **Saved**, **How**
-(Saved, Imported, Raised, Restored, Started a run, From before versions, Descriptions by AI), **Note** and **Items**
+(Saved, Imported, Raised, Restored, Started a run, From before versions, Descriptions by AI, Upgraded), **Note** and **Items**
 (items that started on it, test items left out).
 
 - **View** shows a line-by-line difference between that version's YAML and the current one.
@@ -911,6 +988,9 @@ say "Pipeline version 1.2.17".
   1.1.12"); it keeps the pipeline's id, project and Running. Items already running keep the version
   they started with. The usual checks run: a version with problems (a connection that is gone, say)
   is saved stopped and its problems are shown. It is disabled while the canvas has unsaved changes.
+  Restoring the build from before an **Upgraded** one rolls the upgrade back and brings the **Update
+  available** notice back; restoring a build from before sample versions were tracked leaves the
+  pipeline without a recorded sample (see [Sample updates](#sample-updates)).
 - **Compare:** tick 2 to 6 rows, or pick **Group by** (**Build**, **Minor** or **Major**), then
   press **Compare**. It shows a column for each version or group: items finished, done, failed,
   success rate, cost per item (average, slowest tenth, total), run time per item, wall time and the
@@ -1019,12 +1099,18 @@ pipelines:
     description: Slack questions answered, bugs filed.   # optional
     project: website          # optional
     running: false            # Start/Stop
+    origin: {...}             # set by Night Shift: the sample it was added from (see "Sample updates"); don't write it
     maxItems: 3               # Most items at once; leave out for no limit
     retries: [60, 600]        # seconds before each retry of a failing step
     triggers: [...]           # what makes items
     steps: [...]              # what is done to them
     edges: [...]              # the lines: {from, output?, to}
 ```
+
+`origin` records the sample the pipeline was added from, that sample's version and the setup answers
+(`sample`, `version`, `answers`, `connectors`). Night Shift sets it when a sample is added or upgraded
+and **a save keeps it**, whatever the file or the canvas says, so it is not something to write by hand.
+It is what makes **Update available** work. Files that carry it need this version of Night Shift or newer.
 
 Connections (connectors) are separate and shared: any pipeline can use any connector by its id.
 Providers and models are set up in Settings, never in a pipeline.
@@ -3426,7 +3512,10 @@ ns pipeline raise support minor --note "new triage prompt"   # or major
 ns pipeline restore support 1.1.12             # saves it as a new build
 ns pipeline describe support                   # AI writes the missing step descriptions (or --all)
 ns pipeline compare support --by minor         # cost and time per version (or list versions to compare)
-ns example list                                # the samples, and what each needs
+ns pipeline upgrade support --dry-run          # what upgrading to its sample's latest version changes (then without --dry-run; --set name=value answers new questions)
+ns pipeline dismiss-update support             # hide Update available until the sample has a newer version
+ns example list                                # the samples, their versions, and what each needs
+ns example add stuck-prs --project my-game --from stuck-prs   # New from latest: a new pipeline with the old one's answers
 ns example show stuck-prs                      # the questions a sample asks
 ns example add stuck-prs --project my-game --set code=github --set repo=org/app --dry-run   # check it; without --dry-run it adds it, stopped
 ns secret set connector support-slack botToken

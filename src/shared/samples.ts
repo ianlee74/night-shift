@@ -50,6 +50,8 @@ export interface SampleInfo {
   description: string;
   team: SampleTeam;
   order: number;
+  /** The sample's version: pipelines made from it remember which one. */
+  version: number;
   advanced: boolean;
   needs: string[];
   inputs: SampleInput[];

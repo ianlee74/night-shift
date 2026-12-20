@@ -5,6 +5,7 @@ sample:
   description: New files in a folder get a short summary. You see it, and choose whether to save it next to the file.
   team: everyone
   order: 10
+  version: 1
   inputs:
     - id: folder
       kind: folder

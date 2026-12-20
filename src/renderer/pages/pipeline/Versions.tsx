@@ -4,7 +4,7 @@ import { call, useAction, useCall } from "../../lib";
 import { lineDiff } from "../../../shared/diff";
 import type { CompareColumn, VersionRow } from "./types";
 
-const HOW: Record<string, string> = { save: "Saved", import: "Imported", bump: "Raised", restore: "Restored", run: "Started a run", migrated: "From before versions", describe: "Descriptions by AI" };
+const HOW: Record<string, string> = { save: "Saved", import: "Imported", bump: "Raised", restore: "Restored", run: "Started a run", migrated: "From before versions", describe: "Descriptions by AI", upgrade: "Upgraded" };
 const when = (t: number) => new Date(t).toLocaleString();
 const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
 const secs = (ms: number) => (ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`);

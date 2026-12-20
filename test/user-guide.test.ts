@@ -105,7 +105,7 @@ describe("the Assistant's reference", () => {
     // Name every section, twice over (so the total passes the cap however small the catalog gets).
     const names = [...catalogParts().parts.keys()];
     const r = referenceFor("a pipeline using " + [...names, ...names].join(", "));
-    expect(r.text.length - referenceFor("hi").text.length).toBeLessThan(45_000);
+    expect(r.text.length - referenceFor("hi").text.length).toBeLessThan(47_000); // 29,000 of sections, plus the file shape and the index of what's left
     // Each named section is either carried or listed as left out for length.
     const left = /left out for length: ([^.]+)\./.exec(r.text)?.[1]?.split(", ") ?? [];
     for (const n of names) expect(r.parts.includes(`catalog: ${n}`) || left.includes(n)).toBe(true);

@@ -5,6 +5,7 @@ sample:
   description: People ask the bot in Slack and new issues come in from GitHub. Jokes get a punchline; bugs and features are checked against what's already reported, then fixed now or put on the backlog. Every reply and every ticket waits for your OK.
   team: development
   order: 90
+  version: 1
   advanced: true
   inputs:
     - id: slack

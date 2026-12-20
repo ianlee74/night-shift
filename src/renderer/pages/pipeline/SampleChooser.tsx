@@ -183,6 +183,7 @@ function SamplePage({ sample, group, groupYamls, inCart, onToggle, onPick, chips
           <h3 style={{ margin: 0 }}>{sample.title}</h3>
           <span className="small dim">
             {sample.advanced ? "Advanced" : TEAM_LABEL[sample.team]}
+            {` · Version ${sample.version}`}
             {group && (
               <>
                 {" · part of "}

@@ -25,7 +25,8 @@ import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
 import type { ProjectLogEntry } from "../shared/ui.js";
-import { docsFor, fillSample, SAMPLE_GROUPS, SAMPLES } from "../core/samples.js";
+import { docsFor, fillSample, samplesNow, SAMPLE_GROUPS, updateFor, type Sample } from "../core/samples.js";
+import { versionKey, type VersionSource } from "../core/runs.js";
 import { sampleRequirements } from "../core/sample-requirements.js";
 import type { SampleCodeHostNeed } from "../shared/samples.js";
 
@@ -522,22 +523,122 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   });
 
   /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
-  const putPipeline = async (raw: unknown, restoredNote?: string) => {
-    const { unreviewed, ...given } = validate("pipeline", raw) as PipelineConfig;
-    // Not reviewed is changed only by Mark reviewed: a save (an editor's draft, a restore) keeps what's stored.
+  type SaveOpts = { source?: VersionSource; note?: string; unreviewed?: true; origin?: PipelineConfig["origin"] };
+  /**
+   * The synchronous core of a save: validates, then writes the config and its new build (the caller
+   * holds the transaction and resets the gateway). Not reviewed and the sample origin are owned by Night
+   * Shift: a save of an existing pipeline keeps what's stored. Only `opts` changes them (`origin` present,
+   * even undefined, sets it: a restore or an upgrade).
+   */
+  const savePipelineSync = (raw: unknown, opts: SaveOpts = {}) => {
+    const { unreviewed, origin, ...given } = validate("pipeline", raw) as PipelineConfig;
     const prev = s.getConfig("pipeline", given.id);
-    const v: PipelineConfig = { ...given, ...((prev ? prev.unreviewed : unreviewed) ? { unreviewed: true as const } : {}) };
+    const keptOrigin = "origin" in opts ? opts.origin : prev ? prev.origin : origin;
+    const v: PipelineConfig = { ...given, ...(opts.unreviewed || (prev ? prev.unreviewed : unreviewed) ? { unreviewed: true as const } : {}), ...(keptOrigin ? { origin: keptOrigin } : {}) };
     needProject(v);
     const problems = problemsOf(v);
     const errors = problems.filter((x) => x.level === "error");
     const saved = errors.length && v.running ? { ...v, running: false } : v;
     // The config and its new build go in together: a saved change is a new build.
-    const ver = s.tx(() => {
-      s.putConfig("pipeline", saved);
-      return restoredNote ? e.runs.saveVersion(saved, "restore", { note: restoredNote }) : e.runs.saveVersion(saved, "save");
-    });
-    await e.gateway.resetPipeline(v.id);
+    s.putConfig("pipeline", saved);
+    const ver = e.runs.saveVersion(saved, opts.source ?? "save", opts.note ? { note: opts.note } : {});
     return { pipeline: saved, problems, stopped: saved.running !== v.running, version: ver.version, label: ver.label };
+  };
+
+  /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
+  const putPipeline = async (raw: unknown, opts: SaveOpts = {}) => {
+    const r = s.tx(() => savePipelineSync(raw, opts));
+    await e.gateway.resetPipeline(r.pipeline.id);
+    return r;
+  };
+
+  /** What's wrong with a sample's answers: their shape (`shape`, from checkAnswers) and what they name (a connection, a folder, a checkout) not being there. */
+  const checkSampleAnswers = async (sample: Sample, answers: Record<string, unknown>, shape: Record<string, string>) => {
+    const answerErrors = { ...shape };
+    for (const i of sample.inputs) {
+      const v = typeof answers[i.id] === "string" ? (answers[i.id] as string) : "";
+      if (!v || answerErrors[i.id]) continue;
+      if (i.kind === "connection") {
+        const c = s.getConfig("connector", v);
+        if (!c) answerErrors[i.id] = "There is no such connection.";
+        else if (i.codeHost ? !e.registry.connectors.get(c.type)?.codeHost : !i.types?.includes(c.type)) answerErrors[i.id] = `${c.name} isn't a ${i.codeHost ? "GitHub or Azure DevOps" : (i.types ?? []).map((t) => e.registry.connectors.get(t)?.title ?? t).join(" or ")} connection.`;
+      } else if (i.kind === "folder") {
+        if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) answerErrors[i.id] = "That folder doesn't exist.";
+      } else if (i.kind === "checkout") {
+        if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) answerErrors[i.id] = "That folder doesn't exist.";
+        else {
+          const r = await run("git", ["-C", v, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 20_000 });
+          if (r.code !== 0 || r.stdout.trim() !== "true") answerErrors[i.id] = "That isn't a git checkout: pick the folder the repo was cloned into.";
+        }
+      }
+    }
+    return answerErrors;
+  };
+
+  const DISMISSED_KEY = "samples.dismissedUpdates";
+  const dismissedUpdates = () => s.setting<Record<string, number>>(DISMISSED_KEY, {});
+  /** The update notice a pipeline gets now (null: none, or dismissed). */
+  const updateOf = (p: PipelineConfig) => updateFor(p, samplesNow(), dismissedUpdates());
+  const updateField = (p: PipelineConfig) => {
+    const update = updateOf(p);
+    return update ? { update } : {};
+  };
+
+  /**
+   * What Upgrade would do to one pipeline: the sample's new version filled with the stored answers
+   * (and `extra`, the owner's), merged into the pipeline. Throws when it can't be upgraded in place.
+   */
+  const planUpgrade = async (id: string, extra: Record<string, unknown>) => {
+    const cur = s.getConfig("pipeline", id)!;
+    const was = cur.origin;
+    if (!was) throw bad(`${cur.name} was made before Night Shift kept track of sample versions, so it can't be upgraded in place: use New from latest.`);
+    if (!updateFor(cur, samplesNow(), {})) throw bad(`${cur.name} is already on the latest version of its sample.`);
+    const sample = samplesNow().find((x) => x.id === was.sample)!;
+    // The stored answers, then the owner's; a question the new version no longer asks is dropped.
+    const answers: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(was.answers)) if (sample.inputs.some((i) => i.id === k)) answers[k] = v;
+    for (const [k, v] of Object.entries(extra)) {
+      const t = typeof v === "string" ? v.trim() : v;
+      if (!sample.inputs.some((i) => i.id === k)) continue;
+      if (t === "") delete answers[k];
+      else answers[k] = t;
+    }
+    const filled = fillSample(sample, answers, { pipelineTaken: (x) => !!s.getConfig("pipeline", x), connectorTaken: (x) => !!s.getConfig("connector", x) }, { pipelineId: cur.id, connectors: was.connectors });
+    const answerErrors = await checkSampleAnswers(sample, answers, filled.errors);
+    const kept = Object.fromEntries(sample.inputs.map((i) => [i.id, typeof answers[i.id] === "string" ? (answers[i.id] as string) : ""] as const).filter(([, v]) => v));
+    const origin = { sample: sample.id, version: sample.version, answers: kept, ...(Object.keys(filled.connectorMap).length ? { connectors: filled.connectorMap } : {}) };
+    const raw = { ...filled.doc.pipelines[0], id: cur.id, name: cur.name, project: cur.project, running: cur.running, unreviewed: true, origin };
+    const failed = Object.keys(answerErrors).length > 0;
+    let config = raw as PipelineConfig;
+    let newConnectors: any[] = [];
+    try {
+      config = validate("pipeline", raw) as PipelineConfig;
+      newConnectors = (filled.doc.connectors ?? []).filter((c: { id: string }) => !filled.reused.includes(c.id)).map((c: unknown) => validate("connector", c));
+    } catch (err) {
+      // With wrong answers the document may not be complete; the answers come first.
+      if (!failed) throw err;
+    }
+    const problems = failed ? [] : e.check(config, newConnectors);
+    const base = e.runs.buildFromSample(cur.id, was.version);
+    const edited = !base || versionKey(base) !== versionKey(cur);
+    const view = {
+      id: cur.id,
+      name: cur.name,
+      sample: sample.id,
+      title: sample.title,
+      from: was.version,
+      to: sample.version,
+      edited,
+      before: stringifyYaml(cur),
+      after: stringifyYaml(config),
+      answerErrors,
+      // The questions to show: the ones with a problem, and the ones being answered now (so a field stays while it is typed in).
+      inputs: sample.inputs.filter((i) => answerErrors[i.id] || i.id in extra),
+      answers: kept,
+      problems,
+      newConnectors: newConnectors.map((c) => ({ id: c.id as string, name: c.name as string })),
+    };
+    return { view, config, newConnectors };
   };
 
   /** The current build of a pipeline, for the canvas and lists. */
@@ -1485,9 +1586,58 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.overview": {
       access: "read",
-      summary: "One row per pipeline, in name order: name, description, running or not, unreviewed (when not marked reviewed yet), items in flight, needs you, today's runs, average cost and run time of a finished item, starts and ends in the last hour, and a trend (the current version's average cost and run time against the previous version with finished items, or null).",
+      summary: "One row per pipeline, in name order: name, description, running or not, unreviewed (when not marked reviewed yet), update (when a newer version of the sample it was made from is available: {sample, title, from, to, upgrade, group?}), items in flight, needs you, today's runs, average cost and run time of a finished item, starts and ends in the last hour, and a trend (the current version's average cost and run time against the previous version with finished items, or null).",
       run: () =>
-        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, ...(p.unreviewed ? { unreviewed: true } : {}), paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id), trend: e.runs.versionTrend(p.id) })).sort(byPipelineName),
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, ...(p.unreviewed ? { unreviewed: true } : {}), ...updateField(p), paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id), trend: e.runs.versionTrend(p.id) })).sort(byPipelineName),
+    },
+    "pipeline.update-status": {
+      access: "read",
+      summary: "Whether a newer version of the sample a pipeline was made from is available: {id} gives {update: {sample, title, from, to, upgrade, group?} or null, setIds: the ids of the other pipelines in its project with an upgradable update of the same group, left: the names of those with one that can only be started over (made before sample versions were tracked)}.",
+      run: (a: { id: string }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
+        const update = updateOf(p);
+        const mates = update?.upgrade && update.group ? s.listConfig("pipeline").filter((x) => x.id !== p.id && x.project === p.project).map((x) => ({ x, u: updateOf(x) })).filter((m) => m.u?.group === update.group) : [];
+        return { update, setIds: mates.filter((m) => m.u!.upgrade).map((m) => m.x.id), left: mates.filter((m) => !m.u!.upgrade).map((m) => m.x.name) };
+      },
+    },
+    "pipeline.dismiss-update": {
+      access: "write",
+      summary: "Hides the Update available notice of a pipeline until a newer version of its sample comes out: {id}. Returns {id, dismissed: version}.",
+      run: (a: { id: string }) => {
+        const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
+        const update = updateOf(p);
+        if (!update) throw bad("There's no update to dismiss.");
+        s.setSetting(DISMISSED_KEY, { ...dismissedUpdates(), [p.id]: update.to });
+        s.onConfig?.("pipeline", p.id);
+        return { id: p.id, dismissed: update.to };
+      },
+    },
+    "pipeline.upgrade": {
+      access: "write",
+      summary:
+        "Upgrades pipelines to the latest version of the sample they were made from: {ids: [...], answers?: {pipelineId: {question: answer}}, dryRun?}. Each keeps its id, name, project and running state and takes everything else from the sample, and is marked not reviewed; a build 'Upgraded' is saved, so Versions… can roll it back. All are saved or none. A dry run returns, per pipeline, {id, name, sample, title, from, to, edited (changed since it was made from the sample), before, after (YAML), answerErrors, inputs (the questions to answer), problems, newConnectors} and saves nothing. With answerErrors nothing is saved.",
+      run: async (a: { ids?: string[]; id?: string; answers?: Record<string, Record<string, unknown>>; dryRun?: boolean }) => {
+        const ids = [...new Set((a.ids ?? (a.id ? [a.id] : [])).map((x) => resolve("pipeline", x)))];
+        if (!ids.length) throw bad("Which pipelines? Give their ids.");
+        const plans: Awaited<ReturnType<typeof planUpgrade>>[] = [];
+        for (const id of ids) plans.push(await planUpgrade(id, a.answers?.[id] ?? {}));
+        if (a.dryRun) return { dryRun: true, pipelines: plans.map(({ view }) => view) };
+        const wrong = plans.filter((p) => Object.keys(p.view.answerErrors).length);
+        if (wrong.length) throw bad(`Nothing was changed. Answer these first: ${wrong.map((p) => `${p.view.name}: ${Object.entries(p.view.answerErrors).map(([k, m]) => `${k} (${m})`).join(", ")}`).join("; ")}.`);
+        const done = s.tx(() => {
+          const made = new Set<string>();
+          for (const p of plans) for (const c of p.newConnectors) if (!made.has(c.id as string) && !s.getConfig("connector", c.id as string)) (made.add(c.id as string), s.putConfig("connector", validate("connector", c)));
+          return plans.map((p) =>
+            savePipelineSync(p.config, { source: "upgrade", note: `Upgraded from ${p.view.title} version ${p.view.from} to ${p.view.to}`, unreviewed: true, origin: p.config.origin }),
+          );
+        });
+        for (const r of done) await e.gateway.resetPipeline(r.pipeline.id);
+        const left = { ...dismissedUpdates() };
+        for (const r of done) delete left[r.pipeline.id];
+        s.setSetting(DISMISSED_KEY, left);
+        for (const r of done) s.onConfig?.("pipeline", r.pipeline.id);
+        return { pipelines: done.map((r) => ({ id: r.pipeline.id, version: r.version, label: r.label, problems: r.problems, stopped: r.stopped })) };
+      },
     },
     "pipeline.versions": {
       access: "read",
@@ -1523,7 +1673,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const v = versionArg(id, a.version);
         const old = e.runs.graphAt(id, v.version)!;
         const cur = s.getConfig("pipeline", id)!;
-        const r = await putPipeline({ ...old, id: cur.id, project: cur.project, running: cur.running }, `Restored from ${versionLabel(v)}`);
+        const r = await putPipeline({ ...old, id: cur.id, project: cur.project, running: cur.running }, { source: "restore", note: `Restored from ${versionLabel(v)}`, origin: old.origin });
         return { version: r.version, label: r.label, problems: r.problems, stopped: r.stopped };
       },
     },
@@ -1732,11 +1882,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "Sample pipelines to start from: {id, title, summary, description, team, order, advanced, needs, inputs (the questions each asks), yaml, codeHost (the labels and issue types it needs on the repo, each with what it is for), group?, docs? (Markdown)}. Add one with example.add; example.groups describes the groups.",
       run: (): SampleInfo[] =>
-        SAMPLES.map((s) => {
-          const { id, title, summary, description, team, order, advanced, needs, inputs, yaml, group, docs } = s;
+        samplesNow().map((s) => {
+          const { id, title, summary, description, team, order, version, advanced, needs, inputs, yaml, group, docs } = s;
           let codeHost = sampleCodeHost.get(id);
           if (!codeHost) sampleCodeHost.set(id, (codeHost = sampleRequirements(s)));
-          return { id, title, summary, description, team, order, advanced, needs, inputs, yaml, codeHost, ...(group ? { group } : {}), ...(docs ? { docs } : {}) };
+          return { id, title, summary, description, team, order, version, advanced, needs, inputs, yaml, codeHost, ...(group ? { group } : {}), ...(docs ? { docs } : {}) };
         }),
     },
     "example.groups": {
@@ -1747,12 +1897,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "example.add": {
       access: "write",
       summary:
-        "Adds a sample pipeline, with its questions answered: {id, answers: {question: answer}, project: a project id or {name}, dryRun?}. It arrives stopped and marked not reviewed, with ids that aren't taken, and a project with a boundary gets the repo and connections it needs. Returns {pipeline: {id, name, yaml}, problems, answerErrors, connectors, projectChange}. A dry run writes nothing.",
-      run: async (a: { id: string; answers?: Record<string, unknown>; project?: string | { name: string }; dryRun?: boolean }): Promise<SampleAdded> => {
-        const sample = SAMPLES.find((x) => x.id === a.id) ?? SAMPLES.find((x) => x.id.startsWith(String(a.id ?? "\0")));
-        if (!sample) throw bad(`No sample "${a.id}". Samples: ${SAMPLES.map((x) => x.id).join(", ")}.`);
+        "Adds a sample pipeline, with its questions answered: {id, answers: {question: answer}, project: a project id or {name}, from?: a pipeline whose setup answers prefill the ones not given (New from latest), dryRun?}. It arrives stopped and marked not reviewed, remembering the sample, its version and the answers (Pipelines shows Update available when a newer version ships), with ids that aren't taken, and a project with a boundary gets the repo and connections it needs. Returns {pipeline: {id, name, yaml}, problems, answerErrors, connectors, projectChange}. A dry run writes nothing.",
+      run: async (a: { id: string; answers?: Record<string, unknown>; project?: string | { name: string }; from?: string; dryRun?: boolean }): Promise<SampleAdded> => {
+        const list = samplesNow();
+        const sample = list.find((x) => x.id === a.id) ?? list.find((x) => x.id.startsWith(String(a.id ?? "\0")));
+        if (!sample) throw bad(`No sample "${a.id}". Samples: ${list.map((x) => x.id).join(", ")}.`);
         const answers: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(a.answers ?? {})) answers[k] = typeof v === "string" ? v.trim() : v;
+        // New from latest: what isn't answered here is prefilled from the pipeline it replaces.
+        if (a.from) {
+          const old = s.getConfig("pipeline", resolve("pipeline", a.from))!;
+          if (old.origin) for (const [k, v] of Object.entries(old.origin.answers)) if (sample.inputs.some((i) => i.id === k)) answers[k] = v;
+        }
+        for (const [k, v] of Object.entries(a.answers ?? {})) if (!(typeof v === "string" && !v.trim() && k in answers)) answers[k] = typeof v === "string" ? v.trim() : v;
         if (!a.project) throw bad("Which project does it go in?");
         const all = s.listConfig("project");
         let projectId: string | undefined;
@@ -1770,25 +1926,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const existing = newName ? undefined : all.find((p) => p.id === projectId)!;
 
         const filled = fillSample(sample, answers, { pipelineTaken: (id) => !!s.getConfig("pipeline", id), connectorTaken: (id) => !!s.getConfig("connector", id) });
-        const answerErrors = { ...filled.errors };
+        const answerErrors = await checkSampleAnswers(sample, answers, filled.errors);
         const given = (id: string) => (typeof answers[id] === "string" ? (answers[id] as string) : "");
-        for (const i of sample.inputs) {
-          const v = given(i.id);
-          if (!v || answerErrors[i.id]) continue;
-          if (i.kind === "connection") {
-            const c = s.getConfig("connector", v);
-            if (!c) answerErrors[i.id] = "There is no such connection.";
-            else if (i.codeHost ? !e.registry.connectors.get(c.type)?.codeHost : !i.types?.includes(c.type)) answerErrors[i.id] = `${c.name} isn't a ${i.codeHost ? "GitHub or Azure DevOps" : (i.types ?? []).map((t) => e.registry.connectors.get(t)?.title ?? t).join(" or ")} connection.`;
-          } else if (i.kind === "folder") {
-            if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) answerErrors[i.id] = "That folder doesn't exist.";
-          } else if (i.kind === "checkout") {
-            if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) answerErrors[i.id] = "That folder doesn't exist.";
-            else {
-              const r = await run("git", ["-C", v, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 20_000 });
-              if (r.code !== 0 || r.stdout.trim() !== "true") answerErrors[i.id] = "That isn't a git checkout: pick the folder the repo was cloned into.";
-            }
-          }
-        }
 
         // The project change: a boundary gets the repo and connections; a project without one gets one
         // only when the sample needs a repo with its checkout (worktrees can't be made without).
@@ -1838,7 +1977,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
               // The new project first, then the pipeline and its connections, then the project's boundary (which names them).
               if (newName) s.putConfig("project", validate("project", { id: projectId, name: newName }) as ProjectConfig);
               // A sample is a starting point: it says Not reviewed until someone has been through its steps.
-              const r = importDoc({ ...filled.doc, pipelines: [{ ...pipeline, unreviewed: true }] }, { project: into, checkAs });
+              const kept = Object.fromEntries(sample.inputs.map((i) => [i.id, given(i.id)] as const).filter(([, v]) => v));
+              const origin = { sample: sample.id, version: sample.version, answers: kept, ...(Object.keys(filled.connectorMap).length ? { connectors: filled.connectorMap } : {}) };
+              const r = importDoc({ ...filled.doc, pipelines: [{ ...pipeline, unreviewed: true, origin }] }, { project: into, checkAs });
               if (workspace) s.putConfig("project", validate("project", { ...planned, workspace }) as ProjectConfig);
               return r;
             });

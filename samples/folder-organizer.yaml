@@ -5,6 +5,7 @@ sample:
   description: Use AI to sort clear matches automatically. Ask you when a file's destination is uncertain.
   team: everyone
   order: 15
+  version: 1
   inputs:
     - id: folder
       kind: folder

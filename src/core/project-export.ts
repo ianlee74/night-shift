@@ -1,7 +1,9 @@
 import { stringify as stringifyYaml } from "yaml";
 import { SECRET_VALUE } from "../shared/secrets-shape.js";
 import { connectorsOf } from "./backup.js";
+import type { PipelineConfig } from "./graph.js";
 import type { Registry } from "./modules.js";
+import { exportable } from "./samples.js";
 import { iconExt } from "./project-icon.js";
 import type { Store } from "./store.js";
 import { FILE_FORMAT, fileFormatProblem, upgradeFile } from "./template-upgrade.js";
@@ -141,7 +143,7 @@ export function exportProject(
 
   const presetIds = new Set(pipelines.flatMap((p) => (p.steps ?? []).map((st: any) => st.preset?.id).filter((x: unknown): x is string => !!x)));
   const presets = [...presetIds].map((id) => s.getConfig("preset", id)).filter((x) => !!x);
-  const outPipelines = pipelines.map((p) => ({ ...clone(p), running: false, project: project.id }));
+  const outPipelines = pipelines.map((p) => ({ ...clone(exportable(p as { origin?: NonNullable<PipelineConfig["origin"]> })), running: false, project: project.id }));
   const ownBudgets = budgets.filter((b) => b.scope === "project" && b.target === project.id);
 
   const doc = {

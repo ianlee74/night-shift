@@ -9,7 +9,7 @@ import { normalize } from "./validate.js";
 export const versionKey = (p: PipelineConfig) => graphHash(normalize(p));
 const keyOf = (raw: unknown) => versionKey(CONFIG_KINDS.pipeline.parse(raw) as PipelineConfig);
 
-export type VersionSource = "save" | "import" | "bump" | "restore" | "run" | "migrated" | "describe";
+export type VersionSource = "save" | "import" | "bump" | "restore" | "run" | "migrated" | "describe" | "upgrade";
 
 /** One step's figures in `Runs.versionAnalysis`. */
 export interface VersionStep {
@@ -223,6 +223,19 @@ export class Runs {
   graphAt(pipeline: string, version: number): PipelineConfig | undefined {
     const r = this.db.prepare("SELECT data FROM graph_versions WHERE pipeline = ? AND version = ?").get(pipeline, version) as { data: string } | undefined;
     return r ? (JSON.parse(r.data) as PipelineConfig) : undefined;
+  }
+
+  /**
+   * The newest build that Night Shift made from a sample (an import, which includes adding one, or an
+   * upgrade) while the pipeline was at that sample version: what the pipeline looked like untouched.
+   */
+  buildFromSample(pipeline: string, sampleVersion: number): PipelineConfig | undefined {
+    const rows = this.db.prepare("SELECT data FROM graph_versions WHERE pipeline = ? AND source IN ('import', 'upgrade') ORDER BY version DESC").all(pipeline) as { data: string }[];
+    for (const r of rows) {
+      const p = JSON.parse(r.data) as PipelineConfig;
+      if (p.origin?.version === sampleVersion) return p;
+    }
+    return undefined;
   }
 
   // ── items ──
