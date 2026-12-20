@@ -14,6 +14,10 @@ guide: |
   4. **SDLC 4 Keep PRs mergeable** keeps the pull request up to date, fixes conflicts and failing
      checks, and merges it.
 
+  When one is stuck or needs a decision, it asks in **Needs you** and in a comment on the issue, and
+  adds `sdlc:needs-you`. Answer in either place. On the issue, only people who can write to the repo
+  can answer.
+
   **SDLC Reset** starts an issue over: label it `sdlc:reset`.
 
   Put them all in one project, with the same repo. You can start with SDLC 1 alone and add the rest

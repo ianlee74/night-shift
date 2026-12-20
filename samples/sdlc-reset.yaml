@@ -32,7 +32,7 @@ pipelines:
       - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
       - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
       - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
-      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline is waiting for your answer" }
       - { connector: "${github}", repo: "${repo}", label: "${label}", color: "c5def5", description: "Issues with this label are triaged by SDLC 1" }
     triggers:
       - id: issues
@@ -161,7 +161,7 @@ pipelines:
       - id: fail-label
         name: Needs you
         kind: action
-        description: Marks the issue sdlc:needs-you so no SDLC pipeline takes it until a person removes the label.
+        description: Marks the issue sdlc:needs-you while it waits for you, so no SDLC pipeline takes it.
         connector: ${github}
         tool: add_labels
         input:
@@ -169,20 +169,18 @@ pipelines:
           labels: [ sdlc:needs-you ]
         x: 280
         y: 682
-      - id: fail-say
-        name: Say what failed
-        kind: action
-        description: Comments on the issue with the error, so the owner sees what stopped.
-        connector: ${github}
-        tool: comment
-        input:
-          ref: "{{ref}}"
-          body: |-
-            Night Shift's SDLC Reset stage stopped: a step failed after its retries.
+      - id: fail-ask
+        name: The reset stopped
+        kind: ask
+        description: Asks you in Needs you and on the issue, with the error, to fix the cause. Run it again from the item once it is fixed.
+        onSource: true
+        outputs: [ seen ]
+        question: |-
+          Night Shift's SDLC Reset stage stopped: a step failed after its retries.
 
-            {{error}}
+          {{error}}
 
-            Fix the cause, then remove `sdlc:needs-you` to let it run again.
+          Some of the reset may be done already. Fix the cause and answer, then start it again with **Run again** on the item in Night Shift. `sdlc:needs-you` stays on the issue until a reset finishes or you remove it.
         x: 560
         y: 682
       - id: join
@@ -201,7 +199,7 @@ pipelines:
       - { from: delete-branch, output: error, to: clear-1 }
       - { from: say-reset, output: done, to: unreset }
       - { from: unreset, output: done, to: retriage }
-      - { from: fail-label, output: done, to: fail-say }
+      - { from: fail-label, output: done, to: fail-ask }
       - { from: cancel, output: error, to: sub }
       - { from: find-pr, output: error, to: sub }
       - { from: close-pr, output: error, to: sub }

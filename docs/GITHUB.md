@@ -149,6 +149,10 @@ contents; if it fails the issue is still filed without the image.
   what to use instead; to follow PRs, use a monitor on `get_pr` or a schedule on `list_prs`.
 - **Reply to source:** the connector is replyable. `reply-to-source` on an item from GitHub posts a
   comment on its issue or PR; cancelling the item deletes the comment.
+- **Answers:** the type is `answerable`. `answers(origin, after)` gives an Ask me with `onSource` the
+  comments after its question by people with write, maintain or admin access
+  (`/collaborators/{login}/permission`, remembered for 10 minutes), on private repos too. This is
+  stricter than `list_comments`, which also passes members and collaborators who can only read.
 - **Hiding:** the type is `hideable`. A trigger with `hidePrevious` hides the previous item's
   comments on the issue when it runs again (`hide`: `GET /repos/{repo}/issues/comments/{id}` for
   the `node_id`, then GraphQL `minimizeComment` with `OUTDATED`; a deleted comment is skipped).

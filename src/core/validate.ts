@@ -17,7 +17,7 @@ export interface Problem {
 
 export interface CheckContext {
   /** Connections that exist, with whether their items can be replied to. */
-  connectors: Map<string, { type: string; replyable: boolean; reactable?: boolean; trigger: boolean; /** A code host (GitHub, Azure DevOps). */ codeHost?: boolean; /** Its triggers have the setting for items by people who can't write to the repo. */ trustGate?: boolean; /** Its items can be marked blocked (Mark blocked). */ blockable?: boolean }>;
+  connectors: Map<string, { type: string; replyable: boolean; /** An Ask me can also ask on its items' source. */ answerable?: boolean; reactable?: boolean; trigger: boolean; /** A code host (GitHub, Azure DevOps). */ codeHost?: boolean; /** Its triggers have the setting for items by people who can't write to the repo. */ trustGate?: boolean; /** Its items can be marked blocked (Mark blocked). */ blockable?: boolean }>;
   /** Whether the repos a trigger's last check searched are public. Left out: unknown. */
   repoVisibility?(pipeline: string, trigger: string): "public" | "private" | "unknown";
   /** Module functions installed, by "module/function", with their step kind and outputs. */
@@ -394,6 +394,17 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       if (!t) continue;
       const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
       if (scheduled(t) || (c && !c.replyable)) err(`"${s.name}" replies to the source, but items from "${t.id}" can't be replied to.`, s.id);
+    }
+  }
+
+  // ── an Ask me that also asks on the source: only where every trigger that reaches it takes answers there ──
+  for (const s of p.steps) {
+    if (s.kind !== "ask" || !s.onSource) continue;
+    for (const a of ancestors(p, s.id)) {
+      const t = triggers.get(a);
+      if (!t) continue;
+      const c = t.connector ? ctx.connectors.get(t.connector) : undefined;
+      if (scheduled(t) || (c && !c.answerable)) err(`"${s.name}" also asks on the source, but items from "${t.id}" can't be answered there (only GitHub issues and pull requests can).`, s.id);
     }
   }
 

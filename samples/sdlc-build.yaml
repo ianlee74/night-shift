@@ -1,7 +1,7 @@
 nightShift: 3
 sample:
   title: SDLC 3 Build
-  description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, and adds sdlc:needs-you).
+  description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer).
   team: development
   order: 72
   group: sdlc
@@ -25,16 +25,16 @@ sample:
 pipelines:
   - id: sdlc-build
     name: SDLC 3 Build
-    description: "Issues at stage:spec-ready (held by review:spec or review:design): builds the change on sdlc/issue-<n> following docs/specs/<n>/plan.md, then distills a decision record into docs/decisions/ and deletes the spec. Pushes to the draft PR, marks it ready, moves the issue to stage:built and turns on auto-merge unless the issue has review:code. SDLC 4 keeps the PR mergeable. If the spec waits on an owner decision the comments don't answer, it builds only what doesn't depend on it, pushes that to the draft PR, asks on the issue and adds sdlc:needs-you instead."
+    description: "Issues at stage:spec-ready (held by review:spec or review:design): builds the change on sdlc/issue-<n> following docs/specs/<n>/plan.md, then distills a decision record into docs/decisions/ and deletes the spec. Pushes to the draft PR, marks it ready, moves the issue to stage:built and turns on auto-merge unless the issue has review:code. SDLC 4 keeps the PR mergeable. If the spec waits on an owner decision the comments don't answer, it builds only what doesn't depend on it, pushes that to the draft PR, adds sdlc:needs-you and asks in Needs you and on the issue; either answer sends the build on."
     requirements:
       - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
       - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
       - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
       - { connector: "${github}", repo: "${repo}", label: "review:spec", color: "fbca04", description: "Holds an issue after its spec until a person lifts it" }
-      - { connector: "${github}", repo: "${repo}", label: "review:design", color: "fbca04", description: "The spec needs an owner decision; the build waits" }
+      - { connector: "${github}", repo: "${repo}", label: "review:design", color: "fbca04", description: "Holds an issue before its build until a person lifts it" }
       - { connector: "${github}", repo: "${repo}", label: "review:code", color: "fbca04", description: "Stops auto-merge so a person reviews the code first" }
       - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
-      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline is waiting for your answer" }
       - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
@@ -81,7 +81,7 @@ pipelines:
 
           1. git fetch origin, then git merge origin/{{pr_base}}, resolving any conflict so both sides keep working.
           2. If docs/specs/{{data.number}}/ is missing (a past run deleted it), restore it from git history (git log -- docs/specs/{{data.number}}, then git checkout <commit>^ -- docs/specs/{{data.number}}) and commit it.
-          3. Read docs/specs/{{data.number}}/ (intent.md, spec.md, plan.md, design.md if there is one) and the repo's instructions for agents and contributors (CLAUDE.md, AGENTS.md, CONTRIBUTING.md or README.md, whichever there are). Read the issue's comments ({{ref}}, with the github connection's tools) and the pull request's ({{pr}}) for the owner's answers to anything the spec left open. Follow plan.md in order, with the tests the spec asks for, and keep the docs those instructions name in step.
+          3. Read docs/specs/{{data.number}}/ (intent.md, spec.md, plan.md, design.md if there is one) and the repo's instructions for agents and contributors (CLAUDE.md, AGENTS.md, CONTRIBUTING.md or README.md, whichever there are). Read the issue's comments ({{ref}}, with the github connection's tools) and the pull request's ({{pr}}) for the owner's answers to anything the spec left open. The owner's note below, when there is one, is their answer to what you last asked: follow it over older comments. Follow plan.md in order, with the tests the spec asks for, and keep the docs those instructions name in step.
           4. Install the dependencies if they are missing, then run the project's build, type checks and tests (as its instructions or files say) until they pass.
           5. git add and git commit your work (one or more commits).
 
@@ -226,37 +226,42 @@ pipelines:
         function: git-push
         x: 1285
         y: 0
-      - id: hold-say
-        name: Ask the owner
-        kind: action
-        description: Comments on the issue with what the owner has to decide and how to answer, so the build can carry on.
-        connector: ${github}
-        tool: comment
-        input:
-          ref: "{{ref}}"
-          body: |-
-            The build is waiting for your decision before it goes on ({{pr_url}} stays a draft):
-
-            {{owner_question}}
-
-            Answer in a comment here, then remove `sdlc:needs-you` to let the build carry on with your answer.
-        x: 1620
-        y: 0
       - id: hold-label
         name: Needs you
         kind: action
-        description: Marks the issue sdlc:needs-you, so it isn't built further, marked built or merged until the owner answers.
+        description: Marks the issue sdlc:needs-you while the build waits for the owner, so people looking at it on GitHub see it.
         connector: ${github}
         tool: add_labels
         input:
           ref: "{{ref}}"
           labels: [ sdlc:needs-you ]
+        x: 1620
+        y: 0
+      - id: hold-ask
+        name: Ask the owner
+        kind: ask
+        description: Asks the owner what they have to decide, in Needs you and on the issue; the answer goes back to the build.
+        onSource: true
+        outputs: [ answered ]
+        question: |-
+          The build of {{ref}} is waiting for your decision before it goes on ({{pr_url}} stays a draft):
+
+          {{owner_question}}
         x: 1955
+        y: 0
+      - id: hold-clear
+        name: Remove sdlc:needs-you
+        kind: action
+        description: The owner answered, so takes sdlc:needs-you off the issue before the build carries on with the answer.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 2290
         y: 0
       - id: fail-label
         name: Needs you
         kind: action
-        description: Marks the issue sdlc:needs-you so no SDLC pipeline takes it until a person removes the label.
+        description: Marks the issue sdlc:needs-you while it waits for you, so no SDLC pipeline takes it.
         connector: ${github}
         tool: add_labels
         input:
@@ -264,22 +269,29 @@ pipelines:
           labels: [ sdlc:needs-you ]
         x: 280
         y: 432
-      - id: fail-say
-        name: Say what failed
-        kind: action
-        description: Comments on the issue with the error, so the owner sees what stopped.
-        connector: ${github}
-        tool: comment
-        input:
-          ref: "{{ref}}"
-          body: |-
-            Night Shift's SDLC Build stage stopped: a step failed after its retries.
+      - id: fail-ask
+        name: Try again?
+        kind: ask
+        description: Asks you in Needs you and on the issue, with the error, whether to run it again or leave it.
+        onSource: true
+        outputs: [ try again, leave it ]
+        question: |-
+          Night Shift's SDLC Build stage stopped: a step failed after its retries.
 
-            {{error}}
+          {{error}}
 
-            Fix the cause, then remove `sdlc:needs-you` to let it run again.
+          Fix the cause, then choose "try again". "leave it" ends this run and keeps `sdlc:needs-you` on the issue, so no SDLC pipeline takes it until you remove the label.
         x: 560
         y: 432
+      - id: fail-clear
+        name: Remove sdlc:needs-you
+        kind: action
+        description: You said to try again, so takes sdlc:needs-you off the issue; once this run ends, the trigger takes it again as a new item.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 840
+        y: 562
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
@@ -300,17 +312,27 @@ pipelines:
           labels: [ sdlc:needs-you ]
         x: 3295
         y: 0
-      - id: nopr-say
-        name: Say there's no PR
-        kind: action
-        description: Comments on the issue that there is no draft pull request to build on, and what to do about it.
-        connector: ${github}
-        tool: comment
-        input:
-          ref: "{{ref}}"
-          body: Night Shift's SDLC Build stage found no open pull request from `sdlc/issue-{{data.number}}`, so it stopped. Open one from that branch (or set the issue back to `stage:intent-ready` to write the spec again), then remove `sdlc:needs-you`.
+      - id: nopr-ask
+        name: No PR
+        kind: ask
+        description: Asks you in Needs you and on the issue what to do, as there is no pull request from sdlc/issue-<n> to work on.
+        onSource: true
+        outputs: [ try again, leave it ]
+        question: |-
+          Night Shift's SDLC Build stage found no open pull request from `sdlc/issue-{{data.number}}`, so it stopped.
+
+          Open one from that branch, then choose "try again". To write the spec again instead, choose "leave it", set the issue back to `stage:intent-ready` and remove `sdlc:needs-you`.
         x: 3630
         y: 2
+      - id: nopr-clear
+        name: Remove sdlc:needs-you
+        kind: action
+        description: You said to try again, so takes sdlc:needs-you off the issue before it starts over.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 3965
+        y: -128
       - id: join
         name: Join
         kind: join
@@ -324,11 +346,12 @@ pipelines:
       - { from: find-pr, output: no pr, to: nopr-label }
       - { from: build, output: done, to: distill }
       - { from: build, output: needs owner, to: hold-push }
-      - { from: hold-push, output: done, to: hold-say }
-      - { from: hold-say, output: done, to: hold-label }
-      - { from: hold-label, output: done, to: unlock }
+      - { from: hold-push, output: done, to: hold-label }
+      - { from: hold-label, output: done, to: hold-ask }
+      - { from: hold-ask, output: answered, to: hold-clear }
+      - { from: hold-clear, output: done, to: build }
       - { from: hold-push, output: error, to: sub }
-      - { from: hold-say, output: error, to: sub }
+      - { from: hold-clear, output: error, to: sub }
       - { from: hold-label, output: error, to: sub }
       - { from: distill, output: done, to: push }
       - { from: push, output: done, to: say-built }
@@ -338,8 +361,15 @@ pipelines:
       - { from: labels, output: review, to: say-review }
       - { from: auto-merge, output: done, to: unlock }
       - { from: say-review, output: done, to: unlock }
-      - { from: fail-label, output: done, to: fail-say }
-      - { from: nopr-label, output: done, to: nopr-say }
+      - { from: fail-label, output: done, to: fail-ask }
+      - { from: fail-ask, output: try again, to: fail-clear }
+      - { from: fail-ask, output: leave it, to: fail-unlock }
+      - { from: fail-clear, output: done, to: fail-unlock }
+      - { from: nopr-label, output: done, to: nopr-ask }
+      - { from: nopr-ask, output: try again, to: nopr-clear }
+      - { from: nopr-ask, output: leave it, to: unlock }
+      - { from: nopr-clear, output: done, to: lock }
+      - { from: nopr-clear, output: error, to: sub }
       - { from: lock, output: error, to: sub }
       - { from: find-pr, output: error, to: sub }
       - { from: build, output: error, to: sub }
@@ -353,15 +383,12 @@ pipelines:
       - { from: unlock, output: error, to: sub }
       - { from: say-review, output: error, to: sub }
       - { from: nopr-label, output: error, to: sub }
-      - { from: nopr-say, output: error, to: sub }
       - { from: auto-merge, output: error, to: unlock }
       - { from: stage, output: done, to: labels }
       - { from: unstage, output: done, to: join }
       - { from: labels, output: done, to: join }
       - { from: join, output: done, to: auto-merge }
       - { from: join, output: error, to: sub }
-      - { from: nopr-say, output: done, to: unlock }
-      - { from: fail-say, output: done, to: fail-unlock }
       - { from: sub, to: fail-label }
     maxItems: 2
     subpipelines:

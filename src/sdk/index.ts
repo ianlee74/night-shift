@@ -157,6 +157,17 @@ export interface ConnectorStatus {
   detail?: string;
 }
 
+/** One thing said on an item's source by someone who may decide for it. */
+export interface SourceAnswer {
+  /** Names it, as `reply`'s result does (GitHub: `owner/name#12#comment-34`). */
+  ref: string;
+  url?: string;
+  by: string;
+  /** When it was said, ms since 1970. */
+  at: number;
+  text: string;
+}
+
 export interface ConnectorImpl {
   tools(): ToolDef[] | Promise<ToolDef[]>;
   /**
@@ -203,6 +214,13 @@ export interface ConnectorImpl {
    * comment on the issue, to the ticket's requester. Only connectors with `replyable` have it.
    */
   reply?(origin: { ref: string; url?: string; data?: unknown }, text: string): Promise<unknown>;
+  /**
+   * What people who may decide for the source (on GitHub: who can write to the repo) have said on it
+   * since `after`, a ref `reply` returned or an earlier answer's `ref`, oldest first. Text by anyone
+   * else is never returned; when who may decide can't be read, it throws. Used by an Ask me that also
+   * asks on the source. Only connectors with `answerable` have it.
+   */
+  answers?(origin: { ref: string; url?: string; data?: unknown }, after: string): Promise<SourceAnswer[]>;
   /**
    * Adds (or with `remove`, takes away) an emoji reaction on the message that started an item this
    * connector's intake made (React to source). `emoji` is a name without colons, e.g. "eyes". May
@@ -289,6 +307,8 @@ export interface ConnectorType {
   secretWhen?: Record<string, Record<string, unknown>>;
   /** Items its intake makes can be answered with Reply to source (the instance has `reply`). */
   replyable?: boolean;
+  /** An Ask me can also ask on the source item and take replies there as answers (the instance has `reply` and `answers`). */
+  answerable?: boolean;
   /** Items its intake makes can get an emoji reaction with React to source (the instance has `react`). */
   reactable?: boolean;
   /** What happens by default when an item already taken in changes. Pipelines can override. */

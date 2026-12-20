@@ -122,6 +122,23 @@ export function AskCard({ id, v, onDone, plain }: { id: number; v: AskCardData; 
       )}
       {v.session && <AskChat id={id} v={v} onDone={onDone} />}
       {v.held && <p className="warn-box">Held by you: its session is open in another window. Close it to answer.</p>}
+      {v.source && (
+        <p className="dim small" data-testid="ask-source">
+          {v.source.url ? (
+            <>
+              Also asked on{" "}
+              <a href={v.source.url} target="_blank" rel="noreferrer">
+                {v.source.ref}
+              </a>
+              . The first reply there from someone who can write to the repo answers it.
+            </>
+          ) : (
+            <>Being asked on {v.source.ref} too.</>
+          )}{" "}
+          Your answer and note here are posted there, where anyone who can see it can read them.
+          {v.source.error && <span className="warn-text"> Last try failed: {v.source.error}</span>}
+        </p>
+      )}
       <textarea
         rows={2}
         className="wk-notes"

@@ -32,7 +32,7 @@ pipelines:
       - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
       - { connector: "${github}", repo: "${repo}", label: "review:code", color: "fbca04", description: "Stops auto-merge so a person reviews the code first" }
       - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
-      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline is waiting for your answer" }
       - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
@@ -98,7 +98,7 @@ pipelines:
         description: Allows three tries at resolving conflicts per pull request; after that the issue is marked needs-you.
         method: rule
         rules:
-          - { if: visits('resolve') < 3, then: resolve }
+          - { if: visits('resolve') < 3 + visits('stuck-clear') + visits('stuck-clear') + visits('stuck-clear'), then: resolve }
         else: too many
         outputs: [ resolve, too many ]
         x: 1620
@@ -154,7 +154,7 @@ pipelines:
         description: Allows three tries at fixing failing checks per pull request; after that the issue is marked needs-you.
         method: rule
         rules:
-          - { if: visits('fix-checks') < 3, then: fix }
+          - { if: visits('fix-checks') < 3 + visits('stuck-clear') + visits('stuck-clear') + visits('stuck-clear'), then: fix }
         else: too many
         outputs: [ fix, too many ]
         x: 1620
@@ -249,19 +249,26 @@ pipelines:
           labels: [ sdlc:needs-you ]
         x: 1955
         y: 383
-      - id: stuck-say
-        name: Say what's stuck
-        kind: action
-        description: Comments on the pull request saying what is stuck and what a person has to do to unblock it.
-        connector: ${github}
-        tool: comment
-        input:
-          ref: "{{pr}}"
-          body: |-
-            Night Shift has tried three times to keep this mergeable and is stuck: {{error}}{{failure}}
+      - id: stuck-ask
+        name: Stuck
+        kind: ask
+        description: Asks you in Needs you and on the issue, saying what is stuck and what a person has to do to unblock it.
+        onSource: true
+        outputs: [ try again, leave it ]
+        question: |-
+          Night Shift has tried three times to keep {{pr_url}} mergeable and is stuck: {{error}}{{failure}}
 
-            Fix it by hand, then remove `sdlc:needs-you` from {{ref}} to let it watch again.
+          Choose "try again" to watch it again, with three more tries, or once you have fixed it by hand. "leave it" ends this run and keeps `sdlc:needs-you` on the issue.
         x: 2290
+        y: 378
+      - id: stuck-clear
+        name: Remove sdlc:needs-you
+        kind: action
+        description: You said to watch again, so takes sdlc:needs-you off the issue.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 2625
         y: 378
       - id: unstage
         name: Remove stage:built
@@ -305,26 +312,33 @@ pipelines:
           labels: [ sdlc:needs-you ]
         x: 2290
         y: 5
-      - id: broken-say
-        name: Say the base broke
-        kind: action
-        description: Comments on the issue with the checks that failed on the base branch after the merge. Nothing is reverted.
-        connector: ${github}
-        tool: comment
-        input:
-          ref: "{{ref}}"
-          body: |-
-            Checks failed on {{pr_base}} after {{pr_url}} merged (commit {{merge_commit}}):
+      - id: broken-ask
+        name: The base broke
+        kind: ask
+        description: Tells you in Needs you and on the issue which checks failed on the base branch after the merge. Nothing is reverted.
+        onSource: true
+        outputs: [ fixed ]
+        question: |-
+          Checks failed on {{pr_base}} after {{pr_url}} merged (commit {{merge_commit}}):
 
-            {{failed_checks}}
+          {{failed_checks}}
 
-            Nothing was reverted. Fix it, then remove `sdlc:needs-you`.
+          Nothing was reverted. Answer once it is fixed.
         x: 2625
+        y: 0
+      - id: broken-clear
+        name: Remove sdlc:needs-you
+        kind: action
+        description: You said it is fixed, so takes sdlc:needs-you off the issue.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 2960
         y: 0
       - id: fail-label
         name: Needs you
         kind: action
-        description: Marks the issue sdlc:needs-you so no SDLC pipeline takes it until a person removes the label.
+        description: Marks the issue sdlc:needs-you while it waits for you, so no SDLC pipeline takes it.
         connector: ${github}
         tool: add_labels
         input:
@@ -332,22 +346,29 @@ pipelines:
           labels: [ sdlc:needs-you ]
         x: 280
         y: 864
-      - id: fail-say
-        name: Say what failed
-        kind: action
-        description: Comments on the issue with the error, so the owner sees what stopped.
-        connector: ${github}
-        tool: comment
-        input:
-          ref: "{{ref}}"
-          body: |-
-            Night Shift's SDLC Keep mergeable stage stopped: a step failed after its retries.
+      - id: fail-ask
+        name: Try again?
+        kind: ask
+        description: Asks you in Needs you and on the issue, with the error, whether to run it again or leave it.
+        onSource: true
+        outputs: [ try again, leave it ]
+        question: |-
+          Night Shift's SDLC Keep mergeable stage stopped: a step failed after its retries.
 
-            {{error}}
+          {{error}}
 
-            Fix the cause, then remove `sdlc:needs-you` to let it run again.
+          Fix the cause, then choose "try again". "leave it" ends this run and keeps `sdlc:needs-you` on the issue, so no SDLC pipeline takes it until you remove the label.
         x: 560
         y: 864
+      - id: fail-clear
+        name: Remove sdlc:needs-you
+        kind: action
+        description: You said to try again, so takes sdlc:needs-you off the issue before it starts over.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 840
+        y: 994
       - id: nopr-label
         name: Needs you
         kind: action
@@ -359,17 +380,27 @@ pipelines:
           labels: [ sdlc:needs-you ]
         x: 615
         y: 77
-      - id: nopr-say
-        name: Say there's no PR
-        kind: action
-        description: Comments on the issue that there is no pull request from sdlc/issue-<n> to keep mergeable, and what to do.
-        connector: ${github}
-        tool: comment
-        input:
-          ref: "{{ref}}"
-          body: Night Shift's SDLC Keep mergeable stage found no open pull request from `sdlc/issue-{{data.number}}`, so it stopped. Open one from that branch (or set the issue back to `stage:intent-ready` to write the spec again), then remove `sdlc:needs-you`.
+      - id: nopr-ask
+        name: No PR
+        kind: ask
+        description: Asks you in Needs you and on the issue what to do, as there is no pull request from sdlc/issue-<n> to work on.
+        onSource: true
+        outputs: [ try again, leave it ]
+        question: |-
+          Night Shift's SDLC Keep mergeable stage found no open pull request from `sdlc/issue-{{data.number}}`, so it stopped.
+
+          Open one from that branch, then choose "try again". To write the spec again instead, choose "leave it", set the issue back to `stage:intent-ready` and remove `sdlc:needs-you`.
         x: 950
         y: 72
+      - id: nopr-clear
+        name: Remove sdlc:needs-you
+        kind: action
+        description: You said to try again, so takes sdlc:needs-you off the issue before it starts over.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 1285
+        y: -58
     edges:
       - { from: issues, to: find-pr }
       - { from: find-pr, output: done, to: settle }
@@ -399,17 +430,24 @@ pipelines:
       - { from: auto-merge, output: done, to: merge }
       - { from: merge, output: done, to: settle }
       - { from: settle, output: done, to: watch }
-      - { from: stuck-label, output: done, to: stuck-say }
+      - { from: stuck-label, output: done, to: stuck-ask }
+      - { from: stuck-ask, output: try again, to: stuck-clear }
+      - { from: stuck-clear, output: done, to: settle }
       - { from: watch, output: merged, to: unstage }
       - { from: unstage, output: done, to: after-merge }
       - { from: unstage, output: error, to: after-merge }
       - { from: after-merge, output: done, to: base-checks }
       - { from: base-checks, output: broken, to: broken-label }
-      - { from: broken-label, output: done, to: broken-say }
-      - { from: fail-label, output: done, to: fail-say }
-      - { from: nopr-label, output: done, to: nopr-say }
+      - { from: broken-label, output: done, to: broken-ask }
+      - { from: broken-ask, output: fixed, to: broken-clear }
+      - { from: fail-label, output: done, to: fail-ask }
+      - { from: fail-ask, output: try again, to: fail-clear }
+      - { from: fail-clear, output: done, to: find-pr }
+      - { from: nopr-label, output: done, to: nopr-ask }
+      - { from: nopr-ask, output: try again, to: nopr-clear }
+      - { from: nopr-clear, output: done, to: find-pr }
+      - { from: nopr-clear, output: error, to: sub }
       - { from: nopr-label, output: error, to: sub }
-      - { from: nopr-say, output: error, to: sub }
       - { from: find-pr, output: error, to: sub }
       - { from: watch, output: error, to: sub }
       - { from: update, output: error, to: sub }
@@ -422,9 +460,9 @@ pipelines:
       - { from: ready, output: error, to: sub }
       - { from: base-checks, output: error, to: sub }
       - { from: broken-label, output: error, to: sub }
-      - { from: broken-say, output: error, to: sub }
+      - { from: broken-clear, output: error, to: sub }
       - { from: stuck-label, output: error, to: sub }
-      - { from: stuck-say, output: error, to: sub }
+      - { from: stuck-clear, output: error, to: sub }
       - { from: auto-merge, output: error, to: merge }
       - { from: sub, to: fail-label }
     maxItems: 10

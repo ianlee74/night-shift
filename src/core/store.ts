@@ -248,6 +248,10 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // 18: templates are written {{field}}, not {field}: saved pipelines, presets, versions and the owner's notice.
   migrateTemplates,
+  // 19: a question also asked on the item's source (a comment on the GitHub issue): NeedsSource as JSON. NULL: asked only here.
+  `
+  ALTER TABLE needs ADD COLUMN source TEXT;
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -383,6 +387,20 @@ export interface NeedsRow {
   consumed: number;
   created_at: number;
   resolved_at: number | null;
+  source: string | null;
+}
+
+/** A question that is also asked on the item's source: what was posted there, and what still has to be. */
+export interface NeedsSource {
+  /** The comment that asks, once it's posted. */
+  ref?: string;
+  url?: string;
+  /** The last reply looked at. */
+  after?: string;
+  /** An answer given in the app, still to be posted there. */
+  echo?: string;
+  /** Why posting or reading last failed. */
+  error?: string;
 }
 
 export interface ActionRow {
@@ -735,6 +753,17 @@ export class Store {
       return id;
     });
   }
+  needsSource(id: number): NeedsSource | null {
+    const r = this.db.prepare("SELECT source FROM needs WHERE id = ?").get(id) as { source: string | null } | undefined;
+    return r?.source ? (JSON.parse(r.source) as NeedsSource) : null;
+  }
+  setNeedsSource(id: number, source: NeedsSource) {
+    this.db.prepare("UPDATE needs SET source = ? WHERE id = ?").run(JSON.stringify(source), id);
+  }
+  /** Questions with something to do on their source: open ones, and answers still to be posted there. */
+  needsOnSource(): NeedsRow[] {
+    return this.db.prepare("SELECT * FROM needs WHERE source IS NOT NULL AND (status = 'open' OR (status = 'answered' AND json_extract(source, '$.echo') IS NOT NULL)) ORDER BY id").all() as unknown as NeedsRow[];
+  }
   needs(id: number) {
     return this.db.prepare("SELECT * FROM needs WHERE id = ?").get(id) as NeedsRow | undefined;
   }
@@ -751,7 +780,7 @@ export class Store {
   setAction(id: number, status: ActionRow["status"], result?: unknown, error?: string) {
     this.db.prepare("UPDATE actions SET status = ?, result = ?, error = ? WHERE id = ?").run(status, j(result), error ?? null, id);
   }
-  resolveNeeds(id: number, status: NeedsRow["status"], answer: Omit<Answer, "id" | "question">) {
+  resolveNeeds(id: number, status: NeedsRow["status"], answer: Omit<Answer, "id" | "question"> & { via?: { by: string; at: number; url?: string } }) {
     this.db.prepare("UPDATE needs SET status = ?, answer = ?, resolved_at = ? WHERE id = ?").run(status, JSON.stringify(answer), this.now(), id);
   }
   /** Answers for this stage that the step hasn't completed with yet. */

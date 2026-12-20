@@ -442,6 +442,9 @@ Everything waiting for you, across pipelines:
     work session in a window of its own. The item is held by you until you close that window.
   - **Chat with the AI work session:** sends a message into that session (it already knows
     the work); the reply streams on the card. You can't answer while a reply is still coming.
+  When the question was also asked on the GitHub issue, the card links to it there. Your answer and
+  its note are then posted on the issue too, where anyone who can see the issue can read them. If a
+  comment there answers it first, it leaves Needs you, and the item's timeline says who answered.
 - **A step failed:** the error, with **Retry** or **Stop branch**.
 - **Pick the way on:** an AI Decide step that couldn't decide. Pick the output yourself, or Stop branch.
 - **It came back:** a schedule trigger found a key again after its item ended (when its repeat
@@ -620,7 +623,8 @@ The starting points:
     Azure DevOps) and a **Repo**. Every weekday at 9:00, open pull requests with merge conflicts come
     to you one at a time: nudge the author, close it, or leave it.
   - The SDLC set (Software Development): five samples that work together to take a GitHub issue
-    from triage to a merged pull request, with no Ask me. Add all five to one project, each with the
+    from triage to a merged pull request on their own, asking you only when they're stuck or need a
+    decision (in Needs you and on the issue). Add all five to one project, each with the
     same **GitHub connection** and **Repo** (and **Local checkout**, where asked). They hand an issue on
     through its labels, and share one branch and one pull request per issue, `sdlc/issue-<n>`. Their
     prompts and tool inputs use the item's own repo (`{{data.repo}}`), so only the trigger's search
@@ -629,9 +633,15 @@ The starting points:
     AGENTS.md, CONTRIBUTING.md or README.md says), but their allowed tools are git and `npm ci`,
     `npm test` and `npm run`: for a project that isn't built with npm, add its commands to the
     step's tools. Labels:
-    `sdlc:running` is the lock while one works on an issue; `sdlc:needs-you` stops them all until you
-    remove it (they add it, with a comment saying why, when a step fails after its retries, they
-    run out of tries, or a build waits on your decision); `review:intent`, `review:spec`, `review:design` and `review:code` hold an issue
+    `sdlc:running` is the lock while one works on an issue; `sdlc:needs-you` means one is
+    waiting for you, and keeps the others off the issue. They add it when a step fails after its
+    retries, they run out of tries, they find no pull request, or a spec or build waits on your
+    decision. Each time, the item stays in **Needs you** with the question, which is also a comment on the issue:
+    answer in either place (see [Ask me: asking you](#ask-me-asking-you)) and the label comes off by
+    itself. Removing the label by hand doesn't answer the question. After a failure,
+    **try again** starts over and **leave it** ends the run and keeps the label. After a failure in
+    SDLC 1, 2 or 3, **try again** ends the item, and the trigger takes the issue again as a new item
+    once two of its checks in a row didn't find it (if it hasn't after 15 minutes, press **Run again**); `review:intent`, `review:spec`, `review:design` and `review:code` hold an issue
     after that stage for a person; `sdlc:reset` starts it over. Each arrives Stopped, like every sample.
     - `sdlc-intent` (**SDLC 1 Intent (triage)**): asks for **Label that starts it** too (default
       `needs-triage`). An AI reads the issue and the checkout (read only), writes its intent (summary,
@@ -643,24 +653,25 @@ The starting points:
       `docs/specs/<n>/` (intent, spec, plan, and design for UI changes) on `sdlc/issue-<n>`, pushed and
       opened as a draft pull request labelled `sdlc`; the issue moves to `stage:spec-ready`. Comment
       on the spec in the pull request, and set the issue back to `stage:intent-ready` to rewrite it.
-      When the build has to wait for you to decide something (pick an option or a mockup), it also
-      adds `review:design` and comments on the issue with what to decide: answer in a comment, then
-      remove `review:design`.
+      When you have to decide something first (pick an option or a mockup), it pushes the spec with
+      the choices in it, adds `sdlc:needs-you` and asks you, then rewrites the spec with your answer
+      before it goes on.
     - `sdlc-build` (**SDLC 3 Build**): issues at `stage:spec-ready`. An AI agent builds it on the
       same branch following `plan.md`, with tests; another writes a decision record in
       `docs/decisions/` and removes the spec. It pushes, comments the build summary, marks the pull
       request ready, moves the issue to `stage:built` and turns on auto-merge, unless the issue has
       `review:code` (then it says it waits for a review). The build agent reads the issue's and pull
       request's comments for your answers; if the spec still waits on a decision of yours, it builds
-      only what doesn't depend on it (such as mockups), pushes that to the draft pull request, asks on
-      the issue and adds `sdlc:needs-you`: nothing is marked ready, built or merged. Answer in a
-      comment, then remove `sdlc:needs-you` and it carries on.
+      only what doesn't depend on it (such as mockups), pushes that to the draft pull request, adds
+      `sdlc:needs-you` and asks you: nothing is marked ready, built or merged until you answer, and the
+      same item then carries on with your answer. An answer can't give the agent more tools: if it
+      says a command isn't allowed, add it to **Build it**'s **Tools it may use**.
     - `sdlc-mergeable` (**SDLC 4 Keep PRs mergeable**): issues at `stage:built`. It finds the
       issue's pull request (from `sdlc/issue-<n>`) and watches it until it merges or closes: brings it up to date, has an AI resolve conflicts and fix failing
-      checks (three tries each, then `sdlc:needs-you`), re-runs a flaky check once, marks a draft
+      checks (three tries each, then it asks you; **try again** gives it three more), re-runs a flaky check once, marks a draft
       ready, and turns on auto-merge or merges it, unless the issue has `review:code`. After the merge
-      it removes `stage:built` from the issue, waits for the base branch's checks and marks the issue `sdlc:needs-you` if they fail; it
-      never reverts anything.
+      it removes `stage:built` from the issue, waits for the base branch's checks, and marks the issue `sdlc:needs-you` and asks you if they
+      fail; it never reverts anything.
     - `sdlc-reset` (**SDLC Reset**): asks for **Label that starts it** too (use the same as SDLC 1).
       An issue labelled `sdlc:reset` has every open item for it in the project cancelled (with their
       undo), its pull request closed, its branch deleted, and its stage and lock labels removed
@@ -1594,6 +1605,23 @@ are the buttons you get, and the one you press is the way it goes on. Your note 
 `{{feedback}}`. Questions always go to the app's owner (you): they show in Needs you, you get a
 Windows notification, and, if set in Settings → App → **Also message me**, a message too.
 
+- **Also ask on the issue** (`onSource`, for items from a GitHub trigger): posts the question as a
+  comment on the issue or pull request the item came from, so it can be answered in either place.
+  The item stays in Needs you until one of them answers it.
+  - **On GitHub:** the first reply after the question by someone who can **write** to the repo
+    (write, maintain or admin access) is the answer. Comments by anyone else are ignored, on public
+    and private repos alike: strangers, past contributors, and collaborators or organization members
+    with only read or triage access. Bots never count, whatever access they have. To let someone answer, give them write access to the repo.
+    Night Shift's own comments never count. (Anything else that comments with your own account, such
+    as a script or Night Shift on another PC, looks like you and can be taken as the answer.)
+  - With one choice, the whole comment becomes `{{feedback}}`. With several, the comment must start
+    with the choice (`try again`, or `try again: the token is fixed`); the rest is the note. A reply
+    that starts with none is noted on the timeline and the question stays open.
+  - **In Needs you:** press a choice as usual. The answer and its note are posted on the issue too, for
+    the record.
+  - Replies are read about once a minute for the first hour, then every 5 minutes, while the pipeline is running. If GitHub can't be reached,
+    the card and the timeline say so and it tries again every 5 minutes; you can still answer in the app.
+  - Test items ask only in the app. Cancelling an item leaves the question and answer it posted on the issue.
 - **Checklist** (`checklist`): lines for you to tick.
 - **Chat with an AI work session** (`session`): names an AI Work agent step, so the card can chat
   with its session, open it in Claude Code, open its folder and launch a preview.

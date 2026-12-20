@@ -32,6 +32,8 @@ export interface InspectorCtx {
   trustGate?(type: string): boolean;
   /** Whether a connector type can hide what an earlier run posted (GitHub: minimize its comments). */
   hideable?(type: string): boolean;
+  /** Whether an Ask me can also ask on a connector type's items, and take replies there (GitHub). */
+  answerable?(type: string): boolean;
   edit: boolean;
   /** The draft has unsaved changes. */
   dirty?: boolean;
@@ -700,6 +702,15 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                 <Field label="Question" help="Sent to you (Settings → App → You). {{field}} fills in fields.">
                   <FieldText multiline value={s.question ?? ""} onChange={(question) => set({ question })} offers={fields.offered} known={fields.known} testid="ask-question" />
                 </Field>
+                {(s.onSource || ctx.pipeline.triggers.some((t) => ctx.answerable?.(ctx.connectors.find((c) => c.id === t.connector)?.type ?? ""))) && (
+                  <CheckField
+                    label="Also ask on the issue"
+                    help="Posts the question as a comment on the GitHub issue or pull request the item came from. It can be answered by a comment there, from anyone who can write to the repo, or in Needs you. An answer given in Needs you is posted on the issue too, with its note."
+                    on={!!s.onSource}
+                    onChange={(on) => set({ onSource: on || undefined })}
+                    testid="ask-on-source"
+                  />
+                )}
                 <Field label="Checklist">
                   <List value={s.checklist ?? []} onChange={(checklist) => set({ checklist })} placeholder="Tests pass" fields={fields} />
                 </Field>
