@@ -78,6 +78,17 @@ export interface SampleGroup {
   docs?: string;
 }
 
+/** The documentation shown for a pipeline made from a sample (the host's `pipeline.docs`). */
+export interface SampleDocsInfo {
+  /** The sample or group the documentation is for. */
+  id: string;
+  title: string;
+  /** Markdown. */
+  docs: string;
+  /** The sample files it covers, for its drawing. */
+  yamls: string[];
+}
+
 /** What `example.add` says it did (or, in a dry run, would do). */
 export interface SampleAdded {
   pipeline: { id: string; name: string; yaml: string };

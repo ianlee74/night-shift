@@ -13,6 +13,7 @@ import { grouped } from "../scripts/site/samples.js";
 import { W, heightOf } from "../src/renderer/pages/pipeline/geometry.js";
 import { SAMPLE_GROUPS, SAMPLES } from "../src/core/samples.js";
 import { headings, parse } from "../src/shared/markdown.js";
+import { SAMPLE_DIAGRAMS } from "../src/shared/sample-diagrams.js";
 import { SAMPLE_TEAMS } from "../src/shared/samples.js";
 
 const root = path.join(import.meta.dirname, "..");
@@ -132,6 +133,9 @@ describe("samples", () => {
       if (g.docs) expect(page).toContain('class="sdocs"');
     }
     expect(read(withRelease, "samples/sdlc.html")).toContain('<svg class="sd"');
+    // Its labels table shows each label in the drawing's color.
+    for (const [name, p] of SAMPLE_DIAGRAMS.sdlc!.labels!(SAMPLES.filter((s) => s.group === "sdlc").map((s) => s.doc)))
+      expect(read(withRelease, "samples/sdlc.html"), name).toContain(`<td><span class="label-pill" style="background:${p.background};color:${p.color}">${name}</span></td>`);
     const order = grouped().map((g) => g.key);
     expect(order.filter((k) => k !== "advanced")).toEqual(SAMPLE_TEAMS.filter((t) => order.includes(t)));
     if (order.includes("advanced")) expect(order.at(-1)).toBe("advanced");

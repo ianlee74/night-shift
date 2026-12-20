@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SAMPLE_GROUPS, SAMPLES } from "../src/core/samples.js";
+import { docsFor, SAMPLE_GROUPS, sampleOf, SAMPLES } from "../src/core/samples.js";
 import { SAMPLE_DOC_FILES } from "../src/core/samples.generated.js";
 import { parse } from "../src/shared/markdown.js";
 import { SAMPLE_DIAGRAMS } from "../src/shared/sample-diagrams.js";
@@ -26,6 +26,39 @@ describe("sample documentation", () => {
   it("covers every label the SDLC set uses", () => {
     const text = SAMPLE_GROUPS.find((g) => g.id === "sdlc")!.docs!;
     for (const l of sdlcLabels(sdlc()).keys()) expect(text, l).toContain(`| \`${l}\` |`);
+  });
+});
+
+describe("a pipeline's documentation", () => {
+  const steps = (id: string) => structuredClone(SAMPLES.find((s) => s.id === id)!.doc.pipelines[0].steps) as { id: string; kind: string }[];
+
+  it("is found from its steps, for every sample", () => {
+    for (const s of SAMPLES) expect(sampleOf({ steps: steps(s.id) })?.id, s.id).toBe(s.id);
+    // Two samples that are nearly the same would show each other's documentation after a few edits.
+    for (const a of SAMPLES)
+      for (const b of SAMPLES) {
+        if (a === b) continue;
+        const other = new Set(steps(b.id).map((x) => `${x.kind}:${x.id}`));
+        const own = steps(a.id);
+        expect(own.filter((x) => other.has(`${x.kind}:${x.id}`)).length / own.length, `${a.id} and ${b.id} share too many steps`).toBeLessThan(0.7);
+      }
+  });
+
+  it("is the group's for the SDLC samples, with all five files for the drawing", () => {
+    for (const s of SAMPLES.filter((x) => x.group === "sdlc")) {
+      const d = docsFor({ steps: steps(s.id) })!;
+      expect(d.id).toBe("sdlc");
+      expect(d.yamls).toHaveLength(5);
+    }
+  });
+
+  it("stays through added and removed steps, until most of the sample is gone", () => {
+    const own = steps("sdlc-intent");
+    // An SDLC 3 from an earlier version, with two thirds of today's steps.
+    expect(sampleOf({ steps: steps("sdlc-build").slice(0, 17) })?.id).toBe("sdlc-build");
+    expect(docsFor({ steps: [...own.slice(2), { id: "mine", kind: "ask" }, { id: "more", kind: "action" }] })?.id).toBe("sdlc");
+    expect(docsFor({ steps: own.slice(0, 4) })).toBeNull();
+    expect(docsFor({ steps: [] })).toBeNull();
   });
 });
 

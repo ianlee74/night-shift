@@ -25,7 +25,7 @@ import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
 import type { ProjectLogEntry } from "../shared/ui.js";
-import { fillSample, SAMPLE_GROUPS, SAMPLES } from "../core/samples.js";
+import { docsFor, fillSample, SAMPLE_GROUPS, SAMPLES } from "../core/samples.js";
 import { sampleRequirements } from "../core/sample-requirements.js";
 import type { SampleCodeHostNeed } from "../shared/samples.js";
 
@@ -1563,6 +1563,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const { yaml, secrets } = exportDoc(s, e.registry, await e.secrets.list(), p, cur?.label);
         return { yaml, secrets };
       },
+    },
+    "pipeline.docs": {
+      access: "read",
+      summary: "The documentation of the sample a pipeline was made from, or of the sample's group: {id, title, docs (Markdown), yamls (the sample files it covers)}, or null. The sample is told by the pipeline's steps, so copies and edited pipelines count until most of its steps are gone.",
+      run: (a: { id: string }) => docsFor(s.getConfig("pipeline", resolve("pipeline", a.id))!),
     },
     "pipeline.copy": {
       access: "write",

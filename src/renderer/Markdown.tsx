@@ -1,6 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { copy } from "./lib";
 import { inlineTokens, parse, type Block, type Inline } from "../shared/markdown";
+import type { LabelPills } from "../shared/sample-diagrams";
 import "./markdown.css";
 
 export { headings, parse, plain, slug, type Heading } from "../shared/markdown";
@@ -16,14 +17,20 @@ export { headings, parse, plain, slug, type Heading } from "../shared/markdown";
  */
 
 /** Inline markdown: `code`, **bold**, *italics* and [links](#anchor). */
-export function inline(text: string, onAnchor?: (id: string) => void): ReactNode[] {
+export function inline(text: string, onAnchor?: (id: string) => void, pills?: LabelPills): ReactNode[] {
   const nodes = (ts: Inline[]): ReactNode[] =>
     ts.map((t, k) => {
       switch (t.t) {
         case "text":
           return t.text;
         case "code":
-          return <code key={k}>{t.text}</code>;
+          return pills?.has(t.text) ? (
+            <span key={k} className="md-pill" style={pills.get(t.text)}>
+              {t.text}
+            </span>
+          ) : (
+            <code key={k}>{t.text}</code>
+          );
         case "strong":
           return <strong key={k}>{nodes(t.children)}</strong>;
         case "em":
@@ -62,7 +69,7 @@ export function inline(text: string, onAnchor?: (id: string) => void): ReactNode
 /** Draws fenced blocks of a given language its own way; a renderer that returns null leaves the block as code. */
 export type BlockRenderers = Record<string, (text: string) => ReactNode>;
 
-function render(blocks: Block[], onAnchor?: (id: string) => void, custom?: BlockRenderers): ReactNode[] {
+function render(blocks: Block[], onAnchor?: (id: string) => void, custom?: BlockRenderers, pills?: LabelPills): ReactNode[] {
   return blocks.map((b, i) => {
     switch (b.t) {
       case "h": {
@@ -82,7 +89,7 @@ function render(blocks: Block[], onAnchor?: (id: string) => void, custom?: Block
       case "hr":
         return <hr key={i} />;
       case "quote":
-        return <blockquote key={i}>{render(b.blocks, onAnchor, custom)}</blockquote>;
+        return <blockquote key={i}>{render(b.blocks, onAnchor, custom, pills)}</blockquote>;
       case "table":
         return (
           <div key={i} className="md-table">
@@ -98,7 +105,7 @@ function render(blocks: Block[], onAnchor?: (id: string) => void, custom?: Block
                 {b.rows.map((r, j) => (
                   <tr key={j}>
                     {r.map((c, n) => (
-                      <td key={n}>{inline(c, onAnchor)}</td>
+                      <td key={n}>{inline(c, onAnchor, pills)}</td>
                     ))}
                   </tr>
                 ))}
@@ -114,7 +121,7 @@ function render(blocks: Block[], onAnchor?: (id: string) => void, custom?: Block
               <li key={j} className={it.task !== undefined ? "md-task" : undefined}>
                 {it.task !== undefined ? <input type="checkbox" disabled checked={it.task} readOnly aria-label={it.task ? "Done" : "Not done"} /> : null}
                 {inline(it.text, onAnchor)}
-                {it.children.length ? <Fragment>{render(it.children, onAnchor, custom)}</Fragment> : null}
+                {it.children.length ? <Fragment>{render(it.children, onAnchor, custom, pills)}</Fragment> : null}
               </li>
             ))}
           </L>
@@ -164,7 +171,7 @@ export function CodeBlock({ lang, text }: { lang: string; text: string }) {
   );
 }
 
-/** `breaks` keeps single line breaks, for text that isn't hard-wrapped (the AI's answers). */
-export function Markdown({ text, onAnchor, className, breaks, blocks }: { text: string; onAnchor?: (id: string) => void; className?: string; breaks?: boolean; blocks?: BlockRenderers }) {
-  return <div className={["md", breaks && "md-breaks", className].filter(Boolean).join(" ")}>{render(parse(text, { breaks }), onAnchor, blocks)}</div>;
+/** `breaks` keeps single line breaks, for text that isn't hard-wrapped (the AI's answers). `pills` shows those names, written as code in a table, as colored labels. */
+export function Markdown({ text, onAnchor, className, breaks, blocks, pills }: { text: string; onAnchor?: (id: string) => void; className?: string; breaks?: boolean; blocks?: BlockRenderers; pills?: LabelPills }) {
+  return <div className={["md", breaks && "md-breaks", className].filter(Boolean).join(" ")}>{render(parse(text, { breaks }), onAnchor, blocks, pills)}</div>;
 }

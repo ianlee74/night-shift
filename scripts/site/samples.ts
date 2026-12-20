@@ -72,12 +72,12 @@ export const teamFilter = (samples: Sample[] = SAMPLES): string =>
   `<div class="tabs" role="group" data-filter aria-label="Show samples for" hidden>${[{ key: "all", label: "All" }, ...grouped(samples)].map((g, i) => `<button type="button" data-team="${g.key}" aria-pressed="${i === 0}">${esc(g.label)}</button>`).join("")}</div>`;
 
 /** Documentation as HTML: links to the web are followed, and anything else fails the build. */
-function docsHtml(id: string, text: string): string {
+function docsHtml(id: string, text: string, files: unknown[]): string {
   const link = (href: string) => {
     if (/^(https?:|#)/.test(href)) return href;
     throw new Error(`samples/docs/${id}.md links to "${href}"; use a full web address`);
   };
-  return `<div class="sdocs">${renderBlocks(parse(text), { link })}</div>`;
+  return `<div class="sdocs">${renderBlocks(parse(text), { link, pills: SAMPLE_DIAGRAMS[id]?.labels?.(files) })}</div>`;
 }
 
 /** The drawing that goes with the documentation of a sample or group, if it has one. */
@@ -103,7 +103,7 @@ ${figure(s.id, [s.doc])}
 <div class="two"><section aria-labelledby="needs"><h2 id="needs">What it needs</h2><ul>${(s.needs.length ? s.needs : ["Nothing else"]).map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
 ${s.inputs.length ? `<h3>It asks you for</h3><dl>${s.inputs.map((i) => `<dt>${esc(i.label)}${i.default === undefined ? "" : ` <span class="kindtag">starts as ${esc(i.default)}</span>`}</dt><dd>${esc(i.help)}</dd>`).join("")}</dl>` : ""}</section>
 <section aria-labelledby="use"><h2 id="use">Use it</h2><ol><li>In Night Shift, go to Pipelines → New pipeline → Start from a sample.</li><li>Choose ${esc(s.title)}, add it to the cart and answer its questions.</li><li>It arrives stopped. Review each step and try a test item, then start it.</li></ol></section></div>
-${s.docs ? docsHtml(s.id, s.docs) : ""}</div>`,
+${s.docs ? docsHtml(s.id, s.docs, [s.doc]) : ""}</div>`,
   };
 }
 
@@ -117,7 +117,7 @@ function groupPage(g: SampleGroup, samples: Sample[]): Page {
     main: `<div class="wrap sample"><p class="crumbs"><a href="index.html">Samples</a> / ${esc(TEAM_LABEL[g.team])}</p><h1>${esc(g.title)}</h1><p class="lead">${esc(g.description)}</p>
 <h2 id="pipelines">The pipelines</h2><ol class="members">${members.map((s) => `<li><a href="${s.id}.html">${esc(s.title)}</a><span>${esc(s.summary)}</span></li>`).join("")}</ol>
 ${figure(g.id, members.map((s) => s.doc))}
-${docsHtml(g.id, g.docs ?? g.guide)}</div>`,
+${docsHtml(g.id, g.docs ?? g.guide, members.map((s) => s.doc))}</div>`,
   };
 }
 
