@@ -10,7 +10,7 @@ import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { startPipeServer } from "../src/host/pipe.js";
-import claudeCode from "../src/providers/claude-code.js";
+import claudeCode, { CLAUDE_MD_NOTE } from "../src/providers/claude-code.js";
 import { defineConnector } from "../src/sdk/index.js";
 import { pipeName } from "../src/shared/home.js";
 
@@ -45,6 +45,7 @@ interface Inv {
   pid: number;
   apiKey: string | null;
   configDir: string | null;
+  addedClaudeMd: string | null;
 }
 
 let dirs: string[] = [];
@@ -248,6 +249,30 @@ describe("Claude Code provider", () => {
     await t.until(() => !t.beating(), 3000);
     expect(t.s.work(id)!.stage).toBe("cancelled");
     expect(t.engine.bridges.size).toBe(0);
+  }, 30_000);
+
+  it("a run, fresh or resumed, loads no settings files but keeps its folder's CLAUDE.md", async () => {
+    const t = await setup({ providerCfg: { configDir: "C:\\cfg-b" } });
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "ns-cwd-"));
+    dirs.push(cwd);
+    const req = (over: Record<string, unknown>) =>
+      ({ prompt: "x", cwd, system: "Step rules.", sessionId: "s-x", resume: false, tools: ["Read"], allowedTools: ["Read"], mcpServers: {}, transcriptPath: path.join(t.home, "t.jsonl"), dryRun: false, signal: new AbortController().signal, onEvent: () => {}, ...over }) as never;
+    const p = await claudeCode.create({ id: "cc", name: "cc", config: { command: [process.execPath, FAKE], auth: "subscription", timeoutMin: 1, configDir: "C:\\cfg-b" }, secret: async () => null, log: () => {} } as never);
+    // A project variable can't turn the CLAUDE.md of added folders off.
+    await p.run!(req({ addDirs: ["/lib", cwd], env: { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "0" } }));
+    await p.run!(req({ resume: true }));
+    await p.run!(req({ sessionId: "s-y", tools: [], allowedTools: [] }));
+    const [first, again, noTools] = t.invocations();
+    for (const inv of [first!, again!]) {
+      expect(inv.args.filter((_, i) => inv.args[i - 1] === "--setting-sources")).toEqual([""]);
+      expect(opt(inv.args, "--add-dir")).toBe(cwd);
+      expect(inv.addedClaudeMd).toBe("1");
+      expect(opt(inv.args, "--append-system-prompt")).toBe(`Step rules.\n\n${CLAUDE_MD_NOTE}`);
+    }
+    const i = first!.args.indexOf("--add-dir");
+    expect(first!.args.slice(i + 1, i + 4)).toEqual([cwd, "/lib", "--setting-sources"]);
+    expect(opt(again!.args, "--resume")).toBe("s-x");
+    expect(opt(noTools!.args, "--append-system-prompt")).toBe("Step rules.");
   }, 30_000);
 
   it("after a restart, the run resumes the same session", async () => {
