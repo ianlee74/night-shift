@@ -144,6 +144,7 @@ export default defineConnector({
   kind: "connector",
   type: "github",
   replyable: true,
+  answerable: true,
   title: "GitHub",
   description: "A GitHub account: watch searches or published releases and use issue, pull request and release tools in the repos it can reach.",
   secrets: ["token", "appKey"],
@@ -922,6 +923,28 @@ export default defineConnector({
       async reply(this: { call(tool: string, input: unknown): Promise<unknown> }, origin: { ref: string }, text: string) {
         const r = (await this.call("comment", { ref: origin.ref, body: text })) as { id: number; ref: string; url: string };
         return { ref: `${r.ref}#comment-${r.id}`, url: r.url, undo: { tool: "delete_comment", input: { ref: r.ref, id: r.id }, summary: `Delete the reply on ${r.ref}` } };
+      },
+
+      /**
+       * Comments on the issue after one of ours, by people who can write to the repo. Stricter than what
+       * AI steps may read: a member or collaborator with read access only doesn't decide, on private repos too.
+       */
+      async answers(origin, after) {
+        const { repo, number } = refIn(origin.ref);
+        const since = Number(/#comment-(\d+)$/.exec(after)?.[1]);
+        if (!since) throw new Error(`"${after}" isn't a comment`);
+        const g = await gh();
+        const ref = refOf(repo, number);
+        const out = [];
+        for (const c of await g.listComments(repo, number)) {
+          if (c.id <= since || c.minimized || c.user === "ghost") continue;
+          // A bot may be repeating what a stranger told it, whatever access it has.
+          if (c.user.toLowerCase().endsWith("[bot]")) continue;
+          // A permission that can't be read throws: the comment is looked at again later, never taken or passed over.
+          if (c.association !== "OWNER" && !WRITE.has(await g.permission(repo, c.user))) continue;
+          out.push({ ref: `${ref}#comment-${c.id}`, url: `${origin.url ?? `https://github.com/${repo}/issues/${number}`}#issuecomment-${c.id}`, by: c.user, at: Date.parse(c.created_at), text: c.body });
+        }
+        return out;
       },
 
       /** Hides a comment an earlier run posted (a reply or a `comment`), minimized as outdated. */

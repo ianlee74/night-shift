@@ -36,7 +36,7 @@ describe("project icons", () => {
     const db = new DatabaseSync(":memory:");
     // An existing database one migration behind.
     db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-    for (let i = 0; i < MIGRATIONS.length - 1; i++) db.exec(MIGRATIONS[i] as string);
+    for (const m of MIGRATIONS.slice(0, -1)) typeof m === "string" ? db.exec(m) : m(db);
     db.prepare("INSERT INTO meta (key, value) VALUES ('schema', ?)").run(String(MIGRATIONS.length - 1));
     const s = new Store(db, Date.now);
     expect(db.prepare("SELECT value FROM meta WHERE key = 'schema'").get()).toEqual({ value: String(MIGRATIONS.length) });

@@ -142,6 +142,10 @@ export const Step = z
     /** Ask me: a build step whose session you can chat with or open. */
     session: id.optional(),
     questions: fieldName.optional().describe("Ask me: a field of type questions (written by an AI step) whose questions show as option buttons."),
+    onSource: z
+      .boolean()
+      .optional()
+      .describe("Ask me: also ask in a comment on the item's source (GitHub issues). It can be answered there, by anyone who can write to the repo, or in Needs you; an answer given in Needs you is posted there too."),
     goOn: z.string().min(1).optional().describe("Ask me: the output taken by itself, after a 5 second countdown, once every question is answered."),
 
     // ── join / wait ──

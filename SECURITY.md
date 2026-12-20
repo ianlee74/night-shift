@@ -58,7 +58,9 @@ description above is Claude Code's, whose permission rules the project's workspa
   access level allows (read, branch, push, pr, merge). A pipeline outside any project reads
   and searches any repo the account can see, by owner/name, and can't branch, push, open, approve or
   merge pull requests.
-- **Ask me** is the only place a person says OK in the middle of a pipeline. Actions have no approval
+- **Ask me** is the only place a person says OK in the middle of a pipeline. With **Also ask on the
+  issue** it can also be answered by a comment from someone who can write to the repo (see Untrusted
+  input). Actions have no approval
   mode of their own: put an Ask me before one when a person should decide.
 
 ### Credentials
@@ -119,7 +121,14 @@ public GitHub repos that is closed with the defaults:
    the item is itself untrusted (a trigger set to take them, before any OK) nothing is left out,
    because everything about it is already untrusted. Items from before this check existed count as
    OK'd when they were taken in.
-7. **The canvas says so.** A warning shows where a trigger set to **Take them**, or a schedule that
+7. **Who can answer a question on the issue.** An Ask me with **Also ask on the issue** takes a comment as
+   its answer only from someone whose permission on the repo is admin, maintain or write, checked for
+   each comment on public and private repos alike. `MEMBER` and `COLLABORATOR` aren't enough here,
+   since both can be read only. A bot's comment is never taken, since it may repeat a stranger's text. A permission that can't be read is never taken as a yes. An answer
+   steers the item, but gives the agent no tools or access its step doesn't have.
+   Everyone with write access can answer, not only you: leave the setting off for a question only
+   you should answer. An answer given in the app is posted on the issue for anyone who can see it.
+8. **The canvas says so.** A warning shows where a trigger set to **Take them**, or a schedule that
    reads issue or pull request text from a code host, reaches an agent that edits files or an action
    that writes with no Ask me in between, on a public repo or one not yet known to be private.
 
@@ -134,7 +143,8 @@ What this does **not** cover, by design:
   for **Take it** go; only the answer does.
 - **Night Shift's records are per PC.** Which labels, comments and issues Night Shift itself made are
   kept in this PC's database. A second PC signed in to the same account can't tell the first one's
-  labels from yours: with `gh` sign-in they pass as yours.
+  labels from yours: with `gh` sign-in they pass as yours. A comment it posts after a question
+  on the same issue can pass as your answer too, unless it starts with an HTML comment.
 - Items from schedule triggers and from connections other than GitHub are stored unchecked, so a
   label Night Shift adds for them counts as clean.
 - Whether GitHub moves `lastEditedAt` for every kind of edit (a title rename, say) has not been

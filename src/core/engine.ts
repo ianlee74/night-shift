@@ -56,6 +56,14 @@ export interface EngineDeps {
   bridge?: () => McpServer | null;
 }
 
+/** How often the source of a waiting question is read for replies: in its first hour, then after; and how long to leave it after a failure. */
+export const ANSWERS_EVERY_MS = 60_000;
+const ANSWERS_LATER_MS = 5 * 60_000;
+const ANSWERS_RETRY_MS = 5 * 60_000;
+/** The longest reply taken as an answer. */
+const ANSWER_MAX = 20_000;
+/** Starts what Night Shift posts about a question, so it is never read as somebody's answer. */
+const ASK_MARK = "<!-- night-shift:ask -->";
 /** How often old transcripts and logs are pruned. */
 const PRUNE_EVERY_MS = 6 * 3_600_000;
 const RESUME_NUDGE =
@@ -332,6 +340,7 @@ export class Engine {
     return {
       type,
       replyable: !!t?.replyable,
+      answerable: !!t?.answerable,
       reactable: !!t?.reactable,
       trigger: !!t?.intakeQuery || type === "folder" || type === "mcp" || type === "script",
       codeHost: !!t?.codeHost,
@@ -671,6 +680,7 @@ export class Engine {
       this.lastPrune = now;
       this.prune();
     }
+    this.syncAsks(now);
     let due = this.runs.dueBranches(now);
     // With a "Most items at once", an item already under way (say, you just answered it) gets a free place before a new one.
     if (this.store.listConfig("pipeline").some((p) => p.maxItems)) {
@@ -1390,10 +1400,19 @@ ${shape}`,
     const tpl = (step.input as { text?: string } | undefined)?.text ?? "{{result}}";
     const text = fillTemplate(tpl, env.path).trim();
     if (!text) throw new Error("Reply to source has nothing to say: its text came out empty");
+    this.runs.noteInput(sr, { reply: { connector: w.origin_connector, ref: w.origin_ref, text } });
+    return { kind: "output", output: "done", result: await this.postToSource(w, text, "reply", sr) };
+  }
+
+  private sourceOf(w: WorkRow) {
+    return { ref: w.origin_ref, url: w.origin_url ?? undefined, data: w.origin_data ? JSON.parse(w.origin_data) : undefined };
+  }
+
+  /** Replies on the item's source, logged and recorded as something this item made. Cancelling takes a reply back, but never a question or its answer: they're the record of what was decided. */
+  private async postToSource(w: WorkRow, text: string, title: string, sr?: number): Promise<unknown> {
     const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
     if (!impl.reply) throw new Error(`Items from "${w.origin_connector}" can't be replied to`);
-    const origin = { ref: w.origin_ref, url: w.origin_url ?? undefined, data: w.origin_data ? JSON.parse(w.origin_data) : undefined };
-    this.runs.noteInput(sr, { reply: { connector: w.origin_connector, ref: w.origin_ref, text } });
+    const origin = this.sourceOf(w);
     const started = Date.now();
     let result: unknown;
     try {
@@ -1408,10 +1427,108 @@ ${shape}`,
       const ref = String(r.ref);
       this.store.tx(() => {
         if (ref !== w.origin_ref) this.runs.noteCreated(w.pipeline, w.origin_connector, ref, w.id);
-        this.recordCreated(w.id, { connector: w.origin_connector, ref, url: r.url, title: "reply", role: "reply", created: true, ...(r.undo ? { undo: r.undo } : {}) });
+        this.recordCreated(w.id, { connector: w.origin_connector, ref, url: r.url, title, role: "reply", created: true, ...(r.undo && title === "reply" ? { undo: r.undo } : {}) });
       });
     }
-    return { kind: "output", output: "done", result };
+    return result;
+  }
+
+  // ───────────────────────── questions also asked on the source ─────────────────────────
+
+  /** Questions being posted or read on their source right now, and when each is due again. */
+  private askSyncing = new Set<number>();
+  private askDue = new Map<number, number>();
+
+  /** Posts waiting questions (and answers given here) on their source, and takes replies there as answers. */
+  private syncAsks(now: number) {
+    const rows = this.store.needsOnSource();
+    const ids = new Set(rows.map((n) => n.id));
+    for (const id of this.askDue.keys()) if (!ids.has(id)) this.askDue.delete(id);
+    for (const n of rows) {
+      if (this.askSyncing.has(n.id) || (this.askDue.get(n.id) ?? 0) > now) continue;
+      this.askSyncing.add(n.id);
+      this.askDue.set(n.id, now + (now - n.created_at < 3_600_000 ? ANSWERS_EVERY_MS : ANSWERS_LATER_MS));
+      this.track(
+        this.syncAsk(n.id)
+          .catch((e) => this.askSyncFailed(n.id, e as Error))
+          .finally(() => this.askSyncing.delete(n.id)),
+      );
+    }
+  }
+
+  private askSyncFailed(id: number, e: Error) {
+    this.askDue.set(id, this.clock() + ANSWERS_RETRY_MS);
+    const src = this.store.needsSource(id);
+    const n = this.store.needs(id);
+    if (!src || !n) return;
+    // Said once, not at every try.
+    if (src.error !== e.message) this.store.event(n.work_id, "error", `Couldn't ${!src.ref ? "ask" : src.echo ? "post your answer" : "read the replies"} on ${this.store.work(n.work_id)?.origin_ref}: ${e.message}. Trying again every 5 minutes.`);
+    const giveUp = src.echo && n.resolved_at !== null && this.clock() - n.resolved_at > 86_400_000;
+    if (giveUp) this.store.event(n.work_id, "error", "Gave up posting your answer there after a day.");
+    this.store.setNeedsSource(id, { ...src, error: e.message, ...(giveUp ? { echo: undefined } : {}) });
+    this.publish("needs.changed", { id, workId: n.work_id });
+  }
+
+  private async syncAsk(id: number) {
+    const n = this.store.needs(id)!;
+    const w = this.mustWork(n.work_id);
+    if (!this.store.needsSource(id)!.ref) {
+      const r = (await this.postToSource(w, this.askText(n), "question")) as { ref?: unknown; url?: string } | null;
+      if (typeof r?.ref !== "string") throw new Error("the question was posted, but the connection didn't say where");
+      // Read again: it may have been answered here while it was being posted.
+      this.store.setNeedsSource(id, { ...this.store.needsSource(id)!, ref: r.ref, url: r.url, after: r.ref, error: undefined });
+      this.publish("needs.changed", { id, workId: w.id });
+    }
+    const src = this.store.needsSource(id)!;
+    if (src.echo) {
+      await this.postToSource(w, src.echo, "answer");
+      this.store.setNeedsSource(id, { ...src, echo: undefined, error: undefined });
+      return;
+    }
+    // A reply doesn't set a stopped or paused pipeline going; it's read once the pipeline runs again.
+    const p = this.store.getConfig("pipeline", w.pipeline);
+    if (this.store.needs(id)?.status !== "open" || this.onHold(p) || (!p?.running && !w.force)) return;
+    const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
+    if (!impl.answers) throw new Error(`replies on items from "${w.origin_connector}" can't be read`);
+    const replies = await impl.answers(this.sourceOf(w), src.after!);
+    if (src.error) this.store.setNeedsSource(id, { ...this.store.needsSource(id)!, error: undefined });
+    const choices = n.choices ? (JSON.parse(n.choices) as string[]) : [];
+    for (const r of replies) {
+      if (this.stopping || this.store.needs(id)?.status !== "open") return;
+      const a = this.ownComment(r) ? null : replyChoice(r.text, choices);
+      if (a?.choice) {
+        // While a chat with the build is under way it can't be answered: the next check takes this reply.
+        if (this.chatting.has(w.id)) return;
+        this.answer(id, { choice: a.choice, ...(a.text ? { text: a.text } : {}) }, { by: r.by, at: r.at, url: r.url });
+        return;
+      }
+      this.store.setNeedsSource(id, { ...this.store.needsSource(id)!, after: r.ref });
+      if (a) this.store.event(w.id, "note", `${r.by} commented on ${w.origin_ref} without choosing one of: ${choices.join(", ")}. Still waiting.`);
+    }
+  }
+
+  /** Whether Night Shift posted this comment itself. Its sign-in may be the owner's own, so the author doesn't tell. */
+  private ownComment(r: { ref: string; text: string }): boolean {
+    const cid = Number(/#comment-(\d+)$/.exec(r.ref)?.[1]);
+    return r.text.trimStart().startsWith("<!--") || this.runs.callsMaking(["reply"], "ref", r.ref).length > 0 || (!!cid && this.runs.callsMaking(["comment"], "id", cid).length > 0);
+  }
+
+  /** The comment that asks a question: the question, what to check, its options, and how to answer. */
+  private askText(n: NeedsRow): string {
+    const choices = n.choices ? (JSON.parse(n.choices) as string[]) : [];
+    const d = this.askDetails(n.id);
+    const how =
+      choices.length > 1
+        ? `Start your reply with one of these, then add a note if you like:\n\n${choices.map((c) => `- **${c}**`).join("\n")}`
+        : "Reply with your answer.";
+    return [
+      ASK_MARK + "\n" + n.question,
+      ...(d?.checklist.length ? [`Check:\n\n${d.checklist.map((c) => `- ${c}`).join("\n")}`] : []),
+      ...(d?.questions?.length ? [d.questions.map((q, i) => `${i + 1}. ${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`).join("\n")] : []),
+      "---",
+      how,
+      `The first ${choices.length > 1 ? "such " : ""}reply from someone who can write to this repo is taken as the answer. It can also be answered in Night Shift, under Needs you.`,
+    ].join("\n\n");
   }
 
   /**
@@ -1833,7 +1950,10 @@ ${shape}`,
     this.runs.setBranch(b.id, { status: "needs_you", token: null });
     this.store.event(w.id, "needs", `${step.name}: ${question}`);
     this.publish("needs.changed", { id: nid, workId: w.id });
-    if (type === "ask") this.tellOwner(w, question);
+    if (type === "ask") {
+      if ("onSource" in step && step.onSource && !isTest(w)) this.store.setNeedsSource(nid, {});
+      this.tellOwner(w, question);
+    }
     this.settleStage(w.id);
   }
 
@@ -2453,9 +2573,10 @@ ${shape}`,
   }
 
   /** A person's OK: an item whose text was an untrusted stranger's is vouched for from now on. */
-  private approveText(w: WorkRow) {
+  private approveText(w: WorkRow, at = this.clock()) {
     if (w.trust !== "untrusted") return;
-    this.runs.setTrust(w.id, "approved", this.clock());
+    // An OK given on the source counts from when it was said, not from when it was read.
+    this.runs.setTrust(w.id, "approved", Math.min(at, this.clock()));
     try {
       const d = w.origin_data ? (JSON.parse(w.origin_data) as Record<string, unknown>) : null;
       if (d && typeof d === "object") this.store.update(w.id, { origin_data: JSON.stringify({ ...d, trusted: true }) });
@@ -2757,8 +2878,11 @@ ${shape}`,
     return { type: type as NeedsType, ref, branchId };
   }
 
-  /** Answers a question: an Ask me's choice, an output for an undecided step, Retry or Stop for an error. */
-  answer(needsId: number, a: { text?: string; choice?: string; answers?: string[][] }) {
+  /**
+   * Answers a question: an Ask me's choice, an output for an undecided step, Retry or Stop for an error.
+   * `via`: it was answered by a reply on the item's source, by someone the connection says may decide.
+   */
+  answer(needsId: number, a: { text?: string; choice?: string; answers?: string[][] }, via?: { by: string; at: number; url?: string }) {
     const n = this.openNeeds(needsId);
     if (this.store.actions(needsId).length) throw new Error("This is an approval; approve or reject it.");
     // Picked options for an Ask me's questions: one entry per question.
@@ -2810,7 +2934,7 @@ ${shape}`,
     if (!a.choice && choices?.length && type !== "fn") throw new Error(`Choose one of: ${choices.join(", ")}`);
 
     this.store.tx(() => {
-      this.store.resolveNeeds(needsId, "answered", a);
+      this.store.resolveNeeds(needsId, "answered", via ? { ...a, via } : a);
       if (type !== "fn") this.store.consumeNeeds(needsId);
       const feedback = [...(answered ?? []).filter((x) => x.answer.length).map((x) => `${x.question}\n→ ${x.answer.join(", ")}`), ...(a.text?.trim() ? [a.text.trim()] : [])].join("\n\n");
       if (answered) this.runs.setFields(w.id, { answers: answered });
@@ -2818,6 +2942,12 @@ ${shape}`,
         this.runs.setFields(w.id, { feedback });
         const st = this.state(w.id, NOTES);
         st.set("count", (st.get<number>("count") ?? 0) + 1);
+      }
+      // Also asked on the source: an answer given here is posted there, for the record.
+      const src = this.store.needsSource(needsId);
+      if (src && !via) {
+        this.store.setNeedsSource(needsId, { ...src, echo: `${ASK_MARK}\nAnswered in Night Shift: **${a.choice ?? "answered"}**${feedback ? `\n\n${feedback}` : ""}` });
+        this.askDue.delete(needsId);
       }
       if (a.choice === STOP) {
         this.runs.setBranch(b.id, { status: "failed", reason: "Stopped by you." });
@@ -2830,12 +2960,12 @@ ${shape}`,
         this.runs.setBranch(b.id, { status: "ready", attempts: 0, not_before: null, reason: null });
         this.store.event(w.id, "needs", `Answered: ${a.choice ?? a.text ?? ""}`);
       } else {
-        const sr = this.runs.startStep({ workId: w.id, branchId: b.id, pipeline: w.pipeline, step: step.id, kind: step.kind, attempt: 1, version: w.graph_version, input: { answer: a } });
+        const sr = this.runs.startStep({ workId: w.id, branchId: b.id, pipeline: w.pipeline, step: step.id, kind: step.kind, attempt: 1, version: w.graph_version, input: { answer: a, ...(via ? { via } : {}) } });
         this.runs.endStep(sr, { status: "ok", output: a.choice ?? null, result: a });
         // Answering an Ask me is a person's OK of the item as it is now (any choice): text by strangers after this is held back again.
-        if (type === "ask") this.approveText(w);
+        if (type === "ask") this.approveText(w, via?.at);
         const cnt = answered?.filter((x) => x.answer.length).length;
-        this.store.event(w.id, "needs", `You answered ${step.name}: ${a.choice}${cnt ? ` (${cnt} answer${cnt === 1 ? "" : "s"})` : a.text ? ` (${a.text})` : ""}`);
+        this.store.event(w.id, "needs", `${via ? `${via.by} answered ${step.name} on ${w.origin_ref}` : `You answered ${step.name}`}: ${a.choice}${cnt ? ` (${cnt} answer${cnt === 1 ? "" : "s"})` : a.text ? ` (${a.text})` : ""}`);
         this.route(w, b, step, a.choice!);
       }
       if (w.force === 0 && !this.store.getConfig("pipeline", w.pipeline)?.running) this.store.update(w.id, { force: FORCE });
@@ -3251,7 +3381,8 @@ ${shape}`,
     const { type, ref, branchId } = this.needsTarget(n);
     if (type !== "ask" || !branchId) return null;
     const d = this.state(n.work_id, ref).get<{ checklist: string[]; preview: { command: string; args: string[] } | null; session: string | null; questions?: AskQuestion[]; goOn?: string | null }>(`ask:${branchId}`);
-    return d ? { ...d, step: ref } : null;
+    const src = this.store.needsSource(needsId);
+    return d ? { ...d, step: ref, source: src ? { ref: this.store.work(n.work_id)?.origin_ref ?? "", url: src.url ?? null, error: src.error ?? null } : null } : null;
   }
 
   /** The Ask me step that's waiting on the item, if any. */
@@ -3580,6 +3711,23 @@ const NO_CHANGE = " made no change. It said: ";
 export const GO_ON = "Go on with no change";
 
 /** Test items (Run a test item) have refs starting "test-". */
+/**
+ * The choice a reply makes, and its note. With one choice any reply makes it, and all of it is the
+ * note. With several, the first line must start with one: alone, or set off by punctuation.
+ */
+export function replyChoice(text: string, choices: string[]): { choice: string | null; text: string } {
+  const body = text.trim().slice(0, ANSWER_MAX);
+  if (!body) return { choice: null, text: "" };
+  if (choices.length === 1) return { choice: choices[0]!, text: body };
+  const start = body.replace(/^[\s*_`"'-]+/, "");
+  for (const c of [...choices].sort((a, b) => b.length - a.length)) {
+    if (start.slice(0, c.length).toLowerCase() !== c.toLowerCase()) continue;
+    const rest = start.slice(c.length);
+    if (!/^(\s*$|[ \t]*\r?\n|[*_`"'.,:;!)]|\s+[-–—])/.test(rest)) continue;
+    return { choice: c, text: rest.replace(/^[\s*_`"'.,:;!)–—-]+/, "").trim() };
+  }
+  return { choice: null, text: body };
+}
 const isTest = (w: WorkRow) => w.origin_ref.startsWith("test-");
 
 /** What an agent build in a git workspace may do by default: read, edit, and look at and commit its work. Never push. */

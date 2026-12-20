@@ -28,7 +28,7 @@ const withoutMeta = (doc: any) => {
 
 /**
  * Samples that act without an Ask me: Folder organizer moves clear matches itself, and the SDLC set
- * runs issues to merged pull requests on its own, held by labels (review:*, sdlc:needs-you) instead.
+ * runs issues to merged pull requests on its own, held by labels (review:*) and asking only when stuck.
  */
 const UNATTENDED = new Set(["folder-organizer", "sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset"]);
 

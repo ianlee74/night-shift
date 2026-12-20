@@ -37,7 +37,7 @@ pipelines:
       - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
       - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
       - { connector: "${github}", repo: "${repo}", label: "sdlc:running", color: "0e8a16", description: "An SDLC pipeline is working on the issue right now" }
-      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline failed; remove it once fixed" }
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:needs-you", color: "d93f0b", description: "An SDLC pipeline is waiting for your answer" }
       - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
     triggers:
       - id: issues
@@ -154,7 +154,7 @@ pipelines:
       - id: fail-label
         name: Needs you
         kind: action
-        description: Marks the issue sdlc:needs-you so no SDLC pipeline takes it until a person removes the label.
+        description: Marks the issue sdlc:needs-you while it waits for you, so no SDLC pipeline takes it.
         connector: ${github}
         tool: add_labels
         input:
@@ -162,22 +162,29 @@ pipelines:
           labels: [ sdlc:needs-you ]
         x: 280
         y: 430
-      - id: fail-say
-        name: Say what failed
-        kind: action
-        description: Comments on the issue with the error, so the owner sees what stopped.
-        connector: ${github}
-        tool: comment
-        input:
-          ref: "{{ref}}"
-          body: |-
-            Night Shift's SDLC Intent stage stopped: a step failed after its retries.
+      - id: fail-ask
+        name: Try again?
+        kind: ask
+        description: Asks you in Needs you and on the issue, with the error, whether to run it again or leave it.
+        onSource: true
+        outputs: [ try again, leave it ]
+        question: |-
+          Night Shift's SDLC Intent stage stopped: a step failed after its retries.
 
-            {{error}}
+          {{error}}
 
-            Fix the cause, then remove `sdlc:needs-you` to let it run again.
+          Fix the cause, then choose "try again". "leave it" ends this run and keeps `sdlc:needs-you` on the issue, so no SDLC pipeline takes it until you remove the label.
         x: 560
         y: 430
+      - id: fail-clear
+        name: Remove sdlc:needs-you
+        kind: action
+        description: You said to try again, so takes sdlc:needs-you off the issue; once this run ends, the trigger takes it again as a new item.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 840
+        y: 560
       - id: join
         name: Join
         kind: join
@@ -198,7 +205,10 @@ pipelines:
       - { from: lock, output: done, to: intent }
       - { from: intent, to: post }
       - { from: post, output: done, to: set-type }
-      - { from: fail-label, output: done, to: fail-say }
+      - { from: fail-label, output: done, to: fail-ask }
+      - { from: fail-ask, output: try again, to: fail-clear }
+      - { from: fail-ask, output: leave it, to: action }
+      - { from: fail-clear, output: done, to: action }
       - { from: lock, output: error, to: sub }
       - { from: intent, output: error, to: sub }
       - { from: post, output: error, to: sub }
@@ -213,7 +223,6 @@ pipelines:
       - { from: stage, output: done, to: join }
       - { from: untriage, output: done, to: join }
       - { from: sub, to: fail-label }
-      - { from: fail-say, output: done, to: action }
     maxItems: 3
     subpipelines:
       - { id: sub, name: Error Handling, x: 0, y: 430 }

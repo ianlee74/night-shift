@@ -7,7 +7,7 @@ const need = (id: string) => sampleRequirements(SAMPLES.find((s) => s.id === id)
 describe("sampleRequirements", () => {
   it("sdlc-spec lists its labels on the GitHub connection, each with what it is for", () => {
     const needs = need("sdlc-spec");
-    for (const name of ["stage:intent-ready", "sdlc:running", "review:design"]) {
+    for (const name of ["stage:intent-ready", "sdlc:running", "review:intent"]) {
       const n = needs.find((x) => x.name === name);
       expect(n, name).toBeTruthy();
       expect(n!.kind).toBe("label");

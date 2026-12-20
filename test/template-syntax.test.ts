@@ -96,10 +96,11 @@ describe("moving saved pipelines and files to {{field}}", () => {
   it("migrates a database: pipelines, presets, versions and the owner's notice", async () => {
     const { DatabaseSync } = await import("node:sqlite");
     const { MIGRATIONS, migrate } = await import("../src/core/store.js");
+    const { migrateTemplates } = await import("../src/core/template-upgrade.js");
     const db = new DatabaseSync(":memory:");
     db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-    for (const m of MIGRATIONS.slice(0, -1)) db.exec(m as string);
-    db.prepare("INSERT INTO meta (key, value) VALUES ('schema', ?)").run(String(MIGRATIONS.length - 1));
+    for (const m of MIGRATIONS.slice(0, MIGRATIONS.indexOf(migrateTemplates))) db.exec(m as string);
+    db.prepare("INSERT INTO meta (key, value) VALUES ('schema', ?)").run(String(MIGRATIONS.indexOf(migrateTemplates)));
     db.prepare("INSERT INTO config (kind, id, data, updated_at) VALUES ('pipeline', 'p', ?, 'x')").run(JSON.stringify(old));
     db.prepare("INSERT INTO config (kind, id, data, updated_at) VALUES ('preset', 's', ?, 'x')").run(JSON.stringify({ id: "s", name: "S", step: old.steps[0] }));
     db.prepare("INSERT INTO graph_versions (pipeline, version, hash, data, at) VALUES ('p', 1, 'h', ?, 0)").run(JSON.stringify(old));

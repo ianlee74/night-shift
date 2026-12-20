@@ -164,7 +164,7 @@ but doesn't start.
 | `build` | Shown as **AI Work** in the app. `mode: text`: one AI answer into `writes` (or `result`). `mode: agent`: an agent run in a folder, or a git worktree (`workspace: {type: git}`, or any agent step when its project's `worktrees.required` is set: the item's `repo` field or the project's first repo, one worktree shared by the item's such steps), or read only in the project's local checkout of a repo (`workspace: {type: repo, connector, repo?}`: no worktree; Edit/Write reach only a scratch folder of its own outside the repo, the run request's `scratchDir`; git status/diff/log/show/blame allowed; no project shell commands; never asks about making no change). An agent step with `writes` is told to end its reply with those fields as JSON (except those the engine fills in); a reply without them is asked for once more in the same session, then the step fails, and a retry resumes that session. Writes nothing outside its workspace. | `done`, plus any `outputs` (an agent picks one with a last line `OUTPUT: <name>`) |
 | `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source`, `git-push`, `mark-blocked`, `project-log` or `cancel-items-for-ref`, or a module `function`. `save` keeps fields from the result. | `done` (`mark-blocked`: `blocked` and `not blocked`), plus `rules` and `outputs` |
 | `monitor` | Calls a read `tool` (or a module function) every `everySec` (default 600) until a rule picks an output. | Its `rules` and `outputs` |
-| `ask` | Ask me: a `question` to the owner, with an optional `checklist`, `preview` command and the build `session` to chat with or open. `questions` names a field of type `questions` (a list of `{question, options, multiple?}` an AI step wrote); `askMe` tidies it (drops entries with fewer than 2 options, trims, dedupes; at most 10 questions of 8 options) and keeps it with `goOn` in the `ask:<branch>` step state, or logs that it couldn't be read and asks without. The card takes the `goOn` output after a 5 second countdown once every question is answered. `answer` takes `answers: string[][]` (one entry per question, checked against the saved questions) and sets the item fields `answers` and `feedback` (`<question>` newline `→ <a, b>` blocks, then the note). | Its `outputs` are your choices |
+| `ask` | Ask me: a `question` to the owner, with an optional `checklist`, `preview` command and the build `session` to chat with or open. `questions` names a field of type `questions` (a list of `{question, options, multiple?}` an AI step wrote); `askMe` tidies it (drops entries with fewer than 2 options, trims, dedupes; at most 10 questions of 8 options) and keeps it with `goOn` in the `ask:<branch>` step state, or logs that it couldn't be read and asks without. The card takes the `goOn` output after a 5 second countdown once every question is answered. `answer` takes `answers: string[][]` (one entry per question, checked against the saved questions) and sets the item fields `answers` and `feedback` (`<question>` newline `→ <a, b>` blocks, then the note). `onSource` also asks on the item's source (see **Asked on the source**). | Its `outputs` are your choices |
 | `join` | Waits for branches. `active`: the ones still running; `all`: every incoming edge (else `incomplete`). | `done`, `incomplete` |
 | `wait` | Waits `waitSec`, or `until` a time or a field holding one. | `done` |
 
@@ -290,6 +290,17 @@ question) always comes to Needs you; only a function or script that returns the 
   the default file tools and no connectors). An answer is refused while a chat reply is still
   coming. If the owner set a connector tool in Settings → App → You, each question is also sent
   there.
+- **Asked on the source** (`onSource` on an Ask me; validation wants every trigger that reaches it on
+  an `answerable` connector, which is GitHub). `toNeeds` sets `needs.source` (`NeedsSource` JSON:
+  the comment, the last reply looked at, an answer still to post, the last error). Each tick
+  `syncAsks` posts what isn't posted yet through `reply()`, then, once a minute per question (every 5 minutes after its first hour),
+  reads `answers(origin, after)`, which returns only text by people who may decide there (GitHub:
+  `permission` write, maintain or admin; never by association alone, and an unreadable permission
+  throws; bots never count). Neither post has an undo, so a cancel keeps them. `ownComment` leaves out what Night Shift posted (its tool-call log, or a body starting
+  with `<!--`), since `gh` sign-in acts as the owner. `replyChoice` picks the output, and `answer`
+  runs as for the app with `via` (who, when, where), which is kept with the answer. An answer from the
+  app sets `source.echo`, posted on the next tick and retried every 5 minutes for a day. Replies
+  aren't read while the pipeline is stopped or paused.
 - **Pause before:** a step with `pauseBefore` stops items before it until you release them (`ns
   work release <branch>`, or Release in Live).
 - **Disabled:** a step with `disabled` (never stored as `false`; not on Ask me or Join) is handled
@@ -755,7 +766,7 @@ against the project as it would be, and imports through the same code as `pipeli
 (`importDoc`) in one transaction; `dryRun` writes nothing. Every sample except Folder organizer
 and the SDLC set puts an Ask me before each action. Folder organizer moves clear matches automatically
 and asks when uncertain; the SDLC set (`sdlc-intent`, `sdlc-spec`, `sdlc-build`, `sdlc-mergeable`,
-`sdlc-reset`) runs issues to merged pull requests on its own, held by labels, and uses the item's
+`sdlc-reset`) runs issues to merged pull requests on its own, held by labels and asking with `onSource` only when stuck, and uses the item's
 `{{data.repo}}` everywhere but its trigger's search. `test/samples.test.ts` checks this (its `UNATTENDED`
 list) and `test/e2e-samples.test.ts` runs the others against fakes.
 **Sample groups** (`samples/groups/*.yaml`, bundled as `SAMPLE_GROUP_FILES`, parsed into

@@ -161,6 +161,11 @@ connector like this (its README still describes the old notification settings).
 - **Reply to source:** set `replyable: true` on the type and add `reply(origin, text)` to the
   instance. The built-in `reply-to-source` action then answers there (the Slack thread, a comment
   on the issue, the ticket). Return `{ref, url?, undo?}` for what the reply made.
+- **Answers on the source:** set `answerable: true` on the type and add `answers(origin, after)`, next
+  to `reply`, for an Ask me with **Also ask on the issue**. Return what was said after `after` (a
+  `ref` that `reply` or an earlier answer gave), oldest first, and **only by people who may decide
+  for the source**: Night Shift takes what you return as the owner's answer. Throw when you can't
+  tell who may.
 - **Code hosts:** a connector that hosts git repos (the built-in `github` and `azure-devops`) sets
   `codeHost: {repoHint, repoPattern, issueNoun}` on the type and offers exactly the code-host tools
   (`codeHostTools()` in `src/codehost/tools.ts`), with `pipelineSchema: codeHostPipelineSchema` and

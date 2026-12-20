@@ -117,6 +117,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       checklist: det?.checklist ?? [],
       questions: det?.questions ?? null,
       goOn: det?.goOn ?? null,
+      source: det?.source ?? null,
       preview: det?.preview ? [det.preview.command, ...det.preview.args].join(" ") : null,
       previewRunning: e.previewRunning(w.id),
       dir,
@@ -647,7 +648,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   const moduleTypes = () => {
     const r = e.registry;
     return [
-      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), itemData: m.itemData ?? null, pipelineSchema: schemaOf(m.pipelineSchema), codeHost: m.codeHost ?? null, wholeResults: !!m.wholeResults, trustGate: !!m.trustGate, hideable: !!m.hideable, tools: m.toolList ? m.toolList().map(toolInfo) : null })),
+      ...[...r.connectors.values()].map((m) => ({ kind: "connector" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, secretWhen: m.secretWhen ?? {}, schema: schemaOf(m.configSchema), querySchema: schemaOf(m.intakeQuery), itemData: m.itemData ?? null, pipelineSchema: schemaOf(m.pipelineSchema), codeHost: m.codeHost ?? null, wholeResults: !!m.wholeResults, trustGate: !!m.trustGate, hideable: !!m.hideable, answerable: !!m.answerable, tools: m.toolList ? m.toolList().map(toolInfo) : null })),
       ...[...r.functions.values()].map((m) => ({ kind: "function" as const, name: m.name, title: m.title, description: m.description, step: m.step, outputs: m.outputs, writes: m.writes ?? {}, secrets: [] as string[], secretHelp: {}, schema: schemaOf(m.configSchema) })),
       ...[...r.providers.values()].map((m) => ({ kind: "provider" as const, name: m.type, title: m.title, description: m.description, secrets: m.secrets ?? [], secretHelp: m.secretHelp ?? {}, schema: schemaOf(m.configSchema) })),
     ];

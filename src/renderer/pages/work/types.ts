@@ -86,6 +86,8 @@ export interface AskCardData {
   /** Multiple-choice questions to show as buttons, and the output taken by itself once all are answered. */
   questions?: { question: string; options: string[]; multiple?: boolean }[] | null;
   goOn?: string | null;
+  /** Also asked on the item's source (a GitHub issue): its ref, the comment, and why that last failed. */
+  source?: { ref: string; url: string | null; error: string | null } | null;
   preview: string | null;
   previewRunning: boolean;
   dir: string | null;
