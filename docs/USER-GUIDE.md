@@ -1588,6 +1588,10 @@ is `kind: build`. **Mode** (`mode`):
   itself (such as `session`, or a worktree's `branch`) aren't asked for.
 
   **Tools it may use** (`tools`) replaces the default tools, e.g. `Bash(npm test:*)`.
+  - On Claude Code, the step's tools and connections are all the agent gets (a step with no tools
+    list of its own also gets the project's **Shell commands**): neither your own Claude Code settings nor the repo's `.claude/settings.json` are
+    loaded, so a command you allowed there (such as `npx tsc`) is refused here until you list it.
+    See [Accounts & models](#accounts--models).
 
   **Skills it may use** (`skills`): plugin skills the agent may use, from the plugins installed
   in Settings → **Plugins** (see [Plugins](#plugins)). Tick the skills it needs, or **Every
@@ -1601,9 +1605,8 @@ is `kind: build`. **Mode** (`mode`):
     that command in **Tools it may use**.
   - Only **Claude Code** accounts can use skills so far. A step with skills runs only on a job
     chain entry that is a Claude Code account (others are skipped, "can't use plugin skills").
-  - The run doesn't load the plugins and personal skills installed in your own Claude Code; it
-    reads only the repo's own Claude Code settings (project and local), so a repo's CLAUDE.md and
-    `.claude/skills` still apply. Claude Code's built-in skills stay available too.
+  - The run doesn't load the plugins and personal skills installed in your own Claude Code, or
+    the repo's `.claude/skills`. Claude Code's built-in skills stay available.
   - A pick that isn't installed (or was uninstalled) is an error when the pipeline is checked,
     and the step fails if it is reached.
   - Chatting with the session on an Ask me step gets the same skills.
@@ -2634,6 +2637,20 @@ boundary); job choices and chains stay global.
   which opens Claude Code's own sign-in; meanwhile its jobs move to the next step of their chains,
   or wait (never fail). A usage limit pauses it until the reset. The only account type that can
   use plugin skills (an agent step's **Skills it may use**).
+  - **Agent runs and chats don't use Claude Code's settings files**, yours (in its usual folder or
+    the **Account folder**) or the repo's. Their permission rules (allow and deny), hooks,
+    environment variables, plugins, skills, output style, effort level and default model don't
+    apply, so an agent may do only what Night Shift allows it. Put commands it needs in the step's
+    **Tools it may use**, or in the project's **Shell commands** for steps with no tools list of
+    their own, and variables in the project's **Variables**. Settings your organization manages for
+    Claude Code may still apply.
+  - If Claude Code needs a proxy or sign-in setup you keep in its settings file (`env`,
+    `apiKeyHelper`), agent runs don't see it, though the sign-in check and one-answer questions do.
+    Set it as environment variables on this computer instead, then restart Night Shift.
+  - **The repo's CLAUDE.md still applies:** the one at the top of the run's folder, and of each
+    folder added to the run, is loaded, and the agent is told to read any others where it works. Your
+    personal CLAUDE.md and a repo's `CLAUDE.local.md` aren't loaded.
+  - A session you open yourself in Claude Code uses your settings as usual.
 - `codex` (Codex (OpenAI)): runs OpenAI's Codex program on this computer, signed in with your
   ChatGPT plan (Plus, Pro, Business or Enterprise) or an OpenAI API key (**Sign-in method**:
   **ChatGPT subscription** or **OpenAI API key**). It needs Codex on this computer: the Codex

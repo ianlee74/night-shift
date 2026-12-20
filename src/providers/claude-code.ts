@@ -17,9 +17,10 @@ import { ANTHROPIC_PRICES_COPY, byVersionDesc, claudeIdOf, readAnthropicPrices, 
  * - A separate `configDir` (CLAUDE_CONFIG_DIR) is another account's sign-in.
  * - Nothing prompts: `dontAsk` mode denies anything not on the run's allow list.
  * - Programs are spawned with argument arrays, never a shell.
- * - A run with plugin skills gets each staged plugin with `--plugin-dir` and the Skill tool, and
- *   reads only project and local settings, so plugins and skills installed in the account's own
- *   Claude Code aren't loaded with them.
+ * - A run loads no settings files, the account's or the repo's (`--setting-sources ""`): allow rules
+ *   in them would add to the run's own (an owner's `Bash(git -C:*)` let an agent push from any repo).
+ *   The CLAUDE.md of the run's folder still loads, as that of an added folder.
+ * - A run with plugin skills gets each staged plugin with `--plugin-dir` and the Skill tool.
  */
 
 /** One row of Claude Code's own model list (the `models` of its initialize response). */
@@ -250,17 +251,22 @@ export function runArgs(req: Pick<ProviderRunRequest, "sessionId" | "addDirs" | 
   if (resume) args.push("--resume", req.sessionId);
   else args.push("--session-id", req.sessionId);
   if (req.addDirs?.length) args.push("--add-dir", ...req.addDirs);
-  if (skills.length) {
-    // Only the staged plugins: the account's own plugins and personal skills come from its user settings.
-    args.push("--setting-sources", "project,local");
-    for (const d of new Set(skills.map((s) => s.pluginDir))) args.push("--plugin-dir", d);
-  }
+  // No settings files (an empty value, as Claude Code's own SDK sends): their allow rules would widen the run's.
+  args.push("--setting-sources", "");
+  for (const d of new Set(skills.map((s) => s.pluginDir))) args.push("--plugin-dir", d);
   args.push("--permission-mode", "dontAsk", "--permission-prompts", "none");
   args.push("--tools", [...new Set(tools.map(base))].join(","));
   if (allowed.length) args.push("--allowedTools", [...new Set(allowed)].join(","));
   if (req.deniedTools?.length) args.push("--disallowedTools", req.deniedTools.join(","));
   return args;
 }
+
+/** Makes Claude Code load the CLAUDE.md of `--add-dir` folders, which it does even with no settings files. */
+export const ADDED_CLAUDE_MD = { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" };
+
+/** With no settings files, Claude Code doesn't load a subfolder's CLAUDE.md when the agent reads there, so the agent is told to. */
+export const CLAUDE_MD_NOTE =
+  "Only the CLAUDE.md at the top of your working folder and of each added folder is loaded for you. Before you work in a subfolder, or in another repo's folder, read any CLAUDE.md in it and in the folders above it, up to the repo's top, and follow it there.";
 
 interface Cfg {
   command?: string[];
@@ -486,7 +492,7 @@ export default defineProvider({
       },
 
       async run(req) {
-        const e = { ...(await env()), ...(req.env ?? {}) };
+        const e = { ...(await env()), ...(req.env ?? {}), ...ADDED_CLAUDE_MD };
         const first = await runOnce(req, e, req.resume);
         // A resume of a session that was never written (stopped before its first turn) starts fresh.
         if (req.resume && first.missingSession) {
@@ -548,14 +554,15 @@ export default defineProvider({
     }
 
     async function runOnce(req: ProviderRunRequest, e: NodeJS.ProcessEnv, resume: boolean): Promise<RunOutcome> {
-      const args = runArgs(req, resume);
+      const args = runArgs({ ...req, addDirs: [...new Set([req.cwd, ...(req.addDirs ?? [])])] }, resume);
       const mcpFile = writeMcpFile(req);
       if (mcpFile) args.push("--mcp-config", mcpFile);
       args.push("--strict-mcp-config");
       const model = req.model ?? cfg.model;
       if (model) args.push("--model", model);
       if (cfg.maxTurns) args.push("--max-turns", String(cfg.maxTurns));
-      if (req.system) args.push("--append-system-prompt", req.system);
+      const system = [req.system, req.tools.some((t) => /^Read\b/.test(t)) ? CLAUDE_MD_NOTE : ""].filter(Boolean).join("\n\n");
+      if (system) args.push("--append-system-prompt", system);
 
       const st: RunOutcome = { code: -1, stderr: "", result: null, limited: null, aborted: false, timedOut: false, missingSession: false };
       let mcpText = "";

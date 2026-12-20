@@ -295,8 +295,8 @@ export default defineProvider({
       // The user's own Claude Code: the configured path, else the one found on this computer.
       const [file, ...pre] = cfg.claudePath ? [cfg.claudePath] : findClaude(resolveEnv());
       const args = runArgs(req, resume);
-      // No settings files (an empty value, as Claude Code's own SDK sends), and only the run's MCP servers.
-      args.push("--setting-sources", "", "--strict-mcp-config");
+      // Only the run's MCP servers (runArgs already leaves out every settings file).
+      args.push("--strict-mcp-config");
       const mcpFile = writeMcpFile(req);
       if (mcpFile) args.push("--mcp-config", mcpFile);
       if (model) args.push("--model", model);
