@@ -507,6 +507,18 @@ for a day per provider (`models.list --refresh`).
 
 - **Claude Code** (`claude-code`):
   - `ask` is `claude -p` with a JSON schema; `run` is an agent session.
+  - A run (and a chat, which resumes one) loads no settings files (`--setting-sources ""`;
+    managed policy settings may still apply), with `--permission-mode dontAsk`, so its tools and
+    allow rules are exactly the request's. `project,local` isn't enough: allow rules in a trusted
+    repo's `.claude/settings.json`, or in the folder's `settings.local.json`, would still widen it.
+    This also leaves out user and repo hooks, `env`, plugins, skills, output style and model.
+    Resumed sessions follow the new run's flags, not those they were started with.
+  - That would drop the repo's CLAUDE.md too, so the run's folder is also passed with `--add-dir`
+    and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` is set: the top CLAUDE.md (with its
+    `@imports`) and `.claude/rules` of the folder load, as do those of other added folders (without
+    imports from outside the run's folder). CLAUDE.md files in subfolders no longer load as the agent
+    reads there, so a run that has Read is told in its system prompt to read them (`CLAUDE_MD_NOTE`).
+  - `ask` has no tools, and a session opened by hand is the owner's own: both load settings as usual.
   - Auth: the local subscription sign-in, or an API key secret passed only to that run's
     environment.
   - Usage-limit detection pauses the provider until its reset.
@@ -693,8 +705,8 @@ also gets the one its provider's Default model / Model for questions / Default i
   - The run request carries `skills` (`RunSkill`: id, name, description, skill folder, staged
     plugin folder). Routing gives a run with skills only to providers with `loadsSkills`; others
     are skipped ("can't use plugin skills"). Claude Code adds `Skill` to the tools and the allow
-    list, `--plugin-dir` for each staged plugin and `--setting-sources project,local`, so the
-    account's user-level plugins and personal skills aren't loaded. Claude Code's bundled skills
+    list and `--plugin-dir` for each staged plugin. As no settings files are loaded, the account's
+    plugins and personal skills and the repo's `.claude/skills` aren't. Claude Code's bundled skills
     can't be listed ahead of time, so they stay available. Ask-me chats resume with the same
     skills.
 - **Project workspace:** in a project with a `workspace`, a run also gets `--add-dir` for each

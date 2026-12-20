@@ -159,13 +159,19 @@ describe("Claude Code arguments", () => {
   it("leave skills out when the step has none", () => {
     const a = runArgs(base, false);
     expect(a).not.toContain("--plugin-dir");
-    expect(a).not.toContain("--setting-sources");
     expect(a[a.indexOf("--tools") + 1]).toBe("Read,Edit");
   });
 
-  it("add the Skill tool, each staged plugin once, and only project and local settings", () => {
+  it("load no settings files, whatever the run: their allow rules would add to its own", () => {
+    for (const req of [base, { ...base, dryRun: true }, { ...base, skills: [skill("/stage/a/tools", "tools:lint")] }])
+      for (const resume of [false, true]) {
+        const a = runArgs(req, resume);
+        expect(a.filter((x, i) => a[i - 1] === "--setting-sources")).toEqual([""]);
+      }
+  });
+
+  it("add the Skill tool and each staged plugin once", () => {
     const a = runArgs({ ...base, addDirs: ["/x"], skills: [skill("/stage/a/tools", "tools:lint"), skill("/stage/a/tools", "tools:release"), skill("/stage/b/docs", "docs:write")] }, true);
-    expect(a.slice(a.indexOf("--setting-sources"), a.indexOf("--setting-sources") + 2)).toEqual(["--setting-sources", "project,local"]);
     expect(a.filter((x, i) => a[i - 1] === "--plugin-dir")).toEqual(["/stage/a/tools", "/stage/b/docs"]);
     expect(a[a.indexOf("--tools") + 1]).toBe("Read,Edit,Skill");
     expect(a[a.indexOf("--allowedTools") + 1]).toBe("Read,Edit(./**),Skill");

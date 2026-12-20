@@ -16,7 +16,7 @@ const opt = (n) => {
 };
 const log = process.env.FAKE_CLAUDE_LOG;
 const sessions = process.env.FAKE_CLAUDE_SESSIONS;
-if (log) fs.appendFileSync(log, JSON.stringify({ args, pid: process.pid, apiKey: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null }) + "\n");
+if (log) fs.appendFileSync(log, JSON.stringify({ args, pid: process.pid, apiKey: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, addedClaudeMd: process.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD ?? null }) + "\n");
 
 if (log) process.on("exit", (code) => fs.appendFileSync(log + ".exit", JSON.stringify({ pid: process.pid, code }) + "\n"));
 
