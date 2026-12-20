@@ -15,6 +15,7 @@ sample:
   description: New files in a folder get a short summary; you choose whether to save it next to the file.
   team: everyone            # everyone | support | operations | development
   order: 10                 # gallery order
+  version: 1                # whole number, 1 or more; see Versions below
   advanced: false           # true puts it under Advanced, last
   group: sdlc               # optional: shown under the group samples/groups/<group>.yaml
   inputs:
@@ -32,6 +33,27 @@ pipelines:
 
 `summary` is one short sentence (100 characters at most) for the cards on the website. `description` is the
 fuller text on the sample's own page.
+
+## Versions
+
+Every sample has a `sample.version` (a whole number, 1 or more). A pipeline added from a sample
+remembers the version, and Pipelines shows **Update available** on it when a newer version ships, with
+Upgrade (in place, reviewable and reversible) and New from latest.
+
+**Raise the version whenever a change should reach pipelines that were made from the sample.**
+`samples/versions.json` records each sample's version and a hash of what runs: the pipeline's triggers,
+steps, lines, retries, `maxItems`, requirements and sub-pipelines, the sample's own `connectors`, and
+`sample.inputs`. `npm run samples` fails with "raise sample.version" when one of those changed and the
+version didn't, with "sample.version went down" when it was lowered, and otherwise rewrites
+`versions.json` (commit it). A new sample is recorded as it is.
+
+What isn't hashed, so editing it needs no raise: the `sample:` block's `title`, `summary`,
+`description`, `team`, `order`, `advanced` and `group`, the pipeline's `name` and `description`, step and
+trigger descriptions, box positions, comments and formatting. Raise the version anyway when you want such
+an edit to reach existing pipelines. Over-raising only costs users a notice.
+
+Upgrade replaces the pipeline with the new version (keeping its id, name, project, running state and
+connections), so write a change as a new version of the whole sample, not a patch.
 
 ## Documentation
 

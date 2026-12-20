@@ -776,8 +776,26 @@ samples whose `sample.group` names the file (at least two). The SDLC set is the 
 passes it on, the Pipelines rows and the canvas show **Not reviewed**, and `pipeline.mark-reviewed`
 removes it. It is only a reminder: nothing checks it before Start.
 `pipeline.docs` returns the documentation for a pipeline's canvas (`docsFor`, `src/core/samples.ts`): its
-sample's, or that of the sample's group. Nothing records which sample a pipeline came from; `sampleOf` finds
-the one with the largest share of its steps (id and kind) still there, at least half.
+sample's, or that of the sample's group: the sample its `origin` names, else the one `sampleOf` finds (the
+largest share of its steps, id and kind, still there, at least half).
+**Versions and origin.** Every sample has a required `sample.version`, and `samples/versions.json` records
+each sample's version and a content hash (`sampleHash`, `src/core/sample-versions.ts`: the parts that decide
+what runs and what setup asks; titles, descriptions, names and positions don't count). `npm run samples`
+(`checkVersions`) fails when a sample changed without a version raise, or a version went down, and
+rewrites the record otherwise. `example.add` sets `PipelineConfig.origin` (`{sample, version, answers,
+connectors?}`, owned by the host like `unreviewed`): `savePipelineSync` keeps the stored origin on every
+save (only an upgrade or a restore sets it), copies and exports keep it, and `exportable` drops the folder and
+checkout answers from exports and backups. `updateFor` (`src/core/samples.ts`) gives a pipeline's
+`update` (`pipeline.overview`, `pipeline.update-status`): a higher bundled version than the origin's, or,
+without an origin, a recognized sample at version 2 or more (`upgrade: false`); `pipeline.dismiss-update`
+stores the version in the setting `samples.dismissedUpdates`. `pipeline.upgrade` (`planUpgrade`) refills
+the sample from the stored answers plus the owner's (`fillSample` with `keep`: the pipeline keeps its id,
+the sample's own connections keep theirs), merges it into the pipeline (id, name, project and running are
+kept; the rest is the sample's), and saves all the pipelines asked for in one transaction as a build with
+source `upgrade`, Not reviewed. A dry run returns the before and after YAML, `edited` (the graph differs
+from the newest import or upgrade build at the same version), the questions to answer and the problems;
+`example.add --from` is New from latest. Tests: `sample-versions`, `sample-origin`, `sample-upgrade`,
+`sample-update-notice`.
 `example.list` returns each sample's `codeHost` (`SampleCodeHostNeed[]`: `kind`, `name`, `connection`,
 `description`, `usedBy`, `setting?`), worked out once per sample by `sampleRequirements`
 (`src/core/sample-requirements.ts`): the sample is filled with stand-ins (connection inputs by their
