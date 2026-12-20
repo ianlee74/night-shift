@@ -291,6 +291,16 @@ export const PipelineConfig = z
       .literal(true)
       .optional()
       .describe("Added from a sample or copied, and nobody has marked it reviewed yet: Pipelines and its canvas say Not reviewed until Mark reviewed. Only a reminder; it can still start."),
+    origin: z
+      .object({
+        sample: z.string().min(1).describe("The sample's id."),
+        version: z.number().int().min(1).describe("The sample's version when this was added or last upgraded."),
+        answers: z.record(z.string(), z.string()).default({}).describe("The setup answers, trimmed; empty ones left out."),
+        connectors: z.record(z.string(), z.string()).optional().describe("The sample's own connection ids, mapped to the ids made here."),
+      })
+      .strict()
+      .optional()
+      .describe("The sample it was added from, the sample's version then, and the answers given in setup. Set by Night Shift: Pipelines shows Update available when a newer version ships."),
     maxItems: z.number().int().min(1).optional().describe("Most items worked on at once; more wait their turn. Items waiting on you don't count. Left out: no limit."),
     triggers: z.array(Trigger).default([]),
     steps: z.array(Step).default([]),

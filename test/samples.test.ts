@@ -8,7 +8,7 @@ import github from "../src/connectors/github.js";
 import { fillSample, parseGroups, parseSample, SAMPLE_GROUPS, SAMPLES } from "../src/core/samples.js";
 import { SAMPLE_FILES } from "../src/core/samples.generated.js";
 import { secretProblems } from "../src/host/designer.js";
-import { generate } from "../scripts/samples.js";
+import { generate, versions } from "../scripts/samples.js";
 import { answersFor } from "./helpers/sample-answers.js";
 import { disposeHarness, fakeAi, fakeSlack, makeHarness, makeRepo, newSlackState } from "./helpers/e2e-harness.js";
 
@@ -70,6 +70,20 @@ describe("the sample files", () => {
     expect(() => parseSample("x", "nightShift: 3\npipelines: []\n")).toThrow(/samples\/x\.yaml/);
     expect(() => parseSample("x", "nightShift: 3\nsample: {title: T, summary: S}\npipelines: [{id: x}]\n")).toThrow(/samples\/x\.yaml: sample\.description/);
     expect(() => parseSample("x", `nightShift: 3\nsample: {title: T, summary: ${"long ".repeat(30)}}\npipelines: [{id: x}]\n`)).toThrow(/sample\.summary must be at most 100/);
+  });
+
+  it("need a whole-number sample.version, 1 or more", () => {
+    const f = SAMPLE_FILES.find((x) => x.id === "folder-summarizer")!;
+    expect(() => parseSample(f.id, f.text.replace(/^ {2}version: 1\n/m, ""))).toThrow(/samples\/folder-summarizer\.yaml: sample\.version must be a whole number, 1 or more/);
+    expect(() => parseSample(f.id, f.text.replace(/^ {2}version: 1$/m, "  version: 1.5"))).toThrow(/sample\.version must be a whole number/);
+    expect(() => parseSample(f.id, f.text.replace(/^ {2}version: 1$/m, "  version: 0"))).toThrow(/sample\.version must be a whole number/);
+    expect(parseSample(f.id, f.text).version).toBe(1);
+  });
+
+  it("have a samples/versions.json that is up to date", () => {
+    const { text, problems } = versions();
+    expect(problems).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, "versions.json"), "utf8").replace(/\r\n/g, "\n")).toBe(text);
   });
 
   it("work out what they need from the pipeline", () => {

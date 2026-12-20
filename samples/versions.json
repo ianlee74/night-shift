@@ -1,0 +1,54 @@
+{
+  "ask-the-bot": {
+    "version": 1,
+    "hash": "3c9e20d793623b32"
+  },
+  "folder-organizer": {
+    "version": 1,
+    "hash": "418305264073f5ca"
+  },
+  "folder-summarizer": {
+    "version": 1,
+    "hash": "2e008271ac20d8bc"
+  },
+  "issue-to-pr": {
+    "version": 1,
+    "hash": "0684103c0987c062"
+  },
+  "request-routing": {
+    "version": 1,
+    "hash": "118a51983b096e23"
+  },
+  "sdlc-build": {
+    "version": 1,
+    "hash": "fdbb23112547fb55"
+  },
+  "sdlc-intent": {
+    "version": 1,
+    "hash": "4dfea4bd4b569d2a"
+  },
+  "sdlc-mergeable": {
+    "version": 1,
+    "hash": "375d3716902496ce"
+  },
+  "sdlc-reset": {
+    "version": 1,
+    "hash": "dbd125f63949b252"
+  },
+  "sdlc-spec": {
+    "version": 1,
+    "hash": "2b2f4f53687732ff"
+  },
+  "stuck-prs": {
+    "version": 1,
+    "hash": "2d2bea3708e3d6e5"
+  },
+  "support-reply-drafts": {
+    "version": 1,
+    "hash": "8a4349d22d7b5467"
+  },
+  "weekly-digest": {
+    "version": 1,
+    "hash": "6a6651921847c3a5"
+  }
+}

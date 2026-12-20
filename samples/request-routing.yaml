@@ -5,6 +5,7 @@ sample:
   description: Requests that come in on a Slack channel are sorted by AI. You confirm or change where each one goes, and it is passed on there.
   team: operations
   order: 30
+  version: 1
   inputs:
     - id: slack
       kind: connection

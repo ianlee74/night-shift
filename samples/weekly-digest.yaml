@@ -5,6 +5,7 @@ sample:
   description: Every Friday at 16:00 a Slack channel's last week is summed up. You see the digest and choose whether to post it.
   team: operations
   order: 40
+  version: 1
   inputs:
     - id: slack
       kind: connection

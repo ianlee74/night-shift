@@ -20,6 +20,8 @@ export interface Sample {
   description: string;
   team: SampleTeam;
   order: number;
+  /** Raised whenever a change should reach pipelines made from it (see samples/README.md). */
+  version: number;
   advanced: boolean;
   inputs: SampleInput[];
   /** The file's text. */
@@ -67,6 +69,7 @@ export function parseSample(id: string, yaml: string): Sample {
   const description = text(id, m.description, "sample.description");
   if (!SAMPLE_TEAMS.includes(m.team)) fail(id, `sample.team must be one of ${SAMPLE_TEAMS.join(", ")}`);
   if (typeof m.order !== "number") fail(id, "sample.order must be a number");
+  if (!Number.isInteger(m.version) || m.version < 1) fail(id, "sample.version must be a whole number, 1 or more");
   if (m.group !== undefined && (typeof m.group !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(m.group))) fail(id, "sample.group must be a group's id (lower case letters, digits and -)");
   const inputs: SampleInput[] = [];
   for (const raw of Array.isArray(m.inputs) ? m.inputs : []) {
@@ -87,7 +90,7 @@ export function parseSample(id: string, yaml: string): Sample {
     const ref = i.kind === "channel" || i.kind === "repo" ? i.connection : i.kind === "checkout" ? i.repo : undefined;
     if (ref && !inputs.some((x) => x.id === ref)) fail(id, `input "${i.id}" refers to "${ref}", which isn't an input`);
   }
-  return { id, title, summary, description, team: m.team, order: m.order, advanced: !!m.advanced, inputs, yaml, doc, needs: needsOf(doc, inputs), ...(m.group ? { group: m.group } : {}) };
+  return { id, title, summary, description, team: m.team, order: m.order, version: m.version as number, advanced: !!m.advanced, inputs, yaml, doc, needs: needsOf(doc, inputs), ...(m.group ? { group: m.group } : {}) };
 }
 
 const stepsOf = (doc: any): any[] => doc.pipelines?.[0]?.steps ?? [];

@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
+import { checkVersions, type VersionRecord } from "../src/core/sample-versions.js";
 
 /**
  * Bundles samples/*.yaml, the group guides in samples/groups/ and the documentation in samples/docs/ into src/core/samples.generated.ts (the host builds under Vite and the
@@ -34,16 +36,43 @@ export function generate(): string {
   );
 }
 
+const versionsFile = path.join(dir, "versions.json");
+
+/** The samples' versions record, checked against the files: the new record, and the problems. */
+export function versions(): { text: string; problems: string[] } {
+  const samples = fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".yaml"))
+    .sort()
+    .map((f) => {
+      const id = f.replace(/\.yaml$/, "");
+      const doc = parseYaml(fs.readFileSync(path.join(dir, f), "utf8"));
+      return { id, version: doc?.sample?.version as number, doc };
+    });
+  const bad = samples.filter((s) => !Number.isInteger(s.version) || s.version < 1);
+  if (bad.length) return { text: "", problems: bad.map((s) => `samples/${s.id}.yaml: sample.version must be a whole number, 1 or more`) };
+  const record: VersionRecord = fs.existsSync(versionsFile) ? JSON.parse(fs.readFileSync(versionsFile, "utf8")) : {};
+  const r = checkVersions(record, samples);
+  return { text: JSON.stringify(r.record, null, 2) + "\n", problems: r.problems };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
   const text = generate();
+  const v = versions();
+  if (v.problems.length) {
+    for (const p of v.problems) console.error(p);
+    process.exit(1);
+  }
   if (process.argv.includes("--check")) {
     const saved = fs.existsSync(out) ? fs.readFileSync(out, "utf8").replace(/\r\n/g, "\n") : "";
-    if (saved !== text) {
-      console.error(`${out} is out of date. Run: npm run samples`);
+    const savedV = fs.existsSync(versionsFile) ? fs.readFileSync(versionsFile, "utf8").replace(/\r\n/g, "\n") : "";
+    if (saved !== text || savedV !== v.text) {
+      console.error(`${saved !== text ? out : versionsFile} is out of date. Run: npm run samples`);
       process.exit(1);
     }
   } else {
     fs.writeFileSync(out, text);
-    console.log(`Wrote ${out}`);
+    fs.writeFileSync(versionsFile, v.text);
+    console.log(`Wrote ${out} and ${versionsFile}`);
   }
 }
