@@ -5,7 +5,7 @@ sample:
   description: "Step 4 of the SDLC set. Follows each built pull request until it merges: brings it up to date, has AI resolve conflicts and fix failing checks (three tries each), re-runs flaky checks, merges it, then watches the base branch's checks."
   team: development
   order: 73
-  version: 2
+  version: 3
   group: sdlc
   inputs:
     - id: github
@@ -107,7 +107,7 @@ pipelines:
       - id: resolve
         name: Resolve conflicts
         kind: build
-        description: Merges the base in, keeps the base's changes and re-applies this PR's change, guided by its decision record; runs the project's checks and tests; commits.
+        description: Merges the base in, keeps its changes and re-applies the PR's, guided by its decision record; runs the project's checks and tests; commits.
         prompt: |-
           The pull request {{pr}} (branch {{pr_branch}} of {{pr_repo}}) conflicts with {{pr_base}}. If {{pr_repo}} isn't the repo you start in, do all of this in your worktree of it.
 
@@ -120,7 +120,7 @@ pipelines:
           {{feedback}}
         mode: agent
         workspace: { type: git, connector: "${github}", branch: "sdlc/issue-{{data.number}}" }
-        tools: [ Read, Glob, Grep, Edit, Write, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(git fetch:*), Bash(git merge:*), Bash(git checkout:*), Bash(git rm:*), Bash(npm ci:*), Bash(npm test:*), Bash(npm run:*) ]
+        tools: [ Read, Glob, Grep, Edit, Write, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(git fetch:*), Bash(git merge:*), Bash(git checkout:*), Bash(git rm:*), Bash(npm ci:*), Bash(npm install:*), Bash(npm view:*), Bash(npm test:*), Bash(npm run:*) ]
         x: 1900
         y: 339
       - id: push-fix
@@ -187,7 +187,7 @@ pipelines:
           {{feedback}}
         mode: agent
         workspace: { type: git, connector: "${github}", branch: "sdlc/issue-{{data.number}}" }
-        tools: [ Read, Glob, Grep, Edit, Write, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(git fetch:*), Bash(git merge:*), Bash(git checkout:*), Bash(git rm:*), Bash(npm ci:*), Bash(npm test:*), Bash(npm run:*), Bash(gh pr checks:*), Bash(gh pr view:*), Bash(gh run list:*), Bash(gh run view:*) ]
+        tools: [ Read, Glob, Grep, Edit, Write, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*), Bash(git fetch:*), Bash(git merge:*), Bash(git checkout:*), Bash(git rm:*), Bash(npm ci:*), Bash(npm install:*), Bash(npm view:*), Bash(npm test:*), Bash(npm run:*), Bash(gh pr checks:*), Bash(gh pr view:*), Bash(gh run list:*), Bash(gh run view:*) ]
         x: 1900
         y: 465
       - id: labels

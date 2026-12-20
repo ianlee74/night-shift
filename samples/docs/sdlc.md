@@ -46,11 +46,22 @@ Each question waits in **Needs you** and is also a comment on the issue. Answer 
 
 - a step fails after its retries;
 - the spec or the build needs you to choose between options;
+- the build can't finish without a command it isn't allowed to run (see below);
 - SDLC 2 isn't sure a change is needed (this one adds no label);
 - SDLC 3 or 4 finds no open pull request;
 - SDLC 4 has used its three tries;
 - one of several pull requests is closed without merging while the others wait or have merged;
 - the base branch's checks fail after a merge. Nothing is reverted.
+
+### When a command isn't allowed
+
+The build and fix steps may run git, `npm ci`, `npm install`, `npm view`, `npm test` and `npm run`. `npm install` lets them add a package the change needs, and a package's install scripts can run on your computer. Remove it from the steps' tools if you don't want that.
+
+When SDLC 3 can't finish without another command, its question names the entry to add. Answering can't allow it:
+
+1. Add the entry to **Tools it may use** on **Build it**, and save.
+2. On the item, use **Retry from…** with **Build it** and **As it is now**. The item otherwise keeps the version it started on.
+3. Remove `sdlc:needs-you` from the issue.
 
 ## Set it up
 

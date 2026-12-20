@@ -130,14 +130,15 @@ describe("pipeline.upgrade", () => {
     const t = await added();
     setSamplesForTest(v2());
     const p = t.s.getConfig("pipeline", "sdlc-reset")!;
+    const intent = t.s.getConfig("pipeline", "sdlc-intent")!.origin!.version;
     t.s.putConfig("pipeline", { ...p, origin: { ...p.origin!, answers: { ...p.origin!.answers, github: "gone" } } });
     await expect(t.call("pipeline.upgrade", { ids: ["sdlc-intent", "sdlc-reset"] })).rejects.toThrow(/Nothing was changed/);
-    expect(t.s.getConfig("pipeline", "sdlc-intent")!.origin!.version).toBe(1);
+    expect(t.s.getConfig("pipeline", "sdlc-intent")!.origin!.version).toBe(intent);
     const status = await t.call("pipeline.update-status", { id: "sdlc-intent" });
     expect(status.setIds).toEqual(["sdlc-reset"]);
     const r = await t.call("pipeline.upgrade", { ids: ["sdlc-intent", "sdlc-reset"], answers: { "sdlc-reset": { github: "github" } } });
     expect(r.pipelines.map((x: any) => x.id)).toEqual(["sdlc-intent", "sdlc-reset"]);
-    expect(t.s.getConfig("pipeline", "sdlc-intent")!.origin!.version).toBe(2);
+    expect(t.s.getConfig("pipeline", "sdlc-intent")!.origin!.version).toBe(intent + 1);
     expect(t.s.getConfig("pipeline", "sdlc-reset")!.origin!.version).toBe(p.origin!.version + 1);
   });
 
