@@ -93,7 +93,8 @@ export function repoSetAccess(acc: RunAccess, set: RepoSet): RunAccess {
   return {
     tools: acc.tools,
     allowed: [...new Set(allowed)],
-    addDirs: [...new Set([...acc.addDirs, ...roots])],
+    // Each worktree there is, itself too: only an added folder's own CLAUDE.md loads, not one below it.
+    addDirs: [...new Set([...acc.addDirs, ...roots, ...set.have.map((h) => h.dir).filter((d) => fs.existsSync(d))])],
     writeDirs: edits ? [...new Set([...acc.writeDirs, ...roots])] : acc.writeDirs,
   };
 }
