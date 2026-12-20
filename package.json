@@ -1,6 +1,6 @@
 {
   "name": "night-shift",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "description": "Night Shift: a desktop work coordinator. Connectors bring work in, workers do it with AI, pipelines tie them together.",
   "license": "MIT",
