@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import folder from "../src/connectors/folder.js";
 import freshdesk from "../src/connectors/freshdesk.js";
 import github from "../src/connectors/github.js";
@@ -363,6 +364,14 @@ describe("sample groups (#274)", () => {
     expect(sdlc.members).toEqual(["sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset"]);
     expect(sdlc.team).toBe("development");
     expect(sdlc.guide).toMatch(/SDLC 1/);
+  });
+
+  it("SDLC Reset clears every stage and lock label, even when the branch can't be deleted", () => {
+    const { steps, edges } = (parse(fs.readFileSync(path.join(dir, "sdlc-reset.yaml"), "utf8")) as any).pipelines[0];
+    for (const output of ["done", "error"]) {
+      const next = edges.filter((e: any) => e.from === "delete-branch" && e.output === output).map((e: any) => steps.find((s: any) => s.id === e.to));
+      expect(next.map((s: any) => s.input.label).sort(), output).toEqual(["sdlc:needs-you", "sdlc:running", "stage:built", "stage:intent-ready", "stage:spec-ready"]);
+    }
   });
 
   it("says which file is wrong", () => {
