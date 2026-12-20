@@ -7,6 +7,7 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { requirementsScript, type RequirementRow } from "../shared/requirements-script.js";
 import { cliIsDev, pipeName, resolveHome } from "../shared/home.js";
+import { lineDiff } from "../shared/diff.js";
 import { limitsLine, type LimitsEntry } from "../shared/limits.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
 import { groupByRef } from "../shared/reference.js";
@@ -69,6 +70,8 @@ Usage: ns <command> [--json]
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
+  pipeline upgrade <id>… [--set name=value]… [--dry-run]  Upgrades pipelines made from a sample to its latest version (--dry-run: the changes and the questions; they keep id, name, project and running state, and are marked Not reviewed; restore rolls back)
+  pipeline dismiss-update <id>        Hides Update available until the sample has a newer version
   pipeline copy <id> --project <id> [--name "…"] [--dry-run]  A copy with a new id, in that project; arrives stopped (--dry-run: only lists its problems there)
   pipeline versions <id>              Its saved versions (major.minor.build), newest first
   pipeline show-version <id> <version>  A version's YAML (a label like 1.1.12, or a build number)
@@ -91,7 +94,7 @@ Usage: ns <command> [--json]
   work release <branch id>            Lets a branch paused before a step go on
   example list                        Sample pipelines and what each needs (\`ns call example.list --json\` has the YAML)
   example show <id>                   The questions a sample asks
-  example add <id> --project <p> [--set name=value]… [--dry-run]  Adds a sample, stopped, with its questions answered
+  example add <id> --project <p> [--from <pipeline>] [--set name=value]… [--dry-run]  Adds a sample, stopped, with its questions answered (--from: prefilled from a pipeline made from it, to start over from the latest version)
   retention [days] [--logs days] How long transcripts (and full step logs) are kept (0 = forever)
   worktree-folder [path|--clear] The app's default worktree folder (a folder per project in it)
   owner                          Who Ask me questions are sent to
@@ -140,7 +143,6 @@ class Usage extends Error {}
 
 /** Flags that may be given more than once: their values are joined with newlines. */
 const REPEATED = new Set(["set", "use", "only", "pipeline"]);
-
 /** The values of a repeated flag. */
 const many = (v: string | true | undefined) => (typeof v === "string" ? v.split("\n").filter(Boolean) : []);
 
@@ -282,7 +284,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         }
         return {
           cmd: "example.add",
-          args: { id: need(c, "sample id"), answers, project: need(str(flags.project), "--project <id>"), dryRun: !!flags["dry-run"] },
+          args: { id: need(c, "sample id"), answers, project: need(str(flags.project), "--project <id>"), ...(str(flags.from) ? { from: str(flags.from) } : {}), dryRun: !!flags["dry-run"] },
           text: (r: any) => {
             const missing = Object.entries(r.answerErrors as Record<string, string>);
             if (missing.length) throw new Usage(`Not added. Answer these with --set name=value:\n${missing.map(([k, m]) => `  ${k}: ${m}`).join("\n")}`);
@@ -294,7 +296,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
           },
         };
       }
-      return { cmd: "example.list", text: (r) => table(r.map((x: any) => ({ ...x, needs: x.needs.join("; ") })), ["id", "title", "needs"]) };
+      return { cmd: "example.list", text: (r) => table(r.map((x: any) => ({ ...x, needs: x.needs.join("; ") })), ["id", "title", "version", "needs"]) };
     case "worktree-folder":
       return b === undefined && !flags.clear
         ? { cmd: "worktrees.get", args: {}, text: (r) => (r.folder ? `Worktrees go in ${r.folder} (a folder per project).` : `Worktrees go in Night Shift's data folder (${r.dataFolder}).`) }
@@ -584,6 +586,36 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             .map((col: any) => `${col.label}: ${col.items.finished} finished (${col.items.done} done, ${col.items.failed} failed), avg $${col.items.avgUsd.toFixed(4)}, avg run ${Math.round(col.items.avgRunMs / 1000)}s`)
             .join("\n") || "No finished items to compare.",
       };
+    if (a === "pipeline" && b === "upgrade") {
+      const ids = [need(c, "id"), ...rest];
+      const set: Record<string, string> = {};
+      for (const kv of typeof flags.set === "string" ? flags.set.split("\n") : []) {
+        const at = kv.indexOf("=");
+        if (at < 1) throw new Usage(`--set takes name=value, not "${kv}".`);
+        set[kv.slice(0, at)] = kv.slice(at + 1);
+      }
+      return {
+        cmd: "pipeline.upgrade",
+        args: { ids, ...(Object.keys(set).length ? { answers: Object.fromEntries(ids.map((id) => [id, set])) } : {}), dryRun: !!flags["dry-run"] },
+        text: (r: any) => {
+          if (!r.dryRun) return r.pipelines.flatMap((p: any) => [`Upgraded ${p.id} to ${p.label}; it is marked Not reviewed${p.stopped ? ", and stopped because of its problems" : ""}. ns pipeline restore ${p.id} <version> rolls it back.`, ...p.problems.map((x: any) => `  ${x.level}: ${x.at ? `${x.at}: ` : ""}${x.message}`)]).join("\n");
+          return r.pipelines
+            .map((p: any) => {
+              const out = [`${p.name} (${p.id}): ${p.title} version ${p.from} → ${p.to}`];
+              if (p.edited) out.push("Warning: you've changed this pipeline since it was made from the sample. Upgrading replaces your changes (they stay in its versions). To keep both, use `ns example add <sample> --from <id>` instead.");
+              for (const [k, m] of Object.entries(p.answerErrors as Record<string, string>)) out.push(`Needs an answer: --set ${k}=…  (${(p.inputs.find((i: any) => i.id === k) as any)?.label ?? k}: ${m})`);
+              if (p.newConnectors.length) out.push(`New connections: ${p.newConnectors.map((c: any) => c.id).join(", ")}`);
+              const diff = lineDiff(p.before, p.after).filter((l) => l.op !== " ");
+              out.push(diff.length ? diff.map((l) => `${l.op} ${l.line}`).join("\n") : "The pipeline itself doesn't change.");
+              for (const x of p.problems) out.push(`${x.level}: ${x.at ? `${x.at}: ` : ""}${x.message}`);
+              return out.join("\n");
+            })
+            .join("\n\n");
+        },
+      };
+    }
+    if (a === "pipeline" && b === "dismiss-update")
+      return { cmd: "pipeline.dismiss-update", args: { id: need(c, "id") }, text: (r) => `Hidden until a newer version of the sample than ${r.dismissed} comes out.` };
     if (a === "pipeline" && b === "copy")
       return {
         cmd: "pipeline.copy",
