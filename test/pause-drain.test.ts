@@ -115,6 +115,38 @@ describe("pausing one pipeline drains it", () => {
     expect(s.work(id)!.stage).toBe("done");
   });
 
+  it("Cancel and undo works on a live item while paused, and another pipeline then takes its source", async () => {
+    const { e, s, settle } = setup({ pauseBeforeB: true });
+    await settle(3);
+    const w = s.listWork().find((x) => x.title === "from one")!;
+    expect(w.stage).not.toBe("done");
+    e.setPipelinePaused("pw", true);
+    expect(() => e.cancel(w.id, { again: true })).toThrow(/This pipeline is paused/);
+    expect(s.work(w.id)!.stage).not.toBe("cancelled");
+    e.cancel(w.id);
+    await e.idle();
+    expect(s.work(w.id)!.stage).toBe("cancelled");
+    s.putConfig(
+      "pipeline",
+      PipelineConfig.parse({
+        id: "pb",
+        name: "pb",
+        running: true,
+        retries: [],
+        project: "web",
+        triggers: [{ id: "in", kind: "connector", connector: "acct", intervalSec: 60 }],
+        steps: [{ id: "a", name: "A", kind: "action", connector: "acct", tool: "send", input: { text: "pb: {{title}}" } }],
+        edges: [{ from: "in", to: "a" }],
+      }),
+    );
+    await settle(3);
+    expect(s.listWork().some((x) => x.pipeline === "pb" && x.title === "from one")).toBe(true);
+    // Resumed, the paused pipeline doesn't take the cancelled source in again.
+    e.setPipelinePaused("pw", false);
+    await settle(3);
+    expect(s.listWork().filter((x) => x.pipeline === "pw" && x.title === "from one").length).toBe(1);
+  });
+
   for (const how of ["all", "project"] as const) {
     it(`Pause all / a project's pause still holds steps (${how})`, async () => {
       const { e, s, settle } = setup();

@@ -155,6 +155,8 @@ export interface AiCall {
 export interface Detail {
   /** The pipeline version the item runs on, as major.minor.build. */
   graphVersionLabel?: string;
+  /** What pauses its pipeline (Pause all, its project, the pipeline, a focus on others), or null. */
+  heldBy?: "all" | "project" | "pipeline" | "focus" | null;
   id: number;
   pipeline: string;
   stage: string;
