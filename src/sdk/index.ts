@@ -35,9 +35,11 @@ export interface ToolDef {
    * This write makes something new (an issue, a comment, a message). `ref` names it, as a template
    * over the call's input and result (default `{{ref}}`; a module written for single braces, `{ref}`,
    * with no `{{` in it, is read that way). Night Shift links it on the item, and a
-   * pipeline's own triggers skip what its actions made.
+   * pipeline's own triggers skip what its actions made. With `each`, the result holds a list under
+   * that name (e.g. `issues`) and every entry is something made: `ref` and the undo's `input` are then
+   * templates over the entry (with the call's input), and each is linked and undone on its own.
    */
-  creates?: { ref?: string };
+  creates?: { ref?: string; each?: string };
   /**
    * How to reverse what this write made: a tool of the same connector. `input` is a template over
    * the call's input and result (default `{ref: "{{ref}}"}`). Cancelling an item runs it, e.g.
@@ -380,6 +382,11 @@ export interface Link {
   role?: string;
   /** Night Shift created it (a worker or an approved action). */
   created?: boolean;
+  /**
+   * It is something new an action made (an issue, a pull request, a comment), not a change to something
+   * that was there. Cancelling the item also cancels the project's open items that came from it.
+   */
+  made?: boolean;
   /** How to reverse it when the work is cancelled: a tool call on the link's connector. */
   undo?: UndoCall;
   /** Set once the undo has run. */

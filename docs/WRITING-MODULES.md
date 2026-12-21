@@ -91,7 +91,11 @@ secrets. Settings and the setup wizard both follow them.
 - **Things a write makes:** if a write makes something new (an issue, a comment, a message), set
   `creates` on the tool (`{ ref: "{{ref}}#comment-{{id}}" }`; default `{{ref}}`, filled from the
   call's input and result) and return its `ref` and `url`. An action step that calls it links what it made on the item, and the pipeline's own
-  triggers skip it, so a pipeline never feeds itself.
+  triggers skip it, so a pipeline never feeds itself. A write that makes several things at once
+  returns them as a list and sets `creates: { each: "issues" }` (the list's name): `ref` and the
+  undo's `input` are then filled from each entry, and each is linked and undone on its own. When the
+  item is cancelled and what it made is undone, the project's open items whose source it is are
+  cancelled too.
 - **Undo:** set `undo` on the tool (`{ tool: "close_issue", input: { ref: "{{ref}}" }, summary:
   "Close issue" }`; default input `{ ref: "{{ref}}" }`), or return `undo` hints in the result (one,
   or a list oldest first). Cancelling the item runs them, newest first. The folder connector returns

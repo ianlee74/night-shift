@@ -1,0 +1,84 @@
+nightShift: 3
+sample:
+  title: SDLC Close split issues
+  summary: "Closes an issue that was split into sub-issues once every part is closed."
+  description: "Part of the SDLC set. When SDLC 1 or SDLC 2 splits an issue into sub-issues, the original stays open with sdlc:split. This pipeline watches each one and closes it, with a comment, once all its sub-issues are closed."
+  team: development
+  order: 75
+  version: 1
+  group: sdlc
+  inputs:
+    - id: github
+      kind: connection
+      types: [ github ]
+      label: GitHub connection
+      help: The GitHub connection that reads the issues and closes them.
+    - id: repo
+      kind: repo
+      connection: github
+      access: read
+      label: Repo
+      help: "The repo whose issues it works on, as owner/name. Add all the SDLC samples to one project with the same repo: they hand each issue on through its labels."
+pipelines:
+  - id: sdlc-close-split
+    name: SDLC Close split issues
+    description: "Open issues labelled sdlc:split (split into sub-issues by SDLC 1 or 2): checks their sub-issues every hour and, once all of them are closed, says so on the issue and closes it as completed. An issue with no sub-issues left comes to you."
+    requirements:
+      - { connector: "${github}", repo: "${repo}", label: "sdlc:split", color: "5319e7", description: "Split into sub-issues; closed once every part is closed" }
+    triggers:
+      - id: issues
+        name: sdlc:split
+        description: Takes each open issue labelled sdlc:split, once, and follows it until its sub-issues are closed.
+        kind: connector
+        connector: ${github}
+        query: { search: 'repo:${repo} is:issue is:open label:"sdlc:split"', sort: priority }
+        x: 0
+        y: 126
+    steps:
+      - id: watch
+        name: Parts done?
+        kind: monitor
+        description: Reads the issue's sub-issues every hour, until all of them are closed or it has none.
+        connector: ${github}
+        tool: list_issue_links
+        input: { ref: "{{ref}}" }
+        everySec: 3600
+        rules:
+          - { if: result.children == 0, then: no parts }
+          - { if: result.openChildren == 0, then: done }
+        outputs: [ done, no parts ]
+        x: 280
+        y: 126
+      - id: say-done
+        name: Say it's done
+        kind: action
+        description: Comments on the issue that every part is closed, so whoever filed it knows why it closes.
+        connector: ${github}
+        tool: comment
+        input: { ref: "{{ref}}", body: "Every part this issue was split into is closed, so this issue is done." }
+        x: 560
+        y: 0
+      - id: close
+        name: Close it
+        kind: action
+        description: Closes the original issue as completed, now that every part of it is done.
+        connector: ${github}
+        tool: close_issue
+        input: { ref: "{{ref}}", reason: completed }
+        x: 840
+        y: 0
+      - id: ask-no-parts
+        name: No parts left
+        kind: ask
+        description: Asks you what to do with a split issue that has no sub-issues any more (they were unlinked by hand).
+        question: "{{title}} is labelled sdlc:split but has no sub-issues any more. Close it, or leave it open (remove sdlc:split yourself so it isn't watched again)?"
+        outputs: [ close it, leave it ]
+        x: 560
+        y: 252
+    edges:
+      - { from: issues, to: watch }
+      - { from: watch, output: done, to: say-done }
+      - { from: say-done, output: done, to: close }
+      - { from: watch, output: no parts, to: ask-no-parts }
+      - { from: ask-no-parts, output: close it, to: close }
+    maxItems: 50

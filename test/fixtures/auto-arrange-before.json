@@ -290,5 +290,27 @@
    "x": 1680,
    "y": 578
   }
+ },
+ "sdlc-close-split/sdlc-close-split": {
+  "issues": {
+   "x": 0,
+   "y": 63
+  },
+  "watch": {
+   "x": 280,
+   "y": 63
+  },
+  "say-done": {
+   "x": 560,
+   "y": 146
+  },
+  "close": {
+   "x": 840,
+   "y": 73
+  },
+  "ask-no-parts": {
+   "x": 560,
+   "y": 0
+  }
  }
 }

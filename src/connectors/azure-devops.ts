@@ -3,7 +3,7 @@ import { SharedStore } from "../core/shared-calls.js";
 import { baseOf, sharedAzureDevOps, type AzureDevOps } from "../azure-devops/client.js";
 import { planSearch, prStatus, wiqlFor, type PrFacts } from "../azure-devops/search.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type IssueLink, type LinkHost, type LinkInput } from "../codehost/links.js";
-import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, type IssueSummary, type PRSummary, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
+import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, createIssues, type IssueSummary, type PRSummary, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
 /**
  * Azure DevOps connector: one organization (or an Azure DevOps Server collection).
@@ -914,6 +914,12 @@ export default defineConnector({
             const w = readWI(await req("POST", `/${enc(project)}/_apis/wit/workitems/$${enc(type)}`, ops, { contentType: "application/json-patch+json" }));
             return { ref: wiRef({ project: w.project || project, id: w.id }), url: w.url, title: w.title || a.title };
           }
+          case "create_issues":
+            return createIssues(
+              a as Parameters<typeof createIssues>[0],
+              (x) => impl.call("create_issue", x) as Promise<{ ref: string; url: string; title: string }>,
+              (ref) => impl.call("close_issue", { ref, reason: "not_planned" }),
+            );
           case "create_pr": {
             const r = repoOf(a.repo);
             const existing = (await listPRs(r.repo, "active", a.head))[0];

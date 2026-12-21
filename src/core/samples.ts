@@ -102,7 +102,7 @@ function needsLabels(doc: any): boolean {
   if (!p) return false;
   if (Array.isArray(p.requirements) && p.requirements.some((r: any) => r?.label)) return true;
   const searched = (p.triggers ?? []).some((t: any) => typeof t?.query?.search === "string" && /(^|\s)-?label:/i.test(t.query.search));
-  const tooled = stepsOf(doc).some((s) => ["add_labels", "remove_label"].includes(s.tool) || (s.tool === "create_issue" && Array.isArray(s.input?.labels) && s.input.labels.length));
+  const tooled = stepsOf(doc).some((s) => ["add_labels", "remove_label"].includes(s.tool) || ((s.tool === "create_issue" || s.tool === "create_issues") && Array.isArray(s.input?.labels) && s.input.labels.length));
   return searched || tooled;
 }
 

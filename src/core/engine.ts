@@ -61,6 +61,8 @@ export interface EngineDeps {
 /** How often the source of a waiting question is read for replies: in its first hour, then after; and how long to leave it after a failure. */
 export const ANSWERS_EVERY_MS = 60_000;
 const ANSWERS_LATER_MS = 5 * 60_000;
+/** How long after a cancel a trigger still skips an issue the cancelled item opened and closed again. */
+const UNDONE_GRACE_MS = 15 * 60_000;
 const ANSWERS_RETRY_MS = 5 * 60_000;
 /** The longest reply taken as an answer. */
 const ANSWER_MAX = 20_000;
@@ -502,6 +504,8 @@ export class Engine {
   private takingBranches = new Map<string, number>();
   /** Items cancelled whose undo hasn't finished yet. */
   private cancelling = new Set<number>();
+  /** The same items: their undo, to wait for. */
+  private undoRuns = new Map<number, Promise<unknown>>();
 
   /** The project a pipeline belongs to, if any. */
   projectOf(pipeline: string): ProjectConfig | undefined {
@@ -1460,18 +1464,32 @@ ${shape}`,
   private async recordResult(w: WorkRow, connector: string, tool: string, input: unknown, result: unknown) {
     const def = await this.gateway.tool(connector, tool, w.pipeline).catch(() => undefined);
     if (!def || (!def.creates && !def.undo)) return;
-    const r = result as { ref?: unknown; url?: string; title?: string; existing?: boolean } | null;
-    if (!r || typeof r !== "object" || r.existing) return;
-    const vars: Record<string, unknown> = { ...(input && typeof input === "object" ? (input as Record<string, unknown>) : {}), ...(r as Record<string, unknown>) };
-    const get = (p: string[]) => p.reduce<unknown>((c, k) => (c == null || typeof c !== "object" ? undefined : (c as Record<string, unknown>)[k]), vars);
-    const ref = fillTemplate(moduleTemplate(def.creates?.ref ?? "{{ref}}"), get);
-    if (!ref) return;
-    const u = def.undo;
-    const undo: UndoCall | undefined = u ? { tool: u.tool, input: fillValue(moduleTemplate(u.input ?? { ref: "{{ref}}" }), get), summary: `${u.summary ?? u.tool} ${typeof r.ref === "string" ? r.ref : ref}` } : undefined;
-    this.store.tx(() => {
+    const res = result as { existing?: boolean } | null;
+    if (!res || typeof res !== "object" || res.existing) return;
+    const each = def.creates?.each;
+    // With `each`, every entry of that list in the result is one thing made, read with the call's input.
+    const rows = each ? (Array.isArray((res as Record<string, unknown>)[each]) ? ((res as Record<string, unknown>)[each] as unknown[]) : []) : [res];
+    const inVars = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+    const made: Link[] = [];
+    for (const row of rows) {
+      const r = row as { ref?: unknown; url?: string; title?: string } | null;
+      if (!r || typeof r !== "object") continue;
+      const vars: Record<string, unknown> = { ...inVars, ...(r as Record<string, unknown>) };
+      const get = (p: string[]) => p.reduce<unknown>((c, k) => (c == null || typeof c !== "object" ? undefined : (c as Record<string, unknown>)[k]), vars);
+      const ref = fillTemplate(moduleTemplate(def.creates?.ref ?? "{{ref}}"), get);
+      if (!ref) continue;
+      const u = def.undo;
+      const undo: UndoCall | undefined = u ? { tool: u.tool, input: fillValue(moduleTemplate(u.input ?? { ref: "{{ref}}" }), get), summary: `${u.summary ?? u.tool} ${typeof r.ref === "string" ? r.ref : ref}` } : undefined;
       // The item's own origin (a comment on its issue returns the issue) is never "made here".
-      if (!(connector === w.origin_connector && ref === w.origin_ref)) this.runs.noteCreated(w.pipeline, connector, ref, w.id);
-      this.recordCreated(w.id, { connector, ref, url: r.url, title: r.title ?? tool, role: tool, created: true, ...(undo ? { undo } : {}) });
+      const own = connector === w.origin_connector && ref === w.origin_ref;
+      made.push({ connector, ref, url: r.url, title: r.title ?? tool, role: tool, created: true, ...(def.creates && !own ? { made: true } : {}), ...(undo ? { undo } : {}) });
+    }
+    if (!made.length) return;
+    this.store.tx(() => {
+      for (const l of made) {
+        if (!(connector === w.origin_connector && l.ref === w.origin_ref)) this.runs.noteCreated(w.pipeline, connector, l.ref, w.id);
+        this.recordCreated(w.id, l);
+      }
     });
   }
 
@@ -2682,6 +2700,18 @@ ${shape}`,
     this.attention.set(k, { at: this.clock(), text });
   }
 
+  /** Whether an item of this pipeline's project made `ref`, was cancelled in the last {@link UNDONE_GRACE_MS}, and undid it. */
+  private undoneHere(p: PipelineConfig, ref: string): boolean {
+    const project = this.projectOf(p.id)?.id;
+    if (!project) return false;
+    for (const m of this.runs.madeFor(ref)) {
+      const w = this.store.work(m.workId);
+      if (!w || w.stage !== "cancelled" || this.clock() - w.stage_since > UNDONE_GRACE_MS || this.projectOf(w.pipeline)?.id !== project) continue;
+      if (this.store.view(w).links.some((l) => l.made && l.undone && l.ref === ref)) return true;
+    }
+    return false;
+  }
+
   /** Takes in what a check found, if it's new. Without `space`, new work is "left" at the source for a later check. */
   private take(p: PipelineConfig, t: Trigger, item: IntakeItem, space: boolean): "left" | void {
     const connector = t.connector!;
@@ -2719,6 +2749,10 @@ ${shape}`,
         return;
       }
     }
+    // Made by an item of this project that was cancelled in the last few minutes and undid it (closed
+    // the issue it opened): a check that found it just before it was closed doesn't start new work on
+    // it. Not marked seen, so one reopened later on purpose is taken as usual.
+    if (!seen && this.undoneHere(p, item.ref)) return;
     const gate = this.gate(p, t, item);
     // Skipped: not marked seen either, so it's taken later if a person who can write labels it.
     if (gate.mode === "skip") return this.countSkip(p, t, item);
@@ -3487,10 +3521,19 @@ ${shape}`,
     this.finish(id, "cancelled", "cancelled", `Cancelled by you. Undoing what was done for it${o.again ? ", then running it again" : ""}.`);
     this.store.clearBlocked(id);
     this.cancelling.add(id);
+    const undone = settled(steps)
+      .then(() => this.undoAll(id, false, !!o.revert))
+      .finally(() => this.cancelling.delete(id));
+    // So an item that cancelled this one (it made its source) can wait for the undo to finish.
+    this.undoRuns.set(
+      id,
+      undone.then(
+        () => this.undoRuns.delete(id),
+        () => this.undoRuns.delete(id),
+      ),
+    );
     this.track(
-      settled(steps)
-        .then(() => this.undoAll(id, false, !!o.revert))
-        .finally(() => this.cancelling.delete(id))
+      undone
         .then(() => this.removeItemFolders(id))
         .then(() => {
           if (!o.again) return;
@@ -3523,7 +3566,59 @@ ${shape}`,
       manual: links.filter((l) => l.created && !l.undo).map((l) => ({ role: l.role, ref: l.ref, url: l.url, title: l.title })),
       /** Undone only when you ask (cancel with revert): commits it pushed to a branch it shares with other items. */
       optional: links.filter((l) => l.created && l.undo?.optional && !l.undone).map((l) => ({ role: l.role, ref: l.ref, url: l.url, summary: l.undo!.summary })),
+      ...this.madePlan(id, links),
     };
+  }
+
+  /**
+   * The project's items that came from something this item made (an issue it opened, picked up by
+   * another pipeline) and that cancelling it would reach: open ones are cancelled with it, done ones
+   * are kept.
+   */
+  private madePlan(id: number, links: Link[]) {
+    const w = this.mustWork(id);
+    const cascade: { id: number; pipeline: string; title: string; ref: string }[] = [];
+    const kept: { id: number; pipeline: string; title: string; ref: string }[] = [];
+    for (const l of links) {
+      if (!l.made || !l.undo || l.undo.optional || l.undone) continue;
+      for (const x of this.itemsFrom(w, l.ref)) (x.stage === "done" ? kept : x.stage === "cancelled" ? [] : cascade).push({ id: x.id, pipeline: x.pipeline, title: x.title, ref: l.ref });
+    }
+    return { cascade, kept };
+  }
+
+  /** The other items of this item's project whose source is `ref` (case ignored), in any of its pipelines. */
+  private itemsFrom(w: WorkRow, ref: string): WorkRow[] {
+    const project = this.projectOf(w.pipeline)?.id;
+    if (!project) return [];
+    return this.store
+      .listWork({ ref, limit: 500 })
+      .filter((x) => x.id !== w.id && this.store.getConfig("pipeline", x.pipeline)?.project === project && refStringMatches(x.origin_ref, undefined, ref.toLowerCase()));
+  }
+
+  /**
+   * After something this item made was undone (its issue closed): cancels the project's open items
+   * that came from it, each with its own undo (so it goes on down the chain), and waits until their
+   * undo has finished. Done items are kept, and said so.
+   */
+  private async cancelMadeFrom(w: WorkRow, l: Link) {
+    const waits: Promise<unknown>[] = [];
+    for (const x of this.itemsFrom(w, l.ref)) {
+      if (x.stage === "done") {
+        this.store.event(w.id, "undo", `Kept #${x.id} (${x.pipeline}), from ${l.ref}: it's done`);
+        continue;
+      }
+      if (x.stage === "cancelled") continue;
+      try {
+        this.cancel(x.id);
+        this.store.event(x.id, "log", `Cancelled by #${w.id}, which made ${l.ref} and was cancelled`);
+        this.store.event(w.id, "undo", `Cancelled #${x.id} (${x.pipeline}), from ${l.ref}`);
+        const run = this.undoRuns.get(x.id);
+        if (run) waits.push(run);
+      } catch (e) {
+        this.store.event(w.id, "error", `Couldn't cancel #${x.id}, from ${l.ref}: ${(e as Error).message}`);
+      }
+    }
+    await Promise.all(waits);
   }
 
   async undoAgain(id: number) {
@@ -3595,7 +3690,10 @@ ${shape}`,
         });
       } catch (e) {
         this.store.event(id, "error", `Couldn't undo "${l.undo.summary}": ${(e as Error).message}`);
+        continue;
       }
+      // Closed first, so no trigger takes it in again while its items are cancelled.
+      if (l.made) await this.cancelMadeFrom(w, l);
     }
   }
 

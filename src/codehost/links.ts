@@ -48,11 +48,15 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export async function listIssueLinks<T extends LinkEnd>(host: LinkHost<T>, ref: string) {
   const i = await host.issue(ref);
   const links = await host.links(i);
+  const children = links.filter((l) => l.relation === "child");
   return {
     ref: i.ref,
     url: i.url,
     // A blocker that can't be read counts: better to wait than to start too early.
     blocked: links.some((l) => l.relation === "blocked_by" && l.state !== "closed"),
+    // Sub-issues: how many, and how many aren't closed (one that can't be read counts as open).
+    children: children.length,
+    openChildren: children.filter((l) => l.state !== "closed").length,
     links,
   };
 }

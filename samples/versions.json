@@ -23,9 +23,13 @@
     "version": 3,
     "hash": "9ea88dfc2581b653"
   },
+  "sdlc-close-split": {
+    "version": 1,
+    "hash": "e259237836a8ca9b"
+  },
   "sdlc-intent": {
-    "version": 2,
-    "hash": "4dfea4bd4b569d2a"
+    "version": 3,
+    "hash": "69268e781786db93"
   },
   "sdlc-mergeable": {
     "version": 3,
@@ -36,8 +40,8 @@
     "hash": "3af4b80a31fc23e2"
   },
   "sdlc-spec": {
-    "version": 2,
-    "hash": "9e5f0fbf2c935806"
+    "version": 3,
+    "hash": "e9c7ea15cf49ced7"
   },
   "stuck-prs": {
     "version": 1,

@@ -6,10 +6,18 @@ It suits a repo whose tests you trust, because passing checks are what let a cha
 
 ## How an issue moves
 
-1. **SDLC 1 Intent (triage)** reads the issue and the code, changing nothing. It posts what is asked and why as a comment, and sets the issue type to Bug or Feature.
-2. **SDLC 2 Spec and plan** decides whether to go on. It closes an issue that needs no change, links the issues that block it and waits, or writes a spec and plan under `docs/specs/<n>/` and opens a draft pull request. If it isn't sure a change is needed, it asks you.
+1. **SDLC 1 Intent (triage)** reads the issue and the code, changing nothing. It posts what is asked and why as a comment, and sets the issue type to Bug or Feature. An issue that holds several independent changes is split instead (see below).
+2. **SDLC 2 Spec and plan** decides whether to go on. It closes an issue that needs no change, links the issues that block it and waits, splits one that holds several independent changes, or writes a spec and plan under `docs/specs/<n>/` and opens a draft pull request. If it isn't sure a change is needed, it asks you.
 3. **SDLC 3 Build** follows the plan on the same branch, with tests. It writes a short decision record in `docs/decisions/`, removes the spec, marks the pull request ready and turns on auto-merge. If it changed other repos, it opens a pull request in each and leaves auto-merge off.
 4. **SDLC 4 Keep PRs mergeable** follows the pull request until it merges. It brings the branch up to date, resolves conflicts and fixes failing checks, with three tries at each before it asks you. After the merge it looks at the base branch's checks.
+
+### When an issue holds several changes
+
+Some issues are really a list: unrelated follow-ups in a checklist, or items the author asks to have split out. SDLC 1 splits such an issue without asking you. Each part becomes a new issue with its own intent at the end of its body, already at `stage:intent-ready`, so SDLC 2 takes each one on its own. The new issues are sub-issues of the original, which gets a comment saying why it was split and the `sdlc:split` label, and leaves the pipelines. SDLC 2 can split an issue too, if one gets that far; its parts start over at SDLC 1 with the starting label.
+
+The original stays open, so the people following it still see the parts and their progress. **SDLC Close split issues** checks it every hour and closes it, with a comment, once every part is closed, however each was closed. If the original ends up with no sub-issues (you unlinked them), it asks you whether to close it.
+
+Opening the parts is all or none: if one can't be opened, those already opened are closed again and the step fails. Cancelling the item that split an issue closes its parts, and cancels the open items the other pipelines took from them, each with its own undo. Items that are already done are kept, so a part whose pull request has merged stays merged. The cancel dialog lists both.
 
 ### When a change needs several repos
 
@@ -37,8 +45,9 @@ Labels are how the pipelines hand work to each other, so anyone can see on GitHu
 | `review:design` | By you. It holds the issue at the same place as `review:spec`. | By you, to let it go on. |
 | `review:code` | By you. SDLC 3 leaves auto-merge off, and SDLC 4 waits, looking again every five minutes. | By you, to let it merge. |
 | `sdlc:reset` | By you, at any stage. | By SDLC Reset, just before it adds `needs-triage`. |
+| `sdlc:split` | By SDLC 1 or 2, on an issue they split into sub-issues. | Never: SDLC Close split issues closes the issue once every part is closed. |
 
-`needs-triage` is the default for **Label that starts it**. SDLC 1 and SDLC Reset must use the same one.
+`needs-triage` is the default for **Label that starts it**. SDLC 1, SDLC 2 and SDLC Reset must use the same one.
 
 ## When it asks you
 
@@ -71,6 +80,6 @@ When SDLC 3 can't finish without another command, its question names the entry t
 4. If the project isn't built with npm, add its commands to **Tools it may use** on the build and fix steps.
 5. Open each pipeline and review every step, then start SDLC 1. Try it on one small issue, with `review:spec` and `review:code` on it, before you start the rest.
 
-If you upgrade pipelines you already have, upgrade **SDLC 3 Build**, **SDLC 4 Keep PRs mergeable** and **SDLC Reset** together: an older SDLC 4 follows only the issue's own pull request, and would merge it without the others.
+If you upgrade pipelines you already have, upgrade **SDLC 3 Build**, **SDLC 4 Keep PRs mergeable** and **SDLC Reset** together: an older SDLC 4 follows only the issue's own pull request, and would merge it without the others. Upgrade **SDLC 1** and **SDLC 2** together, and add **SDLC Close split issues**, or split issues stay open.
 
 You can start with SDLC 1 alone. An issue waits at its stage label until the next pipeline is there to take it.

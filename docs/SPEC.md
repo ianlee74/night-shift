@@ -331,6 +331,14 @@ question) always comes to Needs you; only a function or script that returns the 
     `.night-shift/trash`);
   - what a module function recorded with `ctx.created`.
 
+  A link from a tool with `creates` (not the item's own origin) is marked `made`; `creates.each`
+  names a list in the result whose every entry is one such link (`create_issues`). After a `made`
+  link's undo succeeds, `cancelMadeFrom` cancels the project's other open items whose origin is that
+  ref (`itemsFrom`, the same match as `cancel-items-for-ref`), each with its own undo, and awaits
+  their `undoRuns`; done items are kept and noted. `undoPlan` lists them as `cascade` and `kept`.
+  For `UNDONE_GRACE_MS` (15 minutes) after such a cancel, `take` skips a ref an item of the same
+  project made and undid (`undoneHere`), without marking it seen.
+
   Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write that
   lands after the cancel is undone as soon as it's recorded. **Undo again** on the item, or `ns
   work undo-again <id>`, retries failed undo calls. In the Assistant, `/cancel [work id]` looks up

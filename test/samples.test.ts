@@ -31,7 +31,7 @@ const withoutMeta = (doc: any) => {
  * Samples that act without an Ask me: Folder organizer moves clear matches itself, and the SDLC set
  * runs issues to merged pull requests on its own, held by labels (review:*) and asking only when stuck.
  */
-const UNATTENDED = new Set(["folder-organizer", "sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset"]);
+const UNATTENDED = new Set(["folder-organizer", "sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset", "sdlc-close-split"]);
 
 describe("the sample files", () => {
   it("are bundled into samples.generated.ts", () => {
@@ -39,7 +39,7 @@ describe("the sample files", () => {
     expect(SAMPLE_FILES.map((f) => f.id)).toEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".yaml")).map((f) => f.replace(/\.yaml$/, "")).sort());
   });
 
-  it("ships the thirteen samples, with Ask the bot last as the advanced one", () => {
+  it("ships the fourteen samples, with Ask the bot last as the advanced one", () => {
     expect(SAMPLES.map((s) => s.id)).toEqual([
       "folder-summarizer",
       "folder-organizer",
@@ -53,6 +53,7 @@ describe("the sample files", () => {
       "sdlc-build",
       "sdlc-mergeable",
       "sdlc-reset",
+      "sdlc-close-split",
       "ask-the-bot",
     ]);
     expect(SAMPLES.filter((s) => s.advanced).map((s) => s.id)).toEqual(["ask-the-bot"]);
@@ -374,9 +375,9 @@ describe("example.add", () => {
 });
 
 describe("sample groups (#274)", () => {
-  it("the SDLC group holds the five SDLC samples, in order, with a guide", () => {
+  it("the SDLC group holds the six SDLC samples, in order, with a guide", () => {
     const sdlc = SAMPLE_GROUPS.find((g) => g.id === "sdlc")!;
-    expect(sdlc.members).toEqual(["sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset"]);
+    expect(sdlc.members).toEqual(["sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset", "sdlc-close-split"]);
     expect(sdlc.team).toBe("development");
     expect(sdlc.guide).toMatch(/SDLC 1/);
   });

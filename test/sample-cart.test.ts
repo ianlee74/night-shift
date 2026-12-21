@@ -49,9 +49,9 @@ describe("the cart's questions", () => {
     expect(answersFor(b, ans)).toEqual({ github: "gh", repo: "org/api" });
   });
 
-  it("the five SDLC samples are set up on one page", () => {
+  it("the six SDLC samples are set up on one page", () => {
     const sdlc = SAMPLES.filter((s) => s.group === "sdlc");
-    expect(sdlc).toHaveLength(5);
+    expect(sdlc).toHaveLength(6);
     expect(planPages(sdlc)).toHaveLength(1);
   });
 });

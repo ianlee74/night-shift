@@ -126,6 +126,47 @@ const refArg = (z: Z, w: HostWords, what = `${w.issue} or PR`) => z.string().min
 const bodyText = (what: string, e: string) => `${what}, e.g. "${e}". Markdown works.`;
 const branchText = (what: string) => `${what}, e.g. feature/login-fix.`;
 
+/** The most issues one create_issues call opens. */
+export const MAX_NEW_ISSUES = 20;
+
+/** One issue for create_issues, as its input gives it. */
+export interface NewIssue {
+  title: string;
+  body?: string;
+  labels?: string[];
+  type?: string;
+}
+
+/**
+ * create_issues for any code host, from its own create_issue and close_issue: opens them in order, all
+ * or none. When one fails, the ones already opened are closed again (not planned) and the error says
+ * which one failed and what was closed.
+ */
+export async function createIssues(
+  a: { repo?: string; issues: NewIssue[]; labels?: string[]; type?: string },
+  one: (x: { repo?: string; title: string; body: string; labels?: string[]; type?: string }) => Promise<{ ref: string; url: string; title: string }>,
+  close: (ref: string) => Promise<unknown>,
+): Promise<{ issues: { ref: string; url: string; title: string }[]; refs: string[] }> {
+  if (!Array.isArray(a.issues) || !a.issues.length) throw new Error("create_issues has no issues to open");
+  if (a.issues.length > MAX_NEW_ISSUES) throw new Error(`create_issues opens at most ${MAX_NEW_ISSUES} at once, and was given ${a.issues.length}`);
+  const made: { ref: string; url: string; title: string }[] = [];
+  for (const [i, x] of a.issues.entries()) {
+    const labels = [...new Set([...(a.labels ?? []), ...(x.labels ?? [])])];
+    const type = x.type ?? a.type;
+    try {
+      made.push(await one({ ...(a.repo ? { repo: a.repo } : {}), title: x.title, body: x.body ?? "", ...(labels.length ? { labels } : {}), ...(type ? { type } : {}) }));
+    } catch (e) {
+      const closed: string[] = [];
+      const left: string[] = [];
+      for (const m of [...made].reverse()) await close(m.ref).then(() => closed.push(m.ref), () => left.push(m.ref));
+      const undo = closed.length ? ` Closed again: ${closed.join(", ")}.` : "";
+      const stuck = left.length ? ` Couldn't close (close them yourself): ${left.join(", ")}.` : "";
+      throw new Error(`create_issues couldn't open number ${i + 1} ("${x.title}"): ${(e as Error).message}.${undo}${stuck}`);
+    }
+  }
+  return { issues: made, refs: made.map((m) => m.ref) };
+}
+
 /** Every code host's tools, in the order the app lists them. */
 export function codeHostTools(w: HostWords): ToolDef[] {
   const { host, issue, labels } = w;
@@ -165,7 +206,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "list_issue_links",
       access: "read",
-      description: `Lists an ${issue}'s links to others (blocked_by, parent, child…), each with the other's title and state. blocked is true while one that blocks it is open.`,
+      description: `Lists an ${issue}'s links to others (blocked_by, parent, child…), each with the other's title and state. blocked is true while one that blocks it is open; children and openChildren count its sub-issues (children) and those not closed.`,
       input: (z) => z.object({ ref: ref(z, issue) }),
     },
     {
@@ -291,6 +332,31 @@ export function codeHostTools(w: HostWords): ToolDef[] {
           type: z.string().min(1).optional().describe(`The ${issue}'s type, as list_issue_types gives it, e.g. Bug. Leave empty for none.`),
         }),
       creates: {},
+      undo: { tool: "close_issue", input: { ref: "{{ref}}", reason: "not_planned" }, summary: `Close ${issue}` },
+    },
+    {
+      name: "create_issues",
+      access: "write",
+      description: `Opens several ${issue}s at once (up to ${MAX_NEW_ISSUES}), all or none: when one fails, those already opened are closed again as not planned. labels and type apply to every one, on top of each one's own. Gives issues (each with ref, url and title) and refs. Cancelling the item closes them, and cancels the project's open items that came from them.`,
+      input: (z) =>
+        z.object({
+          repo: repo(z),
+          issues: z
+            .array(
+              z.object({
+                title: z.string().min(1).max(256).describe(`The ${issue}'s title, e.g. "Login fails on Safari".`),
+                body: z.string().max(60_000).default("").describe(bodyText(`The ${issue}'s description`, "Steps to reproduce: …")),
+                labels: z.array(z.string()).optional().describe(`${labels[0]!.toUpperCase()}${labels.slice(1)} for this one only, e.g. bug.`),
+                type: z.string().min(1).optional().describe(`This one's type, e.g. Bug. Leave empty for the type below.`),
+              }),
+            )
+            .min(1)
+            .max(MAX_NEW_ISSUES)
+            .describe(`The ${issue}s to open, each with title, body and optional ${labels} and type. A {{field}} holding such a list, e.g. {{issues}}, works.`),
+          labels: z.array(z.string().describe("A label, e.g. bug.")).optional().describe(`${labels[0]!.toUpperCase()}${labels.slice(1)} to put on every one, e.g. stage:intent-ready.`),
+          type: z.string().min(1).optional().describe(`The type of every one that doesn't give its own, as list_issue_types gives it, e.g. Bug. Leave empty for none.`),
+        }),
+      creates: { each: "issues" },
       undo: { tool: "close_issue", input: { ref: "{{ref}}", reason: "not_planned" }, summary: `Close ${issue}` },
     },
     {
