@@ -13,6 +13,7 @@ import { diffMarks } from "../pages/pipeline/diagram-model";
 import { errorMarks, PipelineDiagram } from "./PipelineDiagram";
 import { SKETCH_LANG, sketchBlock } from "./PipelineSketch";
 import { discussedPipelines, mentionedPipelines } from "./context";
+import { cancelChoices, rerunHeldText } from "../cancel-choices";
 import "./assistant.css";
 
 /** Fenced blocks the Assistant draws itself: a pipeline sketch becomes a diagram. */
@@ -263,7 +264,7 @@ type NewEntry = DistOmit<Entry, "id">;
 type PlanLink = { role?: string; ref: string; url?: string; summary?: string; title?: string };
 type Pending =
   | { type: "run"; cmd: string; args: Record<string, unknown>; summary: string }
-  | { type: "cancel"; id: number; title: string; stage: string; trigger: unknown; plan: { undo: PlanLink[]; manual: PlanLink[] } };
+  | { type: "cancel"; id: number; title: string; stage: string; trigger: unknown; pipeline: string; rerunHeld: string | null; plan: { undo: PlanLink[]; manual: PlanLink[] } };
 
 const SETTINGS_TABS = SETTINGS_TAB_LIST.map((t) => t.id as string);
 const SCREENS: { name: string; page: PageId; params?: Params }[] = [
@@ -1336,12 +1337,12 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         if ("error" in t) return note(t.error, "bad");
         const { id } = t;
         const [w, plan] = await Promise.all([
-          exec<{ title?: string; stage: string; trigger?: unknown }>("work.show", { id }),
+          exec<{ title?: string; stage: string; trigger?: unknown; pipeline: string; heldBy?: string | null }>("work.show", { id }),
           exec<{ undo: PlanLink[]; manual: PlanLink[] }>("work.undo-plan", { id }),
         ]);
         const blocked = cancelBlocked(w.stage);
         if (blocked) return note(`#${id} ${blocked}`, undefined, [openWork(id), { label: "Run it again", type: `/run work.run-again id=${id}` }]);
-        return setPending({ type: "cancel", id, title: w.title ?? "", stage: w.stage, trigger: w.trigger, plan: { undo: plan?.undo ?? [], manual: plan?.manual ?? [] } });
+        return setPending({ type: "cancel", id, title: w.title ?? "", stage: w.stage, trigger: w.trigger, pipeline: w.pipeline, rerunHeld: rerunHeldText(w.heldBy, w.pipeline), plan: { undo: plan?.undo ?? [], manual: plan?.manual ?? [] } });
       }
       case "run": {
         const r = parseRun(rest);
@@ -1593,9 +1594,15 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
                 </b>{" "}
                 <span className="badge">{pending.stage}</span>
               </div>
-              <div className="small dim">
-                Cancelling stops any running step, ends the item, undoes what was done for it and cleans up its workspace. A cancelled item isn't picked up from its source again.
-              </div>
+              <div className="small dim">Cancelling stops any running step, ends the item, undoes what was done for it and cleans up its workspace.</div>
+              <ul className="small as-plan" data-testid="assistant-cancel-help">
+                {cancelChoices(pending.pipeline, pending.rerunHeld).map((c) => (
+                  <li key={c.label}>
+                    <b>{c.label}</b>: {c.text}
+                    {c.off && <span className="warn-text"> {c.off}</span>}
+                  </li>
+                ))}
+              </ul>
               {pending.plan.undo.length > 0 && (
                 <>
                   <div className="small">These will be undone:</div>
@@ -1626,13 +1633,13 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
                 </button>
                 <button
                   data-testid="assistant-cancel-again"
-                  disabled={!pending.trigger}
+                  disabled={!pending.trigger || !!pending.rerunHeld}
                   onClick={() => (chooseCancel(true), input.current?.focus())}
-                  title={pending.trigger ? "Undo it, then start it over from its source with the pipeline as it is now" : "This item has no trigger to start it over from"}
+                  title={!pending.trigger ? "This item has no trigger to start it over from" : pending.rerunHeld ? `Off while ${pending.rerunHeld}: the new item would start in ${pending.pipeline}` : `Undo it, then start it over in ${pending.pipeline} from its source, with the pipeline as it is now`}
                 >
                   Cancel and run again
                 </button>
-                <button className="primary" data-testid="assistant-cancel-undo" onClick={() => (chooseCancel(false), input.current?.focus())} title="Undo it and leave it: it won't be picked up again">
+                <button className="primary" data-testid="assistant-cancel-undo" onClick={() => (chooseCancel(false), input.current?.focus())} title={`Undo it and leave it: ${pending.pipeline} won't take it in again, but another pipeline can`}>
                   Cancel and undo
                 </button>
                 <span className="small dim">Pick Cancel and undo or Cancel and run again · Esc keeps it</span>

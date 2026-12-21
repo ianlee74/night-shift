@@ -378,13 +378,19 @@ shows **Let it go on**.
   items came from what it made, and are cancelled with it** and **These items came from what it made
   but are done, so they're kept**. For 15 minutes after the cancel, a trigger that still finds such an
   issue (its search ran just before the issue was closed) doesn't take it in; one you reopen later on
-  purpose is taken as usual. A cancelled item isn't
-  picked up from its source again (unless it leaves its trigger's search and comes back: see
-  **When an item comes back**), so the dialog offers two ways out: **Cancel and undo** leaves it
-  at that (ignore it), and **Cancel and run again** undoes it and then starts it over as a new item
-  (see **Run again**). Typing `/cancel <work id>` in the Assistant (or just `/cancel` with the item
-  open) offers the same choices, plus **Keep it**, in a card; Esc keeps it, and Ctrl+Enter picks
-  neither, because both choices undo work. When the item pushed commits to a **shared branch** that
+  purpose is taken as usual. Its own pipeline doesn't pick a cancelled item up from its source
+  again (unless it leaves its trigger's search and comes back: see **When an item comes back**),
+  but other pipelines still can: each pipeline keeps its own record of what it has taken in. The
+  dialog lists what each choice does under the question: **Cancel and undo** leaves it at that in
+  this pipeline (another pipeline whose trigger finds its source still takes it in), **Cancel and
+  run again** undoes it and then starts it over as a new item in the same pipeline (see **Run
+  again**), and **Keep it** changes nothing. You can cancel an item while its pipeline, its project
+  or Night Shift is paused: **Cancel and undo** works as usual, so you can move an item to another
+  pipeline without resuming the paused one. **Cancel and run again** is off then, with the reason
+  shown, because the new item would start in the paused pipeline; use **Run again** after you
+  Resume. Typing `/cancel <work id>` in the Assistant (or just `/cancel` with the item open) offers
+  the same choices, with the same help, in a card; Esc keeps it, and Ctrl+Enter picks neither,
+  because both choices undo work. When the item pushed commits to a **shared branch** that
   another item made (see [Shared branches](#shared-branches)), those commits are kept: the dialog
   lists them with a **Revert my commits** box. Ticked, Night Shift pushes a revert commit for each
   of them (newest first, never forcing); merge commits are left alone, and a revert that conflicts

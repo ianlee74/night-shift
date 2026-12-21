@@ -1278,6 +1278,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           ...s.view(w),
           fields: w.graph_version != null ? e.itemFields(w) : undefined,
           graphVersionLabel: e.runs.labelOf(w.pipeline, w.graph_version),
+          // What pauses its pipeline (all, project, pipeline, focus) or null: Cancel and run again is refused while one does.
+          heldBy: e.holdOf(s.getConfig("pipeline", w.pipeline)),
           reason: w.reason,
           outcome: w.outcome,
           visits: e.runs.visits(w),
