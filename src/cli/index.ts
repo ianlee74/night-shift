@@ -60,7 +60,8 @@ Usage: ns <command> [--json]
   pipeline|preset|connector|provider|project put <file.json>
   pipeline|preset|connector|provider|project remove <id>
   overview                            One row per pipeline
-  pipeline start|stop <id>            (a pipeline with errors doesn't start)
+  pipeline start|stop <id>            (a pipeline with errors, or one that is Not reviewed, doesn't start)
+  pipeline mark-reviewed <id>         Marks a pipeline reviewed, so it can start (after going through its steps)
   pipeline pause|resume <id>          Pauses one pipeline's intake (items already in it finish) / lifts it
   pipeline focus <id>… | --clear      Runs only these pipelines this session (every other is held); --clear lifts it; alone: shows it
   pipeline check <id>                 Its errors and warnings
@@ -70,7 +71,7 @@ Usage: ns <command> [--json]
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
-  pipeline upgrade <id>… [--set name=value]… [--dry-run]  Upgrades pipelines made from a sample to its latest version (--dry-run: the changes and the questions; they keep id, name, project and running state, and are marked Not reviewed; restore rolls back)
+  pipeline upgrade <id>… [--set name=value]… [--dry-run]  Upgrades pipelines made from a sample to its latest version (--dry-run: the changes and the questions; they keep id, name, project and running state (a running one is paused until mark-reviewed), and are marked Not reviewed; restore rolls back)
   pipeline dismiss-update <id>        Hides Update available until the sample has a newer version
   pipeline copy <id> --project <id> [--name "…"] [--dry-run]  A copy with a new id, in that project; arrives stopped (--dry-run: only lists its problems there)
   pipeline versions <id>              Its saved versions (major.minor.build), newest first
@@ -412,6 +413,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       case "remove":
         return { cmd: `${a}.remove`, args: { id: need(c, "id") }, text: (r) => (r.removed ? "Removed." : "Nothing to remove.") };
     }
+    if (a === "pipeline" && b === "mark-reviewed") return { cmd: "pipeline.mark-reviewed", args: { id: need(c, "id") }, text: (r) => (r.resumed ? `${r.id} is marked reviewed and resumed (the upgrade had paused it).` : `${r.id} is marked reviewed: it can be started now.`) };
     if (a === "pipeline" && (b === "start" || b === "stop")) return { cmd: `pipeline.${b}`, args: { id: need(c, "id") }, text: (r) => `${r.id} is ${r.running ? "running" : "stopped"}.${r.resumed ? " (pause lifted)" : ""}` };
     if (a === "pipeline" && b === "focus") {
       const ids = [c, ...rest].filter((x): x is string => !!x);
@@ -598,7 +600,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         cmd: "pipeline.upgrade",
         args: { ids, ...(Object.keys(set).length ? { answers: Object.fromEntries(ids.map((id) => [id, set])) } : {}), dryRun: !!flags["dry-run"] },
         text: (r: any) => {
-          if (!r.dryRun) return r.pipelines.flatMap((p: any) => [`Upgraded ${p.id} to ${p.label}; it is marked Not reviewed${p.stopped ? ", and stopped because of its problems" : ""}. ns pipeline restore ${p.id} <version> rolls it back.`, ...p.problems.map((x: any) => `  ${x.level}: ${x.at ? `${x.at}: ` : ""}${x.message}`)]).join("\n");
+          if (!r.dryRun) return r.pipelines.flatMap((p: any) => [`Upgraded ${p.id} to ${p.label}; it is marked Not reviewed${p.stopped ? ", and stopped because of its problems" : p.paused ? ", and paused until ns pipeline mark-reviewed resumes it" : ""}. ns pipeline restore ${p.id} <version> rolls it back.`, ...p.problems.map((x: any) => `  ${x.level}: ${x.at ? `${x.at}: ` : ""}${x.message}`)]).join("\n");
           return r.pipelines
             .map((p: any) => {
               const out = [`${p.name} (${p.id}): ${p.title} version ${p.from} → ${p.to}`];

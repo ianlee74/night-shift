@@ -512,7 +512,7 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
         </p>
       )}
       <p className="small dim">
-        Then {cartSamples[0]?.title ?? "the first one"} opens on its canvas. Each new pipeline shows <span className="badge warn">Not reviewed</span> in Pipelines and on its canvas until you press <b>Mark reviewed</b> there. It's a reminder: Start still works.
+        Then {cartSamples[0]?.title ?? "the first one"} opens on its canvas. Each new pipeline shows <span className="badge warn">Not reviewed</span> in Pipelines and on its canvas until you press <b>Mark reviewed</b> there. It can't be started until you do.
       </p>
     </>
   );

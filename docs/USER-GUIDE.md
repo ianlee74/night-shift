@@ -91,7 +91,8 @@ live branch is at.
   pipeline while it drains doesn't change them. Other pipelines carry on. It differs from **Stop**:
   Stop holds the items at their next step (except Start now and test items) and is saved in the
   pipeline (and exported and copied with it); Pause lets items finish, is not saved in the pipeline,
-  and **Resume** always works without checking the pipeline first. To hold a pipeline's items too, use
+  and **Resume** works without checking the pipeline first (except while it is **Not reviewed**: see
+  [Sample updates](#sample-updates)). To hold a pipeline's items too, use
   Stop; to stop all AI work at once, use **Pause all**. A paused pipeline's
   **Pause** button turns yellow and reads **Resume** on its canvas, on its Home row and in the
   Pipelines list. A row's dot is green when the pipeline is running, amber when it is paused and red
@@ -240,7 +241,9 @@ same check as `ns programs --fresh`). The three things:
 3. Press **Test item…**, pick the trigger, type a sample **Title** and **Body**, and **Run it**.
    The item runs on its own and stops before every action. On its Work page, read what each step
    did, and press **Let it go on** when an action is right.
-4. Press **Start**. The pipeline now watches its triggers and runs real items.
+4. If it shows **Not reviewed** (a sample, a copy or an upgrade), press **Mark reviewed** once you have
+   been through its steps: until then **Start** is off. Press **Start**. The pipeline now watches its
+   triggers and runs real items.
 5. For extra care, set **Pause before this step** on a step: real items stop there until you let
    them go on. To switch a step off without deleting it, use **Turn off this step** (see
    [Turning a step off](#turning-a-step-off)).
@@ -520,8 +523,12 @@ already saved stays. Errors show in the wizard, which stays open.
 **Not reviewed.** A pipeline added from a sample or copied shows a **Not reviewed** badge on its row
 in Pipelines and Home and in its canvas's top bar, until you press **Mark reviewed** beside the badge
 on the canvas (save your changes first). Saving changes doesn't clear it; only **Mark reviewed** does.
-It is only a reminder: **Start** works either way. Pipelines made empty, imported or designed with
-the Assistant don't get it.
+A pipeline that is Not reviewed can't be started: **Start** stays off (its tooltip says why) until you
+press **Mark reviewed** (or run `ns pipeline mark-reviewed <id>`), and `ns pipeline start` refuses it
+too. Saving a Not reviewed pipeline never turns it on, and a paused one can't be resumed until it is
+reviewed. An upgrade pauses a running pipeline until you press **Mark reviewed**, which resumes it
+(see **Upgrade** below). Pipelines made empty, imported or designed with the
+Assistant don't get it.
 
 **Update available.** A pipeline added from a sample remembers which sample it came from, that
 sample's version and the answers you gave in setup. When a newer version of the sample ships with
@@ -791,10 +798,17 @@ When a newer version of that sample comes with an update of Night Shift:
 
 **Upgrade** (**Review upgrade…**) brings the pipeline itself to the sample's new version:
 
-1. The dialog "Upgrade <pipeline> to version N of its sample" shows **Changes**: a line-by-line
-   difference between the pipeline's YAML now and after the upgrade (the same look as **Versions…**
-   → **View**). **Cancel** leaves everything as it was.
-2. It **keeps** the pipeline's id, name, project, whether it is running and its connections. It
+1. The dialog "Upgrade <pipeline> to version N of its sample" shows **Changes** as a drawing of the
+   pipeline. **After the upgrade** (the default) marks new steps, triggers and lines in green with a
+   **New** tag, and changed ones in amber with a **Changed** tag; **Now** draws the pipeline as it is,
+   with what the upgrade removes in red (dashed, **Removed**). Above the drawing each change is listed
+   in words, for example "Changed step: Summarize: prompt" or "New line: Summarize → Save it". Moving
+   boxes or changing descriptions doesn't count as a change. The drawing opens on the first change;
+   drag it to see the rest. **Expand** makes it bigger and **Hide** folds it away.
+   **The YAML differences** opens the line-by-line difference of the pipeline's YAML (the same look as
+   **Versions…** → **View**). **Cancel** leaves everything as it was.
+2. It **keeps** the pipeline's id, name, project, whether it is running (Started or Stopped) and its
+   connections. It
    **replaces** everything else with the sample's new version: description, triggers, steps, lines,
    retries, limits, requirements and box positions. Your own edits to those are replaced too.
 3. A warning says "You've changed this pipeline since it was made from the sample" when you have
@@ -807,9 +821,13 @@ When a newer version of that sample comes with an update of Night Shift:
    are made. Upgrade never changes a connection's settings or the project's boundary.
 5. **Problems after the upgrade** lists what the pipeline check finds in the result. They don't
    stop you: it is saved with them, and a running pipeline with errors is stopped.
-6. **Upgrade** saves it. A running pipeline keeps running, and items already in it finish on the
-   version they started with. It is marked **Not reviewed** again (go through the changed steps, then
-   **Mark reviewed**), and **Versions…** has a new build with **How** = **Upgraded** and the note
+6. **Upgrade** saves it and marks it **Not reviewed** again: go through the changed steps, then press
+   **Mark reviewed**. A running pipeline is **paused** until then: it takes in nothing new, items
+   already in it finish on the version they started with, its canvas says **Paused until reviewed**
+   (its row in Pipelines and Home too), and **Resume** stays off. **Mark reviewed** resumes it. If you
+   had paused it yourself before the upgrade, it stays paused after **Mark reviewed**; if you stop it
+   meanwhile, it stays stopped. A stopped pipeline can't be started until it is marked reviewed.
+   **Versions…** has a new build and **Versions…** has a new build with **How** = **Upgraded** and the note
    "Upgraded from <sample> version 1 to 2". **Restore…** on the build before it rolls the upgrade
    back, and brings the update notice back too.
 
@@ -3633,6 +3651,7 @@ ns pipeline setup support        # makes the missing GitHub labels, after asking
 ns pipeline check-now support    # check its triggers now
 ns pipeline check-now support --trigger issues   # check one trigger now; its countdown starts again
 ns pipeline test support "A test title" --body "..."
+ns pipeline mark-reviewed support   # after going through its steps: a Not reviewed pipeline can't start
 ns pipeline start support
 ns pipeline pause support        # takes in nothing new; items already in it finish
 ns pipeline resume support

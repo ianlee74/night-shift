@@ -271,11 +271,20 @@ describe("example.add", () => {
     await t.call("example.add", { id: "folder-summarizer", answers: { folder: t.watched }, project: "p" });
     expect(t.s.getConfig("pipeline", "folder-summarizer")).toMatchObject({ running: false, unreviewed: true });
     expect((await t.call("pipeline.overview", {})).find((r: { id: string }) => r.id === "folder-summarizer")).toMatchObject({ unreviewed: true });
+    // It can't start until it is marked reviewed.
+    await expect(t.call("pipeline.start", { id: "folder-summarizer" })).rejects.toThrow(/Not reviewed/);
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.running).toBe(false);
+    // Nor does a save turn it on.
+    await t.call("pipeline.put", { config: { ...t.s.getConfig("pipeline", "folder-summarizer")!, running: true } });
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.running).toBe(false);
     // A save keeps it: only Mark reviewed clears it.
     const before = t.s.getConfig("pipeline", "folder-summarizer")!;
     await t.call("pipeline.put", { config: { ...before, unreviewed: undefined, name: "Renamed" } });
     expect(t.s.getConfig("pipeline", "folder-summarizer")!.unreviewed).toBe(true);
     await t.call("pipeline.mark-reviewed", { id: "folder-summarizer" });
+    await t.call("pipeline.start", { id: "folder-summarizer" });
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.running).toBe(true);
+    await t.call("pipeline.stop", { id: "folder-summarizer" });
     // A stale draft saved afterwards doesn't bring it back.
     await t.call("pipeline.put", { config: before });
     expect(t.s.getConfig("pipeline", "folder-summarizer")!.unreviewed).toBeUndefined();

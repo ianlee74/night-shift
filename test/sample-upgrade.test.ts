@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setSamplesForTest } from "../src/core/samples.js";
 import { disposeHarness } from "./helpers/e2e-harness.js";
 import { nextVersions, sampleHost } from "./helpers/sample-host.js";
+import { diffPipelines, pipelineOf } from "../src/renderer/pages/pipeline/upgrade-diff.js";
 
 /** Upgrading a pipeline to the sample's new version, and starting a new one from it (#315). */
 
@@ -58,6 +59,40 @@ describe("pipeline.upgrade", () => {
     expect((await t.call("pipeline.upgrade", { ids: ["sdlc-intent"], dryRun: true })).pipelines[0].edited).toBe(false);
   });
 
+  it("a pipeline the owner paused stays paused after the upgrade and after Mark reviewed", async () => {
+    const t = await added();
+    const { unreviewed: _u, ...reviewed } = t.s.getConfig("pipeline", "folder-summarizer")!;
+    t.s.putConfig("pipeline", { ...reviewed, running: true });
+    await t.call("pipeline.pause", { id: "folder-summarizer" });
+    setSamplesForTest(v2());
+    const r = await t.call("pipeline.upgrade", { ids: ["folder-summarizer"] });
+    expect(r.pipelines[0].paused).toBeUndefined();
+    expect(await t.call("pipeline.mark-reviewed", { id: "folder-summarizer" })).not.toHaveProperty("resumed");
+    expect(t.e.pausedPipelines).toContain("folder-summarizer");
+  });
+
+  it("stopping a pipeline the upgrade paused makes Mark reviewed leave it alone", async () => {
+    const t = await added();
+    const { unreviewed: _u, ...reviewed } = t.s.getConfig("pipeline", "folder-summarizer")!;
+    t.s.putConfig("pipeline", { ...reviewed, running: true });
+    setSamplesForTest(v2());
+    await t.call("pipeline.upgrade", { ids: ["folder-summarizer"] });
+    await t.call("pipeline.stop", { id: "folder-summarizer" });
+    expect(await t.call("pipeline.mark-reviewed", { id: "folder-summarizer" })).not.toHaveProperty("resumed");
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.running).toBe(false);
+  });
+
+  it("the dialog's drawing: a dry run's before and after differ only in the changed step", async () => {
+    const t = await added();
+    setSamplesForTest(v2());
+    const plan = (await t.call("pipeline.upgrade", { ids: ["folder-summarizer"], dryRun: true })).pipelines[0];
+    const d = diffPipelines(pipelineOf(plan.before)!, pipelineOf(plan.after)!);
+    expect(d.changes).toHaveLength(1);
+    expect(d.changes[0]).toMatchObject({ mark: "changed", text: expect.stringMatching(/^Changed step: .+: prompt$/) });
+    expect(Object.values(d.after.boxes)).toEqual(["changed"]);
+    expect(d.after.edges).toEqual({});
+  });
+
   it("applies: keeps id, name, project and running, marks it not reviewed, and saves an Upgraded build", async () => {
     const t = await added();
     const p = t.s.getConfig("pipeline", "folder-summarizer")!;
@@ -70,6 +105,13 @@ describe("pipeline.upgrade", () => {
     const now = t.s.getConfig("pipeline", "folder-summarizer")!;
     expect(now).toMatchObject({ id: "folder-summarizer", name: "My summaries", project: "p", running: true, unreviewed: true });
     expect(now.origin).toMatchObject({ sample: "folder-summarizer", version: 2, answers: { folder: t.watched } });
+    // Running, so it is paused until it is reviewed; Resume waits for Mark reviewed, which resumes it.
+    expect(r.pipelines[0].paused).toBe(true);
+    expect(t.e.pausedPipelines).toContain("folder-summarizer");
+    await expect(t.call("pipeline.resume", { id: "folder-summarizer" })).rejects.toThrow(/Not reviewed.*which resumes it/);
+    expect(await t.call("pipeline.mark-reviewed", { id: "folder-summarizer" })).toMatchObject({ resumed: true });
+    expect(t.e.pausedPipelines).not.toContain("folder-summarizer");
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.running).toBe(true);
     expect(promptOf(now)).toContain("three bullet points");
     const rows = await builds(t, "folder-summarizer");
     expect(rows[0]).toMatchObject({ source: "upgrade", note: "Upgraded from Folder summarizer version 1 to 2", label: r.pipelines[0].label });

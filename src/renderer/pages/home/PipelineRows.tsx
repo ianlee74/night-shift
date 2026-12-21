@@ -33,6 +33,8 @@ export interface OverviewRow {
   update?: SampleUpdate;
   /** Paused on its own (not Start/Stop). */
   paused?: boolean;
+  /** Paused by an upgrade until it is marked reviewed. */
+  pausedForReview?: boolean;
   /** What holds it (`focus`: not in this session's `ns run --only`); absent from older engines. */
   heldBy?: "all" | "project" | "pipeline" | "focus" | null;
   steps: number;
@@ -69,7 +71,7 @@ function trendTitle(t: TrendInfo, tr: { current: TrendSide; previous: TrendSide 
 
 const focusHeld = (r: OverviewRow) => r.heldBy === "focus" && !r.paused;
 const stateOf = (r: OverviewRow): "paused" | "running" | "stopped" => (r.paused || focusHeld(r) ? "paused" : r.running ? "running" : "stopped");
-const stateLabel = (r: OverviewRow) => (focusHeld(r) ? "Held (ns run --only)" : r.paused ? (r.running ? "Paused" : "Paused (stopped)") : r.running ? "Running" : "Stopped");
+const stateLabel = (r: OverviewRow) => (focusHeld(r) ? "Held (ns run --only)" : r.paused ? (r.running ? (r.pausedForReview ? "Paused until reviewed" : "Paused") : "Paused (stopped)") : r.running ? "Running" : "Stopped");
 
 export function PipelineRows({ bulk = false, activeOnly: onlyActive = false }: { bulk?: boolean; activeOnly?: boolean } = {}) {
   const rows = useCall<OverviewRow[]>("pipeline.overview", {}, ["work.changed", "needs.changed", "config.changed", "app.ready", "app.paused"], 30_000);
@@ -266,8 +268,8 @@ export function PipelineRows({ bulk = false, activeOnly: onlyActive = false }: {
             <td className="ov-act" onClick={(e) => e.stopPropagation()}>
               <button
                 className={r.running ? "" : "primary"}
-                disabled={toggle.busy || (!r.running && r.errors > 0)}
-                title={!r.running && r.errors > 0 ? "Fix its problems first (open it to see them)." : r.running ? "Stop: nothing new comes in; items wait where they are." : "Start: watch its triggers and run its items."}
+                disabled={toggle.busy || (!r.running && (r.errors > 0 || !!r.unreviewed))}
+                title={!r.running && r.unreviewed ? "Not reviewed: open it, go through every step and press Mark reviewed before you start it." : !r.running && r.errors > 0 ? "Fix its problems first (open it to see them)." : r.running ? "Stop: nothing new comes in; items wait where they are." : "Start: watch its triggers and run its items."}
                 data-testid={`ov-toggle-${r.id}`}
                 onClick={() => setRunning(r.id, !r.running)}
               >
@@ -280,8 +282,8 @@ export function PipelineRows({ bulk = false, activeOnly: onlyActive = false }: {
               ) : (
               <button
                 className={r.paused ? "pause on" : ""}
-                disabled={toggle.busy || (!r.running && !r.paused)}
-                title={!r.running && !r.paused ? "Start it first: a stopped pipeline has nothing to pause." : r.paused ? "Resume: check its triggers and take in new work again." : "Pause: take in nothing new. Items already in it run through to the end. To hold them too, use Stop."}
+                disabled={toggle.busy || (!r.running && !r.paused) || (r.paused && !!r.unreviewed)}
+                title={!r.running && !r.paused ? "Start it first: a stopped pipeline has nothing to pause." : r.paused && r.unreviewed ? (r.pausedForReview ? "Paused until it is reviewed: open it, go through every step and press Mark reviewed, which resumes it." : "Not reviewed: open it, go through every step and press Mark reviewed before you resume it.") : r.paused ? "Resume: check its triggers and take in new work again." : "Pause: take in nothing new. Items already in it run through to the end. To hold them too, use Stop."}
                 data-testid={`ov-pause-${r.id}`}
                 onClick={() => setPaused(r.id, !r.paused)}
               >

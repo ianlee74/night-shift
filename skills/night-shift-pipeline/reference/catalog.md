@@ -37,7 +37,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `description` (Description; text (can be long)): (no description)
 - `project` (Project; text): The project it belongs to. Every pipeline has one; left out of a file, the import says which (ns pipeline import --project).
 - `running` (Running; true or false; default `false`): (no description)
-- `unreviewed` (Unreviewed; true or false): Added from a sample or copied, and nobody has marked it reviewed yet: Pipelines and its canvas say Not reviewed until Mark reviewed. Only a reminder; it can still start.
+- `unreviewed` (Unreviewed; true or false): Added from a sample or copied, and nobody has marked it reviewed yet: Pipelines and its canvas say Not reviewed until Mark reviewed. It can't be started until it is marked reviewed (one already running keeps running).
 - `origin` (Origin; object): The sample it was added from, the sample's version then, and the answers given in setup. Set by Night Shift: Pipelines shows Update available when a newer version ships.
   - `sample` (Sample; text; required): The sample's id.
   - `version` (Version; whole number, at least 1; required): The sample's version when this was added or last upgraded.

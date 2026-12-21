@@ -290,7 +290,7 @@ export const PipelineConfig = z
     unreviewed: z
       .literal(true)
       .optional()
-      .describe("Added from a sample or copied, and nobody has marked it reviewed yet: Pipelines and its canvas say Not reviewed until Mark reviewed. Only a reminder; it can still start."),
+      .describe("Added from a sample or copied, and nobody has marked it reviewed yet: Pipelines and its canvas say Not reviewed until Mark reviewed. It can't be started until it is marked reviewed (one already running keeps running)."),
     origin: z
       .object({
         sample: z.string().min(1).describe("The sample's id."),

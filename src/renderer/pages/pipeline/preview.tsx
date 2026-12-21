@@ -6,6 +6,7 @@ import { heightOf, W } from "./geometry";
 import { autoArrange } from "./layout";
 import { clampPan, pannable, previewScale, type PreviewView } from "./preview-pan";
 import { outputsOf, subsOf, type Pipeline, type Problem } from "./types";
+import type { Marks } from "./upgrade-diff";
 
 /** New pipeline's small drawing of what will be made, and the helpers that make a file drawable. */
 
@@ -51,7 +52,7 @@ const KEY_STEP = 40;
  * to read; it can be expanded or hidden, dragged (or moved with the arrow keys) when it overflows, and
  * hovering a box shows its description.
  */
-export function Preview({ pipeline, empty, problems, minScale = 0, title = "Preview" }: { pipeline: Pipeline | null; empty?: ReactNode; problems?: Problem[]; minScale?: number; title?: string | null }) {
+export function Preview({ pipeline, empty, problems, minScale = 0, title = "Preview", marks, tools, focus }: { pipeline: Pipeline | null; empty?: ReactNode; problems?: Problem[]; minScale?: number; title?: string | null; marks?: Marks; tools?: ReactNode; focus?: string }) {
   const [view, setView] = useState<PreviewView>("fit");
   const box = useRef<HTMLDivElement>(null);
   const [avail, setAvail] = useState(420);
@@ -74,10 +75,12 @@ export function Preview({ pipeline, empty, problems, minScale = 0, title = "Prev
   const boxH = Math.min(drawing.h, MAX_BOX_H);
   const view_ = { w: avail, h: boxH };
   const can = !!pipeline && pannable(view_, drawing);
-  // A new pipeline, view or width starts at the top left.
+  // A new pipeline, view or width starts at the top left, or with the `focus` box in the middle.
+  const at = focus ? [...(pipeline?.triggers ?? []), ...(pipeline?.steps ?? []), ...(pipeline ? subsOf(pipeline) : [])].find((b) => b.id === focus) : undefined;
   useEffect(() => {
-    setPan({ x: 0, y: 0 });
-  }, [pipeline?.id, content.w, content.h, view, avail]);
+    setPan(at ? clampPan({ x: view_.w / 2 - ((at.x ?? 0) + W / 2) * scale, y: view_.h / 2 - ((at.y ?? 0) + 40) * scale }, view_, drawing) : { x: 0, y: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pipeline?.id, focus, content.w, content.h, view, avail]);
   const move = (x: number, y: number) => setPan(clampPan({ x, y }, view_, drawing));
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
     // A drag anywhere, boxes included, pans; the canvas underneath never sees it.
@@ -111,6 +114,7 @@ export function Preview({ pipeline, empty, problems, minScale = 0, title = "Prev
     <div className={cls("np-pv", view)} data-testid="new-preview">
       <div className="row">
         {title !== null && <h3 style={{ margin: 0 }}>{title}</h3>}
+        {tools}
         <span className="grow" />
         {pipeline && view !== "hidden" && (
           <button className="ghost" onClick={() => setView(view === "wide" ? "fit" : "wide")}>
@@ -139,7 +143,7 @@ export function Preview({ pipeline, empty, problems, minScale = 0, title = "Prev
             onKeyDown={onKey}
           >
             <div style={{ width: size.w, height: size.h, transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`, transformOrigin: "0 0" }}>
-              <GraphCanvas pipeline={pipeline} mode="live" sel={null} onSelect={() => {}} />
+              <GraphCanvas pipeline={pipeline} mode="live" sel={null} onSelect={() => {}} marks={marks} />
             </div>
           </div>
         ) : (

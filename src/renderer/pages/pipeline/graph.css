@@ -691,3 +691,83 @@
   background: none;
   cursor: pointer;
 }
+
+/* Upgrade review: what an upgrade adds, changes and removes. A word on the box says it too. */
+.gc-box.diff-added {
+  border: 2px solid var(--ok);
+  background: color-mix(in srgb, var(--ok-bg) 70%, var(--panel));
+}
+.gc-box.diff-changed {
+  border: 2px solid var(--warn-text);
+  background: color-mix(in srgb, var(--warn-bg) 70%, var(--panel));
+}
+.gc-box.diff-removed {
+  border: 2px dashed var(--bad);
+  background: color-mix(in srgb, var(--bad-bg) 70%, var(--panel));
+}
+.gc-box.diff-removed .gc-title {
+  text-decoration: line-through;
+}
+.gc-diff {
+  position: absolute;
+  top: -9px;
+  left: 8px;
+  padding: 0 5px;
+  border-radius: 7px;
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--bg, #111);
+  z-index: 1;
+}
+.gc-diff.added {
+  background: var(--ok);
+}
+.gc-diff.changed {
+  background: var(--warn-text);
+}
+.gc-diff.removed {
+  background: var(--bad);
+}
+.gc-wire.diff-added {
+  stroke: var(--ok);
+  stroke-width: 2.5;
+  opacity: 1;
+}
+.gc-wire.diff-removed {
+  stroke: var(--bad);
+  stroke-width: 2.5;
+  stroke-dasharray: 6 4;
+  opacity: 1;
+}
+/* The upgrade review's legend. */
+.up-legend {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.up-legend .sw {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.up-changes {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+.up-changes li {
+  margin: 2px 0;
+}
+.up-changes .tag {
+  display: inline-block;
+  min-width: 64px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+}

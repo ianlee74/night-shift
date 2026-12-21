@@ -46,12 +46,12 @@ shows as ready. If it doesn't, sign in to Claude Code, then press **Check again*
 4. It asks one question, **Folder to watch**. Choose your practice folder, then **Next: review**.
 5. Read the review, then press **Create 1 pipeline, stopped**. Night Shift makes your first project,
    **My pipelines**, and adds the pipeline to it. A new pipeline always arrives **Stopped**, so
-   nothing runs yet. It also shows **Not reviewed** until you press **Mark reviewed** on its canvas;
-   that's only a reminder.
+   nothing runs yet. It also shows **Not reviewed**: look over its steps on its canvas, then press
+   **Mark reviewed** beside the badge. It can't be started until you do.
 
 ## 6. Start it
 
-Press **Start**. (To look first, press **Test item…** and read how it goes. It stops before anything
+Press **Start** (it stays off until you have pressed **Mark reviewed**). (To look first, press **Test item…** and read how it goes. It stops before anything
 is written. See [A safe way to bring a pipeline up](USER-GUIDE.md#a-safe-way-to-bring-a-pipeline-up).)
 
 ## 7. See the result
