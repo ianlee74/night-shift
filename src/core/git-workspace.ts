@@ -81,16 +81,38 @@ export function branchName(prefix: string, id: number, title: string): string {
   return b;
 }
 
+/** Whether a worktree is checked out at dir: a folder alone isn't one (a process can write into a removed worktree's place). */
+export function hasWorktree(dir: string): boolean {
+  return fs.existsSync(path.join(dir, ".git"));
+}
+
+/** Clears what is left at a removed worktree's place, so a worktree can be made there again. */
+async function clearLeftover(checkout: string, dir: string) {
+  if (!fs.existsSync(dir) || hasWorktree(dir) || path.resolve(dir) === path.resolve(checkout)) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch (e) {
+    throw new Error(`Couldn't clear ${dir}, left where a worktree was removed (something may still be using it): ${(e as Error).message}`);
+  }
+  await run("git", ["-C", checkout, "worktree", "prune"]);
+}
+
 /** Makes (or reuses) the item's worktree. */
 export async function prepareGitWorkspace(o: { info: RepoInfo; root: string; branch: string; existing: boolean; shared?: { local: string }; dir?: string }): Promise<GitWorkspace> {
   if (!o.info.path) throw new Error(`Set where ${o.info.repo} is checked out on this computer: its local checkout, on the repo in Projects → Settings`);
   const dir = o.dir ?? path.join(o.root, repoDirName(o.info.repo));
   if (o.shared) {
-    if (!fs.existsSync(dir)) await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, remoteBranch: o.branch, localBranch: o.shared.local });
+    if (!hasWorktree(dir)) {
+      await clearLeftover(o.info.path, dir);
+      await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, remoteBranch: o.branch, localBranch: o.shared.local });
+    }
     const start = (await git(dir, ["rev-parse", "HEAD"])).trim();
     return { repo: o.info.repo, branch: o.branch, base: o.info.defaultBranch, dir, checkout: o.info.path, shared: true, local: o.shared.local, start };
   }
-  if (!fs.existsSync(dir)) await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, ...(o.existing ? { branch: o.branch } : { newBranch: o.branch }) });
+  if (!hasWorktree(dir)) {
+    await clearLeftover(o.info.path, dir);
+    await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, ...(o.existing ? { branch: o.branch } : { newBranch: o.branch }) });
+  }
   return { repo: o.info.repo, branch: o.branch, base: o.info.defaultBranch, dir, checkout: o.info.path };
 }
 
@@ -242,6 +264,9 @@ export async function revertPushed(o: { checkout: string; root: string; branch: 
 }
 
 export async function removeGitWorkspace(ws: GitWorkspace) {
-  if (!fs.existsSync(ws.dir)) return { removed: true };
+  if (!hasWorktree(ws.dir)) {
+    await clearLeftover(ws.checkout, ws.dir);
+    return { removed: true };
+  }
   return removeWorktree(ws.checkout, ws.dir);
 }

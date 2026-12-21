@@ -589,6 +589,32 @@ describe("a project's workspace in the engine", () => {
     expect(t.s.listWork({ pipeline: "next" })).toHaveLength(2);
   });
 
+  it("opens issues from a list field: each part as JSON text, or plain text with its title on the first line", async () => {
+    const t = await setup();
+    await t.call("pipeline.put", {
+      config: PipelineConfig.parse({
+        id: "split",
+        name: "split",
+        project: "hl",
+        running: true,
+        retries: [],
+        triggers: [{ id: "in", kind: "connector", connector: "github", query: { label: "ready" }, intervalSec: 3600 }],
+        steps: [{ id: "make", name: "Make", kind: "action", connector: "github", tool: "create_issues", input: { repo: "org/app", issues: "{{parts}}" } }],
+        edges: [{ from: "in", to: "make" }],
+      }),
+    });
+    // A `list` field holds text only, so an AI that writes {title, body} parts writes them as JSON text.
+    t.e.testItem("split", undefined, { title: "Big one", fields: { parts: [JSON.stringify({ title: "Part A", body: "Split from #1.\n\na" }), "Part B\n\nbody b"] } });
+    await t.settle();
+    t.e.release({ pipeline: "split", step: "make" });
+    await t.settle();
+    const made = [...gh.issues.values()].filter((i) => i.title.startsWith("Part "));
+    expect(made.map((i) => [i.title, i.body])).toEqual([
+      ["Part A", "Split from #1.\n\na"],
+      ["Part B", "body b"],
+    ]);
+  });
+
   it("closes the issues it opened when one of several fails", async () => {
     const g = github.create({
       id: "github",
@@ -650,6 +676,30 @@ describe("a project's workspace in the engine", () => {
     expect(git(t.checkout, "show", "origin/sdlc/issue-9:fix.txt")).toBe("fix");
     // It made the branch this time, so it's the one cancelling would delete.
     expect(t.e.undoPlan(b).undo).toMatchObject([{ role: "branch" }]);
+  });
+
+  it("makes a released shared worktree again on Retry from, when a folder was left at its place", async () => {
+    const t = await setup();
+    await sharedLine(t, "s", [
+      { id: "build", name: "Build", kind: "build" },
+      { id: "push", name: "Push", kind: "action", function: "git-push" },
+      { id: "check", name: "Check", kind: "ask", question: "OK?", outputs: ["ok"] },
+    ]);
+    const a = t.e.testItem("s", undefined, { title: "Left over", data: { number: 11 } });
+    await t.settle();
+    await releaseAll(t, "s", ["push"]);
+    const made = () => t.s.timeline(a).filter((e: any) => e.text.startsWith("Build: made a worktree for sdlc/issue-11 at "));
+    const dir = made()[0]!.text.replace(/^Build: made a worktree for sdlc\/issue-11 at /, "").replace(/ \(a shared branch.*$/, "");
+    expect(fs.existsSync(path.join(dir, ".git"))).toBe(false);
+    // Something still running wrote into the place after the push let the worktree go.
+    fs.mkdirSync(path.join(dir, "ai-work", "native-density"), { recursive: true });
+    t.e.retryFrom(a, { step: "build" });
+    await t.settle();
+    await releaseAll(t, "s", ["push"]);
+    expect(made()).toHaveLength(2);
+    git(t.checkout, "fetch", "-q", "origin");
+    // The second build worked on the branch as pushed, not in an empty folder.
+    expect(git(t.checkout, "show", "origin/sdlc/issue-11:fix.txt")).toBe("fix\nfix");
   });
 
   it("lets the same item take its shared branch again after a push, and deletes it on cancel while nobody else pushed", async () => {

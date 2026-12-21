@@ -10,7 +10,7 @@ import { AiGateway, ProviderBlocked, type CallMeta, type RouteReq } from "./ai.j
 import { BRIDGE_SERVER, Bridges, type OwnTools } from "./bridge.js";
 import type { BridgeTool } from "../bridge/mcp.js";
 import { runSandboxed } from "./sandbox.js";
-import { aheadOfBase, branchFromTemplate, commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, prepareGitWorkspace, pushBranch, remoteHead, removeGitWorkspace, revertPushed, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
+import { aheadOfBase, branchFromTemplate, commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, hasWorktree, prepareGitWorkspace, pushBranch, remoteHead, removeGitWorkspace, revertPushed, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
 import { refStringMatches } from "../shared/reference.js";
 import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
 import type { ProjectConfig, RepoAccess } from "./config.js";
@@ -1002,12 +1002,12 @@ ${shape}`,
     const want = (git?.repo ?? project?.workspace?.repos[0]?.repo)?.toLowerCase();
     const shared = (s: Step) => {
       const x = this.state(w.id, s.id).get<GitWorkspace>("ws");
-      return !!x && (want!.includes("/") ? x.repo.toLowerCase() === want : x.repo.toLowerCase().endsWith(`/${want}`)) && fs.existsSync(x.dir);
+      return !!x && (want!.includes("/") ? x.repo.toLowerCase() === want : x.repo.toLowerCase().endsWith(`/${want}`)) && hasWorktree(x.dir);
     };
     const owner = git && want && !st.get<GitWorkspace>("ws") ? (this.graphOf(w)?.steps.find((s) => s.id !== step.id && shared(s))?.id ?? step.id) : step.id;
     const ost = this.state(w.id, owner);
     // Or one an earlier step added with add_repo, which is on the item's own branch already.
-    const added = git && want && owner === step.id && !git.branch && !st.get<GitWorkspace>("ws") ? this.extraTrees(w.id).find((x) => (want.includes("/") ? x.repo.toLowerCase() === want : x.repo.toLowerCase().endsWith(`/${want}`)) && fs.existsSync(x.dir)) : undefined;
+    const added = git && want && owner === step.id && !git.branch && !st.get<GitWorkspace>("ws") ? this.extraTrees(w.id).find((x) => (want.includes("/") ? x.repo.toLowerCase() === want : x.repo.toLowerCase().endsWith(`/${want}`)) && hasWorktree(x.dir)) : undefined;
     if (added) st.set("ws", added);
     const reads = step.workspace?.type === "repo" ? step.workspace : undefined;
     let readRepo: string | undefined;
@@ -1022,7 +1022,7 @@ ${shape}`,
       this.store.event(w.id, "log", `${step.name}: reading the checkout of ${info.repo} at ${cwd} (read only)`);
     } else if (git) {
       ws = ost.get<GitWorkspace>("ws");
-      if (!ws || !fs.existsSync(ws.dir)) {
+      if (!ws || !hasWorktree(ws.dir)) {
         const all = (await this.gateway.callAsOwner(git.connector, "repos", {}, w.id, w.pipeline, sr)) as RepoInfo[];
         const info = pickRepo(all, git.repo);
         needAccess(project, git.connector, info.repo, "branch", "work in a worktree of it");
@@ -1037,7 +1037,7 @@ ${shape}`,
           const holder =
             taking !== undefined && taking !== w.id
               ? { workId: taking, title: this.store.work(taking)?.title ?? "" }
-              : this.openWorktrees().find((x) => x.workId !== w.id && !["done", "failed", "cancelled"].includes(x.stage) && x.repo.toLowerCase() === info.repo.toLowerCase() && x.branch === named);
+              : this.openWorktrees().find((x) => x.workId !== w.id && hasWorktree(x.dir) && !["done", "failed", "cancelled"].includes(x.stage) && x.repo.toLowerCase() === info.repo.toLowerCase() && x.branch === named);
           if (holder) return { kind: "wait", sec: 60, reason: `Waiting for ${named}: item #${holder.workId} (${holder.title}) is working on it.` };
           leaseKey = key;
         }
@@ -1048,7 +1048,7 @@ ${shape}`,
         if (max && !ws) {
           making = this.makingWorktrees.get(project!.id) ?? new Set();
           // Counted by item: one that changes several repos has a worktree of each.
-          const open = new Set([...this.openWorktrees(project!.id).map((x) => x.workId), ...[...making].map((x) => Number(x.split(":")[0]))].filter((x) => x !== w.id)).size;
+          const open = new Set([...this.openWorktrees(project!.id).filter((x) => hasWorktree(x.dir)).map((x) => x.workId), ...[...making].map((x) => Number(x.split(":")[0]))].filter((x) => x !== w.id)).size;
           if (open >= max) return { kind: "wait", sec: 60, reason: `Waiting for a worktree: ${open} are open in ${project!.name}, its most at once.` };
           // Held until it's saved, so steps starting together count each other.
           making.add(slot);
@@ -1158,7 +1158,7 @@ ${shape}`,
     const fields: Record<string, unknown> = { result: said, ...wrote, session: r.sessionId ?? null, workspace: cwd, ...(readRepo ? { repo: readRepo, scratch: root } : {}) };
     if (ws) {
       // The repo it started in, then the others it added: what's left is committed in each, and a change in any counts.
-      const trees = [ws, ...this.extraTrees(w.id).filter((x) => x.dir !== ws!.dir && fs.existsSync(x.dir))];
+      const trees = [ws, ...this.extraTrees(w.id).filter((x) => x.dir !== ws!.dir && hasWorktree(x.dir))];
       const did = [];
       for (const t of trees) did.push({ t, ...(await commitLeftovers(t, `${w.title} (#${w.id})`)) });
       const stuck = did.filter((x) => x.conflicts.length);
@@ -1313,7 +1313,7 @@ ${shape}`,
     if (!others.length) return null;
     const is = (o: OtherRepo) => (x: GitWorkspace) => x.repo.toLowerCase() === o.repo.toLowerCase() && (!x.connector || x.connector === o.connector);
     // One the item has already, added or another step's own, stays where it is.
-    const steps = (this.graphOf(w)?.steps ?? []).map((s) => this.state(w.id, s.id).get<GitWorkspace>("ws")).filter((x): x is GitWorkspace => !!x && fs.existsSync(x.dir));
+    const steps = (this.graphOf(w)?.steps ?? []).map((s) => this.state(w.id, s.id).get<GitWorkspace>("ws")).filter((x): x is GitWorkspace => !!x && hasWorktree(x.dir));
     const find = (o: OtherRepo) => this.extraTrees(w.id).find(is(o)) ?? steps.find(is(o));
     for (const o of others) o.dir = find(o)?.dir ?? o.dir;
     const have: GitWorkspace[] = [];
@@ -1359,7 +1359,7 @@ ${shape}`,
     const mine = before.catch(() => {}).then(async () => {
       signal.throwIfAborted();
       let t = find();
-      if (!t || !fs.existsSync(t.dir)) {
+      if (!t || !hasWorktree(t.dir)) {
         needAccess(project, o.connector, o.repo, "pr", "change it as part of other work");
         const all = (await this.gateway.callAsOwner(o.connector, "repos", {}, w.id, w.pipeline, sr)) as RepoInfo[];
         const info = all.find((x) => x.repo.toLowerCase() === o.repo.toLowerCase());
@@ -1785,7 +1785,7 @@ ${shape}`,
     const builds = g.steps.filter((s) => s.kind === "build" && (s.workspace?.type === "git" || s.mode === "agent") && (!from || s.id === from));
     // The worktree that's still there wins: a shared branch's earlier worktrees are removed after each push.
     const made = builds.map((s) => ({ s, ws: this.state(w.id, s.id).get<GitWorkspace>("ws") })).filter((x) => x.ws);
-    const pick = made.find((x) => fs.existsSync(x.ws!.dir)) ?? made[0];
+    const pick = made.find((x) => hasWorktree(x.ws!.dir)) ?? made[0];
     const ws = pick?.ws;
     const holder = pick?.s;
     const conn = ws && holder ? { connector: ws.connector ?? (holder.workspace as { connector: string } | undefined)?.connector } : undefined;
@@ -1795,7 +1795,7 @@ ${shape}`,
     const some: typeof all = [];
     for (const x of all) {
       // One made again only when a step needs it: there's nothing in it to push.
-      if (x.t !== ws && !fs.existsSync(x.t.dir)) continue;
+      if (x.t !== ws && !hasWorktree(x.t.dir)) continue;
       const ahead = await aheadOfBase(x.t);
       if (ahead !== 0) some.push(x);
     }
@@ -3476,9 +3476,9 @@ ${shape}`,
     const rows = this.d.db.prepare("SELECT worker AS step FROM item_state WHERE work_id = ? AND key = 'ws'").all(id) as { step: string }[];
     for (const r of rows) {
       const ws = this.state(id, r.step).get<GitWorkspace>("ws");
-      if (ws && !fs.existsSync(ws.dir) && !ws.pushed) problems.push({ level: "warning", message: `The worktree of ${r.step} is gone and wasn't pushed: the work in it is lost.` });
+      if (ws && !hasWorktree(ws.dir) && !ws.pushed) problems.push({ level: "warning", message: `The worktree of ${r.step} is gone and wasn't pushed: the work in it is lost.` });
     }
-    for (const x of this.extraTrees(id)) if (!fs.existsSync(x.dir) && !x.pushed) problems.push({ level: "warning", message: `The worktree of ${x.repo} is gone and wasn't pushed: the work in it is lost.` });
+    for (const x of this.extraTrees(id)) if (!hasWorktree(x.dir) && !x.pushed) problems.push({ level: "warning", message: `The worktree of ${x.repo} is gone and wasn't pushed: the work in it is lost.` });
     return { pinned: w.graph_version, current, pinnedLabel: this.runs.labelOf(w.pipeline, w.graph_version), currentLabel: this.runs.labelOf(w.pipeline, current), at, steps, problems };
   }
 
