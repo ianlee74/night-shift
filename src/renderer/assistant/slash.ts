@@ -68,7 +68,7 @@ export const COMMANDS: SlashCommand[] = [
     name: "cancel",
     usage: "/cancel [work id]",
     summary: "Cancels a work item: undo it, or undo it and run it again.",
-    detail: "Without an id it cancels the work item open in Work. It shows what will be undone and offers Cancel and undo, Cancel and run again (undo, then start it over as a new item with the pipeline as it is now) or Keep it. Esc keeps it. Ctrl+Enter picks neither: both choices undo work, so you click one.",
+    detail: "Without an id it cancels the work item open in Work. It shows what will be undone and offers Cancel and undo (its pipeline won't take it in again, but another pipeline can), Cancel and run again (undo, then start it over as a new item in the same pipeline, as it is now; off while that pipeline is paused) or Keep it, with a line on what each does. Esc keeps it. Ctrl+Enter picks neither: both choices undo work, so you click one.",
     group: "Do",
   },
   {

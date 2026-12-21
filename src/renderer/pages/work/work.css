@@ -535,3 +535,12 @@
   gap: 6px;
   margin: 4px 0;
 }
+
+/* What each Cancel choice does (Work's Cancel dialog and the Assistant's cancel card). */
+.cancel-help {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+.cancel-help li {
+  margin: 2px 0;
+}
