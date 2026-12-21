@@ -31,6 +31,7 @@ describe("the update notice's texts", () => {
 
   it("says what was upgraded, and what was stopped", () => {
     expect(upgradedText(1, 0)).toBe("Upgraded to the latest version of the sample. It's marked Not reviewed; Versions… can roll it back.");
+    expect(upgradedText(1, 0, 1)).toBe("Upgraded to the latest version of the sample. It's marked Not reviewed; Versions… can roll it back. It's paused until marked reviewed; Mark reviewed resumes it.");
     expect(upgradedText(3, 1)).toMatch(/^Upgraded 3 pipelines .*They're marked Not reviewed.* It has problems to fix, so it was stopped\.$/);
   });
 

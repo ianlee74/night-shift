@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Err, Field, Modal } from "../../components";
 import { call, useAction } from "../../lib";
 import { lineDiff } from "../../../shared/diff";
 import type { SampleInput } from "../../../shared/samples";
 import type { Problem } from "./types";
+import { arranged, Preview } from "./preview";
+import { diffPipelines, pipelineOf, type Mark } from "./upgrade-diff";
 import { trimDiff, upgradedText } from "./sample-update";
 
 /** What pipeline.upgrade's dry run says about one pipeline. */
@@ -37,7 +39,8 @@ interface Props {
 }
 
 /**
- * Upgrade to the sample's latest version: the changes (a diff of the pipeline's YAML), what has to be
+ * Upgrade to the sample's latest version: the changes (drawn before and after, listed in words, and the
+ * YAML difference one click away), what has to be
  * answered, the problems it would have, then Upgrade. The dry run is run again whenever an answer changes.
  */
 export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Props) {
@@ -74,8 +77,8 @@ export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Prop
 
   const apply = () =>
     void act
-      .run(() => call<{ pipelines: { id: string; stopped: boolean }[] }>("pipeline.upgrade", { ids, answers: extra }))
-      .then((r) => r && onDone(upgradedText(r.pipelines.length, r.pipelines.filter((x) => x.stopped).length)));
+      .run(() => call<{ pipelines: { id: string; stopped: boolean; paused?: boolean }[] }>("pipeline.upgrade", { ids, answers: extra }))
+      .then((r) => r && onDone(upgradedText(r.pipelines.length, r.pipelines.filter((x) => x.stopped).length, r.pipelines.filter((x) => x.paused).length)));
 
   return (
     <Modal title={title} onClose={onClose} wide>
@@ -130,8 +133,6 @@ export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Prop
 }
 
 function Plan({ p, extra, setAnswer }: { p: UpgradePlan; extra: Record<string, string>; setAnswer(k: string, v: string): void }) {
-  const diff = trimDiff(lineDiff(p.before, p.after));
-  const changed = diff.some((d) => "op" in d && d.op !== " ");
   const errors = p.problems.filter((x) => x.level === "error");
   return (
     <div className="stack">
@@ -141,7 +142,7 @@ function Plan({ p, extra, setAnswer }: { p: UpgradePlan; extra: Record<string, s
         </p>
       )}
       <p className="small">
-        It keeps its name, project and connections, and it keeps running if it is running (items already in it finish on the version they started with). Afterwards it is marked Not reviewed.
+        It keeps its name, project and connections. Afterwards it is marked Not reviewed. If it is running, it is paused until you press Mark reviewed, which resumes it: it takes in nothing new meanwhile, and items already in it finish on the version they started with. If you had paused it yourself, it stays paused.
       </p>
       {p.inputs.length > 0 && (
         <section>
@@ -166,28 +167,7 @@ function Plan({ p, extra, setAnswer }: { p: UpgradePlan; extra: Record<string, s
           </ul>
         </section>
       )}
-      <section>
-        <h3>Changes</h3>
-        {changed ? (
-          <pre className="vs-diff" data-testid="upgrade-diff">
-            {diff.map((d, i) =>
-              "skipped" in d ? (
-                <div key={i} className="dim">
-                  … {d.skipped} unchanged lines
-                </div>
-              ) : (
-                <div key={i} className={d.op === "+" ? "ok" : d.op === "-" ? "bad" : "dim"}>
-                  {d.op} {d.line}
-                </div>
-              ),
-            )}
-          </pre>
-        ) : (
-          <p className="dim" data-testid="upgrade-diff">
-            The pipeline itself doesn't change.
-          </p>
-        )}
-      </section>
+      <Changes p={p} />
       {p.problems.length > 0 && (
         <section>
           <h3>Problems after the upgrade</h3>
@@ -203,5 +183,119 @@ function Plan({ p, extra, setAnswer }: { p: UpgradePlan; extra: Record<string, s
         </section>
       )}
     </div>
+  );
+}
+
+/** The box to open the drawing at: the first one added (or removed, drawing Now), else the first changed. */
+const focusOf = (boxes: Record<string, Mark>, first: Mark) => Object.keys(boxes).find((id) => boxes[id] === first) ?? Object.keys(boxes)[0];
+
+const MARK_WORDS: Record<Mark, string> = { added: "New", changed: "Changed", removed: "Removed" };
+const MARK_CLASS: Record<Mark, string> = { added: "ok-text", changed: "warn-text", removed: "bad" };
+
+/**
+ * The changes: the pipeline drawn after the upgrade (new boxes and lines green, changed ones amber) or as
+ * it is now (what goes red), the changes in words, and the YAML difference behind a disclosure.
+ */
+function Changes({ p }: { p: UpgradePlan }) {
+  const [side, setSide] = useState<"after" | "before">("after");
+  const diff = useMemo(() => trimDiff(lineDiff(p.before, p.after)), [p.before, p.after]);
+  const yamlChanged = diff.some((d) => "op" in d && d.op !== " ");
+  const model = useMemo(() => {
+    const before = pipelineOf(p.before);
+    const after = pipelineOf(p.after);
+    if (!before || !after) return null;
+    return { before: arranged(before), after: arranged(after), diff: diffPipelines(before, after) };
+  }, [p.before, p.after]);
+  const removed = model?.diff.changes.some((c) => c.mark === "removed");
+  return (
+    <section>
+      <h3>Changes</h3>
+      {!yamlChanged ? (
+        <p className="dim" data-testid="upgrade-no-change">
+          The pipeline itself doesn't change.
+        </p>
+      ) : (
+        model && (
+          <div className="stack" data-testid="upgrade-drawing">
+            {model.diff.changes.length > 0 ? (
+              <ul className="up-changes small" data-testid="upgrade-changes">
+                {model.diff.changes.map((c, i) => (
+                  <li key={i}>
+                    <span className={`tag ${MARK_CLASS[c.mark]}`}>{MARK_WORDS[c.mark]}</span>
+                    {c.text}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="small dim" data-testid="upgrade-changes">
+                Only where boxes are drawn, or their descriptions, change.
+              </p>
+            )}
+            <Preview
+              key={side}
+              pipeline={side === "after" ? model.after : model.before}
+              marks={side === "after" ? model.diff.after : model.diff.before}
+              title={null}
+              minScale={0.6}
+              focus={focusOf(side === "after" ? model.diff.after.boxes : model.diff.before.boxes, side === "after" ? "added" : "removed")}
+              tools={
+                <div className="pc-seg" role="group" aria-label="Which version to draw">
+                  <button className={side === "after" ? "on" : ""} onClick={() => setSide("after")} data-testid="upgrade-side-after">
+                    After the upgrade
+                  </button>
+                  <button className={side === "before" ? "on" : ""} onClick={() => setSide("before")} data-testid="upgrade-side-before">
+                    Now
+                  </button>
+                </div>
+              }
+            />
+            <div className="up-legend small dim">
+              {side === "after" ? (
+                <>
+                  <span>
+                    <span className="sw" style={{ background: "var(--ok)" }} />
+                    New
+                  </span>
+                  <span>
+                    <span className="sw" style={{ background: "var(--warn-text)" }} />
+                    Changed
+                  </span>
+                  {removed && <span>Removed steps and lines show under Now.</span>}
+                </>
+              ) : (
+                <>
+                  <span>
+                    <span className="sw" style={{ background: "var(--bad)" }} />
+                    Removed
+                  </span>
+                  <span>
+                    <span className="sw" style={{ background: "var(--warn-text)" }} />
+                    Changed
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        )
+      )}
+      {yamlChanged && (
+        <details open={!model}>
+          <summary className="small">The YAML differences</summary>
+          <pre className="vs-diff" data-testid="upgrade-diff">
+            {diff.map((d, i) =>
+              "skipped" in d ? (
+                <div key={i} className="dim">
+                  … {d.skipped} unchanged lines
+                </div>
+              ) : (
+                <div key={i} className={d.op === "+" ? "ok" : d.op === "-" ? "bad" : "dim"}>
+                  {d.op} {d.line}
+                </div>
+              ),
+            )}
+          </pre>
+        </details>
+      )}
+    </section>
   );
 }

@@ -78,7 +78,7 @@ When SDLC 3 can't finish without another command, its question names the entry t
 2. On each pipeline, press **Setup…** to check the labels and create the missing ones.
 3. Allow auto-merge in the repo's GitHub settings if you can. Without it, SDLC 4 merges the pull request itself.
 4. If the project isn't built with npm, add its commands to **Tools it may use** on the build and fix steps.
-5. Open each pipeline and review every step, then start SDLC 1. Try it on one small issue, with `review:spec` and `review:code` on it, before you start the rest.
+5. Open each pipeline, review every step and press **Mark reviewed** (a pipeline can't start until then), then start SDLC 1. Try it on one small issue, with `review:spec` and `review:code` on it, before you start the rest.
 
 If you upgrade pipelines you already have, upgrade **SDLC 3 Build**, **SDLC 4 Keep PRs mergeable** and **SDLC Reset** together: an older SDLC 4 follows only the issue's own pull request, and would merge it without the others. Upgrade **SDLC 1** and **SDLC 2** together, and add **SDLC Close split issues**, or split issues stay open.
 

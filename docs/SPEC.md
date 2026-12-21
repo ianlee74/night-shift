@@ -797,7 +797,15 @@ list) and `test/e2e-samples.test.ts` runs the others against fakes.
 samples whose `sample.group` names the file (at least two). The SDLC set is the `sdlc` group.
 `example.add` and `pipeline.copy` save the pipeline with `unreviewed: true`; `pipeline.overview`
 passes it on, the Pipelines rows and the canvas show **Not reviewed**, and `pipeline.mark-reviewed`
-removes it. It is only a reminder: nothing checks it before Start.
+removes it. `Engine.setRunning` refuses to start a pipeline that is `unreviewed`, `savePipelineSync` never turns
+one on, and the Start buttons are off for it. `pipeline.upgrade` pauses each running pipeline it saves
+(`setPipelinePaused(id, true, {forReview: true})`, recorded in the setting `reviewPausedPipelines`)
+unless its owner had paused it; `pipeline.resume` refuses a paused `unreviewed` pipeline, and
+`pipeline.mark-reviewed` resumes it only when the pause is still the upgrade's (`resumeAfterReview`).
+Any other pause, resume or Stop makes the pause the owner's.
+The upgrade dialog draws the dry run's before and after YAML with the canvas (`Preview` with `marks`):
+`diffPipelines` (`src/renderer/pages/pipeline/upgrade-diff.ts`) compares triggers, steps and sub-pipelines
+by id (positions ignored) and lines by ends and output, and lists the changes in words.
 `pipeline.docs` returns the documentation for a pipeline's canvas (`docsFor`, `src/core/samples.ts`): its
 sample's, or that of the sample's group: the sample its `origin` names, else the one `sampleOf` finds (the
 largest share of its steps, id and kind, still there, at least half).

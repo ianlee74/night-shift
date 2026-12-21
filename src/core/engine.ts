@@ -268,9 +268,18 @@ export class Engine {
   get pausedPipelines(): string[] {
     return this.store.setting<string[]>("pausedPipelines", []);
   }
-  setPipelinePaused(id: string, on: boolean) {
+  /** Pipelines an upgrade paused until they are marked reviewed (Mark reviewed resumes these, and only these). */
+  get reviewPaused(): string[] {
+    return this.store.setting<string[]>("reviewPausedPipelines", []);
+  }
+  /** `forReview`: the pause is an upgrade's, lifted by Mark reviewed. Any other pause or resume makes it the owner's. */
+  setPipelinePaused(id: string, on: boolean, opts: { forReview?: boolean } = {}) {
     const rest = this.pausedPipelines.filter((x) => x !== id);
     this.store.setSetting("pausedPipelines", on ? [...rest, id] : rest);
+    const was = this.reviewPaused;
+    const review = was.filter((x) => x !== id);
+    if (on && opts.forReview) review.push(id);
+    if (JSON.stringify(review) !== JSON.stringify(was)) this.store.setSetting("reviewPausedPipelines", review);
     this.publish("app.paused", { paused: on, project: null, pipeline: id });
   }
   /** Session-only focus (`ns run --only`): when set, every other pipeline is held. Never saved. */
@@ -480,6 +489,7 @@ export class Engine {
   /** Starts or stops a pipeline. Stopping also lifts its own pause (returns true if it did). A pipeline with errors doesn't start. */
   setRunning(pipelineId: string, on: boolean): boolean {
     const p = this.mustPipeline(pipelineId);
+    if (on && !p.running && p.unreviewed) throw new Error(`${p.name} is Not reviewed: go through every step, then press Mark reviewed on its canvas (or run ns pipeline mark-reviewed ${p.id}) before you start it.`);
     if (on) {
       const errors = this.check(p).filter((x) => x.level === "error");
       if (errors.length) throw new Error(`${p.name} has problems to fix first:\n${errors.map((e) => `- ${e.at ? `${e.at}: ` : ""}${e.message}`).join("\n")}`);
@@ -490,6 +500,13 @@ export class Engine {
       return true;
     }
     return false;
+  }
+
+  /** After Mark reviewed: lifts the pause an upgrade put on (never the owner's own). Whether it resumed. */
+  resumeAfterReview(id: string): boolean {
+    if (!this.reviewPaused.includes(id)) return false;
+    this.setPipelinePaused(id, false);
+    return true;
   }
 
   private mustPipeline(id: string) {

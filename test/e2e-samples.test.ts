@@ -79,6 +79,7 @@ async function setup(answer: (prompt: string, kind: "ask" | "run", req: any) => 
     const r = await t.call("example.add", { id, answers, project: "work" });
     expect(r.answerErrors).toEqual({});
     expect(r.problems.filter((p: any) => p.level === "error")).toEqual([]);
+    await t.call("pipeline.mark-reviewed", { id: r.pipeline.id });
     await t.call("pipeline.start", { id: r.pipeline.id });
     return r;
   };

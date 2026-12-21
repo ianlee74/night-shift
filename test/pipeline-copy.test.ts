@@ -109,6 +109,7 @@ describe("copying a pipeline", () => {
       ]),
     );
     expect(s.getConfig("pipeline", "api-triage")!.project).toBe("api");
+    await run("pipeline.mark-reviewed", { id: "api-triage" });
     // The repo outside the project is an error, so the copy can't start until it's changed.
     await expect(run("pipeline.start", { id: "api-triage" })).rejects.toThrow(/org\/web, which isn't in the project API/);
 

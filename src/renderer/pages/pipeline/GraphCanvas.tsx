@@ -7,6 +7,7 @@ import { boxesIn, frameIds, moveBy, selIds, selOf, toggle, type Sel } from "./se
 import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, subColor, subMembers, subsOf, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import { boxes, type Box } from "./boxes";
 import { bypasses } from "./bypass";
+import type { Mark, Marks } from "./upgrade-diff";
 import "./graph.css";
 
 /**
@@ -58,14 +59,19 @@ export interface CanvasProps {
   liveItems?: Live["items"];
   /** Steps and triggers with a problem. */
   flagged?: Set<string>;
+  /** Upgrade review: boxes and lines drawn as added, changed or removed. */
+  marks?: Marks;
   /** Each saved trigger's next check, drawn as a countdown above it. */
   clocks?: { triggers: Record<string, TriggerTimes>; running: boolean; paused: boolean };
 }
 
+/** The word on a box in an upgrade review, so the change doesn't rest on color alone. */
+const DIFF_WORDS: Record<Mark, string> = { added: "New", changed: "Changed", removed: "Removed" };
+
 const DRAG_TYPE = "application/x-ns-kind";
 const KINDS = new Set<string>([...STEP_KINDS.map((k) => k.kind), "trigger", "subpipeline"]);
 
-export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConnect, onDropKind, onNewSub, live, lines, flagged, clocks, liveItems }: CanvasProps) {
+export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConnect, onDropKind, onNewSub, live, lines, flagged, clocks, liveItems, marks }: CanvasProps) {
   const pill = (id: string, status: string, n: number | undefined, text: string, tone?: string) => {
     if (!n) return null;
     const label = `${n} ${text}`;
@@ -324,7 +330,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
               return (
                 <g key={k}>
                   <path d={d} className="gc-hit" onPointerDown={(ev) => (ev.stopPropagation(), onSelect({ kind: "edge", edge: e }))} data-testid={`edge-${k}`} />
-                  <path d={d} className={cls("gc-wire", selEdge === k && "sel", bad && "bad", (offIds.has(e.from) || offIds.has(e.to)) && "off",mode === "live" && n > 0 && "busy")} markerEnd="url(#gc-arrow)" />
+                  <path d={d} className={cls("gc-wire", selEdge === k && "sel", bad && "bad", (offIds.has(e.from) || offIds.has(e.to)) && "off",mode === "live" && n > 0 && "busy", marks?.edges[k] && `diff-${marks.edges[k]}`)} markerEnd="url(#gc-arrow)" />
                   {mode === "live" && n > 0 && (
                     <text x={label[0]} y={label[1] - 4} className="gc-count" textAnchor="middle">
                       {n}
@@ -370,12 +376,17 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
           return (
             <div
               key={b.id}
-              className={cls("gc-box", b.trigger && "trigger", b.marker && "marker", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", b.disabled && "off", moves[b.id] && "dragging")}
+              className={cls("gc-box", b.trigger && "trigger", b.marker && "marker", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", b.disabled && "off", moves[b.id] && "dragging", marks?.boxes[b.id] && `diff-${marks.boxes[b.id]}`)}
               style={{ left: b.x + ox, top: b.y + oy, width: W, height: heightOf(b) }}
               data-node={b.id}
               data-testid={`node-${b.id}`}
               onPointerDown={(e) => pressBox(b, e)}
             >
+              {marks?.boxes[b.id] && (
+                <span className={`gc-diff ${marks.boxes[b.id]}`} data-testid={`diff-${b.id}`}>
+                  {DIFF_WORDS[marks.boxes[b.id]!]}
+                </span>
+              )}
               {b.marker ? (
                 <div
                   className="gc-chev"

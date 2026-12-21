@@ -50,9 +50,10 @@ export function noticeBlocked(o: { dirty: boolean; busy: boolean }): string | un
 }
 
 /** The toast after Upgrade. */
-export function upgradedText(n: number, stopped: number): string {
+export function upgradedText(n: number, stopped: number, paused = 0): string {
   const what = n === 1 ? "Upgraded to the latest version of the sample." : `Upgraded ${n} pipelines to the latest version of their samples.`;
-  return `${what} ${n === 1 ? "It's" : "They're"} marked Not reviewed; Versions… can roll ${n === 1 ? "it" : "them"} back.${stopped ? ` ${stopped === 1 ? "It has" : "They have"} problems to fix, so ${stopped === 1 ? "it was" : "they were"} stopped.` : ""}`;
+  const held = paused ? ` ${paused === 1 ? (n === 1 ? "It's" : "One is") : `${paused} are`} paused until marked reviewed; Mark reviewed resumes ${paused === 1 ? "it" : "them"}.` : "";
+  return `${what} ${n === 1 ? "It's" : "They're"} marked Not reviewed; Versions… can roll ${n === 1 ? "it" : "them"} back.${held}${stopped ? ` ${stopped === 1 ? "It has" : "They have"} problems to fix, so ${stopped === 1 ? "it was" : "they were"} stopped.` : ""}`;
 }
 
 /** A line of a diff, as the dialog shows it. */

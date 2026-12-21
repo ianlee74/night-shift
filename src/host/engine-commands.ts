@@ -538,11 +538,14 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     needProject(v);
     const problems = problemsOf(v);
     const errors = problems.filter((x) => x.level === "error");
-    const saved = errors.length && v.running ? { ...v, running: false } : v;
+    // Not reviewed can't start: a save doesn't turn it on (one already running, as after an upgrade, stays on).
+    const held = v.running && !!v.unreviewed && !prev?.running;
+    const stoppedByErrors = errors.length > 0 && v.running;
+    const saved = stoppedByErrors || held ? { ...v, running: false } : v;
     // The config and its new build go in together: a saved change is a new build.
     s.putConfig("pipeline", saved);
     const ver = e.runs.saveVersion(saved, opts.source ?? "save", opts.note ? { note: opts.note } : {});
-    return { pipeline: saved, problems, stopped: saved.running !== v.running, version: ver.version, label: ver.label };
+    return { pipeline: saved, problems, stopped: stoppedByErrors, version: ver.version, label: ver.label };
   };
 
   /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
@@ -1470,7 +1473,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.start": {
       access: "write",
-      summary: "Starts a pipeline: its triggers are watched and its items run. A pipeline with errors doesn't start.",
+      summary: "Starts a pipeline: its triggers are watched and its items run. A pipeline with errors doesn't start, and nor does one that is Not reviewed (pipeline.mark-reviewed first).",
       run: (a: { id: string }) => {
         const id = resolve("pipeline", a.id);
         needProject(s.getConfig("pipeline", id)!);
@@ -1484,12 +1487,13 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.mark-reviewed": {
       access: "write",
-      summary: "Marks a pipeline reviewed: it stops showing Not reviewed. Pipelines added from a sample or copied arrive not reviewed, as a reminder to go through every step before starting them.",
+      summary: "Marks a pipeline reviewed: it stops showing Not reviewed and can be started. Pipelines added from a sample, copied or upgraded are not reviewed until then, so someone goes through every step before they start. A running pipeline that an upgrade paused is resumed ({resumed: true}); a pause of the owner's stays.",
       run: (a: { id: string }) => {
         const id = resolve("pipeline", a.id);
         const { unreviewed: _u, ...p } = s.getConfig("pipeline", id)!; // resolve throws for an unknown id
         s.putConfig("pipeline", p);
-        return { id, reviewed: true };
+        const resumed = e.resumeAfterReview(id);
+        return { id, reviewed: true, ...(resumed ? { resumed: true } : {}) };
       },
     },
     "pipeline.stop": {
@@ -1512,9 +1516,11 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "pipeline.resume": {
       access: "write",
-      summary: "Lifts a pipeline's own pause.",
+      summary: "Lifts a pipeline's own pause. Not while it is Not reviewed: Mark reviewed first.",
       run: (a: { id: string }) => {
         const id = resolve("pipeline", a.id);
+        const p = s.getConfig("pipeline", id)!;
+        if (p.unreviewed && e.pausedPipelines.includes(id)) throw bad(`${p.name} is Not reviewed: go through every step, then press Mark reviewed${e.reviewPaused.includes(id) ? ", which resumes it" : " before you resume it"}.`);
         e.setPipelinePaused(id, false);
         return { id, paused: false };
       },
@@ -1545,6 +1551,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           running: p.running,
           paused: e.isOnHold(p),
           pausedBy: e.holdOf(p),
+          ...(e.reviewPaused.includes(p.id) ? { pausedForReview: true } : {}),
           version: versionInfo(p.id),
         };
       },
@@ -1588,7 +1595,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       access: "read",
       summary: "One row per pipeline, in name order: name, description, running or not, unreviewed (when not marked reviewed yet), update (when a newer version of the sample it was made from is available: {sample, title, from, to, upgrade, group?}), items in flight, needs you, today's runs, average cost and run time of a finished item, starts and ends in the last hour, and a trend (the current version's average cost and run time against the previous version with finished items, or null).",
       run: () =>
-        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, ...(p.unreviewed ? { unreviewed: true } : {}), ...updateField(p), paused: e.pausedPipelines.includes(p.id), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id), trend: e.runs.versionTrend(p.id) })).sort(byPipelineName),
+        s.listConfig("pipeline").map((p) => ({ id: p.id, name: p.name, description: p.description ?? "", project: p.project ?? null, running: p.running, ...(p.unreviewed ? { unreviewed: true } : {}), ...updateField(p), paused: e.pausedPipelines.includes(p.id), ...(e.reviewPaused.includes(p.id) ? { pausedForReview: true } : {}), held: e.isOnHold(p), heldBy: e.holdOf(p), steps: p.steps.length, errors: problemsOf(p).filter((x) => x.level === "error").length, version: versionInfo(p.id), ...e.runs.overview(p.id), trend: e.runs.versionTrend(p.id) })).sort(byPipelineName),
     },
     "pipeline.update-status": {
       access: "read",
@@ -1615,7 +1622,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "pipeline.upgrade": {
       access: "write",
       summary:
-        "Upgrades pipelines to the latest version of the sample they were made from: {ids: [...], answers?: {pipelineId: {question: answer}}, dryRun?}. Each keeps its id, name, project and running state and takes everything else from the sample, and is marked not reviewed; a build 'Upgraded' is saved, so Versions… can roll it back. All are saved or none. A dry run returns, per pipeline, {id, name, sample, title, from, to, edited (changed since it was made from the sample), before, after (YAML), answerErrors, inputs (the questions to answer), problems, newConnectors} and saves nothing. With answerErrors nothing is saved.",
+        "Upgrades pipelines to the latest version of the sample they were made from: {ids: [...], answers?: {pipelineId: {question: answer}}, dryRun?}. Each keeps its id, name, project and running state and takes everything else from the sample, and is marked not reviewed; a running one is paused until pipeline.mark-reviewed resumes it (paused: true; one already paused by its owner stays paused and isn't resumed); a build 'Upgraded' is saved, so Versions… can roll it back. All are saved or none. A dry run returns, per pipeline, {id, name, sample, title, from, to, edited (changed since it was made from the sample), before, after (YAML), answerErrors, inputs (the questions to answer), problems, newConnectors} and saves nothing. With answerErrors nothing is saved.",
       run: async (a: { ids?: string[]; id?: string; answers?: Record<string, Record<string, unknown>>; dryRun?: boolean }) => {
         const ids = [...new Set((a.ids ?? (a.id ? [a.id] : [])).map((x) => resolve("pipeline", x)))];
         if (!ids.length) throw bad("Which pipelines? Give their ids.");
@@ -1632,11 +1639,14 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           );
         });
         for (const r of done) await e.gateway.resetPipeline(r.pipeline.id);
+        // A running pipeline takes in nothing new until it is reviewed; Mark reviewed resumes it. One the owner paused stays theirs.
+        const paused = new Set<string>();
+        for (const r of done) if (r.pipeline.running && !e.pausedPipelines.includes(r.pipeline.id)) (e.setPipelinePaused(r.pipeline.id, true, { forReview: true }), paused.add(r.pipeline.id));
         const left = { ...dismissedUpdates() };
         for (const r of done) delete left[r.pipeline.id];
         s.setSetting(DISMISSED_KEY, left);
         for (const r of done) s.onConfig?.("pipeline", r.pipeline.id);
-        return { pipelines: done.map((r) => ({ id: r.pipeline.id, version: r.version, label: r.label, problems: r.problems, stopped: r.stopped })) };
+        return { pipelines: done.map((r) => ({ id: r.pipeline.id, version: r.version, label: r.label, problems: r.problems, stopped: r.stopped, ...(paused.has(r.pipeline.id) ? { paused: true } : {}) })) };
       },
     },
     "pipeline.versions": {

@@ -276,7 +276,7 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
             <span className="badge warn" title="Added from a sample or copied. Go through every step before you start it." data-testid="not-reviewed">
               Not reviewed
             </span>
-            <button className="small" disabled={act.busy || dirty} title={dirty ? "Save or discard your changes first" : "You've been through every step: stop showing Not reviewed"} onClick={() => void act.run(() => call("pipeline.mark-reviewed", { id })).then(() => saved.reload())} data-testid="mark-reviewed">
+            <button className="small" disabled={act.busy || dirty} title={dirty ? "Save or discard your changes first" : live.data?.pausedForReview ? "You've been through every step: stop showing Not reviewed, and resume it (the upgrade paused it)" : "You've been through every step: stop showing Not reviewed, so it can be started"} onClick={() => void act.run(() => call("pipeline.mark-reviewed", { id })).then(() => saved.reload())} data-testid="mark-reviewed">
               Mark reviewed
             </button>
           </>
@@ -311,16 +311,21 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
               Stop
             </button>
           ) : (
-            <button className="primary" disabled={act.busy || errors.length > 0} title={errors.length ? "Fix its problems first" : "Watch its triggers and run its items"} onClick={() => void act.run(() => call("pipeline.start", { id })).then((r) => (void saved.reload(), r && void checkNeeds()))} data-testid="start">
+            <button className="primary" disabled={act.busy || errors.length > 0 || !!saved.data?.unreviewed} title={saved.data?.unreviewed ? "Go through every step, then press Mark reviewed: a pipeline that isn't reviewed can't start." : errors.length ? "Fix its problems first" : "Watch its triggers and run its items"} onClick={() => void act.run(() => call("pipeline.start", { id })).then((r) => (void saved.reload(), r && void checkNeeds()))} data-testid="start">
               Start
             </button>
           ))}
         {mode === "live" &&
           (live.data?.pausedBy === "pipeline" ? (
             <>
-              <button className="pause on" disabled={act.busy} title="Resume: check its triggers and take in new work again." onClick={() => void act.run(() => call("pipeline.resume", { id })).then(() => live.reload())} data-testid="resume-pipeline">
+              <button className="pause on" disabled={act.busy || !!saved.data?.unreviewed} title={saved.data?.unreviewed ? (live.data.pausedForReview ? "Paused until it is reviewed: go through every step, then press Mark reviewed, which resumes it." : "Go through every step and press Mark reviewed before you resume it.") : "Resume: check its triggers and take in new work again."} onClick={() => void act.run(() => call("pipeline.resume", { id })).then(() => live.reload())} data-testid="resume-pipeline">
                 Resume
               </button>
+              {live.data.pausedForReview && (
+                <span className="small warn-text" title="The upgrade paused it. Mark reviewed resumes it." data-testid="paused-for-review">
+                  Paused until reviewed
+                </span>
+              )}
               {live.data.summary &&
                 (() => {
                   const d = drainLabel(live.data.summary.active, live.data.summary.needsYou);

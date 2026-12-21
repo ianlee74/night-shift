@@ -98,6 +98,7 @@ describe("Ask the bot, end to end", () => {
     ]);
     const problems = await t.call("pipeline.check", { id: "ask-the-bot" });
     expect(problems).toEqual([]);
+    await t.call("pipeline.mark-reviewed", { id: "ask-the-bot" });
     await t.call("pipeline.start", { id: "ask-the-bot" });
 
     slack.items = [say("1.0", "tell me a joke please"), say("2.0", "what a nice day"), say("3.0", "the website is broken on the pricing page"), say("4.0", "the game crashes on start")];
