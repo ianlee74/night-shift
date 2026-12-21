@@ -1,3 +1,4 @@
+import type { ZodType } from "zod";
 import type { ToolDef } from "../sdk/index.js";
 
 /**
@@ -135,6 +136,34 @@ export interface NewIssue {
   body?: string;
   labels?: string[];
   type?: string;
+}
+
+/**
+ * One entry of create_issues' list as a step's field may hold it. A `list` field holds text only, so
+ * an AI that writes {title, body} parts there writes each as JSON text: that is read back as the
+ * object. Any other text is an issue whose first line is its title and the rest its body, except text
+ * that looks like JSON but isn't one object (cut short, say): that stays text and fails, rather than
+ * opening an issue titled with broken JSON.
+ */
+export function newIssueFromText(v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  const text = v.trim();
+  if (text.startsWith("{") || text.startsWith("[")) {
+    try {
+      const o: unknown = JSON.parse(text);
+      return o && typeof o === "object" && !Array.isArray(o) ? o : v;
+    } catch {
+      return v;
+    }
+  }
+  const [title = "", ...rest] = text.split("\n");
+  return { title: title.trim(), body: rest.join("\n").trim() };
+}
+
+/** An issue entry that also takes text (see newIssueFromText). The meta keeps the object's shape for forms and the catalog. */
+function newIssueEntry<T extends ZodType>(z: Z, issue: T) {
+  const { $schema: _, ...shape } = z.toJSONSchema(issue, { io: "input" }) as Record<string, unknown>;
+  return z.preprocess(newIssueFromText, issue).meta(shape);
 }
 
 /**
@@ -343,12 +372,15 @@ export function codeHostTools(w: HostWords): ToolDef[] {
           repo: repo(z),
           issues: z
             .array(
-              z.object({
-                title: z.string().min(1).max(256).describe(`The ${issue}'s title, e.g. "Login fails on Safari".`),
-                body: z.string().max(60_000).default("").describe(bodyText(`The ${issue}'s description`, "Steps to reproduce: …")),
-                labels: z.array(z.string()).optional().describe(`${labels[0]!.toUpperCase()}${labels.slice(1)} for this one only, e.g. bug.`),
-                type: z.string().min(1).optional().describe(`This one's type, e.g. Bug. Leave empty for the type below.`),
-              }),
+              newIssueEntry(
+                z,
+                z.object({
+                  title: z.string().min(1).max(256).describe(`The ${issue}'s title, e.g. "Login fails on Safari".`),
+                  body: z.string().max(60_000).default("").describe(bodyText(`The ${issue}'s description`, "Steps to reproduce: …")),
+                  labels: z.array(z.string()).optional().describe(`${labels[0]!.toUpperCase()}${labels.slice(1)} for this one only, e.g. bug.`),
+                  type: z.string().min(1).optional().describe(`This one's type, e.g. Bug. Leave empty for the type below.`),
+                }),
+              ),
             )
             .min(1)
             .max(MAX_NEW_ISSUES)

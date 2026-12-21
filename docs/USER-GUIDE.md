@@ -2060,7 +2060,8 @@ with fields, such as `sdlc/issue-{{data.number}}`:
   waits ("Waiting for sdlc/issue-12: item #40 (...) is working on it."), and goes on once it's
   free. After `git-push` pushes a shared branch, the worktree is removed (if nothing is left
   uncommitted) so the next item can take it; a later step of the same item makes it again from
-  the remote.
+  the remote. A folder found at its place without a checkout (something still running wrote
+  there after it was removed) is cleared first; it isn't taken for the worktree.
 - **No change** is counted from where the worktree started, not from the default branch.
 - **Pushing:** if someone pushed to the branch meanwhile (a reviewer, another stage), `git-push`
   fetches it and merges it in, then pushes again; it never forces. If the merge conflicts, the
@@ -2222,7 +2223,10 @@ wins over **New work item type**).
 
 To open several issues in one step, use `create_issues`: `input: {repo: "{{data.repo}}", labels:
 [stage:intent-ready], issues: "{{parts}}"}`, where `issues` is a list of `{title, body, labels?,
-type?}` (at most 20), written out or in a field an AI step filled (a `list` field). `labels` and
+type?}` (at most 20), written out or in a field an AI step filled (a `list` field). A `list`
+field holds text, so an entry may also be that object as JSON text, or plain text whose first
+line is the title and the rest the body (text that starts like JSON but isn't one object fails
+the step). `labels` and
 `type` apply to every one, on top of each one's own. It is all or none: when one can't be opened,
 those already opened are closed again (as not planned) and the step fails, naming what it closed.
 It gives `issues` (each with `ref`, `url` and `title`) and `refs`, so `save: {part_refs: refs}` and
