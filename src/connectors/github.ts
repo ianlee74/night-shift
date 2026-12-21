@@ -7,7 +7,7 @@ import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/
 import type { Priority } from "../shared/priority.js";
 import { parseSearch, reposIn, scopeOf, splitList, triggerQuery } from "../shared/github-search.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type LinkHost, type LinkInput } from "../codehost/links.js";
-import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, repoArg, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
+import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, createIssues, repoArg, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
 export type { RepoEntry };
 
@@ -856,6 +856,12 @@ export default defineConnector({
             const i = await g.createIssue(r.repo, { title: a.title, body: a.body ?? "", labels: a.labels, type: a.type });
             return { ref: refOf(r.repo, i.number), url: i.url, title: i.title };
           }
+          case "create_issues":
+            return createIssues(
+              a as Parameters<typeof createIssues>[0],
+              (x) => impl.call("create_issue", x, cctx) as Promise<{ ref: string; url: string; title: string }>,
+              (ref) => impl.call("close_issue", { ref, reason: "not_planned" }, cctx),
+            );
           case "create_pr": {
             const r = repoOf(a.repo);
             const existing = await g.findPR(r.repo, a.head);

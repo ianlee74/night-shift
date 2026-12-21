@@ -136,11 +136,16 @@ export function requirementsOf(p: PipelineConfig, connectors: ConnectorInfo[], p
         if (n) add("label", n, c, viaTriggers(c), who);
         break;
       }
-      case "create_issue": {
+      case "create_issue":
+      case "create_issues": {
         const repos = own ?? viaTriggers(c);
-        for (const n of list(input.labels)) add("label", n, c, repos, who);
-        const type = str(input.type);
-        if (type) add("issue-type", type, c, repos, who);
+        // create_issues: the labels and type for every one, and each one's own when the list is written out.
+        const each = Array.isArray(input.issues) ? input.issues.map(obj) : [];
+        for (const x of [input, ...each]) {
+          for (const n of list(x.labels)) add("label", n, c, repos, who);
+          const type = str(x.type);
+          if (type) add("issue-type", type, c, repos, who);
+        }
         break;
       }
       case "set_issue_type": {

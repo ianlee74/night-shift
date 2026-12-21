@@ -367,7 +367,15 @@ shows **Let it go on**.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
   posted, restores files it changed. The dialog lists what will be undone and what can't be (a
-  merged pull request, a sent email) so you can check those yourself. A cancelled item isn't
+  merged pull request, a sent email) so you can check those yourself. When it opened an issue or pull
+  request that another pipeline of the project took in (an issue split into parts, say), cancelling
+  it also cancels those items, each with its own undo, so it goes on down the chain: the issue is
+  closed first, then its items are cancelled, and the cancel waits for their undo. Items that are
+  already done are kept (a merged pull request stays merged). The dialog lists both, under **These
+  items came from what it made, and are cancelled with it** and **These items came from what it made
+  but are done, so they're kept**. For 15 minutes after the cancel, a trigger that still finds such an
+  issue (its search ran just before the issue was closed) doesn't take it in; one you reopen later on
+  purpose is taken as usual. A cancelled item isn't
   picked up from its source again (unless it leaves its trigger's search and comes back: see
   **When an item comes back**), so the dialog offers two ways out: **Cancel and undo** leaves it
   at that (ignore it), and **Cancel and run again** undoes it and then starts it over as a new item
@@ -542,7 +550,7 @@ The starting points:
   - a group's page is a guide: how its samples work together, what to add first, and each sample
     with its own **Add to cart**. A group isn't added as a whole; add the ones you want;
   - **Documentation** opens the full documentation in a window, on the page of a group or sample
-    that has it. The SDLC set has it now (from its group's page or any of its five samples), with a
+    that has it. The SDLC set has it now (from its group's page or any of its six samples), with a
     drawing of the whole process: what each pipeline does, which labels it adds and removes, and when
     each label is on the issue. The labels table shows each label in its color. The same documentation is on the website's **Samples** page, and on
     the canvas of a pipeline made from the sample (see [Documentation](#documentation)).
@@ -587,7 +595,7 @@ The starting points:
   boundary (Projects → Settings) gets the sample's repo and connections added, with access raised
   to what the sample needs and never lowered. A project without one is left alone, except when the
   sample asks for a local checkout (**Issue to PR**, **Ask the bot**, and the SDLC set except SDLC
-  Reset): that needs the repo and its checkout in the project, so the project gets a boundary, filled in with what its pipelines use
+  Reset and SDLC Close split issues): that needs the repo and its checkout in the project, so the project gets a boundary, filled in with what its pipelines use
   now. **Create N pipelines, stopped** adds them one after another, each marked **Not reviewed**,
   and opens the first on its canvas. If one fails, those already made stay made (listed as
   **Already made**) and leave the cart, so pressing it again adds the rest. Each pipeline is named
@@ -631,9 +639,9 @@ The starting points:
   - `stuck-prs` (**Stuck pull requests**, Software Development): asks for a **code connection** (GitHub or
     Azure DevOps) and a **Repo**. Every weekday at 9:00, open pull requests with merge conflicts come
     to you one at a time: nudge the author, close it, or leave it.
-  - The SDLC set (Software Development): five samples that work together to take a GitHub issue
+  - The SDLC set (Software Development): six samples that work together to take a GitHub issue
     from triage to a merged pull request on their own, asking you only when they're stuck or need a
-    decision (in Needs you and on the issue). Add all five to one project, each with the
+    decision (in Needs you and on the issue). Add all six to one project, each with the
     same **GitHub connection** and **Repo** (and **Local checkout**, where asked). They hand an issue on
     through its labels, and share one branch and one pull request per issue, `sdlc/issue-<n>` (and one more
     of each in any other repo of the project the change needs: see
@@ -659,10 +667,17 @@ The starting points:
     - `sdlc-intent` (**SDLC 1 Intent (triage)**): asks for **Label that starts it** too (default
       `needs-triage`). An AI reads the issue and the checkout (read only), writes its intent (summary,
       type, problem, affected areas, acceptance hints, open questions), posts it as a comment, sets
-      the issue type to Bug or Feature, and swaps the starting label for `stage:intent-ready`.
+      the issue type to Bug or Feature, and swaps the starting label for `stage:intent-ready`. An issue
+      that holds several independent changes (a checklist of unrelated follow-ups, or items its author
+      asks to have split out) is split instead, without asking: **Open the parts** opens each part as
+      a new issue (`create_issues`) with its own intent at the end of its body, already at
+      `stage:intent-ready`; they become sub-issues of the original, which gets a comment saying why,
+      the `sdlc:split` label, and loses the starting label.
     - `sdlc-spec` (**SDLC 2 Spec and plan**): issues at `stage:intent-ready`. An AI decides to spec
       it, close it (no change needed: it says why and closes it), ask you (not sure: an Ask me, **close
-      it** or **spec it**), or wait (blocked: it links the blocking issues). A spec is written under
+      it** or **spec it**), wait (blocked: it links the blocking issues), or split it (as SDLC 1 does,
+      but its parts get the starting label and go through SDLC 1, since a pipeline never takes in what
+      it made itself; it asks for **Label that starts it** too, for this). A spec is written under
       `docs/specs/<n>/` (intent, spec, plan, and design for UI changes) on `sdlc/issue-<n>`, pushed and
       opened as a draft pull request labelled `sdlc`; the issue moves to `stage:spec-ready`. Comment
       on the spec in the pull request, and set the issue back to `stage:intent-ready` to rewrite it.
@@ -695,6 +710,10 @@ The starting points:
       An issue labelled `sdlc:reset` has every open item for it in the project cancelled (with their
       undo), its pull requests closed, their branches deleted, and its stage and lock labels removed
       (`review:*` labels stay); it is told it starts over and gets the starting label back, for SDLC 1.
+    - `sdlc-close-split` (**SDLC Close split issues**): open issues labelled `sdlc:split`. A monitor
+      reads each one's sub-issues every hour (`list_issue_links`) and, once all of them are closed,
+      comments that every part is done and closes it as completed. One with no sub-issues left (they
+      were unlinked by hand) comes to you: **close it** or **leave it**.
   - `ask-the-bot` (**Ask the bot**, Advanced): asks for a **Slack connection**, a **Channel**, a
     **GitHub connection**, **App A repo** with its **Local checkout**, and **App B repo**. Slack
     questions and new GitHub issues. Jokes get a punchline; bugs and features about App A are
@@ -1082,7 +1101,7 @@ unsaved changes it checks the draft and says "Checking your unsaved changes."
 #### Documentation
 
 **Documentation** (between **Versions…** and **File…**) shows on a pipeline made from a sample that has
-documentation; for now, that is the five SDLC samples. It opens the same window as on the sample's page
+documentation; for now, that is the six SDLC samples. It opens the same window as on the sample's page
 in **New pipeline**. It describes the sample as it comes with Night Shift, not changes you made to your
 pipeline. Night Shift recognizes the sample by the pipeline's steps, so pipelines you added
 earlier, renamed, copied or imported have the button too. It goes away once fewer than half of the
@@ -2098,7 +2117,7 @@ is one of:
   (Organization settings → Users) with Basic access first. Night Shift trades the secret for
   short-lived tokens itself.
 
-Its other settings: **New work item type** (`workItemType`, default `Issue`: what `create_issue`
+Its other settings: **New work item type** (`workItemType`, default `Issue`: what `create_issue` and `create_issues`
 makes, which must exist in the project's process: Bug, User Story, Product Backlog Item…; it is
 picked from a list of the work item types in your organization's projects, the ones that have repos,
 looked up once the connector is saved; a type missing from some projects says which projects have it,
@@ -2175,7 +2194,16 @@ a work item.
 To set an issue's type, add an action step with the `set_issue_type` tool and an input such as
 `input: {ref: "{{ref}}", type: Bug}`. `list_issue_types` lists the names the repo accepts, and
 `get_issue` gives an issue's `type`. `create_issue` takes an optional `type` too (on Azure DevOps it
-wins over **New work item type**). Cancelling the item puts the old type back. A type is not a
+wins over **New work item type**).
+
+To open several issues in one step, use `create_issues`: `input: {repo: "{{data.repo}}", labels:
+[stage:intent-ready], issues: "{{parts}}"}`, where `issues` is a list of `{title, body, labels?,
+type?}` (at most 20), written out or in a field an AI step filled (a `list` field). `labels` and
+`type` apply to every one, on top of each one's own. It is all or none: when one can't be opened,
+those already opened are closed again (as not planned) and the step fails, naming what it closed.
+It gives `issues` (each with `ref`, `url` and `title`) and `refs`, so `save: {part_refs: refs}` and
+then `link_issues` with `to: "{{part_refs}}"` makes them sub-issues. Each one is linked on the item
+and closed if it is cancelled. Cancelling the item puts the old type back. A type is not a
 label: on GitHub the defaults are Task, Bug and Feature, so `enhancement` fails unless the
 repo has a type by that name. When a type is refused, the error names the types the repo accepts
 (or says it has none, in which case use labels).
@@ -2236,7 +2264,7 @@ is its **parent** or **child** (a sub-issue on GitHub). Three tools do it, on Gi
 |---|---|
 | `link_issues` | Links the issue `ref` to the issue `to`, or to several. |
 | `unlink_issues` | Removes those links. It's not an error when one isn't there. |
-| `list_issue_links` | Lists an issue's links (`links`: each with `relation`, `ref`, `title`, `state` and `url`) and says whether an open issue still blocks it (`blocked`). |
+| `list_issue_links` | Lists an issue's links (`links`: each with `relation`, `ref`, `title`, `state` and `url`), says whether an open issue still blocks it (`blocked`), and counts its sub-issues (`children`) and those not closed (`openChildren`; one that can't be read counts as open). A monitor with the rule `result.openChildren == 0` waits until all its sub-issues are closed. |
 
 To link an issue from a pipeline, add an action step with `link_issues` and fill in **Ref**,
 **Relation** and **To**, for example
@@ -2330,15 +2358,15 @@ they can be turned on again.
 | A GitHub or Azure DevOps trigger's `search`: each `label:` qualifier, negated (`-label:wip`) or not; `label:a,b` gives `a` and `b`; quotes are taken off (`label:"needs review"`) | a label (Azure DevOps: a tag). A negated one counts too: a pipeline usually leaves out a label because it puts that label on |
 | A trigger search's `type:` qualifier (not `type:any`, `type:issue` or `type:pr`) | an issue type |
 | A step's `add_labels` (`input.labels`) and `remove_label` (`input.label`) | labels |
-| `create_issue`'s `input.labels` and `input.type`; `set_issue_type`'s `input.type` (not `null`) | labels and an issue type |
+| `create_issue`'s `input.labels` and `input.type`; `create_issues`'s too, and each written-out issue's; `set_issue_type`'s `input.type` (not `null`) | labels and an issue type |
 | A schedule trigger's `list_issues` with `input.label` | a label |
 | A rule (in a Decide step, an action or monitor, or a trigger's `filter`) of the form `labels contains 'x'` or `data.labels contains 'x'` (either quote style) | a label, on the repos of the pipeline's code-host triggers |
 | The `requirements` key | what it says |
 
 **Which repo.** A trigger's `repo:` qualifiers name the repos. A tool step acts on an item whose
 repo comes from the item, so it takes the repos of the pipeline's triggers on the same connection;
-if there are none (and for a search with no `repo:`), the connection's project repos. `create_issue`
-and the schedule's `list_issues` use their own `repo` when it has no `{{field}}` in it. With nothing
+if there are none (and for a search with no `repo:`), the connection's project repos. `create_issue`,
+`create_issues` and the schedule's `list_issues` use their own `repo` when it has no `{{field}}` in it. With nothing
 to go on the row says **Can't tell which repo** and isn't checked.
 
 **Item fields.** A name that holds an item field (`{{data.kind}}`, `{{type}}`) is only known per
@@ -2598,7 +2626,7 @@ tool and whether it reads or writes).
 | Type | What it does |
 |---|---|
 | `folder` | Files in a folder (or a shared drive). New files become work. Tools list, read, write, append, move, copy, rename and delete inside it; every write keeps the earlier file so a cancel can restore it. |
-| `github` | A GitHub account: issues and pull requests matching a search as a trigger (in the project's repos, or where the search says); read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`, `list_labels`, `list_issue_types`, `list_issue_links`, `repo_info`, `account_repos`…) and write tools (`comment`, `add_labels`, `remove_label`, `update_issue`, `set_issue_type`, `link_issues`, `unlink_issues`, `close_issue`, `create_issue`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
+| `github` | A GitHub account: issues and pull requests matching a search as a trigger (in the project's repos, or where the search says); read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`, `list_labels`, `list_issue_types`, `list_issue_links`, `repo_info`, `account_repos`…) and write tools (`comment`, `add_labels`, `remove_label`, `update_issue`, `set_issue_type`, `link_issues`, `unlink_issues`, `close_issue`, `create_issue`, `create_issues`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
 | `freshdesk` | Freshdesk tickets in; notes, replies, status, priority and tags out. Can be replied to. |
 | `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to, and reacted to with **React to source**. |
 | `mcp` | Any MCP server, by program or web address. Its tools become the connector's tools. Mark which are read-only; every other tool counts as a write. |

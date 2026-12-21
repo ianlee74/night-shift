@@ -1,6 +1,7 @@
 /**
- * The SDLC set drawn as one process: its five pipelines side by side, the labels each step adds and
- * removes, when each label is on the issue, and how SDLC Reset starts an issue over.
+ * The SDLC set drawn as one process: its pipelines side by side, the labels each step adds and
+ * removes, when each label is on the issue, how SDLC Reset starts an issue over, and how SDLC Close
+ * split issues closes an issue that was split into sub-issues.
  *
  * The labels, their colours, the review holds and the timeline are read from the sample files, so they
  * follow the pipelines. The words in the boxes are written here: each box names the steps it stands
@@ -40,7 +41,12 @@ const COLUMNS: Column[] = [
     boxes: [
       { title: "Takes open issues with", body: [TAKES, "and no stage label yet"], steps: ["issues"] },
       { title: "Lock the issue", body: [ADDED], steps: ["lock"] },
-      { title: "AI writes the intent", body: ["What is asked and why, posted as a", "comment on the issue"], steps: ["intent", "post"] },
+      {
+        title: "AI writes the intent",
+        body: ["What is asked and why, posted as a", "comment. Or splits it: each part a", "sub-issue at the next stage, the", "original labelled sdlc:split"],
+        steps: ["intent", "post", "make-parts", "link-parts", "say-split", "mark-split", "untriage-split", "unlock-split"],
+        told: ["mark-split", "untriage-split", "unlock-split"],
+      },
       { title: "Set the issue type", body: ["Bug or Feature"], steps: ["set-type"] },
       { title: "Hand on to SDLC 2", body: [ADDED, REMOVED], steps: ["stage", "untriage"] },
       { title: "Unlock", body: [REMOVED], steps: ["unlock"] },
@@ -53,10 +59,10 @@ const COLUMNS: Column[] = [
       { title: "Takes open issues with", body: [TAKES, "Held by a blocking issue, or by", HOLDS], steps: ["issues"] },
       { title: "Lock the issue", body: [ADDED], steps: ["lock"] },
       {
-        title: "AI decides: spec, close or wait",
-        body: ["Close: says why, closes, unlocks", "Blocked: links blockers, unlocks"],
-        steps: ["assess", "ask-no-change", "say-why", "close", "unlock-closed", "link", "say-blocked", "unlock-blocked"],
-        told: ["unlock-closed", "unlock-blocked"],
+        title: "AI decides: spec, close, wait, split",
+        body: ["Close: says why, closes, unlocks", "Blocked: links blockers, unlocks", "Split: parts go to SDLC 1 as", "sub-issues, original sdlc:split"],
+        steps: ["assess", "ask-no-change", "say-why", "close", "unlock-closed", "link", "say-blocked", "unlock-blocked", "make-parts", "link-parts", "say-split", "mark-split", "unstage-split", "unlock-split"],
+        told: ["unlock-closed", "unlock-blocked", "mark-split", "unstage-split", "unlock-split"],
       },
       { title: "Write spec, open draft PR", body: ["Label goes on the pull request", ADDED], steps: ["spec", "push", "open-pr", "label-pr"] },
       { title: "Hand on to SDLC 3", body: [ADDED, REMOVED], steps: ["stage", "unstage"] },
@@ -105,6 +111,17 @@ const RESET: Column & { widths: number[] } = {
   ],
   widths: [206, 200, 396, 206, 166],
   asks: { lines: [], steps: ["fail-label", "fail-ask"] },
+};
+
+const CLOSE: Column & { widths: number[] } = {
+  id: "sdlc-close-split",
+  boxes: [
+    { title: "Takes open issues with", body: [TAKES], steps: ["issues"] },
+    { title: "Watch the sub-issues", body: ["Every hour, until all of them are closed"], steps: ["watch"] },
+    { title: "Comment, then close it", body: ["Closed as completed. With no", "sub-issues left, it asks you"], steps: ["say-done", "close", "ask-no-parts"] },
+  ],
+  widths: [300, 420, 400],
+  asks: { lines: [], steps: [] },
 };
 
 const NEEDS_YOU = "sdlc:needs-you";
@@ -169,7 +186,7 @@ const changes = (p: Pipe, b: Box) => {
 export function sdlcDiagramProblems(docs: SdlcDoc[]): string[] {
   const out: string[] = [];
   const { colors, pipes } = read(docs);
-  for (const col of [...COLUMNS, RESET]) {
+  for (const col of [...COLUMNS, RESET, CLOSE]) {
     const p = pipes.get(col.id);
     if (!p) {
       out.push(`${col.id}: no such pipeline`);
@@ -341,11 +358,31 @@ export function sdlcDiagram(docs: SdlcDoc[]): string {
     if (i) o += arrow(`M${x - gap} ${by + bh / 2}H${x - 2}`);
     x += RESET.widths[i]! + gap;
   });
-  const h = by + bh + 34;
-  o += arrow(`M${END - 60} ${by + bh}V${h - 12}H12V${ry(0) + 60}H${X0 - 2}`, "sd-back");
-  o += text(X0, h - 18, `The issue starts again with ${start}`, "sd-t");
+  const back = by + bh + 34;
+  o += arrow(`M${END - 60} ${by + bh}V${back - 12}H12V${ry(0) + 60}H${X0 - 2}`, "sd-back");
+  o += text(X0, back - 18, `The issue starts again with ${start}`, "sd-t");
+
+  // Close split issues, as a row of its own: the original of a split issue, once its parts are done.
+  const cp = pipes.get(CLOSE.id);
+  let h = back;
+  if (cp) {
+    const split = cp.takes[0]!;
+    const ct = back + 20;
+    o += `<rect x="${X0}" y="${ct}" width="${END - X0}" height="38" rx="6" fill="${color(split)}"/>${text(X0 + 12, ct + 25, `${cp.name}: the original of a split issue, once its parts are done`, "sd-rh", ` style="fill:${ink(split)}"`)}`;
+    const cy = ct + 50;
+    const ch = Math.max(...CLOSE.boxes.map((b, i) => layout(cp, b, CLOSE.widths[i]!)));
+    const cg = (END - X0 - CLOSE.widths.reduce((a, b) => a + b, 0)) / (CLOSE.boxes.length - 1);
+    let x2 = X0;
+    CLOSE.boxes.forEach((b, i) => {
+      rect(x2, cy, CLOSE.widths[i]!, ch, i ? "sd-b" : "sd-first");
+      layout(cp, b, CLOSE.widths[i]!, { x: x2, y: cy });
+      if (i) o += arrow(`M${x2 - cg} ${cy + ch / 2}H${x2 - 2}`);
+      x2 += CLOSE.widths[i]! + cg;
+    });
+    h = cy + ch + 16;
+  }
 
   return `<svg class="sd" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${h}" role="img" aria-label="${esc(SDLC_ALT)}"><style>${STYLE}</style><defs><marker id="sd-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>${o}</svg>`;
 }
 
-export const SDLC_ALT = "A GitHub issue moves through SDLC 1 Intent, SDLC 2 Spec and plan, SDLC 3 Build and SDLC 4 Keep PRs mergeable. Each hands it on by adding its stage label. SDLC Reset clears the labels and sends it back to the start.";
+export const SDLC_ALT = "A GitHub issue moves through SDLC 1 Intent, SDLC 2 Spec and plan, SDLC 3 Build and SDLC 4 Keep PRs mergeable. Each hands it on by adding its stage label. SDLC 1 or 2 can split an issue into sub-issues, and SDLC Close split issues closes the original once they are all closed. SDLC Reset clears the labels and sends it back to the start.";

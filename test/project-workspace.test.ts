@@ -535,6 +535,77 @@ describe("a project's workspace in the engine", () => {
     expect(JSON.parse(t.s.work(r)!.fields ?? "{}").cancelled).toEqual([a]);
   });
 
+  it("opens several issues at once, and cancelling closes them and cancels the items other pipelines took from them", async () => {
+    const t = await setup();
+    const hold = (id: string, label: string, steps: Record<string, unknown>[] = []) =>
+      t.call("pipeline.put", {
+        config: PipelineConfig.parse({
+          id,
+          name: id,
+          project: "hl",
+          running: true,
+          retries: [],
+          triggers: [{ id: "in", kind: "connector", connector: "github", query: { label }, intervalSec: 3600 }],
+          steps: [...steps, { id: "check", name: "Check", kind: "ask", question: "OK?", outputs: ["ok"] }],
+          edges: [...steps.map((s, i) => ({ from: i ? (steps[i - 1]!.id as string) : "in", to: s.id as string })), { from: (steps.at(-1)?.id as string) ?? "in", to: "check" }],
+        }),
+      });
+    await hold("split", "ready", [
+      { id: "make", name: "Make", kind: "action", connector: "github", tool: "create_issues", input: { repo: "org/app", labels: ["stage:next"], issues: "{{parts}}" } },
+    ]);
+    await hold("next", "stage:next");
+    const s = t.e.testItem("split", undefined, { title: "Big one", fields: { parts: [{ title: "Part A", body: "a" }, { title: "Part B", labels: ["bug"] }] } });
+    await t.settle();
+    t.e.release({ pipeline: "split", step: "make" });
+    await t.settle();
+    const made = [...gh.issues.values()].filter((i) => i.title.startsWith("Part "));
+    expect(made.map((i) => [i.title, i.labels])).toEqual([
+      ["Part A", ["stage:next"]],
+      ["Part B", ["stage:next", "bug"]],
+    ]);
+    const refs = made.map((i) => `${i.repo}#${i.number}`);
+    expect(JSON.parse(t.s.work(s)!.links).filter((l: any) => l.made).map((l: any) => l.ref)).toEqual(refs);
+
+    await t.e.checkNow("next");
+    await t.settle();
+    const taken = t.s.listWork({ pipeline: "next" });
+    expect(taken.map((x) => x.origin_ref).sort()).toEqual([...refs].sort());
+    // One is done already: it's kept, and said so.
+    const [open, done] = taken;
+    t.s.update(done!.id, { stage: "done" });
+    expect(t.e.undoPlan(s)).toMatchObject({ cascade: [{ id: open!.id }], kept: [{ id: done!.id }] });
+
+    t.e.cancel(s);
+    await t.settle();
+    expect(made.map((i) => i.state)).toEqual(["closed", "closed"]);
+    expect(t.s.work(open!.id)!.stage).toBe("cancelled");
+    expect(t.s.work(done!.id)!.stage).toBe("done");
+
+    // A check that still finds one (it was closed after the search ran) doesn't take it in again.
+    made[0]!.state = "open";
+    t.s.db.prepare("DELETE FROM seen WHERE pipeline = 'next'").run();
+    await t.e.checkNow("next");
+    await t.settle();
+    expect(t.s.listWork({ pipeline: "next" })).toHaveLength(2);
+  });
+
+  it("closes the issues it opened when one of several fails", async () => {
+    const g = github.create({
+      id: "github",
+      name: "GitHub",
+      config: github.forPipeline!(github.configSchema!(z).parse({ repos: [{ repo: "org/app" }] }), { repos: [{ repo: "org/app", access: "read" }], project: "Harbor Lights" }),
+      secret: async () => undefined,
+      log: () => {},
+      z,
+      changed: () => {},
+    }) as Awaited<ReturnType<typeof github.create>>;
+    const real = gh.asGitHub();
+    let n = 0;
+    setGitHubFactoryForTests(() => ({ ...real, createIssue: async (repo: string, o: any) => (++n === 2 ? Promise.reject(new Error("label not allowed")) : real.createIssue(repo, o)) }) as any);
+    await expect((await g).call("create_issues", { repo: "org/app", issues: [{ title: "One" }, { title: "Two" }] })).rejects.toThrow(/couldn't open number 2 \("Two"\): label not allowed\. Closed again: org\/app#\d+\./);
+    expect([...gh.issues.values()].find((i) => i.title === "One")!.state).toBe("closed");
+  });
+
   /** A pipeline whose agent steps share sdlc/issue-{data.number}, with the given steps after the trigger, in a line. */
   const sharedLine = async (t: Awaited<ReturnType<typeof setup>>, id: string, steps: Record<string, unknown>[], branch = "sdlc/issue-{{data.number}}") => {
     await t.call("project.put", { config: { id: "hl", name: "Harbor Lights", workspace: t.workspace({ repos: [{ connector: "github", repo: "org/app", access: "push", path: t.checkout, defaultBranch: "main" }], worktrees: { where: "folder", folder: path.join(t.home, "wt") } }) } });

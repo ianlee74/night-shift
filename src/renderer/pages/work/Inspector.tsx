@@ -722,6 +722,8 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
     undo: { role?: string; ref: string; url?: string; summary: string }[];
     manual: { role?: string; ref: string; url?: string; title?: string }[];
     optional?: { role?: string; ref: string; url?: string; summary: string }[];
+    cascade?: { id: number; pipeline: string; title: string; ref: string }[];
+    kept?: { id: number; pipeline: string; title: string; ref: string }[];
   }>("work.undo-plan", { id: w.id });
   const p = plan.data;
   const [revert, setRevert] = useState(false);
@@ -789,6 +791,30 @@ function CancelDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; onDo
               <label className="row" data-testid="cancel-revert">
                 <input type="checkbox" checked={revert} onChange={(e) => setRevert(e.target.checked)} /> Revert my commits (pushes a revert commit for each; nothing is force-pushed)
               </label>
+            </>
+          )}
+          {(p.cascade?.length ?? 0) > 0 && (
+            <>
+              <p>These items came from what it made, and are cancelled with it (each undoes its own work):</p>
+              <ul data-testid="cancel-cascade">
+                {p.cascade!.map((x) => (
+                  <li key={x.id}>
+                    #{x.id} {x.title} <span className="dim small">({x.pipeline}, from {x.ref})</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {(p.kept?.length ?? 0) > 0 && (
+            <>
+              <p>These items came from what it made but are done, so they're kept (a merged pull request stays merged):</p>
+              <ul data-testid="cancel-kept">
+                {p.kept!.map((x) => (
+                  <li key={x.id}>
+                    #{x.id} {x.title} <span className="dim small">({x.pipeline}, from {x.ref})</span>
+                  </li>
+                ))}
+              </ul>
             </>
           )}
           <p className="dim small">Steps also reverse their own changes (labels, moved or edited files). Each step is recorded with the item's events.</p>

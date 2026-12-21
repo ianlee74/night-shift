@@ -44,11 +44,11 @@ describe("a pipeline's documentation", () => {
       }
   });
 
-  it("is the group's for the SDLC samples, with all five files for the drawing", () => {
+  it("is the group's for the SDLC samples, with all six files for the drawing", () => {
     for (const s of SAMPLES.filter((x) => x.group === "sdlc")) {
       const d = docsFor({ steps: steps(s.id) })!;
       expect(d.id).toBe("sdlc");
-      expect(d.yamls).toHaveLength(5);
+      expect(d.yamls).toHaveLength(6);
     }
   });
 
