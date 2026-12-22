@@ -22,7 +22,7 @@ draw.** Each step has named outputs, and any output can point at any step.
 | **Pipeline** | A graph: one or more triggers, steps, and edges. It has one Start/Stop. |
 | **Step** | One function with its config, placed on the graph. It has named outputs. |
 | **Edge** | A line from one step's output to another step. |
-| **Sub-pipeline** | A named marker. Outputs sent to it show a tag instead of a line; it leads on to the step(s) it starts at. Items run as if the lines were drawn (#250). |
+| **Sub-pipeline** | A named marker. Outputs sent to it show a tag instead of a line; it leads on to the step(s) it starts at. Items run as if the lines were drawn (#250). One marked `when: cancelled` is the **When cancelled** path: nothing is sent to it, and its actions run after the undo when an item is cancelled. |
 | **Item** | One unit of work (a Slack message, an issue). It carries **fields** that steps write and read. |
 | **Run** | One item's trip through the graph. It can have several active **branches**. |
 | **Preset** | A saved, configured step in the library (like today's workers). Placing one copies it. |

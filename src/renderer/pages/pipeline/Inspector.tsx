@@ -1316,6 +1316,19 @@ export function SubInspector({ sub, ctx, onChange, onDelete }: { sub: Subpipelin
       </Field>
       {problem && <p className="bad small">{problem}</p>}
       <SubColorField value={subColor(p, sub.id)} disabled={!ctx.edit} onChange={(color) => onChange({ ...sub, color })} />
+      <label className="small" style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+        <input
+          type="checkbox"
+          checked={sub.when === "cancelled"}
+          disabled={!ctx.edit || (sub.when !== "cancelled" && (into.length > 0 || subsOf(p).some((x) => x.when === "cancelled")))}
+          onChange={(e) => onChange(e.target.checked ? { ...sub, when: "cancelled" } : (({ when: _w, ...rest }) => rest)(sub))}
+          data-testid="sub-when-cancelled"
+        />
+        <span>
+          When cancelled
+          <span className="dim"> · runs by itself when you cancel an item, after the undo: its actions run one after another (an error ends it). Nothing is sent here. One per pipeline.</span>
+        </span>
+      </label>
       <h4>Starts at</h4>
       {!starts.length && <p className="dim small">Nothing yet. Drag from its dot onto the first step of the sub-pipeline.</p>}
       {starts.map((e) => (
@@ -1328,8 +1341,8 @@ export function SubInspector({ sub, ctx, onChange, onDelete }: { sub: Subpipelin
           )}
         </span>
       ))}
-      <h4>Sent here ({into.length})</h4>
-      {!into.length && <p className="dim small">No output is sent here, so its steps don't run. Drag an output's dot onto this marker, or onto empty canvas and pick it.</p>}
+      {sub.when !== "cancelled" && <h4>Sent here ({into.length})</h4>}
+      {sub.when !== "cancelled" && !into.length && <p className="dim small">No output is sent here, so its steps don't run. Drag an output's dot onto this marker, or onto empty canvas and pick it.</p>}
       <ul className="pc-sub-list">
         {into.map((e) => (
           <li key={`${e.from}:${e.output ?? ""}`}>

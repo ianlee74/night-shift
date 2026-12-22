@@ -113,6 +113,8 @@ type StepOut =
 /** Whose question it is: an Ask me step, an AI that couldn't decide, an error, a module function, a returning schedule key. */
 type NeedsType = "ask" | "decide" | "error" | "fn" | "repeat" | "trust";
 const RETRY = "Retry";
+/** The item state where a cancel keeps its choice ("never"). */
+const CANCEL_STATE = "cancel";
 const STOP = "Stop branch";
 
 type Running = { workId: number; token: string; abort: AbortController; step?: Promise<unknown> };
@@ -218,6 +220,7 @@ export class Engine {
     };
     // Writes that say how to reverse themselves (a folder write keeps the old file) are undone on cancel.
     this.gateway.onUndo = (workId, connector, _tool, hints) => {
+      if (this.afterCancel.has(workId)) return;
       for (const h of hints) this.recordCreated(workId, { connector, ref: `${h.tool} ${JSON.stringify(h.input)}`, title: h.summary, role: "change", created: true, undo: { tool: h.tool, input: h.input, summary: h.summary } });
     };
     // What a tool call knows about the item it is for, so a connector can hold back text from people who can't write to a public repo.
@@ -523,6 +526,8 @@ export class Engine {
   private takingBranches = new Map<string, number>();
   /** Items cancelled whose undo hasn't finished yet. */
   private cancelling = new Set<number>();
+  /** Items whose When cancelled steps are running: what they make isn't undone. */
+  private afterCancel = new Set<number>();
   /** The same items: their undo, to wait for. */
   private undoRuns = new Map<number, Promise<unknown>>();
 
@@ -2785,6 +2790,8 @@ ${shape}`,
     let seen = this.store.seen(seenKey, connector, item.ref);
     // The echo guard's own mark (no item, no trigger) no longer holds once it was handed on.
     if (handedOn && seen && !seen.work_id && !seen.trigger) seen = undefined;
+    // Cancelled with "never run it again here": this pipeline leaves it alone, whatever it does at the source.
+    if (seen?.work_id && this.keptOut(seen.work_id)) return void (seen.left_at != null && this.store.markBack(p.id, connector, item.ref));
     // Text edited on the source after it was taken: the item keeps the text it took (there is no version to say it changed).
     if (seen?.work_id && item.trust) this.noteEdit(seen.work_id, item);
     // Marked blocked by Mark blocked: still blocked, it stays as it is; blockers closed, it runs again.
@@ -3572,23 +3579,31 @@ ${shape}`,
   }
 
   /**
-   * Cancels the whole run: every branch stops, then what its actions made is undone, newest first.
-   * With `again`, once the undo is through the item is run again ({@link runAgain}).
+   * Cancels the whole run: every branch stops, then what its actions made is undone, newest first,
+   * then the pipeline's When cancelled steps run ({@link whenCancelled}). Afterwards:
+   * - `retry`: its trigger may take the source in again at its next check (as a new item);
+   * - `never`: this pipeline never takes the source in again, even if it leaves the search and comes back;
+   * - `again`: it is run again at once ({@link runAgain});
+   * - none: as before, it isn't taken in again while the source is unchanged.
    */
-  cancel(id: number, o: { again?: boolean; revert?: boolean } = {}) {
+  cancel(id: number, o: { again?: boolean; retry?: boolean; never?: boolean; revert?: boolean } = {}) {
     const w = this.mustWork(id);
     if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
+    if ([o.again, o.retry, o.never].filter(Boolean).length > 1) throw new Error("Choose one of again, retry and never");
     if (o.again) {
       const hold = this.holdOf(this.store.getConfig("pipeline", w.pipeline));
       if (hold) throw new Error(this.holdMessage(hold));
     }
     const steps = this.stopLive(id);
     this.chatting.get(id)?.abort();
-    this.finish(id, "cancelled", "cancelled", `Cancelled by you. Undoing what was done for it${o.again ? ", then running it again" : ""}.`);
+    const after = o.again ? ", then running it again" : o.retry ? "; it can be picked up again" : o.never ? `; ${this.store.getConfig("pipeline", w.pipeline)?.name ?? w.pipeline} won't take it again` : "";
+    this.finish(id, "cancelled", "cancelled", `Cancelled by you. Undoing what was done for it${after}.`);
     this.store.clearBlocked(id);
+    if (o.never) this.state(id, CANCEL_STATE).set("never", true);
     this.cancelling.add(id);
     const undone = settled(steps)
       .then(() => this.undoAll(id, false, !!o.revert))
+      .then(() => this.whenCancelled(id))
       .finally(() => this.cancelling.delete(id));
     // So an item that cancelled this one (it made its source) can wait for the undo to finish.
     this.undoRuns.set(
@@ -3602,6 +3617,7 @@ ${shape}`,
       undone
         .then(() => this.removeItemFolders(id))
         .then(() => {
+          if (o.retry) this.letRetake(id);
           if (!o.again) return;
           try {
             this.runAgain(id);
@@ -3610,6 +3626,100 @@ ${shape}`,
           }
         }),
     );
+  }
+
+  /** After a cancel with retry: its trigger's record of the source is dropped, so the next check takes it in as new work. */
+  private letRetake(id: number) {
+    const w = this.store.work(id);
+    if (!w || !w.trigger) return;
+    const p = this.store.getConfig("pipeline", w.pipeline);
+    const t = p?.triggers.find((x) => x.id === w.trigger);
+    if (!t || scheduled(t)) return;
+    if (this.store.forgetSeen(w.pipeline, w.origin_connector, w.origin_ref, id)) this.store.event(id, "note", `${p!.name} can take ${w.origin_ref} in again at its next check, if it still matches.`);
+  }
+
+  /** Whether the item was cancelled with "never run it again here". */
+  private keptOut(workId: number | null | undefined): boolean {
+    if (!workId) return false;
+    const w = this.store.work(workId);
+    return w?.stage === "cancelled" && !!this.state(workId, CANCEL_STATE).get<boolean>("never");
+  }
+
+  /** The pipeline's When cancelled sub-pipeline, if it has one (the pipeline as it is now). */
+  private whenCancelledOf(pipeline: string): { g: PipelineConfig; first: string[]; name: string } | undefined {
+    const raw = this.store.getConfig("pipeline", pipeline);
+    if (!raw) return undefined;
+    const drawn = normalize(raw);
+    const sp = drawn.subpipelines?.find((x) => x.when === "cancelled");
+    if (!sp) return undefined;
+    const first = drawn.edges.filter((e) => e.from === sp.id).map((e) => e.to);
+    return first.length ? { g: flattenSubpipelines(drawn), first, name: sp.name } : undefined;
+  }
+
+  /** The steps a cancel would run from the pipeline's When cancelled sub-pipeline, in order (for the Cancel dialog). */
+  whenCancelledPlan(id: number): { name: string; steps: { id: string; name: string }[] } | null {
+    const wc = this.whenCancelledOf(this.mustWork(id).pipeline);
+    if (!wc) return null;
+    const seen = new Set<string>();
+    const out: { id: string; name: string }[] = [];
+    const walk = (ids: string[]) => {
+      for (const sid of ids) {
+        if (seen.has(sid)) continue;
+        seen.add(sid);
+        const s = wc.g.steps.find((x) => x.id === sid);
+        if (!s || s.kind !== "action") continue;
+        out.push({ id: s.id, name: s.name });
+        walk([...new Set(wc.g.edges.filter((e) => e.from === sid && e.output !== ERROR).map((e) => e.to))]);
+      }
+    };
+    walk(wc.first);
+    return { name: wc.name, steps: out };
+  }
+
+  /**
+   * Runs the pipeline's When cancelled steps after the undo: action steps only, one at a time,
+   * following each step's output (an error ends that path). What they
+   * make isn't undone. Each run is on the item's timeline.
+   */
+  private async whenCancelled(id: number) {
+    const w = this.store.work(id);
+    if (!w) return;
+    const wc = this.whenCancelledOf(w.pipeline);
+    if (!wc) return;
+    const visited = new Set<string>();
+    const queue = [...wc.first];
+    this.afterCancel.add(id);
+    try {
+      while (queue.length) {
+        const sid = queue.shift()!;
+        if (visited.has(sid)) continue;
+        visited.add(sid);
+        const step = wc.g.steps.find((x) => x.id === sid);
+        if (!step) continue;
+        if (step.kind !== "action") {
+          this.store.event(id, "error", `${wc.name}: ${step.name} isn't an action, so it doesn't run after a cancel.`);
+          continue;
+        }
+        const bid = this.runs.addBranch(id, step.id, "cancelled:", "done");
+        const b = this.runs.branch(bid)!;
+        const sr = this.runs.startStep({ workId: id, branchId: bid, pipeline: w.pipeline, step: step.id, kind: step.kind, attempt: 1, version: w.graph_version, input: { fields: this.itemFields(w), whenCancelled: true } });
+        let output: string;
+        try {
+          const out = await this.execute(w, b, step, wc.g, sr, new AbortController().signal);
+          output = out.kind === "output" ? out.output : "done";
+          this.runs.endStep(sr, { status: "ok", output, result: "result" in out ? out.result : undefined });
+          this.store.event(id, "step", `${wc.name}: ${step.name} → ${output}`);
+        } catch (e) {
+          output = ERROR;
+          this.runs.endStep(sr, { status: "error", output: ERROR, error: (e as Error).message });
+          this.store.event(id, "error", `${wc.name}: ${step.name} failed: ${(e as Error).message}`);
+        }
+        // An error ends the path: it's on the timeline, and there is no one to ask after a cancel.
+        if (output !== ERROR) for (const to of targets(wc.g, step.id, output)) queue.push(to);
+      }
+    } finally {
+      this.afterCancel.delete(id);
+    }
   }
 
   /** Aborts the item's running steps and clears their tokens (a late result is ignored). Returns the steps to wait for. */
@@ -3633,6 +3743,8 @@ ${shape}`,
       /** Undone only when you ask (cancel with revert): commits it pushed to a branch it shares with other items. */
       optional: links.filter((l) => l.created && l.undo?.optional && !l.undone).map((l) => ({ role: l.role, ref: l.ref, url: l.url, summary: l.undo!.summary })),
       ...this.madePlan(id, links),
+      /** The pipeline's When cancelled steps, run after the undo. */
+      whenCancelled: this.whenCancelledPlan(id),
     };
   }
 
@@ -3783,6 +3895,8 @@ ${shape}`,
 
   /** Records something an action made. When the item was already cancelled (a late write), it's undone at once (an optional undo never is). */
   private recordCreated(workId: number, link: Link) {
+    // What a When cancelled step makes is meant to stay.
+    if (this.afterCancel.has(workId)) link = { ...link, undo: undefined };
     const late = link.undo && !link.undo.optional && this.store.work(workId)?.stage === "cancelled";
     const index = this.store.addLink(workId, late ? { ...link, undone: true } : link);
     if (link.created) this.store.event(workId, "created", `Made ${link.role ?? "something"}: ${link.title ?? link.ref}`, { connector: link.connector, ref: link.ref, url: link.url });

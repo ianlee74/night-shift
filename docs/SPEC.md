@@ -234,8 +234,8 @@ question) always comes to Needs you; only a function or script that returns the 
   - Each step runs in its own promise, capped per machine (setting `machineCap`, default 4; Settings
     → App → Steps at once, or `limits.set`).
   - Two holds. The **intake hold** (`engine.holdOf`: all > project > pipeline > focus) gates trigger
-    polling, Check now (`checkTrigger`, `checkNow`: refused when held), Run again and Cancel and run
-    again (refused when held), and `pipeline.live`/`overview`. The **step hold** (`stepHold`: all >
+    polling, Check now (`checkTrigger`, `checkNow`: refused when held), Run again and cancel with
+    `again` (refused when held), and `pipeline.live`/`overview`. The **step hold** (`stepHold`: all >
     project > focus) gates `dispatch()`. A paused pipeline (setting `pausedPipelines`, not in the
     config; `pipeline.pause`/`pipeline.resume`) is in the intake hold only, so its items **drain**:
     they run to the end. A check already under way when it is paused takes nothing (`pollConnector`
@@ -336,7 +336,7 @@ question) always comes to Needs you; only a function or script that returns the 
   - commits `git-push` added to a shared branch another item made: an **optional** undo
     (`UndoCall.optional`, tool `night-shift:revert-pushed`, done by the engine, not a connector).
     `undoPlan` lists it under `optional`, and it runs only on `cancel(id, {revert: true})`
-    (`work.cancel {revert}`, `ns work cancel --revert`, the dialog's **Revert my commits**):
+    (`work.cancel {revert}`, `ns work cancel --revert`, the dialog's **Revert them**):
     `revertPushed` makes a worktree of the remote branch, reverts `from..to`'s non-merge commits
     newest first and pushes, never forcing;
   - a shared branch `git-push` created: `night-shift:delete-shared-branch` with the item's last
@@ -358,9 +358,28 @@ question) always comes to Needs you; only a function or script that returns the 
 
   Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write that
   lands after the cancel is undone as soon as it's recorded. **Undo again** on the item, or `ns
-  work undo-again <id>`, retries failed undo calls. In the Assistant, `/cancel [work id]` looks up
-  `work.show` and `work.undo-plan`, then shows a transient choice card (not a saved action) with
-  Cancel and undo, Cancel and run again and Keep it; Esc keeps it and Ctrl+Enter picks neither.
+  work undo-again <id>`, retries failed undo calls.
+
+  After the undo, `whenCancelled` runs the pipeline's **When cancelled** path: the sub-pipeline
+  with `when: cancelled` in the pipeline as it is now (not the pinned version, so adding one covers
+  items already running). Its action steps run in order, each through `execute` on a branch added
+  as `done` with `via` `cancelled:` (so `dispatch` never picks it up), with a step run and a
+  timeline line each; each step's output is followed in the flattened graph, and `error` ends the
+  path. While it runs the item is in `afterCancel`: `recordCreated` drops undos and `onUndo` hints
+  are ignored, so nothing it makes is undone late. `checkPipeline` allows one such sub-pipeline,
+  with no lines into it and only actions on it (error lines aren't followed). `undoPlan` returns it
+  as `whenCancelled` (`whenCancelledPlan`).
+
+  `cancel(id, {retry | never | again})` (one at most) says what happens next. `retry` drops the
+  `seen` row (`store.forgetSeen`, only while it still points at this item) once the undo and
+  When cancelled are through, so the trigger's next check takes the source in as new work
+  (connector triggers only). `never` sets `never` in the item's `cancel` state; `take` then
+  returns early for a `seen` row pointing at such an item (marking it back if it had left), so
+  neither a change nor `cameBack` makes new work from it. With none, the `seen` row stays as
+  before. Work's Cancel dialog and the Assistant's `/cancel` card (`work.show` and
+  `work.undo-plan`, a transient card, not a saved action) ask one question, **Should Night Shift
+  pick it up again later?** (`cancel-choices.ts`), with **Yes** (`retry`, the default) and **No**
+  (`never`); Esc keeps it and Ctrl+Enter doesn't cancel.
 - **Retry from:** `Engine.retryFrom` (`work.retry-from`, `ns work retry-from <id> <step> [--pinned]
   [--note]`, `/retry <id> <step>`; `work.retry-points` lists the steps and problems) carries a
   failed, needs-you or running item on as the same item. If the step is where a branch stopped, that
@@ -371,8 +390,8 @@ question) always comes to Needs you; only a function or script that returns the 
   sessions, fields, links and visits stay. `cleanup` removes the worktrees in the item's `ws` state
   and those of other repos in its `$repos` state (not the pinned graph's steps), and `undoAllNow` walks the steps of every version the item ran on,
   so a re-pin doesn't leak either. Done and cancelled items are refused (use Run again).
-- **Run again:** the source stays marked seen after a cancel, so it never comes back as new work on
-  its own. `Engine.runAgain` (`work.run-again`, `ns work run-again <id>`; also `work.cancel` with
+- **Run again:** the source stays marked seen after a cancel (unless it was cancelled with
+  `retry`), so it doesn't come back as new work on its own. `Engine.runAgain` (`work.run-again`, `ns work run-again <id>`; also `work.cancel` with
   `again: true`, which runs it once the undo has finished) makes a new item from a done, cancelled
   or failed one: same origin connector/ref/url, title, body and data, fields re-taken by the trigger's
   `save` rules, pinned to the pipeline's current version. The `seen` row (or the schedule's trigger
