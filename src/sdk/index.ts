@@ -186,6 +186,11 @@ export interface ConnectorImpl {
    */
   instructions?: string;
   /**
+   * The login this connection is signed in as (a bot or app login when it signs in as an app).
+   * Used for the `{{me}}` field. Throws when it can't be read.
+   */
+  whoami?(): Promise<string>;
+  /**
    * The issues that block `ref`: its `blocked_by` links only. `blocked` is true while any of them
    * isn't closed; a state that can't be read counts as open.
    */

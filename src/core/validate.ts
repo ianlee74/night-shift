@@ -133,6 +133,13 @@ export function readsOf(s: Step): { fields: string[]; visits: string[]; bad: str
   return { fields: [...fields], visits: [...visits], bad };
 }
 
+/** True when a step reads `me` (the connection's login): in its templates, rules, checklist or git branch. */
+export function readsMe(s: Step): boolean {
+  if (readsOf(s).fields.includes("me")) return true;
+  const texts = [...s.checklist, s.workspace?.type === "git" ? s.workspace.branch : undefined];
+  return texts.some((t) => !!t && templateRefs(t).includes("me"));
+}
+
 /** Fields a step reads outside its rules, before any tool call it makes. */
 function readsBeforeCall(s: Step): Set<string> {
   const fields = new Set<string>(s.reads);
@@ -239,7 +246,9 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
         }
     }
     if (!p.edges.some((e) => e.from === t.id)) warn(`Trigger "${t.id}" isn't joined to a step.`, t.id);
+    if ("me" in t.writes || "me" in t.save) err(`"${t.id}" writes {{me}}, which is built in: give the field another name.`, t.id);
   }
+  for (const s of p.steps) if ("me" in s.writes || "me" in s.save) err(`"${s.name}" writes {{me}}, which is built in: give the field another name.`, s.id);
 
   // ── edges ──
   p.edges.forEach((e) => {

@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -33,7 +34,7 @@ import { moduleTemplate } from "./template-upgrade.js";
 import { Runs, type BranchRow } from "./runs.js";
 import { FINAL, scrub, Store, type NeedsRow, type Stage, type WorkRow } from "./store.js";
 import { PluginCache } from "./plugins.js";
-import { BUILT_IN_FUNCTIONS, LOG_LEVELS, ancestors, checkPipeline, dropUnusedWorkspaces, normalize, reach, type CheckContext } from "./validate.js";
+import { BUILT_IN_FUNCTIONS, LOG_LEVELS, ancestors, checkPipeline, dropUnusedWorkspaces, normalize, reach, readsMe, type CheckContext } from "./validate.js";
 
 /**
  * The graph engine. A pipeline is triggers, steps and lines (see docs/PIPELINE-GRAPHS.md). An
@@ -829,10 +830,15 @@ export class Engine {
   }
 
   private env(w: WorkRow, extra: Record<string, unknown> = {}): RuleEnv & { path(p: string[]): unknown } {
-    const f = { ...this.itemFields(w), ...extra };
+    const kept = this.meStore.getStore();
+    const f: Record<string, unknown> = { ...this.itemFields(w), ...extra, ...(kept ? { me: kept.me } : {}) };
     const v = this.runs.visits(w);
-    const walk = (p: string[]) => p.reduce<unknown>((cur, k) => (cur == null || typeof cur !== "object" ? undefined : (cur as Record<string, unknown>)[k]), f);
-    return { get: (p) => f[p[0]!], visits: (s) => v[s] ?? 0, now: this.clock, path: walk };
+    const lookup = (name: string | undefined, val: unknown) => {
+      if (name === "me" && !kept) throw new Error("{{me}} couldn't be filled in here");
+      return val;
+    };
+    const walk = (p: string[]) => lookup(p[0], p.reduce<unknown>((cur, k) => (cur == null || typeof cur !== "object" ? undefined : (cur as Record<string, unknown>)[k]), f));
+    return { get: (p) => lookup(p[0], f[p[0]!]), visits: (s) => v[s] ?? 0, now: this.clock, path: walk };
   }
 
   private meta(w: WorkRow, step: Step, sr: number, task: string): CallMeta {
@@ -853,7 +859,36 @@ export class Engine {
     return { overrides: [{ [task]: choice, default: choice }] };
   }
 
+  /** The login the connection is signed in as, for `{{me}}`. The connection instance keeps it, so it is fetched once. */
+  private async loginOf(connector: string, pipeline: string): Promise<string> {
+    let impl: ConnectorImpl;
+    try {
+      impl = await this.gateway.instance(connector, pipeline);
+    } catch (e) {
+      throw new Error(`{{me}} needs the login of "${connector}", but ${(e as Error).message}`);
+    }
+    if (!impl.whoami) throw new Error(`{{me}} isn't available for "${connector}": its connection can't say who it's signed in as`);
+    let login: string;
+    try {
+      login = await impl.whoami();
+    } catch (e) {
+      throw new Error(`Couldn't find out who "${connector}" is signed in as, for {{me}}: ${(e as Error).message}`);
+    }
+    if (!login) throw new Error(`Couldn't find out who "${connector}" is signed in as, for {{me}}: no login came back`);
+    return login;
+  }
+
+  /** The login kept for the step run that is executing (by async context, so parallel branches don't mix). */
+  private meStore = new AsyncLocalStorage<{ me: string }>();
+
   private async execute(w: WorkRow, b: BranchRow, step: Step, g: PipelineConfig, sr: number, signal: AbortSignal): Promise<StepOut> {
+    if (!readsMe(step)) return this.executeStep(w, b, step, g, sr, signal);
+    const conn = step.kind !== "build" && (step.kind === "action" || step.kind === "monitor") && step.connector && step.tool && !step.function ? step.connector : w.origin_connector;
+    const me = await this.loginOf(conn, w.pipeline);
+    return this.meStore.run({ me }, () => this.executeStep(w, b, step, g, sr, signal));
+  }
+
+  private async executeStep(w: WorkRow, b: BranchRow, step: Step, g: PipelineConfig, sr: number, signal: AbortSignal): Promise<StepOut> {
     switch (step.kind) {
       case "decision":
         return this.decision(w, b, step, sr, signal);

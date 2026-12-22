@@ -21,8 +21,9 @@ describe("fieldsBefore", () => {
     });
     const { offered, known } = fieldsBefore(p, "a2", data, type);
     const n = offered.map((o) => o.name);
-    expect(n.slice(0, 8)).toEqual(["body", "connector", "id", "pipeline", "ref", "source", "title", "url"]);
-    expect(n.slice(8)).toEqual(["data", "data.labels", "data.number", "pr_url", "severity"]);
+    expect(n.slice(0, 9)).toEqual(["body", "connector", "id", "me", "pipeline", "ref", "source", "title", "url"]);
+    expect(offered.find((o) => o.name === "me")).toMatchObject({ group: "item", hint: "the login the connection is signed in as" });
+    expect(n.slice(9)).toEqual(["data", "data.labels", "data.number", "pr_url", "severity"]);
     expect(offered.filter((o) => o.group === "trigger").map((o) => o.name)).toEqual(["data", "data.labels", "data.number"]);
     expect(offered.find((o) => o.name === "severity")).toMatchObject({ group: "step", hint: "written by AI" });
     expect(known.has("data")).toBe(true);

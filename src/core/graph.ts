@@ -49,6 +49,8 @@ export const ITEM_FIELDS: Fields = {
   feedback: "text",
   /** Why a step failed, on the way out of its error output. */
   error: "text",
+  /** The login the connection is signed in as; filled in when a step runs, not stored. */
+  me: "text",
 };
 
 const Pos = { x: z.number().optional(), y: z.number().optional() };

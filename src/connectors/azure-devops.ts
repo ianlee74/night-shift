@@ -692,6 +692,12 @@ export default defineConnector({
 
       tools: () => codeHostTools(WORDS),
 
+      async whoami() {
+        const login = (await viewer()).login;
+        if (!login) throw new Error("Azure DevOps didn't say who the connector is signed in as");
+        return login;
+      },
+
       async call(tool, input) {
         const a = (input ?? {}) as Record<string, any>;
         if (NEEDS[tool]) checkAccess(tool, "ref" in a ? prRef(a.ref).repo : repoOf(a.repo).repo, cfg.access, cfg.project);

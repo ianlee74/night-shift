@@ -187,6 +187,14 @@ connector like this (its README still describes the old notification settings).
   `{tools: ["WebSearch"], allowed: ["WebSearch"]}`.
 - `instructions` is added to the system prompt of those runs.
 
+### Who the connection is: `whoami`
+
+`whoami?(): Promise<string>` is optional. It returns the login the connection is signed in as (a
+bot or app login when it signs in as an app), and throws when it can't be read. Night Shift uses it
+to fill the `{{me}}` field in pipelines. Keep the answer for the life of the instance (as the GitHub
+and Azure DevOps connectors do) so it is fetched once. Without `whoami`, `{{me}}` fails with a
+clear message for that connection.
+
 ## A function
 
 A function is what a step does when the built-in kinds aren't enough: a code Decide step that decides

@@ -646,6 +646,8 @@ export default defineConnector({
 
       tools: githubTools,
 
+      whoami: () => viewer(),
+
       async uploadImage(repo, branch, filePath, png) {
         const r = repoOf(repo);
         const g = await gh();
