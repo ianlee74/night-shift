@@ -20,7 +20,7 @@ import { scrub, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
 import { preview as projectPreview, runSetup, setupOf, worktreeRoot } from "../core/projects.js";
 import { run } from "../github/exec.js";
-import { addWorktree, removeWorktree, safeBranch } from "../github/worktrees.js";
+import { addWorktree, removeFolder, removeWorktree, safeBranch } from "../github/worktrees.js";
 import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
@@ -902,9 +902,9 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           return { ok: r.ok, dir, setup: setup ?? null, output: r.output, ms: Date.now() - started };
         } finally {
           // A test worktree holds nobody's work: it goes even with files the setup made.
-          await run("git", ["-C", info.path, "worktree", "remove", "--force", dir], { timeoutMs: 120_000 });
+          await run("git", ["-C", info.path, "-c", "core.longpaths=true", "worktree", "remove", "--force", dir], { timeoutMs: 120_000 });
           await removeWorktree(info.path, dir);
-          fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+          await removeFolder(path.dirname(dir));
         }
       },
     },
