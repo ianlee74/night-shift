@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { run } from "../github/exec.js";
 import { addWorktree, removeWorktree, repoDirName, safeBranch } from "../github/worktrees.js";
+import { stopStrayProcesses } from "./stray-processes.js";
 
 /**
  * Git workspaces for agent builds: each item gets its own worktree made from the repo's local
@@ -86,15 +87,20 @@ export function hasWorktree(dir: string): boolean {
   return fs.existsSync(path.join(dir, ".git"));
 }
 
-/** Clears what is left at a removed worktree's place, so a worktree can be made there again. */
+/**
+ * Clears what is left at a removed worktree's place, so a worktree can be made there again. Programs
+ * still running from it (left by an AI run) are stopped first. Returns how many were stopped.
+ */
 async function clearLeftover(checkout: string, dir: string) {
-  if (!fs.existsSync(dir) || hasWorktree(dir) || path.resolve(dir) === path.resolve(checkout)) return;
+  if (!fs.existsSync(dir) || hasWorktree(dir) || path.resolve(dir) === path.resolve(checkout)) return 0;
+  const stopped = await stopStrayProcesses(dir);
   try {
     fs.rmSync(dir, { recursive: true, force: true });
   } catch (e) {
     throw new Error(`Couldn't clear ${dir}, left where a worktree was removed (something may still be using it): ${(e as Error).message}`);
   }
   await run("git", ["-C", checkout, "worktree", "prune"]);
+  return stopped;
 }
 
 /** Makes (or reuses) the item's worktree. */
@@ -263,10 +269,12 @@ export async function revertPushed(o: { checkout: string; root: string; branch: 
   }
 }
 
-export async function removeGitWorkspace(ws: GitWorkspace) {
-  if (!hasWorktree(ws.dir)) {
-    await clearLeftover(ws.checkout, ws.dir);
-    return { removed: true };
-  }
-  return removeWorktree(ws.checkout, ws.dir);
+/**
+ * Removes an item's worktree. Programs an AI run left running from inside it (a local server, a game
+ * client) are stopped first, so its files can go; `stopped` says how many process trees that was.
+ */
+export async function removeGitWorkspace(ws: GitWorkspace): Promise<{ removed: boolean; why?: string; stopped: number }> {
+  if (!hasWorktree(ws.dir)) return { removed: true, stopped: await clearLeftover(ws.checkout, ws.dir) };
+  const stopped = fs.existsSync(ws.dir) ? await stopStrayProcesses(ws.dir) : 0;
+  return { ...(await removeWorktree(ws.checkout, ws.dir)), stopped };
 }

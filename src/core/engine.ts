@@ -1835,6 +1835,7 @@ ${shape}`,
       if (extra && !out && rm.removed) this.saveExtraTree(w.id, x.t.dir, null);
       const what = out || !extra ? `let go of ${x.t.branch}${extra ? ` in ${x.t.repo}` : ""} (its worktree is removed until a later step needs it)` : `removed the worktree of ${x.t.repo}: nothing changed there`;
       this.store.event(w.id, "log", rm.removed ? `${step.name}: ${what}` : `${step.name}: kept the worktree ${x.t.dir}: ${rm.why}`);
+      if (rm.stopped) this.store.event(w.id, "log", `${step.name}: stopped ${strays(rm.stopped)} left running in ${x.t.dir}`);
     }
     // The fields are the first repo's that has a branch on the remote: the one it started in, unless only others changed.
     const main = pushed[0]!;
@@ -2401,6 +2402,7 @@ ${shape}`,
     for (const ws of trees.filter((x, i) => trees.findIndex((y) => y.dir === x.dir) === i)) {
       const r = await removeGitWorkspace(ws);
       this.store.event(id, "log", r.removed ? `Removed the worktree ${ws.dir}` : `Kept the worktree ${ws.dir}: ${r.why}`);
+      if (r.stopped) this.store.event(id, "log", `Stopped ${strays(r.stopped)} left running in ${ws.dir}`);
       if (r.removed) removeIfEmpty(path.dirname(ws.dir));
     }
     this.removeItemFolders(id);
@@ -3975,6 +3977,9 @@ ${shape}`,
 // ───────────────────────── helpers ─────────────────────────
 
 /** Query keys that only set the order items are taken in. Changing them doesn't change which items match, so they stay out of the scope hash. */
+/** "a program" / "3 programs", for the log line about programs stopped in a worktree. */
+const strays = (n: number) => (n === 1 ? "a program" : `${n} programs`);
+
 const ORDER_KEYS = ["sort", "priorityLabels"];
 
 /** A trigger's query as the scope hash sees it: without the order-only keys. A query without them is returned as is, so it hashes as before. */
