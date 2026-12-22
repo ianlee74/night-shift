@@ -855,6 +855,10 @@ export class Store {
     }
     return out;
   }
+  /** Drops the record that `workId` was made from this source item, so the pipeline's next check takes it in as new. False when the record points at another item. */
+  forgetSeen(pipeline: string, connector: string, ref: string, workId: number): boolean {
+    return this.db.prepare("DELETE FROM seen WHERE pipeline = ? AND connector = ? AND ref = ? AND work_id = ?").run(pipeline, connector, ref, workId).changes > 0;
+  }
   /** An item that left and came back, and isn't run again: it's in the search again. */
   markBack(pipeline: string, connector: string, ref: string) {
     this.db.prepare("UPDATE seen SET missing = 0, left_at = NULL WHERE pipeline = ? AND connector = ? AND ref = ?").run(pipeline, connector, ref);

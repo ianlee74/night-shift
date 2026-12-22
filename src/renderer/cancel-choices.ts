@@ -1,41 +1,42 @@
-/** What each choice in a Cancel dialog does, shown under the question in Work's Cancel dialog and the Assistant's cancel card. */
+/** The one question a Cancel asks, in Work's Cancel dialog and the Assistant's cancel card. */
+export const CANCEL_QUESTION = "Should Night Shift pick it up again later?";
+
+/** One answer to {@link CANCEL_QUESTION}. `id` is the work.cancel flag it sets (retry: true or never: true). */
 export interface CancelChoice {
-  label: "Cancel and undo" | "Cancel and run again" | "Keep it";
+  id: "retry" | "never";
+  title: string;
   text: string;
-  /** Why the choice can't be used now (a pause holds the pipeline), or absent. */
-  off?: string;
 }
 
-/**
- * `pipeline` is the item's pipeline by name; `rerunHeld` says why Cancel and run again can't run now
- * (it makes a new item in that same pipeline, which a pause holds), or is null.
- */
-export function cancelChoices(
-  pipeline: string,
-  rerunHeld: string | null,
-): CancelChoice[] {
+/** The two answers, for the item's pipeline (by name). The first is the default. */
+export function cancelChoices(pipeline: string): CancelChoice[] {
   return [
     {
-      label: "Cancel and undo",
-      text: `Undoes what was done for it and ends it. ${pipeline} won't take it in again, but another pipeline whose trigger finds its source still can.`,
+      id: "retry",
+      title: "Yes, it can be picked up again",
+      text: `${pipeline} takes it in again at its next check if the source still matches, as a new item with the pipeline as it is now.`,
     },
     {
-      label: "Cancel and run again",
-      text: `Undoes it, then starts it over as a new item in ${pipeline}, from its source, with the pipeline as it is now (so a fixed step setting applies).`,
-      ...(rerunHeld
-        ? {
-            off: `Off because ${rerunHeld}: the new item would start in ${pipeline}. Use Cancel and undo now, or Run again after you Resume.`,
-          }
-        : {}),
-    },
-    {
-      label: "Keep it",
-      text: "Changes nothing: the item carries on where it is.",
+      id: "never",
+      title: "No, never run it again here",
+      text: `${pipeline} leaves this source alone from now on, even if it still matches. Other pipelines can still take it.`,
     },
   ];
 }
 
-/** Why Cancel and run again can't run now, from work.show's heldBy (what pauses the item's pipeline), or null. */
+/**
+ * Where the item came from, for the line under the dialog's title: the issue type and number
+ * ("Feature #331", "Pull request #12"), else the source's ref.
+ */
+export function sourceLabel(origin: { ref: string; data?: unknown } | undefined): string | null {
+  if (!origin) return null;
+  const d = (origin.data ?? {}) as { kind?: string; number?: number; type?: string | { name?: string } | null };
+  const type = typeof d.type === "string" ? d.type : d.type?.name;
+  if (typeof d.number === "number") return `${type || (d.kind === "pr" ? "Pull request" : "Issue")} #${d.number}`;
+  return origin.ref || null;
+}
+
+/** Why Run again can't run now, from work.show's heldBy (what pauses the item's pipeline), or null. */
 export function rerunHeldText(
   heldBy: string | null | undefined,
   pipeline: string,

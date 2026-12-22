@@ -8,7 +8,7 @@ import { ProjectTag } from "../home/ProjectNote";
 import { NeedBlock } from "./needs";
 import { AskCard } from "./AskCard";
 import { PipelineName } from "./PipelineName";
-import { cancelChoices, rerunHeldText } from "../../cancel-choices";
+import { CANCEL_QUESTION, cancelChoices, sourceLabel, type CancelChoice } from "../../cancel-choices";
 import { callTokens, FINAL, holdReason, type AiCall, type Detail, type PipelineLite, type Step, type StepRun } from "./types";
 import { collapseRepeats, itemCost, outsideSteps, runCost, runMs, runningTotals, runTime, stepShares, type RunGroup } from "./totals";
 import "./work.css";
@@ -161,7 +161,6 @@ export function Inspector({
   const open = w.needs.filter((n) => n.status === "open" && n.id !== w.ask?.needs);
   const closed = w.needs.filter((n) => n.status !== "open");
   const ask = w.ask;
-  const rerunHeld = rerunHeldText(w.heldBy, pipeline?.name ?? w.pipeline);
   const hold = open.length || ask ? null : holdReason(w, paused, pipeline, pausedProjects?.find((x) => x.id === pipeline?.project)?.name, !!focus && !focus.includes(w.pipeline));
   const canStart = !final && !w.running && w.stage !== "needs_you" && (hold?.startable ?? true);
   const undoLeft = w.stage === "cancelled" && w.links.some((l) => l.created && l.undo && !l.undo.optional && !l.undone);
@@ -424,7 +423,7 @@ export function Inspector({
       )}
 
       {retryFrom && <RetryFromDialog w={w} onClose={() => setRetryFrom(false)} onDone={() => (setRetryFrom(false), reload())} />}
-      {cancelling && <CancelDialog w={w} pipelineName={pipeline?.name ?? w.pipeline} rerunHeld={rerunHeld} onClose={() => setCancelling(false)} onDone={() => (setCancelling(false), reload())} />}
+      {cancelling && <CancelDialog w={w} pipelineName={pipeline?.name ?? w.pipeline} onClose={() => setCancelling(false)} onDone={() => (setCancelling(false), reload())} />}
     </>
   );
 }
@@ -718,7 +717,7 @@ function RetryFromDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; o
   );
 }
 
-function CancelDialog({ w, pipelineName, rerunHeld, onClose, onDone }: { w: Detail; pipelineName: string; /** Why Cancel and run again can't run now (a pause), or null. */ rerunHeld: string | null; onClose(): void; onDone(): void }) {
+function CancelDialog({ w, pipelineName, onClose, onDone }: { w: Detail; pipelineName: string; onClose(): void; onDone(): void }) {
   const act = useAction();
   const plan = useCall<{
     undo: { role?: string; ref: string; url?: string; summary: string }[];
@@ -726,126 +725,123 @@ function CancelDialog({ w, pipelineName, rerunHeld, onClose, onDone }: { w: Deta
     optional?: { role?: string; ref: string; url?: string; summary: string }[];
     cascade?: { id: number; pipeline: string; title: string; ref: string }[];
     kept?: { id: number; pipeline: string; title: string; ref: string }[];
+    whenCancelled?: { name: string; steps: { id: string; name: string }[] } | null;
   }>("work.undo-plan", { id: w.id });
   const p = plan.data;
+  const [after, setAfter] = useState<CancelChoice["id"]>("retry");
   const [revert, setRevert] = useState(false);
+  const source = sourceLabel(w.origin);
+  const link = (x: { url?: string }, text: string) =>
+    x.url ? (
+      <a href={x.url} target="_blank" rel="noreferrer">
+        {text}
+      </a>
+    ) : (
+      text
+    );
   return (
     <Modal title={`Cancel #${w.id}?`} onClose={onClose}>
-      <p>
-        Cancelling stops any running step, ends <b>{w.title}</b>, and undoes everything done for it. Its workspace is cleaned up.
-      </p>
-      <ul className="cancel-help small" data-testid="cancel-help">
-        {cancelChoices(pipelineName, rerunHeld).map((c) => (
-          <li key={c.label}>
-            <b>{c.label}</b>: {c.text}
-            {c.off && (
-              <span className="warn-text" data-testid="cancel-rerun-held">
-                {" "}
-                {c.off}
+      <div className="cancel-dialog">
+        <p className="dim small cancel-sub" data-testid="cancel-source">
+          {[source, w.title, pipelineName].filter(Boolean).join(" · ")}
+        </p>
+        <fieldset className="cancel-choices" data-testid="cancel-help">
+          <legend>{CANCEL_QUESTION}</legend>
+          {cancelChoices(pipelineName).map((c) => (
+            <label key={c.id} className={`cancel-choice${after === c.id ? " on" : ""}`} data-testid={`cancel-${c.id}`}>
+              <input type="radio" name="cancel-after" checked={after === c.id} onChange={() => setAfter(c.id)} />
+              <span>
+                <b>{c.title}</b>
+                <span className="small soft">{c.text}</span>
               </span>
+            </label>
+          ))}
+        </fieldset>
+        {!p ? (
+          <Loading />
+        ) : (
+          <>
+            <h4>What cancelling does</h4>
+            <ol className="cancel-steps" data-testid="cancel-steps">
+              <li>Stops any running step and cleans up its workspace.</li>
+              {p.undo.length > 0 ? (
+                <li>
+                  Undoes what it did:
+                  <ul>
+                    {p.undo.map((u, i) => (
+                      <li key={i}>{link(u, u.summary)}</li>
+                    ))}
+                  </ul>
+                </li>
+              ) : (
+                <li>Nothing it did needs undoing.</li>
+              )}
+              {(p.cascade?.length ?? 0) > 0 && (
+                <li>
+                  Cancels the items that came from what it made (each undoes its own work):
+                  <ul data-testid="cancel-cascade">
+                    {p.cascade!.map((x) => (
+                      <li key={x.id}>
+                        #{x.id} {x.title} <span className="dim small">({x.pipeline}, from {x.ref})</span>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              )}
+              {p.whenCancelled && (
+                <li data-testid="cancel-when">
+                  Runs <b>{p.whenCancelled.name}</b>: {p.whenCancelled.steps.map((s) => s.name).join(", ")}.
+                </li>
+              )}
+            </ol>
+            {p.manual.length > 0 && (
+              <div className="cancel-box">
+                <b>Check these yourself</b>
+                <span className="small soft">They can't be reversed automatically (for example a merged PR or a sent reply).</span>
+                <ul>
+                  {p.manual.map((m, i) => (
+                    <li key={i}>
+                      <span className="badge">{m.role ?? "link"}</span> {link(m, m.title ?? m.ref)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
-          </li>
-        ))}
-      </ul>
-      {!p ? (
-        <Loading />
-      ) : (
-        <>
-          {p.undo.length > 0 && (
-            <>
-              <p>These will be undone:</p>
-              <ul>
-                {p.undo.map((u, i) => (
-                  <li key={i}>
-                    <span className="badge">{u.role ?? "link"}</span>{" "}
-                    {u.url ? (
-                      <a href={u.url} target="_blank" rel="noreferrer">
-                        {u.summary}
-                      </a>
-                    ) : (
-                      u.summary
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {p.manual.length > 0 && (
-            <>
-              <p>These can't be reversed automatically (for example a merged PR or a sent reply). Check them in their own system:</p>
-              <ul>
-                {p.manual.map((m, i) => (
-                  <li key={i}>
-                    <span className="badge">{m.role ?? "link"}</span>{" "}
-                    {m.url ? (
-                      <a href={m.url} target="_blank" rel="noreferrer">
-                        {m.title ?? m.ref}
-                      </a>
-                    ) : (
-                      (m.title ?? m.ref)
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {(p.optional?.length ?? 0) > 0 && (
-            <>
-              <p>It pushed commits to a branch other items share. They're kept unless you choose to revert them:</p>
-              <ul>
-                {p.optional!.map((u, i) => (
-                  <li key={i}>
-                    <span className="badge">{u.role ?? "link"}</span> {u.summary}
-                  </li>
-                ))}
-              </ul>
-              <label className="row" data-testid="cancel-revert">
-                <input type="checkbox" checked={revert} onChange={(e) => setRevert(e.target.checked)} /> Revert my commits (pushes a revert commit for each; nothing is force-pushed)
-              </label>
-            </>
-          )}
-          {(p.cascade?.length ?? 0) > 0 && (
-            <>
-              <p>These items came from what it made, and are cancelled with it (each undoes its own work):</p>
-              <ul data-testid="cancel-cascade">
-                {p.cascade!.map((x) => (
-                  <li key={x.id}>
-                    #{x.id} {x.title} <span className="dim small">({x.pipeline}, from {x.ref})</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {(p.kept?.length ?? 0) > 0 && (
-            <>
-              <p>These items came from what it made but are done, so they're kept (a merged pull request stays merged):</p>
-              <ul data-testid="cancel-kept">
-                {p.kept!.map((x) => (
-                  <li key={x.id}>
-                    #{x.id} {x.title} <span className="dim small">({x.pipeline}, from {x.ref})</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          <p className="dim small">Steps also reverse their own changes (labels, moved or edited files). Each step is recorded with the item's events.</p>
-        </>
-      )}
-      <Err error={act.error ?? plan.error} />
-      <div className="row">
-        <span className="grow" />
-        <button onClick={onClose}>Keep it</button>
-        <button
-          disabled={act.busy || !p || !!rerunHeld}
-          onClick={() => void act.run(() => call("work.cancel", { id: w.id, again: true, revert })).then((r) => r && onDone())}
-          title={rerunHeld ? `Off while ${rerunHeld}: the new item would start in ${pipelineName}` : `Undo it, then start it over in ${pipelineName} from its source, with the pipeline as it is now`}
-          data-testid="cancel-run-again"
-        >
-          Cancel and run again
-        </button>
-        <button className="primary" disabled={act.busy || !p} onClick={() => void act.run(() => call("work.cancel", { id: w.id, revert })).then((r) => r && onDone())} title={`Undo it and leave it: ${pipelineName} won't take it in again, but another pipeline can`}>
-          Cancel and undo
-        </button>
+            {(p.kept?.length ?? 0) > 0 && (
+              <div className="cancel-box">
+                <b>Kept: done items that came from what it made</b>
+                <ul data-testid="cancel-kept">
+                  {p.kept!.map((x) => (
+                    <li key={x.id}>
+                      #{x.id} {x.title} <span className="dim small">({x.pipeline}, from {x.ref})</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(p.optional?.length ?? 0) > 0 && (
+              <details className="cancel-box">
+                <summary>
+                  {p.optional!.map((u) => u.summary).join("; ")}: kept
+                </summary>
+                <p className="small soft">Other items share this branch, so its commits stay unless you revert them.</p>
+                <label className="row small" data-testid="cancel-revert">
+                  <input type="checkbox" checked={revert} onChange={(e) => setRevert(e.target.checked)} /> Revert them (a revert commit each; nothing is force-pushed)
+                </label>
+              </details>
+            )}
+          </>
+        )}
+        <Err error={act.error ?? plan.error} />
+        <div className="row">
+          <span className="grow" />
+          <button onClick={onClose} data-testid="cancel-keep">
+            Keep running
+          </button>
+          <button className="danger" disabled={act.busy || !p} onClick={() => void act.run(() => call("work.cancel", { id: w.id, [after]: true, revert })).then((r) => r && onDone())} data-testid="cancel-confirm">
+            Cancel #{w.id}
+          </button>
+        </div>
       </div>
     </Modal>
   );

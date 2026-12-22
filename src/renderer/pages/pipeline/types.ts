@@ -133,6 +133,8 @@ export interface Subpipeline {
   name: string;
   /** #rrggbb; left out: a suggested color by its place in the list (`subColor`). */
   color?: string;
+  /** "cancelled": the When cancelled path, run after the undo when an item is cancelled. */
+  when?: "cancelled";
   x?: number;
   y?: number;
 }

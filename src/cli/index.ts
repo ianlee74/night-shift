@@ -40,7 +40,7 @@ Usage: ns <command> [--json]
   work show <id>
   work retry|cancel|start-now|undo-again <id>
   work retry-from <id> <step> [--pinned] [--note "text"]   Carries the item on from a step, as the same item, with the pipeline as it is now (--pinned: the version it started with)
-  work cancel <id> [--again] [--revert]   Cancels and undoes it (--again: then runs it again with the pipeline as it is now; --revert: also reverts commits it pushed to a shared branch)
+  work cancel <id> [--retry|--never|--again] [--revert]   Cancels and undoes it (--retry: its trigger may take it in again; --never: this pipeline never takes it again; --again: runs it again now; --revert: also reverts commits it pushed to a shared branch)
   work run-again <id>            Runs a done, cancelled or failed item again as a new item
   work transcript <id> [--full] [--session S]   The item's AI runs: steps, or every line
   needs list [--all]
@@ -337,7 +337,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             text: (r) => `Running again from ${rest[0]} on version ${(r as { version: number }).version}.`,
           };
         case "cancel":
-          return { cmd: "work.cancel", args: { id: need(c, "id"), again: !!flags.again, revert: !!flags.revert }, text: () => (flags.again ? "Cancelled; it runs again once the undo is through." : "Done.") };
+          return { cmd: "work.cancel", args: { id: need(c, "id"), again: !!flags.again, retry: !!flags.retry, never: !!flags.never, revert: !!flags.revert }, text: () => (flags.again ? "Cancelled; it runs again once the undo is through." : flags.retry ? "Cancelled; its trigger can take it in again." : flags.never ? "Cancelled; this pipeline won't take it again." : "Done.") };
         case "run-again":
           return { cmd: "work.run-again", args: { id: need(c, "id") }, text: (r) => `Running again as #${(r as { id: number }).id}.` };
         case "step":
