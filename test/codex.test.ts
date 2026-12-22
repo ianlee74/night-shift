@@ -274,7 +274,7 @@ describe("Codex provider", () => {
     const command = [process.execPath, "-e", "console.log('codex-cli 0.177.3')", "--"];
     const { engine, home } = await setup({ providerCfg: { command } });
     const commands = engineCommands({ engine, home, modulesDir: "", reloadModules: async () => {} });
-    expect(await dispatch(commands, "provider.codexCli", { name: "cx" }, { origin: "ui" })).toMatchObject({
+    expect(await dispatch(commands, "provider.program", { name: "cx" }, { origin: "ui" })).toMatchObject({
       ok: true, result: { file: process.execPath, version: "codex-cli 0.177.3" },
     });
   });
