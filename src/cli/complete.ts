@@ -7,7 +7,7 @@
 /** Config kinds whose ids complete after `<kind> <subcommand>`. */
 const ID_KINDS = ["pipeline", "preset", "connector", "provider", "project"] as const;
 /** Subcommands that take something other than an id. */
-const NO_ID = new Set(["list", "put", "add", "import", "presets"]);
+const NO_ID = new Set(["list", "put", "add", "import", "presets", "create"]);
 
 /** Next words after each typed prefix (joined by spaces; "" is the start), from the help text. */
 export function commandTree(help: string): Map<string, Set<string>> {
