@@ -1998,6 +1998,12 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   a folder that holds files, such as a scratch folder with notes in it, is kept. Night Shift also
   sweeps up empty folders of earlier items now and then (and on Settings → App "clean up now"). A failed item's worktree is kept until you remove it,
   or for as long as the project's **Keep a failed item's worktree** says.
+- **Programs left running:** before a worktree is removed (or a leftover folder at its place is
+  cleared), Night Shift stops programs an agent left running from inside it, such as a local game
+  server or client it started for a test and didn't stop, so the folder can be deleted. It finds them
+  by a path inside the worktree on their command line (with their parent, when that is the same
+  program and what started it has ended), and never stops Night Shift itself or a live agent run.
+  The item's timeline notes how many it stopped.
 
 **`git-push`** (an action, **Push the AI work branch**) pushes the branch of the latest AI Work step with a
 git workspace (or a worktree the project required) in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such

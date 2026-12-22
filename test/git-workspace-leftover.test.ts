@@ -56,7 +56,7 @@ describe("a leftover folder at a worktree's place", () => {
     const ws = await prepareGitWorkspace({ info, root: path.join(root, "ws"), branch: "nightshift/2-x", existing: false });
     await removeGitWorkspace(ws);
     fs.mkdirSync(path.join(ws.dir, "cache"), { recursive: true });
-    expect(await removeGitWorkspace(ws)).toEqual({ removed: true });
+    expect(await removeGitWorkspace(ws)).toEqual({ removed: true, stopped: 0 });
     expect(fs.existsSync(ws.dir)).toBe(false);
   });
 });
