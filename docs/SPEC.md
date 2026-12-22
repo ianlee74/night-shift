@@ -1118,12 +1118,17 @@ Night Shift uses these two programs when the user has installed them, and never 
 `src/providers/programs.ts` (Node built-ins only, so the CLI bundle stays light) is the one
 resolver:
 
-- `findClaude(env)`: `claude.exe` on the PATH, then `%USERPROFILE%\.local\bin\claude.exe` (where
-  Claude Code's own installer puts it), then the real program behind an npm `claude.cmd` shim; else
-  the bare name. `findCodex(env)` probes PATH entries and, on Windows, npm, local desktop builds
+- `findClaude(env)` (async) runs `--version` on every copy it finds and takes the newest that runs,
+  with discovery order breaking ties: `claude.exe` on the PATH, `%USERPROFILE%\.local\bin\claude.exe`
+  (where Claude Code's own installer puts it), the real program behind an npm `claude.cmd` shim, then
+  the Claude desktop app's own copy, `%LOCALAPPDATA%\Claude-Data\*\claude-code\<version>\*\claude.exe`
+  (an undocumented location; the version folder changes with each app update, so the path is never
+  stored). With none that runs, the first found, else the bare name. Versions are remembered per file
+  until the file changes. `findCodex(env)` probes PATH entries and, on Windows, npm, local desktop builds
   and the registered Codex Store app. The highest CLI version supporting `debug models --help`
   wins, with discovery order breaking ties. A configured command overrides discovery. Saved
-  Codex accounts show the chosen executable and version in provider settings.
+  Claude Code and Codex accounts show the chosen executable and version in provider settings
+  (engine command `provider.program`).
 - `userPath()` (Windows) merges the process PATH with the user and machine `Path` read with
   `reg.exe query` (no shell, 5 s limit, `%VAR%` expanded), because a running app's PATH doesn't
   see a program installed afterwards. The result is cached and used by the providers' resolvers.

@@ -222,12 +222,13 @@ function ProviderEditor({
   const [confirm, setConfirm] = useState(false);
   const [openFamilies, setOpenFamilies] = useState<Set<string>>(new Set());
   const toggleFamily = (f: string) => setOpenFamilies((s) => (s.has(f) ? new Set([...s].filter((x) => x !== f)) : new Set([...s, f])));
+  const hasProgram = p.type === "codex" || p.type === "claude-code";
   const [cli, setCli] = useState<{ file: string; version: string | null } | null>(null);
   useEffect(() => {
-    if (isNew || p.type !== "codex" || refresh.busy || check.busy) return;
+    if (isNew || !hasProgram || refresh.busy || check.busy) return;
     let active = true;
     setCli(null);
-    call<{ file: string; version: string | null }>("provider.codexCli", { name: p.id }).then(
+    call<{ file: string; version: string | null }>("provider.program", { name: p.id }).then(
       result => { if (active) setCli(result); },
       () => { if (active) setCli({ file: "", version: null }); },
     );
@@ -259,9 +260,9 @@ function ProviderEditor({
           </button>
         </div>
         {type?.description && <p className="dim">{type.description}</p>}
-        {!isNew && p.type === "codex" && (
+        {!isNew && hasProgram && (
           <div className="small" style={{ overflowWrap: "anywhere" }}>
-            <strong>Codex CLI</strong> {cli ? cli.version ?? "Version unavailable" : "Detecting..."}
+            <strong>{p.type === "codex" ? "Codex CLI" : "Claude Code"}</strong> {cli ? cli.version?.replace(/\s*\(Claude Code\)\s*$/i, "") ?? "Version unavailable" : "Detecting..."}
             {cli?.file && <div className="mono dim">{cli.file}</div>}
           </div>
         )}

@@ -2832,6 +2832,11 @@ boundary); job choices and chains stay global.
   which opens Claude Code's own sign-in; meanwhile its jobs move to the next step of their chains,
   or wait (never fail). A usage limit pauses it until the reset. The only account type that can
   use plugin skills (an agent step's **Skills it may use**).
+  - **Which Claude Code it runs:** the newest one on this computer: one you installed yourself (on
+    your PATH or where Claude Code's installer puts it, `%USERPROFILE%\.local\bin`) or the copy the
+    Claude desktop app keeps for itself. So updating either one is enough. It looks again each time it
+    starts Claude Code, so an update needs no restart. Open the saved account in **Settings → AI →
+    Accounts & models** to see the version and path. Set **Program to run** to use a particular copy.
   - **Agent runs and chats don't use Claude Code's settings files**, yours (in its usual folder or
     the **Account folder**) or the repo's. Their permission rules (allow and deny), hooks,
     environment variables, plugins, skills, output style, effort level and default model don't
@@ -2881,8 +2886,8 @@ boundary); job choices and chains stay global.
   Code settings and sign-in are not used), so they need Claude Code installed. Without it only agent
   runs fail (the step says how to install it; questions still work), and the account's status says
   "agent runs need Claude Code, which isn't installed". **Claude Code program** points at another
-  copy; leave it empty to use the `claude` program found on your PATH or where Claude Code's
-  installer puts it (`%USERPROFILE%\.local\bin`). After installing Claude Code, press **Check
+  copy; leave it empty to use the newest Claude Code on this computer, including the Claude desktop
+  app's own copy. After installing Claude Code, press **Check
   again** on Home (or restart Night Shift).
 - `openai` (OpenAI): by API key; structured answers and image generation; no agent runs.
 - `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
@@ -2924,8 +2929,10 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   (Anthropic's pricing page for `claude-code` and `anthropic`; TypeSafe's models page for
   `typesafe`; `openai` has none, so you set its prices). The list itself comes from the provider:
   `claude-code` asks Claude Code which models your sign-in can use (the same ones its `/model`
-  picker offers), and `anthropic` asks Anthropic's API, so a new model such as a new family shows
-  up on the next refresh. The line under the button says what it
+  picker offers), and `anthropic` asks Anthropic's API, so a new model shows up on the
+  next refresh. Claude Code lists only the models its version knows: if a new one is missing, update
+  Claude Code or the Claude desktop app (the account's page shows the version in use) and refresh
+  again. Just after an update it can take a second refresh. The line under the button says what it
   found, including when the vendor couldn't be reached and the list shown is from an earlier day.
   The list is also refreshed by itself once a day;
 - **Versions:** a name that follows the newest model (Claude Code's family names, such as `opus`,
