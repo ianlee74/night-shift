@@ -10,6 +10,7 @@ import { AiGateway, ProviderBlocked, type CallMeta, type RouteReq } from "./ai.j
 import { BRIDGE_SERVER, Bridges, type OwnTools } from "./bridge.js";
 import type { BridgeTool } from "../bridge/mcp.js";
 import { runSandboxed } from "./sandbox.js";
+import { stopStrayProcesses } from "./stray-processes.js";
 import { aheadOfBase, branchFromTemplate, commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, hasWorktree, prepareGitWorkspace, pushBranch, remoteHead, removeGitWorkspace, revertPushed, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
 import { refStringMatches } from "../shared/reference.js";
 import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
@@ -1072,6 +1073,12 @@ ${shape}`,
         this.store.event(w.id, "log", `${step.name}: made a worktree for ${ws.branch} at ${ws.dir}${ws.shared ? ` (a shared branch, at ${ws.start?.slice(0, 12)})` : ""}${git.auto ? ` (${project!.name} requires one for every agent run)` : ""}`);
       }
       if (owner !== step.id) this.store.event(w.id, "log", `${step.name}: working in the item's worktree ${ws.dir}`);
+      // What an earlier run left going here (a server it didn't stop, a setup from before Night Shift restarted)
+      // holds files and locks. Not while another branch of the item may be working in the same worktree.
+      if (!this.runs.branches(w.id).some((x) => x.id !== b.id && x.status === "running")) {
+        const stopped = await stopStrayProcesses(ws.dir);
+        if (stopped) this.store.event(w.id, "log", `${step.name}: stopped ${strays(stopped)} left running in ${ws.dir}`);
+      }
       const setup = setupOf(project, ws.connector, ws.repo);
       if (setup && !ws.setup) {
         this.store.event(w.id, "log", `${step.name}: running the project's setup in ${ws.dir}`);
