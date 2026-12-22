@@ -806,6 +806,10 @@ export class Store {
   }
 
   // ── intake bookkeeping ──
+  /** Whether another pipeline has made an item from this source item (test items aside). */
+  takenElsewhere(pipeline: string, connector: string, ref: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM work WHERE origin_connector = ? AND origin_ref = ? AND pipeline != ? AND origin_ref NOT LIKE 'test-%' LIMIT 1").get(connector, ref, pipeline);
+  }
   seen(pipeline: string, connector: string, ref: string) {
     return this.db.prepare("SELECT version, work_id, trigger, left_at, blocked_by, blocked_checked FROM seen WHERE pipeline = ? AND connector = ? AND ref = ?").get(pipeline, connector, ref) as
       | { version: string | null; work_id: number | null; trigger: string | null; left_at: number | null; blocked_by: string | null; blocked_checked: number | null }
