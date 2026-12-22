@@ -3008,7 +3008,8 @@ limit which AI accounts its work uses (see **AI** under
 [The project boundary](#the-project-boundary-its-workspace)); budgets and accounts themselves are set up once, in Settings → AI.
 
 **The page:** the projects are cards along the top, with **+ New project** (a name, then **Add
-project**). The page opens on the project chosen in the side menu, or the first one; picking a card
+project**; from the command line, `ns project create "<name>" [--id <id>]`, which makes the id from
+the name unless you give one). The page opens on the project chosen in the side menu, or the first one; picking a card
 here doesn't change the side menu's choice (**Show only this** does). The chosen project opens
 below with three tabs: **Summary**, **Log** and **Settings**. With no projects the page says "No
 projects yet. Everything is shown together until you add one."
@@ -3725,6 +3726,7 @@ ns example add stuck-prs --project my-game --set code=github --set repo=org/app 
 ns secret set connector support-slack botToken
 ns secret set project my-game STEAM_API_KEY
 ns project list
+ns project create "My game"         # a new, empty project; its id is made from the name (or --id my-game)
 ns project preview my-game owner/repo   # what an agent run on that repo starts with
 ns project worktrees my-game            # its open worktrees
 ns project log my-game --level warning  # its log, newest first (--limit n)

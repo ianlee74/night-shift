@@ -373,6 +373,23 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return { id, mime: icon.mime, bytes: icon.bytes.length };
       },
     },
+    "project.create": {
+      access: "write",
+      summary: "Adds a new, empty project: {name, id?}. The id is made from the name (made unique) unless given; a given id that is taken is refused. Returns the project.",
+      run: (a: { name: string; id?: string }) => {
+        const name = typeof a.name === "string" ? a.name.trim() : "";
+        if (!name) throw new Error("Give the project a name.");
+        const taken = s.listConfig("project").map((p) => p.id);
+        let id: string;
+        if (a.id !== undefined) {
+          id = String(a.id).trim();
+          if (taken.includes(id)) throw new Error(`There is already a project with the id ${id}.`);
+        } else id = freeId(name, taken);
+        const v = validate("project", { id, name });
+        s.putConfig("project", v);
+        return v;
+      },
+    },
     "project.icon-clear": {
       access: "write",
       summary: "Removes a project's icon: {id}. Returns {removed}.",
