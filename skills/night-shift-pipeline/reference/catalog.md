@@ -280,12 +280,12 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child (sub-issue)), `"related"` (Related); required): What the other issue (to) is to this one.
   - `to` (To; list of string; required): The other issue, or several, e.g. owner/repo#456. A {{field}} can hold one or a list.
-- `assign` (writes): Assigns people to an issue or PR (default: the connector's own login).
+- `assign` (writes): Assigns people to an issue or PR (default: the connector's own login). Cancelling the item takes off the people it added (on a one-assignee host, puts back the one before).
   - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
-  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. `{{me}}` is the connection's own login. Leave empty for the connection's own login.
+  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. `{{me}}` or `@me` is the connection's own login. Leave empty for the connection's own login.
 - `unassign` (writes): Removes people from an issue or PR (default: the connector's own login).
   - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
-  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. `{{me}}` is the connection's own login. Leave empty for the connection's own login.
+  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. `{{me}}` or `@me` is the connection's own login. Leave empty for the connection's own login.
 - `close_issue` (writes): Closes an issue as completed or not planned.
   - `ref` (Ref; text; required): The issue, e.g. owner/repo#123.
   - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.
@@ -444,12 +444,12 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
   - `relation` (Relation; one of `"blocked_by"` (Blocked by), `"blocks"` (Blocks), `"parent"` (Parent), `"child"` (Child), `"related"` (Related), `"duplicate_of"` (Duplicate of), `"duplicated_by"` (Duplicate (the other one is)), `"tests"` (Tests), `"tested_by"` (Tested by), `"affects"` (Affects), `"affected_by"` (Affected by); required): What the other work item (to) is to this one.
   - `to` (To; list of string; required): The other work item, or several, e.g. project/repo#456. A {{field}} can hold one or a list.
-- `assign` (writes): Assigns people to an work item or PR (default: the connector's own login).
+- `assign` (writes): Assigns people to an work item or PR (default: the connector's own login). Cancelling the item takes off the people it added (on a one-assignee host, puts back the one before).
   - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
-  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. `{{me}}` is the connection's own login. Leave empty for the connection's own login.
+  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. `{{me}}` or `@me` is the connection's own login. Leave empty for the connection's own login.
 - `unassign` (writes): Removes people from an work item or PR (default: the connector's own login).
   - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
-  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. `{{me}}` is the connection's own login. Leave empty for the connection's own login.
+  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. `{{me}}` or `@me` is the connection's own login. Leave empty for the connection's own login.
 - `close_issue` (writes): Closes an work item as completed or not planned.
   - `ref` (Ref; text; required): The work item, e.g. project/repo#123.
   - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.
@@ -1654,7 +1654,7 @@ pipelines:
 
 ### `sdlc-spec`: SDLC 2 Spec and plan
 
-Step 2 of the SDLC set. Issues at stage:intent-ready are closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
+Step 2 of the SDLC set. Issues at stage:intent-ready that no one else is assigned to are assigned to the person in Assign to (you, by default), then closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
 
 Needs: An AI provider; A GitHub connection; A repo with its local checkout; Labels on the repo.
 
@@ -1663,16 +1663,17 @@ Questions:
 - `repo` (repo): Repo
 - `checkout` (checkout): Local checkout
 - `label` (text, default `needs-triage`): Label that starts it
+- `assignee` (text, default `@me`): Assign to
 
 ```yaml
 nightShift: 3
 sample:
   title: SDLC 2 Spec and plan
-  summary: "Closes the issue, waits for blockers, or writes a spec and plan."
-  description: Step 2 of the SDLC set. Issues at stage:intent-ready are closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
+  summary: "Assigns the issue to you, then closes it, waits for blockers, or writes a spec and plan."
+  description: Step 2 of the SDLC set. Issues at stage:intent-ready that no one else is assigned to are assigned to the person in Assign to (you, by default), then closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
   team: development
   order: 71
-  version: 3
+  version: 4
   group: sdlc
   inputs:
     - id: github
@@ -1696,10 +1697,15 @@ sample:
       default: needs-triage
       label: Label that starts it
       help: Starts SDLC 1; the parts of an issue split here get it. Same in every SDLC sample.
+    - id: assignee
+      kind: text
+      default: "@me"
+      label: Assign to
+      help: "The GitHub login the issue is assigned to from SDLC 2 until SDLC 3 has built it. @me is the GitHub connection's own account; with a GitHub App connection, give your own login. Same in SDLC 2, SDLC 3 and SDLC Reset."
 pipelines:
   - id: sdlc-spec
     name: SDLC 2 Spec and plan
-    description: "Issues at stage:intent-ready (held by review:intent): decides whether to build, close or wait for blockers, then writes docs/specs/<n>/ (intent, spec, plan, design for UI) on sdlc/issue-<n>, pushes it and opens a draft PR, and moves the issue to stage:spec-ready. When the spec needs the owner to decide something first, it asks in Needs you and on the issue, and rewrites the spec with the answer. Reviewers comment on the spec in the PR; setting the issue back to stage:intent-ready rewrites it from their comments."
+    description: "Issues at stage:intent-ready (held by review:intent) that no one else is assigned to: assigns the person in Assign to, which stays assigned until SDLC 3 has built it, then decides whether to build, close or wait for blockers, then writes docs/specs/<n>/ (intent, spec, plan, design for UI) on sdlc/issue-<n>, pushes it and opens a draft PR, and moves the issue to stage:spec-ready. When the spec needs the owner to decide something first, it asks in Needs you and on the issue, and rewrites the spec with the answer. Reviewers comment on the spec in the PR; setting the issue back to stage:intent-ready rewrites it from their comments. Closing, blocking or splitting the issue, or leaving it after a failure, unassigns the account again."
     requirements:
       - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
       - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
@@ -1712,12 +1718,12 @@ pipelines:
       - { connector: "${github}", repo: "${repo}", label: "sdlc:split", color: "5319e7", description: "Split into sub-issues; closed once every part is closed" }
     triggers:
       - id: issues
-        name: stage:intent-ready, not held
-        description: Takes open issues at stage:intent-ready that aren't held by review:intent, locked, marked needs-you, reset or blocked, one at a time.
+        name: stage:intent-ready, not held, not someone else's
+        description: Takes open issues at stage:intent-ready that no one, or only the person in Assign to, is assigned to and that aren't held by review:intent, locked, marked needs-you, reset or blocked, one at a time. Issues assigned to anyone else are left to them.
         kind: connector
         connector: ${github}
         query:
-          search: repo:${repo} is:issue is:open label:"stage:intent-ready" -label:"review:intent" -label:"sdlc:running" -label:"sdlc:needs-you" -label:"sdlc:reset" -is:blocked
+          search: repo:${repo} is:issue is:open label:"stage:intent-ready" -label:"review:intent" -label:"sdlc:running" -label:"sdlc:needs-you" -label:"sdlc:reset" -is:blocked (no:assignee OR assignee:${assignee})
           sort: priority
         x: 0
         y: 205
@@ -1733,6 +1739,15 @@ pipelines:
           labels: [ sdlc:running ]
         x: 280
         y: 205
+      - id: assign
+        name: Assign to you
+        kind: action
+        description: Assigns the issue to the person in Assign to while the SDLC set works on it; it stays assigned until SDLC 3 has built it. Cancelling this item unassigns it again.
+        connector: ${github}
+        tool: assign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 280
+        y: 330
       - id: assess
         name: Build, close or wait?
         kind: build
@@ -1947,6 +1962,15 @@ pipelines:
         input: { ref: "{{ref}}", reason: not_planned }
         x: 1620
         y: 261
+      - id: unassign-closed
+        name: Unassign
+        kind: action
+        description: Unassigns the person in Assign to from the closed issue, as no change will be built.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 1955
+        y: 340
       - id: unlock-closed
         name: Remove sdlc:running
         kind: action
@@ -1993,6 +2017,15 @@ pipelines:
             {{blocked_reason}}
         x: 1285
         y: 390
+      - id: unassign-blocked
+        name: Unassign
+        kind: action
+        description: Unassigns the person in Assign to while the issue waits for its blockers; it is assigned again when this pipeline takes it back up.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 1620
+        y: 470
       - id: unlock-blocked
         name: Remove sdlc:running
         kind: action
@@ -2048,6 +2081,15 @@ pipelines:
         input: { ref: "{{ref}}", label: stage:intent-ready }
         x: 1960
         y: -260
+      - id: unassign-split
+        name: Unassign
+        kind: action
+        description: Unassigns the person in Assign to from the original issue, now only tracking its parts; each part is assigned when it reaches this pipeline.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 2520
+        y: -260
       - id: unlock-split
         name: Remove sdlc:running
         kind: action
@@ -2055,7 +2097,7 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
-        x: 2240
+        x: 2800
         y: -260
       - id: fail-label
         name: Needs you
@@ -2091,6 +2133,15 @@ pipelines:
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 840
         y: 698
+      - id: fail-unassign
+        name: Unassign
+        kind: action
+        description: You said to leave it, so unassigns the person in Assign to from the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 560
+        y: 790
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
@@ -2108,7 +2159,9 @@ pipelines:
         y: 125
     edges:
       - { from: issues, to: lock }
-      - { from: lock, output: done, to: assess }
+      - { from: lock, output: done, to: assign }
+      - { from: assign, output: done, to: assess }
+      - { from: assign, output: error, to: sub }
       - { from: assess, output: done, to: spec }
       - { from: spec, output: done, to: push }
       - { from: spec, output: owner decision, to: hold-push }
@@ -2123,7 +2176,9 @@ pipelines:
       - { from: open-pr, output: done, to: label-pr }
       - { from: assess, output: no change, to: say-why }
       - { from: say-why, output: done, to: close }
-      - { from: close, output: done, to: unlock-closed }
+      - { from: close, output: done, to: unassign-closed }
+      - { from: unassign-closed, output: done, to: unlock-closed }
+      - { from: unassign-closed, output: error, to: sub }
       - { from: assess, output: not sure, to: ask-no-change }
       - { from: ask-no-change, output: close it, to: say-why }
       - { from: ask-no-change, output: spec it, to: spec }
@@ -2133,7 +2188,9 @@ pipelines:
       - { from: link-parts, output: done, to: say-split }
       - { from: say-split, output: done, to: mark-split }
       - { from: mark-split, output: done, to: unstage-split }
-      - { from: unstage-split, output: done, to: unlock-split }
+      - { from: unstage-split, output: done, to: unassign-split }
+      - { from: unassign-split, output: done, to: unlock-split }
+      - { from: unassign-split, output: error, to: sub }
       - { from: make-parts, output: error, to: sub }
       - { from: link-parts, output: error, to: sub }
       - { from: say-split, output: error, to: sub }
@@ -2141,10 +2198,13 @@ pipelines:
       - { from: unstage-split, output: error, to: sub }
       - { from: unlock-split, output: error, to: sub }
       - { from: link, output: done, to: say-blocked }
-      - { from: say-blocked, output: done, to: unlock-blocked }
+      - { from: say-blocked, output: done, to: unassign-blocked }
+      - { from: unassign-blocked, output: done, to: unlock-blocked }
+      - { from: unassign-blocked, output: error, to: sub }
       - { from: fail-label, output: done, to: fail-ask }
       - { from: fail-ask, output: try again, to: fail-clear }
-      - { from: fail-ask, output: leave it, to: fail-unlock }
+      - { from: fail-ask, output: leave it, to: fail-unassign }
+      - { from: fail-unassign, output: done, to: fail-unlock }
       - { from: fail-clear, output: done, to: fail-unlock }
       - { from: lock, output: error, to: sub }
       - { from: assess, output: error, to: sub }
@@ -2176,7 +2236,7 @@ pipelines:
 
 ### `sdlc-build`: SDLC 3 Build
 
-Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer).
+Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer). Once built, it unassigns you (SDLC 2 assigned you).
 
 Needs: An AI provider; A GitHub connection; A repo with its local checkout; Labels on the repo.
 
@@ -2184,16 +2244,17 @@ Questions:
 - `github` (connection): GitHub connection
 - `repo` (repo): Repo
 - `checkout` (checkout): Local checkout
+- `assignee` (text, default `@me`): Assign to
 
 ```yaml
 nightShift: 3
 sample:
   title: SDLC 3 Build
   summary: "Builds the change from its spec, with tests."
-  description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer).
+  description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer). Once built, it unassigns you (SDLC 2 assigned you).
   team: development
   order: 72
-  version: 3
+  version: 4
   group: sdlc
   inputs:
     - id: github
@@ -2212,10 +2273,15 @@ sample:
       repo: repo
       label: Local checkout
       help: Where the repo is checked out on this computer. The AI reads it, and builds in worktrees made from it, so the checkout itself is never touched.
+    - id: assignee
+      kind: text
+      default: "@me"
+      label: Assign to
+      help: "The GitHub login the issue is assigned to from SDLC 2 until SDLC 3 has built it. @me is the GitHub connection's own account; with a GitHub App connection, give your own login. Same in SDLC 2, SDLC 3 and SDLC Reset."
 pipelines:
   - id: sdlc-build
     name: SDLC 3 Build
-    description: "Issues at stage:spec-ready (held by review:spec or review:design): builds the change on sdlc/issue-<n> following docs/specs/<n>/plan.md, then distills a decision record into docs/decisions/ and deletes the spec. Pushes to the draft PR, marks it ready, moves the issue to stage:built and turns on auto-merge unless the issue has review:code. When the change belongs in other repos of the project too, it opens a PR in each and leaves the merging, in order, to SDLC 4. SDLC 4 keeps the PR mergeable. If the spec waits on an owner decision the comments don't answer, it builds only what doesn't depend on it, pushes that to the draft PR, adds sdlc:needs-you and asks in Needs you and on the issue; either answer sends the build on."
+    description: "Issues at stage:spec-ready (held by review:spec or review:design): builds the change on sdlc/issue-<n> following docs/specs/<n>/plan.md, then distills a decision record into docs/decisions/ and deletes the spec. Pushes to the draft PR, marks it ready, moves the issue to stage:built and turns on auto-merge unless the issue has review:code. When the change belongs in other repos of the project too, it opens a PR in each and leaves the merging, in order, to SDLC 4. SDLC 4 keeps the PR mergeable. If the spec waits on an owner decision the comments don't answer, it builds only what doesn't depend on it, pushes that to the draft PR, adds sdlc:needs-you and asks in Needs you and on the issue; either answer sends the build on. Once it is built, or left after a failure or with no PR, it unassigns the person in Assign to that SDLC 2 assigned."
     requirements:
       - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
       - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
@@ -2402,6 +2468,15 @@ pipelines:
           body: "Built. This waits for a code review: remove `review:code` from {{ref}} to let it merge."
         x: 3630
         y: 163
+      - id: unassign
+        name: Unassign
+        kind: action
+        description: The build stage is over, so unassigns the person in Assign to that SDLC 2 assigned when it took the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 3965
+        y: 100
       - id: unlock
         name: Remove sdlc:running
         kind: action
@@ -2484,6 +2559,15 @@ pipelines:
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 840
         y: 489
+      - id: fail-unassign
+        name: Unassign
+        kind: action
+        description: You said to leave it, so unassigns the person in Assign to from the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 840
+        y: 600
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
@@ -2545,15 +2629,16 @@ pipelines:
       - { from: ready, output: done, to: say-built }
       - { from: stage, output: done, to: unstage }
       - { from: labels, output: review, to: say-review }
-      - { from: auto-merge, output: done, to: unlock }
-      - { from: say-review, output: done, to: unlock }
+      - { from: auto-merge, output: done, to: unassign }
+      - { from: say-review, output: done, to: unassign }
       - { from: fail-label, output: done, to: fail-ask }
       - { from: fail-ask, output: try again, to: fail-clear }
-      - { from: fail-ask, output: leave it, to: fail-unlock }
+      - { from: fail-ask, output: leave it, to: fail-unassign }
+      - { from: fail-unassign, output: done, to: fail-unlock }
       - { from: fail-clear, output: done, to: fail-unlock }
       - { from: nopr-label, output: done, to: nopr-ask }
       - { from: nopr-ask, output: try again, to: nopr-clear }
-      - { from: nopr-ask, output: leave it, to: unlock }
+      - { from: nopr-ask, output: leave it, to: unassign }
       - { from: nopr-clear, output: done, to: lock }
       - { from: nopr-clear, output: error, to: sub }
       - { from: lock, output: error, to: sub }
@@ -2569,10 +2654,12 @@ pipelines:
       - { from: unlock, output: error, to: sub }
       - { from: say-review, output: error, to: sub }
       - { from: nopr-label, output: error, to: sub }
-      - { from: auto-merge, output: error, to: unlock }
+      - { from: auto-merge, output: error, to: unassign }
       - { from: unstage, output: done, to: labels }
       - { from: labels, output: done, to: auto-merge }
-      - { from: labels, output: several, to: unlock }
+      - { from: labels, output: several, to: unassign }
+      - { from: unassign, output: done, to: unlock }
+      - { from: unassign, output: error, to: sub }
       - { from: sub, to: fail-label }
     maxItems: 2
     subpipelines:
@@ -3081,7 +3168,7 @@ pipelines:
 
 ### `sdlc-reset`: SDLC Reset
 
-Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1.
+Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, you unassigned, and it goes back to SDLC 1.
 
 Needs: A GitHub connection; Labels on the repo.
 
@@ -3089,16 +3176,17 @@ Questions:
 - `github` (connection): GitHub connection
 - `repo` (repo): Repo
 - `label` (text, default `needs-triage`): Label that starts it
+- `assignee` (text, default `@me`): Assign to
 
 ```yaml
 nightShift: 3
 sample:
   title: SDLC Reset
   summary: "Clears an issue's work and labels, and starts it over."
-  description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1."
+  description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, you unassigned, and it goes back to SDLC 1."
   team: development
   order: 74
-  version: 2
+  version: 3
   group: sdlc
   inputs:
     - id: github
@@ -3117,10 +3205,15 @@ sample:
       default: needs-triage
       label: Label that starts it
       help: Open issues with this label are taken in by SDLC 1 (and SDLC Reset puts it back). Use the same label in both.
+    - id: assignee
+      kind: text
+      default: "@me"
+      label: Assign to
+      help: "The GitHub login the issue is assigned to from SDLC 2 until SDLC 3 has built it. @me is the GitHub connection's own account; with a GitHub App connection, give your own login. Same in SDLC 2, SDLC 3 and SDLC Reset."
 pipelines:
   - id: sdlc-reset
     name: SDLC Reset
-    description: "Issues labelled sdlc:reset: cancels every open item for the issue in this project (each with its own undo), closes its PRs and deletes their branches (sdlc/issue-<n>) in every repo the change is in, clears the stage and lock labels (review:* labels stay) and sends it back to SDLC 1 with its starting label."
+    description: "Issues labelled sdlc:reset: cancels every open item for the issue in this project (each with its own undo), closes its PRs and deletes their branches (sdlc/issue-<n>) in every repo the change is in, clears the stage and lock labels (review:* labels stay), unassigns the person in Assign to and sends it back to SDLC 1 with its starting label."
     requirements:
       - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
       - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
@@ -3199,6 +3292,15 @@ pipelines:
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 895
         y: 378
+      - id: clear-6
+        name: Unassign
+        kind: action
+        description: Unassigns the person in Assign to (SDLC 2 assigned it), if it is assigned, so the issue starts over unassigned.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 895
+        y: 630
       - id: say-reset
         name: Say it was reset
         kind: action
@@ -3207,7 +3309,7 @@ pipelines:
         tool: comment
         input:
           ref: "{{ref}}"
-          body: "Reset: the pipelines' work on this issue was cancelled, its pull requests closed and their branches deleted. It starts again at triage. Review labels (`review:*`) are kept."
+          body: "Reset: the pipelines' work on this issue was cancelled, its pull requests closed and their branches deleted, and it was unassigned. It starts again at triage. Review labels (`review:*`) are kept."
         x: 1510
         y: 252
       - id: unreset
@@ -3258,7 +3360,7 @@ pipelines:
       - id: join
         name: Join
         kind: join
-        description: Waits until all five stage, needs-you, and running label removals finish, then passes the reset issue on to the announcement step.
+        description: Waits until the stage, needs-you and running labels are removed and the account unassigned, then passes the reset issue on to the announcement step.
         x: 1230
         y: 252
     edges:
@@ -3270,6 +3372,10 @@ pipelines:
       - { from: close-prs, output: error, to: clear-3 }
       - { from: close-prs, output: error, to: clear-4 }
       - { from: close-prs, output: error, to: clear-5 }
+      - { from: close-prs, output: error, to: clear-6 }
+      - { from: close-prs, output: done, to: clear-6 }
+      - { from: clear-6, output: done, to: join }
+      - { from: clear-6, output: error, to: sub }
       - { from: say-reset, output: done, to: unreset }
       - { from: unreset, output: done, to: retriage }
       - { from: fail-label, output: done, to: fail-ask }

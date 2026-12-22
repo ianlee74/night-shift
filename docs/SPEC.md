@@ -329,6 +329,9 @@ question) always comes to Needs you; only a function or script that returns the 
   owner:
   - an action whose tool declares `undo` (GitHub `create_issue` → `close_issue`, `create_pr` →
     `close_pr`, `comment` → `delete_comment`, Slack replies and posts, Freshdesk notes);
+  - a write whose result carries an `undo` hint (gateway `onUndo`): `set_issue_type` and
+    `update_issue` put the old value back, `assign` unassigns the logins it added (Azure DevOps: puts
+    back the one assignee before);
   - a reply to source, and a branch `git-push` created (`delete_branch`);
   - commits `git-push` added to a shared branch another item made: an **optional** undo
     (`UndoCall.optional`, tool `night-shift:revert-pushed`, done by the engine, not a connector).

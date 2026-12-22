@@ -369,7 +369,7 @@ shows **Let it go on**.
   pipeline the item runs anyway, since a paused pipeline lets its items finish.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
-  posted, restores files it changed. The dialog lists what will be undone and what can't be (a
+  posted, takes off the assignees it added, restores files it changed. The dialog lists what will be undone and what can't be (a
   merged pull request, a sent email) so you can check those yourself. When it opened an issue or pull
   request that another pipeline of the project took in (an issue split into parts, say), cancelling
   it also cancels those items, each with its own undo, so it goes on down the chain: the issue is
@@ -686,7 +686,12 @@ The starting points:
       a new issue (`create_issues`) with its own intent at the end of its body, already at
       `stage:intent-ready`; they become sub-issues of the original, which gets a comment saying why,
       the `sdlc:split` label, and loses the starting label.
-    - `sdlc-spec` (**SDLC 2 Spec and plan**): issues at `stage:intent-ready`. An AI decides to spec
+    - `sdlc-spec` (**SDLC 2 Spec and plan**): asks for **Assign to** too (default `@me`, the GitHub
+      connection's own account; with a GitHub App connection, give your own login; use the same in
+      SDLC 3 and SDLC Reset). Issues at `stage:intent-ready` that no one, or only that login, is
+      assigned to (`(no:assignee OR assignee:<login>)` in its search). It assigns the issue to that
+      login (**Assign to you**), which stays assigned until SDLC 3 has built it; closing, blocking or splitting the issue, or **leave it** after a failure, unassigns it, and
+      cancelling the item unassigns it with the rest of the undo. An AI decides to spec
       it, close it (no change needed: it says why and closes it), ask you (not sure: an Ask me, **close
       it** or **spec it**), wait (blocked: it links the blocking issues), or split it (as SDLC 1 does,
       but its parts get the starting label and go through SDLC 1, since a pipeline never takes in what
@@ -701,7 +706,8 @@ The starting points:
       same branch following `plan.md`, with tests; another writes a decision record in
       `docs/decisions/` and removes the spec. It pushes, comments the build summary, marks the pull
       request ready, moves the issue to `stage:built` and turns on auto-merge, unless the issue has
-      `review:code` (then it says it waits for a review). If the change needs other repos of the project, it
+      `review:code` (then it says it waits for a review), and unassigns the **Assign to** login
+      (as does **leave it** after a failure or when it finds no pull request). If the change needs other repos of the project, it
       opens a pull request in each and leaves auto-merge off, so SDLC 4 merges them in order. The build agent reads the issue's and pull
       request's comments for your answers; if the spec still waits on a decision of yours, it builds
       only what doesn't depend on it (such as mockups), pushes that to the draft pull request, adds
@@ -721,8 +727,8 @@ The starting points:
       fail (the issue's own repo only); it never reverts anything.
     - `sdlc-reset` (**SDLC Reset**): asks for **Label that starts it** too (use the same as SDLC 1).
       An issue labelled `sdlc:reset` has every open item for it in the project cancelled (with their
-      undo), its pull requests closed, their branches deleted, and its stage and lock labels removed
-      (`review:*` labels stay); it is told it starts over and gets the starting label back, for SDLC 1.
+      undo), its pull requests closed, their branches deleted, its stage and lock labels removed
+      (`review:*` labels stay) and the **Assign to** login unassigned; it is told it starts over and gets the starting label back, for SDLC 1.
     - `sdlc-close-split` (**SDLC Close split issues**): open issues labelled `sdlc:split`. A monitor
       reads each one's sub-issues every hour (`list_issue_links`) and, once all of them are closed,
       comments that every part is done and closes it as completed. One with no sub-issues left (they
@@ -1240,8 +1246,10 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   literal `{{`, type `\{{`. To put a backslash just before a field (a Windows path such as
   `done\{{ref}}`), double it: `done\\{{ref}}`; the check warns about a field written `\{{field}}`.
   For example, a GitHub `assign` Action with **Logins** `["{{me}}", "octocat"]` assigns the
-  connection's own account and octocat, and the rule `data.assignees contains me` holds when the
-  item is assigned to that account.
+  connection's own account and octocat (`@me` in **Logins** also means the connection's own account), and the rule `data.assignees contains me` holds when the
+  item is assigned to that account. Cancelling the item unassigns only the logins its `assign` added, so
+  someone who was already assigned stays (on Azure DevOps, which has one assignee, it puts back the
+  one before).
 - **Picking fields:** in a step's text boxes (a Decide **Question**, an AI **Prompt**, an Action
   **Input**, **Reply text**, an Ask me **Question** and **Checklist**, a Wait's **Or until**) you
   don't have to remember field names. Type `{{`, or press **Insert field**, to see the fields that can
@@ -1317,7 +1325,7 @@ trigger.
 | Connector | Take in (`query`) | Changed item default |
 |---|---|---|
 | `folder` | `include` / `exclude` file patterns (on top of the connector's own). With **Watch for changes** on, new files are noticed at once. | ignore |
-| `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. At most 300 a check. Matches from several repos come in oldest first across all the repos, then in the trigger's **Sort** order. **Sort** (`sort`) sets the order they are taken in: **Oldest first** (the default), **Newest first**, **Recently updated first** or **Highest priority first** (the issue's GitHub priority: most urgent first, issues with no priority last, ties oldest first). **Priority labels** (`priorityLabels`, shown with **Highest priority first**) lists labels from most to least urgent, e.g. `P0, P1, P2`, for issues with no GitHub priority. With more than 300 matches the order applies to the oldest 300: narrow the search. Changing **Sort** doesn't make Night Shift forget what it left behind. See [How many items at once](#how-many-items-at-once) for how the order combines with **Most items at once**. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `association` (the author's relation to the repo: `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER` or `NONE`), `trusted` (whether the author can write to the repo, or a person who can vouched for it), `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none) and `priority` (its GitHub priority, such as `Urgent` or `High`, or null with none; `data.priority == 'Urgent'` works in a rule). Items by people who can't write to the repo are skipped on a public repo: see **From people who can't write to the repo** below. | ignore |
+| `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. `AND`, `OR`, `NOT` and brackets work too (GitHub's advanced search): put an `OR` in brackets, such as `(no:assignee OR assignee:@me)` for issues no one else is assigned to; such a search is run once per repo. At most 300 a check. Matches from several repos come in oldest first across all the repos, then in the trigger's **Sort** order. **Sort** (`sort`) sets the order they are taken in: **Oldest first** (the default), **Newest first**, **Recently updated first** or **Highest priority first** (the issue's GitHub priority: most urgent first, issues with no priority last, ties oldest first). **Priority labels** (`priorityLabels`, shown with **Highest priority first**) lists labels from most to least urgent, e.g. `P0, P1, P2`, for issues with no GitHub priority. With more than 300 matches the order applies to the oldest 300: narrow the search. Changing **Sort** doesn't make Night Shift forget what it left behind. See [How many items at once](#how-many-items-at-once) for how the order combines with **Most items at once**. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `association` (the author's relation to the repo: `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER` or `NONE`), `trusted` (whether the author can write to the repo, or a person who can vouched for it), `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none) and `priority` (its GitHub priority, such as `Urgent` or `High`, or null with none; `data.priority == 'Urgent'` works in a rule). Items by people who can't write to the repo are skipped on a public repo: see **From people who can't write to the repo** below. | ignore |
 | `azure-devops` | `search`: the same search language as `github` (see [Code hosts](#code-hosts-github-and-azure-devops)), such as `label:bug wit:Bug -label:wontfix`, turned into a WIQL query for work items and filters for pull requests. Open work items unless it says otherwise (`is:pr`, `is:closed`, `is:merged`, `state:any`, `type:any`). With no `repo:` (`project/repo`) it looks in the Azure DevOps projects of the pipeline's project's repos. Optional `wiql`: a WIQL condition added to the work item search, such as `[Microsoft.VSTS.Common.Priority] <= 2`. Oldest first, at most 300 work items a project. Items carry what GitHub's do, plus `type` and `status`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
 | `slack` | `channels` (**Channels** lists the channels the connection's bot can see: **Add** opens the list, the bot's own channels come first and typing narrows it. A pick is saved by the channel's id with its name shown under the box; a typed name still works. A channel marked "(invite the bot to read it)" needs `/invite @<app name>` in Slack before the trigger can read it. A private channel is listed only once the bot is in it, or when the connection has a user token with `groups:read` (see [Connectors](#connectors)). If the channels can't be listed, the inspector says why), `mentions` (only @mentions of the bot), `notMentioned` (only messages that don't @mention it), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |

@@ -2,10 +2,10 @@ nightShift: 3
 sample:
   title: SDLC Reset
   summary: "Clears an issue's work and labels, and starts it over."
-  description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, and it goes back to SDLC 1."
+  description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, you unassigned, and it goes back to SDLC 1."
   team: development
   order: 74
-  version: 2
+  version: 3
   group: sdlc
   inputs:
     - id: github
@@ -24,10 +24,15 @@ sample:
       default: needs-triage
       label: Label that starts it
       help: Open issues with this label are taken in by SDLC 1 (and SDLC Reset puts it back). Use the same label in both.
+    - id: assignee
+      kind: text
+      default: "@me"
+      label: Assign to
+      help: "The GitHub login the issue is assigned to from SDLC 2 until SDLC 3 has built it. @me is the GitHub connection's own account; with a GitHub App connection, give your own login. Same in SDLC 2, SDLC 3 and SDLC Reset."
 pipelines:
   - id: sdlc-reset
     name: SDLC Reset
-    description: "Issues labelled sdlc:reset: cancels every open item for the issue in this project (each with its own undo), closes its PRs and deletes their branches (sdlc/issue-<n>) in every repo the change is in, clears the stage and lock labels (review:* labels stay) and sends it back to SDLC 1 with its starting label."
+    description: "Issues labelled sdlc:reset: cancels every open item for the issue in this project (each with its own undo), closes its PRs and deletes their branches (sdlc/issue-<n>) in every repo the change is in, clears the stage and lock labels (review:* labels stay), unassigns the person in Assign to and sends it back to SDLC 1 with its starting label."
     requirements:
       - { connector: "${github}", repo: "${repo}", label: "sdlc:reset", color: "b60205", description: "Sends the issue back to the start of the SDLC set" }
       - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
@@ -106,6 +111,15 @@ pipelines:
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 895
         y: 378
+      - id: clear-6
+        name: Unassign
+        kind: action
+        description: Unassigns the person in Assign to (SDLC 2 assigned it), if it is assigned, so the issue starts over unassigned.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 895
+        y: 630
       - id: say-reset
         name: Say it was reset
         kind: action
@@ -114,7 +128,7 @@ pipelines:
         tool: comment
         input:
           ref: "{{ref}}"
-          body: "Reset: the pipelines' work on this issue was cancelled, its pull requests closed and their branches deleted. It starts again at triage. Review labels (`review:*`) are kept."
+          body: "Reset: the pipelines' work on this issue was cancelled, its pull requests closed and their branches deleted, and it was unassigned. It starts again at triage. Review labels (`review:*`) are kept."
         x: 1510
         y: 252
       - id: unreset
@@ -165,7 +179,7 @@ pipelines:
       - id: join
         name: Join
         kind: join
-        description: Waits until all five stage, needs-you, and running label removals finish, then passes the reset issue on to the announcement step.
+        description: Waits until the stage, needs-you and running labels are removed and the account unassigned, then passes the reset issue on to the announcement step.
         x: 1230
         y: 252
     edges:
@@ -177,6 +191,10 @@ pipelines:
       - { from: close-prs, output: error, to: clear-3 }
       - { from: close-prs, output: error, to: clear-4 }
       - { from: close-prs, output: error, to: clear-5 }
+      - { from: close-prs, output: error, to: clear-6 }
+      - { from: close-prs, output: done, to: clear-6 }
+      - { from: clear-6, output: done, to: join }
+      - { from: clear-6, output: error, to: sub }
       - { from: say-reset, output: done, to: unreset }
       - { from: unreset, output: done, to: retriage }
       - { from: fail-label, output: done, to: fail-ask }

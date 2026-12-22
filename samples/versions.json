@@ -20,8 +20,8 @@
     "hash": "118a51983b096e23"
   },
   "sdlc-build": {
-    "version": 3,
-    "hash": "9ea88dfc2581b653"
+    "version": 4,
+    "hash": "5cc84c2e5f01d3f4"
   },
   "sdlc-close-split": {
     "version": 1,
@@ -40,12 +40,12 @@
     "hash": "3d60365b3fdfd1dc"
   },
   "sdlc-reset": {
-    "version": 2,
-    "hash": "3af4b80a31fc23e2"
+    "version": 3,
+    "hash": "c5ae867ad0215211"
   },
   "sdlc-spec": {
-    "version": 3,
-    "hash": "e9c7ea15cf49ced7"
+    "version": 4,
+    "hash": "449930ad532cdf9d"
   },
   "stuck-prs": {
     "version": 1,

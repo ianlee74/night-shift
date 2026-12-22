@@ -114,10 +114,12 @@ describe("Azure DevOps connector tools", () => {
     await impl.call("add_labels", { ref: "Game#7", labels: ["triaged", "bug"] });
     expect(f.items.find((w) => w.id === 7)!.tags).toEqual(["bug", "triaged"]);
     expect(await impl.call("remove_label", { ref: "Game#7", label: "bug" })).toMatchObject({ removed: "bug" });
-    await impl.call("assign", { ref: "Game#7" });
+    expect(await impl.call("assign", { ref: "Game#7" })).toMatchObject({ undo: { tool: "unassign", input: { ref: "Game#7", logins: ["bot@example.com"] } } });
     expect(f.items.find((w) => w.id === 7)!.assignedTo).toBe("bot@example.com");
+    expect(await impl.call("assign", { ref: "Game#7" })).not.toHaveProperty("undo");
+    expect(await impl.call("assign", { ref: "Game#7", logins: ["dev@example.com"] })).toMatchObject({ undo: { tool: "assign", input: { ref: "Game#7", logins: ["bot@example.com"] } } });
     await expect(impl.call("assign", { ref: "Game#7", logins: ["a", "b"] })).rejects.toThrow(/one assignee/);
-    await impl.call("unassign", { ref: "Game#7" });
+    await impl.call("unassign", { ref: "Game#7", logins: ["dev@example.com"] });
     expect(f.items.find((w) => w.id === 7)!.assignedTo).toBeUndefined();
 
     await impl.call("close_issue", { ref: "Game#7", reason: "not_planned" });
