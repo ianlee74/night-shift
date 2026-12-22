@@ -563,7 +563,7 @@ The starting points:
   - a group's page is a guide: how its samples work together, what to add first, and each sample
     with its own **Add to cart**. A group isn't added as a whole; add the ones you want;
   - **Documentation** opens the full documentation in a window, on the page of a group or sample
-    that has it. The SDLC set has it now (from its group's page or any of its six samples), with a
+    that has it. The SDLC set has it now (from its group's page or any of its seven samples), with a
     drawing of the whole process: what each pipeline does, which labels it adds and removes, and when
     each label is on the issue. The labels table shows each label in its color. The same documentation is on the website's **Samples** page, and on
     the canvas of a pipeline made from the sample (see [Documentation](#documentation)).
@@ -608,7 +608,7 @@ The starting points:
   boundary (Projects → Settings) gets the sample's repo and connections added, with access raised
   to what the sample needs and never lowered. A project without one is left alone, except when the
   sample asks for a local checkout (**Issue to PR**, **Ask the bot**, and the SDLC set except SDLC
-  Reset and SDLC Close split issues): that needs the repo and its checkout in the project, so the project gets a boundary, filled in with what its pipelines use
+  Reset, SDLC Close split issues and SDLC 5 Release announcements): that needs the repo and its checkout in the project, so the project gets a boundary, filled in with what its pipelines use
   now. **Create N pipelines, stopped** adds them one after another, each marked **Not reviewed**,
   and opens the first on its canvas. If one fails, those already made stay made (listed as
   **Already made**) and leave the cart, so pressing it again adds the rest. Each pipeline is named
@@ -619,7 +619,7 @@ The starting points:
   writes outside Night Shift (a reply, a post, a ticket, a file, a push), on every path. Folder
   organizer moves clear matches automatically within its chosen folder and asks when the AI is
   uncertain. The SDLC set works on its own, from a new issue to a merged pull request; you hold it
-  with labels instead (see below).
+  with labels instead, and SDLC 5 Release announcements posts once you publish a release (see below).
   The samples:
   - `folder-summarizer` (**Folder summarizer**, Everyone): asks for **Folder to watch** and makes a
     Folder connection for it. Each file in the folder gets a five-point summary by an AI Work step; an
@@ -652,9 +652,9 @@ The starting points:
   - `stuck-prs` (**Stuck pull requests**, Software Development): asks for a **code connection** (GitHub or
     Azure DevOps) and a **Repo**. Every weekday at 9:00, open pull requests with merge conflicts come
     to you one at a time: nudge the author, close it, or leave it.
-  - The SDLC set (Software Development): six samples that work together to take a GitHub issue
+  - The SDLC set (Software Development): seven samples that work together to take a GitHub issue
     from triage to a merged pull request on their own, asking you only when they're stuck or need a
-    decision (in Needs you and on the issue). Add all six to one project, each with the
+    decision (in Needs you and on the issue), and to announce each release. Add all seven to one project, each with the
     same **GitHub connection** and **Repo** (and **Local checkout**, where asked). They hand an issue on
     through its labels, and share one branch and one pull request per issue, `sdlc/issue-<n>` (and one more
     of each in any other repo of the project the change needs: see
@@ -727,6 +727,11 @@ The starting points:
       reads each one's sub-issues every hour (`list_issue_links`) and, once all of them are closed,
       comments that every part is done and closes it as completed. One with no sub-issues left (they
       were unlinked by hand) comes to you: **close it** or **leave it**.
+    - `sdlc-release` (**SDLC 5 Release announcements**): asks for a **GitHub connection**, the **Repo**, a
+      **Discord connection** and **Name in announcements**. New stable releases of the repo (checked every
+      five minutes, pre-releases skipped, one at a time): an AI writes a short, playful announcement from
+      the release's title, version, link and notes only, and it is posted through the Discord connection.
+      It doesn't ask first (publishing the release is the go-ahead), and the post isn't retried.
   - `ask-the-bot` (**Ask the bot**, Advanced): asks for a **Slack connection**, a **Channel**, a
     **GitHub connection**, **App A repo** with its **Local checkout**, and **App B repo**. Slack
     questions and new GitHub issues. Jokes get a punchline; bugs and features about App A are
@@ -1143,7 +1148,7 @@ unsaved changes it checks the draft and says "Checking your unsaved changes."
 #### Documentation
 
 **Documentation** (between **Versions…** and **File…**) shows on a pipeline made from a sample that has
-documentation; for now, that is the six SDLC samples. It opens the same window as on the sample's page
+documentation; for now, that is the seven SDLC samples. It opens the same window as on the sample's page
 in **New pipeline**. It describes the sample as it comes with Night Shift, not changes you made to your
 pipeline. Night Shift recognizes the sample by the pipeline's steps, so pipelines you added
 earlier, renamed, copied or imported have the button too. It goes away once fewer than half of the

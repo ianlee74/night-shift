@@ -1,7 +1,7 @@
 /**
  * The SDLC set drawn as one process: its pipelines side by side, the labels each step adds and
- * removes, when each label is on the issue, how SDLC Reset starts an issue over, and how SDLC Close
- * split issues closes an issue that was split into sub-issues.
+ * removes, when each label is on the issue, how SDLC Reset starts an issue over, how SDLC Close
+ * split issues closes an issue that was split into sub-issues, and how SDLC 5 announces each release.
  *
  * The labels, their colours, the review holds and the timeline are read from the sample files, so they
  * follow the pipelines. The words in the boxes are written here: each box names the steps it stands
@@ -124,6 +124,17 @@ const CLOSE: Column & { widths: number[] } = {
   asks: { lines: [], steps: [] },
 };
 
+const RELEASE: Column & { widths: number[] } = {
+  id: "sdlc-release",
+  boxes: [
+    { title: "A stable release is published", body: ["Checked every five minutes;", "pre-releases are skipped"], steps: ["releases"] },
+    { title: "AI writes the announcement", body: ["From the release's notes only,", "short and playful"], steps: ["announce"] },
+    { title: "Post to Discord", body: ["Through the Discord connection,", "without asking: the release is the OK"], steps: ["send-post"] },
+  ],
+  widths: [360, 360, 400],
+  asks: { lines: [], steps: [] },
+};
+
 const NEEDS_YOU = "sdlc:needs-you";
 const LOCK = "sdlc:running";
 
@@ -186,7 +197,7 @@ const changes = (p: Pipe, b: Box) => {
 export function sdlcDiagramProblems(docs: SdlcDoc[]): string[] {
   const out: string[] = [];
   const { colors, pipes } = read(docs);
-  for (const col of [...COLUMNS, RESET, CLOSE]) {
+  for (const col of [...COLUMNS, RESET, CLOSE, RELEASE]) {
     const p = pipes.get(col.id);
     if (!p) {
       out.push(`${col.id}: no such pipeline`);
@@ -382,7 +393,25 @@ export function sdlcDiagram(docs: SdlcDoc[]): string {
     h = cy + ch + 16;
   }
 
+  // Release announcements, as a row of its own: not handed issues, it follows the repo's releases.
+  const lp = pipes.get(RELEASE.id);
+  if (lp) {
+    const lt = h + 20;
+    o += `<rect x="${X0}" y="${lt}" width="${END - X0}" height="38" rx="6" class="sd-head"/>${text(X0 + 12, lt + 25, `${lp.name}: each new stable release, announced`, "sd-hh")}`;
+    const ly = lt + 50;
+    const lh = Math.max(...RELEASE.boxes.map((b, i) => layout(lp, b, RELEASE.widths[i]!)));
+    const lg = (END - X0 - RELEASE.widths.reduce((a, b) => a + b, 0)) / (RELEASE.boxes.length - 1);
+    let x3 = X0;
+    RELEASE.boxes.forEach((b, i) => {
+      rect(x3, ly, RELEASE.widths[i]!, lh, i ? "sd-b" : "sd-first");
+      layout(lp, b, RELEASE.widths[i]!, { x: x3, y: ly });
+      if (i) o += arrow(`M${x3 - lg} ${ly + lh / 2}H${x3 - 2}`);
+      x3 += RELEASE.widths[i]! + lg;
+    });
+    h = ly + lh + 16;
+  }
+
   return `<svg class="sd" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${h}" role="img" aria-label="${esc(SDLC_ALT)}"><style>${STYLE}</style><defs><marker id="sd-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>${o}</svg>`;
 }
 
-export const SDLC_ALT = "A GitHub issue moves through SDLC 1 Intent, SDLC 2 Spec and plan, SDLC 3 Build and SDLC 4 Keep PRs mergeable. Each hands it on by adding its stage label. SDLC 1 or 2 can split an issue into sub-issues, and SDLC Close split issues closes the original once they are all closed. SDLC Reset clears the labels and sends it back to the start.";
+export const SDLC_ALT = "A GitHub issue moves through SDLC 1 Intent, SDLC 2 Spec and plan, SDLC 3 Build and SDLC 4 Keep PRs mergeable. Each hands it on by adding its stage label. SDLC 1 or 2 can split an issue into sub-issues, and SDLC Close split issues closes the original once they are all closed. SDLC Reset clears the labels and sends it back to the start. SDLC 5 Release announcements posts an announcement to Discord for each new stable release.";

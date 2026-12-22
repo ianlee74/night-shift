@@ -25,6 +25,12 @@ An issue is filed in one repo, but its fix may belong in another, or in both. SD
 
 SDLC 4 then follows all the pull requests together. It merges none until every one of them can merge, then merges the other repos' first and the issue's own last, which closes the issue. If one is closed, or a later one can't merge after another has, it stops and asks you, and says which have merged. Nothing is reverted. Only the issue's own repo has its base branch checked after the merge.
 
+### When a release is published
+
+**SDLC 5 Release announcements** isn't handed issues. It checks the repo every five minutes for newly published stable releases (not pre-releases), takes one at a time, and has AI write a short, playful announcement from the release's title, version, link and notes. It groups similar changes, never invents any, and says so when the notes are too unclear to summarize. Then it posts the announcement through your Discord connection, to the channel its webhook belongs to.
+
+It doesn't ask you first: publishing the release is the go-ahead. The post isn't retried, so a hiccup never posts it twice; a failure comes to **Needs you**. Its first check only records the releases already there, so adding it never announces old ones.
+
 **SDLC Reset** works from any stage. It cancels the work on the issue, closes the pull requests, deletes their branches, clears the labels and sends the issue back to SDLC 1.
 
 ## Labels
@@ -81,5 +87,7 @@ When SDLC 3 can't finish without another command, its question names the entry t
 5. Open each pipeline, review every step and press **Mark reviewed** (a pipeline can't start until then), then start SDLC 1. Try it on one small issue, with `review:spec` and `review:code` on it, before you start the rest.
 
 If you upgrade pipelines you already have, upgrade **SDLC 3 Build**, **SDLC 4 Keep PRs mergeable** and **SDLC Reset** together: an older SDLC 4 follows only the issue's own pull request, and would merge it without the others. Upgrade **SDLC 1** and **SDLC 2** together, and add **SDLC Close split issues**, or split issues stay open.
+
+**SDLC 5 Release announcements** also needs a Discord connection whose webhook posts to the channel you want, and **Name in announcements**: what the posts call your project. To see an announcement before it goes out, add an Ask me between **Write announcement** and **Post to Discord**.
 
 You can start with SDLC 1 alone. An issue waits at its stage label until the next pipeline is there to take it.

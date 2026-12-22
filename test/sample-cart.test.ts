@@ -49,9 +49,12 @@ describe("the cart's questions", () => {
     expect(answersFor(b, ans)).toEqual({ github: "gh", repo: "org/api" });
   });
 
-  it("the six SDLC samples are set up on one page", () => {
+  it("the SDLC samples share one page, and SDLC 5's own questions get a second", () => {
     const sdlc = SAMPLES.filter((s) => s.group === "sdlc");
-    expect(sdlc).toHaveLength(6);
-    expect(planPages(sdlc)).toHaveLength(1);
+    expect(sdlc).toHaveLength(7);
+    const pages = planPages(sdlc);
+    expect(pages).toHaveLength(2);
+    expect(pages[0]!.samples).toHaveLength(6);
+    expect(pages[1]!.samples).toEqual(["sdlc-release"]);
   });
 });

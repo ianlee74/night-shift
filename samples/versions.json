@@ -35,6 +35,10 @@
     "version": 3,
     "hash": "3d03b02f8b10bd84"
   },
+  "sdlc-release": {
+    "version": 1,
+    "hash": "3d60365b3fdfd1dc"
+  },
   "sdlc-reset": {
     "version": 2,
     "hash": "3af4b80a31fc23e2"
