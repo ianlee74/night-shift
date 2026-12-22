@@ -218,6 +218,14 @@ question) always comes to Needs you; only a function or script that returns the 
   `test/fields.test.ts` checks the two agree on every example. `FieldText` (`src/renderer/`) shows
   the list while typing `{{`; tool-input forms get it through the `FieldOffers` context in
   `components.tsx`. Schedule triggers get none (their key and title read the result row).
+- **Copy and paste on the canvas** (UI only): `src/renderer/pages/pipeline/clipboard.ts` turns
+  selected boxes into a fragment, `{ nightShift: "pipeline-fragment", version: 1, triggers, steps,
+  subpipelines, edges }`, written as JSON text on the system clipboard (`copyIds`, `fragmentOf`,
+  `fragmentText`), reads one back (`readFragment`: `null` for ordinary text, `"bad"` for a tagged
+  but unusable one) and merges it into a draft with fresh ids, rewritten lines, `session` and
+  `visits('id')` references, and a place clear of the other boxes (`pasteFragment`). `Pipelines.tsx`
+  handles the document `copy`/`cut`/`paste` events in Edit mode. The engine never sees fragments;
+  it only checks the resulting pipeline on Save. `test/canvas-clipboard.test.ts` covers it.
 
 ### Running
 

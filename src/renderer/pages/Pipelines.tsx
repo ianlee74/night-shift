@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { mergeDescriptions } from "./pipeline/merge-descriptions";
 import { Err, Field, Loading, Modal, type JsonSchema, type ModelsByProvider } from "../components";
-import { askInAssistant, call, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
+import { copyIds, fragmentOf, fragmentText, pasteFragment, readFragment } from "./pipeline/clipboard";
+import { askInAssistant, call, copy, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
 import { PipelineRows } from "./home/PipelineRows";
 import { ExportView } from "./pipeline/FileTab";
 import { NewPipeline } from "./pipeline/NewPipeline";
@@ -115,6 +116,11 @@ function useModules() {
   return { querySchema: (type: string) => find(type)?.querySchema ?? null, itemData: (type: string) => find(type)?.itemData ?? null, codeHost: (type: string) => !!find(type)?.codeHost, wholeResults: (type: string) => !!find(type)?.wholeResults, trustGate: (type: string) => !!find(type)?.trustGate, hideable: (type: string) => !!find(type)?.hideable, answerable: (type: string) => !!find(type)?.answerable };
 }
 
+/** What kind of box an id is in this pipeline. */
+const kindOf = (p: Pipeline) => (x: string): "step" | "trigger" | "sub" => (p.steps.some((s) => s.id === x) ? "step" : p.triggers.some((t) => t.id === x) ? "trigger" : "sub");
+
+const isMac = typeof navigator !== "undefined" && /Mac/.test(`${navigator.platform} ${navigator.userAgent}`);
+
 function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void; check?: boolean; onNewLatest(l: LatestInfo): void }) {
   const saved = useCall<Pipeline>("pipeline.show", { id }, ["config.changed"]);
   const sampleUpdate = useCall<{ update: SampleUpdate | null; setIds: string[]; left: string[] }>("pipeline.update-status", { id }, ["config.changed"]);
@@ -199,19 +205,76 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
     return () => window.removeEventListener("keydown", onKey);
   }, [mode, sel, modal, p]);
 
+  // Ctrl/⌘ + C, X and V copy, cut and paste the selected boxes (Edit mode, not while typing or in a dialog).
+  useEffect(() => {
+    if (mode !== "edit" || modal || upgrading || !p) return;
+    const skip = (ev: ClipboardEvent) => {
+      if (ev.defaultPrevented || !ev.clipboardData) return true;
+      const t = ev.target as HTMLElement | null;
+      return !!t?.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=menu], dialog, .modal");
+    };
+    const take = (ev: ClipboardEvent, cut: boolean) => {
+      if (skip(ev)) return;
+      const ids = copyIds(p, selIds(sel));
+      if (!ids.length || (typeof getSelection === "function" && getSelection() && !getSelection()!.isCollapsed)) return;
+      ev.preventDefault();
+      ev.clipboardData!.setData("text/plain", fragmentText(fragmentOf(p, ids)));
+      const n = ids.length;
+      if (cut) {
+        setDraft(withoutBoxes(structuredClone(p), ids));
+        setSel(null);
+        act.setDone(`Cut ${n} ${n === 1 ? "box" : "boxes"}. Paste puts them back; Discard undoes it.`);
+      } else act.setDone(`Copied ${n} ${n === 1 ? "box" : "boxes"}.`);
+    };
+    const onCopy = (ev: ClipboardEvent) => take(ev, false);
+    const onCut = (ev: ClipboardEvent) => take(ev, true);
+    const onPaste = (ev: ClipboardEvent) => {
+      if (skip(ev)) return;
+      const f = readFragment(ev.clipboardData!.getData("text/plain"));
+      if (!f) return;
+      ev.preventDefault();
+      if (f === "bad") return act.setError("That isn't a pipeline piece Night Shift can paste.");
+      const r = pasteFragment(p, f);
+      setDraft(r.pipeline);
+      setSel(selOf(r.ids, kindOf(r.pipeline)));
+      const n = r.ids.length;
+      act.setDone(`Pasted ${n} ${n === 1 ? "box" : "boxes"}.`);
+      requestAnimationFrame(() => document.querySelector(`[data-testid="node-${r.ids[0]}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+    };
+    document.addEventListener("copy", onCopy);
+    document.addEventListener("cut", onCut);
+    document.addEventListener("paste", onPaste);
+    return () => {
+      document.removeEventListener("copy", onCopy);
+      document.removeEventListener("cut", onCut);
+      document.removeEventListener("paste", onPaste);
+    };
+  }, [mode, sel, modal, upgrading, p]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Boxes that disappear from the pipeline (deleted, or an Assistant change) leave the selection.
   useEffect(() => {
     if (!p || (sel?.kind !== "boxes" && sel?.kind !== "step" && sel?.kind !== "trigger" && sel?.kind !== "sub")) return;
     const here = new Set([...p.triggers.map((t) => t.id), ...p.steps.map((s) => s.id), ...subsOf(p).map((x) => x.id)]);
     const ids = selIds(sel);
     if (ids.every((x) => here.has(x))) return;
-    setSel(selOf(ids.filter((x) => here.has(x)), (x) => (p.steps.some((s) => s.id === x) ? "step" : p.triggers.some((t) => t.id === x) ? "trigger" : "sub")));
+    setSel(selOf(ids.filter((x) => here.has(x)), kindOf(p)));
   }, [p, sel]);
 
   if (saved.error) return <Err error={saved.error} />;
   if (!p) return <Loading />;
   const update = (fn: (x: Pipeline) => Pipeline) => setDraft(fn(structuredClone(p)));
   const setEdges = (edges: Edge[]) => update((x) => ({ ...x, edges }));
+  /** The Copy / Cut buttons: the same text as the keys, written with the clipboard API. */
+  const copyBoxes = async (sids: string[], cut: boolean) => {
+    const ids = copyIds(p, sids);
+    if (!(await copy(fragmentText(fragmentOf(p, ids))))) return act.setError("Couldn't reach the clipboard.");
+    const n = ids.length;
+    if (cut) {
+      update((g) => withoutBoxes(g, copyIds(g, sids)));
+      setSel(null);
+      act.setDone(`Cut ${n} ${n === 1 ? "box" : "boxes"}. Paste puts them back; Discard undoes it.`);
+    } else act.setDone(`Copied ${n} ${n === 1 ? "box" : "boxes"}.`);
+  };
   const rename = (from: string, to: string) => {
     if (!to) return;
     update((x) => ({
@@ -502,8 +565,18 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
                   ))}
               </ul>
               <p className="dim small" style={{ margin: 0 }}>
-                Drag any of them to move them all. Shift-click a box to add or take it out.
+                Drag any of them to move them all. Shift-click a box to add or take it out. {isMac ? "⌘C copies them and ⌘V pastes" : "Ctrl+C copies them and Ctrl+V pastes"}, here or in another pipeline.
               </p>
+              {mode === "edit" && (
+                <button title="Copy them, with the lines between them, to paste here or in another pipeline (Ctrl+V)" onClick={() => void copyBoxes(sel.ids, false)} data-testid="copy-boxes">
+                  Copy {sel.ids.length} boxes
+                </button>
+              )}
+              {mode === "edit" && (
+                <button title="Copy them, then take them out of the draft" onClick={() => void copyBoxes(sel.ids, true)} data-testid="cut-boxes">
+                  Cut {sel.ids.length} boxes
+                </button>
+              )}
               {mode === "edit" && (
                 <button className="danger" onClick={() => (update((g) => withoutBoxes(g, sel.ids)), setSel(null))} data-testid="delete-boxes">
                   Delete {sel.ids.length} boxes
