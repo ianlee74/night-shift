@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { run } from "../github/exec.js";
-import { addWorktree, removeWorktree, repoDirName, safeBranch } from "../github/worktrees.js";
+import { addWorktree, removeFolder, removeWorktree, repoDirName, safeBranch } from "../github/worktrees.js";
 import { stopStrayProcesses } from "./stray-processes.js";
 
 /**
@@ -95,7 +95,7 @@ async function clearLeftover(checkout: string, dir: string) {
   if (!fs.existsSync(dir) || hasWorktree(dir) || path.resolve(dir) === path.resolve(checkout)) return 0;
   const stopped = await stopStrayProcesses(dir);
   try {
-    fs.rmSync(dir, { recursive: true, force: true });
+    await removeFolder(dir);
   } catch (e) {
     throw new Error(`Couldn't clear ${dir}, left where a worktree was removed (something may still be using it): ${(e as Error).message}`);
   }

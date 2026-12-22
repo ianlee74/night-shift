@@ -93,13 +93,45 @@ async function add(opts: AddWorktree): Promise<Worktree & { existed?: boolean }>
   return { path: dir, checkout: opts.checkout };
 }
 
+/**
+ * Deletes a folder and all in it, read-only files too (git's pack files are read-only). Not
+ * `fs.rmSync`: on Windows, the one in Electron's Node fails with EPERM on a read-only file.
+ */
+export async function removeFolder(dir: string): Promise<void> {
+  await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 });
+}
+
+/** The folder in the checkout's `.git` that git keeps for the worktree at dir, or null when dir isn't one. */
+function adminDir(dir: string): string | null {
+  try {
+    const to = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(path.join(dir, ".git"), "utf8"))?.[1];
+    return to ? path.resolve(dir, to) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Removes a worktree. Never forces: a worktree with uncommitted changes is kept and reported. */
 export async function removeWorktree(checkout: string, dir: string): Promise<{ removed: boolean; why?: string }> {
   if (!fs.existsSync(dir)) {
     await run("git", ["-C", checkout, "worktree", "prune"]);
     return { removed: true };
   }
-  const r = await run("git", ["-C", checkout, "worktree", "remove", dir], { timeoutMs: 120_000 });
+  const admin = adminDir(dir);
+  const known = !!admin && fs.existsSync(admin);
+  // Builds write deep folders, and git on Windows can't delete paths over 260 characters without core.longpaths.
+  const r = await run("git", ["-C", checkout, "-c", "core.longpaths=true", "worktree", "remove", dir], { timeoutMs: 120_000 });
   if (r.code === 0) return { removed: true };
-  return { removed: false, why: r.stderr.trim().slice(0, 300) };
+  const why = r.stderr.trim().slice(0, 300);
+  // Git forgets a worktree only after finding no uncommitted work in it, even when it then can't
+  // delete every file. What is left is no longer a worktree, so finish deleting it.
+  if (known && !fs.existsSync(admin)) {
+    try {
+      await removeFolder(dir);
+      return { removed: true };
+    } catch (e) {
+      return { removed: false, why: `${why} (${(e as Error).message})`.slice(0, 600) };
+    }
+  }
+  return { removed: false, why };
 }
