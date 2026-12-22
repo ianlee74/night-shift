@@ -85,7 +85,7 @@ describe("validator", () => {
     const built = `"Punch" writes {{me}}, which is built in: give the field another name.`;
     expect(errors(withStep({ writes: { me: "text" } }))).toContain(built);
     expect(errors(withStep({ kind: "action", mode: undefined, connector: "repo", tool: "get_issue", save: { me: "login" } }))).toContain(built);
-    const t = base({ triggers: [{ id: "in", kind: "connector", connector: "slack", save: { me: "x" } }] });
+    const t = base({ triggers: [{ id: "in", kind: "connector", connector: "slack", save: { me: "x" } }] as unknown as PipelineConfig["triggers"] });
     expect(errors(t)).toContain(`"in" writes {{me}}, which is built in: give the field another name.`);
   });
 

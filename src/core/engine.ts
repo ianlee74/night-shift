@@ -831,7 +831,7 @@ export class Engine {
 
   private env(w: WorkRow, extra: Record<string, unknown> = {}): RuleEnv & { path(p: string[]): unknown } {
     const kept = this.meStore.getStore();
-    const f = { ...this.itemFields(w), ...extra, ...(kept ? { me: kept.me } : {}) };
+    const f: Record<string, unknown> = { ...this.itemFields(w), ...extra, ...(kept ? { me: kept.me } : {}) };
     const v = this.runs.visits(w);
     const lookup = (name: string | undefined, val: unknown) => {
       if (name === "me" && !kept) throw new Error("{{me}} couldn't be filled in here");
