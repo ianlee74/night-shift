@@ -199,7 +199,7 @@ export default defineProvider({
       claudePath: z
         .string()
         .optional()
-        .describe("The full path to the Claude Code program for agent runs. Leave empty to use the claude program installed on this computer (found on your PATH or where Claude Code's installer puts it).")
+        .describe("The full path to the Claude Code program for agent runs. Leave empty to use the newest Claude Code on this computer, including the Claude desktop app's own copy.")
         .meta({ title: "Claude Code program" }),
     }),
   create(ctx) {
@@ -293,7 +293,7 @@ export default defineProvider({
     async function runOnce(req: ProviderRunRequest, env: Record<string, string>, resume: boolean): Promise<RunResult & { missingSession?: boolean }> {
       const model = req.model ?? cfg.model;
       // The user's own Claude Code: the configured path, else the one found on this computer.
-      const [file, ...pre] = cfg.claudePath ? [cfg.claudePath] : findClaude(resolveEnv());
+      const [file, ...pre] = cfg.claudePath ? [cfg.claudePath] : await findClaude(resolveEnv());
       const args = runArgs(req, resume);
       // Only the run's MCP servers (runArgs already leaves out every settings file).
       args.push("--strict-mcp-config");

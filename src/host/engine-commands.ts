@@ -5,7 +5,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { eventsOf as claudeEventsOf } from "../providers/claude-code.js";
 import { eventsOf as codexEventsOf } from "../providers/codex.js";
-import { checkPrograms, detectCodex } from "../providers/programs.js";
+import { checkPrograms, detectClaude, detectCodex } from "../providers/programs.js";
 
 /** Steps from a transcript line of either agent program (Codex lines are "thread.*", "turn.*", "item.*"). */
 const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item)\./.test(j.type) ? codexEventsOf(j) : claudeEventsOf(j));
@@ -910,14 +910,15 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
 
     // ── providers ──
-    "provider.codexCli": {
+    "provider.program": {
       access: "read",
-      summary: "Shows the Codex CLI selected for a saved account.",
+      summary: "Shows the Claude Code or Codex program a saved account uses, and its version.",
       run: async (a: { name: string }) => {
         const provider = s.getConfig("provider", resolve("provider", a.name));
-        if (provider?.type !== "codex") throw bad("Choose a Codex account.");
+        const detect = provider?.type === "codex" ? detectCodex : provider?.type === "claude-code" ? detectClaude : null;
+        if (!provider || !detect) throw bad("Choose a Claude Code or Codex account.");
         const command = (provider.config as { command?: string[] }).command;
-        return detectCodex(command);
+        return detect(command);
       },
     },
     "provider.status": {
