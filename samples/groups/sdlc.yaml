@@ -1,6 +1,6 @@
 title: "SDLC: issue to merged PR"
 summary: "A GitHub issue goes from triage to a merged pull request, handed on by its labels."
-description: Six pipelines that take a GitHub issue from triage to a merged pull request, handing it on through labels.
+description: Seven pipelines that take a GitHub issue from triage to a merged pull request, handing it on through labels.
 team: development
 guide: |
   A GitHub issue moves through four pipelines. Each one finishes by adding a stage label, and that
@@ -24,6 +24,9 @@ guide: |
   it once every part is closed.
 
   **SDLC Reset** starts an issue over: label it `sdlc:reset`.
+
+  **SDLC 5 Release announcements** posts a short announcement to Discord for each new stable release
+  of the repo.
 
   Put them all in one project, with the same repo. You can start with SDLC 1 alone and add the rest
   later: an issue waits at its stage label until the next pipeline exists. SDLC 3 and SDLC 4 push and

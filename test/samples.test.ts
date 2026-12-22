@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import discord from "../src/connectors/discord.js";
 import folder from "../src/connectors/folder.js";
 import freshdesk from "../src/connectors/freshdesk.js";
 import github from "../src/connectors/github.js";
@@ -31,7 +32,7 @@ const withoutMeta = (doc: any) => {
  * Samples that act without an Ask me: Folder organizer moves clear matches itself, and the SDLC set
  * runs issues to merged pull requests on its own, held by labels (review:*) and asking only when stuck.
  */
-const UNATTENDED = new Set(["folder-organizer", "sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset", "sdlc-close-split"]);
+const UNATTENDED = new Set(["folder-organizer", "sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset", "sdlc-close-split", "sdlc-release"]);
 
 describe("the sample files", () => {
   it("are bundled into samples.generated.ts", () => {
@@ -39,7 +40,7 @@ describe("the sample files", () => {
     expect(SAMPLE_FILES.map((f) => f.id)).toEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".yaml")).map((f) => f.replace(/\.yaml$/, "")).sort());
   });
 
-  it("ships the fourteen samples, with Ask the bot last as the advanced one", () => {
+  it("ships the fifteen samples, with Ask the bot last as the advanced one", () => {
     expect(SAMPLES.map((s) => s.id)).toEqual([
       "folder-summarizer",
       "folder-organizer",
@@ -54,6 +55,7 @@ describe("the sample files", () => {
       "sdlc-mergeable",
       "sdlc-reset",
       "sdlc-close-split",
+      "sdlc-release",
       "ask-the-bot",
     ]);
     expect(SAMPLES.filter((s) => s.advanced).map((s) => s.id)).toEqual(["ask-the-bot"]);
@@ -228,10 +230,11 @@ describe("example.add", () => {
   afterEach(disposeHarness);
 
   async function setup() {
-    const t = makeHarness([fakeSlack(() => slack), freshdesk, github, folder, fakeAi(() => ({}))]);
+    const t = makeHarness([fakeSlack(() => slack), freshdesk, github, discord, folder, fakeAi(() => ({}))]);
     await t.call("connector.put", { config: { id: "slack", name: "Slack", type: "slack", config: {}, enabled: true } });
     await t.call("connector.put", { config: { id: "freshdesk", name: "Freshdesk", type: "freshdesk", config: { domain: "acme", baseUrl: "http://127.0.0.1:9" }, enabled: true } });
     await t.call("connector.put", { config: { id: "github", name: "GitHub", type: "github", config: {}, enabled: true } });
+    await t.call("connector.put", { config: { id: "discord", name: "Discord", type: "discord", config: {}, enabled: true } });
     await t.call("provider.put", { config: { id: "ai", name: "AI", type: "fake-ai", config: {}, isDefault: true } });
     const repo = makeRepo(t.home, "app");
     const watched = path.join(t.home, "inbox");
@@ -256,7 +259,7 @@ describe("example.add", () => {
       // A project with a boundary around the repos the sample asks for, and every connection.
       const repos = s.inputs.filter((i) => i.kind === "repo").map((i) => ({ connector: "github", repo: a[i.id]!, access: "merge", ...(s.inputs.some((c) => c.kind === "checkout" && c.repo === i.id) ? { path: t.repo.checkout } : {}) }));
       const id = `p-${s.id}`;
-      await t.call("project.put", { config: { id, name: id, workspace: { repos, connectors: ["slack", "freshdesk", "github"], worktrees: { where: "data" } } } });
+      await t.call("project.put", { config: { id, name: id, workspace: { repos, connectors: ["slack", "freshdesk", "github", "discord"], worktrees: { where: "data" } } } });
       const r = await t.call("example.add", { id: s.id, answers: a, project: id, dryRun: true });
       expect(r.answerErrors, s.id).toEqual({});
       expect(r.problems, s.id).toEqual([]);
@@ -341,7 +344,7 @@ describe("example.add", () => {
     const dry = await t.call("example.add", { id: "folder-summarizer", answers: { folder: t.watched }, project: { name: "My pipelines" }, dryRun: true });
     expect(dry.pipeline.id).toBe("folder-summarizer");
     expect(t.s.listConfig("project")).toEqual([]);
-    expect(t.s.listConfig("connector").map((c) => c.id).sort()).toEqual(["freshdesk", "github", "slack"]);
+    expect(t.s.listConfig("connector").map((c) => c.id).sort()).toEqual(["discord", "freshdesk", "github", "slack"]);
     await t.call("example.add", { id: "folder-summarizer", answers: { folder: t.watched }, project: { name: "My pipelines" } });
     expect(t.s.getConfig("project", "my-pipelines")).toMatchObject({ name: "My pipelines" });
     expect(t.s.getConfig("pipeline", "folder-summarizer")!.project).toBe("my-pipelines");
@@ -363,7 +366,7 @@ describe("example.add", () => {
     const noConn = await t.call("example.add", { id: "request-routing", answers: { ...t.answers("request-routing"), slack: "github" }, project: "p" });
     expect(noConn.answerErrors.slack).toMatch(/isn't a Fake Slack connection/);
     expect(t.s.listConfig("pipeline")).toEqual([]);
-    expect(t.s.listConfig("connector").map((c) => c.id).sort()).toEqual(["freshdesk", "github", "slack"]);
+    expect(t.s.listConfig("connector").map((c) => c.id).sort()).toEqual(["discord", "freshdesk", "github", "slack"]);
     await expect(t.call("example.add", { id: "nope", answers: {}, project: "p" })).rejects.toThrow(/No sample/);
   });
 
@@ -384,9 +387,9 @@ describe("example.add", () => {
 });
 
 describe("sample groups (#274)", () => {
-  it("the SDLC group holds the six SDLC samples, in order, with a guide", () => {
+  it("the SDLC group holds the seven SDLC samples, in order, with a guide", () => {
     const sdlc = SAMPLE_GROUPS.find((g) => g.id === "sdlc")!;
-    expect(sdlc.members).toEqual(["sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset", "sdlc-close-split"]);
+    expect(sdlc.members).toEqual(["sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset", "sdlc-close-split", "sdlc-release"]);
     expect(sdlc.team).toBe("development");
     expect(sdlc.guide).toMatch(/SDLC 1/);
   });

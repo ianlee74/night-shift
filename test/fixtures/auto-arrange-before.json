@@ -312,5 +312,19 @@
    "x": 560,
    "y": 0
   }
+ },
+ "sdlc-release/sdlc-release": {
+  "releases": {
+   "x": 0,
+   "y": 0
+  },
+  "announce": {
+   "x": 280,
+   "y": 0
+  },
+  "send-post": {
+   "x": 560,
+   "y": 0
+  }
  }
 }
