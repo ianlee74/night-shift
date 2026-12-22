@@ -398,7 +398,8 @@ describe("sample groups (#274)", () => {
     const { steps, edges } = (parse(fs.readFileSync(path.join(dir, "sdlc-reset.yaml"), "utf8")) as any).pipelines[0];
     for (const output of ["done", "error"]) {
       const next = edges.filter((e: any) => e.from === "close-prs" && e.output === output).map((e: any) => steps.find((s: any) => s.id === e.to));
-      expect(next.map((s: any) => s.input.label).sort(), output).toEqual(["sdlc:needs-you", "sdlc:running", "stage:built", "stage:intent-ready", "stage:spec-ready"]);
+      expect(next.filter((s: any) => s.tool === "remove_label").map((s: any) => s.input.label).sort(), output).toEqual(["sdlc:needs-you", "sdlc:running", "stage:built", "stage:intent-ready", "stage:spec-ready"]);
+      expect(next.filter((s: any) => s.tool !== "remove_label").map((s: any) => s.tool), output).toEqual(["unassign"]);
     }
   });
 

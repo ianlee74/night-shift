@@ -105,6 +105,17 @@ describe("GitHub releases", () => {
   });
 });
 
+describe("GitHub search", () => {
+  it("uses GitHub's advanced search only for a query with AND, OR, NOT or brackets", async () => {
+    const { gh, seen } = client(() => json({ items: [], total_count: 0 }));
+    const g = await gh;
+    await g.searchIssues("repo:o/game is:issue label:x");
+    await g.searchIssues("repo:o/game is:issue (no:assignee OR assignee:@me)");
+    expect(seen[0]!.url).not.toContain("advanced_search");
+    expect(seen[1]!.url).toContain("&advanced_search=true&q=");
+  });
+});
+
 describe("GitHub errors", () => {
   it("say the reason a 422 gives in its errors, and a pull request from a branch with no commits isn't worth retrying", async () => {
     const { gh } = client(() => json({ message: "Validation Failed", errors: [{ resource: "PullRequest", code: "custom", message: "No commits between main and ns/1-fix" }] }, 422));

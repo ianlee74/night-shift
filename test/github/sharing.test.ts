@@ -218,6 +218,13 @@ describe("merged queries", () => {
     expect(out[1]!.query).toBe("repo:o/r10 repo:o/r11 repo:o/r12 is:issue label:x");
   });
 
+  it("searches an advanced query repo by repo, in brackets, since advanced search ANDs repo:", () => {
+    expect(mergedQueries("is:issue (no:assignee OR assignee:@me)", ["o/a", "o/b"])).toEqual([
+      { query: "repo:o/a (is:issue (no:assignee OR assignee:@me))", repos: ["o/a"] },
+      { query: "repo:o/b (is:issue (no:assignee OR assignee:@me))", repos: ["o/b"] },
+    ]);
+  });
+
   it("keeps a query under the length cap", () => {
     const repos = Array.from({ length: 8 }, (_, i) => `owner/${"x".repeat(150)}${i}`);
     const out = mergedQueries("label:x", repos);

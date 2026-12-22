@@ -1,5 +1,6 @@
 import type { Issue, SearchResult } from "./client.js";
 import { RateLimitedError } from "./client.js";
+import { isAdvanced } from "../shared/github-search.js";
 
 /**
  * Merging GitHub searches that differ only in the repos they look in. GitHub ORs repeated `repo:`
@@ -9,6 +10,10 @@ import { RateLimitedError } from "./client.js";
  * operators and qualifiers, and at most five AND / OR / NOT operators. Repeated `repo:` qualifiers
  * are qualifiers, not operators, so ten of them stay well inside the limits; the length cap keeps
  * the URL sane. A query GitHub still rejects (422) falls back to one search per repo.
+ *
+ * A query with AND, OR, NOT or brackets goes to GitHub's advanced search, which ANDs repeated `repo:`
+ * qualifiers: it is searched repo by repo, with the query in brackets so its own OR can't reach
+ * past the repo.
  */
 
 /** The most repos one merged search names. */
@@ -22,6 +27,7 @@ export const mergeKey = (q: string): string => q.replace(/\s+/g, " ").trim();
 /** The queries that cover `repos` (each a chunk of at most REPOS_PER_SEARCH repos and MAX_QUERY_LEN characters). */
 export function mergedQueries(q: string, repos: string[]): { query: string; repos: string[] }[] {
   const base = mergeKey(q);
+  if (isAdvanced(base)) return repos.map((r) => ({ query: `repo:${r} (${base})`, repos: [r] }));
   const out: { query: string; repos: string[] }[] = [];
   let cur: string[] = [];
   let len = base.length;
@@ -61,7 +67,8 @@ export interface RepoFound {
 export async function searchUnion(search: (query: string, repo?: string) => Promise<SearchResult>, q: string, repos: string[]): Promise<Map<string, RepoFound>> {
   const out = new Map<string, RepoFound>();
   const perRepo = async (repo: string) => {
-    const found = await search(`repo:${repo} ${mergeKey(q)}`, repo);
+    const base = mergeKey(q);
+    const found = await search(isAdvanced(base) ? `repo:${repo} (${base})` : `repo:${repo} ${base}`, repo);
     out.set(repo.toLowerCase(), { issues: [...found], complete: found.complete });
   };
   for (const chunk of mergedQueries(q, repos)) {

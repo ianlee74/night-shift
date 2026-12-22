@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { AppTokens } from "./app-auth.js";
 import { run } from "./exec.js";
 import { priorityOf, type Priority } from "../shared/priority.js";
+import { isAdvanced } from "../shared/github-search.js";
 
 /**
  * GitHub client, ported from Night Shift 1: per-bucket concurrency,
@@ -679,10 +680,12 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       const out: Issue[] = [];
       let total = 0;
       let partial = false;
+      // GitHub reads AND, OR, NOT and brackets only in its advanced search.
+      const advanced = isAdvanced(query) ? "&advanced_search=true" : "";
       for (let page = 1; page <= 3; page++) {
         const r = await json<{ items: RestIssue[]; total_count?: number; incomplete_results?: boolean }>(
           "GET",
-          `/search/issues?per_page=100&page=${page}&sort=created&order=asc&q=${encodeURIComponent(query)}`,
+          `/search/issues?per_page=100&page=${page}&sort=created&order=asc${advanced}&q=${encodeURIComponent(query)}`,
         );
         out.push(...r.items.map((i) => toIssue(repo ?? repoFromUrl(i.repository_url) ?? "", i)));
         total = Math.max(total, r.total_count ?? 0);

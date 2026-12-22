@@ -56,19 +56,19 @@ const COLUMNS: Column[] = [
   {
     id: "sdlc-spec",
     boxes: [
-      { title: "Takes open issues with", body: [TAKES, "Held by a blocking issue, or by", HOLDS], steps: ["issues"] },
-      { title: "Lock the issue", body: [ADDED], steps: ["lock"] },
+      { title: "Takes open issues with", body: [TAKES, "Not assigned to someone else. Held", "by a blocking issue, or by", HOLDS], steps: ["issues"] },
+      { title: "Lock, assign to you", body: [ADDED, "Assigned until SDLC 3 has built it"], steps: ["lock", "assign"] },
       {
         title: "AI decides: spec, close, wait, split",
-        body: ["Close: says why, closes, unlocks", "Blocked: links blockers, unlocks", "Split: parts go to SDLC 1 as", "sub-issues, original sdlc:split"],
-        steps: ["assess", "ask-no-change", "say-why", "close", "unlock-closed", "link", "say-blocked", "unlock-blocked", "make-parts", "link-parts", "say-split", "mark-split", "unstage-split", "unlock-split"],
+        body: ["Close: says why, closes it", "Blocked: links blockers", "Split: parts go to SDLC 1 as", "sub-issues, original sdlc:split", "Each unassigns and unlocks"],
+        steps: ["assess", "ask-no-change", "say-why", "close", "unassign-closed", "unlock-closed", "link", "say-blocked", "unassign-blocked", "unlock-blocked", "make-parts", "link-parts", "say-split", "mark-split", "unstage-split", "unassign-split", "unlock-split"],
         told: ["unlock-closed", "unlock-blocked", "mark-split", "unstage-split", "unlock-split"],
       },
       { title: "Write spec, open draft PR", body: ["Label goes on the pull request", ADDED], steps: ["spec", "push", "open-pr", "label-pr"] },
       { title: "Hand on to SDLC 3", body: [ADDED, REMOVED], steps: ["stage", "unstage"] },
       { title: "Unlock", body: [REMOVED], steps: ["unlock"] },
     ],
-    asks: { lines: ["A step failed, or the", "spec needs your decision"], steps: [...FAIL, "fail-unlock", ...HOLD] },
+    asks: { lines: ["A step failed, or the", "spec needs your decision"], steps: [...FAIL, "fail-unassign", "fail-unlock", ...HOLD] },
   },
   {
     id: "sdlc-build",
@@ -78,9 +78,9 @@ const COLUMNS: Column[] = [
       { title: "AI builds on the same branch", body: ["Follows the plan, adds tests, writes a", "decision record, removes the spec"], steps: ["find-pr", "build", "distill"] },
       { title: "Push and mark the PR ready", body: ["A PR in each repo it changed, and", "the build summary on the issue's PR"], steps: ["push", "say-built", "ready"] },
       { title: "Hand on to SDLC 4", body: [ADDED, REMOVED], steps: ["stage", "unstage"] },
-      { title: "Auto-merge on, then unlock", body: ["Off for several PRs, or with", HOLDS, REMOVED], steps: ["labels", "auto-merge", "say-review", "unlock"] },
+      { title: "Auto-merge on, then unlock", body: ["Off for several PRs, or with", HOLDS, "Unassigns you", REMOVED], steps: ["labels", "auto-merge", "say-review", "unassign", "unlock"] },
     ],
-    asks: { lines: ["A step failed, no PR, or the", "build needs your decision"], steps: [...FAIL, "fail-unlock", ...NO_PR, ...HOLD] },
+    asks: { lines: ["A step failed, no PR, or the", "build needs your decision"], steps: [...FAIL, "fail-unassign", "fail-unlock", ...NO_PR, ...HOLD] },
   },
   {
     id: "sdlc-mergeable",
@@ -105,7 +105,7 @@ const RESET: Column & { widths: number[] } = {
   boxes: [
     { title: "You add", body: ["to the open issue, any time", TAKES], steps: ["issues"] },
     { title: "Undo the work", body: ["Cancels its open items,", "closes the PRs, deletes", "the branches"], steps: ["cancel", "close-prs"] },
-    { title: "Clear stage, lock and waiting labels", body: [REMOVED], steps: ["clear-1", "clear-2", "clear-3", "clear-4", "clear-5"] },
+    { title: "Clear the labels, unassign you", body: [REMOVED], steps: ["clear-1", "clear-2", "clear-3", "clear-4", "clear-5", "clear-6"] },
     { title: "Comment, then remove", body: [REMOVED, "Review labels are kept"], steps: ["say-reset", "unreset"] },
     { title: "Back to SDLC 1", body: [ADDED], steps: ["retriage"] },
   ],
