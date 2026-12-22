@@ -929,8 +929,25 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   box or takes it out, or by **Shift-dragging** a rectangle on an empty part of the canvas: every
   box it touches is added. Drag any selected box to move them all; they keep their places
   relative to each other, and the move is one change to the draft. The inspector shows
-  **N boxes selected**, their names and **Delete N boxes**. A plain drag on empty canvas still
-  scrolls it.
+  **N boxes selected**, their names, **Copy N boxes**, **Cut N boxes** and
+  **Delete N boxes**. A plain drag on empty canvas still scrolls it.
+- **Copy and paste** boxes with **Ctrl+C** and **Ctrl+V** (**⌘C** and **⌘V** on a Mac), or
+  **Ctrl+X** (**⌘X**) to cut. This works for one box or a selection, in Edit. Lines between the
+  copied boxes come too; lines to boxes you didn't copy don't. Copying a sub-pipeline's marker
+  brings the steps in its frame. Paste into the same pipeline or open another one, switch to
+  Edit and paste there.
+
+  Pasted boxes keep their ids where they are free and get numbered ones (`implement-2`) where
+  they aren't. They keep their places if nothing is there, or else go below everything, and they
+  are selected, so you can drag them together. An Ask me step's chat step and `visits('id')` in
+  rules follow the new ids when that step was copied too. `source == 'trigger-id'` doesn't, so
+  check it. A pasted trigger watches the same thing as the original, so change it, or both take
+  in the same items once saved. Connections, tools and functions are pasted as written: if the
+  pipeline's project doesn't have them, the problems list says so.
+
+  It all goes into the draft: **Discard** undoes it. In a text field, the keys copy and paste
+  text as usual. What's copied is plain text (JSON) on the clipboard, so it can be shared and
+  pasted on another computer.
 - **Auto-arrange** (at the bottom of the Add panel) lays every box out for you: in columns left to right
   the way the lines run, each column ordered so as few lines cross as it can, and each box lined up
   with the outputs that lead to it, so a chain of steps sits in a straight row, a step's branches
@@ -985,7 +1002,8 @@ a **Remind me** sub-pipeline, for example.
   of the sub-pipeline. A dashed frame in the same color, titled **Sub-pipeline ·** *name*, goes
   round the arrow and the steps it leads to (steps the main flow also reaches stay outside it). **Drag the frame's border** to move the marker and every step in the frame
   together. Pressing the border also selects the sub-pipeline. Shift-click the border to add the
-  whole sub-pipeline to a selection of several boxes.
+  whole sub-pipeline to a selection of several boxes. Copying the sub-pipeline (Ctrl+C with its
+  marker selected) copies the steps in its frame with it.
 - **Send an output to it** by dragging the output's dot onto the marker, or onto an empty part of the
   canvas and picking it from **Send to a sub-pipeline** (**New sub-pipeline…** there makes one and
   sends the output to it). In the inspector, a step's **Where it goes** lists sub-pipelines under
