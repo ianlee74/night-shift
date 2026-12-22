@@ -77,6 +77,18 @@ describe("validator", () => {
       `"Punch" has \\{{title}}, which is plain text: \\{{ writes a literal {{. To put a backslash before the field, write \\\\{{title}}.`,
     ]);
   });
+  it("knows {{me}} everywhere and keeps the name to itself", () => {
+    const withStep = (over: Record<string, unknown>) => base({ steps: base().steps.map((st) => (st.id === "punch" ? { ...st, ...over } : st)) });
+    const nothing = (p: PipelineConfig) => checkPipeline(p, ctx).filter((x) => x.message.includes("nothing before it writes")).map((x) => x.message);
+    expect(nothing(withStep({ prompt: "by {{me}} and {{ me }}" }))).toEqual([]);
+    expect(nothing(base({ steps: base().steps.map((st) => (st.id === "kind" ? { ...st, method: "rule", prompt: undefined, rules: [{ if: "data.assignees contains me", then: "joke" }], else: "other" } : st)) }))).toEqual([]);
+    const built = `"Punch" writes {{me}}, which is built in: give the field another name.`;
+    expect(errors(withStep({ writes: { me: "text" } }))).toContain(built);
+    expect(errors(withStep({ kind: "action", mode: undefined, connector: "repo", tool: "get_issue", save: { me: "login" } }))).toContain(built);
+    const t = base({ triggers: [{ id: "in", kind: "connector", connector: "slack", save: { me: "x" } }] });
+    expect(errors(t)).toContain(`"in" writes {{me}}, which is built in: give the field another name.`);
+  });
+
   it("passes a good pipeline and fills single outputs on edges", () => {
     expect(errors(base())).toEqual([]);
     expect(normalize(base()).edges.find((e) => e.from === "punch")!.output).toBe("done");

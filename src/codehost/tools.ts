@@ -206,7 +206,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     z
       .array(z.string().min(1).describe("A login, e.g. octocat."))
       .optional()
-      .describe(`The people to ${verb}, by login, e.g. octocat. Leave empty for the connector's own login.`);
+      .describe(`The people to ${verb}, by login, e.g. octocat. \`{{me}}\` is the connection's own login. Leave empty for the connection's own login.`);
   const mergeMethod = (z: Z) => z.enum(["merge", "squash", "rebase"]).optional().describe("How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.");
   const linkInput = (z: Z) => ({
     ref: ref(z),

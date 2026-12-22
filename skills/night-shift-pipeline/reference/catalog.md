@@ -282,10 +282,10 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `to` (To; list of string; required): The other issue, or several, e.g. owner/repo#456. A {{field}} can hold one or a list.
 - `assign` (writes): Assigns people to an issue or PR (default: the connector's own login).
   - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
-  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. Leave empty for the connector's own login.
+  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. `{{me}}` is the connection's own login. Leave empty for the connection's own login.
 - `unassign` (writes): Removes people from an issue or PR (default: the connector's own login).
   - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
-  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. Leave empty for the connector's own login.
+  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. `{{me}}` is the connection's own login. Leave empty for the connection's own login.
 - `close_issue` (writes): Closes an issue as completed or not planned.
   - `ref` (Ref; text; required): The issue, e.g. owner/repo#123.
   - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.
@@ -446,10 +446,10 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `to` (To; list of string; required): The other work item, or several, e.g. project/repo#456. A {{field}} can hold one or a list.
 - `assign` (writes): Assigns people to an work item or PR (default: the connector's own login).
   - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
-  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. Leave empty for the connector's own login.
+  - `logins` (Logins; list of string): The people to assign, by login, e.g. octocat. `{{me}}` is the connection's own login. Leave empty for the connection's own login.
 - `unassign` (writes): Removes people from an work item or PR (default: the connector's own login).
   - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
-  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. Leave empty for the connector's own login.
+  - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. `{{me}}` is the connection's own login. Leave empty for the connection's own login.
 - `close_issue` (writes): Closes an work item as completed or not planned.
   - `ref` (Ref; text; required): The work item, e.g. project/repo#123.
   - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.

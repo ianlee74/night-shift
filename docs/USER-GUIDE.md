@@ -1174,7 +1174,19 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
 
 - **Always there:** `id`, `title`, `body`, `url`, `ref` (its id in the source system), `data`
   (anything else the source gave), `source` (the trigger's id), `connector`, `pipeline`, and
-  `feedback` (your note from the last Ask me) and `error` (the last failure) once set.
+  `feedback` (your note from the last Ask me) and `error` (the last failure) once set, and `me`.
+- **`me`:** the login the connection is signed in as, so a shared pipeline never has your username
+  typed into it: `{{me}}` in a template, `me` in a rule. In an Action or Monitor that calls a tool
+  it is the login of that step's own connection; everywhere else (AI prompts, Decide questions and
+  rules, **Reply text**, an Ask me, a Wait's **Or until**, a git branch name, the pull request
+  functions) it is the login of the connection the item came from. When a connection signs in as
+  an app, `me` is the app's bot login (like `my-app[bot]`), the same as the `viewer` tool returns.
+  It is looked up when a step that uses it runs, once per connection, and isn't stored on the item,
+  so it isn't in the item's saved fields or the "Item fields" block an AI gets: write `{{me}}` in
+  the prompt if it needs it. A connection that can't say who it is (Slack, Folder) or can't be
+  reached fails the step with a clear message, and the step takes its **error** output. Not
+  available in a schedule trigger's **Input**, **Key** or **Item title**, or an AI trigger's prompt.
+  `me` is built in: a step can't write a field called `me`.
 - **From a GitHub or Azure DevOps trigger:** `data` holds `kind` (`issue` or `pr`), `repo`, `number`, `labels`,
   `assignees`, `author` and `state`, as they were when the item was taken in (an action's
   `get_issue` reads them again). Azure DevOps adds `type` (a work item's type: Bug, User Story…)
@@ -1204,6 +1216,9 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   is just the word in braces (the pipeline check warns when it names a known field). To write a
   literal `{{`, type `\{{`. To put a backslash just before a field (a Windows path such as
   `done\{{ref}}`), double it: `done\\{{ref}}`; the check warns about a field written `\{{field}}`.
+  For example, a GitHub `assign` Action with **Logins** `["{{me}}", "octocat"]` assigns the
+  connection's own account and octocat, and the rule `data.assignees contains me` holds when the
+  item is assigned to that account.
 - **Picking fields:** in a step's text boxes (a Decide **Question**, an AI **Prompt**, an Action
   **Input**, **Reply text**, an Ask me **Question** and **Checklist**, a Wait's **Or until**) you
   don't have to remember field names. Type `{{`, or press **Insert field**, to see the fields that can

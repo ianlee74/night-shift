@@ -16,8 +16,9 @@ export const CORE_FIELDS: Record<string, string> = {
   data: "what the source gave (see data.*)",
   feedback: "your note when you answered an Ask me",
   error: "why a step failed",
+  me: "the login the connection is signed in as",
 };
-const ALWAYS = ["title", "body", "url", "ref", "id", "source", "connector", "pipeline"];
+const ALWAYS = ["title", "body", "url", "ref", "id", "source", "connector", "pipeline", "me"];
 
 /** Same walk as core/validate.ts `ancestors`: everything that can lead to `id`. */
 export function ancestorsOf(p: Pipeline, id: string): Set<string> {

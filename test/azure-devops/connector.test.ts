@@ -306,6 +306,21 @@ describe("Azure DevOps connector tools", () => {
   });
 });
 
+describe("Azure DevOps whoami", () => {
+  it("gives the login from connectionData", async () => {
+    const { impl } = await connector();
+    expect(await impl.whoami!()).toBe("bot@example.com");
+  });
+
+  it("throws when Azure DevOps names nobody", async () => {
+    setAzureDevOpsFetchForTests(async (input, init) =>
+      String(input).includes("_apis/connectionData") ? new Response(JSON.stringify({ authenticatedUser: {} }), { status: 200, headers: { "content-type": "application/json" } }) : f.fetch(input, init),
+    );
+    const { impl } = await connector();
+    await expect(impl.whoami!()).rejects.toThrow(/didn't say who the connector is signed in as/);
+  });
+});
+
 describe("Azure DevOps sign-in", () => {
   it("signs a service principal in with Microsoft Entra and sends a bearer token", async () => {
     const { impl } = await connector({ token: "app", tenantId: "t1", clientId: "c1" }, { clientSecret: "s" });

@@ -445,6 +445,15 @@ describe("GitHub connector outside a project", () => {
   });
 });
 
+describe("GitHub connector whoami", () => {
+  it("gives the login the connection is signed in as, looked up once", async () => {
+    const { impl } = await connector();
+    expect(await impl.whoami!()).toBe("bot");
+    expect(await impl.whoami!()).toBe("bot");
+    expect(factoryCalls).toHaveLength(1);
+  });
+});
+
 describe("GitHub connector status and token", () => {
   it("reports the login, and a rate-limit pause", async () => {
     const { impl } = await connector();

@@ -174,7 +174,13 @@ question) always comes to Needs you; only a function or script that returns the 
 `needs you` itself follows a wired line. Unwired, both bring the item to Needs you with the reason.
 
 - **Fields:** every item has `id`, `title`, `body`, `url`, `ref`, `data`, `source` (the trigger),
-  `connector`, `pipeline`, `feedback` (your note from an Ask me) and `error`. Steps declare the
+  `connector`, `pipeline`, `feedback` (your note from an Ask me) and `error`, plus `me` (the
+  login the connection is signed in as). `me` isn't in `itemFields()`: `execute()` looks it up
+  with `loginOf` (the connector instance's optional `whoami()`, cached in its `viewer()` promise)
+  when `readsMe(step)` holds, and keeps it in an `AsyncLocalStorage` for that step run; `env()`
+  adds it, and throws "couldn't be filled in here" when a text reads it with none kept. The
+  connection is the step's own for an Action or Monitor that calls a tool, else the item's
+  origin. A step can't write `me` (pipeline check). Steps declare the
   fields they write, with a type (`text`, `number`, `boolean`, `url`, `list`, `object`, `any`, or
   `{enum}`); AI steps get them as their answer's shape.
 - **Templates** (`fillTemplate` in `rules.ts`) fill `{{field}}` and `{{field.sub}}` (spaces inside
