@@ -312,6 +312,22 @@ describe("graph engine", () => {
     expect(t.s.listWork({ limit: 10 })).toHaveLength(1);
   });
 
+  it("takes in what it made once another pipeline has taken it in (an issue it split off, sent back through triage)", async () => {
+    const t = setup(SLACK);
+    st.ai = () => ({ output: "other", reason: "" });
+    st.msgs = [msg("1", "hi")];
+    await t.settle();
+    st.msgs = [msg("reply-1", "Sorry, I don't know what to do with this.")];
+    t.clock.now += 61_000;
+    await t.settle();
+    expect(t.s.listWork({ limit: 10 })).toHaveLength(1);
+    // Another pipeline (triage) took it in: it's work for this one again.
+    t.s.createWork({ pipeline: "triage", origin: { connector: "slack", ref: "reply-1" }, title: "part", triageWorker: "x" });
+    t.clock.now += 61_000;
+    await t.settle();
+    expect(t.s.listWork({ limit: 10 }).filter((w) => w.pipeline === "p" && w.origin_ref === "reply-1")).toHaveLength(1);
+  });
+
   it("fans out and joins: active waits for live branches; all goes incomplete when a line can't arrive", async () => {
     const steps = [
       { id: "split", name: "Split", kind: "decision", method: "rule", rules: [{ if: "true", then: "go" }] },

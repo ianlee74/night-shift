@@ -1557,6 +1557,9 @@ pipeline can write its output into the folder it watches without taking it in ag
 Another pipeline's trigger **does** see it. That is how work is handed on: a Slack pipeline that
 creates GitHub issues feeds a GitHub pipeline watching for them; one pipeline writes files into a
 folder another watches.
+Once another pipeline has taken it in (made an item from it), it is no longer an echo: the pipeline
+that made it takes it like any other work when its trigger finds it. That is how an issue a pipeline
+split off and sent back through triage (SDLC 2's parts going back to SDLC 1) reaches it again.
 The exception is a reply in a Slack thread: a thread the bot has answered doesn't start work in any
 pipeline until someone asks again (see **Slack threads are answered once** above).
 
@@ -3829,7 +3832,7 @@ ns pipeline focus --clear        # lift an --only focus
 - **Ask me:** a step that asks you; your choice is its output.
 - **Branch:** one path an item is taking; an output drawn to several steps starts several.
 - **Decision maker:** a classifier model, such as TypeSafe.ai's Jev, for short pick-one questions (task kind `decide`); a Decide step uses one with **AI Decision Maker**.
-- **Echo guard:** a pipeline's triggers skip what its own actions made.
+- **Echo guard:** a pipeline's triggers skip what its own actions made, until another pipeline has taken it in.
 - **Grant:** an AI step's read access to a connection (**Connections it may read**).
 - **Key:** what makes a schedule trigger's items unique, e.g. `{{ref}}`.
 - **Line (edge):** joins an output to the next step.

@@ -2742,9 +2742,14 @@ ${shape}`,
   private take(p: PipelineConfig, t: Trigger, item: IntakeItem, space: boolean): "left" | void {
     const connector = t.connector!;
     const seenKey = `${p.id}`;
-    // What this pipeline made itself (its own reply, its own issue) never comes back in as new work.
-    if (this.runs.madeHere(p.id, connector, item.ref)) return this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, 0);
-    const seen = this.store.seen(seenKey, connector, item.ref);
+    // What this pipeline made itself (its own reply, its own issue) doesn't come back in as new work,
+    // until another pipeline has taken it in: an issue it split off, sent back through triage, is work again.
+    const made = this.runs.madeHere(p.id, connector, item.ref);
+    const handedOn = made && this.store.takenElsewhere(p.id, connector, item.ref);
+    if (made && !handedOn) return this.store.markSeen(seenKey, connector, item.ref, item.version ?? null, 0);
+    let seen = this.store.seen(seenKey, connector, item.ref);
+    // The echo guard's own mark (no item, no trigger) no longer holds once it was handed on.
+    if (handedOn && seen && !seen.work_id && !seen.trigger) seen = undefined;
     // Text edited on the source after it was taken: the item keeps the text it took (there is no version to say it changed).
     if (seen?.work_id && item.trust) this.noteEdit(seen.work_id, item);
     // Marked blocked by Mark blocked: still blocked, it stays as it is; blockers closed, it runs again.

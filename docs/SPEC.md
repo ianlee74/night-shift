@@ -93,7 +93,7 @@ but doesn't start.
   saves `last_poll`, so its countdown starts again; it refuses while the pipeline is stopped or
   paused and doesn't start a second check of a trigger that is checking. `pipeline.check-now`
   does every trigger of a pipeline.
-- **Echo guard:** a trigger skips anything its own pipeline's actions made (an issue, a reply).
+- **Echo guard:** a trigger skips anything its own pipeline's actions made (an issue, a reply: `created_refs`), until another pipeline has made an item from it (`takenElsewhere`); then the guard's own `seen` mark (no item, no trigger) is ignored and it is taken as new work.
   Another pipeline's trigger does see it; that's how work is handed on.
 - **Changed items:** when an item already taken in changes (a new version), the trigger's
   `changedItems`, or the connector type's default, decides: `ignore` (the folder connector's
