@@ -243,7 +243,7 @@ export function tokens(v: number | null | undefined) {
   if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
   return String(v);
 }
-export const when = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+export { when } from "./when";
 export const ms = (v: number | null | undefined) => (v === null || v === undefined ? "" : v < 1000 ? `${v}ms` : age(v));
 
 export const cls = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(" ");

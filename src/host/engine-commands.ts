@@ -1264,6 +1264,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             attempts: w.attempts,
             notBefore: w.not_before,
             origin: { connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url },
+            // Worked out here because originData below is cut and may no longer parse.
+            ref: w.origin_connector ? itemRef({ connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url, data: safeJson(w.origin_data) }) : null,
             originData: cut(w.origin_data, 4000),
             links: view.links,
           },

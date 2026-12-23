@@ -300,6 +300,7 @@ describe("/research", () => {
     expect(r.ok, JSON.stringify(r.error)).toBe(true);
     const req = st.asks[0]!;
     expect(req.prompt).toContain("Research this work item");
+    expect(req.prompt).toContain("don't repeat them as a heading");
     expect(JSON.stringify(req.jsonSchema)).toContain('"fixes"');
     expect(r.result.fixes.map((f: any) => f.label)).toEqual(["Retry it", "Retry from build", "Run again"]);
     expect(r.result.droppedFixes).toHaveLength(2);
@@ -345,6 +346,20 @@ describe("/research", () => {
     expect(r.result.item.originData.length).toBeLessThan(4100);
     expect(r.result.openNeeds[0].question).toBe("Which one?");
     expect((await t.run("work.research-data", { id: 9999 })).error.code).toBe("bad_args");
+  });
+
+  it.each([
+    ["an issue", { connector: "gh", ref: "o/r#350", url: "https://x.test/350", data: { number: 350 } }, { label: "#350", full: "o/r#350", url: "https://x.test/350" }],
+    ["data too long for originData", { connector: "c", ref: "r1", data: { body: "y".repeat(5000), number: 7 } }, { label: "#7", full: "r1" }],
+    ["a release", { connector: "gh", ref: "o/r@v1.2.0", data: { kind: "release", tag: "v1.2.0" } }, { label: "v1.2.0", full: "o/r@v1.2.0" }],
+    ["a ref with no number", { connector: "c", ref: "r1" }, null],
+    ["no connector", { connector: "", ref: "daily@1700000000000#0" }, null],
+  ])("work.research-data gives the source reference of %s", async (_what, origin, ref) => {
+    const t = setup();
+    const id = t.e.store.createWork({ pipeline: "pl", origin, title: "T", triageWorker: "" });
+    const r = await t.run("work.research-data", { id });
+    expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    expect(r.result.item.ref).toEqual(ref);
   });
 });
 
@@ -543,6 +558,17 @@ describe("saved conversations", () => {
     expect((await run("assistant.session-save", { id, entries })).error.code).toBe("not_found");
     expect((await run("assistant.session-save", { entries: "nope" })).error.code).toBe("bad_args");
     expect((await run("assistant.session", { id: "x" })).error.code).toBe("bad_args");
+  });
+
+  it("keeps a /research card as it was", async () => {
+    const { run } = setup();
+    const entries = [
+      { id: 1, kind: "you", text: "/research 12" },
+      { id: 2, kind: "research", info: { work: 12, title: "Broken", pipeline: "PL", stage: "failed", at: 1_700_000_000_000, source: { text: "o/r#350", url: "https://github.com/o/r/issues/350" } } },
+    ];
+    const saved = await run("assistant.session-save", { entries, history: [] });
+    expect(saved.result.title).toBe("/research 12");
+    expect((await run("assistant.session", { id: saved.result.id })).result.entries).toEqual(entries);
   });
 
   it("doesn't keep a key or token typed into a conversation", async () => {
