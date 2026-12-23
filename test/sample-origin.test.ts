@@ -20,7 +20,7 @@ describe("a pipeline's origin", () => {
     expect(Object.keys(p.origin!.connectors!).length).toBeGreaterThan(0);
     await t.call("example.add", { id: "request-routing", answers: t.answers("request-routing"), project: "p" });
     const r = t.s.getConfig("pipeline", "request-routing")!;
-    expect(r.origin).toMatchObject({ sample: "request-routing", version: 1 });
+    expect(r.origin).toMatchObject({ sample: "request-routing", version: 2 });
     expect(r.origin!.answers).toMatchObject({ slack: "slack" });
     expect(r.origin!.connectors).toBeUndefined();
   });
@@ -62,11 +62,11 @@ describe("a pipeline's origin", () => {
     await a.call("example.add", { id: "folder-organizer", answers: a.answers("folder-organizer"), project: "p" });
     const file = await a.call("project.export", { id: "p", pipelines: ["request-routing"] });
     const doc = parseYaml(file.yaml);
-    expect(doc.pipelines[0].origin).toMatchObject({ sample: "request-routing", version: 1, answers: { slack: "slack" } });
+    expect(doc.pipelines[0].origin).toMatchObject({ sample: "request-routing", version: 2, answers: { slack: "slack" } });
     const b = await sampleHost();
     await b.call("project.import", { yaml: file.yaml, name: "Copy" });
     const got = b.s.listConfig("pipeline").find((x) => x.id === "request-routing")!;
-    expect(got.origin).toMatchObject({ sample: "request-routing", version: 1 });
+    expect(got.origin).toMatchObject({ sample: "request-routing", version: 2 });
   });
 
   it("leaves the checkout path out of a project export, and keeps the rest of the answers", async () => {
@@ -103,11 +103,11 @@ describe("dismissing an update", () => {
     await expect(t.call("pipeline.dismiss-update", { id: "request-routing" })).rejects.toThrow(/no update to dismiss/);
 
     setSamplesForTest(nextVersions({ "request-routing": ["Requests that come in", "Requests which come in"] }));
-    expect((await row()).update).toMatchObject({ sample: "request-routing", from: 1, to: 2, upgrade: true });
-    expect((await t.call("pipeline.update-status", { id: "request-routing" })).update).toMatchObject({ to: 2 });
+    expect((await row()).update).toMatchObject({ sample: "request-routing", from: 2, to: 3, upgrade: true });
+    expect((await t.call("pipeline.update-status", { id: "request-routing" })).update).toMatchObject({ to: 3 });
 
     const builds = (await t.call("pipeline.versions", { id: "request-routing" })).length;
-    expect(await t.call("pipeline.dismiss-update", { id: "request-routing" })).toEqual({ id: "request-routing", dismissed: 2 });
+    expect(await t.call("pipeline.dismiss-update", { id: "request-routing" })).toEqual({ id: "request-routing", dismissed: 3 });
     expect((await t.call("pipeline.versions", { id: "request-routing" })).length).toBe(builds);
     expect(await row()).not.toHaveProperty("update");
     expect((await t.call("pipeline.update-status", { id: "request-routing" })).update).toBeNull();

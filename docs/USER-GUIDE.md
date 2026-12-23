@@ -627,7 +627,7 @@ The starting points:
     file as its name plus `.summary.md`. Needs only an AI provider. At Start it takes in every file
     already in the folder, so use an empty or small folder.
   - `folder-organizer` (**Folder organizer**, Everyone): asks for **Folder to organize**. Files at the
-    top of that folder go through an AI Decide step and clear matches move automatically into Documents, Spreadsheets, or
+    top of that folder go through a Decide step (an **AI Decision Maker**) and clear matches move automatically into Documents, Spreadsheets, or
     Notes. An uncertain file opens an Ask me with those destinations or **leave**. It needs an AI provider, never
     overwrites an existing file, and its trigger only watches the folder's top level. Start with a
     small folder so you can review the first run.
@@ -638,8 +638,10 @@ The starting points:
     **note** (a private note on the ticket) or **drop**.
   - `request-routing` (**Request routing**, Operations): asks for a **Slack connection**, the
     **Channel requests come in on**, and a channel each for **billing**, **technical** and **sales**.
-    An AI Decide step sorts each request (and says why); an Ask me confirms or changes the route;
-    then it is posted to that channel and the requester is told "Passed to the … team."
+    An AI Work step sums the request up in a sentence and a Decide step (an **AI Decision Maker**)
+    sorts it. An Ask me shows the sentence and the suggested team: **send**, **another team** or
+    **drop**. **another team**, or a request that fits none, asks you which one. Then it is posted to
+    that channel and the requester is told "Passed to the … team."
   - `weekly-digest` (**Weekly digest**, Operations): asks for a **Slack connection**, the
     **Channel to sum up** and the **Channel to post the digest in**. Every Friday at 16:00 (change the
     time on the **Weekly digest** trigger) an AI Work step, allowed to read Slack, writes a digest of the
@@ -740,8 +742,9 @@ The starting points:
       It doesn't ask first (publishing the release is the go-ahead), and the post isn't retried.
   - `ask-the-bot` (**Ask the bot**, Advanced): asks for a **Slack connection**, a **Channel**, a
     **GitHub connection**, **App A repo** with its **Local checkout**, and **App B repo**. Slack
-    questions and new GitHub issues. Jokes get a punchline; bugs and features about App A are
-    checked against open issues and rated; severe ones are fixed now (an AI Work agent in a git
+    questions and new GitHub issues, sorted by Decide steps (**AI Decision Maker**). Jokes get a
+    punchline; bugs and features about App A are first looked up by an AI Work step, which searches
+    the open issues for a duplicate and rates how severe they are; severe ones are fixed now (an AI Work agent in a git
     worktree, an Ask me to check it, `git-push`, a pull request, a reply), the rest go on the
     backlog as new issues; reports about App B become App B issues; duplicates from GitHub are
     noted on the original and closed; anything else gets a polite "sorry". Every reply and every

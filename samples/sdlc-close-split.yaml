@@ -33,7 +33,7 @@ pipelines:
         connector: ${github}
         query: { search: 'repo:${repo} is:issue is:open label:"sdlc:split"', sort: priority }
         x: 0
-        y: 126
+        y: 63
     steps:
       - id: watch
         name: Parts done?
@@ -48,7 +48,7 @@ pipelines:
           - { if: result.openChildren == 0, then: done }
         outputs: [ done, no parts ]
         x: 280
-        y: 126
+        y: 63
       - id: say-done
         name: Say it's done
         kind: action
@@ -57,7 +57,7 @@ pipelines:
         tool: comment
         input: { ref: "{{ref}}", body: "Every part this issue was split into is closed, so this issue is done." }
         x: 560
-        y: 0
+        y: 146
       - id: close
         name: Close it
         kind: action
@@ -66,7 +66,7 @@ pipelines:
         tool: close_issue
         input: { ref: "{{ref}}", reason: completed }
         x: 840
-        y: 0
+        y: 73
       - id: ask-no-parts
         name: No parts left
         kind: ask
@@ -74,7 +74,7 @@ pipelines:
         question: "{{title}} is labelled sdlc:split but has no sub-issues any more. Close it, or leave it open (remove sdlc:split yourself so it isn't watched again)?"
         outputs: [ close it, leave it ]
         x: 560
-        y: 252
+        y: 0
     edges:
       - { from: issues, to: watch }
       - { from: watch, output: done, to: say-done }

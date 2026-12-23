@@ -21,15 +21,16 @@ const trailing = (o: unknown) => o;
 
 const ai = () =>
   fakeAi((p, _kind, req) => {
-    if (p.includes("Is it a request for a joke")) return p.includes("tell me a joke") ? { output: "joke", reason: "asks for a joke" } : p.includes("broken") || p.includes("crash") ? { output: "bug", reason: "something is broken" } : { output: "other", reason: "small talk" };
+    if (p.includes("Is it a request for a joke")) return { choice: p.includes("tell me a joke") ? "joke" : p.includes("broken") || p.includes("crash") ? "bug" : "other" };
     if (p.includes("Write a short, friendly joke")) return { joke: "Why do programmers prefer dark mode? Because light attracts bugs." };
     if (p.includes("Which app is it about?")) {
       const said = p.split("\n")[0]!;
-      return said.includes("website") ? { output: "app-b", reason: "the website" } : said.includes("game") ? { output: "app-a", reason: "the game" } : { output: "unknown", reason: "?" };
+      return { choice: said.includes("website") ? "app-b" : said.includes("game") ? "app-a" : "unknown" };
     }
     if (p.includes("Search App A's open issues")) {
-      return p.includes("again") ? trailing({ output: "already reported", reason: "same as #1", severity: "low", duplicate_of: "org/app-a#1" }) : trailing({ output: "bug", reason: "a crash", severity: "critical", duplicate_of: "" });
+      return p.includes("again") ? trailing({ severity: "low", duplicate_of: "org/app-a#1", findings: "Same as #1." }) : trailing({ severity: "critical", duplicate_of: "none", findings: "A new crash." });
     }
+    if (p.includes("Is this report about App A a bug")) return { choice: p.includes("The issue it duplicates: org/app-a#1") ? "already reported" : "bug" };
     // The build: change a file in its worktree (the engine commits what's left).
     fs.appendFileSync(path.join(req.cwd, "fix.txt"), `fix (${p.includes("feedback") || p.includes("changes") ? "rework" : "first"})\n`);
     return "Fixed the crash on start.";
@@ -138,7 +139,7 @@ describe("Ask the bot, end to end", () => {
     // App A, critical: built in a worktree, then it waits for you at "Check it".
     const fix = byRef("C1/4.0");
     expect(fix.stage).toBe("needs_you");
-    expect(pathOf("C1/4.0")).toEqual(["what:bug", "which-app:app-a", "app-a-kind:bug", "severe:fix now", "implement:done"]);
+    expect(pathOf("C1/4.0")).toEqual(["what:bug", "which-app:app-a", "look-up:done", "app-a-kind:bug", "severe:fix now", "implement:done"]);
     let ask = (await t.asks()).find((a) => a.id === fix.id)!;
     expect(ask.question).toMatch(/the change is ready on night-shift\//);
     expect(ask.checklist).toEqual(["The change does what was asked", "Tests pass"]);
@@ -183,7 +184,7 @@ describe("Ask the bot, end to end", () => {
     expect(gh.issues.get("org/app-a#2")!.state).toBe("open");
     await t.approveAsks();
     expect(byRef("org/app-a#2").stage).toBe("done");
-    expect(pathOf("org/app-a#2")).toEqual(["app-a-kind:already reported", "from-github:yes", "ok-dup:mark", "merge-dup:done", "point-dup:done", "close-dup:done"]);
+    expect(pathOf("org/app-a#2")).toEqual(["look-up:done", "app-a-kind:already reported", "from-github:yes", "ok-dup:mark", "merge-dup:done", "point-dup:done", "close-dup:done"]);
     expect((gh.comments.get("org/app-a#1") ?? []).map((c) => c.body).join("\n")).toMatch(/Reported again in https:\/\/github\.com\/org\/app-a\/issues\/2/);
     expect((gh.comments.get("org/app-a#2") ?? []).map((c) => c.body).join("\n")).toMatch(/Duplicate of org\/app-a#1/);
     expect(gh.issues.get("org/app-a#2")!.state).toBe("closed");

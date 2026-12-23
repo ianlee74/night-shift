@@ -133,13 +133,16 @@ describe("the samples, end to end", () => {
     }
   });
 
-  it("Request routing: the person changes the suggested route, and it's posted where they chose", async () => {
-    const t = await setup((p) => (p.includes("Sort this request") ? { output: "billing", reason: "mentions an invoice", route: "billing", why: "It mentions an invoice." } : {}));
+  it("Request routing: it's posted to the suggested team on Send, or where the person chose instead", async () => {
+    const t = await setup((p) => (p.includes("Say in one sentence what this request is about") ? { summary: "They want an invoice." } : p.includes("Which team should handle this request?") ? { choice: p.includes("invoice") ? "billing" : "other" } : {}));
     await t.put("slack", "slack");
     await t.add("request-routing", { slack: "slack", intake: "#requests", billing: "#billing", technical: "#tech", sales: "#sales" });
     slack.items = [say("1.0", "Need a copy of my invoice", "CREQ")];
     await t.settle();
-    const ask = await t.onlyAsk(/^Where should 'Need a copy of my invoice' go\? Suggested: billing \(It mentions an invoice\.\)\.$/);
+    const suggested = await t.onlyAsk(/^Send 'Need a copy of my invoice' to the billing team\?\n\nThey want an invoice\.$/);
+    expect(suggested.choices).toEqual(["send", "another team", "drop"]);
+    await t.answerAsk(suggested, "another team");
+    const ask = await t.onlyAsk(/^Where should 'Need a copy of my invoice' go\?\n\nThey want an invoice\.$/);
     expect(ask.choices).toEqual(["billing", "technical", "sales", "drop"]);
     expect(slack.posts).toEqual([]);
     expect(slack.replies).toEqual([]);
@@ -147,6 +150,12 @@ describe("the samples, end to end", () => {
     expect(slack.posts).toEqual([{ channel: "#tech", text: "Request from https://slack.example.test/CREQ/1.0:\nNeed a copy of my invoice" }]);
     expect(slack.replies).toEqual([{ ref: "CREQ/1.0", text: "Passed to the technical team." }]);
     expect(t.s.listWork({ pipeline: "request-routing" })[0]!.stage).toBe("done");
+    // Send takes the suggestion as it is.
+    slack.items = [say("2.0", "My invoice is wrong", "CREQ")];
+    await t.settle();
+    await t.answerAsk(await t.onlyAsk(/to the billing team\?/), "send");
+    expect(slack.posts.at(-1)).toEqual({ channel: "#billing", text: "Request from https://slack.example.test/CREQ/2.0:\nMy invoice is wrong" });
+    expect(slack.replies.at(-1)).toEqual({ ref: "CREQ/2.0", text: "Passed to the billing team." });
   });
 
   it("Weekly digest: Friday at 16:00 makes one item, and the digest is posted only after Post", async () => {

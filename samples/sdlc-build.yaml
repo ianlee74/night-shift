@@ -185,7 +185,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:spec-ready }
         x: 2960
-        y: 200
+        y: 199
       - id: labels
         name: Code review?
         kind: action
@@ -198,7 +198,7 @@ pipelines:
         tool: get_issue
         input: { ref: "{{ref}}" }
         x: 3295
-        y: 214
+        y: 213
       - id: auto-merge
         name: Turn on auto-merge
         kind: action
@@ -227,7 +227,7 @@ pipelines:
         tool: unassign
         input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
         x: 3965
-        y: 100
+        y: 223
       - id: unlock
         name: Remove sdlc:running
         kind: action
@@ -235,8 +235,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
-        x: 3965
-        y: 224
+        x: 4300
+        y: 221
       - id: hold-push
         name: Push for review
         kind: action
@@ -286,7 +286,7 @@ pipelines:
           ref: "{{ref}}"
           labels: [ sdlc:needs-you ]
         x: 280
-        y: 520
+        y: 542
       - id: fail-ask
         name: Try again?
         kind: ask
@@ -300,7 +300,7 @@ pipelines:
 
           Fix the cause, then choose "try again". "leave it" ends this run and keeps `sdlc:needs-you` on the issue, so no SDLC pipeline takes it until you remove the label.
         x: 560
-        y: 520
+        y: 542
       - id: fail-clear
         name: Remove sdlc:needs-you
         kind: action
@@ -318,7 +318,7 @@ pipelines:
         tool: unassign
         input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
         x: 840
-        y: 600
+        y: 615
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
@@ -327,7 +327,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
         x: 1120
-        y: 530
+        y: 552
       - id: nopr-label
         name: Needs you
         kind: action
@@ -414,4 +414,4 @@ pipelines:
       - { from: sub, to: fail-label }
     maxItems: 2
     subpipelines:
-      - { id: sub, name: Error Handler, x: 0, y: 520 }
+      - { id: sub, name: Error Handler, x: 0, y: 542 }
