@@ -5,7 +5,7 @@ sample:
   description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, you unassigned, and it goes back to SDLC 1."
   team: development
   order: 74
-  version: 3
+  version: 4
   group: sdlc
   inputs:
     - id: github
@@ -169,9 +169,11 @@ pipelines:
         onSource: true
         outputs: [ seen ]
         question: |-
-          Night Shift's SDLC Reset stage stopped: a step failed after its retries.
+          Night Shift's SDLC Reset stage stopped: the step "{{error_step}}" failed.
 
           {{error}}
+
+          {{error_branches}}
 
           Some of the reset may be done already. Fix the cause and answer, then start it again with **Run again** on the item in Night Shift. `sdlc:needs-you` stays on the issue until a reset finishes or you remove it.
         x: 560

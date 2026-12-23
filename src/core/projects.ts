@@ -1,5 +1,6 @@
 import { spawn, execFile } from "node:child_process";
 import path from "node:path";
+import { cant } from "./step-errors.js";
 import { REPO_ACCESS, type ProjectConfig, type RepoAccess } from "./config.js";
 
 /**
@@ -27,8 +28,8 @@ export function needAccess(p: ProjectConfig | undefined, connector: string, repo
   const have = repoAccess(p, connector, repo);
   if (have && atLeast(have, need)) return;
   const fix = "Change it in Projects → Settings.";
-  if (!have) throw new Error(`${repo} isn't in the project ${p!.name}, so its steps can't ${what}. ${fix}`);
-  throw new Error(`The project ${p!.name} lets its steps ${ACCESS_LABEL[have]} in ${repo}, and ${what} needs ${ACCESS_LABEL[need]}. ${fix}`);
+  if (!have) throw cant(`${repo} isn't in the project ${p!.name}, so its steps can't ${what}. ${fix}`);
+  throw cant(`The project ${p!.name} lets its steps ${ACCESS_LABEL[have]} in ${repo}, and ${what} needs ${ACCESS_LABEL[need]}. ${fix}`);
 }
 
 /** Whether the project's pipelines may use a connection. */

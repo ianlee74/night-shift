@@ -1,5 +1,6 @@
 import { defineConnector, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
+import { callSignal } from "../core/call-signal.js";
 import { isPrivateHost } from "./web-search.js";
 
 /**
@@ -94,14 +95,14 @@ export default defineConnector({
         if (u.protocol !== "https:" && !(cfg.allowPrivate && u.protocol === "http:")) throw new Error("Webhook URLs must use https");
         if (!cfg.allowPrivate && isPrivateHost(u.hostname)) throw new Error("The webhook URL is on this machine or a private network; turn on allowPrivate to use it");
         for (let attempt = 0; ; attempt++) {
-          const r = await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(webhookBody(cfg.format, i.text, i.title, i.data)), signal: AbortSignal.timeout(30_000) });
+          const r = await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(webhookBody(cfg.format, i.text, i.title, i.data)), signal: callSignal(30_000) });
           if (r.status === 429 && attempt < 2) {
             const wait = Math.min(retryAfter(r.headers.get("retry-after"), 2), 30);
             await new Promise((res) => setTimeout(res, wait * 1000));
             continue;
           }
           // Never echo the URL: it is the secret.
-          if (!r.ok) throw new Error(`The webhook answered ${r.status}`);
+          if (!r.ok) throw Object.assign(new Error(`The webhook answered ${r.status}`), { status: r.status });
           return { sent: true };
         }
       },

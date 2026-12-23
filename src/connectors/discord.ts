@@ -1,5 +1,6 @@
 import { defineConnector, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
+import { callSignal } from "../core/call-signal.js";
 import { webhookBody } from "./webhook.js";
 
 /**
@@ -70,13 +71,13 @@ export default defineConnector({
         const u = await target();
         const body = { ...webhookBody("discord", i.text, i.title), ...(cfg.username ? { username: cfg.username } : {}) };
         for (let attempt = 0; ; attempt++) {
-          const r = await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+          const r = await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: callSignal(30_000) });
           if (r.status === 429 && attempt < 2) {
             const wait = Math.min(retryAfter(r.headers.get("retry-after"), 2), 30);
             await new Promise((res) => setTimeout(res, wait * 1000));
             continue;
           }
-          if (!r.ok) throw new Error(`Discord answered ${r.status}`);
+          if (!r.ok) throw Object.assign(new Error(`Discord answered ${r.status}`), { status: r.status });
           return { sent: true };
         }
       },
@@ -84,7 +85,7 @@ export default defineConnector({
       async status() {
         try {
           const u = await target();
-          const r = await fetch(u, { signal: AbortSignal.timeout(15_000) });
+          const r = await fetch(u, { signal: callSignal(15_000) });
           if (r.status === 401 || r.status === 404) return { ok: false, detail: "Discord doesn't know this webhook: it was deleted or the URL is wrong. Copy the URL again from the channel's Integrations → Webhooks." };
           if (!r.ok) return { ok: false, detail: `Discord answered ${r.status}` };
           const w = (await r.json().catch(() => ({}))) as { name?: string; channel_id?: string };

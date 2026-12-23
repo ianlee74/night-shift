@@ -796,12 +796,20 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
             )}
 
             {s.kind === "join" && (
-              <Field label="Waits for">
-                <select value={s.join ?? "active"} onChange={(e) => set({ join: e.target.value as Step["join"] })}>
-                  <option value="active">The branches still running</option>
-                  <option value="all">Every incoming line (else: incomplete)</option>
-                </select>
-              </Field>
+              <>
+                <Field label="Waits for">
+                  <select value={s.join ?? "active"} onChange={(e) => set({ join: e.target.value as Step["join"] })}>
+                    <option value="active">The branches still running</option>
+                    <option value="all">Every incoming line (else: incomplete)</option>
+                  </select>
+                </Field>
+                <Field label="If a branch fails" help="Stop the others: the failed step's error line is followed once, and the other branches stop. An error line that leads on to this Join stops nothing.">
+                  <select value={s.onFailure ?? "stop"} onChange={(e) => set({ onFailure: e.target.value === "continue" ? "continue" : undefined })} data-testid="join-on-failure">
+                    <option value="stop">Stop the others</option>
+                    <option value="continue">Let the others finish</option>
+                  </select>
+                </Field>
+              </>
             )}
             {s.kind === "wait" && (
               <>

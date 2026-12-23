@@ -74,12 +74,13 @@ export default defineProvider({
   create(ctx) {
     const cfg = ctx.config as Cfg;
     const base = cfg.baseUrl.replace(/\/+$/, "");
-    const api = async <T>(p: string, body?: unknown) =>
+    const api = async <T>(p: string, body?: unknown, signal?: AbortSignal) =>
       callJson<T>({
         name: ctx.name,
         url: base + p,
         key: await ctx.secret("apiKey"),
         body,
+        signal,
         headers: cfg.organization ? { "openai-organization": cfg.organization } : undefined,
         log: ctx.log,
         explain: (status, b) => {
@@ -109,7 +110,7 @@ export default defineProvider({
           model,
           input: [...(req.system ? [{ role: "system", content: req.system }] : []), { role: "user", content: req.prompt }],
           text: { format: { type: "json_schema", name: "answer", schema, strict: strictable(schema) } },
-        });
+        }, req.signal);
         let text = typeof r?.output_text === "string" ? r.output_text : "";
         if (!text) {
           for (const item of r?.output ?? []) {

@@ -3,6 +3,8 @@ import type { Access, CallCtx, CallOrigin, ConnectorHandle, ConnectorImpl, ToolD
 import type { ConnectorConfig } from "./config.js";
 import type { Registry } from "./modules.js";
 import { SharedCalls } from "./shared-calls.js";
+import { withSignal } from "./call-signal.js";
+import { cant, markCallError, marksOf, nameNotFound, outageOf, settleError } from "./step-errors.js";
 
 /**
  * The one door to connectors. Worker code, approved actions and (from milestone 3) the MCP bridge
@@ -50,6 +52,8 @@ export interface ToolCallLog {
 
 export class GrantError extends Error {
   code = "not_allowed";
+  /** Only a change of settings lets it through: a retry can't help. */
+  readonly retry = false;
 }
 
 /** Who is calling: a step (or Night Shift's own tools), with the connections it may use. */
@@ -64,10 +68,36 @@ export interface Principal {
   /** The step run the call is made for (its tool calls are logged with it). */
   stepRun?: number;
   dryRun?: boolean;
+  /** The caller can start over after any of its writes (a built-in function that skips what's done), so one with no answer is tried again. */
+  repeatable?: boolean;
+  /** The step's stop signal: it ends the reads it's waiting on, and starts no more writes. A write that's under way finishes. */
+  signal?: AbortSignal;
   /** The work item the call is for, so connectors can keep per-item limits. */
   workId?: number;
   /** The pipeline the call is made for: it reaches only what that pipeline uses of the connector. */
   pipeline?: string;
+}
+
+const stopped = () => Object.assign(new Error("Stopped"), { code: "aborted" });
+
+/** Waits for a read only until the step is stopped, whether or not the connector listens to the signal. */
+function untilStopped<T>(signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+  if (!signal) return run();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(stopped());
+    signal.addEventListener("abort", onAbort, { once: true });
+    run()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+/** A tool's input, checked. What's wrong with it stays wrong, so it isn't retried. */
+function checkInput(t: ToolDef, connector: string, input: unknown): unknown {
+  if (!t.input) return input;
+  const r = t.input(z).safeParse(input ?? {});
+  if (!r.success) throw cant(`${t.name} on "${connector}" has bad input: ${z.prettifyError(r.error)}`, r.error);
+  return r.data;
 }
 
 export class Gateway {
@@ -102,6 +132,14 @@ export class Gateway {
    * `undo` or `creates`, and its result gave no `undo`. Cancel lists it as not undone.
    */
   onNoUndo?: (workId: number, connector: string, tool: string, input: unknown) => void;
+  /**
+   * Told just before a write that can be undone changes something. What it returns is told how that
+   * ended; `lost` means nobody knows whether it happened.
+   */
+  onWriting?: (workId: number, connector: string, hint: UndoHint) => (lost: boolean) => void;
+
+  /** Whether a connection has worked since its settings were last saved. */
+  worked?: (connector: string) => boolean;
 
   /** The item a call is for, as Night Shift took it in: connectors use it to hold back text from people outside a public repo. */
   originOf?: (workId: number) => CallOrigin | undefined;
@@ -182,10 +220,10 @@ ${pipeline}` : id);
 
   private async create(id: string, use?: unknown): Promise<ConnectorImpl> {
     const c = this.getConnector(id);
-    if (!c) throw new Error(`No connector "${id}"`);
-    if (!c.enabled) throw new Error(`Connector "${c.name}" is turned off`);
+    if (!c) throw cant(`No connector "${id}"`);
+    if (!c.enabled) throw cant(`Connector "${c.name}" is turned off`);
     const type = this.registry.connectors.get(c.type);
-    if (!type) throw new Error(`Connector type "${c.type}" isn't installed`);
+    if (!type) throw cant(`Connector type "${c.type}" isn't installed`);
     const whole = type.configSchema ? type.configSchema(z).parse(c.config) : c.config;
     const config = use !== undefined ? type.forPipeline!(whole, type.pipelineSchema ? type.pipelineSchema(z).parse(use) : use) : whole;
     return type.create({
@@ -233,7 +271,7 @@ ${pipeline}` : id);
 
   async tool(connector: string, tool: string, pipeline?: string): Promise<ToolDef> {
     const t = (await (await this.instance(connector, pipeline)).tools()).find((x) => x.name === tool);
-    if (!t) throw new Error(`Connector "${connector}" has no tool "${tool}"`);
+    if (!t) throw cant(`Connector "${connector}" has no tool "${tool}"`);
     return t;
   }
 
@@ -255,8 +293,18 @@ ${pipeline}` : id);
     const t = await this.tool(connector, tool, p.pipeline);
     if (t.access === "write" && g !== "write") throw new GrantError(`${p.worker.name} has only read access to "${connector}", and ${tool} writes`);
     if (t.access === "write" && p.dryRun) throw new GrantError(`Dry run: ${tool} on "${connector}" would write, so it was not run`);
-    const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    const r = await this.logged({ workId: p.workId, stepRun: p.stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, p.pipeline).then((i) => i.call(tool, parsed, this.ctxFor(p.workId, p.worker.id))));
+    const parsed = checkInput(t, connector, input);
+    if (p.signal?.aborted) throw stopped();
+    const signal = t.access === "read" ? p.signal : undefined;
+    const settle: ((lost: boolean) => void)[] = [];
+    const willUndo = t.access === "write" && p.workId !== undefined && this.onWriting ? (h: UndoHint) => void settle.push(this.onWriting!(p.workId!, connector, h)) : undefined;
+    const ctx: CallCtx = { ...this.ctxFor(p.workId, p.worker.id), ...(signal ? { signal } : {}), ...(willUndo ? { willUndo } : {}) };
+    const r = await this.logged({ workId: p.workId, stepRun: p.stepRun, connector, tool, access: t.access, input: parsed }, () => untilStopped(signal, () => this.instance(connector, p.pipeline).then((i) => withSignal(signal, () => i.call(tool, parsed, ctx)))), t.repeatable || p.repeatable).catch((e) => {
+      const lost = outageOf(e) === "no-answer";
+      for (const f of settle) f(lost);
+      throw e;
+    });
+    for (const f of settle) f(false);
     if (t.access !== "write" || p.workId === undefined) return r;
     let hints: UndoHint[] = [];
     let rest = r;
@@ -282,8 +330,8 @@ ${pipeline}` : id);
    */
   async callAsOwner(connector: string, tool: string, input: unknown, workId?: number, pipeline?: string, stepRun?: number): Promise<unknown> {
     const t = await this.tool(connector, tool, pipeline);
-    const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
-    return this.logged({ workId, stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, pipeline).then((i) => i.call(tool, parsed, this.ctxFor(workId, "owner"))));
+    const parsed = checkInput(t, connector, input);
+    return this.logged({ workId, stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, pipeline).then((i) => i.call(tool, parsed, this.ctxFor(workId, "owner"))), t.repeatable);
   }
 
   private ctxFor(workId: number | undefined, worker: string): CallCtx {
@@ -298,8 +346,8 @@ ${pipeline}` : id);
     return this.logged({ connector, tool: "upload_image", access: "write", input: { repo, branch, path, bytes: png.length } }, () => i.uploadImage!(repo, branch, path, png));
   }
 
-  /** Runs a tool call and tells `onCall` what went in and came out. */
-  private async logged<T>(c: Omit<ToolCallLog, "result" | "ok" | "error" | "ms">, run: () => Promise<T>): Promise<T> {
+  /** Runs a tool call and tells `onCall` what went in and came out. An error says whether the step may try again (step-errors.ts). */
+  private async logged<T>(c: Omit<ToolCallLog, "result" | "ok" | "error" | "ms">, run: () => Promise<T>, repeatable = false): Promise<T> {
     const started = Date.now();
     try {
       const result = await run();
@@ -307,8 +355,20 @@ ${pipeline}` : id);
       return result;
     } catch (e) {
       this.onCall?.({ ...c, ok: false, error: (e as Error).message, ms: Date.now() - started });
-      throw e;
+      throw this.markError(c.connector, e, { write: c.access === "write", repeatable });
     }
+  }
+
+  /**
+   * What a connection's failed call means for its step. An address nobody knows is waited for like
+   * any outage, unless the connection has never worked: then it's more likely mistyped, and it
+   * gets the ordinary retries.
+   */
+  markError(connector: string, e: unknown, call: { write: boolean; repeatable?: boolean }): unknown {
+    const m = markCallError(e, call);
+    if (!marksOf(m).unavailable || !nameNotFound(m) || !this.worked || this.worked(connector)) return m;
+    const name = this.getConnector(connector)?.name ?? connector;
+    return settleError(new Error(`${(m as Error).message}. "${name}" hasn't worked since its settings were last saved: check its address`, { cause: m }));
   }
 
   handle(p: Principal, connector: string): ConnectorHandle {

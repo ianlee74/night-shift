@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { cant, outageOf } from "../core/step-errors.js";
 
 /**
  * A small MCP client: stdio (newline-delimited JSON-RPC) or Streamable HTTP (JSON-RPC POSTs whose
@@ -20,7 +21,7 @@ export interface McpCallResult {
 }
 
 export interface McpTransport {
-  request(method: string, params?: unknown, timeoutMs?: number): Promise<any>;
+  request(method: string, params?: unknown, timeoutMs?: number, signal?: AbortSignal): Promise<any>;
   notify(method: string, params?: unknown): Promise<void>;
   close(): Promise<void>;
   /** False once a stdio server has exited, so the client initializes again on next use. */
@@ -81,10 +82,10 @@ export function stdioTransport(command: string, args: string[], env: Record<stri
     });
     c.stderr!.setEncoding("utf8");
     c.stderr!.on("data", (d: string) => log(d.trim().slice(0, 500)));
-    c.on("error", (e) => fail(new Error(`Can't start the MCP server: ${e.message}`)));
+    c.on("error", (e) => fail(cant(`Can't start the MCP server: ${e.message}`)));
     c.on("exit", (code) => {
       child = null;
-      fail(new Error(`The MCP server exited (${code})`));
+      fail(Object.assign(new Error(`The MCP server exited (${code})`), { exited: true }));
     });
     return c;
   };
@@ -96,12 +97,24 @@ export function stdioTransport(command: string, args: string[], env: Record<stri
   };
 
   return {
-    request(method, params, timeoutMs = 60_000) {
+    request(method, params, timeoutMs = 60_000, signal) {
       const id = nextId++;
       return new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => {
+          const p = pending.get(id);
+          if (!p) return;
+          pending.delete(id);
+          clearTimeout(p.timer);
+          reject(new Error("Stopped"));
+          try {
+            send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id, reason: "The step was stopped" } });
+          } catch {
+            /* it's gone already */
+          }
+        }, { once: true });
         const timer = setTimeout(() => {
           pending.delete(id);
-          reject(new Error(`MCP ${method} timed out`));
+          reject(Object.assign(new Error(`MCP ${method} timed out`), { code: "ETIMEDOUT" }));
         }, timeoutMs);
         pending.set(id, { resolve, reject, timer });
         try {
@@ -131,20 +144,20 @@ export function stdioTransport(command: string, args: string[], env: Record<stri
 export function httpTransport(url: string, headers: () => Promise<Record<string, string>>, fetchImpl: typeof fetch = fetch): McpTransport {
   let session: string | null = null;
   let nextId = 1;
-  const post = async (body: object, timeoutMs: number) => {
+  const post = async (body: object, timeoutMs: number, signal?: AbortSignal) => {
     const h: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": PROTOCOL, ...(await headers()) };
     if (session) h["mcp-session-id"] = session;
-    const r = await fetchImpl(url, { method: "POST", headers: h, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    const r = await fetchImpl(url, { method: "POST", headers: h, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
     const sid = r.headers.get("mcp-session-id");
     if (sid) session = sid;
     return r;
   };
   return {
-    async request(method, params, timeoutMs = 60_000) {
+    async request(method, params, timeoutMs = 60_000, signal) {
       const id = nextId++;
-      const r = await post({ jsonrpc: "2.0", id, method, ...(params !== undefined ? { params } : {}) }, timeoutMs);
+      const r = await post({ jsonrpc: "2.0", id, method, ...(params !== undefined ? { params } : {}) }, timeoutMs, signal);
       if (r.status === 401 || r.status === 403) throw new McpError(`The MCP server refused the request (${r.status}); check the connector's headers or token`);
-      if (!r.ok) throw new McpError(`The MCP server answered ${r.status} ${r.statusText}`);
+      if (!r.ok) throw Object.assign(new McpError(`The MCP server answered ${r.status} ${r.statusText}`), { status: r.status });
       const type = r.headers.get("content-type") ?? "";
       let msg: any;
       if (type.includes("text/event-stream")) {
@@ -167,7 +180,7 @@ export function httpTransport(url: string, headers: () => Promise<Record<string,
             /* not JSON */
           }
         }
-        if (!msg) throw new McpError(`The MCP server sent no answer to ${method}`);
+        if (!msg) throw Object.assign(new McpError(`The MCP server sent no answer to ${method}`), { status: 504 });
       } else msg = await r.json();
       if (msg.error) throw new McpError(String(msg.error.message ?? "MCP error"), msg.error.code);
       return msg.result;
@@ -196,6 +209,10 @@ export class McpClient {
       await this.t.notify("notifications/initialized");
     })().catch((e) => {
       this.ready = null;
+      // Only saying hello so far: no tool has run, so nothing can have happened. A program here that
+      // says nothing is a broken one, not an outage.
+      if (outageOf(e) === "no-answer" && this.t.alive) throw new Error((e as Error).message);
+      if (outageOf(e) === "no-answer") throw Object.assign(new Error((e as Error).message, { cause: e }), { status: 503 });
       throw e;
     });
     return this.ready;
@@ -214,9 +231,9 @@ export class McpClient {
     return out;
   }
 
-  async callTool(name: string, args: unknown, timeoutMs?: number): Promise<McpCallResult> {
+  async callTool(name: string, args: unknown, timeoutMs?: number, signal?: AbortSignal): Promise<McpCallResult> {
     await this.init();
-    return this.t.request("tools/call", { name, arguments: args ?? {} }, timeoutMs);
+    return this.t.request("tools/call", { name, arguments: args ?? {} }, timeoutMs, signal);
   }
 
   async close() {

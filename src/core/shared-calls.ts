@@ -1,3 +1,5 @@
+import { shared as forAll } from "./call-signal.js";
+
 /**
  * Shared upstream calls for one connection: identical reads are made once (`once`), and requests
  * that can be answered by one call are gathered and run together (`batch`). It only holds what was
@@ -72,8 +74,7 @@ export class SharedStore implements SharedApi {
     if (e) this.entries.delete(key);
     const entry: Entry = { p: undefined as unknown as Promise<unknown>, until: 0, settled: false, served: new WeakSet() };
     if (reader) entry.served.add(reader);
-    entry.p = Promise.resolve()
-      .then(run)
+    entry.p = forAll(() => Promise.resolve().then(run))
       .then(
         (v) => {
           entry.settled = true;
@@ -100,10 +101,10 @@ export class SharedStore implements SharedApi {
         const created: Pending = { reqs: [], waiters: [], run: run as Pending["run"] };
         b = created;
         this.pending.set(key, created);
-        this.clock.setTimer(() => {
+        forAll(() => this.clock.setTimer(() => {
           if (this.pending.get(key) === created) this.pending.delete(key);
           void this.flush(created);
-        }, this.windowMs);
+        }, this.windowMs));
       }
       b.reqs.push(req);
       b.waiters.push({ resolve: resolve as (v: unknown) => void, reject });

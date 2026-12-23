@@ -248,6 +248,13 @@ export function Inspector({
             {reason} Start now runs it anyway.
           </p>
         ))}
+      {/* A branch into the same Join failed: these wait for your answer there. */}
+      {!final &&
+        [...new Set(liveBranches.filter((b) => b.status === "ready" && b.reason?.startsWith("Waiting:")).map((b) => b.reason!))].map((reason) => (
+          <p key={reason} className="warn-box wk-hold" data-testid="work-join-hold">
+            {reason}
+          </p>
+        ))}
       {w.reason && !hold && !liveBranches.some((b) => b.status === "paused" && b.reason === w.reason) && <p className={w.stage === "failed" ? "bad-box" : "warn-box"}>{w.reason}</p>}
       {w.reason && hold && !/^Automation is off/.test(w.reason) && <p className="dim small">{w.reason}</p>}
       {w.outcome && <p className="dim">Outcome: {w.outcome}</p>}

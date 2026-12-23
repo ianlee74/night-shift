@@ -161,10 +161,10 @@ export default defineProvider({
       return found;
     };
 
-    async function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+    async function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string, signal?: AbortSignal): Promise<{ code: number; stdout: string; stderr: string }> {
       const [file, ...pre] = await command();
       return new Promise((resolve) => {
-        const child = execFile(file!, [...pre, ...args], { cwd, env: e, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) => {
+        const child = execFile(file!, [...pre, ...args], { cwd, env: e, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8", ...(signal ? { signal } : {}) }, (err, stdout, stderr) => {
           const x = err as (NodeJS.ErrnoException & { code?: number | string }) | null;
           resolve({ code: x ? (typeof x.code === "number" ? x.code : x.code === "ENOENT" ? 127 : 1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
         });
@@ -236,7 +236,7 @@ export default defineProvider({
         fs.writeFileSync(schemaFile, JSON.stringify(strictSchema(schema)));
         try {
           const args = [...common(neutralDir(), "read-only", req.system, req.model ?? cfg.askModel ?? cfg.model), "--ephemeral", "--output-schema", schemaFile, "-"];
-          const r = await exec(args, req.prompt, cfg.timeoutMin * 60_000, await env(), neutralDir());
+          const r = await exec(args, req.prompt, cfg.timeoutMin * 60_000, await env(), neutralDir(), req.signal);
           if (r.code === 127) throw notFound();
           const p = parseLines(r.stdout);
           if (!p.answer) {

@@ -80,6 +80,8 @@ export interface Step {
   /** Ask me: also ask in a comment on the item's source, and take replies there as answers. */
   onSource?: boolean;
   join?: "active" | "all";
+  /** Join, when a branch on its way here fails: left out means stop. */
+  onFailure?: "stop" | "continue";
   waitSec?: number;
   until?: string;
   pauseBefore?: boolean;

@@ -1,5 +1,6 @@
 import { defineConnector, type IntakeItem, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
+import { callSignal } from "../core/call-signal.js";
 
 /**
  * Slack connector: one workspace, through a Slack app the owner creates from `slackManifest()`.
@@ -203,9 +204,9 @@ export function slackTools(): ToolDef[] {
       creates: {},
       undo: { tool: "delete_message", input: { channel: "{{channel}}", ts: "{{ts}}" }, summary: "Delete the message" },
     },
-    { name: "add_reaction", access: "write", description: "Add an emoji reaction (name without colons) to a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: emoji(z) }) },
+    { name: "add_reaction", access: "write", repeatable: true, description: "Add an emoji reaction (name without colons) to a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: emoji(z) }) },
     { name: "delete_message", access: "write", description: "Delete a message the bot posted.", input: (z) => z.object({ channel: ch(z), ts: ts(z) }) },
-    { name: "remove_reaction", access: "write", description: "Remove the bot's emoji reaction from a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: emoji(z) }) },
+    { name: "remove_reaction", access: "write", repeatable: true, description: "Remove the bot's emoji reaction from a message.", input: (z) => z.object({ channel: ch(z), ts: ts(z), name: emoji(z) }) },
     {
       name: "upload_file",
       access: "write",
@@ -351,7 +352,7 @@ export default defineConnector({
           method: "POST",
           headers: { authorization: `Bearer ${tok}`, "content-type": "application/x-www-form-urlencoded" },
           body,
-          signal: AbortSignal.timeout(30_000),
+          signal: callSignal(30_000),
         });
         const j = r.status === 429 ? { ok: false, error: "ratelimited" } : ((await r.json().catch(() => ({ ok: false, error: `http_${r.status}` }))) as any);
         if (!j.ok && j.error === "ratelimited" && attempt < 3) {
@@ -360,7 +361,7 @@ export default defineConnector({
           await new Promise((res) => setTimeout(res, wait * 1000));
           continue;
         }
-        if (!j.ok) throw new SlackError(method, String(j.error ?? "unknown_error"), j.error === "missing_scope" ? j.needed : undefined);
+        if (!j.ok) throw Object.assign(new SlackError(method, String(j.error ?? "unknown_error"), j.error === "missing_scope" ? j.needed : undefined), r.ok ? {} : { status: r.status });
         return j as T;
       }
     }
@@ -694,7 +695,7 @@ export default defineConnector({
           case "upload_file": {
             const bytes = Buffer.from(i.content, "utf8");
             const u = await api("files.getUploadURLExternal", { filename: i.filename, length: bytes.length });
-            const up = await fetch(u.upload_url, { method: "POST", body: bytes, signal: AbortSignal.timeout(60_000) });
+            const up = await fetch(u.upload_url, { method: "POST", body: bytes, signal: callSignal(60_000) });
             if (!up.ok) throw new Error(`Slack file upload answered ${up.status}`);
             await api("files.completeUploadExternal", { files: [{ id: u.file_id, title: i.title ?? i.filename }], channel_id: i.channel, ...(i.threadTs ? { thread_ts: i.threadTs } : {}) });
             return { fileId: u.file_id };

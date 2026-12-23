@@ -16,6 +16,8 @@ export const CORE_FIELDS: Record<string, string> = {
   data: "what the source gave (see data.*)",
   feedback: "your note when you answered an Ask me",
   error: "why a step failed",
+  error_step: "the name of the step that failed",
+  error_branches: "what became of the other branches into its Join",
   me: "the login the connection is signed in as",
 };
 const ALWAYS = ["title", "body", "url", "ref", "id", "source", "connector", "pipeline", "me"];
@@ -101,7 +103,7 @@ export function fieldsBefore(
     if (s.kind === "ask") addS("feedback", `your note on ${s.name}`);
   }
   const ids = new Set([...up, at]);
-  if (p.edges.some((e) => e.output === "error" && ids.has(e.to) && (up.has(e.from) || e.from === at))) addS("error", "why a step failed");
+  if (p.edges.some((e) => e.output === "error" && ids.has(e.to) && (up.has(e.from) || e.from === at))) for (const f of ["error", "error_step", "error_branches"]) addS(f, CORE_FIELDS[f]!);
 
   const byNameSort = (a: FieldOffer, b: FieldOffer) => a.name.localeCompare(b.name);
   const item = ALWAYS.map((n) => byName.get(n)!);

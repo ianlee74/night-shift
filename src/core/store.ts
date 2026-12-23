@@ -404,6 +404,8 @@ export interface NeedsSource {
   after?: string;
   /** An answer given in the app, still to be posted there. */
   echo?: string;
+  /** Marks in the posts that were tried, kept until each is known to be there: the next try looks for it first. */
+  posting?: { question?: string; answer?: string };
   /** Why posting or reading last failed. */
   error?: string;
 }
@@ -472,6 +474,11 @@ export class Store {
   getConfig<K extends ConfigKind>(kind: K, id: string): ReturnType<(typeof CONFIG_KINDS)[K]["parse"]> | undefined {
     const r = this.db.prepare("SELECT data FROM config WHERE kind = ? AND id = ?").get(kind, id) as { data: string } | undefined;
     return r ? (CONFIG_KINDS[kind].parse(JSON.parse(r.data)) as any) : undefined;
+  }
+  /** When it was last saved, ms since 1970. */
+  configSavedAt(kind: ConfigKind, id: string): number {
+    const r = this.db.prepare("SELECT updated_at FROM config WHERE kind = ? AND id = ?").get(kind, id) as { updated_at: string } | undefined;
+    return r ? Date.parse(r.updated_at) || 0 : 0;
   }
   putConfig(kind: ConfigKind, value: { id: string } & Record<string, unknown>) {
     this.db

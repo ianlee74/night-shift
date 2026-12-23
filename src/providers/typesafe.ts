@@ -112,12 +112,13 @@ export default defineProvider({
   create(ctx) {
     const cfg = ctx.config as Cfg;
     const base = cfg.baseUrl.replace(/\/+$/, "");
-    const api = async <T>(p: string, body?: unknown) =>
+    const api = async <T>(p: string, body?: unknown, signal?: AbortSignal) =>
       callJson<T>({
         name: ctx.name,
         url: base + p,
         key: await ctx.secret("apiKey"),
         body,
+        signal,
         log: ctx.log,
         // 529: TypeSafe is overloaded for a moment; the docs say to back off and retry.
         retry: [429, 529],
@@ -174,7 +175,7 @@ export default defineProvider({
         if (!p) throw new Error(`${ctx.name} only answers yes/no, pick-one and small-scale questions`);
         const model = req.model ?? cfg.model;
         if (!model) throw new Error(`${ctx.name} has no model chosen; pick one on the Models page`);
-        const r = await api<any>("/v1/systemone", { model, state: req.system ? `${req.system}\n\n${req.prompt}` : req.prompt, questions: p.questions });
+        const r = await api<any>("/v1/systemone", { model, state: req.system ? `${req.system}\n\n${req.prompt}` : req.prompt, questions: p.questions }, req.signal);
         const value: Record<string, unknown> = {};
         const confidence: Record<string, number> = {};
         for (const name of Object.keys(p.questions)) {
