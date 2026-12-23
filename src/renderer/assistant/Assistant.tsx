@@ -32,7 +32,8 @@ const BLOCKS = { [SKETCH_LANG]: sketchBlock };
  *
  * /research [work id] asks the AI to look into a work item (the open one without an id) and the
  * problems it ran into; its fixes come back as buttons (checked by the host) that go through /run's
- * confirmation. Work → an item → Research opens the panel and starts it (runInAssistant).
+ * confirmation. Work → an item → Research opens the panel and starts it (runInAssistant),
+ * as the title bar's report button does with /report.
  *
  * Ctrl+Enter sends, Shift+Enter starts a new line, and Enter alone does nothing. Tab completes a
  * /command.
@@ -1412,14 +1413,16 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     void submit(value);
   };
 
-  // Work → an item → Research (runInAssistant): a new conversation (or the open one if nothing was typed in
-  // it), the line sent on the next render so it goes with what the app shows now.
+  // Work → an item → Research, and the title bar's report button (runInAssistant): a new conversation (or the
+  // open one if nothing was typed in it), with History closed so it shows. The line is sent on the next render
+  // so it goes with what the app shows now.
   const [runLine, setRunLine] = useState<string | null>(null);
   useEffect(
     () =>
       onRunInAssistant((line) => {
         const s = session.current;
         if (s.entries.some((x) => x.kind === "you") || asked.current === s) show(newSession());
+        setBrowsing(null);
         setRunLine(line);
       }),
     [show],

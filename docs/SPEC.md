@@ -1437,13 +1437,15 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   command. The renderer's `fixAction` turns a fix into a button: changes via `/run <command>` (which
   confirms), cancel via `/cancel N`, opens via navigation. The Work panel's **Research** button
   calls `researchInAssistant(id)` → `runInAssistant("/research N")` (`ns:run-in-assistant`); the shell
-  opens the panel and the Assistant starts a new conversation (or reuses an empty one) and submits.
+  opens the panel and the Assistant starts a new conversation (or reuses an empty one), closes the
+  History view and submits.
 - **Reporting an issue** (`/report`, a skill of kind `report`) is another mode, exclusive with
-  designing. Each message is one `assistant.report-draft` call (write; one AI call, stage
-  `assistant`, task `default`, sharing `ask`'s lock) that returns a scrubbed structured draft and
-  `ready` (the AI's word, and `reportReady`). The AI still never writes: filing is
-  `assistant.report-file`, run only from the card's File issue button (it refuses any origin but
-  `ui`). It uses a `github` connection through `callAsOwner` (`list_labels`, `list_issue_types`,
+  designing. The title bar's `ReportButton` starts it with `runInAssistant("/report")`, the same path
+  as **Research**, and ignores the second click of a double-click. Each message is one
+  `assistant.report-draft` call (write; one AI call, stage `assistant`, task `default`, sharing
+  `ask`'s lock) that returns a scrubbed structured draft and `ready` (the AI's word, and
+  `reportReady`). The AI still never writes: filing is `assistant.report-file`, run only from
+  the card's File issue button (it refuses any origin but `ui`). It uses a `github` connection through `callAsOwner` (`list_labels`, `list_issue_types`,
   `create_issue` on the fixed repo `REPORT_REPO`), keeps only `ALLOWED_LABELS` (`src/shared/report.ts`),
   and uploads the screenshot with the connector's non-tool `uploadImage` (logged by the gateway as
   `upload_image`) to the `report-screenshots` branch; an upload failure doesn't stop the filing.

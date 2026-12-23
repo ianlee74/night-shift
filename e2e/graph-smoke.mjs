@@ -174,6 +174,18 @@ try {
     assert.ok(((await page.getByTestId("assistant").getAttribute("class")) ?? "").includes("full"));
     await page.getByTestId("assistant-expand").click();
     assert.equal(await page.getByTestId("assistant-expand").getAttribute("aria-pressed"), "false", "Side panel docks it");
+
+    // The title bar's bug icon, left of the Assistant button: opens the panel with one report started (no AI call).
+    assert.equal(await page.getByTestId("report-issue").evaluate((b) => b.nextElementSibling?.getAttribute("data-testid")), "assistant-toggle");
+    await page.getByTestId("assistant-close").click();
+    await page.getByTestId("assistant").waitFor({ state: "detached" });
+    await page.getByTestId("report-issue").click();
+    await page.getByTestId("assistant-reporting").waitFor();
+    await page.getByTestId("assistant-report").first().waitFor();
+    assert.equal(await page.getByTestId("assistant-report").count(), 1, "one report card");
+    await page.getByTestId("assistant-close").click();
+    await page.getByTestId("assistant").waitFor({ state: "detached" });
+
     await page.locator("main h1").first().waitFor();
     await page.keyboard.press("Escape");
 
