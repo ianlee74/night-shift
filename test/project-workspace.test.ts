@@ -589,6 +589,49 @@ describe("a project's workspace in the engine", () => {
     expect(t.s.listWork({ pipeline: "next" })).toHaveLength(2);
   });
 
+  it("cancels an item whose pipeline was deleted in its project: labels it added come off and items from what it made are cancelled", async () => {
+    const t = await setup();
+    const hold = (id: string, label: string, steps: Record<string, unknown>[] = []) =>
+      t.call("pipeline.put", {
+        config: PipelineConfig.parse({
+          id,
+          name: id,
+          project: "hl",
+          running: true,
+          retries: [],
+          triggers: [{ id: "in", kind: "connector", connector: "github", query: { label }, intervalSec: 3600 }],
+          steps: [...steps, { id: "check", name: "Check", kind: "ask", question: "OK?", outputs: ["ok"] }],
+          edges: [...steps.map((s, i) => ({ from: i ? (steps[i - 1]!.id as string) : "in", to: s.id as string })), { from: (steps.at(-1)?.id as string) ?? "in", to: "check" }],
+        }),
+      });
+    gh.addIssue("org/app", 900, { labels: ["ai-ready"] });
+    await hold("split", "ready", [
+      { id: "lock", name: "Add running", kind: "action", connector: "github", tool: "add_labels", input: { ref: "org/app#900", labels: ["ai-ready", "sdlc:running"] } },
+      { id: "make", name: "Make", kind: "action", connector: "github", tool: "create_issues", input: { repo: "org/app", labels: ["stage:next"], issues: "{{parts}}" } },
+    ]);
+    await hold("next", "stage:next");
+    const s = t.e.testItem("split", undefined, { title: "Big one", fields: { parts: [{ title: "Part A", body: "a" }] } });
+    await t.settle();
+    t.e.release({ pipeline: "split", step: "lock" });
+    await t.settle();
+    t.e.release({ pipeline: "split", step: "make" });
+    await t.settle();
+    expect(gh.issues.get("org/app#900")!.labels).toEqual(["ai-ready", "sdlc:running"]);
+    await t.e.checkNow("next");
+    await t.settle();
+    const [next] = t.s.listWork({ pipeline: "next" });
+    expect(next).toBeDefined();
+
+    await t.call("pipeline.remove", { id: "split" });
+    expect(t.e.undoPlan(s)).toMatchObject({ pipelineGone: true, cascade: [{ id: next!.id }], undo: [{ summary: "Remove label sdlc:running from org/app#900" }, expect.anything()] });
+    expect(() => t.e.cancel(s, { again: true })).toThrow(/was deleted, so it can't run again/);
+    t.e.cancel(s);
+    await t.settle();
+    expect(gh.issues.get("org/app#900")!.labels).toEqual(["ai-ready"]);
+    expect([...gh.issues.values()].find((i) => i.title === "Part A")!.state).toBe("closed");
+    expect(t.s.work(next!.id)!.stage).toBe("cancelled");
+  });
+
   it("opens issues from a list field: each part as JSON text, or plain text with its title on the first line", async () => {
     const t = await setup();
     await t.call("pipeline.put", {

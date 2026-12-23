@@ -21,6 +21,8 @@ import "./work.css";
  */
 
 const RECORD_ROLES = new Set(["change", "comment", "note", "reaction", "closed"]);
+/** Writes nothing can reverse (a label removed, a PR merged), listed so you know to check them. */
+const UNDOABLE_NOT = "write";
 
 /** The other items with the same source reference (one GitHub issue's items across pipelines), oldest first. */
 function SameRef({ id, originRef, pipelines, onOpen }: { id: number; originRef: string; pipelines: PipelineLite[]; onOpen(id: number): void }) {
@@ -521,9 +523,10 @@ function Steps({ steps }: { steps: Step[] }) {
 function LinksPanel({ w, sessions }: { w: Detail; sessions: string[] }) {
   const act = useAction();
   // Places (ticket, issue, PR, thread) first; single writes kept for undo (a comment, a file change) after.
-  const chain = w.links.filter((l) => !RECORD_ROLES.has(l.role ?? ""));
+  const chain = w.links.filter((l) => !RECORD_ROLES.has(l.role ?? "") && l.role !== UNDOABLE_NOT);
   const ordered = [...chain.filter((l) => l.role === "origin"), ...chain.filter((l) => l.role !== "origin")];
   const records = w.links.filter((l) => RECORD_ROLES.has(l.role ?? ""));
+  const kept = w.links.filter((l) => l.role === UNDOABLE_NOT);
   const allSessions = [...new Set([...sessions, ...w.ai.map((c) => c.session_id).filter((s): s is string => !!s), ...(w.ask?.session ? [w.ask.session] : [])])];
   const originShown = ordered.some((l) => l.role === "origin");
   const row = (l: Detail["links"][number], i: number) => (
@@ -571,7 +574,13 @@ function LinksPanel({ w, sessions }: { w: Detail; sessions: string[] }) {
           <ul className="wk-links">{records.map(row)}</ul>
         </>
       )}
-      {!ordered.length && !records.length && !w.origin?.connector && <p className="dim small">Nothing is linked to this item.</p>}
+      {kept.length > 0 && (
+        <>
+          <div className="wk-cap">Writes Cancel can't undo</div>
+          <ul className="wk-links">{kept.map(row)}</ul>
+        </>
+      )}
+      {!ordered.length && !records.length && !kept.length && !w.origin?.connector && <p className="dim small">Nothing is linked to this item.</p>}
       {w.ask?.dir && (
         <>
           <div className="wk-cap">Folder</div>
@@ -736,7 +745,7 @@ function CancelDialog({ w, pipelineName, rerunHeld, onClose, onDone }: { w: Deta
         Cancelling stops any running step, ends <b>{w.title}</b>, and undoes everything done for it. Its workspace is cleaned up.
       </p>
       <ul className="cancel-help small" data-testid="cancel-help">
-        {cancelChoices(pipelineName, rerunHeld).map((c) => (
+        {cancelChoices(pipelineName, rerunHeld, !!p?.pipelineGone).map((c) => (
           <li key={c.label}>
             <b>{c.label}</b>: {c.text}
             {c.off && (
@@ -754,7 +763,7 @@ function CancelDialog({ w, pipelineName, rerunHeld, onClose, onDone }: { w: Deta
         <>
           {p.pipelineGone && (
             <p className="warn-text" data-testid="cancel-pipeline-gone">
-              Its pipeline, {pipelineName}, has been deleted. What's listed here is still undone, but items other pipelines took in from things it made can't be found, so they aren't cancelled with it.
+              Its pipeline, {pipelineName}, has been deleted. What's listed here is still undone, but it can't be run again.
             </p>
           )}
           {p.undo.length > 0 && (
@@ -842,9 +851,9 @@ function CancelDialog({ w, pipelineName, rerunHeld, onClose, onDone }: { w: Deta
         <span className="grow" />
         <button onClick={onClose}>Keep it</button>
         <button
-          disabled={act.busy || !p || !!rerunHeld}
+          disabled={act.busy || !p || !!rerunHeld || !!p.pipelineGone}
           onClick={() => void act.run(() => call("work.cancel", { id: w.id, again: true, revert })).then((r) => r && onDone())}
-          title={rerunHeld ? `Off while ${rerunHeld}: the new item would start in ${pipelineName}` : `Undo it, then start it over in ${pipelineName} from its source, with the pipeline as it is now`}
+          title={p?.pipelineGone ? `Off: ${pipelineName} was deleted` : rerunHeld ? `Off while ${rerunHeld}: the new item would start in ${pipelineName}` : `Undo it, then start it over in ${pipelineName} from its source, with the pipeline as it is now`}
           data-testid="cancel-run-again"
         >
           Cancel and run again

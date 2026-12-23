@@ -260,14 +260,16 @@ ${pipeline}` : id);
     if (t.access !== "write" || p.workId === undefined) return r;
     let hints: UndoHint[] = [];
     let rest = r;
-    if (r && typeof r === "object" && "undo" in r) {
+    // A result with `undo` said how to reverse itself, even when that's nothing (labels that were all there already).
+    const said = !!r && typeof r === "object" && "undo" in r;
+    if (said) {
       const { undo, ...others } = r as { undo: unknown };
       rest = others;
       hints = (Array.isArray(undo) ? undo : [undo]).filter((h): h is UndoHint => !!h && typeof (h as UndoHint).tool === "string" && typeof (h as UndoHint).summary === "string");
     }
     try {
       if (hints.length) this.onUndo?.(p.workId, connector, tool, hints);
-      else if (!t.undo && !t.creates) this.onNoUndo?.(p.workId, connector, tool, parsed);
+      else if (!said && !t.undo && !t.creates) this.onNoUndo?.(p.workId, connector, tool, parsed);
     } catch (e) {
       this.log(`couldn't record how to undo ${connector}.${tool}: ${(e as Error).message}`);
     }

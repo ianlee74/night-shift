@@ -219,6 +219,18 @@ export class Runs {
     return { columns };
   }
 
+  /** The project a pipeline's newest kept version names: for a deleted pipeline, whose config is gone. */
+  lastProject(pipeline: string): string | undefined {
+    const r = this.db.prepare("SELECT data FROM graph_versions WHERE pipeline = ? ORDER BY version DESC LIMIT 1").get(pipeline) as { data: string } | undefined;
+    if (!r) return undefined;
+    try {
+      const p = (JSON.parse(r.data) as { project?: unknown }).project;
+      return typeof p === "string" && p ? p : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The pipeline as it was at a version (what a run is pinned to). */
   graphAt(pipeline: string, version: number): PipelineConfig | undefined {
     const r = this.db.prepare("SELECT data FROM graph_versions WHERE pipeline = ? AND version = ?").get(pipeline, version) as { data: string } | undefined;

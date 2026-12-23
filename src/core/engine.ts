@@ -234,7 +234,9 @@ export class Engine {
     };
     // Writes nothing says how to reverse (a label removed, a PR merged): kept as links with no undo, so Cancel lists them as not undone.
     this.gateway.onNoUndo = (workId, connector, tool, input) => {
-      this.store.addLink(workId, { connector, ref: `${tool} ${JSON.stringify(input ?? {})}`, title: writeTitle(tool, input), role: "write", created: true });
+      // The ref only tells one write from another (the same call twice stays one link): short, and no input text kept whole.
+      const ref = `${tool} ${createHash("sha256").update(JSON.stringify(input ?? {})).digest("hex").slice(0, 16)}`;
+      this.store.addLink(workId, { connector, ref, title: writeTitle(tool, scrub(input)), role: "write", created: true });
     };
     // What a tool call knows about the item it is for, so a connector can hold back text from people who can't write to a public repo.
     this.gateway.originOf = (workId) => this.originOf(workId);
@@ -544,7 +546,9 @@ export class Engine {
 
   /** The project a pipeline belongs to, if any. */
   projectOf(pipeline: string): ProjectConfig | undefined {
-    const pid = this.store.getConfig("pipeline", pipeline)?.project;
+    const live = this.store.getConfig("pipeline", pipeline);
+    // A deleted pipeline's items still cancel and undo in its project: its last kept version says which.
+    const pid = live ? live.project : this.runs.lastProject(pipeline);
     return pid ? this.store.getConfig("project", pid) : undefined;
   }
 
@@ -3595,6 +3599,7 @@ ${shape}`,
     const w = this.mustWork(id);
     if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
     if (o.again) {
+      if (!this.store.getConfig("pipeline", w.pipeline)) throw new Error(`Its pipeline, ${w.pipeline}, was deleted, so it can't run again`);
       const hold = this.holdOf(this.store.getConfig("pipeline", w.pipeline));
       if (hold) throw new Error(this.holdMessage(hold));
     }
@@ -3686,8 +3691,8 @@ ${shape}`,
    * undo has finished. Done items are kept, and said so.
    */
   private async cancelMadeFrom(w: WorkRow, l: Link) {
-    if (!this.store.getConfig("pipeline", w.pipeline)) {
-      this.store.event(w.id, "undo", `Didn't look for items that came from ${l.ref}: its pipeline, ${w.pipeline}, was deleted, so its project is unknown. Cancel them yourself if there are any.`);
+    if (!this.projectOf(w.pipeline)) {
+      if (!this.store.getConfig("pipeline", w.pipeline)) this.store.event(w.id, "undo", `Didn't look for items that came from ${l.ref}: its pipeline, ${w.pipeline}, was deleted and its project isn't known. Cancel them yourself if there are any.`);
       return;
     }
     const waits: Promise<unknown>[] = [];

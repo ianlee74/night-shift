@@ -162,7 +162,8 @@ contents; if it fails the issue is still filed without the image.
   - Read: `repos` (the project's), `account_repos` (every repo the account can reach), `repo_info`,
     `list_labels`, `list_issue_types`, `list_issue_links`, `viewer`, `co_author`, `get_issue` (with the issue's `type`), `list_comments`, `list_issues`, `search_issues`,
     `get_pr`, `find_pr`, `list_prs`, `pr_reviews`, `read_file`.
-  - Write: `comment`, `add_labels`, `remove_label`, `create_label` (`POST /repos/{repo}/labels`;
+  - Write: `comment`, `add_labels` (returns a `remove_label` undo hint for each label that wasn't
+    already there, so cancelling the item takes off only what it added), `remove_label`, `create_label` (`POST /repos/{repo}/labels`;
     a 422 `already_exists` is `{created: false}`, a 403 or 404 says to use the script; default color
     `ededed`; never changes an existing label), `update_issue` (title and/or body; cancelling the
     item puts the old ones back), `set_issue_type`, `link_issues`, `unlink_issues`, `assign`, `unassign`, `close_issue`,

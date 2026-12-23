@@ -1596,7 +1596,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
               </div>
               <div className="small dim">Cancelling stops any running step, ends the item, undoes what was done for it and cleans up its workspace.</div>
               <ul className="small as-plan" data-testid="assistant-cancel-help">
-                {cancelChoices(pending.pipeline, pending.rerunHeld).map((c) => (
+                {cancelChoices(pending.pipeline, pending.rerunHeld, pending.plan.pipelineGone).map((c) => (
                   <li key={c.label}>
                     <b>{c.label}</b>: {c.text}
                     {c.off && <span className="warn-text"> {c.off}</span>}
@@ -1605,7 +1605,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
               </ul>
               {pending.plan.pipelineGone && (
                 <div className="small warn-text" data-testid="assistant-cancel-pipeline-gone">
-                  Its pipeline, {pending.pipeline}, has been deleted. What's listed here is still undone, but items other pipelines took in from things it made can't be found, so they aren't cancelled with it.
+                  Its pipeline, {pending.pipeline}, has been deleted. What's listed here is still undone, but it can't be run again.
                 </div>
               )}
               {pending.plan.undo.length > 0 && (
@@ -1638,9 +1638,9 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
                 </button>
                 <button
                   data-testid="assistant-cancel-again"
-                  disabled={!pending.trigger || !!pending.rerunHeld}
+                  disabled={!pending.trigger || !!pending.rerunHeld || pending.plan.pipelineGone}
                   onClick={() => (chooseCancel(true), input.current?.focus())}
-                  title={!pending.trigger ? "This item has no trigger to start it over from" : pending.rerunHeld ? `Off while ${pending.rerunHeld}: the new item would start in ${pending.pipeline}` : `Undo it, then start it over in ${pending.pipeline} from its source, with the pipeline as it is now`}
+                  title={!pending.trigger ? "This item has no trigger to start it over from" : pending.plan.pipelineGone ? `Off: ${pending.pipeline} was deleted` : pending.rerunHeld ? `Off while ${pending.rerunHeld}: the new item would start in ${pending.pipeline}` : `Undo it, then start it over in ${pending.pipeline} from its source, with the pipeline as it is now`}
                 >
                   Cancel and run again
                 </button>

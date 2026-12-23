@@ -397,12 +397,12 @@ shows **Let it go on**.
   lists them with a **Revert my commits** box. Ticked, Night Shift pushes a revert commit for each
   of them (newest first, never forcing); merge commits are left alone, and a revert that conflicts
   with later commits is noted on the timeline for you to do by hand. `ns work cancel 42 --revert`
-  does the same. An item whose pipeline was deleted can still be cancelled and undone (a deleted
-  pipeline's versions are kept), but the dialog and the `/cancel` card warn that its pipeline is
-  gone: without it Night Shift can't tell which project it belonged to, so items other pipelines
-  took in from what it made aren't found and cancelled with it, and the timeline says so. If the
-  version it ran on is no longer kept at all, the timeline names the steps whose own undo couldn't
-  run, for you to check by hand.
+  does the same. An item whose pipeline was deleted can still be cancelled and undone: a deleted
+  pipeline's versions are kept, and the last one says which project it belonged to, so items other
+  pipelines took in from what it made are cancelled with it as usual. The dialog and the `/cancel`
+  card say its pipeline has been deleted, and **Cancel and run again** is off, since there's no
+  pipeline to start it over in. If the version it ran on is no longer kept at all, the timeline
+  names the steps whose own undo couldn't run, for you to check by hand.
 - **Run again:** (refused while the pipeline, Night Shift or its project is paused) on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
@@ -433,7 +433,8 @@ shows **Let it go on**.
   was chosen, the total cost, and the transcripts of its agent runs (**Full transcript** shows every
   line).
 - **Links:** where it came from, what Night Shift made for it (pull requests, issues, comments,
-  files), the **Writes kept for undo**, its folder and its AI sessions.
+  files), the **Writes kept for undo**, the **Writes Cancel can't undo** (a label it removed, a pull
+  request it merged), its folder and its AI sessions.
 - **Raw:** the whole record.
 
 Full step logs are kept for the days set in Settings → App; after that a step run shows that its

@@ -654,6 +654,19 @@ describe("graph engine", () => {
     const texts = t.s.timeline(id).map((x: { text: string }) => x.text);
     expect(texts).toContain("Undone: Remove label running");
     expect(texts).toContain("Not undone (no way to reverse it): merge #9");
+    // The link keeps a short ref, not the call's input.
+    expect(t.s.view(t.s.work(id)!).links.find((l) => l.role === "write")!.ref).toMatch(/^merge [0-9a-f]{16}$/);
+  });
+
+  it("a write whose result says there's nothing to undo isn't listed as not undone", async () => {
+    const steps = [
+      { id: "lock", name: "Add nothing", kind: "action", connector: "repo", tool: "add_labels", input: { ref: "#9", labels: [] } },
+      { id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] },
+    ];
+    const t = setup({ steps: steps as never, edges: [{ from: "in", to: "lock" }, { from: "lock", output: "done", to: "hold" }] });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    expect(t.e.undoPlan(t.item().id)).toMatchObject({ undo: [], manual: [] });
   });
 
   it("cancelling an item whose pipeline was deleted still undoes it, and says what it couldn't do", async () => {
@@ -672,7 +685,7 @@ describe("graph engine", () => {
     await t.e.idle();
     expect(st.closed).toEqual(["#101"]);
     const texts = t.s.timeline(id).map((x: { text: string }) => x.text);
-    expect(texts.some((x: string) => x.startsWith("Didn't look for items that came from #101: its pipeline, p, was deleted"))).toBe(true);
+    expect(texts.some((x: string) => x.startsWith("Didn't look for items that came from #101: its pipeline, p, was deleted and its project isn't known"))).toBe(true);
   });
 
   it("cancel says so when the version an item ran on is no longer kept", async () => {
