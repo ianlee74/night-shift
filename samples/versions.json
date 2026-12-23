@@ -1,11 +1,11 @@
 {
   "ask-the-bot": {
-    "version": 2,
-    "hash": "2ba096eb9e8bd9ee"
+    "version": 3,
+    "hash": "424d162e53da96fa"
   },
   "folder-organizer": {
-    "version": 1,
-    "hash": "418305264073f5ca"
+    "version": 2,
+    "hash": "b0b2c46066cc94e9"
   },
   "folder-summarizer": {
     "version": 1,
@@ -16,8 +16,8 @@
     "hash": "ae7abb2576af824e"
   },
   "request-routing": {
-    "version": 1,
-    "hash": "118a51983b096e23"
+    "version": 2,
+    "hash": "6b4a4f1de5caf921"
   },
   "sdlc-build": {
     "version": 5,
@@ -28,8 +28,8 @@
     "hash": "e259237836a8ca9b"
   },
   "sdlc-intent": {
-    "version": 3,
-    "hash": "69268e781786db93"
+    "version": 4,
+    "hash": "76214f4068c59fa3"
   },
   "sdlc-mergeable": {
     "version": 3,
@@ -44,8 +44,8 @@
     "hash": "c5ae867ad0215211"
   },
   "sdlc-spec": {
-    "version": 5,
-    "hash": "ea46600a8bace486"
+    "version": 6,
+    "hash": "79d2e8e3560bf16e"
   },
   "stuck-prs": {
     "version": 1,

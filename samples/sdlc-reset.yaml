@@ -49,7 +49,7 @@ pipelines:
         connector: ${github}
         query: { search: 'repo:${repo} is:issue is:open label:"sdlc:reset"', sort: priority }
         x: 0
-        y: 242
+        y: 305
     steps:
       - id: cancel
         name: Cancel its items
@@ -57,7 +57,7 @@ pipelines:
         description: Cancels this issue's other open items in the project, and waits until their undo has finished.
         function: cancel-items-for-ref
         x: 280
-        y: 242
+        y: 305
       - id: close-prs
         name: Close the PRs
         kind: action
@@ -65,7 +65,7 @@ pipelines:
         function: close-prs
         input: { repo: "{{data.repo}}", branch: "sdlc/issue-{{data.number}}", comment: "Reset: starting over.", deleteBranches: true }
         x: 615
-        y: 242
+        y: 305
       - id: clear-1
         name: Remove stage:intent-ready
         kind: action
@@ -83,7 +83,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:spec-ready }
         x: 895
-        y: 126
+        y: 252
       - id: clear-3
         name: Remove stage:built
         kind: action
@@ -92,7 +92,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:built }
         x: 895
-        y: 252
+        y: 378
       - id: clear-4
         name: Remove sdlc:running
         kind: action
@@ -101,7 +101,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
         x: 895
-        y: 504
+        y: 630
       - id: clear-5
         name: Remove sdlc:needs-you
         kind: action
@@ -110,7 +110,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 895
-        y: 378
+        y: 504
       - id: clear-6
         name: Unassign
         kind: action
@@ -119,7 +119,7 @@ pipelines:
         tool: unassign
         input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
         x: 895
-        y: 630
+        y: 126
       - id: say-reset
         name: Say it was reset
         kind: action
@@ -130,7 +130,7 @@ pipelines:
           ref: "{{ref}}"
           body: "Reset: the pipelines' work on this issue was cancelled, its pull requests closed and their branches deleted, and it was unassigned. It starts again at triage. Review labels (`review:*`) are kept."
         x: 1510
-        y: 252
+        y: 315
       - id: unreset
         name: Remove sdlc:reset
         kind: action
@@ -139,7 +139,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:reset }
         x: 1845
-        y: 252
+        y: 315
       - id: retriage
         name: Add the starting label
         kind: action
@@ -150,7 +150,7 @@ pipelines:
           ref: "{{ref}}"
           labels: [ "${label}" ]
         x: 2180
-        y: 252
+        y: 315
       - id: fail-label
         name: Needs you
         kind: action
@@ -161,7 +161,7 @@ pipelines:
           ref: "{{ref}}"
           labels: [ sdlc:needs-you ]
         x: 280
-        y: 682
+        y: 808
       - id: fail-ask
         name: The reset stopped
         kind: ask
@@ -175,13 +175,13 @@ pipelines:
 
           Some of the reset may be done already. Fix the cause and answer, then start it again with **Run again** on the item in Night Shift. `sdlc:needs-you` stays on the issue until a reset finishes or you remove it.
         x: 560
-        y: 682
+        y: 808
       - id: join
         name: Join
         kind: join
         description: Waits until the stage, needs-you and running labels are removed and the account unassigned, then passes the reset issue on to the announcement step.
         x: 1230
-        y: 252
+        y: 315
     edges:
       - { from: issues, to: cancel }
       - { from: cancel, output: done, to: close-prs }
@@ -224,4 +224,4 @@ pipelines:
         name: Error Handler
         color: "#ff8a7a"
         x: 0
-        y: 682
+        y: 808

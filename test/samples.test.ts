@@ -92,6 +92,8 @@ describe("the sample files", () => {
   it("work out what they need from the pipeline", () => {
     const needs = Object.fromEntries(SAMPLES.map((s) => [s.id, s.needs]));
     expect(needs["folder-summarizer"]).toEqual(["An AI provider", "A folder"]);
+    // Its only AI step is a Decision Maker, which needs a provider too.
+    expect(needs["folder-organizer"]).toEqual(["An AI provider", "A folder"]);
     expect(needs["request-routing"]).toEqual(["An AI provider", "A Slack connection"]);
     expect(needs["stuck-prs"]).toEqual(["A GitHub or Azure DevOps connection"]);
     expect(needs["weekly-digest"]).toEqual(["An AI provider", "A Slack connection"]);
@@ -172,7 +174,7 @@ describe("the sample files", () => {
     const p = SAMPLES.find((s) => s.id === "folder-organizer")!.doc.pipelines[0];
     expect(p.triggers[0].query?.include).toEqual(["*"]);
     const sort = p.steps.find((s: any) => s.id === "sort")!;
-    expect(sort.method).toBe("ai");
+    expect(sort.method).toBe("decider");
     expect(sort.outputs).toEqual(["documents", "spreadsheets", "notes", "uncertain"]);
     expect(p.edges).toContainEqual({ from: "sort", output: "uncertain", to: "ask" });
     for (const step of p.steps.filter((s: any) => s.kind === "action")) {

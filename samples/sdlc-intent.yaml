@@ -5,7 +5,7 @@ sample:
   description: Step 1 of the SDLC set. New GitHub issues get an intent written by AI (what is asked and why), posted as a comment, an issue type, and the stage:intent-ready label for SDLC 2.
   team: development
   order: 70
-  version: 3
+  version: 4
   group: sdlc
   inputs:
     - id: github
@@ -53,7 +53,7 @@ pipelines:
           sort: priority
         hidePrevious: true
         x: 0
-        y: 126
+        y: 238
     steps:
       - id: lock
         name: Add sdlc:running
@@ -65,7 +65,7 @@ pipelines:
           ref: "{{ref}}"
           labels: [ sdlc:running ]
         x: 280
-        y: 126
+        y: 238
       - id: intent
         name: Write the intent
         kind: build
@@ -114,7 +114,7 @@ pipelines:
         mode: agent
         workspace: { type: repo, connector: "${github}" }
         x: 621
-        y: 126
+        y: 237
       - id: post
         name: Post the intent
         kind: action
@@ -122,8 +122,8 @@ pipelines:
         connector: ${github}
         tool: comment
         input: { ref: "{{ref}}", body: "<!-- sdlc:intent -->\n{{intent}}" }
-        x: 962
-        y: 126
+        x: 1644
+        y: 137
       - id: set-type
         name: Set the type
         kind: action
@@ -131,7 +131,7 @@ pipelines:
         connector: ${github}
         tool: set_issue_type
         input: { ref: "{{ref}}", type: "{{type}}" }
-        x: 1303
+        x: 1985
         y: 0
       - id: stage
         name: Add stage:intent-ready
@@ -142,7 +142,7 @@ pipelines:
         input:
           ref: "{{ref}}"
           labels: [ stage:intent-ready ]
-        x: 1303
+        x: 1985
         y: 126
       - id: untriage
         name: Remove the starting label
@@ -151,17 +151,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: "${label}" }
-        x: 1303
+        x: 1985
         y: 252
-      - id: unlock
-        name: Remove sdlc:running
-        kind: action
-        description: Removes sdlc:running from the issue so the other SDLC pipelines can pick it up again.
-        connector: ${github}
-        tool: remove_label
-        input: { ref: "{{ref}}", label: sdlc:running }
-        x: 1924
-        y: 126
       - id: make-parts
         name: Open the parts
         kind: action
@@ -170,8 +161,8 @@ pipelines:
         tool: create_issues
         input: { repo: "{{data.repo}}", labels: [ stage:intent-ready ], issues: "{{parts}}" }
         save: { part_refs: refs }
-        x: 621
-        y: 0
+        x: 962
+        y: 289
       - id: link-parts
         name: Make them sub-issues
         kind: action
@@ -179,8 +170,8 @@ pipelines:
         connector: ${github}
         tool: link_issues
         input: { ref: "{{ref}}", relation: child, to: "{{part_refs}}" }
-        x: 962
-        y: -126
+        x: 1303
+        y: 321
       - id: say-split
         name: Say it was split
         kind: action
@@ -190,8 +181,8 @@ pipelines:
         input:
           ref: "{{ref}}"
           body: "<!-- sdlc:split -->\nSplit into separate issues, listed under Sub-issues: each goes through the SDLC pipelines on its own. This issue stays open until every one of them is closed.\n\n{{split_reason}}"
-        x: 1303
-        y: -126
+        x: 1644
+        y: 350
       - id: mark-split
         name: Add sdlc:split
         kind: action
@@ -201,8 +192,8 @@ pipelines:
         input:
           ref: "{{ref}}"
           labels: [ sdlc:split ]
-        x: 1644
-        y: -126
+        x: 1985
+        y: 378
       - id: untriage-split
         name: Remove the starting label
         kind: action
@@ -210,17 +201,17 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: "${label}" }
-        x: 1924
-        y: -126
+        x: 2326
+        y: 302
       - id: unlock-split
         name: Remove sdlc:running
         kind: action
-        description: Removes sdlc:running from the original now it is split, so the lock is gone.
+        description: Removes sdlc:running once the issue is handed on to SDLC 2 or split, so the lock is gone.
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
-        x: 2204
-        y: -126
+        x: 2667
+        y: 226
       - id: fail-label
         name: Needs you
         kind: action
@@ -231,7 +222,7 @@ pipelines:
           ref: "{{ref}}"
           labels: [ sdlc:needs-you ]
         x: 280
-        y: 430
+        y: 587
       - id: fail-ask
         name: Try again?
         kind: ask
@@ -245,7 +236,7 @@ pipelines:
 
           Fix the cause, then choose "try again". "leave it" ends this run and keeps `sdlc:needs-you` on the issue, so no SDLC pipeline takes it until you remove the label.
         x: 560
-        y: 430
+        y: 587
       - id: fail-clear
         name: Remove sdlc:needs-you
         kind: action
@@ -254,13 +245,13 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 840
-        y: 560
+        y: 556
       - id: join
         name: Join
         kind: join
         description: Waits until the issue type is set and its labels are swapped, then hands off so the sdlc:running lock can be removed.
-        x: 1644
-        y: 126
+        x: 2326
+        y: 151
       - id: action
         name: Remove sdlc:running
         kind: action
@@ -268,8 +259,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { text: "", ref: "{{ref}}", label: sdlc:running }
-        x: 840
-        y: 430
+        x: 1120
+        y: 597
     edges:
       - { from: issues, to: lock }
       - { from: lock, output: done, to: intent }
@@ -297,14 +288,13 @@ pipelines:
       - { from: set-type, output: error, to: sub }
       - { from: stage, output: error, to: sub }
       - { from: untriage, output: error, to: sub }
-      - { from: unlock, output: error, to: sub }
       - { from: post, output: done, to: stage }
       - { from: post, output: done, to: untriage }
-      - { from: join, output: done, to: unlock }
       - { from: set-type, output: done, to: join }
       - { from: stage, output: done, to: join }
       - { from: untriage, output: done, to: join }
+      - { from: join, output: done, to: unlock-split }
       - { from: sub, to: fail-label }
     maxItems: 3
     subpipelines:
-      - { id: sub, name: Error Handling, x: 0, y: 430 }
+      - { id: sub, name: Error Handling, x: 0, y: 587 }
