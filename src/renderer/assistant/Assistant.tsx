@@ -269,7 +269,7 @@ type NewEntry = DistOmit<Entry, "id">;
 type PlanLink = { role?: string; ref: string; url?: string; summary?: string; title?: string };
 type Pending =
   | { type: "run"; cmd: string; args: Record<string, unknown>; summary: string }
-  | { type: "cancel"; id: number; title: string; stage: string; pipeline: string; source: string | null; after: CancelChoice["id"]; plan: { undo: PlanLink[]; manual: PlanLink[]; whenCancelled?: { name: string; steps: { name: string }[] } | null } };
+  | { type: "cancel"; id: number; title: string; stage: string; pipeline: string; source: string | null; after: CancelChoice["id"]; plan: { undo: PlanLink[]; manual: PlanLink[]; whenCancelled?: { name: string; steps: { name: string }[] } | null; pipelineGone: boolean } };
 
 const SETTINGS_TABS = SETTINGS_TAB_LIST.map((t) => t.id as string);
 const SCREENS: { name: string; page: PageId; params?: Params }[] = [
@@ -1371,11 +1371,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         const { id } = t;
         const [w, plan] = await Promise.all([
           exec<{ title?: string; stage: string; pipeline: string; origin?: { ref: string; data?: unknown } }>("work.show", { id }),
-          exec<{ undo: PlanLink[]; manual: PlanLink[]; whenCancelled?: { name: string; steps: { name: string }[] } | null }>("work.undo-plan", { id }),
+          exec<{ undo: PlanLink[]; manual: PlanLink[]; whenCancelled?: { name: string; steps: { name: string }[] } | null; pipelineGone?: boolean }>("work.undo-plan", { id }),
         ]);
         const blocked = cancelBlocked(w.stage);
         if (blocked) return note(`#${id} ${blocked}`, undefined, [openWork(id), { label: "Run it again", type: `/run work.run-again id=${id}` }]);
-        return setPending({ type: "cancel", id, title: w.title ?? "", stage: w.stage, pipeline: w.pipeline, source: sourceLabel(w.origin), after: "retry", plan: { undo: plan?.undo ?? [], manual: plan?.manual ?? [], whenCancelled: plan?.whenCancelled ?? null } });
+        return setPending({ type: "cancel", id, title: w.title ?? "", stage: w.stage, pipeline: w.pipeline, source: sourceLabel(w.origin), after: "retry", plan: { undo: plan?.undo ?? [], manual: plan?.manual ?? [], whenCancelled: plan?.whenCancelled ?? null, pipelineGone: !!plan?.pipelineGone } });
       }
       case "run": {
         const r = parseRun(rest);
@@ -1630,18 +1630,24 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
                 <span className="badge">{pending.stage}</span>
               </div>
               {pending.source && <div className="small dim">{pending.source} · {pending.pipeline}</div>}
-              <fieldset className="cancel-choices small" data-testid="assistant-cancel-help">
-                <legend>{CANCEL_QUESTION}</legend>
-                {cancelChoices(pending.pipeline).map((c) => (
-                  <label key={c.id} className={`cancel-choice${pending.after === c.id ? " on" : ""}`}>
-                    <input type="radio" name="as-cancel-after" checked={pending.after === c.id} onChange={() => setPending({ ...pending, after: c.id })} data-testid={`assistant-cancel-${c.id}`} />
-                    <span>
-                      <b>{c.title}</b>
-                      <span className="soft">{c.text}</span>
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
+              {pending.plan.pipelineGone ? (
+                <div className="small warn-text" data-testid="assistant-cancel-pipeline-gone">
+                  Its pipeline, {pending.pipeline}, has been deleted, so nothing will pick it up again. What's listed here is still undone.
+                </div>
+              ) : (
+                <fieldset className="cancel-choices small" data-testid="assistant-cancel-help">
+                  <legend>{CANCEL_QUESTION}</legend>
+                  {cancelChoices(pending.pipeline).map((c) => (
+                    <label key={c.id} className={`cancel-choice${pending.after === c.id ? " on" : ""}`}>
+                      <input type="radio" name="as-cancel-after" checked={pending.after === c.id} onChange={() => setPending({ ...pending, after: c.id })} data-testid={`assistant-cancel-${c.id}`} />
+                      <span>
+                        <b>{c.title}</b>
+                        <span className="soft">{c.text}</span>
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
               {pending.plan.undo.length > 0 && (
                 <>
                   <div className="small">These will be undone:</div>

@@ -390,7 +390,8 @@ question) always comes to Needs you; only a function or script that returns the 
     the branch and says so. `runUndo` is the one place internal and connector undos run (also for
     a late write, where optional undos are skipped);
   - a write whose result returns `undo` hints (the folder connector, keeping the earlier file in
-    `.night-shift/trash`);
+    `.night-shift/trash`; GitHub and Azure DevOps `add_labels`, one `remove_label` per label that
+    wasn't already on the issue or PR);
   - what a module function recorded with `ctx.created`.
 
   A link from a tool with `creates` (not the item's own origin) is marked `made`; `creates.each`
@@ -401,7 +402,21 @@ question) always comes to Needs you; only a function or script that returns the 
   For `UNDONE_GRACE_MS` (15 minutes) after such a cancel, `take` skips a ref an item of the same
   project made and undid (`undoneHere`), without marking it seen.
 
-  Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write that
+  Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write tool
+  call for an item through `Gateway.call` whose tool has no `undo` or `creates` and whose result
+  gives no `undo` key fires `onNoUndo` (a result with `undo: []`, such as `add_labels` when every
+  label was there, doesn't); the engine records it as a link with role `write`, no undo, ref `<tool>
+  <first 16 hex of sha256(input)>` and title `writeTitle(tool, scrub(input))` (no "created"
+  event), so `undoPlan` lists it under `manual`, the cancel writes "Not undone" for it and Links
+  shows it under **Writes Cancel can't undo**. Deleting a pipeline removes only its `config` row:
+  its `graph_versions` stay, so its items' function undos still run, and `projectOf` falls back to
+  the project the newest kept version names (`runs.lastProject`), so connector undos use the
+  project's scoped connection and `cancelMadeFrom` still finds the items made from a ref.
+  `undoPlan.pipelineGone` is true when the item's pipeline config is gone; the Cancel dialog and the
+  `/cancel` card then say so in place of the pick-it-up-again question, and `cancel(id, {again: true})`
+  throws. When the project still can't be known, `cancelMadeFrom` logs that it didn't look for
+  items made from the ref instead of cancelling none silently. When a version the item ran on has no `graph_versions` row,
+  `undoAllNow` logs an error naming the visited steps whose function undo couldn't run. A write that
   lands after the cancel is undone as soon as it's recorded. **Undo again** on the item, or `ns
   work undo-again <id>`, retries failed undo calls.
 

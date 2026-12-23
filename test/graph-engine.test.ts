@@ -29,10 +29,12 @@ let st: {
   blockOnce: boolean;
   rows: { number: number; title: string; age: number }[];
   gate: Promise<void> | null;
+  /** Labels removed by remove_label, as `ref label`. */
+  unlabeled: string[];
 };
 beforeEach(() => {
   makerFails = 0;
-  st = { live: false, msgs: [], replies: [], issues: [], closed: [], prState: "open", ai: () => ({ output: "other", reason: "?" }), failBuild: 0, said: [], runs: [], blockOnce: false, rows: [], gate: null };
+  st = { live: false, msgs: [], replies: [], issues: [], closed: [], prState: "open", ai: () => ({ output: "other", reason: "?" }), failBuild: 0, said: [], runs: [], blockOnce: false, rows: [], gate: null, unlabeled: [] };
 });
 
 const slack = defineConnector({
@@ -65,6 +67,10 @@ const repo = defineConnector({
       { name: "get_pr", access: "read", description: "Reads a PR", input: (z) => z.object({ ref: z.string() }) },
       { name: "list_old", access: "read", description: "Lists old issues" },
       { name: "open_pr", access: "write", description: "Opens a PR (always fails, and says retrying can't help)" },
+      { name: "add_labels", access: "write", description: "Adds labels; its result says how to take them off", input: (z) => z.object({ ref: z.string(), labels: z.array(z.string()) }) },
+      { name: "remove_label", access: "write", description: "Removes a label", input: (z) => z.object({ ref: z.string(), label: z.string() }) },
+      { name: "open_issue", access: "write", description: "Opens an issue other pipelines may take in", input: (z) => z.object({ title: z.string() }), creates: { ref: "{{ref}}" }, undo: { tool: "close_issue", summary: "Close issue" } },
+      { name: "merge", access: "write", description: "Merges a PR (nothing can undo it)", input: (z) => z.object({ ref: z.string() }) },
     ],
     call: async (tool, input: any) => {
       if (tool === "create_issue") {
@@ -79,6 +85,9 @@ const repo = defineConnector({
         return { state: st.prState };
       }
       if (tool === "list_old") return { items: st.rows };
+      if (tool === "open_issue") return { ref: `#${100 + st.issues.push({ ref: "", title: input.title })}`, title: input.title };
+      if (tool === "add_labels") return { ref: input.ref, added: input.labels, undo: input.labels.map((label: string) => ({ tool: "remove_label", input: { ref: input.ref, label }, summary: `Remove label ${label}` })) };
+      if (tool === "remove_label") st.unlabeled.push(`${input.ref} ${input.label}`);
       if (tool === "open_pr") throw Object.assign(new Error("There's nothing to open a pull request for"), { retry: false });
       return {};
     },
@@ -623,6 +632,73 @@ describe("graph engine", () => {
     expect(t.item().stage).toBe("cancelled");
     expect(st.closed).toEqual(["#1"]);
     expect(t.s.listNeeds({ open: true })).toHaveLength(0);
+  });
+
+  it("cancel takes off the labels an action added, and lists a write nothing can undo", async () => {
+    const steps = [
+      { id: "lock", name: "Add running", kind: "action", connector: "repo", tool: "add_labels", input: { ref: "#9", labels: ["running"] } },
+      { id: "merge", name: "Merge", kind: "action", connector: "repo", tool: "merge", input: { ref: "#9" } },
+      { id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] },
+    ];
+    const t = setup({ steps: steps as never, edges: [{ from: "in", to: "lock" }, { from: "lock", output: "done", to: "merge" }, { from: "merge", output: "done", to: "hold" }] });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    const id = t.item().id;
+    const plan = t.e.undoPlan(id);
+    expect(plan.undo.map((u) => u.summary)).toEqual(["Remove label running"]);
+    expect(plan.manual.map((m) => m.title)).toEqual(["merge #9"]);
+    expect(plan.pipelineGone).toBe(false);
+    t.e.cancel(id);
+    await t.e.idle();
+    expect(st.unlabeled).toEqual(["#9 running"]);
+    const texts = t.s.timeline(id).map((x: { text: string }) => x.text);
+    expect(texts).toContain("Undone: Remove label running");
+    expect(texts).toContain("Not undone (no way to reverse it): merge #9");
+    // The link keeps a short ref, not the call's input.
+    expect(t.s.view(t.s.work(id)!).links.find((l) => l.role === "write")!.ref).toMatch(/^merge [0-9a-f]{16}$/);
+  });
+
+  it("a write whose result says there's nothing to undo isn't listed as not undone", async () => {
+    const steps = [
+      { id: "lock", name: "Add nothing", kind: "action", connector: "repo", tool: "add_labels", input: { ref: "#9", labels: [] } },
+      { id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] },
+    ];
+    const t = setup({ steps: steps as never, edges: [{ from: "in", to: "lock" }, { from: "lock", output: "done", to: "hold" }] });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    expect(t.e.undoPlan(t.item().id)).toMatchObject({ undo: [], manual: [] });
+  });
+
+  it("cancelling an item whose pipeline was deleted still undoes it, and says what it couldn't do", async () => {
+    const steps = [
+      { id: "mk", name: "Make", kind: "action", connector: "repo", tool: "open_issue", input: { title: "{{title}}" } },
+      { id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] },
+    ];
+    const t = setup({ steps: steps as never, edges: [{ from: "in", to: "mk" }, { from: "mk", output: "done", to: "hold" }] });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    const id = t.item().id;
+    // Deleting a pipeline keeps its versions, so its steps can still be undone.
+    t.s.deleteConfig("pipeline", "p");
+    expect(t.e.undoPlan(id).pipelineGone).toBe(true);
+    t.e.cancel(id);
+    await t.e.idle();
+    expect(st.closed).toEqual(["#101"]);
+    const texts = t.s.timeline(id).map((x: { text: string }) => x.text);
+    expect(texts.some((x: string) => x.startsWith("Didn't look for items that came from #101: its pipeline, p, was deleted and its project isn't known"))).toBe(true);
+  });
+
+  it("cancel says so when the version an item ran on is no longer kept", async () => {
+    const steps = [{ id: "hold", name: "Hold", kind: "ask", question: "ok?", outputs: ["yes"] }];
+    const t = setup({ steps: steps as never, edges: [{ from: "in", to: "hold" }] });
+    st.msgs = [msg("1", "x")];
+    await t.settle();
+    const id = t.item().id;
+    t.db.prepare("DELETE FROM graph_versions WHERE pipeline = 'p'").run();
+    t.e.cancel(id);
+    await t.e.idle();
+    const err = t.s.timeline(id).find((x: { kind: string }) => x.kind === "error") as { text: string } | undefined;
+    expect(err?.text).toMatch(/^Couldn't undo the steps' own work: version \d+ of p is no longer kept \(steps hold\)/);
   });
 
   it("a cancelled item isn't picked up again; cancel with again runs it anew on the current pipeline", async () => {

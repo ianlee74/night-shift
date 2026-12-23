@@ -109,7 +109,9 @@ secrets. Settings and the setup wizard both follow them.
   be undone; that undo must do no harm if the change was never made. A tool that returns the thing already
   there (`existing: true`) gives `creates.key` (what tells one from another, `{{repo}} {{head}}`) and
   returns `created_at`, so one made by a try with no answer is known as the item's own. The folder connector returns
-  a hint for every write. A module whose `creates.ref` and `undo.input` contain no `{{` is read the
+  a hint for every write; GitHub's `add_labels` returns one `remove_label` per label it added. A
+  write with neither (no `undo`, no `creates`, no hint in its result) is listed on the item as not
+  undone, so the owner knows to check it by hand. A module whose `creates.ref` and `undo.input` contain no `{{` is read the
   old single-brace way (`{ref}`), so modules written before file format 3 keep working.
 
 ### Messages to the owner

@@ -111,7 +111,7 @@ describe("Azure DevOps connector tools", () => {
     await impl.call("delete_comment", { ref: "Game#7", id: c.id });
     expect(f.items.find((w) => w.id === 7)!.comments).toEqual([]);
 
-    await impl.call("add_labels", { ref: "Game#7", labels: ["triaged", "bug"] });
+    expect(await impl.call("add_labels", { ref: "Game#7", labels: ["triaged", "bug"] })).toMatchObject({ undo: [{ tool: "remove_label", input: { ref: "Game#7", label: "triaged" } }] });
     expect(f.items.find((w) => w.id === 7)!.tags).toEqual(["bug", "triaged"]);
     expect(await impl.call("remove_label", { ref: "Game#7", label: "bug" })).toMatchObject({ removed: "bug" });
     expect(await impl.call("assign", { ref: "Game#7" })).toMatchObject({ undo: { tool: "unassign", input: { ref: "Game#7", logins: ["bot@example.com"] } } });

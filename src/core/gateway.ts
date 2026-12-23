@@ -128,6 +128,11 @@ export class Gateway {
   onUndo?: (workId: number, connector: string, tool: string, hints: UndoHint[]) => void;
 
   /**
+   * Told when a write for a work item went through and nothing says how to reverse it: the tool has no
+   * `undo` or `creates`, and its result gave no `undo`. Cancel lists it as not undone.
+   */
+  onNoUndo?: (workId: number, connector: string, tool: string, input: unknown) => void;
+  /**
    * Told just before a write that can be undone changes something. What it returns is told how that
    * ended; `lost` means nobody knows whether it happened.
    */
@@ -299,21 +304,24 @@ ${pipeline}` : id);
       for (const f of settle) f(lost);
       throw e;
     });
-    if (t.access === "write" && p.workId !== undefined && r && typeof r === "object" && "undo" in r) {
-      const { undo, ...rest } = r as { undo: unknown };
-      const hints = (Array.isArray(undo) ? undo : [undo]).filter((h): h is UndoHint => !!h && typeof (h as UndoHint).tool === "string" && typeof (h as UndoHint).summary === "string");
-      if (hints.length) {
-        try {
-          this.onUndo?.(p.workId, connector, tool, hints);
-        } catch (e) {
-          this.log(`couldn't record how to undo ${connector}.${tool}: ${(e as Error).message}`);
-        }
-      }
-      for (const f of settle) f(false);
-      return rest;
-    }
     for (const f of settle) f(false);
-    return r;
+    if (t.access !== "write" || p.workId === undefined) return r;
+    let hints: UndoHint[] = [];
+    let rest = r;
+    // A result with `undo` said how to reverse itself, even when that's nothing (labels that were all there already).
+    const said = !!r && typeof r === "object" && "undo" in r;
+    if (said) {
+      const { undo, ...others } = r as { undo: unknown };
+      rest = others;
+      hints = (Array.isArray(undo) ? undo : [undo]).filter((h): h is UndoHint => !!h && typeof (h as UndoHint).tool === "string" && typeof (h as UndoHint).summary === "string");
+    }
+    try {
+      if (hints.length) this.onUndo?.(p.workId, connector, tool, hints);
+      else if (!said && !t.undo && !t.creates) this.onNoUndo?.(p.workId, connector, tool, parsed);
+    } catch (e) {
+      this.log(`couldn't record how to undo ${connector}.${tool}: ${(e as Error).message}`);
+    }
+    return rest;
   }
 
   /**

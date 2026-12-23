@@ -118,6 +118,8 @@ export const bodyField = (type: string, fields: Record<string, unknown>) => (typ
 const FAILED_MERGE = ["rejectedByPolicy", "conflicts", "failure"];
 
 const identity = (v: any): string => (v && typeof v === "object" ? (v.uniqueName ?? v.displayName ?? "") : typeof v === "string" ? (/<([^>]+)>/.exec(v)?.[1] ?? v) : "");
+/** How to take labels add_labels put on back off, when the item is cancelled. */
+const labelUndo = (ref: string, labels: string[]) => labels.map((label) => ({ tool: "remove_label", input: { ref, label }, summary: `Remove label ${label} from ${ref}` }));
 const branchOf = (ref: string | undefined) => (ref ?? "").replace(/^refs\/heads\//, "");
 const enc = encodeURIComponent;
 
@@ -806,8 +808,10 @@ export default defineConnector({
               const { repo, number } = prRef(a.ref);
               const p = await getPR(repo, number);
               if (tool === "add_labels") {
-                for (const l of labels) if (!p.labels.some((x) => x.toLowerCase() === l.toLowerCase())) await req("POST", `${repoPath(repo)}/pullRequests/${number}/labels`, { name: l });
-                return { ref: prRefOf(repo, number), added: labels };
+                const fresh = labels.filter((l) => !p.labels.some((x) => x.toLowerCase() === l.toLowerCase()));
+                for (const u of labelUndo(prRefOf(repo, number), fresh)) cctx?.willUndo?.(u);
+                for (const l of fresh) await req("POST", `${repoPath(repo)}/pullRequests/${number}/labels`, { name: l });
+                return { ref: prRefOf(repo, number), added: labels, undo: labelUndo(prRefOf(repo, number), fresh) };
               }
               const had = p.labels.some((x) => x.toLowerCase() === a.label.toLowerCase());
               if (had) await req("DELETE", `${repoPath(repo)}/pullRequests/${number}/labels/${enc(a.label)}`);
@@ -816,9 +820,11 @@ export default defineConnector({
             const w = await getWI(wiId(a.ref));
             const has = (l: string) => w.tags.some((x) => x.toLowerCase() === l.toLowerCase());
             if (tool === "add_labels") {
-              const next = [...w.tags, ...labels.filter((l) => !has(l))];
+              const fresh = labels.filter((l) => !has(l));
+              for (const u of labelUndo(wiRef(w), fresh)) cctx?.willUndo?.(u);
+              const next = [...w.tags, ...fresh];
               if (next.length !== w.tags.length) await patchWI(w.id, [{ op: "add", path: "/fields/System.Tags", value: next.join("; ") }]);
-              return { ref: wiRef(w), added: labels };
+              return { ref: wiRef(w), added: labels, undo: labelUndo(wiRef(w), fresh) };
             }
             const had = has(a.label);
             if (had) await patchWI(w.id, [{ op: "add", path: "/fields/System.Tags", value: w.tags.filter((x) => x.toLowerCase() !== a.label.toLowerCase()).join("; ") }]);

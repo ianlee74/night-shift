@@ -373,8 +373,10 @@ shows **Let it go on**.
   pipeline the item runs anyway, since a paused pipeline lets its items finish.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
-  posted, takes off the assignees it added, restores files it changed. The dialog lists what will be undone and what can't be (a
-  merged pull request, a sent email) so you can check those yourself. When it opened an issue or pull
+  posted, takes off the labels and assignees it added (not ones that were already there), restores
+  files it changed. The dialog lists what will be undone and what can't be (a merged pull request, a
+  sent email, a label it removed, any other write its tool can't reverse) so you can check those
+  yourself; the item's timeline lists them too, as **Not undone**. When it opened an issue or pull
   request that another pipeline of the project took in (an issue split into parts, say), cancelling
   it also cancels those items, each with its own undo, so it goes on down the chain: the issue is
   closed first, then its items are cancelled, and the cancel waits for their undo. Items that are
@@ -411,7 +413,12 @@ shows **Let it go on**.
   shows them folded away, with a **Revert them** box. Ticked, Night Shift pushes a revert commit for each
   of them (newest first, never forcing); merge commits are left alone, and a revert that conflicts
   with later commits is noted on the timeline for you to do by hand. `ns work cancel 42 --revert`
-  does the same.
+  does the same. An item whose pipeline was deleted can still be cancelled and undone: a deleted
+  pipeline's versions are kept, and the last one says which project it belonged to, so items other
+  pipelines took in from what it made are cancelled with it as usual. The dialog and the `/cancel`
+  card say its pipeline has been deleted instead of asking **Should Night Shift pick it up again
+  later?** (nothing can pick it up), and `ns work cancel --again` is refused. If the version it ran on is no longer kept at all, the timeline
+  names the steps whose own undo couldn't run, for you to check by hand.
 - **Run again:** (refused while the pipeline, Night Shift or its project is paused) on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
@@ -442,7 +449,8 @@ shows **Let it go on**.
   was chosen, the total cost, and the transcripts of its agent runs (**Full transcript** shows every
   line).
 - **Links:** where it came from, what Night Shift made for it (pull requests, issues, comments,
-  files), the **Writes kept for undo**, its folder and its AI sessions.
+  files), the **Writes kept for undo**, the **Writes Cancel can't undo** (a label it removed, a pull
+  request it merged), its folder and its AI sessions.
 - **Raw:** the whole record.
 
 Full step logs are kept for the days set in Settings → App; after that a step run shows that its
@@ -929,7 +937,7 @@ none), Running or Stopped, the **Live** and **Edit** modes,
 **Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
-**Delete…** (the pipeline goes; its items and their history stay in Work, and unfinished ones wait: cancel those you don't need. A file with a deleted pipeline's id can be imported again, but not into another project while it has unfinished items). In Live, a strip of totals sits under the bar (see [Live](#live)).
+**Delete…** (the pipeline goes; its items and their history stay in Work, and unfinished ones wait: cancel those you don't need (they're still undone: see **Cancel…** under [Work](#work)). A file with a deleted pipeline's id can be imported again, but not into another project while it has unfinished items). In Live, a strip of totals sits under the bar (see [Live](#live)).
 While you edit, the project shown is the one picked in the **Project** field, even before you
 save.
 
@@ -1868,10 +1876,11 @@ An action leaves by `done` (Mark blocked: by `blocked` or `not blocked`). **Rule
 `created` or `similar exists`); list those under **Outputs**.
 
 What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
-a pull request closed, a comment deleted, a Slack reply or reaction removed, a Freshdesk note removed, a pushed
+a pull request closed, a comment deleted, a label it added taken off, a Slack reply or reaction removed, a Freshdesk note removed, a pushed
 branch deleted, a folder write restored). That includes a change whose answer never came back, or that
 Night Shift was stopped in the middle of: an edit, an assignment, a pull request, a pushed branch.
-What can't be undone (a sent email) is listed.
+What can't be undone (a sent email, a merged pull request, a label removed) is listed in the Cancel
+dialog and, after the cancel, on the timeline as **Not undone**.
 
 **Notices are actions.** To tell a channel or a person something, add an action that calls a
 `send` tool: `discord`, `email` (to the connector's fixed recipients), `slack` (its `channel`, picked from the same channel list as a Slack trigger's **Channels**, or

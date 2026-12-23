@@ -21,6 +21,8 @@ import "./work.css";
  */
 
 const RECORD_ROLES = new Set(["change", "comment", "note", "reaction", "closed"]);
+/** Writes nothing can reverse (a label removed, a PR merged), listed so you know to check them. */
+const UNDOABLE_NOT = "write";
 
 /** The other items with the same source reference (one GitHub issue's items across pipelines), oldest first. */
 function SameRef({ id, originRef, pipelines, onOpen }: { id: number; originRef: string; pipelines: PipelineLite[]; onOpen(id: number): void }) {
@@ -527,9 +529,10 @@ function Steps({ steps }: { steps: Step[] }) {
 function LinksPanel({ w, sessions }: { w: Detail; sessions: string[] }) {
   const act = useAction();
   // Places (ticket, issue, PR, thread) first; single writes kept for undo (a comment, a file change) after.
-  const chain = w.links.filter((l) => !RECORD_ROLES.has(l.role ?? ""));
+  const chain = w.links.filter((l) => !RECORD_ROLES.has(l.role ?? "") && l.role !== UNDOABLE_NOT);
   const ordered = [...chain.filter((l) => l.role === "origin"), ...chain.filter((l) => l.role !== "origin")];
   const records = w.links.filter((l) => RECORD_ROLES.has(l.role ?? ""));
+  const kept = w.links.filter((l) => l.role === UNDOABLE_NOT);
   const allSessions = [...new Set([...sessions, ...w.ai.map((c) => c.session_id).filter((s): s is string => !!s), ...(w.ask?.session ? [w.ask.session] : [])])];
   const originShown = ordered.some((l) => l.role === "origin");
   const row = (l: Detail["links"][number], i: number) => (
@@ -577,7 +580,13 @@ function LinksPanel({ w, sessions }: { w: Detail; sessions: string[] }) {
           <ul className="wk-links">{records.map(row)}</ul>
         </>
       )}
-      {!ordered.length && !records.length && !w.origin?.connector && <p className="dim small">Nothing is linked to this item.</p>}
+      {kept.length > 0 && (
+        <>
+          <div className="wk-cap">Writes Cancel can't undo</div>
+          <ul className="wk-links">{kept.map(row)}</ul>
+        </>
+      )}
+      {!ordered.length && !records.length && !kept.length && !w.origin?.connector && <p className="dim small">Nothing is linked to this item.</p>}
       {w.ask?.dir && (
         <>
           <div className="wk-cap">Folder</div>
@@ -727,6 +736,7 @@ function RetryFromDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; o
 function CancelDialog({ w, pipelineName, onClose, onDone }: { w: Detail; pipelineName: string; onClose(): void; onDone(): void }) {
   const act = useAction();
   const plan = useCall<{
+    pipelineGone?: boolean;
     undo: { role?: string; ref: string; url?: string; summary: string }[];
     manual: { role?: string; ref: string; url?: string; title?: string }[];
     optional?: { role?: string; ref: string; url?: string; summary: string }[];
@@ -752,18 +762,24 @@ function CancelDialog({ w, pipelineName, onClose, onDone }: { w: Detail; pipelin
         <p className="dim small cancel-sub" data-testid="cancel-source">
           {[source, w.title, pipelineName].filter(Boolean).join(" · ")}
         </p>
-        <fieldset className="cancel-choices" data-testid="cancel-help">
-          <legend>{CANCEL_QUESTION}</legend>
-          {cancelChoices(pipelineName).map((c) => (
-            <label key={c.id} className={`cancel-choice${after === c.id ? " on" : ""}`} data-testid={`cancel-${c.id}`}>
-              <input type="radio" name="cancel-after" checked={after === c.id} onChange={() => setAfter(c.id)} />
-              <span>
-                <b>{c.title}</b>
-                <span className="small soft">{c.text}</span>
-              </span>
-            </label>
-          ))}
-        </fieldset>
+        {p?.pipelineGone ? (
+          <p className="warn-text" data-testid="cancel-pipeline-gone">
+            Its pipeline, {pipelineName}, has been deleted, so nothing will pick it up again. What's listed here is still undone.
+          </p>
+        ) : (
+          <fieldset className="cancel-choices" data-testid="cancel-help">
+            <legend>{CANCEL_QUESTION}</legend>
+            {cancelChoices(pipelineName).map((c) => (
+              <label key={c.id} className={`cancel-choice${after === c.id ? " on" : ""}`} data-testid={`cancel-${c.id}`}>
+                <input type="radio" name="cancel-after" checked={after === c.id} onChange={() => setAfter(c.id)} />
+                <span>
+                  <b>{c.title}</b>
+                  <span className="small soft">{c.text}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
         {!p ? (
           <Loading />
         ) : (

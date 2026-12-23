@@ -122,6 +122,18 @@ export interface OwnerSettings {
 /** `work.force`: 1 runs the item even when its pipeline is stopped or paused (test items, start now). */
 const FORCE = 1;
 const LIVE = ["ready", "running", "paused", "needs_you", "joined"];
+/** How a write nothing can undo reads on the item: the tool, the thing it wrote to, then its other inputs, short. */
+export function writeTitle(tool: string, input: unknown): string {
+  const x = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const where = typeof x.ref === "string" ? x.ref : typeof x.repo === "string" ? x.repo : "";
+  const rest = Object.entries(x)
+    .filter(([k, v]) => k !== "ref" && !(where && k === "repo") && v != null && (typeof v !== "object" || Array.isArray(v)))
+    .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+    .join("; ");
+  const text = [tool, where, rest && `(${rest})`].filter(Boolean).join(" ");
+  return text.length > 160 ? `${text.slice(0, 157)}...` : text;
+}
+
 /** The undo that reverts commits an item pushed to a shared branch: done by Night Shift itself, not a connector tool. */
 const REVERT_PUSHED = "night-shift:revert-pushed";
 /** The undo that deletes a shared branch its item made, only while the remote head is still that item's last push. */
@@ -271,6 +283,12 @@ export class Engine {
     this.gateway.onUndo = (workId, connector, _tool, hints) => {
       if (this.afterCancel.has(workId)) return;
       for (const h of hints) this.recordCreated(workId, { connector, ref: `${h.tool} ${JSON.stringify(h.input)}`, title: h.summary, role: "change", created: true, undo: { tool: h.tool, input: h.input, summary: h.summary } });
+    };
+    // Writes nothing says how to reverse (a label removed, a PR merged): kept as links with no undo, so Cancel lists them as not undone.
+    this.gateway.onNoUndo = (workId, connector, tool, input) => {
+      // The ref only tells one write from another (the same call twice stays one link): short, and no input text kept whole.
+      const ref = `${tool} ${createHash("sha256").update(JSON.stringify(input ?? {})).digest("hex").slice(0, 16)}`;
+      this.store.addLink(workId, { connector, ref, title: writeTitle(tool, scrub(input)), role: "write", created: true });
     };
     this.gateway.onWriting = (workId, connector, hint) => {
       if (this.afterCancel.has(workId)) return () => {};
@@ -593,7 +611,9 @@ export class Engine {
 
   /** The project a pipeline belongs to, if any. */
   projectOf(pipeline: string): ProjectConfig | undefined {
-    const pid = this.store.getConfig("pipeline", pipeline)?.project;
+    const live = this.store.getConfig("pipeline", pipeline);
+    // A deleted pipeline's items still cancel and undo in its project: its last kept version says which.
+    const pid = live ? live.project : this.runs.lastProject(pipeline);
     return pid ? this.store.getConfig("project", pid) : undefined;
   }
 
@@ -4070,6 +4090,7 @@ ${shape}`,
     if (w.stage === "done" || w.stage === "cancelled") throw new Error(`It's already ${w.stage}`);
     if ([o.again, o.retry, o.never].filter(Boolean).length > 1) throw new Error("Choose one of again, retry and never");
     if (o.again) {
+      if (!this.store.getConfig("pipeline", w.pipeline)) throw new Error(`Its pipeline, ${w.pipeline}, was deleted, so it can't run again`);
       const hold = this.holdOf(this.store.getConfig("pipeline", w.pipeline));
       if (hold) throw new Error(this.holdMessage(hold));
     }
@@ -4215,8 +4236,11 @@ ${shape}`,
 
   /** What cancelling would undo, and what it can't. */
   undoPlan(id: number) {
-    const links = this.store.view(this.mustWork(id)).links;
+    const w = this.mustWork(id);
+    const links = this.store.view(w).links;
     return {
+      /** Its pipeline was deleted: what's listed is still undone, but items other pipelines took in from what it made can't be found. */
+      pipelineGone: !this.store.getConfig("pipeline", w.pipeline),
       undo: links.filter((l) => l.created && l.undo && !l.undo.optional && !l.undone).map((l) => ({ role: l.role, ref: l.ref, url: l.url, summary: l.undo!.summary })),
       manual: links.filter((l) => l.created && !l.undo).map((l) => ({ role: l.role, ref: l.ref, url: l.url, title: l.title })),
       /** Undone only when you ask (cancel with revert): commits it pushed to a branch it shares with other items. */
@@ -4258,6 +4282,10 @@ ${shape}`,
    * undo has finished. Done items are kept, and said so.
    */
   private async cancelMadeFrom(w: WorkRow, l: Link) {
+    if (!this.projectOf(w.pipeline)) {
+      if (!this.store.getConfig("pipeline", w.pipeline)) this.store.event(w.id, "undo", `Didn't look for items that came from ${l.ref}: its pipeline, ${w.pipeline}, was deleted and its project isn't known. Cancel them yourself if there are any.`);
+      return;
+    }
     const waits: Promise<unknown>[] = [];
     for (const x of this.itemsFrom(w, l.ref)) {
       if (x.stage === "done") {
@@ -4305,12 +4333,25 @@ ${shape}`,
       versions.sort((a, b) => b - a);
       const seen = new Set<string>();
       const all: Step[] = [];
+      const missing: number[] = [];
       for (const v of versions) {
         const raw = this.runs.graphAt(w.pipeline, v);
-        if (!raw) continue;
+        if (!raw) {
+          missing.push(v);
+          continue;
+        }
         const steps: Step[] = [];
         for (const s of normalize(raw).steps) if (!seen.has(s.id)) (seen.add(s.id), steps.push(s));
         all.push(...steps.reverse());
+      }
+      if (missing.length) {
+        // Without the version's graph there's no telling which of its steps had a function with an undo.
+        const ran = Object.keys(this.runs.visits(w)).filter((sid) => !seen.has(sid));
+        this.store.event(
+          id,
+          "error",
+          `Couldn't undo the steps' own work: version ${missing.join(", ")} of ${w.pipeline} ${missing.length === 1 ? "is" : "are"} no longer kept${ran.length ? ` (steps ${ran.join(", ")})` : ""}. Check what they did and reverse it yourself.`,
+        );
       }
       for (const s of all) {
         const fn = s.function ? this.d.registry.functions.get(s.function) : s.code?.module ? this.d.registry.functions.get(s.code.module) : undefined;
@@ -4332,7 +4373,7 @@ ${shape}`,
       const l = links[i]!;
       if (!l.created || l.undone) continue;
       if (!l.undo) {
-        if (!linksOnly) this.store.event(id, "undo", `Not undone (no way to reverse it): ${l.role ?? "link"} ${l.title ?? l.ref}${l.url ? ` ${l.url}` : ""}`);
+        if (!linksOnly) this.store.event(id, "undo", `Not undone (no way to reverse it): ${l.role === "write" ? "" : `${l.role ?? "link"} `}${l.title ?? l.ref}${l.url ? ` ${l.url}` : ""}`);
         continue;
       }
       if (l.undo.optional && !optional) {
