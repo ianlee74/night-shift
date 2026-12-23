@@ -74,3 +74,12 @@ export function trimDiff(lines: DiffLine[], context = 3): (DiffLine | { skipped:
   if (gap) out.push({ skipped: gap });
   return out;
 }
+
+/** The next choice without a pick after `at`, going round; `at` itself when all are decided. */
+export function nextOpen(choices: { id: string }[], picks: Record<string, unknown>, at: number): number {
+  for (let k = 1; k <= choices.length; k++) {
+    const i = (at + k) % choices.length;
+    if (!picks[choices[i]!.id]) return i;
+  }
+  return at;
+}

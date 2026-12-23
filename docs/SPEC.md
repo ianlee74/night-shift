@@ -858,10 +858,20 @@ without an origin, a recognized sample at version 2 or more (`upgrade: false`); 
 stores the version in the setting `samples.dismissedUpdates`. `pipeline.upgrade` (`planUpgrade`) refills
 the sample from the stored answers plus the owner's (`fillSample` with `keep`: the pipeline keeps its id,
 the sample's own connections keep theirs), merges it into the pipeline (id, name, project and running are
-kept; the rest is the sample's), and saves all the pipelines asked for in one transaction as a build with
-source `upgrade`, Not reviewed. A dry run returns the before and after YAML, `edited` (the graph differs
-from the newest import or upgrade build at the same version), the questions to answer and the problems;
-`example.add --from` is New from latest. Tests: `sample-versions`, `sample-origin`, `sample-upgrade`,
+kept), and saves all the pipelines asked for in one transaction as a build with
+source `upgrade`, Not reviewed. The merge is three-way (`mergeUpgrade`, `src/core/upgrade-merge.ts`, pure):
+the untouched sample the pipeline was made from, the pipeline now, and the new version. What only the sample
+changed is taken. Each place the owner changed is an `UpgradeChoice` (`src/shared/upgrade.ts`): one per box
+setting, per entry of `tools`, `skills` and `grants`, per rewired output, and per connected set of added or
+removed boxes with their lines. Positions and descriptions don't count. `choices` (`{pipelineId: {choiceId or
+all: "mine" | "sample"}}`) answers them; a dry run draws an open one as kept, and an apply with one open saves
+nothing. The untouched sample is kept in `graph_versions.sample_base` on each build made from a sample (the
+build itself can hold kept edits, so it can't be the base of the next upgrade): NULL is a build from before,
+which is its own base; `''` is a file import, whose base isn't known, so every difference is a choice
+(`baseKnown: false`). A copy takes its original's base. A dry run returns the before and after YAML, the
+`choices`, `notes` (lines that can't be kept), `edited` (there are choices), the questions to answer and the
+problems;
+`example.add --from` is New from latest. Tests: `sample-versions`, `sample-origin`, `sample-upgrade`, `upgrade-merge`,
 `sample-update-notice`.
 `example.list` returns each sample's `codeHost` (`SampleCodeHostNeed[]`: `kind`, `name`, `connection`,
 `description`, `usedBy`, `setting?`), worked out once per sample by `sampleRequirements`

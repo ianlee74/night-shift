@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { setSamplesForTest } from "../src/core/samples.js";
+import { parseSample, setSamplesForTest } from "../src/core/samples.js";
 import { disposeHarness } from "./helpers/e2e-harness.js";
 import { nextVersions, sampleHost } from "./helpers/sample-host.js";
 import { diffPipelines, pipelineOf } from "../src/renderer/pages/pipeline/upgrade-diff.js";
@@ -191,6 +191,71 @@ describe("pipeline.upgrade", () => {
     setSamplesForTest(v2());
     await expect(t.call("pipeline.upgrade", { ids: ["folder-summarizer"] })).rejects.toThrow(/New from latest/);
     expect((await t.call("pipeline.overview")).find((x: any) => x.id === "folder-summarizer").update).toMatchObject({ from: null, upgrade: false });
+  });
+});
+
+describe("your own changes in an upgrade", () => {
+  const ID = "folder-summarizer";
+  /** Adds a tool and a prompt of the owner's to the first AI step; returns its id. */
+  async function change(t: Awaited<ReturnType<typeof added>>, id = ID) {
+    const p = t.s.getConfig("pipeline", id)!;
+    const step = p.steps.find((x) => x.prompt?.includes("bullet points"))!;
+    await t.call("pipeline.put", { config: { ...p, steps: p.steps.map((x) => (x.id === step.id ? { ...x, tools: ["WebFetch"], prompt: "My own prompt" } : x)) } });
+    return step.id;
+  }
+  const v3 = () => v2().map((s) => (s.id === ID ? { ...parseSample(s.id, s.yaml.replace("three bullet points", "two bullet points").replace(/^ {2}version: \d+$/m, `  version: ${s.version + 1}`)), docs: s.docs } : s));
+  const stepOf = (t: Awaited<ReturnType<typeof added>>, step: string, id = ID) => t.s.getConfig("pipeline", id)!.steps.find((x) => x.id === step)!;
+
+  it("lists each one, and saves nothing for the whole set until all are decided", async () => {
+    const t = await added();
+    const step = await change(t);
+    setSamplesForTest(v2());
+    const dry = (await t.call("pipeline.upgrade", { ids: [ID], dryRun: true })).pipelines[0];
+    expect(dry).toMatchObject({ edited: true, baseKnown: true });
+    expect(dry.choices.map((c: any) => [c.id, c.sampleChanged])).toEqual(expect.arrayContaining([[`step:${step}:tools`, false], [`step:${step}:prompt`, true]]));
+    const intent = t.s.getConfig("pipeline", "sdlc-intent");
+    await expect(t.call("pipeline.upgrade", { ids: ["sdlc-intent", ID], choices: { [ID]: { [`step:${step}:tools`]: "mine" } } })).rejects.toThrow(/Nothing was changed.*prompt/);
+    expect(t.s.getConfig("pipeline", "sdlc-intent")).toEqual(intent);
+  });
+
+  it("keeps a tool and takes the sample's better prompt, and the tool is still yours at the next upgrade", async () => {
+    const t = await added();
+    const step = await change(t);
+    setSamplesForTest(v2());
+    await t.call("pipeline.upgrade", { ids: [ID], choices: { [ID]: { [`step:${step}:tools`]: "mine", [`step:${step}:prompt`]: "sample" } } });
+    expect(stepOf(t, step)).toMatchObject({ tools: ["WebFetch"], prompt: expect.stringContaining("three bullet points") });
+    setSamplesForTest(v3());
+    const dry = (await t.call("pipeline.upgrade", { ids: [ID], dryRun: true })).pipelines[0];
+    expect(dry.choices.map((c: any) => c.id)).toEqual([`step:${step}:tools`]);
+    await t.call("pipeline.upgrade", { ids: [ID], choices: { [ID]: { all: "mine" } } });
+    expect(stepOf(t, step)).toMatchObject({ tools: ["WebFetch"], prompt: expect.stringContaining("two bullet points") });
+  });
+
+  it("rolling back an upgrade that kept a change offers the same choices again", async () => {
+    const t = await added();
+    await change(t);
+    setSamplesForTest(v2());
+    const plan = async () => (await t.call("pipeline.upgrade", { ids: [ID], dryRun: true })).pipelines[0];
+    const first = await plan();
+    const before = (await builds(t, ID))[0]!.version;
+    await t.call("pipeline.upgrade", { ids: [ID], choices: { [ID]: { all: "mine" } } });
+    await t.call("pipeline.restore", { id: ID, version: before });
+    expect(await plan()).toMatchObject({ baseKnown: true, choices: first.choices });
+  });
+
+  it("a copy's changes are measured against the original's sample; an imported file's differences are all listed", async () => {
+    const t = await added();
+    const step = await change(t);
+    const copy = await t.call("pipeline.copy", { id: ID, project: "p" });
+    const { yaml } = await t.call("pipeline.export", { id: ID });
+    setSamplesForTest(v2());
+    const c = (await t.call("pipeline.upgrade", { ids: [copy.id], dryRun: true })).pipelines[0];
+    expect(c.baseKnown).toBe(true);
+    expect(c.choices.map((x: any) => x.id).sort()).toEqual([`step:${step}:prompt`, `step:${step}:tools`]);
+    await t.call("pipeline.import", { yaml: yaml.replace(/id: folder-summarizer$/m, "id: from-file"), project: "p" });
+    const f = (await t.call("pipeline.upgrade", { ids: ["from-file"], answers: { "from-file": { folder: t.watched } }, dryRun: true })).pipelines[0];
+    expect(f.baseKnown).toBe(false);
+    expect(f.choices.map((x: any) => x.id)).toEqual(expect.arrayContaining([`step:${step}:prompt`, `step:${step}:tools`]));
   });
 });
 

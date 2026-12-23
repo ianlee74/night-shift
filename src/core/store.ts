@@ -252,6 +252,11 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `
   ALTER TABLE needs ADD COLUMN source TEXT;
   `,
+  // 20: the untouched sample behind a build made from one, for the next upgrade to compare with (the
+  // build itself can hold the owner's kept edits). JSON; '': not known; NULL: a build from before this.
+  `
+  ALTER TABLE graph_versions ADD COLUMN sample_base TEXT;
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */

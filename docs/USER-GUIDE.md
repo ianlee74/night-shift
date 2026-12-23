@@ -836,12 +836,31 @@ When a newer version of that sample comes with an update of Night Shift:
    **The YAML differences** opens the line-by-line difference of the pipeline's YAML (the same look as
    **Versions…** → **View**). **Cancel** leaves everything as it was.
 2. It **keeps** the pipeline's id, name, project, whether it is running (Started or Stopped) and its
-   connections. It
-   **replaces** everything else with the sample's new version: description, triggers, steps, lines,
-   retries, limits, requirements and box positions. Your own edits to those are replaced too.
-3. A warning says "You've changed this pipeline since it was made from the sample" when you have
-   (moving boxes and writing descriptions don't count). The changes stay in **Versions…**, where you
-   can restore them. To keep both, use **New from latest instead**.
+   connections. What only the sample changed is updated to its new version: triggers, steps, lines,
+   retries, limits and requirements. Descriptions and box positions are the
+   sample's too (steps you added and keep have their own).
+3. **Your changes** appears when you have changed the pipeline since it was made from the sample
+   (moving boxes and writing descriptions don't count). It goes through your changes one at a time:
+   - Each shows the **Original sample**, **Yours** and the **New version**; a long text, such as a
+     prompt, shows as a line-by-line difference from yours to the new version's. "The new version
+     changes this too" marks a place where the sample may have improved what you changed.
+   - Press **Keep mine** or **Use the sample's**; it moves on to the next one not decided. **Back**,
+     **Next** and the list below go to any of them, and you can change your mind.
+     **Keep mine for the rest** and **Use the sample's for the rest** decide all that are left.
+   - Each setting of a step is a change of its own (its prompt, its model, its settings), and so is each
+     tool, skill and permission to read you added or removed: you can keep a tool you added and still
+     take the sample's better prompt. The exception: when the step or the sample's version of it uses
+     the default tools (no list), the whole tools list is one change.
+   - Steps you added or removed that are connected are one change, with their lines. So is a step you
+     changed that the new version removes. An output you wired somewhere else is a change too.
+   - A line of yours to a step the new version doesn't have can't be kept; the dialog says which.
+   - **Upgrade** stays off until every change is decided. The drawing and the problems follow what you
+     pick; a change not decided yet is drawn as kept.
+   - What you keep is still yours at the next upgrade, and is asked about again then. What you had
+     before stays in **Versions…**. To keep both pipelines, use **New from latest instead**.
+   - It is called **Differences** for a pipeline imported from a file (or copied before Night Shift
+     kept track of this): Night Shift doesn't know which differences are yours, so all are listed, with
+     **Keep the pipeline's** in place of **Keep mine**.
 4. **Questions** appear when the new version asks something new, or an answer you gave no longer
    fits (a connection that is gone, a folder that has moved). **Upgrade** stays off until each is
    answered. Setup answers are reused, so there is nothing to type otherwise. The sample's own
@@ -859,8 +878,10 @@ When a newer version of that sample comes with an update of Night Shift:
    "Upgraded from <sample> version 1 to 2". **Restore…** on the build before it rolls the upgrade
    back, and brings the update notice back too.
 
-`ns pipeline upgrade <id> [--set name=value]… [--dry-run]` does the same: `--dry-run` prints the
-version change, the warning, the questions to answer with `--set`, the difference and the problems.
+`ns pipeline upgrade <id> [--set name=value]… [--keep <change>]… [--take <change>]… [--dry-run]` does
+the same: `--dry-run` prints the version change, your changes with their ids, the questions to answer
+with `--set`, the difference and the problems. Say `--keep <change>` to keep yours or `--take <change>`
+for the sample's; `--keep all` or `--take all` covers the rest. Nothing is saved until each is decided.
 
 **New from latest…** adds the new version as a separate pipeline and leaves the old one alone. It
 opens **New pipeline** at the sample's setup page, in the old pipeline's project, with the answers
@@ -873,7 +894,7 @@ deleted: retire the old one by stopping it (and deleting it later if you like). 
 **The whole set.** The SDLC samples are a group. When one of them has an update, **Upgrade the whole
 set (N)…** upgrades it and the other SDLC pipelines in the same project that have one, together:
 one tab per pipeline, **Upgrade all (N)**, and either all are saved or none are (an unanswered
-question on one tab stops them all). `ns pipeline upgrade <id> <id>…` takes several.
+question or an undecided change on one tab, marked •, stops them all). `ns pipeline upgrade <id> <id>…` takes several.
 
 **Pipelines made before versions were tracked.** A pipeline with no recorded sample (made before this
 existed, or restored from a build older than it) that still looks like a sample (by its steps) gets
@@ -3801,7 +3822,7 @@ ns pipeline raise support minor --note "new triage prompt"   # or major
 ns pipeline restore support 1.1.12             # saves it as a new build
 ns pipeline describe support                   # AI writes the missing step descriptions (or --all)
 ns pipeline compare support --by minor         # cost and time per version (or list versions to compare)
-ns pipeline upgrade support --dry-run          # what upgrading to its sample's latest version changes (then without --dry-run; --set name=value answers new questions)
+ns pipeline upgrade support --dry-run          # what upgrading to its sample's latest version changes (then without --dry-run; --set name=value answers new questions; --keep or --take <change>|all decides on your own changes)
 ns pipeline dismiss-update support             # hide Update available until the sample has a newer version
 ns example list                                # the samples, their versions, and what each needs
 ns example add stuck-prs --project my-game --from stuck-prs   # New from latest: a new pipeline with the old one's answers
