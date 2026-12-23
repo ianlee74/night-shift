@@ -593,17 +593,24 @@ The starting points:
   answers so each sample gets its own (**Use the same answers for all of them** joins them again).
   Settings that have a default, such as **Label that starts it** or a schedule, aren't asked: each
   pipeline starts as the sample has it; change it on the pipeline before you start it. The fields:
-  - a connection: a list of your connections of that type, preselected when there is only one.
-    With none it says "No Slack connection yet." and offers **Set one up in Settings →
-    Connectors**, which closes the wizard (nothing was made) and opens Connectors;
+  - a connection: a list of your connections of that type, preselected when there is only one, or
+    when the project has only one repo and it is on that connection. With none it says "No Slack
+    connection yet." and offers **Set one up in Settings → Connectors**, which closes the wizard
+    (nothing was made) and opens Connectors;
   - a channel: type a name like `#support` (or a channel id); the connection's channels are
     suggested. Its bot must be a member of the channel;
-  - a repo: `owner/name` (Azure DevOps: `project/repo`), suggested from the project's repos, or
-    from what the connection's account can reach;
+  - a repo: `owner/name` (Azure DevOps: `project/repo`), filled in when the project has only one
+    repo on that connection. Otherwise it is suggested from the project's repos, or, when the project
+    has no boundary, from what the connection's account can reach. A sample that asks for two repos
+    (**Ask the bot**) gets only the first filled in;
   - a local checkout: where the repo is checked out on this computer, filled in when Night Shift
     knows it. It must be a git checkout; the pipeline works in worktrees made from it;
   - a folder: the full path of an existing folder, e.g. `C:\Users\you\Documents\Inbox`;
   - other text.
+
+  You can change or clear anything that was filled in, and it stays as you leave it. If you go back
+  and choose another project, what was filled in is worked out again for that project; what you typed
+  stays.
 
   A wrong answer is shown on its field ("That folder doesn't exist."). **Next** waits until every
   question on the page is answered and none is wrong. Each pipeline is checked against the project
