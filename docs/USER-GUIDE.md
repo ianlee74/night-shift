@@ -149,7 +149,9 @@ project's Releases page or website. Updates come from the same releases (see Upd
 
 The window has no Windows frame. Its title bar shows the Night Shift logo and name on the left;
 drag the empty part to move the window, and double-click it to maximize or restore. On the right
-are an **Update Now** button (only when a newer version is available; see below), the **Show the Assistant** / **Hide the Assistant** button (a speech bubble with a sparkle,
+are an **Update Now** button (only when a newer version is available; see below), the **Report a bug or request a feature** button
+(a bug icon, which starts an issue report in the Assistant; see
+[Reporting a problem or asking for a feature](#reporting-a-problem-or-asking-for-a-feature)), the **Show the Assistant** / **Hide the Assistant** button (a speech bubble with a sparkle,
 filled in while the Assistant is open; the Assistant's own header shows the same icon), then **Minimize**, **Maximize** (**Restore** when
 maximized) and **Close**. Close quits Night Shift, and asks first when steps are running. Below
 the title bar is the side menu, a narrow rail with an icon and a small label for each section. At
@@ -178,8 +180,8 @@ time is an estimate (30 minutes); if the account is still limited then, it pause
 notice returns.
 
 Night Shift checks for a newer version a few seconds after it starts, then every hour.
-When one is available, **Update Now** appears in the title bar before the Assistant
-button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
+When one is available, **Update Now** appears in the title bar before the **Report a bug or
+request a feature** button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
 first when steps are running, then installs and restarts Night Shift. Running steps pick up
 again after the restart; an action that may have changed something asks you first (see
 [Errors, questions and restarts](#errors-questions-and-restarts)). If the update fails, the
@@ -3677,14 +3679,20 @@ the designer is given the conversation and its draft again, and may rewrite that
 
 ### Reporting a problem or asking for a feature
 
-`/report` files an issue about Night Shift itself on GitHub, in the public repo `ianlee74/night-shift`
-(it can't be pointed anywhere else). Type `/report`, optionally followed by a first description
-(`/report the canvas freezes when I drag a trigger`). It needs an AI provider.
+Click the bug icon in the title bar (**Report a bug or request a feature**), or type `/report` in the
+Assistant, optionally followed by a first description
+(`/report the canvas freezes when I drag a trigger`). Either way it files an issue about Night Shift
+itself on GitHub, in the public repo `ianlee74/night-shift` (it can't be pointed anywhere else). It
+needs an AI provider.
+
+The button opens the Assistant and starts the report in a new conversation (or the open one, if nothing
+has been typed in it). Your earlier conversation stays in **History**. Nothing is posted until you click
+**File issue**. Clicking the button again during a report starts another one.
 
 If a page fails to show, Night Shift shows "Something went wrong on this page." with the error
 (the details are folded away) and the buttons **Try again**, **Go to Home** and **Reload**. The title
 bar, the side menu and the Assistant keep working, and opening another page clears the message. Use
-`/report` and include the error text.
+the bug icon in the title bar or `/report`, and include the error text.
 
 - A line under the header says **Reporting an issue to ianlee74/night-shift**, with **Stop reporting**
   (which goes back to plain questions; starting `/design-pipeline` stops it too). Each message you send
