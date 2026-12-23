@@ -126,7 +126,10 @@ contents; if it fails the issue is still filed without the image.
   connection that differ only in repos (any project) are answered by one search over the union
   (`repo:a repo:b … q`, chunks of at most `REPOS_PER_SEARCH` = 10 repos and `MAX_QUERY_LEN` = 1000
   characters: GitHub's documented limits are 256 characters outside qualifiers and five
-  AND/OR/NOT operators; repeated `repo:` qualifiers are neither). The results are split back per
+  AND/OR/NOT operators; repeated `repo:` qualifiers are neither). A query with AND, OR, NOT or
+  brackets (`isAdvanced`) is sent with `advanced_search=true`, the only mode where GitHub reads them;
+  that mode ANDs repeated `repo:` qualifiers, so such a query is searched repo by repo as
+  `repo:x (<query>)`. The results are split back per
   request and each issue is stamped with that request's configured repo spelling (GitHub
   returns its canonical casing, or the new name after a rename), so refs never change. A chunk
   that was cut off (`complete: false`), was refused (422 or any error but a rate limit), or
@@ -166,7 +169,8 @@ contents; if it fails the issue is still filed without the image.
     already there, so cancelling the item takes off only what it added), `remove_label`, `create_label` (`POST /repos/{repo}/labels`;
     a 422 `already_exists` is `{created: false}`, a 403 or 404 says to use the script; default color
     `ededed`; never changes an existing label), `update_issue` (title and/or body; cancelling the
-    item puts the old ones back), `set_issue_type`, `link_issues`, `unlink_issues`, `assign`, `unassign`, `close_issue`,
+    item puts the old ones back), `set_issue_type`, `link_issues`, `unlink_issues`, `assign` (reads the assignees first; cancelling the item
+    unassigns only the logins it added), `unassign`, `close_issue`,
     `reopen_issue`, `create_issue` (optional `type`), `create_pr`, `approve_pr`, `merge_pr`, `close_pr`,
     `delete_comment`, `delete_branch`, `mark_pr_ready` (GraphQL `markPullRequestReadyForReview`),
     `enable_auto_merge` / `disable_auto_merge` (`enablePullRequestAutoMerge` /

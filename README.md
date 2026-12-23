@@ -71,8 +71,8 @@ Exit codes: 0 OK, 1 error, 2 not allowed, 3 not running.
 
 ## Reporting bugs and security issues
 
-Type `/report` in the Assistant: it asks for what's needed, shows you exactly what will be posted to
-this repo's issues, and files it when you click. Or open a
+Click the bug icon in the title bar, or type `/report` in the Assistant: it asks for what's needed,
+shows you exactly what will be posted to this repo's issues, and files it when you click. Or open a
 [GitHub issue](https://github.com/ianlee74/night-shift/issues). To report a vulnerability privately,
 see [SECURITY.md](SECURITY.md). Questions and ideas: [Discussions](https://github.com/ianlee74/night-shift/discussions).
 

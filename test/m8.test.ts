@@ -180,6 +180,18 @@ describe("usage.summary", () => {
     expect(hours.series.bucket).toBe("hour");
     expect(hours.series.points).toHaveLength(24);
     expect(hours.compare).toBeNull();
+    expect(hours.providers).toBeUndefined();
+
+    const p = (await call<UsageSummary>("usage.summary", { from: day0, to: day0 + 3 * DAY, compare: "previous", tzOffsetMin: 0, providers: true })).providers!;
+    expect(p.series.keys).toEqual(["fa"]);
+    expect(p.rows).toHaveLength(1);
+    expect(p.rows[0]).toMatchObject({ key: "fa", label: "Fake AI", apiEquivalent: 3, unknownCost: 1, tokens: 165, runs: 4, prev: { cost: 2, runs: 1, avgCost: 2 } });
+    expect(p.rows[0]!.cost).toBeCloseTo(4.2);
+    expect(p.rows[0]!.models.map((m) => [m.model, m.runs])).toEqual([
+      ["big", 2],
+      ["small", 1],
+      ["unpriced", 1],
+    ]);
   });
 
   it("refuses a bad range or grouping", async () => {

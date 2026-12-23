@@ -40,7 +40,7 @@ pipelines:
         save: { pr: ref }
         repeat: { mode: cooldown, cooldownMin: 1440 }
         x: 0
-        y: 0
+        y: 53
     steps:
       - id: decide
         name: What now?
@@ -48,8 +48,8 @@ pipelines:
         kind: ask
         question: "{{title}} has merge conflicts. Nudge its author, close it, or leave it?"
         outputs: [nudge, close, leave]
-        x: 240
-        y: 0
+        x: 280
+        y: 53
       - id: nudge
         name: Nudge
         description: Comments on the pull request asking the author to resolve the conflicts.
@@ -57,8 +57,8 @@ pipelines:
         connector: "${code}"
         tool: comment
         input: { ref: "{{pr}}", body: "This has merge conflicts with the base branch. Could you take a look?" }
-        x: 480
-        y: -60
+        x: 560
+        y: 0
       - id: close
         name: Close it
         description: Closes the pull request with a note that it can be reopened.
@@ -66,8 +66,8 @@ pipelines:
         connector: "${code}"
         tool: close_pr
         input: { ref: "{{pr}}", comment: "Closing for now. Reopen any time." }
-        x: 480
-        y: 60
+        x: 560
+        y: 126
     edges:
       - { from: morning, to: decide }
       - { from: decide, output: nudge, to: nudge }

@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { checkPrograms, detectCodex, newestCodex, findClaude, findCodex, parseRegPath, PROGRAMS } from "../src/providers/programs.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkPrograms, detectClaude, detectCodex, newestProgram, findClaude, findCodex, parseRegPath, PROGRAMS } from "../src/providers/programs.js";
 
 /** Finding Claude Code and Codex, and checking that they run. */
 
@@ -30,10 +30,10 @@ describe("programs", () => {
       { file: "alpha", version: "codex-cli 0.177.3-alpha.9" },
       { file: "later", version: "codex-cli 0.177.3-alpha.10" },
     ];
-    expect(newestCodex(rows)?.file).toBe("later");
+    expect(newestProgram(rows)?.file).toBe("later");
     rows.push({ file: "stable", version: "codex-cli 0.177.3" }, { file: "tie", version: "0.177.3" });
-    expect(newestCodex(rows)?.file).toBe("stable");
-    expect(newestCodex([{ file: "broken", version: null }])).toBeUndefined();
+    expect(newestProgram(rows)?.file).toBe("stable");
+    expect(newestProgram([{ file: "broken", version: null }])).toBeUndefined();
   });
 
   it("probes an explicit program with its leading arguments", async () => {
@@ -49,21 +49,74 @@ describe("programs", () => {
     }
   });
 
-  it.skipIf(!win)("finds claude.exe on the PATH, then where Claude Code's installer puts it, else the bare name", () => {
+  it.skipIf(!win)("finds claude.exe on the PATH, then where Claude Code's installer puts it, else the bare name", async () => {
     const bin = tmp();
     const exe = touch(bin, "claude.exe");
-    expect(findClaude({ PATH: bin })).toEqual([exe]);
+    expect(await findClaude({ PATH: bin })).toEqual([exe]);
     const home = tmp();
     const native = touch(home, ".local", "bin", "claude.exe");
-    expect(findClaude({ PATH: "", USERPROFILE: home })).toEqual([native]);
-    expect(findClaude({ PATH: "", USERPROFILE: tmp() })).toEqual(["claude.exe"]);
+    expect(await findClaude({ PATH: "", USERPROFILE: home })).toEqual([native]);
+    expect(await findClaude({ PATH: "", USERPROFILE: tmp() })).toEqual(["claude.exe"]);
   });
 
-  it.skipIf(!win)("finds the real program behind an npm claude.cmd shim", () => {
+  it.skipIf(!win)("finds the real program behind an npm claude.cmd shim", async () => {
     const bin = tmp();
     touch(bin, "claude.cmd");
     const exe = touch(bin, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe");
-    expect(findClaude({ PATH: bin, USERPROFILE: tmp() })).toEqual([exe]);
+    expect(await findClaude({ PATH: bin, USERPROFILE: tmp() })).toEqual([exe]);
+  });
+
+  describe.skipIf(!win)("the Claude desktop app's own copy", () => {
+    const at = (local: string, v: string, build = "3c0bcad9fa80", app = "claude_abc") => path.join(local, "Claude-Data", app, "claude-code", v, build, "claude.exe");
+    /** A real .exe that runs: node itself, linked (or copied) into place. */
+    const runs = (file: string) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      try {
+        fs.linkSync(process.execPath, file);
+      } catch {
+        fs.copyFileSync(process.execPath, file);
+      }
+      return file;
+    };
+
+    it("is found by its highest version, compared as numbers, whatever the other folders are called", async () => {
+      const local = tmp();
+      touch(at(local, "2.1.354"));
+      const newest = touch(at(local, "2.1.1000", "ffff", "claude_other"));
+      fs.mkdirSync(path.dirname(at(local, "2.2.0")), { recursive: true }); // an unfinished update
+      touch(at(local, "tmp-download"));
+      expect(await findClaude({ PATH: "", LOCALAPPDATA: local })).toEqual([newest]);
+    });
+
+    it("takes the most recent build of a version", async () => {
+      const local = tmp();
+      const old = touch(at(local, "2.1.354", "zzz"));
+      fs.utimesSync(old, 1000, 1000);
+      const recent = touch(at(local, "2.1.354", "aaa"));
+      expect(await findClaude({ PATH: "", LOCALAPPDATA: local })).toEqual([recent]);
+    });
+
+    it("is used when the standalone copy doesn't run, and followed when the app updates", async () => {
+      const [bin, local] = [tmp(), tmp()];
+      touch(bin, "claude.exe");
+      const env = { ...process.env, PATH: bin, USERPROFILE: tmp(), LOCALAPPDATA: local };
+      const first = runs(at(local, "2.1.354"));
+      expect(await detectClaude(undefined, env)).toEqual({ file: first, version: process.version });
+      fs.rmSync(path.join(local, "Claude-Data", "claude_abc", "claude-code", "2.1.354"), { recursive: true });
+      const next = runs(at(local, "2.1.355"));
+      expect(await findClaude(env)).toEqual([next]);
+    });
+
+    it("doesn't replace a standalone copy of the same version", async () => {
+      const [bin, local] = [tmp(), tmp()];
+      const own = runs(path.join(bin, "claude.exe"));
+      runs(at(local, "2.1.354"));
+      expect(await findClaude({ ...process.env, PATH: bin, USERPROFILE: tmp(), LOCALAPPDATA: local })).toEqual([own]);
+    });
+  });
+
+  it("uses a configured Claude Code as it is", async () => {
+    expect(await detectClaude([process.execPath, "-e", "console.log('2.0.0 (Claude Code)')", "--"])).toEqual({ file: process.execPath, version: "2.0.0 (Claude Code)" });
   });
 
   it.skipIf(!win)("finds codex the way the Codex provider always has", async () => {
@@ -86,8 +139,10 @@ describe("programs", () => {
     const bin = tmp();
     // A real .exe that prints a version: node itself, copied under the program's name.
     fs.copyFileSync(process.execPath, path.join(bin, "claude.exe"));
-    const old = process.env.PATH;
-    process.env.PATH = bin;
+    // Only that one: not a Claude Code installed on this computer.
+    vi.stubEnv("PATH", bin);
+    vi.stubEnv("USERPROFILE", bin);
+    vi.stubEnv("LOCALAPPDATA", bin);
     try {
       const [cc, cx] = await checkPrograms({ only: ["claude-code"] });
       expect(cx).toBeUndefined();
@@ -95,7 +150,7 @@ describe("programs", () => {
       expect(cc).toMatchObject({ id: "claude-code", found: true, path: path.join(bin, "claude.exe") });
       expect(cc!.version).toMatch(/^v?\d+\./);
     } finally {
-      process.env.PATH = old;
+      vi.unstubAllEnvs();
     }
   });
 

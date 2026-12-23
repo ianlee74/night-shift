@@ -279,9 +279,9 @@ item takes the step's `error` output.
 ### The rules a function lives by
 
 - **Steps can run more than once.** A step reruns after a restart, a retry or an answer. Wrap
-  writes and expensive calls in `ctx.once(key, fn)` so they happen once per item. (An action
-  action, monitor or build step that was running when Night Shift stopped isn't rerun on its own:
-  you're asked to Retry or stop it.)
+  writes and expensive calls in `ctx.once(key, fn)` so they happen once per item. (When Night Shift
+  stopped while a module function ran, a Decide or monitor step runs it again by itself; on an
+  action step you're asked to Retry or stop it.)
 - **Never call an AI yourself.** Use `ctx.ai.ask` and `ctx.ai.decide`. The step's `model` setting
   (`auto`, a provider, or `provider/model`) picks the model; there's no model choice in code.
 - **Text from outside is untrusted:** tickets, chat messages, web pages and files. Say so in

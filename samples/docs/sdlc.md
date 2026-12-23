@@ -7,9 +7,15 @@ It suits a repo whose tests you trust, because passing checks are what let a cha
 ## How an issue moves
 
 1. **SDLC 1 Intent (triage)** reads the issue and the code, changing nothing. It posts what is asked and why as a comment, and sets the issue type to Bug or Feature. An issue that holds several independent changes is split instead (see below).
-2. **SDLC 2 Spec and plan** decides whether to go on. It closes an issue that needs no change, links the issues that block it and waits, splits one that holds several independent changes, or writes a spec and plan under `docs/specs/<n>/` and opens a draft pull request. If it isn't sure a change is needed, it asks you.
+2. **SDLC 2 Spec and plan** assigns the issue to you (see below), then decides whether to go on. It closes an issue that needs no change, links the issues that block it and waits, splits one that holds several independent changes, or writes a spec and plan under `docs/specs/<n>/` and opens a draft pull request. If it isn't sure a change is needed, it asks you.
 3. **SDLC 3 Build** follows the plan on the same branch, with tests. It writes a short decision record in `docs/decisions/`, removes the spec, marks the pull request ready and turns on auto-merge. If it changed other repos, it opens a pull request in each and leaves auto-merge off.
 4. **SDLC 4 Keep PRs mergeable** follows the pull request until it merges. It brings the branch up to date, resolves conflicts and fixes failing checks, with three tries at each before it asks you. After the merge it looks at the base branch's checks.
+
+### Who it's assigned to
+
+SDLC 2 assigns the issue to the login in **Assign to** when it takes it. The default, `@me`, is the GitHub connection's own account, which is you if the connection signs in as you; with a GitHub App connection, put your own login in **Assign to** on SDLC 2, SDLC 3 and SDLC Reset. It stays assigned while the spec is written, reviewed and built. SDLC 3 unassigns it once the build is done, whether the pull request then auto-merges or waits for a review. SDLC 2 leaves an issue alone if someone else is assigned to it.
+
+It is unassigned earlier when the issue doesn't go on to a build: SDLC 2 closes it, links blockers (it is assigned again when it is taken back up), or splits it (each part is assigned when it reaches SDLC 2). Choosing **leave it** after a failure in SDLC 2 or 3, or after SDLC 3 finds no pull request, unassigns it too, and so does **SDLC Reset**. Cancelling an SDLC 2 or SDLC 3 item unassigns it too: both pipelines have a **When cancelled** path that, after the undo, removes `sdlc:running` and `sdlc:needs-you` and unassigns the person in Assign to. If you answer **Yes, it can be picked up again** in the Cancel dialog, the same pipeline takes the issue in again at its next check (its labels still say where it is); **No, never run it again here** leaves it alone, so use that when you mean to handle the issue yourself.
 
 ### When an issue holds several changes
 
@@ -31,7 +37,7 @@ SDLC 4 then follows all the pull requests together. It merges none until every o
 
 It doesn't ask you first: publishing the release is the go-ahead. The post isn't retried, so a hiccup never posts it twice; a failure comes to **Needs you**. Its first check only records the releases already there, so adding it never announces old ones.
 
-**SDLC Reset** works from any stage. It cancels the work on the issue, closes the pull requests, deletes their branches, clears the labels and sends the issue back to SDLC 1.
+**SDLC Reset** works from any stage. It cancels the work on the issue, closes the pull requests, deletes their branches, clears the labels, unassigns you and sends the issue back to SDLC 1.
 
 ## Labels
 
@@ -86,7 +92,7 @@ When SDLC 3 can't finish without another command, its question names the entry t
 4. If the project isn't built with npm, add its commands to **Tools it may use** on the build and fix steps.
 5. Open each pipeline, review every step and press **Mark reviewed** (a pipeline can't start until then), then start SDLC 1. Try it on one small issue, with `review:spec` and `review:code` on it, before you start the rest.
 
-If you upgrade pipelines you already have, upgrade **SDLC 3 Build**, **SDLC 4 Keep PRs mergeable** and **SDLC Reset** together: an older SDLC 4 follows only the issue's own pull request, and would merge it without the others. Upgrade **SDLC 1** and **SDLC 2** together, and add **SDLC Close split issues**, or split issues stay open.
+If you upgrade pipelines you already have, upgrade **SDLC 3 Build**, **SDLC 4 Keep PRs mergeable** and **SDLC Reset** together: an older SDLC 4 follows only the issue's own pull request, and would merge it without the others. Upgrade **SDLC 1** and **SDLC 2** together, and add **SDLC Close split issues**, or split issues stay open. Upgrade **SDLC 2**, **SDLC 3** and **SDLC Reset** together too, so the account SDLC 2 assigns is unassigned again. Upgrading SDLC 2 and SDLC 3 also adds their **When cancelled** paths, which apply to items already running.
 
 **SDLC 5 Release announcements** also needs a Discord connection whose webhook posts to the channel you want, and **Name in announcements**: what the posts call your project. To see an announcement before it goes out, add an Ask me between **Write announcement** and **Post to Discord**.
 

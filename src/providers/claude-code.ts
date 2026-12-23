@@ -333,12 +333,12 @@ export default defineProvider({
   },
   configSchema: (z) =>
     z.object({
-      /** The program and any leading arguments; defaults to `claude` on the PATH. */
+      /** The program and any leading arguments; defaults to the newest Claude Code on this computer. */
       command: z
         .array(z.string().describe("One part of the command: the program first, then each extra argument on its own line."))
         .min(1, { error: "Add the program to run, or leave this empty" })
         .optional()
-        .describe("The Claude Code program to run, followed by any extra arguments, one per line. Leave empty to use the claude program found on your PATH.")
+        .describe("The Claude Code program to run, followed by any extra arguments, one per line. Leave empty to use the newest Claude Code on this computer, including the Claude desktop app's own copy.")
         .meta({ title: "Program to run" }),
       auth: z
         .enum(["subscription", "api_key"], { error: "Choose a Claude subscription or an Anthropic API key" })
@@ -376,8 +376,8 @@ export default defineProvider({
     }),
   create: (ctx) => {
     const cfg = ctx.config as Cfg;
-    /** The program and its leading arguments, looked up on each call so a program installed while the app runs is found. */
-    const command = () => cfg.command ?? findClaude(resolveEnv());
+    /** The program and its leading arguments, looked up on each call so a program installed or updated while the app runs is found. */
+    const command = async () => cfg.command ?? findClaude(resolveEnv());
 
     async function env(): Promise<NodeJS.ProcessEnv> {
       const e: NodeJS.ProcessEnv = { ...process.env };
@@ -404,9 +404,9 @@ export default defineProvider({
     });
     const modelOf = (r: any): string | undefined => Object.keys(r?.modelUsage ?? {})[0];
 
-    function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+    async function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+      const [file, ...pre] = await command();
       return new Promise((resolve) => {
-        const [file, ...pre] = command();
         const child = execFile(file!, [...pre, ...args], { cwd, env: e, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) => {
           const x = err as (NodeJS.ErrnoException & { code?: number | string }) | null;
           resolve({ code: x ? (typeof x.code === "number" ? x.code : x.code === "ENOENT" ? 127 : 1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
@@ -442,7 +442,7 @@ export default defineProvider({
       async openSession(req) {
         if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.sessionId)) throw new Error("That isn't a session id");
         const e = await env();
-        const [file, ...pre] = command();
+        const [file, ...pre] = await command();
         await new Promise<void>((resolve, reject) => {
           const child = spawn(file!, [...pre, "--resume", req.sessionId], { cwd: req.cwd, env: e, stdio: "ignore", detached: true, windowsHide: false });
           child.once("error", reject);
@@ -454,7 +454,7 @@ export default defineProvider({
         ? {
             async signIn() {
               const e = await env();
-              const [file, ...pre] = command();
+              const [file, ...pre] = await command();
               await new Promise<void>((resolve, reject) => {
                 const child = spawn(file!, [...pre, "auth", "login"], { cwd: neutralDir(), env: e, stdio: "ignore", detached: true, windowsHide: false });
                 child.once("error", (err) => reject((err as NodeJS.ErrnoException).code === "ENOENT" ? notFound() : err));
@@ -511,7 +511,7 @@ export default defineProvider({
        */
       async listModels() {
         const e = await env();
-        const [file, ...pre] = command();
+        const [file, ...pre] = await command();
         let listed: ClaudeCodeModel[];
         try {
           listed = await askModels(file!, pre, e, neutralDir());
@@ -604,7 +604,7 @@ export default defineProvider({
         }
       }
 
-      const [file, ...pre] = command();
+      const [file, ...pre] = await command();
       const o = await spawnRun(file!, pre, args, req, e, cfg.timeoutMin * 60_000, onLine, mcpFile);
       st.code = o.code;
       st.stderr = o.stderr + mcpText;

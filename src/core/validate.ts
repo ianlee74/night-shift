@@ -186,6 +186,31 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
       if (subs.has(e.to)) err(`Sub-pipeline "${sp.name}" leads to another sub-pipeline; lead it to a step.`, sp.id);
     }
   }
+  const onCancel = [...subs.values()].filter((sp) => sp.when === "cancelled");
+  if (onCancel.length > 1) err(`Only one sub-pipeline can be the When cancelled path; "${onCancel[1]!.name}" is a second.`, onCancel[1]!.id);
+  for (const sp of onCancel) {
+    if (drawn.edges.some((e) => e.to === sp.id)) err(`Nothing can lead into "${sp.name}": it runs by itself when an item is cancelled.`, sp.id);
+    // An error ends the path (it's on the timeline), so error lines aren't part of it.
+    const on = new Set<string>();
+    const todo = [sp.id];
+    while (todo.length) {
+      const id = todo.pop()!;
+      for (const e of drawn.edges) {
+        if (e.from !== id || e.output === "error" || on.has(e.to)) continue;
+        const into = subs.get(e.to);
+        if (into) {
+          if (id !== sp.id) err(`The When cancelled path "${sp.name}" can't lead into the sub-pipeline "${into.name}"; lead it to an action.`, id);
+          continue;
+        }
+        on.add(e.to);
+        todo.push(e.to);
+      }
+    }
+    for (const sid of on) {
+      const s = drawn.steps.find((x) => x.id === sid);
+      if (s && s.kind !== "action") err(`"${s.name}" can't be on the When cancelled path "${sp.name}": only actions run after a cancel.`, s.id);
+    }
+  }
   const names = new Map<string, string>();
   for (const sp of subs.values()) {
     const k = sp.name.toLowerCase();

@@ -252,6 +252,11 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `
   ALTER TABLE needs ADD COLUMN source TEXT;
   `,
+  // 20: the untouched sample behind a build made from one, for the next upgrade to compare with (the
+  // build itself can hold the owner's kept edits). JSON; '': not known; NULL: a build from before this.
+  `
+  ALTER TABLE graph_versions ADD COLUMN sample_base TEXT;
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -854,6 +859,10 @@ export class Store {
       if (row) out.push(row);
     }
     return out;
+  }
+  /** Drops the record that `workId` was made from this source item, so the pipeline's next check takes it in as new. False when the record points at another item. */
+  forgetSeen(pipeline: string, connector: string, ref: string, workId: number): boolean {
+    return this.db.prepare("DELETE FROM seen WHERE pipeline = ? AND connector = ? AND ref = ? AND work_id = ?").run(pipeline, connector, ref, workId).changes > 0;
   }
   /** An item that left and came back, and isn't run again: it's in the search again. */
   markBack(pipeline: string, connector: string, ref: string) {

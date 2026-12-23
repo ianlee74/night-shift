@@ -1,6 +1,6 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { Field, SuggestInput, Suggestions, type Offer } from "../../components";
-import { cls, useCall } from "../../lib";
+import { cls } from "../../lib";
 import type {
   SampleAdded,
   SampleInfo,
@@ -18,15 +18,17 @@ import {
   type CartAnswers,
   type SetupPage,
 } from "./sample-cart";
-import { useNeeds } from "./SampleChooser";
+import type { useNeeds } from "./SampleChooser";
 
 /**
  * New pipeline → Set up: the cart's questions, a page at a time. Each question is asked once for every
  * sample that asks it ("Used by …"); a sample with nothing new to ask shares the page where its
  * questions were asked. "Answer differently for one of them" splits a page's answers by sample.
+ * The fields only report edits: what is filled in from the project is `autofill`'s, run by the wizard.
  */
 
-interface RepoChoices {
+/** What `project.repo-choices` gives. */
+export interface RepoChoices {
   connections: {
     connector: string;
     repos: { repo: string; path?: string }[];
@@ -48,10 +50,12 @@ export function SampleSetup(props: {
   dry: Record<string, SampleAdded | null>;
   projectName: string;
   workspace?: Workspace;
+  needs: ReturnType<typeof useNeeds>;
+  /** The repos each connection's account can reach, and the checkouts Night Shift knows, once loaded. */
+  choices: RepoChoices | null;
   onSetUp(): void;
 }) {
-  const { cart, pages, at, users, answers, split, dry } = props;
-  const needs = useNeeds();
+  const { cart, pages, at, users, answers, split, dry, needs } = props;
   const page = pages[at]!;
   const here = page.samples
     .map((id) => cart.find((s) => s.id === id)!)
@@ -107,6 +111,7 @@ export function SampleSetup(props: {
       error={err}
       note={note}
       workspace={props.workspace}
+      choices={props.choices}
       onSetUp={props.onSetUp}
       conns={needs.connections.filter((c) => needs.fits(i, c))}
       typeName={needs.typeName(i)}
@@ -299,6 +304,7 @@ function Question({
   error,
   note,
   workspace,
+  choices,
   onSetUp,
   conns,
   typeName,
@@ -309,38 +315,13 @@ function Question({
   error?: string;
   note?: string;
   workspace?: Workspace;
+  choices: RepoChoices | null;
   onSetUp(): void;
   conns: Conn[];
   typeName: string;
 }) {
   const value = answers[i.id] ?? "";
   const connection = i.connection ? answers[i.connection] : undefined;
-  const choices = useCall<RepoChoices>(
-    i.kind === "repo" || i.kind === "checkout" ? "project.repo-choices" : null,
-    {},
-    ["config.changed"],
-  );
-  const repoOf = i.kind === "checkout" ? answers[i.repo!] : undefined;
-  const touched = useRef(false);
-
-  // One connection of the kind: preselect it. A checkout: from the project's entry for the repo, else the one Night Shift knows.
-  useEffect(() => {
-    if (i.kind === "connection" && !value && conns.length === 1)
-      setAnswer(i.id, conns[0]!.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conns.length, value]);
-  useEffect(() => {
-    if (i.kind !== "checkout" || touched.current || !repoOf) return;
-    const key = repoOf.toLowerCase();
-    const mine =
-      workspace?.repos.find((r) => r.repo.toLowerCase() === key)?.path ??
-      choices.data?.known[key]?.path ??
-      choices.data?.connections
-        .flatMap((c) => c.repos)
-        .find((r) => r.repo.toLowerCase() === key)?.path;
-    if (mine && mine !== value) setAnswer(i.id, mine);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoOf, workspace, choices.data]);
 
   const label = needsAnswer(i) ? i.label : `${i.label} (optional)`;
   const field = (input: ReactNode) => (
@@ -365,10 +346,7 @@ function Question({
   const text = (extra: { placeholder?: string } = {}) => (
     <input
       value={value}
-      onChange={(e) => (
-        i.kind === "checkout" && (touched.current = true),
-        setAnswer(i.id, e.target.value)
-      )}
+      onChange={(e) => setAnswer(i.id, e.target.value)}
       data-testid={`sample-q-${i.id}`}
       {...extra}
     />
@@ -429,7 +407,7 @@ function Question({
             .filter((r) => r.connector === connection)
             .map((r) => ({ value: r.repo }))
         : (
-            choices.data?.connections.find((c) => c.connector === connection)
+            choices?.connections.find((c) => c.connector === connection)
               ?.repos ?? []
           ).map((r) => ({ value: r.repo }));
       return field(

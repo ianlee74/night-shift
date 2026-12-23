@@ -22,7 +22,7 @@ const pipelineOf = (s: Sample) => s.doc.pipelines[0] as { triggers?: any[]; step
 export function nodesOf(s: Sample): Node[] {
   const p = pipelineOf(s);
   const n = (t: any, kind: string): Node => ({ id: String(t.id), name: String(t.name ?? t.id), description: String(t.description ?? ""), kind: t.kind === "ask" ? "ask" : kind, x: Number(t.x) || 0, y: Number(t.y) || 0 });
-  return [...(p.triggers ?? []).map((t) => n(t, "trigger")), ...(p.steps ?? []).map((t) => n(t, t.kind === "build" || (t.kind === "decision" && t.method === "ai") ? "ai" : "step"))];
+  return [...(p.triggers ?? []).map((t) => n(t, "trigger")), ...(p.steps ?? []).map((t) => n(t, t.kind === "build" || (t.kind === "decision" && (t.method === "ai" || t.method === "decider")) ? "ai" : "step"))];
 }
 
 /** The step names in the order a reader meets them (left to right, then top to bottom). */

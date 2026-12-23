@@ -220,6 +220,16 @@ describe("GitHub connector tools", () => {
     expect(f.issues.get(`${A}#1`)).toMatchObject({ state: "closed", labels: ["ai-ready"] });
   });
 
+  it("assigns, and says how to take off only the logins it added", async () => {
+    const { impl } = await connector();
+    f.addIssue(A, 4, { assignees: ["Octocat"] });
+    const r = (await impl.call("assign", { ref: `${A}#4`, logins: ["octocat", "hubot"] })) as any;
+    expect(r).toMatchObject({ ref: `${A}#4`, assigned: ["octocat", "hubot"], undo: { tool: "unassign", input: { ref: `${A}#4`, logins: ["hubot"] } } });
+    expect((await impl.call("assign", { ref: `${A}#4`, logins: ["hubot"] })) as any).not.toHaveProperty("undo");
+    await impl.call("unassign", r.undo.input);
+    expect(f.issues.get(`${A}#4`)!.assignees).toEqual(["Octocat", "octocat"]);
+  });
+
   it("sets an issue's type in a repo that has types, and says how to put the old one back", async () => {
     f.issueTypes.set(A, [
       { name: "Task", description: "A piece of work" },

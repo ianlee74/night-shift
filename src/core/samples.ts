@@ -109,7 +109,7 @@ function needsLabels(doc: any): boolean {
 function needsOf(doc: any, inputs: SampleInput[]): string[] {
   const out: string[] = [];
   const steps = stepsOf(doc);
-  if (steps.some((s) => (s.kind === "decision" && s.method === "ai") || s.kind === "build")) out.push("An AI provider");
+  if (steps.some((s) => (s.kind === "decision" && (s.method === "ai" || s.method === "decider")) || s.kind === "build")) out.push("An AI provider");
   for (const i of inputs) {
     if (i.kind === "connection") out.push(i.codeHost ? "A GitHub or Azure DevOps connection" : `A ${(i.types ?? []).map((t) => TYPE_NAME[t] ?? t).join(" or ")} connection`);
     if (i.kind === "folder") out.push("A folder");

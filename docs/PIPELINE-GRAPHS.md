@@ -22,7 +22,7 @@ draw.** Each step has named outputs, and any output can point at any step.
 | **Pipeline** | A graph: one or more triggers, steps, and edges. It has one Start/Stop. |
 | **Step** | One function with its config, placed on the graph. It has named outputs. |
 | **Edge** | A line from one step's output to another step. |
-| **Sub-pipeline** | A named marker. Outputs sent to it show a tag instead of a line; it leads on to the step(s) it starts at. Items run as if the lines were drawn (#250). |
+| **Sub-pipeline** | A named marker. Outputs sent to it show a tag instead of a line; it leads on to the step(s) it starts at. Items run as if the lines were drawn (#250). One marked `when: cancelled` is the **When cancelled** path: nothing is sent to it, and its actions run after the undo when an item is cancelled. |
 | **Item** | One unit of work (a Slack message, an issue). It carries **fields** that steps write and read. |
 | **Run** | One item's trip through the graph. It can have several active **branches**. |
 | **Preset** | A saved, configured step in the library (like today's workers). Placing one copies it. |
@@ -77,8 +77,9 @@ takes it today.
   Decide step output (for example `visit limit exceeded` → Ask me), not built-in caps.
 - **Leases, retries and resuming sessions** work as today (SPEC §2): a step's result applies only
   if its run still holds the lease, failures wait and retry, and an agent build resumes its own
-  session after a retry or a rework. An action, monitor or build interrupted by a restart asks
-  (Retry / Stop branch) instead of running again.
+  session after a retry or a rework. A step interrupted by a restart carries on by itself; only an
+  action that may have written something, or a step behind three crashes in a row, asks (Retry /
+  Stop branch).
 - **Echo guard:** what a pipeline's own action made (a reply, an issue, a file it wrote, appended
   to, moved or copied in a watched folder) is never taken in by that pipeline's triggers.
 - **Cancel undoes the whole run**, every branch: the running steps stop, then each Action's
@@ -323,8 +324,9 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
   errors. Import takes `nightShift: 2` only (now 3, with format 2 files upgraded on import) and checks a file's pipelines against its own
   connections too. Worker, template, notifications, `import.nightshift1` and `flow.graph` commands
   are gone. The design chat and the skill catalog now speak graphs.
-- An Action running when Night Shift stopped never runs again on its own: its branch asks you
-  (Retry / Stop branch), since it may already have written.
+- An Action running when Night Shift stopped runs again on its own only when a repeat is safe
+  (SPEC §2, Restarts); otherwise its branch asks you (Retry / Stop branch), since it may already
+  have written.
 - Answering an Ask me is refused while a chat reply to its build session is still coming.
 - Tests: old tests of kept behaviour ported onto graph steps (failover, budget stop, sign-in holds,
   provider and bridge, connectors, projects, project pause and pipeline pause, retention incl. log retention, design
@@ -396,8 +398,8 @@ Answered (2026-12-06):
   pipelines can hand work on through a folder.
 - Script triage network, Claude Code's system prompt, projects, test items stopping before every
   action → keep as is.
-- Interrupted monitors and builds now ask (Retry / Stop branch) like actions; Retry of a build
-  resumes its session.
+- Interrupted monitors and builds carry on by themselves (#342, replacing the earlier decision
+  that they ask); a build resumes its session.
 - The machine cap is in Settings → App → Steps at once (`limits.get`/`limits.set`, 1 to 32).
 - Worker prompt history → each step run's log keeps the exact prompt sent and the reply (kept for
   the "full logs" days in Settings → App), and every saved graph is kept as a version

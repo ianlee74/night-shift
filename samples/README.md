@@ -52,8 +52,10 @@ What isn't hashed, so editing it needs no raise: the `sample:` block's `title`, 
 trigger descriptions, box positions, comments and formatting. Raise the version anyway when you want such
 an edit to reach existing pipelines. Over-raising only costs users a notice.
 
-Upgrade replaces the pipeline with the new version (keeping its id, name, project, running state and
-connections), so write a change as a new version of the whole sample, not a patch.
+Upgrade brings the pipeline to the new version (keeping its id, name, project, running state and
+connections) and asks the owner about each thing they changed themselves, so write a change as a new version
+of the whole sample, not a patch. Keep the ids of steps, triggers and sub-pipelines: a box with a new id is a
+removed one and an added one, so the owner's changes to it can't be carried over setting by setting.
 
 ## Documentation
 

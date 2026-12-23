@@ -258,6 +258,10 @@ export const Subpipeline = z
       .regex(/^#[0-9a-fA-F]{6}$/, "a color like #ff8a7a")
       .optional()
       .describe("Its color on the canvas (marker, frame and tags), as #rrggbb. Left out: one from the suggested colors."),
+    when: z
+      .literal("cancelled")
+      .optional()
+      .describe("cancelled: a When cancelled path. Nothing leads into it; when you cancel an item, after its undo, the action steps it leads to run one after another (e.g. take off a lock label, unassign)."),
     ...Pos,
   })
   .strict();

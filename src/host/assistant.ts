@@ -7,7 +7,8 @@ import { upgradeFile } from "../core/template-upgrade.js";
 import { z } from "zod";
 import GUIDE from "../../docs/USER-GUIDE.md?raw";
 import type { Engine } from "../core/engine.js";
-import { PipelineConfig } from "../core/graph.js";
+import { PipelineConfig, contentHash } from "../core/graph.js";
+import { MAX_DIFF_CHARS, diffSettings } from "../core/pipeline-diff.js";
 import { catalogParts } from "./designer.js";
 import { CommandFailure, dispatch, type CommandTable } from "./commands.js";
 import { SECRET_VALUE, scrub } from "../shared/secrets-shape.js";
@@ -26,6 +27,12 @@ import { files } from "../shared/home.js";
  * When the owner asks with a pipeline open in its editor, the answer may also offer changes to it:
  * whole pipeline configs, checked here and returned for the panel to show as buttons. A button puts
  * its change in the editor unsaved; nothing here saves anything.
+ *
+ * A plain question asked with a pipeline open also carries what the draft in the editor changes
+ * against the saved pipeline (editor.changes), and against an older version it names
+ * (editor.changes-since). The differences are worked out here (core/pipeline-diff.ts), limited in
+ * size and with secrets removed, so a draft too big or secret-shaped to send whole still gets them.
+ * Differences between saved versions are the pipeline.diff command.
  *
  * A skill is a named prompt plus which read-only data to attach. A few are built in; the owner
  * adds more as markdown files in `<home>/skills`.
@@ -221,7 +228,7 @@ const BUILT_IN: LoadedSkill[] = [
     kind: "ai",
     data: [],
     prompt:
-      'Research this work item from the attached data. Start with one line: where it is now and why. If it failed or needs the owner, find the cause and quote the error or reason from the step runs, AI calls, needs or timeline. Say whether the cause is likely the item (bad input, the source issue\'s content), the pipeline (a step\'s settings or prompt, a rule, a missing line), a connection (auth, rate limit, missing secret), the AI (model error, budget, usage limit) or something passing (network, timeout). Use the source issue or PR and its comments when they help (an attachment that says "unavailable" couldn\'t be read). Give the fix, most likely first: what to change and exactly where, using the screen and setting names from the guide. When Night Shift can do a fix for this item (retry, retry from a step, start now, let a paused branch go on, run again, cancel, open what it asks or its pipeline), put it in "fixes" (at most three; "step" for retry-from must be a step id of the pipeline, "branch" for release a branch id from the data). Changes to pipeline settings, AI routing, secrets or code are only described in the answer, never in "fixes". If the item waits on the owner (an Ask me or an approval), say what is being asked and offer to open it ("open-ask"). If it is running, done or cancelled, summarize instead and flag only what looks wrong; "fixes" is usually empty. If the data doesn\'t show the cause, say what is missing. Never claim to have done anything.',
+      'Research this work item from the attached data. Start with one line: where it is now and why. The owner already sees the item\'s number, title, pipeline and source link above your answer, so don\'t repeat them as a heading. If it failed or needs the owner, find the cause and quote the error or reason from the step runs, AI calls, needs or timeline. Say whether the cause is likely the item (bad input, the source issue\'s content), the pipeline (a step\'s settings or prompt, a rule, a missing line), a connection (auth, rate limit, missing secret), the AI (model error, budget, usage limit) or something passing (network, timeout). Use the source issue or PR and its comments when they help (an attachment that says "unavailable" couldn\'t be read). Give the fix, most likely first: what to change and exactly where, using the screen and setting names from the guide. When Night Shift can do a fix for this item (retry, retry from a step, start now, let a paused branch go on, run again, cancel, open what it asks or its pipeline), put it in "fixes" (at most three; "step" for retry-from must be a step id of the pipeline, "branch" for release a branch id from the data). Changes to pipeline settings, AI routing, secrets or code are only described in the answer, never in "fixes". If the item waits on the owner (an Ask me or an approval), say what is being asked and offer to open it ("open-ask"). If it is running, done or cancelled, summarize instead and flag only what looks wrong; "fixes" is usually empty. If the data doesn\'t show the cause, say what is missing. Never claim to have done anything.',
   },
   {
     name: "design-pipeline",
@@ -266,7 +273,17 @@ Rules:
 - When the owner wants to report a bug in Night Shift itself or ask for a feature, tell them to type /report: it walks them through the details and files the issue on GitHub once they click.
 - When the owner says they want a new pipeline made (create, build, set up or design one, now), don't tell them to type /design-pipeline: start the designer yourself by putting a brief in "design". The brief is what you know so far, summarized from the whole conversation: what the pipeline is for, where work comes from, what should be done with it, where results go, what needs their OK, and anything they've decided or ruled out; plainly, a short paragraph or list, in the owner's terms. Leave out what hasn't been discussed (the designer asks). The designer gets this conversation, your brief and the whole file of each existing pipeline the conversation is about (and can read any other existing pipeline itself), so name the pipelines it should start from by name and id, and don't copy their steps into the brief. It carries on in the conversation, asking its questions here, so your answer is just one short line saying you're starting it. Leave "design" empty for anything else, including questions about how pipelines work, changes to an existing pipeline, and when they're only exploring an idea and haven't said to make it.
 - When explaining how to set up a pipeline, give the steps in the app's own terms (triggers, then steps joined by lines from their outputs), and where it helps, a pipeline file (YAML for Pipelines → New pipeline → Import a file or \`ns pipeline import <file> --project <id>\`; every pipeline belongs to a project) that follows the reference's shape exactly. Whenever the answer proposes or explains a specific flow, include one fenced code block with the language \`night-shift-pipeline\` holding a sketch of it: the YAML of a single pipeline (\`name\`, \`triggers\`, \`steps\`, \`edges\`; x and y are optional), with real step kinds, outputs and names from the reference. The app draws it as a diagram labelled "sketch · not saved · not checked", with the YAML under "Show as YAML"; give the full import file only when asked, and never say the sketch has been saved or checked. Never put a secret's value in an example; name the secret instead. Leave provider and model choices out unless the owner asked about them or a skill's instructions ask for them.
+- <data command="pipeline.diff">, "editor.changes" and "editor.changes-since" are differences between two configs of a pipeline, worked out by Night Shift: \`before\` is the older side. Report what changed only from them, and say which versions they compare. Don't work out differences yourself by comparing other attachments.
+- For such a comparison, report what was added, removed and changed, with old and new values (quote short ones; summarize long prompts and say what the change does), then likely problems. When its status is "same", say there are no differences. When it is "ignored-only", say that only what \`ignored\` lists changed. When it has \`incomplete\` or is marked truncated, say the comparison is incomplete and what is missing.
+- When asked to compare versions of a pipeline and no comparison is attached, say why if the note with the question does (an unknown version); otherwise ask for the pipeline and the version numbers. Never guess what changed.
 - Be brief and plain. Short paragraphs or a short list; use markdown (lists, \`code\`, a fenced code block for a file) when it helps. Amounts in dollars, times as the owner would say them.`;
+
+/** Added when the owner asks (not through a skill) with a pipeline open in its editor, whether or not the draft could be sent. */
+const DRAFT_RULES = `
+The owner has a pipeline open in its editor, and <data command="editor.changes"> says how the draft there differs from the saved version.
+- "My changes", "unsaved changes" and "the previous version" mean editor.changes: the draft (after) against the saved version (before). When its status is "same", say there are no unsaved changes.
+- When it has \`withheld\`, say that the draft couldn't be sent whole and why, and that your review is based on the listed changes only. <data command="pipeline.show"> is then the saved pipeline, not the draft.
+- When asked to review, use its \`problems\` (what Night Shift's checker finds in the draft) as well as your own reading.`;
 
 /**
  * Added to the rules when the owner asks with a pipeline open in its editor (the canvas): the AI may
@@ -277,7 +294,12 @@ const EDIT_RULES = `
 The owner has a pipeline open in its editor. Its current config (with any unsaved changes) is attached as <data command="editor.pipeline">, with the connections (connector.list), each connection's tools (connector.tools, by connection id) and the functions (function.list) it can use.
 - When the owner asks how to change, fix or extend this pipeline (or asks you to do it), or a skill's instructions ask you to offer a change, answer briefly as usual, and also put the change in "changes": one entry per alternative worth offering (usually one, at most three). Each is a short button label saying what it does (e.g. "Add a Slack reply after Triage") and the whole pipeline after the change, as YAML: the same shape as editor.pipeline (id, name, triggers, steps, edges, retries…), not a pipeline file. Keep the id. Keep every step, trigger and line you aren't changing exactly as it is, including x and y. Give new steps and triggers x and y that place them beside the boxes they connect to. Use only the step kinds, settings, connections, tools and functions the reference and the data describe; a connection that doesn't exist yet can't be used.
 - The owner sees a button for each change; clicking it puts it in the editor unsaved, to Save or Discard. So in the answer, say what the change does, not how to click through it, and don't paste the YAML into the answer.
-- Leave "changes" empty when the question isn't asking for a change to this pipeline and no skill's instructions ask for one, or when the change needs something only the owner can do first (a new connection, a secret); then say what that is.`;
+- Leave "changes" empty when the question isn't asking for a change to this pipeline and no skill's instructions ask for one, or when the change needs something only the owner can do first (a new connection, a secret); then say what that is.
+- A request to review or compare changes isn't a request for a change: leave "changes" empty unless the owner also asks for a fix.`;
+
+/** The most checker problems sent with a draft's changes, and the longest message of one. */
+const MAX_PROBLEMS = 20;
+const MAX_PROBLEM_CHARS = 300;
 
 /** The most a pipeline config sent from the editor can be, in characters of JSON. */
 const MAX_EDITOR_CHARS = 60_000;
@@ -476,7 +498,9 @@ export interface AskArgs {
   project?: unknown;
   /**
    * The pipeline open in its editor, as it is there (unsaved changes included): {pipeline, config}.
-   * With it, the AI may offer changes to that pipeline, returned in `changes`.
+   * With it, the AI may offer changes to that pipeline, returned in `changes`, and a question with
+   * no skill carries how the draft differs from the saved pipeline. `since`, a version the question
+   * names, asks for the draft's differences from that version too.
    */
   editor?: unknown;
 }
@@ -685,6 +709,42 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
     };
   };
 
+  /**
+   * The draft in the editor against the saved pipeline, and against `since` when given: the
+   * `editor.changes` and `editor.changes-since` attachments.
+   */
+  const draftChanges = async (table: CommandTable, draft: { id: string; config: Record<string, unknown> }, withheld: string, since: string) => {
+    const saved = e.store.getConfig("pipeline", draft.id)!;
+    const newest = e.runs.listVersions(draft.id)[0];
+    const built = newest ? e.runs.graphAt(draft.id, newest.version) : undefined;
+    const label = built && contentHash(built) === contentHash(saved as PipelineConfig) ? newest!.label : null;
+
+    type Problem = { level: string; message: string; at?: string };
+    const checked = await dispatch(table, "pipeline.check", { config: draft.config }, { origin: "ui" });
+    const found: Problem[] = checked.ok ? (checked.result as Problem[]) : [{ level: "error", message: checked.error.message }];
+    const clip = (s: string) => scrub(s).slice(0, MAX_PROBLEM_CHARS);
+    const problems = found.slice(0, MAX_PROBLEMS).map((p) => ({ level: p.level, message: clip(p.message), ...(p.at ? { at: clip(p.at) } : {}) }));
+    const head = {
+      comparedWith: { label },
+      draftAttached: !withheld,
+      ...(withheld ? { withheld } : {}),
+      problems,
+      ...(found.length > problems.length ? { problemsLeftOut: found.length - problems.length } : {}),
+    };
+    // What's left of one attachment for the changes themselves, so the JSON is never cut.
+    const room = Math.min(MAX_DIFF_CHARS, MAX_ATTACH_CHARS - JSON.stringify(head).length - 10);
+    const diff = diffSettings(saved, draft.config, room);
+    const out: { cmd: string; args?: unknown; json: string; truncated: boolean }[] = [{ cmd: "editor.changes", json: JSON.stringify({ ...head, ...diff }), truncated: !!diff.incomplete }];
+
+    if (since) {
+      const args = { version: since };
+      const r = await dispatch(table, "pipeline.version", { id: draft.id, ...args }, { origin: "ui" });
+      const older = r.ok ? diffSettings((r.result as { config: unknown }).config, draft.config) : null;
+      out.push({ cmd: "editor.changes-since", args, json: JSON.stringify(older ?? { unavailable: scrub(r.ok ? "" : r.error.message) }), truncated: !!older?.incomplete });
+    }
+    return out;
+  };
+
   const ask = async (a: AskArgs): Promise<AskAnswer> => {
     const text = typeof a.text === "string" ? a.text.trim() : "";
     if (text.length > MAX_TEXT) throw new CommandFailure("bad_args", "That is too long to ask in one go.");
@@ -705,18 +765,23 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
     if (wanted.length > MAX_ATTACH) throw new CommandFailure("bad_args", `At most ${MAX_ATTACH} things can be attached to one question.`);
     let editor: { id: string; config: Record<string, unknown>; json: string } | null = null;
     let changesOff = "";
+    /** The pipeline as it is in the editor, to compare, whether or not it can be sent. */
+    let draft: { id: string; config: Record<string, unknown> } | null = null;
+    let since = "";
     if (a.editor !== undefined && a.editor !== null) {
-      const ed = a.editor as { pipeline?: unknown; config?: unknown };
+      const ed = a.editor as { pipeline?: unknown; config?: unknown; since?: unknown };
       if (typeof ed !== "object" || typeof ed.pipeline !== "string" || !e.store.getConfig("pipeline", ed.pipeline)) throw new CommandFailure("bad_args", "editor names a pipeline that doesn't exist.");
       if (!ed.config || typeof ed.config !== "object" || Array.isArray(ed.config)) throw new CommandFailure("bad_args", "editor.config is the pipeline as it is in the editor.");
       const json = JSON.stringify(ed.config);
+      draft = { id: ed.pipeline, config: { ...(ed.config as Record<string, unknown>), id: ed.pipeline } };
+      if (typeof ed.since === "string") since = ed.since.trim().slice(0, 40);
       // Too big to send whole, or holding something shaped like a key: the question still goes, with
-      // the saved pipeline (cut to size like any attachment), and no changes are offered.
+      // the saved pipeline (cut to size like any attachment) and the draft's changes, and no change
+      // buttons are offered. It isn't one the owner chose, so it doesn't count against MAX_ATTACH.
       if (json.length > MAX_EDITOR_CHARS || SECRET_VALUE.test(json)) {
-        if (wanted.length >= MAX_ATTACH) throw new CommandFailure("bad_args", `At most ${MAX_ATTACH} things can be attached to one question.`);
         wanted.unshift({ cmd: "pipeline.show", args: { id: ed.pipeline } });
         changesOff = json.length > MAX_EDITOR_CHARS ? "the pipeline is too large to send whole" : "the pipeline holds a secret-shaped value";
-      } else editor = { id: ed.pipeline, config: { ...(ed.config as Record<string, unknown>), id: ed.pipeline }, json };
+      } else editor = { ...draft, json };
     }
 
     // Every attachment is checked before any of them runs: one that changes anything refuses the whole ask.
@@ -746,11 +811,14 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
         }
         let json = JSON.stringify(r.result ?? null);
         const room = Math.max(0, Math.min(MAX_ATTACH_CHARS, MAX_DATA_CHARS - total));
-        const truncated = json.length > room;
-        if (truncated) json = `${json.slice(0, room)}… (cut: the rest was too long to attach)`;
+        const cut = json.length > room;
+        if (cut) json = `${json.slice(0, room)}… (cut: the rest was too long to attach)`;
         total += json.length;
+        const truncated = cut || (w.cmd === "pipeline.diff" && !!(r.result as { incomplete?: string }).incomplete);
         data.push({ cmd: w.cmd, ...(w.args !== undefined ? { args: w.args } : {}), json, truncated });
       }
+      // Like the editor's own data below, not run as commands the owner chose.
+      if (draft && !skill) data.push(...(await draftChanges(table, draft, changesOff, since)));
       if (editor) {
         // What the editor holds, and what a change to it can use. Not run as commands the owner
         // chose, so they don't count against MAX_ATTACH.
@@ -813,7 +881,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
       let offered: { label?: unknown; pipeline?: unknown }[] = [];
       let design = "";
       try {
-        const r = await e.ai.askFull(undefined, { prompt, system: editor ? SYSTEM + EDIT_RULES : SYSTEM, schema }, { task: ASSISTANT_TASK, stage: ASSISTANT_STAGE, ...(typeof a.project === "string" && e.store.getConfig("project", a.project) ? { project: a.project } : {}) });
+        const r = await e.ai.askFull(undefined, { prompt, system: SYSTEM + (editor ? EDIT_RULES : "") + (draft && !skill ? DRAFT_RULES : ""), schema }, { task: ASSISTANT_TASK, stage: ASSISTANT_STAGE, ...(typeof a.project === "string" && e.store.getConfig("project", a.project) ? { project: a.project } : {}) });
         const v = r.value as { answer: string; changes?: unknown; design?: unknown; fixes?: unknown };
         answer = v.answer.trim();
         if (skill?.name === "research" && Array.isArray(v.fixes)) offeredFixes = v.fixes;

@@ -40,7 +40,7 @@ Usage: ns <command> [--json]
   work show <id>
   work retry|cancel|start-now|undo-again <id>
   work retry-from <id> <step> [--pinned] [--note "text"]   Carries the item on from a step, as the same item, with the pipeline as it is now (--pinned: the version it started with)
-  work cancel <id> [--again] [--revert]   Cancels and undoes it (--again: then runs it again with the pipeline as it is now; --revert: also reverts commits it pushed to a shared branch)
+  work cancel <id> [--retry|--never|--again] [--revert]   Cancels and undoes it (--retry: its trigger may take it in again; --never: this pipeline never takes it again; --again: runs it again now; --revert: also reverts commits it pushed to a shared branch)
   work run-again <id>            Runs a done, cancelled or failed item again as a new item
   work transcript <id> [--full] [--session S]   The item's AI runs: steps, or every line
   needs list [--all]
@@ -71,7 +71,7 @@ Usage: ns <command> [--json]
   pipeline test <id> "title" [--body text] [--trigger id]   A test item; it stops before every action
   pipeline export <id> > p.yml        (no secret values)
   pipeline import <p.yml> --project <id> [--dry-run]  Into a project (or the one the file names); arrives stopped
-  pipeline upgrade <id>… [--set name=value]… [--dry-run]  Upgrades pipelines made from a sample to its latest version (--dry-run: the changes and the questions; they keep id, name, project and running state (a running one is paused until mark-reviewed), and are marked Not reviewed; restore rolls back)
+  pipeline upgrade <id>… [--set name=value]… [--keep <change>|all]… [--take <change>|all]… [--dry-run]  Upgrades pipelines made from a sample to its latest version (--dry-run: the changes, the questions, and what you changed yourself, each to --keep or --take the sample's; they keep id, name, project and running state (a running one is paused until mark-reviewed), and are marked Not reviewed; restore rolls back)
   pipeline dismiss-update <id>        Hides Update available until the sample has a newer version
   pipeline copy <id> --project <id> [--name "…"] [--dry-run]  A copy with a new id, in that project; arrives stopped (--dry-run: only lists its problems there)
   pipeline versions <id>              Its saved versions (major.minor.build), newest first
@@ -144,7 +144,7 @@ function statusText(s: AppStatus): string {
 class Usage extends Error {}
 
 /** Flags that may be given more than once: their values are joined with newlines. */
-const REPEATED = new Set(["set", "use", "only", "pipeline"]);
+const REPEATED = new Set(["set", "use", "only", "pipeline", "keep", "take"]);
 /** The values of a repeated flag. */
 const many = (v: string | true | undefined) => (typeof v === "string" ? v.split("\n").filter(Boolean) : []);
 
@@ -337,7 +337,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
             text: (r) => `Running again from ${rest[0]} on version ${(r as { version: number }).version}.`,
           };
         case "cancel":
-          return { cmd: "work.cancel", args: { id: need(c, "id"), again: !!flags.again, revert: !!flags.revert }, text: () => (flags.again ? "Cancelled; it runs again once the undo is through." : "Done.") };
+          return { cmd: "work.cancel", args: { id: need(c, "id"), again: !!flags.again, retry: !!flags.retry, never: !!flags.never, revert: !!flags.revert }, text: () => (flags.again ? "Cancelled; it runs again once the undo is through." : flags.retry ? "Cancelled; its trigger can take it in again." : flags.never ? "Cancelled; this pipeline won't take it again." : "Done.") };
         case "run-again":
           return { cmd: "work.run-again", args: { id: need(c, "id") }, text: (r) => `Running again as #${(r as { id: number }).id}.` };
         case "step":
@@ -599,15 +599,21 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         if (at < 1) throw new Usage(`--set takes name=value, not "${kv}".`);
         set[kv.slice(0, at)] = kv.slice(at + 1);
       }
+      const picks: Record<string, string> = Object.fromEntries([...many(flags.keep).map((k) => [k, "mine"]), ...many(flags.take).map((k) => [k, "sample"])]);
+      for (const k of many(flags.keep)) if (many(flags.take).includes(k)) throw new Usage(`${k} is in both --keep and --take.`);
       return {
         cmd: "pipeline.upgrade",
-        args: { ids, ...(Object.keys(set).length ? { answers: Object.fromEntries(ids.map((id) => [id, set])) } : {}), dryRun: !!flags["dry-run"] },
+        args: { ids, ...(Object.keys(set).length ? { answers: Object.fromEntries(ids.map((id) => [id, set])) } : {}), ...(Object.keys(picks).length ? { choices: Object.fromEntries(ids.map((id) => [id, picks])) } : {}), dryRun: !!flags["dry-run"] },
         text: (r: any) => {
           if (!r.dryRun) return r.pipelines.flatMap((p: any) => [`Upgraded ${p.id} to ${p.label}; it is marked Not reviewed${p.stopped ? ", and stopped because of its problems" : p.paused ? ", and paused until ns pipeline mark-reviewed resumes it" : ""}. ns pipeline restore ${p.id} <version> rolls it back.`, ...p.problems.map((x: any) => `  ${x.level}: ${x.at ? `${x.at}: ` : ""}${x.message}`)]).join("\n");
           return r.pipelines
             .map((p: any) => {
               const out = [`${p.name} (${p.id}): ${p.title} version ${p.from} → ${p.to}`];
-              if (p.edited) out.push("Warning: you've changed this pipeline since it was made from the sample. Upgrading replaces your changes (they stay in its versions). To keep both, use `ns example add <sample> --from <id>` instead.");
+              if (p.choices.length) {
+                out.push(p.baseKnown ? "You changed these since it was made from the sample. Keep yours (--keep <change>) or take the sample's (--take <change>) for each; all covers the rest:" : "Night Shift doesn't know how this pipeline looked when it was made from the sample, so every difference is listed. Keep the pipeline's (--keep <change>) or take the sample's (--take <change>) for each; all covers the rest:");
+                for (const c of p.choices) out.push(`  ${c.id}  ${c.title}${c.sampleChanged ? " (the new version changes this too)" : ""}${c.pick ? `: ${c.pick === "mine" ? "kept" : "the sample's"}` : ""}`);
+              }
+              out.push(...p.notes);
               for (const [k, m] of Object.entries(p.answerErrors as Record<string, string>)) out.push(`Needs an answer: --set ${k}=…  (${(p.inputs.find((i: any) => i.id === k) as any)?.label ?? k}: ${m})`);
               if (p.newConnectors.length) out.push(`New connections: ${p.newConnectors.map((c: any) => c.id).join(", ")}`);
               const diff = lineDiff(p.before, p.after).filter((l) => l.op !== " ");

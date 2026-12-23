@@ -61,6 +61,28 @@
   font-family: Consolas, "Cascadia Mono", monospace;
   font-size: 12px;
 }
+.spend-table .spend-provider td {
+  font-weight: 600;
+}
+.spend-table .spend-model td.key {
+  padding-left: 26px;
+  overflow-wrap: anywhere;
+}
+
+/* Summary's two charts: side by side when the page has room for both (the side menu and the
+   Assistant's panel take some, so the window's width doesn't tell). */
+.spend-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 14px;
+}
+.spend-charts > .card {
+  min-width: 0;
+}
+/* The grid's gap spaces them, so they line up. */
+.spend-charts > .card + .card {
+  margin-top: 0;
+}
 
 .spend-budgets {
   display: grid;

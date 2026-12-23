@@ -845,12 +845,21 @@ export default defineConnector({
           case "assign":
           case "unassign": {
             if (isPR(a.ref)) throw new Error("Azure DevOps pull requests have reviewers, not assignees: assign the work item instead");
-            const logins: string[] = a.logins?.length ? a.logins : [(await viewer()).login];
+            const logins: string[] = a.logins?.length ? await Promise.all((a.logins as string[]).map(async (l) => (l === "@me" ? (await viewer()).login : l))) : [(await viewer()).login];
             const w = await getWI(wiId(a.ref));
             if (tool === "assign") {
               if (logins.length > 1) throw new Error("An Azure DevOps work item has one assignee: give one login");
               await patchWI(w.id, [{ op: "add", path: "/fields/System.AssignedTo", value: logins[0] }]);
-              return { ref: wiRef(w), assigned: logins };
+              const ref = wiRef(w);
+              // On cancel, puts back whoever it was assigned to before (nothing to do when that was the same person).
+              const was = w.assignedTo || "";
+              const undo =
+                was.toLowerCase() === logins[0]!.toLowerCase()
+                  ? undefined
+                  : was
+                    ? { tool: "assign", input: { ref, logins: [was] }, summary: `Assign ${ref} back to ${was}` }
+                    : { tool: "unassign", input: { ref, logins: [logins[0]!] }, summary: `Unassign ${logins[0]!} from ${ref}` };
+              return { ref, assigned: logins, ...(undo ? { undo } : {}) };
             }
             const was = w.assignedTo && logins.some((l) => l.toLowerCase() === w.assignedTo!.toLowerCase());
             if (was) await patchWI(w.id, [{ op: "add", path: "/fields/System.AssignedTo", value: "" }]);

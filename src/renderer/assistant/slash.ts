@@ -68,7 +68,7 @@ export const COMMANDS: SlashCommand[] = [
     name: "cancel",
     usage: "/cancel [work id]",
     summary: "Cancels a work item: undo it, or undo it and run it again.",
-    detail: "Without an id it cancels the work item open in Work. It shows what will be undone and offers Cancel and undo (its pipeline won't take it in again, but another pipeline can), Cancel and run again (undo, then start it over as a new item in the same pipeline, as it is now; off while that pipeline is paused) or Keep it, with a line on what each does. Esc keeps it. Ctrl+Enter picks neither: both choices undo work, so you click one.",
+    detail: "Without an id it cancels the work item open in Work. It asks whether Night Shift should pick it up again later (yes: its trigger takes it in again at its next check if it still matches; no: its pipeline never takes it again), shows what will be undone and the pipeline's When cancelled steps, and has one Cancel button. Esc keeps it. Ctrl+Enter doesn't cancel: you click the button.",
     group: "Do",
   },
   {

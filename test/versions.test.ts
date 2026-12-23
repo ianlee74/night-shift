@@ -132,6 +132,25 @@ describe("pipeline versions", () => {
     expect(list.find((v: any) => v.version === 1).items).toBe(1);
   });
 
+  it("pipeline.diff compares two saved versions, or one with what is saved, and writes nothing", async () => {
+    const s = setup();
+    await s.run("pipeline.put", { config: cfg() });
+    await s.run("pipeline.put", { config: cfg({ retries: [10] }) });
+    await s.run("pipeline.put", { config: cfg({ retries: [20] }) });
+    const before = rows(s);
+    const saved = s.e.store.getConfig("pipeline", "inbox");
+    const d = await s.run("pipeline.diff", { id: "inbox", from: "1.0.1", to: 2 });
+    expect(d).toMatchObject({ pipeline: { id: "inbox", name: "Inbox" }, from: { label: "1.0.1", current: false }, to: { label: "1.0.2", current: false }, status: "changed" });
+    expect(d.changes).toEqual([{ change: "changed", what: "pipeline", fields: [{ field: "retries", before: [60], after: [10] }] }]);
+    const now = await s.run("pipeline.diff", { id: "inbox", from: "1" });
+    expect(now).toMatchObject({ to: { label: "1.0.3", current: true }, changes: [{ fields: [{ before: [60], after: [20] }] }] });
+    await expect(s.run("pipeline.diff", { id: "inbox", from: "1.0.99" })).rejects.toThrow("inbox has no version 1.0.99.");
+    await expect(s.run("pipeline.diff", { id: "inbox", from: "1.0.1", to: "1.3.2" })).rejects.toThrow("Version 1.3.2 doesn't exist: build 2 is 1.0.2.");
+    expect(rows(s)).toEqual(before);
+    expect(s.e.store.getConfig("pipeline", "inbox")).toEqual(saved);
+    expect((await s.run("app.commands")).find((c: any) => c.name === "pipeline.diff").access).toBe("read");
+  });
+
   it("parseVersion takes a label or a build and rejects the rest", async () => {
     expect(parseVersion("1.2.17")).toEqual({ major: 1, minor: 2, version: 17 });
     expect(parseVersion("17")).toEqual({ version: 17 });

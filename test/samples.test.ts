@@ -92,6 +92,8 @@ describe("the sample files", () => {
   it("work out what they need from the pipeline", () => {
     const needs = Object.fromEntries(SAMPLES.map((s) => [s.id, s.needs]));
     expect(needs["folder-summarizer"]).toEqual(["An AI provider", "A folder"]);
+    // Its only AI step is a Decision Maker, which needs a provider too.
+    expect(needs["folder-organizer"]).toEqual(["An AI provider", "A folder"]);
     expect(needs["request-routing"]).toEqual(["An AI provider", "A Slack connection"]);
     expect(needs["stuck-prs"]).toEqual(["A GitHub or Azure DevOps connection"]);
     expect(needs["weekly-digest"]).toEqual(["An AI provider", "A Slack connection"]);
@@ -172,7 +174,7 @@ describe("the sample files", () => {
     const p = SAMPLES.find((s) => s.id === "folder-organizer")!.doc.pipelines[0];
     expect(p.triggers[0].query?.include).toEqual(["*"]);
     const sort = p.steps.find((s: any) => s.id === "sort")!;
-    expect(sort.method).toBe("ai");
+    expect(sort.method).toBe("decider");
     expect(sort.outputs).toEqual(["documents", "spreadsheets", "notes", "uncertain"]);
     expect(p.edges).toContainEqual({ from: "sort", output: "uncertain", to: "ask" });
     for (const step of p.steps.filter((s: any) => s.kind === "action")) {
@@ -398,7 +400,8 @@ describe("sample groups (#274)", () => {
     const { steps, edges } = (parse(fs.readFileSync(path.join(dir, "sdlc-reset.yaml"), "utf8")) as any).pipelines[0];
     for (const output of ["done", "error"]) {
       const next = edges.filter((e: any) => e.from === "close-prs" && e.output === output).map((e: any) => steps.find((s: any) => s.id === e.to));
-      expect(next.map((s: any) => s.input.label).sort(), output).toEqual(["sdlc:needs-you", "sdlc:running", "stage:built", "stage:intent-ready", "stage:spec-ready"]);
+      expect(next.filter((s: any) => s.tool === "remove_label").map((s: any) => s.input.label).sort(), output).toEqual(["sdlc:needs-you", "sdlc:running", "stage:built", "stage:intent-ready", "stage:spec-ready"]);
+      expect(next.filter((s: any) => s.tool !== "remove_label").map((s: any) => s.tool), output).toEqual(["unassign"]);
     }
   });
 

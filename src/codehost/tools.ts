@@ -206,7 +206,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     z
       .array(z.string().min(1).describe("A login, e.g. octocat."))
       .optional()
-      .describe(`The people to ${verb}, by login, e.g. octocat. \`{{me}}\` is the connection's own login. Leave empty for the connection's own login.`);
+      .describe(`The people to ${verb}, by login, e.g. octocat. \`{{me}}\` or \`@me\` is the connection's own login. Leave empty for the connection's own login.`);
   const mergeMethod = (z: Z) => z.enum(["merge", "squash", "rebase"]).optional().describe("How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.");
   const linkInput = (z: Z) => ({
     ref: ref(z),
@@ -333,7 +333,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "assign",
       access: "write",
-      description: `Assigns people to an ${issue} or PR (default: the connector's own login).`,
+      description: `Assigns people to an ${issue} or PR (default: the connector's own login). Cancelling the item takes off the people it added (on a one-assignee host, puts back the one before).`,
       input: (z) => z.object({ ref: ref(z), logins: logins(z, "assign") }),
     },
     {

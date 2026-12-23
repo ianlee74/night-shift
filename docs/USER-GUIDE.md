@@ -149,7 +149,9 @@ project's Releases page or website. Updates come from the same releases (see Upd
 
 The window has no Windows frame. Its title bar shows the Night Shift logo and name on the left;
 drag the empty part to move the window, and double-click it to maximize or restore. On the right
-are an **Update Now** button (only when a newer version is available; see below), the **Show the Assistant** / **Hide the Assistant** button (a speech bubble with a sparkle,
+are an **Update Now** button (only when a newer version is available; see below), the **Report a bug or request a feature** button
+(a bug icon, which starts an issue report in the Assistant; see
+[Reporting a problem or asking for a feature](#reporting-a-problem-or-asking-for-a-feature)), the **Show the Assistant** / **Hide the Assistant** button (a speech bubble with a sparkle,
 filled in while the Assistant is open; the Assistant's own header shows the same icon), then **Minimize**, **Maximize** (**Restore** when
 maximized) and **Close**. Close quits Night Shift, and asks first when steps are running. Below
 the title bar is the side menu, a narrow rail with an icon and a small label for each section. At
@@ -178,11 +180,12 @@ time is an estimate (30 minutes); if the account is still limited then, it pause
 notice returns.
 
 Night Shift checks for a newer version a few seconds after it starts, then every hour.
-When one is available, **Update Now** appears in the title bar before the Assistant
-button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
+When one is available, **Update Now** appears in the title bar before the **Report a bug or
+request a feature** button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
 first when steps are running, then installs and restarts Night Shift. Running steps pick up
-again after the restart. If the update fails, the button stays and you can press it again;
-its tooltip says what went wrong. Only the installed app updates, never a development build.
+again after the restart; an action that may have changed something asks you first (see
+[Errors, questions and restarts](#errors-questions-and-restarts)). If the update fails, the
+button stays and you can press it again; its tooltip says what went wrong. Only the installed app updates, never a development build.
 
 **Backups before an update.** Before any update installs (**Update Now**, the startup prompt, an
 automatic install, or on quit), Night Shift saves a copy of its database, which holds every
@@ -348,7 +351,8 @@ shows **Let it go on**.
 
 - **Research:** on every item (highlighted when it is Failed or Needs you). Opens the Assistant in a
   new conversation and runs `/research` for this item: one AI call that looks into the item and the
-  problems it ran into and says what to do (see [The Assistant](#the-assistant)).
+  problems it ran into and says what to do (see [The Assistant](#the-assistant)). The conversation
+  starts with a summary of the item that links to it and to its source.
 - **Retry:** runs a failed item's stopped branches again with the version it started with, or a step now instead of waiting for the next retry.
 - **Retry from…:** on a failed, Needs you or running item. Carries it on **as the same item** from a
   step you pick, so the work it already did isn't done (or paid for) again. In the dialog, **Start at**
@@ -369,9 +373,9 @@ shows **Let it go on**.
   pipeline the item runs anyway, since a paused pipeline lets its items finish.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
-  posted, takes off the labels it added (not ones that were already there), restores files it
-  changed. The dialog lists what will be undone and what can't be (a merged pull request, a sent
-  email, a label it removed, any other write its tool can't reverse) so you can check those
+  posted, takes off the labels and assignees it added (not ones that were already there), restores
+  files it changed. The dialog lists what will be undone and what can't be (a merged pull request, a
+  sent email, a label it removed, any other write its tool can't reverse) so you can check those
   yourself; the item's timeline lists them too, as **Not undone**. When it opened an issue or pull
   request that another pipeline of the project took in (an issue split into parts, say), cancelling
   it also cancels those items, each with its own undo, so it goes on down the chain: the issue is
@@ -380,28 +384,40 @@ shows **Let it go on**.
   items came from what it made, and are cancelled with it** and **These items came from what it made
   but are done, so they're kept**. For 15 minutes after the cancel, a trigger that still finds such an
   issue (its search ran just before the issue was closed) doesn't take it in; one you reopen later on
-  purpose is taken as usual. Its own pipeline doesn't pick a cancelled item up from its source
-  again (unless it leaves its trigger's search and comes back: see **When an item comes back**),
-  but other pipelines still can: each pipeline keeps its own record of what it has taken in. The
-  dialog lists what each choice does under the question: **Cancel and undo** leaves it at that in
-  this pipeline (another pipeline whose trigger finds its source still takes it in), **Cancel and
-  run again** undoes it and then starts it over as a new item in the same pipeline (see **Run
-  again**), and **Keep it** changes nothing. You can cancel an item while its pipeline, its project
-  or Night Shift is paused: **Cancel and undo** works as usual, so you can move an item to another
-  pipeline without resuming the paused one. **Cancel and run again** is off then, with the reason
-  shown, because the new item would start in the paused pipeline; use **Run again** after you
-  Resume. Typing `/cancel <work id>` in the Assistant (or just `/cancel` with the item open) offers
-  the same choices, with the same help, in a card; Esc keeps it, and Ctrl+Enter picks neither,
-  because both choices undo work. When the item pushed commits to a **shared branch** that
+  purpose is taken as usual. Then, if its pipeline has a **When cancelled** path (see
+  [Sub-pipelines](#sub-pipelines)), its actions run, one after another: taking a lock label off the
+  issue, say, or unassigning you. What they do isn't undone.
+
+  The dialog's title is **Cancel #**_id_**?**, with the source (the issue's type and number, such as
+  **Feature #331**), the item's title and its pipeline under it. It asks one question, **Should
+  Night Shift pick it up again later?**:
+  - **Yes, it can be picked up again** (the default): once the undo and When cancelled are
+    through, its pipeline takes the source in again at its trigger's next check, if it still
+    matches, as a new item run by the pipeline as it is now. Night Shift notes on the timeline that
+    it can be taken in again. This works while the pipeline is paused too: it's taken in once you
+    Resume.
+  - **No, never run it again here:** its pipeline leaves that source alone from now on, even if it
+    still matches, or leaves the search and comes back. Other pipelines can still take it: each
+    pipeline keeps its own record of what it has taken in.
+
+  Under the question, **What cancelling does** lists the steps in order: stopping the running
+  step, what will be undone, the items cancelled with it, and the When cancelled actions. Below
+  that are **Check these yourself** (what can't be reversed automatically) and the kept items.
+  **Keep running** closes the dialog and changes nothing; **Cancel #**_id_ cancels it. Typing
+  `/cancel <work id>` in the Assistant (or just `/cancel` with the item open) shows the same
+  question and plan in a card, with **Keep running** and **Cancel #**_id_; Esc keeps it, and
+  Ctrl+Enter doesn't cancel, so you click. `ns work cancel 42 --retry` or `--never` answers the
+  question from the command line; with neither, it isn't taken in again while its source is
+  unchanged, and `--again` runs it again at once (see **Run again**). When the item pushed commits to a **shared branch** that  because both choices undo work. When the item pushed commits to a **shared branch** that
   another item made (see [Shared branches](#shared-branches)), those commits are kept: the dialog
-  lists them with a **Revert my commits** box. Ticked, Night Shift pushes a revert commit for each
+  shows them folded away, with a **Revert them** box. Ticked, Night Shift pushes a revert commit for each
   of them (newest first, never forcing); merge commits are left alone, and a revert that conflicts
   with later commits is noted on the timeline for you to do by hand. `ns work cancel 42 --revert`
   does the same. An item whose pipeline was deleted can still be cancelled and undone: a deleted
   pipeline's versions are kept, and the last one says which project it belonged to, so items other
   pipelines took in from what it made are cancelled with it as usual. The dialog and the `/cancel`
-  card say its pipeline has been deleted, and **Cancel and run again** is off, since there's no
-  pipeline to start it over in. If the version it ran on is no longer kept at all, the timeline
+  card say its pipeline has been deleted instead of asking **Should Night Shift pick it up again
+  later?** (nothing can pick it up), and `ns work cancel --again` is refused. If the version it ran on is no longer kept at all, the timeline
   names the steps whose own undo couldn't run, for you to check by hand.
 - **Run again:** (refused while the pipeline, Night Shift or its project is paused) on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
@@ -588,17 +604,24 @@ The starting points:
   answers so each sample gets its own (**Use the same answers for all of them** joins them again).
   Settings that have a default, such as **Label that starts it** or a schedule, aren't asked: each
   pipeline starts as the sample has it; change it on the pipeline before you start it. The fields:
-  - a connection: a list of your connections of that type, preselected when there is only one.
-    With none it says "No Slack connection yet." and offers **Set one up in Settings →
-    Connectors**, which closes the wizard (nothing was made) and opens Connectors;
+  - a connection: a list of your connections of that type, preselected when there is only one, or
+    when the project has only one repo and it is on that connection. With none it says "No Slack
+    connection yet." and offers **Set one up in Settings → Connectors**, which closes the wizard
+    (nothing was made) and opens Connectors;
   - a channel: type a name like `#support` (or a channel id); the connection's channels are
     suggested. Its bot must be a member of the channel;
-  - a repo: `owner/name` (Azure DevOps: `project/repo`), suggested from the project's repos, or
-    from what the connection's account can reach;
+  - a repo: `owner/name` (Azure DevOps: `project/repo`), filled in when the project has only one
+    repo on that connection. Otherwise it is suggested from the project's repos, or, when the project
+    has no boundary, from what the connection's account can reach. A sample that asks for two repos
+    (**Ask the bot**) gets only the first filled in;
   - a local checkout: where the repo is checked out on this computer, filled in when Night Shift
     knows it. It must be a git checkout; the pipeline works in worktrees made from it;
   - a folder: the full path of an existing folder, e.g. `C:\Users\you\Documents\Inbox`;
   - other text.
+
+  You can change or clear anything that was filled in, and it stays as you leave it. If you go back
+  and choose another project, what was filled in is worked out again for that project; what you typed
+  stays.
 
   A wrong answer is shown on its field ("That folder doesn't exist."). **Next** waits until every
   question on the page is answered and none is wrong. Each pipeline is checked against the project
@@ -635,7 +658,7 @@ The starting points:
     file as its name plus `.summary.md`. Needs only an AI provider. At Start it takes in every file
     already in the folder, so use an empty or small folder.
   - `folder-organizer` (**Folder organizer**, Everyone): asks for **Folder to organize**. Files at the
-    top of that folder go through an AI Decide step and clear matches move automatically into Documents, Spreadsheets, or
+    top of that folder go through a Decide step (an **AI Decision Maker**) and clear matches move automatically into Documents, Spreadsheets, or
     Notes. An uncertain file opens an Ask me with those destinations or **leave**. It needs an AI provider, never
     overwrites an existing file, and its trigger only watches the folder's top level. Start with a
     small folder so you can review the first run.
@@ -646,8 +669,10 @@ The starting points:
     **note** (a private note on the ticket) or **drop**.
   - `request-routing` (**Request routing**, Operations): asks for a **Slack connection**, the
     **Channel requests come in on**, and a channel each for **billing**, **technical** and **sales**.
-    An AI Decide step sorts each request (and says why); an Ask me confirms or changes the route;
-    then it is posted to that channel and the requester is told "Passed to the … team."
+    An AI Work step sums the request up in a sentence and a Decide step (an **AI Decision Maker**)
+    sorts it. An Ask me shows the sentence and the suggested team: **send**, **another team** or
+    **drop**. **another team**, or a request that fits none, asks you which one. Then it is posted to
+    that channel and the requester is told "Passed to the … team."
   - `weekly-digest` (**Weekly digest**, Operations): asks for a **Slack connection**, the
     **Channel to sum up** and the **Channel to post the digest in**. Every Friday at 16:00 (change the
     time on the **Weekly digest** trigger) an AI Work step, allowed to read Slack, writes a digest of the
@@ -694,7 +719,13 @@ The starting points:
       a new issue (`create_issues`) with its own intent at the end of its body, already at
       `stage:intent-ready`; they become sub-issues of the original, which gets a comment saying why,
       the `sdlc:split` label, and loses the starting label.
-    - `sdlc-spec` (**SDLC 2 Spec and plan**): issues at `stage:intent-ready`. An AI decides to spec
+    - `sdlc-spec` (**SDLC 2 Spec and plan**): asks for **Assign to** too (default `@me`, the GitHub
+      connection's own account; with a GitHub App connection, give your own login; use the same in
+      SDLC 3 and SDLC Reset). Issues at `stage:intent-ready` that no one, or only that login, is
+      assigned to (`(no:assignee OR assignee:<login>)` in its search). It assigns the issue to that
+      login (**Assign to you**), which stays assigned until SDLC 3 has built it; closing, blocking or splitting the issue, or **leave it** after a failure, unassigns it, and
+      cancelling the item unassigns it with the rest of the undo. Its **When cancelled** path also
+      removes `sdlc:running` and `sdlc:needs-you` and unassigns that login. An AI decides to spec
       it, close it (no change needed: it says why and closes it), ask you (not sure: an Ask me, **close
       it** or **spec it**), wait (blocked: it links the blocking issues), or split it (as SDLC 1 does,
       but its parts get the starting label and go through SDLC 1, since a pipeline never takes in what
@@ -709,7 +740,9 @@ The starting points:
       same branch following `plan.md`, with tests; another writes a decision record in
       `docs/decisions/` and removes the spec. It pushes, comments the build summary, marks the pull
       request ready, moves the issue to `stage:built` and turns on auto-merge, unless the issue has
-      `review:code` (then it says it waits for a review). If the change needs other repos of the project, it
+      `review:code` (then it says it waits for a review), and unassigns the **Assign to** login
+      (as does **leave it** after a failure or when it finds no pull request, and its **When cancelled**
+      path, which also removes `sdlc:running` and `sdlc:needs-you`). If the change needs other repos of the project, it
       opens a pull request in each and leaves auto-merge off, so SDLC 4 merges them in order. The build agent reads the issue's and pull
       request's comments for your answers; if the spec still waits on a decision of yours, it builds
       only what doesn't depend on it (such as mockups), pushes that to the draft pull request, adds
@@ -729,8 +762,8 @@ The starting points:
       fail (the issue's own repo only); it never reverts anything.
     - `sdlc-reset` (**SDLC Reset**): asks for **Label that starts it** too (use the same as SDLC 1).
       An issue labelled `sdlc:reset` has every open item for it in the project cancelled (with their
-      undo), its pull requests closed, their branches deleted, and its stage and lock labels removed
-      (`review:*` labels stay); it is told it starts over and gets the starting label back, for SDLC 1.
+      undo), its pull requests closed, their branches deleted, its stage and lock labels removed
+      (`review:*` labels stay) and the **Assign to** login unassigned; it is told it starts over and gets the starting label back, for SDLC 1.
     - `sdlc-close-split` (**SDLC Close split issues**): open issues labelled `sdlc:split`. A monitor
       reads each one's sub-issues every hour (`list_issue_links`) and, once all of them are closed,
       comments that every part is done and closes it as completed. One with no sub-issues left (they
@@ -742,8 +775,9 @@ The starting points:
       It doesn't ask first (publishing the release is the go-ahead), and the post isn't retried.
   - `ask-the-bot` (**Ask the bot**, Advanced): asks for a **Slack connection**, a **Channel**, a
     **GitHub connection**, **App A repo** with its **Local checkout**, and **App B repo**. Slack
-    questions and new GitHub issues. Jokes get a punchline; bugs and features about App A are
-    checked against open issues and rated; severe ones are fixed now (an AI Work agent in a git
+    questions and new GitHub issues, sorted by Decide steps (**AI Decision Maker**). Jokes get a
+    punchline; bugs and features about App A are first looked up by an AI Work step, which searches
+    the open issues for a duplicate and rates how severe they are; severe ones are fixed now (an AI Work agent in a git
     worktree, an Ask me to check it, `git-push`, a pull request, a reply), the rest go on the
     backlog as new issues; reports about App B become App B issues; duplicates from GitHub are
     noted on the original and closed; anything else gets a polite "sorry". Every reply and every
@@ -821,12 +855,31 @@ When a newer version of that sample comes with an update of Night Shift:
    **The YAML differences** opens the line-by-line difference of the pipeline's YAML (the same look as
    **Versions…** → **View**). **Cancel** leaves everything as it was.
 2. It **keeps** the pipeline's id, name, project, whether it is running (Started or Stopped) and its
-   connections. It
-   **replaces** everything else with the sample's new version: description, triggers, steps, lines,
-   retries, limits, requirements and box positions. Your own edits to those are replaced too.
-3. A warning says "You've changed this pipeline since it was made from the sample" when you have
-   (moving boxes and writing descriptions don't count). The changes stay in **Versions…**, where you
-   can restore them. To keep both, use **New from latest instead**.
+   connections. What only the sample changed is updated to its new version: triggers, steps, lines,
+   retries, limits and requirements. Descriptions and box positions are the
+   sample's too (steps you added and keep have their own).
+3. **Your changes** appears when you have changed the pipeline since it was made from the sample
+   (moving boxes and writing descriptions don't count). It goes through your changes one at a time:
+   - Each shows the **Original sample**, **Yours** and the **New version**; a long text, such as a
+     prompt, shows as a line-by-line difference from yours to the new version's. "The new version
+     changes this too" marks a place where the sample may have improved what you changed.
+   - Press **Keep mine** or **Use the sample's**; it moves on to the next one not decided. **Back**,
+     **Next** and the list below go to any of them, and you can change your mind.
+     **Keep mine for the rest** and **Use the sample's for the rest** decide all that are left.
+   - Each setting of a step is a change of its own (its prompt, its model, its settings), and so is each
+     tool, skill and permission to read you added or removed: you can keep a tool you added and still
+     take the sample's better prompt. The exception: when the step or the sample's version of it uses
+     the default tools (no list), the whole tools list is one change.
+   - Steps you added or removed that are connected are one change, with their lines. So is a step you
+     changed that the new version removes. An output you wired somewhere else is a change too.
+   - A line of yours to a step the new version doesn't have can't be kept; the dialog says which.
+   - **Upgrade** stays off until every change is decided. The drawing and the problems follow what you
+     pick; a change not decided yet is drawn as kept.
+   - What you keep is still yours at the next upgrade, and is asked about again then. What you had
+     before stays in **Versions…**. To keep both pipelines, use **New from latest instead**.
+   - It is called **Differences** for a pipeline imported from a file (or copied before Night Shift
+     kept track of this): Night Shift doesn't know which differences are yours, so all are listed, with
+     **Keep the pipeline's** in place of **Keep mine**.
 4. **Questions** appear when the new version asks something new, or an answer you gave no longer
    fits (a connection that is gone, a folder that has moved). **Upgrade** stays off until each is
    answered. Setup answers are reused, so there is nothing to type otherwise. The sample's own
@@ -844,21 +897,25 @@ When a newer version of that sample comes with an update of Night Shift:
    "Upgraded from <sample> version 1 to 2". **Restore…** on the build before it rolls the upgrade
    back, and brings the update notice back too.
 
-`ns pipeline upgrade <id> [--set name=value]… [--dry-run]` does the same: `--dry-run` prints the
-version change, the warning, the questions to answer with `--set`, the difference and the problems.
+`ns pipeline upgrade <id> [--set name=value]… [--keep <change>]… [--take <change>]… [--dry-run]` does
+the same: `--dry-run` prints the version change, your changes with their ids, the questions to answer
+with `--set`, the difference and the problems. Say `--keep <change>` to keep yours or `--take <change>`
+for the sample's; `--keep all` or `--take all` covers the rest. Nothing is saved until each is decided.
 
 **New from latest…** adds the new version as a separate pipeline and leaves the old one alone. It
 opens **New pipeline** at the sample's setup page, in the old pipeline's project, with the answers
 filled in from it. The header says "New from latest: version 2 of <sample>, beside <old name>."
 **Create pipeline** makes it Stopped and Not reviewed, as for any sample. If the old pipeline is
 running, the result says "<old name> is still running." with **Stop <old name>**. Nothing is ever
-deleted: retire the old one by stopping it (and deleting it later if you like). The command line has
+deleted: retire the old one by stopping it (and deleting it later if you like). A deleted pipeline's id
+is never given to a pipeline you add from a sample, so items it left unfinished can't move to the new
+one or its project. The command line has
 `ns example add <sample> --project <id> --from <old pipeline>`.
 
 **The whole set.** The SDLC samples are a group. When one of them has an update, **Upgrade the whole
 set (N)…** upgrades it and the other SDLC pipelines in the same project that have one, together:
 one tab per pipeline, **Upgrade all (N)**, and either all are saved or none are (an unanswered
-question on one tab stops them all). `ns pipeline upgrade <id> <id>…` takes several.
+question or an undecided change on one tab, marked •, stops them all). `ns pipeline upgrade <id> <id>…` takes several.
 
 **Pipelines made before versions were tracked.** A pipeline with no recorded sample (made before this
 existed, or restored from a build older than it) that still looks like a sample (by its steps) gets
@@ -874,12 +931,15 @@ newer one.
 
 ### The canvas
 
-The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
+The top bar has **← Pipelines**, the name, the project the pipeline belongs to (its icon or
+initials and its name, whichever project is chosen in the side menu; **No project** when it has
+none), Running or Stopped, the **Live** and **Edit** modes,
 **Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
-**Delete…** (the pipeline goes; its items and their history stay in Work, and they can still be
-cancelled and undone: see **Cancel…** under [Work](#work)). In Live, a strip of totals sits under the bar (see [Live](#live)).
+**Delete…** (the pipeline goes; its items and their history stay in Work, and unfinished ones wait: cancel those you don't need (they're still undone: see **Cancel…** under [Work](#work)). A file with a deleted pipeline's id can be imported again, but not into another project while it has unfinished items). In Live, a strip of totals sits under the bar (see [Live](#live)).
+While you edit, the project shown is the one picked in the **Project** field, even before you
+save.
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
 next step, coming in level with the step's first output. Each box's header shows an icon for its kind in its top-right
@@ -1044,6 +1104,15 @@ a **Remind me** sub-pipeline, for example.
   below it: the marker at the left edge, its steps to the right, and space round its frame. A
   step in two sub-pipelines goes in the first one's band.
 - A sub-pipeline belongs to one pipeline: there's no sending items to another pipeline's.
+- **When cancelled:** tick **When cancelled** in a sub-pipeline's inspector to make it the path
+  that runs when you cancel an item, after the undo. Nothing is sent to it (the box is off while
+  outputs are). Its steps run one after another, following each step's output; they must all be
+  Actions (a tool call or a function), since there's no one to ask after a cancel. An error ends
+  the path and goes on the item's timeline, and nothing it makes is undone. A pipeline has at most
+  one. The Cancel dialog lists its steps under **What cancelling does**, and each run shows on the
+  timeline as **When cancelled:** *step* **→** *output*. It runs with the pipeline as it is now, so
+  one you add also covers items already running. The SDLC samples use it to take off
+  `sdlc:running` and `sdlc:needs-you` and unassign you.
 
 ### Versions
 
@@ -1083,6 +1152,9 @@ say "Pipeline version 1.2.17".
   no finished items shows "—". Test items are left out. An item counts under the version it finished
   on (**Retry from… As it is now** moves it to the current version), but its earlier step runs count
   under the version they ran on.
+
+To have the differences in settings between versions explained, ask the Assistant (see
+[Comparing versions of a pipeline](#comparing-versions-of-a-pipeline)).
 
 Other things to know:
 
@@ -1249,8 +1321,10 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   literal `{{`, type `\{{`. To put a backslash just before a field (a Windows path such as
   `done\{{ref}}`), double it: `done\\{{ref}}`; the check warns about a field written `\{{field}}`.
   For example, a GitHub `assign` Action with **Logins** `["{{me}}", "octocat"]` assigns the
-  connection's own account and octocat, and the rule `data.assignees contains me` holds when the
-  item is assigned to that account.
+  connection's own account and octocat (`@me` in **Logins** also means the connection's own account), and the rule `data.assignees contains me` holds when the
+  item is assigned to that account. Cancelling the item unassigns only the logins its `assign` added, so
+  someone who was already assigned stays (on Azure DevOps, which has one assignee, it puts back the
+  one before).
 - **Picking fields:** in a step's text boxes (a Decide **Question**, an AI **Prompt**, an Action
   **Input**, **Reply text**, an Ask me **Question** and **Checklist**, a Wait's **Or until**) you
   don't have to remember field names. Type `{{`, or press **Insert field**, to see the fields that can
@@ -1326,7 +1400,7 @@ trigger.
 | Connector | Take in (`query`) | Changed item default |
 |---|---|---|
 | `folder` | `include` / `exclude` file patterns (on top of the connector's own). With **Watch for changes** on, new files are noticed at once. | ignore |
-| `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. At most 300 a check. Matches from several repos come in oldest first across all the repos, then in the trigger's **Sort** order. **Sort** (`sort`) sets the order they are taken in: **Oldest first** (the default), **Newest first**, **Recently updated first** or **Highest priority first** (the issue's GitHub priority: most urgent first, issues with no priority last, ties oldest first). **Priority labels** (`priorityLabels`, shown with **Highest priority first**) lists labels from most to least urgent, e.g. `P0, P1, P2`, for issues with no GitHub priority. With more than 300 matches the order applies to the oldest 300: narrow the search. Changing **Sort** doesn't make Night Shift forget what it left behind. See [How many items at once](#how-many-items-at-once) for how the order combines with **Most items at once**. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `association` (the author's relation to the repo: `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER` or `NONE`), `trusted` (whether the author can write to the repo, or a person who can vouched for it), `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none) and `priority` (its GitHub priority, such as `Urgent` or `High`, or null with none; `data.priority == 'Urgent'` works in a rule). Items by people who can't write to the repo are skipped on a public repo: see **From people who can't write to the repo** below. | ignore |
+| `github` | `search`: a GitHub issue search, such as `label:bug -label:wontfix no:assignee`. Open issues unless it says otherwise (`is:pr` for pull requests, `is:closed`, `is:merged`…). With no `repo:`, `org:` or `user:` it looks in the project's repos; in a project it never takes anything from other repos. `@today-14d` is the date 14 days before each check (`@today`, `-Nd`, `-Nw`); `type:any` takes both issues and pull requests, `state:any` open and closed. `AND`, `OR`, `NOT` and brackets work too (GitHub's advanced search): put an `OR` in brackets, such as `(no:assignee OR assignee:@me)` for issues no one else is assigned to; such a search is run once per repo. At most 300 a check. Matches from several repos come in oldest first across all the repos, then in the trigger's **Sort** order. **Sort** (`sort`) sets the order they are taken in: **Oldest first** (the default), **Newest first**, **Recently updated first** or **Highest priority first** (the issue's GitHub priority: most urgent first, issues with no priority last, ties oldest first). **Priority labels** (`priorityLabels`, shown with **Highest priority first**) lists labels from most to least urgent, e.g. `P0, P1, P2`, for issues with no GitHub priority. With more than 300 matches the order applies to the oldest 300: narrow the search. Changing **Sort** doesn't make Night Shift forget what it left behind. See [How many items at once](#how-many-items-at-once) for how the order combines with **Most items at once**. Built with the search designer (below). Items carry `kind` (`issue` or `pr`), `repo`, `number`, `labels`, `assignees`, `author`, `association` (the author's relation to the repo: `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER` or `NONE`), `trusted` (whether the author can write to the repo, or a person who can vouched for it), `state` and, for an issue, `type` (`Bug`, `Task`, `Feature`…, or none) and `priority` (its GitHub priority, such as `Urgent` or `High`, or null with none; `data.priority == 'Urgent'` works in a rule). Items by people who can't write to the repo are skipped on a public repo: see **From people who can't write to the repo** below. | ignore |
 | `azure-devops` | `search`: the same search language as `github` (see [Code hosts](#code-hosts-github-and-azure-devops)), such as `label:bug wit:Bug -label:wontfix`, turned into a WIQL query for work items and filters for pull requests. Open work items unless it says otherwise (`is:pr`, `is:closed`, `is:merged`, `state:any`, `type:any`). With no `repo:` (`project/repo`) it looks in the Azure DevOps projects of the pipeline's project's repos. Optional `wiql`: a WIQL condition added to the work item search, such as `[Microsoft.VSTS.Common.Priority] <= 2`. Oldest first, at most 300 work items a project. Items carry what GitHub's do, plus `type` and `status`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
 | `slack` | `channels` (**Channels** lists the channels the connection's bot can see: **Add** opens the list, the bot's own channels come first and typing narrows it. A pick is saved by the channel's id with its name shown under the box; a typed name still works. A channel marked "(invite the bot to read it)" needs `/invite @<app name>` in Slack before the trigger can read it. A private channel is listed only once the bot is in it, or when the connection has a user token with `groups:read` (see [Connectors](#connectors)). If the channels can't be listed, the inspector says why), `mentions` (only @mentions of the bot), `notMentioned` (only messages that don't @mention it), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
@@ -1971,11 +2045,20 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **Questions always come to you:** an Ask me, an AI Decide step that couldn't decide, a module
   function's question. Only a function or script that returns the output `needs you` itself
   follows a wired `needs you` line.
-- **Restarts:** when Night Shift stops while a step runs, a Decide step or a function step simply runs
-  again. An **action, monitor or AI Work step** that was running is never rerun on its own (it may already
-  have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
-  branch**. Retry of an AI Work step resumes its session; if that session was never saved (it
-  stopped before its first turn), a new one starts with the step's own prompt.
+- **Restarts:** steps that were running carry on by themselves at the next start, whether you quit,
+  Night Shift updated or it crashed. The item's history says so.
+  - An agent **AI Work** step resumes its session in the same folder or worktree, with any feedback
+    or note it was being sent. If the session can't be found, it starts again with its own prompt.
+  - A text AI Work step, a **Decide** step, a **monitor** and an action whose tool only reads run
+    again. So do **Open pull requests**, **Mark blocked**, **React to source**, **Write to the
+    project log** and **Cancel other items for this reference**.
+  - Any other action asks **Retry** or **Stop branch**, because it may already have happened. This
+    includes **Reply to source**, **Push the AI work branch**, **Close the pull requests** and
+    module functions.
+  - After three crashes in a row during the same step, it asks instead of starting it again.
+    Quitting and updating don't count.
+  - Steps that were waiting or paused, and questions in Needs you, stay as they were. A stopped or
+    paused pipeline's steps wait until you start or resume it.
 - **Retry from…** (item page, `/retry <work id> <step>`, `ns work retry-from`): after you fix the
   pipeline, a failed or stuck item carries on as the same item from the step where it stopped or an
   earlier step it ran, on the pipeline as it is now. Its worktree, AI sessions, fields, links and
@@ -2044,7 +2127,8 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   worktree this way may end with no change and goes on (it doesn't come to Needs you). With no
   repos in the project, the pipeline check reports an error and such steps fail.
 - **Clean-up:** the worktree is removed when the item is done or cancelled; one with uncommitted
-  work is kept and noted on the timeline. The item's empty folders go too (its folder in the data
+  work is kept and noted on the timeline. Files git ignores (build output, caches) don't count as
+  uncommitted work and go with it, read-only ones and long paths too. The item's empty folders go too (its folder in the data
   folder's `workspaces`, and the emptied `<item>-<step>` folder in a project's worktree folder);
   a folder that holds files, such as a scratch folder with notes in it, is kept. Night Shift also
   sweeps up empty folders of earlier items now and then (and on Settings → App "clean up now"). A failed item's worktree is kept until you remove it,
@@ -2130,7 +2214,7 @@ with fields, such as `sdlc/issue-{{data.number}}`:
 - **Cancelling:** the item that first pushed the branch (it made it) deletes it when cancelled,
   but only while the branch is still at that item's own last push. If anyone else pushed to it
   since, it's kept, and the timeline says so. Any other item keeps its commits unless you tick
-  **Revert my commits** (see **Cancel…** under [An item's page](#an-items-page)).
+  **Revert them** (see **Cancel…** under [An item's page](#an-items-page)).
 - **Which worktree `git-push` pushes:** the item's worktree that's still there, so a later AI Work
   step that took the branch again pushes its own work (and the worktrees of any repos its agents
   added).
@@ -2834,6 +2918,11 @@ boundary); job choices and chains stay global.
   which opens Claude Code's own sign-in; meanwhile its jobs move to the next step of their chains,
   or wait (never fail). A usage limit pauses it until the reset. The only account type that can
   use plugin skills (an agent step's **Skills it may use**).
+  - **Which Claude Code it runs:** the newest one on this computer: one you installed yourself (on
+    your PATH or where Claude Code's installer puts it, `%USERPROFILE%\.local\bin`) or the copy the
+    Claude desktop app keeps for itself. So updating either one is enough. It looks again each time it
+    starts Claude Code, so an update needs no restart. Open the saved account in **Settings → AI →
+    Accounts & models** to see the version and path. Set **Program to run** to use a particular copy.
   - **Agent runs and chats don't use Claude Code's settings files**, yours (in its usual folder or
     the **Account folder**) or the repo's. Their permission rules (allow and deny), hooks,
     environment variables, plugins, skills, output style, effort level and default model don't
@@ -2883,8 +2972,8 @@ boundary); job choices and chains stay global.
   Code settings and sign-in are not used), so they need Claude Code installed. Without it only agent
   runs fail (the step says how to install it; questions still work), and the account's status says
   "agent runs need Claude Code, which isn't installed". **Claude Code program** points at another
-  copy; leave it empty to use the `claude` program found on your PATH or where Claude Code's
-  installer puts it (`%USERPROFILE%\.local\bin`). After installing Claude Code, press **Check
+  copy; leave it empty to use the newest Claude Code on this computer, including the Claude desktop
+  app's own copy. After installing Claude Code, press **Check
   again** on Home (or restart Night Shift).
 - `openai` (OpenAI): by API key; structured answers and image generation; no agent runs.
 - `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
@@ -2926,8 +3015,10 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   (Anthropic's pricing page for `claude-code` and `anthropic`; TypeSafe's models page for
   `typesafe`; `openai` has none, so you set its prices). The list itself comes from the provider:
   `claude-code` asks Claude Code which models your sign-in can use (the same ones its `/model`
-  picker offers), and `anthropic` asks Anthropic's API, so a new model such as a new family shows
-  up on the next refresh. The line under the button says what it
+  picker offers), and `anthropic` asks Anthropic's API, so a new model shows up on the
+  next refresh. Claude Code lists only the models its version knows: if a new one is missing, update
+  Claude Code or the Claude desktop app (the account's page shows the version in use) and refresh
+  again. Just after an update it can take a second refresh. The line under the button says what it
   found, including when the vendor couldn't be reached and the list shown is from an earlier day.
   The list is also refreshed by itself once a day;
 - **Versions:** a name that follows the newest model (Claude Code's family names, such as `opus`,
@@ -2970,7 +3061,24 @@ default-model settings picked. A provider file with such a list (an import) is m
   tile shows ▲/▼ and the change against the previous range. Cost, average, median and per-item
   tiles are green when down and red when up, and counts are uncoloured. The **Breakdown** shows
   arrows on **Cost**, **AI calls** and **Average**, and **new** for a row that wasn't in the
-  previous range.
+  previous range. **Cost by AI provider** sits beside **Cost over time**, or below it when there isn't
+  room for both, and stacks the same cost by AI provider. Notes under it say how much of the cost is
+  API-equivalent (not billed) and how many calls with cost unknown the chart leaves out. **See
+  providers and models** opens the **AI providers** tab on the same range.
+- **AI providers:** what each AI provider and its models cost and used. It has the same range chips,
+  **Compare to previous**, **Refresh** and **Export CSV**; tiles for **Cost**, **Tokens** and **AI
+  calls**; the **Cost by AI provider** chart (the six costliest providers, the rest as "other"); and
+  **Providers and models**, a table with each provider in bold and its models under it, with **Cost**,
+  **API-equivalent**, **Tokens**, **AI calls**, **Average** and **Cost unknown** (how many calls have
+  no known cost). The figures add up to the tiles, and trend arrows and **new** work as in
+  **Breakdown**.
+  - A model used through two providers is listed under each, with its own figures.
+  - A failover call counts under the provider that answered.
+  - A provider that has since been removed shows its id and "(removed)"; two providers with the same
+    name show their ids too.
+  - Calls recorded without a model (such as one that failed before a model was picked) show as "(no
+    model recorded)". "—" means the cost isn't known, not that it was free.
+  - **Export CSV** has one line per provider and model, then the chart's figures.
 - **AI calls:** what is running now, and every recent call with its provider and model, **Why this
   model**, task, work item, step, tokens, cost, time and result, with an agent run's transcript.
 - **API usage:** how pipelines use their connections (GitHub, Azure DevOps, Slack, Freshdesk, folders
@@ -2988,10 +3096,11 @@ default-model settings picked. A provider file with such a list (an import) is m
 One **API call** here is one operation Night Shift asked a connection for: a tool call (by a step, an
 AI run or the Assistant), a trigger check, or a blocker lookup. It is not an HTTP request: one call
 can make several requests to the service (paging) or none (a shared or cached result), so use it to
-see where activity goes, not as a rate-limit meter. AI calls to providers are on Summary and AI
-calls, not here. Trigger checks and blocker lookups are kept as hourly counts, so they have no
-individual times: the 90th percentile covers tool calls only. Calls with no pipeline (the Assistant,
-a person acting) show as "No pipeline" and are left out when a project is chosen in the side menu.
+see where activity goes, not as a rate-limit meter. AI calls to providers are on Summary, AI
+providers and AI calls, not here. Trigger checks and blocker lookups are kept as hourly counts, so
+they have no individual times: the 90th percentile covers tool calls only. Calls with no pipeline (the
+Assistant, a person acting) show as "No pipeline" and are left out when a project is chosen in the
+side menu.
 
 Where a cost comes from: **from the vendor** (billed), **from the price list** (tokens × the model's price
 in Settings → AI → Accounts & models: yours, else the vendor's), **API-equivalent** (what a subscription's usage would cost at API prices; not
@@ -3406,6 +3515,8 @@ with that pipeline's settings, where its items are now, its newest work items an
 calls, and which step or trigger you have selected, so you can ask "why is this step slow?" or
 "what does this pipeline do?" without naming it. With a work item open in Work, its details go
 instead. On any other page, the AI is told which page you're on. **Sent with** lists what went.
+With a pipeline open, the question also carries what your unsaved changes are (see
+[Comparing versions of a pipeline](#comparing-versions-of-a-pipeline)).
 
 The AI also remembers which pipelines the conversation has been about, and notices pipelines you
 name. Name a pipeline (by its name or id) from any page, or ask a follow-up from another page ("now
@@ -3436,7 +3547,37 @@ because the change would undo what changed; ask again, or click **Put it in anyw
 pipeline is open with unsaved changes, save or discard them first. A change the AI suggested that
 isn't a valid pipeline isn't offered; a line under the answer says why. The AI can only use
 connections that already exist; when a change needs a new one or a secret, it tells you what to
-set up first.
+set up first. Asking for a review or a comparison doesn't offer a change button unless you also ask
+for a fix ("review my changes and fix what's wrong").
+
+### Comparing versions of a pipeline
+
+The Assistant can tell you what changed in a pipeline. Night Shift works out the differences in
+settings and sends them with your question; the AI explains them. Nothing is saved, and the draft in
+the editor isn't touched.
+
+**Reviewing unsaved changes.** Open the pipeline on its canvas and ask "review my changes". The
+draft is compared with the saved version: the answer says what was added, removed and changed, with
+old and new values, then what looks likely to go wrong (including what the pipeline checker finds).
+If you haven't changed anything, it says there are no unsaved changes. A draft too large to send
+whole, or holding something shaped like a key or token, is still reviewed from its changes; the
+answer says why the whole draft couldn't be sent.
+
+**Comparing saved versions.** Name two by label ("compare 1.2.3 and 1.2.7") or by build number
+("versions 12 and 15"), with the pipeline open, or name the pipeline too from any other page. Up to
+three versions are compared in one question, oldest first. With one version named ("what changed
+since 1.2.3?"), it is compared with the saved pipeline, and with your unsaved changes if there are
+any. **Sent with** lists what went: `pipeline.diff`, `editor.changes` and
+`editor.changes-since`. You can also see a comparison yourself, without AI, with
+`/run pipeline.diff {"id":"my-pipeline","from":"1.0.1","to":"1.0.4"}` (without `to`, against the
+saved pipeline).
+
+- **Not reported:** box positions, descriptions, the order of boxes and lines, the sample record,
+  the review mark and Running. If nothing else changed, the answer says so.
+- **Limits:** long values may be shortened, and the answer then says the comparison is incomplete.
+  Anything shaped like a key or token is replaced with `[secret]`. A version that doesn't exist is
+  said not to exist. In a follow-up, name the versions again to have them compared again.
+- **Settings only:** for cost and time, use **Compare** in **Versions…**.
 
 ### Sketches of a suggested flow
 
@@ -3554,14 +3695,20 @@ the designer is given the conversation and its draft again, and may rewrite that
 
 ### Reporting a problem or asking for a feature
 
-`/report` files an issue about Night Shift itself on GitHub, in the public repo `ianlee74/night-shift`
-(it can't be pointed anywhere else). Type `/report`, optionally followed by a first description
-(`/report the canvas freezes when I drag a trigger`). It needs an AI provider.
+Click the bug icon in the title bar (**Report a bug or request a feature**), or type `/report` in the
+Assistant, optionally followed by a first description
+(`/report the canvas freezes when I drag a trigger`). Either way it files an issue about Night Shift
+itself on GitHub, in the public repo `ianlee74/night-shift` (it can't be pointed anywhere else). It
+needs an AI provider.
+
+The button opens the Assistant and starts the report in a new conversation (or the open one, if nothing
+has been typed in it). Your earlier conversation stays in **History**. Nothing is posted until you click
+**File issue**. Clicking the button again during a report starts another one.
 
 If a page fails to show, Night Shift shows "Something went wrong on this page." with the error
 (the details are folded away) and the buttons **Try again**, **Go to Home** and **Reload**. The title
 bar, the side menu and the Assistant keep working, and opening another page clears the message. Use
-`/report` and include the error text.
+the bug icon in the title bar or `/report`, and include the error text.
 
 - A line under the header says **Reporting an issue to ianlee74/night-shift**, with **Stop reporting**
   (which goes back to plain questions; starting `/design-pipeline` stops it too). Each message you send
@@ -3627,7 +3774,7 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline (stop also lifts its own pause). |
 | `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
 | `/retry <work id> [step]` | Runs a failed item's step again; with a step, carries the item on from that step with the pipeline as it is now (see **Retry from…**). |
-| `/cancel [work id]` | Cancels a work item (the open one if you give no id). Shows what will be undone, then you pick **Cancel and undo**, **Cancel and run again** or **Keep it** (Esc). Ctrl+Enter picks neither. |
+| `/cancel [work id]` | Cancels a work item (the open one if you give no id). Asks **Should Night Shift pick it up again later?**, shows what will be undone and the When cancelled steps, then **Cancel #**_id_ or **Keep running** (Esc). Ctrl+Enter doesn't cancel. |
 | `/run <command> [json]` | Runs any engine command (the same as `ns call`). One that changes something asks you first. |
 | `/help [name]` | Lists the commands and skills, or explains one. |
 | `/skills` | Shows the AI skills and where your skills folder is. |
@@ -3650,11 +3797,16 @@ model, tokens and cost; **Spend → AI calls** lists them all.
   runs, AI call errors, open questions, timeline and the end of the AI's transcript), the pipeline
   as the item ran it and, when the item's connection can read them (GitHub, Azure DevOps), the
   source issue or pull request and its comments; if those can't be read it goes on without them. The
-  answer says where the item is and why, the likely cause (the item, the pipeline, a connection, the
-  AI, or something passing) and what to change and where. For an item that is Failed or Needs you, it
-  also offers up to three fixes as buttons: Retry, Retry from a step, Start now, Let it go on, Run
-  again, Cancel, or opening the item's question or its pipeline. Night Shift checks each fix against
-  the item as it is now, and every change asks you to confirm first; the AI never acts itself.
+  conversation first shows a summary of the item: its number and title, its **Source** (the issue,
+  pull request or ticket it came from, when it has one), its **Pipeline** and its **Stage** at that
+  moment. The number opens the item in Work, and the source opens in your browser. The summary comes
+  from Night Shift, not the AI, so it shows even if the AI call fails, and it is still there when you
+  reopen the conversation from **History**. The answer says where the item is and why, the likely
+  cause (the item, the pipeline, a connection, the AI, or something passing) and what to change and
+  where. For an item that is Failed or Needs you, it also offers up to three fixes as buttons:
+  Retry, Retry from a step, Start now, Let it go on, Run again, Cancel, or opening the item's
+  question or its pipeline. Night Shift checks each fix against the item as it is now, and every
+  change asks you to confirm first; the AI never acts itself.
   Changes to pipeline settings, AI routing or secrets are only described. A running, done or
   cancelled item gets a summary. Use `/explain` for the story of the timeline and `/research` to
   diagnose and fix.
@@ -3695,6 +3847,8 @@ ns work list --ref 1234          # work for issue or PR 1234 (or a release tag),
 ns work show 42
 ns work step 310                 # one step run in full
 ns work release 77               # let a paused branch go on
+ns work cancel 42 --retry        # cancel and undo; its trigger may take it in again
+ns work cancel 42 --never        # cancel and undo; this pipeline never takes it again
 ns work cancel 42 --again        # cancel, undo, then run it again with the pipeline as it is now
 ns work cancel 42 --revert       # also revert the commits it pushed to a shared branch
 ns work list --ref 1234 --group-ref   # an issue's items across pipelines, grouped
@@ -3732,7 +3886,7 @@ ns pipeline raise support minor --note "new triage prompt"   # or major
 ns pipeline restore support 1.1.12             # saves it as a new build
 ns pipeline describe support                   # AI writes the missing step descriptions (or --all)
 ns pipeline compare support --by minor         # cost and time per version (or list versions to compare)
-ns pipeline upgrade support --dry-run          # what upgrading to its sample's latest version changes (then without --dry-run; --set name=value answers new questions)
+ns pipeline upgrade support --dry-run          # what upgrading to its sample's latest version changes (then without --dry-run; --set name=value answers new questions; --keep or --take <change>|all decides on your own changes)
 ns pipeline dismiss-update support             # hide Update available until the sample has a newer version
 ns example list                                # the samples, their versions, and what each needs
 ns example add stuck-prs --project my-game --from stuck-prs   # New from latest: a new pipeline with the old one's answers

@@ -2,10 +2,10 @@ nightShift: 3
 sample:
   title: SDLC 3 Build
   summary: "Builds the change from its spec, with tests."
-  description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer).
+  description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer). Once built, it unassigns you (SDLC 2 assigned you).
   team: development
   order: 72
-  version: 3
+  version: 5
   group: sdlc
   inputs:
     - id: github
@@ -24,10 +24,15 @@ sample:
       repo: repo
       label: Local checkout
       help: Where the repo is checked out on this computer. The AI reads it, and builds in worktrees made from it, so the checkout itself is never touched.
+    - id: assignee
+      kind: text
+      default: "@me"
+      label: Assign to
+      help: "The GitHub login the issue is assigned to from SDLC 2 until SDLC 3 has built it. @me is the GitHub connection's own account; with a GitHub App connection, give your own login. Same in SDLC 2, SDLC 3 and SDLC Reset."
 pipelines:
   - id: sdlc-build
     name: SDLC 3 Build
-    description: "Issues at stage:spec-ready (held by review:spec or review:design): builds the change on sdlc/issue-<n> following docs/specs/<n>/plan.md, then distills a decision record into docs/decisions/ and deletes the spec. Pushes to the draft PR, marks it ready, moves the issue to stage:built and turns on auto-merge unless the issue has review:code. When the change belongs in other repos of the project too, it opens a PR in each and leaves the merging, in order, to SDLC 4. SDLC 4 keeps the PR mergeable. If the spec waits on an owner decision the comments don't answer, it builds only what doesn't depend on it, pushes that to the draft PR, adds sdlc:needs-you and asks in Needs you and on the issue; either answer sends the build on."
+    description: "Issues at stage:spec-ready (held by review:spec or review:design): builds the change on sdlc/issue-<n> following docs/specs/<n>/plan.md, then distills a decision record into docs/decisions/ and deletes the spec. Pushes to the draft PR, marks it ready, moves the issue to stage:built and turns on auto-merge unless the issue has review:code. When the change belongs in other repos of the project too, it opens a PR in each and leaves the merging, in order, to SDLC 4. SDLC 4 keeps the PR mergeable. If the spec waits on an owner decision the comments don't answer, it builds only what doesn't depend on it, pushes that to the draft PR, adds sdlc:needs-you and asks in Needs you and on the issue; either answer sends the build on. Once it is built, or left after a failure or with no PR, it unassigns the person in Assign to that SDLC 2 assigned."
     requirements:
       - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
       - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
@@ -180,7 +185,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:spec-ready }
         x: 2960
-        y: 200
+        y: 199
       - id: labels
         name: Code review?
         kind: action
@@ -193,7 +198,7 @@ pipelines:
         tool: get_issue
         input: { ref: "{{ref}}" }
         x: 3295
-        y: 214
+        y: 213
       - id: auto-merge
         name: Turn on auto-merge
         kind: action
@@ -214,6 +219,15 @@ pipelines:
           body: "Built. This waits for a code review: remove `review:code` from {{ref}} to let it merge."
         x: 3630
         y: 163
+      - id: unassign
+        name: Unassign
+        kind: action
+        description: The build stage is over, so unassigns the person in Assign to that SDLC 2 assigned when it took the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 3965
+        y: 223
       - id: unlock
         name: Remove sdlc:running
         kind: action
@@ -221,8 +235,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
-        x: 3965
-        y: 224
+        x: 4300
+        y: 221
       - id: hold-push
         name: Push for review
         kind: action
@@ -272,7 +286,7 @@ pipelines:
           ref: "{{ref}}"
           labels: [ sdlc:needs-you ]
         x: 280
-        y: 520
+        y: 542
       - id: fail-ask
         name: Try again?
         kind: ask
@@ -286,7 +300,7 @@ pipelines:
 
           Fix the cause, then choose "try again". "leave it" ends this run and keeps `sdlc:needs-you` on the issue, so no SDLC pipeline takes it until you remove the label.
         x: 560
-        y: 520
+        y: 542
       - id: fail-clear
         name: Remove sdlc:needs-you
         kind: action
@@ -296,6 +310,15 @@ pipelines:
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 840
         y: 489
+      - id: fail-unassign
+        name: Unassign
+        kind: action
+        description: You said to leave it, so unassigns the person in Assign to from the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 840
+        y: 615
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
@@ -304,7 +327,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
         x: 1120
-        y: 530
+        y: 552
       - id: nopr-label
         name: Needs you
         kind: action
@@ -337,7 +360,37 @@ pipelines:
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 1620
         y: 0
+      - id: cancel-unlock
+        name: Remove sdlc:running
+        kind: action
+        description: When you cancel the build, removes sdlc:running so the issue isn't left locked.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:running }
+        x: 280
+        y: 809
+      - id: cancel-needs
+        name: Remove sdlc:needs-you
+        kind: action
+        description: When you cancel the build, removes sdlc:needs-you if a question had put it there.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 560
+        y: 809
+      - id: cancel-unassign
+        name: Unassign
+        kind: action
+        description: When you cancel the build, unassigns the person in Assign to from the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 840
+        y: 809
     edges:
+      - { from: on-cancel, to: cancel-unlock }
+      - { from: cancel-unlock, output: done, to: cancel-needs }
+      - { from: cancel-needs, output: done, to: cancel-unassign }
       - { from: issues, to: lock }
       - { from: lock, output: done, to: find-pr }
       - { from: find-pr, output: done, to: build }
@@ -357,15 +410,16 @@ pipelines:
       - { from: ready, output: done, to: say-built }
       - { from: stage, output: done, to: unstage }
       - { from: labels, output: review, to: say-review }
-      - { from: auto-merge, output: done, to: unlock }
-      - { from: say-review, output: done, to: unlock }
+      - { from: auto-merge, output: done, to: unassign }
+      - { from: say-review, output: done, to: unassign }
       - { from: fail-label, output: done, to: fail-ask }
       - { from: fail-ask, output: try again, to: fail-clear }
-      - { from: fail-ask, output: leave it, to: fail-unlock }
+      - { from: fail-ask, output: leave it, to: fail-unassign }
+      - { from: fail-unassign, output: done, to: fail-unlock }
       - { from: fail-clear, output: done, to: fail-unlock }
       - { from: nopr-label, output: done, to: nopr-ask }
       - { from: nopr-ask, output: try again, to: nopr-clear }
-      - { from: nopr-ask, output: leave it, to: unlock }
+      - { from: nopr-ask, output: leave it, to: unassign }
       - { from: nopr-clear, output: done, to: lock }
       - { from: nopr-clear, output: error, to: sub }
       - { from: lock, output: error, to: sub }
@@ -381,11 +435,14 @@ pipelines:
       - { from: unlock, output: error, to: sub }
       - { from: say-review, output: error, to: sub }
       - { from: nopr-label, output: error, to: sub }
-      - { from: auto-merge, output: error, to: unlock }
+      - { from: auto-merge, output: error, to: unassign }
       - { from: unstage, output: done, to: labels }
       - { from: labels, output: done, to: auto-merge }
-      - { from: labels, output: several, to: unlock }
+      - { from: labels, output: several, to: unassign }
+      - { from: unassign, output: done, to: unlock }
+      - { from: unassign, output: error, to: sub }
       - { from: sub, to: fail-label }
     maxItems: 2
     subpipelines:
-      - { id: sub, name: Error Handler, x: 0, y: 520 }
+      - { id: sub, name: Error Handler, x: 0, y: 542 }
+      - { id: on-cancel, name: When cancelled, when: cancelled, x: 0, y: 809 }

@@ -300,6 +300,7 @@ describe("/research", () => {
     expect(r.ok, JSON.stringify(r.error)).toBe(true);
     const req = st.asks[0]!;
     expect(req.prompt).toContain("Research this work item");
+    expect(req.prompt).toContain("don't repeat them as a heading");
     expect(JSON.stringify(req.jsonSchema)).toContain('"fixes"');
     expect(r.result.fixes.map((f: any) => f.label)).toEqual(["Retry it", "Retry from build", "Run again"]);
     expect(r.result.droppedFixes).toHaveLength(2);
@@ -345,6 +346,20 @@ describe("/research", () => {
     expect(r.result.item.originData.length).toBeLessThan(4100);
     expect(r.result.openNeeds[0].question).toBe("Which one?");
     expect((await t.run("work.research-data", { id: 9999 })).error.code).toBe("bad_args");
+  });
+
+  it.each([
+    ["an issue", { connector: "gh", ref: "o/r#350", url: "https://x.test/350", data: { number: 350 } }, { label: "#350", full: "o/r#350", url: "https://x.test/350" }],
+    ["data too long for originData", { connector: "c", ref: "r1", data: { body: "y".repeat(5000), number: 7 } }, { label: "#7", full: "r1" }],
+    ["a release", { connector: "gh", ref: "o/r@v1.2.0", data: { kind: "release", tag: "v1.2.0" } }, { label: "v1.2.0", full: "o/r@v1.2.0" }],
+    ["a ref with no number", { connector: "c", ref: "r1" }, null],
+    ["no connector", { connector: "", ref: "daily@1700000000000#0" }, null],
+  ])("work.research-data gives the source reference of %s", async (_what, origin, ref) => {
+    const t = setup();
+    const id = t.e.store.createWork({ pipeline: "pl", origin, title: "T", triageWorker: "" });
+    const r = await t.run("work.research-data", { id });
+    expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    expect(r.result.item.ref).toEqual(ref);
   });
 });
 
@@ -545,6 +560,17 @@ describe("saved conversations", () => {
     expect((await run("assistant.session", { id: "x" })).error.code).toBe("bad_args");
   });
 
+  it("keeps a /research card as it was", async () => {
+    const { run } = setup();
+    const entries = [
+      { id: 1, kind: "you", text: "/research 12" },
+      { id: 2, kind: "research", info: { work: 12, title: "Broken", pipeline: "PL", stage: "failed", at: 1_700_000_000_000, source: { text: "o/r#350", url: "https://github.com/o/r/issues/350" } } },
+    ];
+    const saved = await run("assistant.session-save", { entries, history: [] });
+    expect(saved.result.title).toBe("/research 12");
+    expect((await run("assistant.session", { id: saved.result.id })).result.entries).toEqual(entries);
+  });
+
   it("doesn't keep a key or token typed into a conversation", async () => {
     const { run } = setup();
     const key = "sk-ant-" + "a".repeat(30);
@@ -612,6 +638,100 @@ describe("changes to the pipeline in the editor", () => {
     expect(big.ok).toBe(true);
     expect(big.result.changes).toBeUndefined();
     expect(big.result.attached[0]).toMatchObject({ cmd: "pipeline.show", args: { id: "inbox" } });
+  });
+
+  const prompted = { id: "inbox", name: "Inbox", running: false, triggers: [], steps: [{ id: "triage", name: "Triage", kind: "decision", method: "ai", prompt: "Is it a bug?", outputs: ["yes", "no"], x: 0, y: 0 }], edges: [], retries: [60] };
+  const withPrompt = (prompt: string, extra: object = {}) => ({ ...prompted, steps: [{ ...prompted.steps[0]!, prompt, ...extra }] });
+
+  /** Saves through the command, so there is a version, then asks with the editor holding `config`. */
+  async function reviewing() {
+    const t = setup();
+    st.changes = []; // an ask with an editor expects the field
+    t.e.store.putConfig("project", { id: "pj", name: "Project" });
+    const put = async (config: object) => {
+      const r = await t.run("pipeline.put", { config: { ...config, project: "pj" } });
+      expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    };
+    await put(withPrompt("Is it urgent?"));
+    await put(prompted);
+    const saved = () => JSON.stringify([t.e.store.getConfig("pipeline", "inbox"), t.e.runs.listVersions("inbox")]);
+    const ask = async (config: object, extra: object = {}, args: object = {}) => {
+      const was = saved();
+      const r = await t.run("assistant.ask", { text: "review my changes", editor: { pipeline: "inbox", config: { ...config, project: "pj" }, ...extra }, ...args });
+      expect(r.ok, JSON.stringify(r.error)).toBe(true);
+      expect(saved()).toBe(was);
+      return r.result;
+    };
+    const sent = (cmd: string) => {
+      const m = new RegExp(`<data command="${cmd}"[^>]*>\\n([\\s\\S]*?)\\n</data>`).exec(st.asks.at(-1)!.prompt);
+      return m ? JSON.parse(m[1]!) : undefined;
+    };
+    return { ...t, ask, sent };
+  }
+
+  it("sends what the draft changes against the saved version, with the checker's problems", async () => {
+    const t = await reviewing();
+    await t.ask(withPrompt("Is it a feature?"));
+    const c = t.sent("editor.changes");
+    expect(c).toMatchObject({ comparedWith: { label: "1.0.2" }, draftAttached: true, status: "changed", counts: { added: 0, removed: 0, changed: 1 } });
+    expect(c.changes[0].fields).toEqual([{ field: "prompt", before: "Is it a bug?", after: "Is it a feature?" }]);
+    expect(c.problems.length).toBeGreaterThan(0);
+    expect(c).not.toHaveProperty("withheld");
+    const req = st.asks.at(-1)!;
+    expect(req.system).toContain("worked out by Night Shift");
+    expect(req.system).toContain('"My changes"');
+    expect(req.system).toContain("isn't a request for a change");
+
+    await t.ask(prompted);
+    expect(t.sent("editor.changes")).toMatchObject({ status: "same", changes: [] });
+    await t.ask(withPrompt("Is it a bug?", { x: 500 }));
+    expect(t.sent("editor.changes")).toMatchObject({ status: "ignored-only", ignored: ["positions"] });
+  });
+
+  it("compares the draft with an older version it is asked about, and goes on when it can't be read", async () => {
+    const t = await reviewing();
+    const r = await t.ask(withPrompt("Is it a feature?"), { since: "1.0.1" });
+    expect(t.sent("editor.changes-since").changes[0].fields).toEqual([{ field: "prompt", before: "Is it urgent?", after: "Is it a feature?" }]);
+    expect(r.attached.find((x: any) => x.cmd === "editor.changes-since").args).toEqual({ version: "1.0.1" });
+    await t.ask(prompted, { since: "1.0.99" });
+    expect(t.sent("editor.changes-since")).toEqual({ unavailable: "inbox has no version 1.0.99." });
+  });
+
+  it("still sends the changes of a draft that can't be sent whole, without its secret", async () => {
+    const t = await reviewing();
+    const big = await t.ask({ ...withPrompt("Is it a feature?"), description: "x".repeat(70_000) });
+    expect(t.sent("editor.changes")).toMatchObject({ draftAttached: false, withheld: "the pipeline is too large to send whole", status: "changed" });
+    expect(big.changes).toBeUndefined();
+    expect(st.asks.at(-1)!.system).toContain('"My changes"');
+    expect(st.asks.at(-1)!.system).not.toContain("put the change in \"changes\"");
+
+    const key = `ghp_${"a".repeat(30)}`;
+    st.changes = [{ label: "x", pipeline: "name: X" }];
+    const secret = await t.ask(withPrompt(`Use ${key}`));
+    expect(t.sent("editor.changes")).toMatchObject({ draftAttached: false, withheld: "the pipeline holds a secret-shaped value" });
+    expect(st.asks.at(-1)!.prompt).not.toContain(key);
+    expect(st.asks.at(-1)!.prompt).toContain("[secret]");
+    expect(secret.changes).toBeUndefined();
+
+    // Eight attachments of the owner's and the saved pipeline on top still go.
+    const eight = await t.ask({ ...prompted, description: "x".repeat(70_000) }, {}, { attach: Array.from({ length: 8 }, () => ({ cmd: "engine.summary" })) });
+    expect(eight.attached.filter((x: any) => x.cmd === "engine.summary")).toHaveLength(8);
+    expect(eight.attached[0].cmd).toBe("pipeline.show");
+  });
+
+  it("marks an incomplete comparison as cut short, and leaves the changes out of a skill", async () => {
+    const t = await reviewing();
+    const r = await t.ask(withPrompt("z".repeat(40_000)), {}, { attach: [{ cmd: "pipeline.diff", args: { id: "inbox", from: "1.0.1" } }] });
+    expect(t.sent("editor.changes").incomplete).toBeTruthy();
+    expect(r.attached.find((x: any) => x.cmd === "editor.changes")).toMatchObject({ truncated: true });
+    expect(r.attached.find((x: any) => x.cmd === "pipeline.diff")).toMatchObject({ truncated: false });
+    const skilled = await t.ask(withPrompt("Is it a feature?"), {}, { skill: "analyze" });
+    expect(skilled.attached.map((x: any) => x.cmd)).not.toContain("editor.changes");
+    expect(st.asks.at(-1)!.system).not.toContain('"My changes"');
+
+    await t.run("pipeline.put", { config: { ...withPrompt("y".repeat(40_000)), project: "pj" } });
+    const long = await t.ask(withPrompt("y".repeat(40_000)), {}, { attach: [{ cmd: "pipeline.diff", args: { id: "inbox", from: "1.0.1" } }] });
+    expect(long.attached.find((x: any) => x.cmd === "pipeline.diff")).toMatchObject({ truncated: true });
   });
 
   it("places new boxes and keeps old ones", () => {

@@ -1,11 +1,11 @@
 nightShift: 3
 sample:
   title: SDLC 2 Spec and plan
-  summary: "Closes the issue, waits for blockers, or writes a spec and plan."
-  description: Step 2 of the SDLC set. Issues at stage:intent-ready are closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
+  summary: "Assigns the issue to you, then closes it, waits for blockers, or writes a spec and plan."
+  description: Step 2 of the SDLC set. Issues at stage:intent-ready that no one else is assigned to are assigned to the person in Assign to (you, by default), then closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
   team: development
   order: 71
-  version: 3
+  version: 7
   group: sdlc
   inputs:
     - id: github
@@ -29,10 +29,15 @@ sample:
       default: needs-triage
       label: Label that starts it
       help: Starts SDLC 1; the parts of an issue split here get it. Same in every SDLC sample.
+    - id: assignee
+      kind: text
+      default: "@me"
+      label: Assign to
+      help: "The GitHub login the issue is assigned to from SDLC 2 until SDLC 3 has built it. @me is the GitHub connection's own account; with a GitHub App connection, give your own login. Same in SDLC 2, SDLC 3 and SDLC Reset."
 pipelines:
   - id: sdlc-spec
     name: SDLC 2 Spec and plan
-    description: "Issues at stage:intent-ready (held by review:intent): decides whether to build, close or wait for blockers, then writes docs/specs/<n>/ (intent, spec, plan, design for UI) on sdlc/issue-<n>, pushes it and opens a draft PR, and moves the issue to stage:spec-ready. When the spec needs the owner to decide something first, it asks in Needs you and on the issue, and rewrites the spec with the answer. Reviewers comment on the spec in the PR; setting the issue back to stage:intent-ready rewrites it from their comments."
+    description: "Issues at stage:intent-ready (held by review:intent) that no one else is assigned to: assigns the person in Assign to, which stays assigned until SDLC 3 has built it, then decides whether to build, close or wait for blockers, then writes docs/specs/<n>/ (intent, spec, plan, design for UI) on sdlc/issue-<n>, pushes it and opens a draft PR, and moves the issue to stage:spec-ready. When the spec needs the owner to decide something first, it asks in Needs you and on the issue, and rewrites the spec with the answer. Reviewers comment on the spec in the PR; setting the issue back to stage:intent-ready rewrites it from their comments. Closing, blocking or splitting the issue, or leaving it after a failure, unassigns the account again."
     requirements:
       - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
       - { connector: "${github}", repo: "${repo}", label: "stage:spec-ready", color: "1d76db", description: "Issues with a spec written; SDLC 3 builds them" }
@@ -45,15 +50,15 @@ pipelines:
       - { connector: "${github}", repo: "${repo}", label: "sdlc:split", color: "5319e7", description: "Split into sub-issues; closed once every part is closed" }
     triggers:
       - id: issues
-        name: stage:intent-ready, not held
-        description: Takes open issues at stage:intent-ready that aren't held by review:intent, locked, marked needs-you, reset or blocked, one at a time.
+        name: stage:intent-ready, not held, not someone else's
+        description: Takes open issues at stage:intent-ready that no one, or only the person in Assign to, is assigned to and that aren't held by review:intent, locked, marked needs-you, reset or blocked, one at a time. Issues assigned to anyone else are left to them.
         kind: connector
         connector: ${github}
         query:
-          search: repo:${repo} is:issue is:open label:"stage:intent-ready" -label:"review:intent" -label:"sdlc:running" -label:"sdlc:needs-you" -label:"sdlc:reset" -is:blocked
+          search: repo:${repo} is:issue is:open label:"stage:intent-ready" -label:"review:intent" -label:"sdlc:running" -label:"sdlc:needs-you" -label:"sdlc:reset" -is:blocked (no:assignee OR assignee:${assignee})
           sort: priority
         x: 0
-        y: 205
+        y: 221
     steps:
       - id: lock
         name: Add sdlc:running
@@ -65,7 +70,16 @@ pipelines:
           ref: "{{ref}}"
           labels: [ sdlc:running ]
         x: 280
-        y: 205
+        y: 221
+      - id: assign
+        name: Assign to you
+        kind: action
+        description: Assigns the issue to the person in Assign to while the SDLC set works on it; it stays assigned until SDLC 3 has built it. Cancelling this item unassigns it again.
+        connector: ${github}
+        tool: assign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 615
+        y: 220
       - id: assess
         name: Build, close or wait?
         kind: build
@@ -100,8 +114,8 @@ pipelines:
           - { connector: "${github}", access: read }
         mode: agent
         workspace: { type: repo, connector: "${github}" }
-        x: 615
-        y: 207
+        x: 950
+        y: 218
       - id: spec
         name: Write the spec
         kind: build
@@ -145,15 +159,15 @@ pipelines:
         mode: agent
         workspace: { type: git, connector: "${github}", branch: "sdlc/issue-{{data.number}}" }
         tools: [ Read, Glob, Grep, Edit, Write, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git add:*), Bash(git commit:*) ]
-        x: 1285
-        y: 138
+        x: 1565
+        y: 125
       - id: hold-push
         name: Push for the decision
         kind: action
         description: Pushes the spec as written so far, with the choices set out in it, so the owner can read it before deciding.
         function: git-push
-        x: 1285
-        y: 0
+        x: 1900
+        y: 160
       - id: hold-label
         name: Needs you
         kind: action
@@ -163,8 +177,8 @@ pipelines:
         input:
           ref: "{{ref}}"
           labels: [ sdlc:needs-you ]
-        x: 1620
-        y: 0
+        x: 2235
+        y: 143
       - id: hold-ask
         name: Ask for the decision
         kind: ask
@@ -175,8 +189,8 @@ pipelines:
           The spec for {{ref}} is written (`docs/specs/{{data.number}}/` on `sdlc/issue-{{data.number}}`), but it needs your decision before it can be built:
 
           {{owner_decision}}
-        x: 1955
-        y: 0
+        x: 2570
+        y: 126
       - id: hold-clear
         name: Remove sdlc:needs-you
         kind: action
@@ -184,15 +198,15 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:needs-you }
-        x: 2290
-        y: -130
+        x: 2905
+        y: 126
       - id: push
         name: Push the spec
         kind: action
         description: Pushes sdlc/issue-<n>, merging in anything pushed to it meanwhile.
         function: git-push
-        x: 1620
-        y: 132
+        x: 1900
+        y: 34
       - id: open-pr
         name: Open the draft PR
         kind: action
@@ -213,8 +227,8 @@ pipelines:
             The spec is in `docs/specs/{{data.number}}/`. Comment on it here; the build starts once the issue is at `stage:spec-ready` without `review:spec`, `review:design` or `sdlc:needs-you`.
           draft: true
         save: { pr: ref, pr_url: url }
-        x: 1955
-        y: 127
+        x: 2235
+        y: 17
       - id: label-pr
         name: Label the PR sdlc
         kind: action
@@ -224,7 +238,7 @@ pipelines:
         input:
           ref: "{{pr}}"
           labels: [ sdlc ]
-        x: 2290
+        x: 2570
         y: 0
       - id: stage
         name: Add stage:spec-ready
@@ -235,8 +249,8 @@ pipelines:
         input:
           ref: "{{ref}}"
           labels: [ stage:spec-ready ]
-        x: 2290
-        y: 126
+        x: 2905
+        y: 0
       - id: unstage
         name: Remove stage:intent-ready
         kind: action
@@ -244,8 +258,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:intent-ready }
-        x: 2290
-        y: 252
+        x: 3240
+        y: 113
       - id: unlock
         name: Remove sdlc:running
         kind: action
@@ -253,8 +267,8 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
-        x: 2960
-        y: 125
+        x: 3575
+        y: 227
       - id: say-why
         name: Say why
         kind: action
@@ -269,8 +283,8 @@ pipelines:
 
               {{no_change_reason}}"
           }
-        x: 1285
-        y: 264
+        x: 2570
+        y: 252
       - id: close
         name: Close the issue
         kind: action
@@ -278,17 +292,8 @@ pipelines:
         connector: ${github}
         tool: close_issue
         input: { ref: "{{ref}}", reason: not_planned }
-        x: 1620
-        y: 261
-      - id: unlock-closed
-        name: Remove sdlc:running
-        kind: action
-        description: Removes sdlc:running from the closed issue so it no longer looks in progress.
-        connector: ${github}
-        tool: remove_label
-        input: { ref: "{{ref}}", label: sdlc:running }
-        x: 1955
-        y: 259
+        x: 2905
+        y: 252
       - id: ask-no-change
         name: No change needed?
         kind: ask
@@ -301,8 +306,8 @@ pipelines:
           {{no_change_reason}}
 
           Close the issue, or write the spec anyway (add a note to guide it)?
-        x: 950
-        y: 244
+        x: 1285
+        y: 243
       - id: link
         name: Link blockers
         kind: action
@@ -310,8 +315,8 @@ pipelines:
         connector: ${github}
         tool: link_issues
         input: { ref: "{{ref}}", relation: blocked_by, to: "{{blockers}}" }
-        x: 950
-        y: 390
+        x: 2570
+        y: 378
       - id: say-blocked
         name: Say it's blocked
         kind: action
@@ -324,17 +329,8 @@ pipelines:
             This needs other issues done first, so they're now linked as blocking it. It will be picked up again automatically once they're closed.
 
             {{blocked_reason}}
-        x: 1285
-        y: 390
-      - id: unlock-blocked
-        name: Remove sdlc:running
-        kind: action
-        description: Removes sdlc:running from the blocked issue so it can be taken once its blockers close.
-        connector: ${github}
-        tool: remove_label
-        input: { ref: "{{ref}}", label: sdlc:running }
-        x: 1620
-        y: 389
+        x: 2905
+        y: 378
       - id: make-parts
         name: Open the parts
         kind: action
@@ -343,8 +339,8 @@ pipelines:
         tool: create_issues
         input: { repo: "{{data.repo}}", labels: [ "${label}" ], issues: "{{parts}}" }
         save: { part_refs: refs }
-        x: 840
-        y: -260
+        x: 1565
+        y: 417
       - id: link-parts
         name: Make them sub-issues
         kind: action
@@ -352,8 +348,8 @@ pipelines:
         connector: ${github}
         tool: link_issues
         input: { ref: "{{ref}}", relation: child, to: "{{part_refs}}" }
-        x: 1120
-        y: -260
+        x: 1900
+        y: 448
       - id: say-split
         name: Say it was split
         kind: action
@@ -361,8 +357,8 @@ pipelines:
         connector: ${github}
         tool: comment
         input: { ref: "{{ref}}", body: "<!-- sdlc:split -->\nSplit into the sub-issues below.\n\n{{split_reason}}" }
-        x: 1400
-        y: -260
+        x: 2235
+        y: 477
       - id: mark-split
         name: Add sdlc:split
         kind: action
@@ -370,8 +366,8 @@ pipelines:
         connector: ${github}
         tool: add_labels
         input: { ref: "{{ref}}", labels: [ sdlc:split ] }
-        x: 1680
-        y: -260
+        x: 2570
+        y: 504
       - id: unstage-split
         name: Remove stage:intent-ready
         kind: action
@@ -379,17 +375,17 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: stage:intent-ready }
-        x: 1960
-        y: -260
-      - id: unlock-split
-        name: Remove sdlc:running
+        x: 2905
+        y: 504
+      - id: unassign-split
+        name: Unassign
         kind: action
-        description: Removes sdlc:running from the original issue, now that it is split.
+        description: Unassigns the person in Assign to when the issue is closed, blocked or split, as it does not go on to a build now. A blocked issue is assigned again when this pipeline takes it back up; a split one's parts when they reach it.
         connector: ${github}
-        tool: remove_label
-        input: { ref: "{{ref}}", label: sdlc:running }
-        x: 2240
-        y: -260
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 3240
+        y: 340
       - id: fail-label
         name: Needs you
         kind: action
@@ -400,7 +396,7 @@ pipelines:
           ref: "{{ref}}"
           labels: [ sdlc:needs-you ]
         x: 280
-        y: 568
+        y: 735
       - id: fail-ask
         name: Try again?
         kind: ask
@@ -414,7 +410,7 @@ pipelines:
 
           Fix the cause, then choose "try again". "leave it" ends this run and keeps `sdlc:needs-you` on the issue, so no SDLC pipeline takes it until you remove the label.
         x: 560
-        y: 568
+        y: 735
       - id: fail-clear
         name: Remove sdlc:needs-you
         kind: action
@@ -423,7 +419,16 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 840
-        y: 698
+        y: 682
+      - id: fail-unassign
+        name: Unassign
+        kind: action
+        description: You said to leave it, so unassigns the person in Assign to from the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 840
+        y: 808
       - id: fail-unlock
         name: Remove sdlc:running
         kind: action
@@ -431,17 +436,43 @@ pipelines:
         connector: ${github}
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
+        x: 1120
+        y: 745
+      - id: cancel-unlock
+        name: Remove sdlc:running
+        kind: action
+        description: When you cancel the spec, removes sdlc:running so the issue isn't left locked.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:running }
+        x: 280
+        y: 1002
+      - id: cancel-needs
+        name: Remove sdlc:needs-you
+        kind: action
+        description: When you cancel the spec, removes sdlc:needs-you if a question had put it there.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 560
+        y: 1002
+      - id: cancel-unassign
+        name: Unassign
+        kind: action
+        description: When you cancel the spec, unassigns the person in Assign to from the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
         x: 840
-        y: 568
-      - id: join
-        name: Join
-        kind: join
-        description: Waits until the PR is labeled sdlc, the issue has stage:spec-ready, and stage:intent-ready is removed, then hands off to clear sdlc:running and notify you.
-        x: 2625
-        y: 125
+        y: 1002
     edges:
+      - { from: on-cancel, to: cancel-unlock }
+      - { from: cancel-unlock, output: done, to: cancel-needs }
+      - { from: cancel-needs, output: done, to: cancel-unassign }
       - { from: issues, to: lock }
-      - { from: lock, output: done, to: assess }
+      - { from: lock, output: done, to: assign }
+      - { from: assign, output: done, to: assess }
+      - { from: assign, output: error, to: sub }
       - { from: assess, output: done, to: spec }
       - { from: spec, output: done, to: push }
       - { from: spec, output: owner decision, to: hold-push }
@@ -454,9 +485,11 @@ pipelines:
       - { from: hold-clear, output: error, to: sub }
       - { from: push, output: done, to: open-pr }
       - { from: open-pr, output: done, to: label-pr }
+      - { from: label-pr, output: done, to: stage }
+      - { from: stage, output: done, to: unstage }
+      - { from: unstage, output: done, to: unlock }
       - { from: assess, output: no change, to: say-why }
       - { from: say-why, output: done, to: close }
-      - { from: close, output: done, to: unlock-closed }
       - { from: assess, output: not sure, to: ask-no-change }
       - { from: ask-no-change, output: close it, to: say-why }
       - { from: ask-no-change, output: spec it, to: spec }
@@ -466,18 +499,18 @@ pipelines:
       - { from: link-parts, output: done, to: say-split }
       - { from: say-split, output: done, to: mark-split }
       - { from: mark-split, output: done, to: unstage-split }
-      - { from: unstage-split, output: done, to: unlock-split }
+      - { from: unstage-split, output: done, to: unassign-split }
+      - { from: unassign-split, output: error, to: sub }
       - { from: make-parts, output: error, to: sub }
       - { from: link-parts, output: error, to: sub }
       - { from: say-split, output: error, to: sub }
       - { from: mark-split, output: error, to: sub }
       - { from: unstage-split, output: error, to: sub }
-      - { from: unlock-split, output: error, to: sub }
       - { from: link, output: done, to: say-blocked }
-      - { from: say-blocked, output: done, to: unlock-blocked }
       - { from: fail-label, output: done, to: fail-ask }
       - { from: fail-ask, output: try again, to: fail-clear }
-      - { from: fail-ask, output: leave it, to: fail-unlock }
+      - { from: fail-ask, output: leave it, to: fail-unassign }
+      - { from: fail-unassign, output: done, to: fail-unlock }
       - { from: fail-clear, output: done, to: fail-unlock }
       - { from: lock, output: error, to: sub }
       - { from: assess, output: error, to: sub }
@@ -490,18 +523,13 @@ pipelines:
       - { from: unlock, output: error, to: sub }
       - { from: say-why, output: error, to: sub }
       - { from: close, output: error, to: sub }
-      - { from: unlock-closed, output: error, to: sub }
       - { from: link, output: error, to: sub }
       - { from: say-blocked, output: error, to: sub }
-      - { from: unlock-blocked, output: error, to: sub }
-      - { from: open-pr, output: done, to: stage }
-      - { from: open-pr, output: done, to: unstage }
-      - { from: label-pr, output: done, to: join }
-      - { from: stage, output: done, to: join }
-      - { from: unstage, output: done, to: join }
-      - { from: join, output: done, to: unlock }
-      - { from: join, output: error, to: sub }
+      - { from: close, output: done, to: unassign-split }
+      - { from: say-blocked, output: done, to: unassign-split }
+      - { from: unassign-split, output: done, to: unlock }
       - { from: sub, to: fail-label }
     maxItems: 2
     subpipelines:
-      - { id: sub, name: Error Handler, x: 0, y: 568 }
+      - { id: sub, name: Error Handler, x: 0, y: 735 }
+      - { id: on-cancel, name: When cancelled, when: cancelled, x: 0, y: 1002 }

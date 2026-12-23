@@ -2001,3 +2001,20 @@ li.working {
 .trend.good { color: var(--ok); }
 .trend.bad { color: var(--bad); }
 .delta.trend { margin-left: 0; font-size: inherit; }
+
+/* Cancel dialog (Work) and the Assistant's cancel card: one question, then what cancelling does. */
+.cancel-dialog { display: flex; flex-direction: column; gap: 14px; max-width: 600px; }
+.cancel-dialog .cancel-sub { margin: -6px 0 0; }
+.cancel-dialog h4 { margin: 0; }
+.cancel-choices { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cancel-choices legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.cancel-choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); cursor: pointer; }
+.cancel-choice.on { border-color: var(--accent); background: var(--raised); }
+.cancel-choice input { margin-top: 3px; }
+.cancel-choice > span { display: flex; flex-direction: column; gap: 2px; }
+.cancel-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--soft); }
+.cancel-steps ul { margin: 4px 0 0; padding-left: 18px; }
+.cancel-box { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.cancel-box ul { margin: 4px 0 0; padding-left: 18px; }
+.cancel-box summary { cursor: pointer; }
+.soft { color: var(--soft); }

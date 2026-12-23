@@ -5,13 +5,14 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { eventsOf as claudeEventsOf } from "../providers/claude-code.js";
 import { eventsOf as codexEventsOf } from "../providers/codex.js";
-import { checkPrograms, detectCodex } from "../providers/programs.js";
+import { checkPrograms, detectClaude, detectCodex } from "../providers/programs.js";
 
 /** Steps from a transcript line of either agent program (Codex lines are "thread.*", "turn.*", "item.*"). */
 const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item)\./.test(j.type) ? codexEventsOf(j) : claudeEventsOf(j));
 import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js";
 import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, PROJECT_LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
+import { diffSettings } from "../core/pipeline-diff.js";
 import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step, type Trigger } from "../core/graph.js";
 import { fileFormatProblem, upgradeFile } from "../core/template-upgrade.js";
 import { checkRequirements, setupRequirements } from "./requirements-check.js";
@@ -20,13 +21,14 @@ import { scrub, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
 import { preview as projectPreview, runSetup, setupOf, worktreeRoot } from "../core/projects.js";
 import { run } from "../github/exec.js";
-import { addWorktree, removeWorktree, safeBranch } from "../github/worktrees.js";
+import { addWorktree, removeFolder, removeWorktree, safeBranch } from "../github/worktrees.js";
 import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
 import type { ProjectLogEntry } from "../shared/ui.js";
 import { docsFor, fillSample, samplesNow, SAMPLE_GROUPS, updateFor, type Sample } from "../core/samples.js";
-import { versionKey, type VersionSource } from "../core/runs.js";
+import type { VersionSource } from "../core/runs.js";
+import { mergeUpgrade } from "../core/upgrade-merge.js";
 import { sampleRequirements } from "../core/sample-requirements.js";
 import type { SampleCodeHostNeed } from "../shared/samples.js";
 
@@ -247,16 +249,32 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   };
 
   /**
+   * Whether a new pipeline can't have this id: one has it, or a deleted one had it (it has version
+   * history). A deleted pipeline's items stay under its id, so a new one with it would take them over,
+   * in whatever project it is in.
+   */
+  const pipelineTaken = (id: string) => !!s.getConfig("pipeline", id) || e.runs.listVersions(id).length > 0;
+
+  /**
    * Imports a parsed pipeline file: its pipelines (arriving stopped, in `project`), connections and
    * presets that aren't here yet, and versions. A dry run checks and saves nothing. `checkAs` is the
-   * project the pipelines are checked against, when it isn't saved yet.
+   * project the pipelines are checked against, when it isn't saved yet. `untouched`: the pipelines are
+   * a sample as it comes; from a file, what the owner had changed isn't known.
    */
-  const importDoc = (doc: any, o: { project?: string; dryRun?: boolean; checkAs?: ProjectConfig }) => {
+  const importDoc = (doc: any, o: { project?: string; dryRun?: boolean; checkAs?: ProjectConfig; untouched?: boolean }) => {
     const arr = (v: unknown) => (Array.isArray(v) ? v : []);
     const pipelines = arr(doc.pipelines).map((p: any) => validate("pipeline", { ...p, ...(o.project ? { project: o.project } : {}), running: false }) as PipelineConfig);
     if (!o.dryRun) for (const p of pipelines) needProject(p);
     const taken = pipelines.filter((p) => s.getConfig("pipeline", p.id)).map((p) => p.id);
     if (taken.length) throw bad(`Already exists: pipeline ${taken.join(", ")}. Change the ids in the file, or remove the existing ones.`);
+    // A deleted pipeline can be imported again, but not into another project while its items are unfinished: they'd run there.
+    for (const p of pipelines) {
+      const was = e.runs.listVersions(p.id)[0];
+      const from = was && e.runs.graphAt(p.id, was.version)?.project;
+      if (!from || !p.project || from === p.project) continue;
+      const left = e.runs.unfinished(p.id);
+      if (left) throw bad(`A deleted pipeline in the project ${s.getConfig("project", from)?.name ?? from} had the id ${p.id} and still has ${left} unfinished item${left === 1 ? "" : "s"}, which would run in this project. Change the id in the file, or cancel the item${left === 1 ? "" : "s"} first.`);
+    }
     const newConnectors = arr(doc.connectors).filter((c: any) => c?.id && !s.getConfig("connector", c.id)).map((c: any) => validate("connector", c));
     const presets = arr(doc.presets).filter((x: any) => x?.id && !s.getConfig("preset", x.id)).map((x: any) => validate("preset", x));
     const secrets = arr(doc.secrets).filter((x: any) => x && typeof x.scope === "string" && typeof x.id === "string" && typeof x.name === "string");
@@ -267,7 +285,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         for (const p of pipelines) {
           s.putConfig("pipeline", p);
           const given = parseVersion(doc.versions?.[p.id]);
-          e.runs.saveVersion(p, "import", given?.major !== undefined ? { major: given.major, minor: given.minor } : {});
+          e.runs.saveVersion(p, "import", { ...(given?.major !== undefined ? { major: given.major, minor: given.minor } : {}), ...(p.origin ? { sampleBase: o.untouched ? p : null } : {}) });
         }
       });
     return {
@@ -330,7 +348,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
 
   const planContext = () => ({
     projectIds: s.listConfig("project").map((p) => p.id),
-    pipelineTaken: (id: string) => !!s.getConfig("pipeline", id) || e.runs.listVersions(id).length > 0,
+    pipelineTaken,
     connectors: s.listConfig("connector").map((c) => ({ id: c.id, name: c.name, type: c.type, config: c.config })),
     installed: (type: string) => e.registry.connectors.has(type),
     providers: s.listConfig("provider").map((p) => p.id),
@@ -502,7 +520,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             s.putConfig("pipeline", v);
             if (!dry) {
               const given = parseVersion(r.versions[v.id]);
-              e.runs.saveVersion(v, "import", given?.major !== undefined ? { major: given.major, minor: given.minor } : {});
+              e.runs.saveVersion(v, "import", { ...(given?.major !== undefined ? { major: given.major, minor: given.minor } : {}), ...(v.origin ? { sampleBase: null } : {}) });
             }
             return v;
           });
@@ -540,7 +558,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   });
 
   /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
-  type SaveOpts = { source?: VersionSource; note?: string; unreviewed?: true; origin?: PipelineConfig["origin"] };
+  type SaveOpts = { source?: VersionSource; note?: string; unreviewed?: true; origin?: PipelineConfig["origin"]; sampleBase?: PipelineConfig | null };
   /**
    * The synchronous core of a save: validates, then writes the config and its new build (the caller
    * holds the transaction and resets the gateway). Not reviewed and the sample origin are owned by Night
@@ -561,7 +579,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     const saved = stoppedByErrors || held ? { ...v, running: false } : v;
     // The config and its new build go in together: a saved change is a new build.
     s.putConfig("pipeline", saved);
-    const ver = e.runs.saveVersion(saved, opts.source ?? "save", opts.note ? { note: opts.note } : {});
+    const ver = e.runs.saveVersion(saved, opts.source ?? "save", { ...(opts.note ? { note: opts.note } : {}), ...("sampleBase" in opts ? { sampleBase: opts.sampleBase } : {}) });
     return { pipeline: saved, problems, stopped: stoppedByErrors, version: ver.version, label: ver.label };
   };
 
@@ -606,9 +624,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
 
   /**
    * What Upgrade would do to one pipeline: the sample's new version filled with the stored answers
-   * (and `extra`, the owner's), merged into the pipeline. Throws when it can't be upgraded in place.
+   * (and `extra`, the owner's), merged into the pipeline. What the owner changed since is a choice each
+   * (`picks`: keep it, or take the sample's). Throws when it can't be upgraded in place.
    */
-  const planUpgrade = async (id: string, extra: Record<string, unknown>) => {
+  const planUpgrade = async (id: string, extra: Record<string, unknown>, picks: Record<string, unknown>) => {
     const cur = s.getConfig("pipeline", id)!;
     const was = cur.origin;
     if (!was) throw bad(`${cur.name} was made before Night Shift kept track of sample versions, so it can't be upgraded in place: use New from latest.`);
@@ -623,24 +642,28 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       if (t === "") delete answers[k];
       else answers[k] = t;
     }
-    const filled = fillSample(sample, answers, { pipelineTaken: (x) => !!s.getConfig("pipeline", x), connectorTaken: (x) => !!s.getConfig("connector", x) }, { pipelineId: cur.id, connectors: was.connectors });
+    const filled = fillSample(sample, answers, { pipelineTaken, connectorTaken: (x) => !!s.getConfig("connector", x) }, { pipelineId: cur.id, connectors: was.connectors });
     const answerErrors = await checkSampleAnswers(sample, answers, filled.errors);
     const kept = Object.fromEntries(sample.inputs.map((i) => [i.id, typeof answers[i.id] === "string" ? (answers[i.id] as string) : ""] as const).filter(([, v]) => v));
     const origin = { sample: sample.id, version: sample.version, answers: kept, ...(Object.keys(filled.connectorMap).length ? { connectors: filled.connectorMap } : {}) };
     const raw = { ...filled.doc.pipelines[0], id: cur.id, name: cur.name, project: cur.project, running: cur.running, unreviewed: true, origin };
     const failed = Object.keys(answerErrors).length > 0;
     let config = raw as PipelineConfig;
+    let sampleBase = config;
+    let merge: Omit<ReturnType<typeof mergeUpgrade>, "config"> = { choices: [], notes: [] };
+    const base = e.runs.buildFromSample(cur.id, was.version);
     let newConnectors: any[] = [];
     try {
-      config = validate("pipeline", raw) as PipelineConfig;
+      sampleBase = validate("pipeline", raw) as PipelineConfig;
+      const { config: merged, ...rest } = mergeUpgrade(base, cur, sampleBase, picks);
+      config = validate("pipeline", merged) as PipelineConfig;
+      merge = rest;
       newConnectors = (filled.doc.connectors ?? []).filter((c: { id: string }) => !filled.reused.includes(c.id)).map((c: unknown) => validate("connector", c));
     } catch (err) {
       // With wrong answers the document may not be complete; the answers come first.
       if (!failed) throw err;
     }
     const problems = failed ? [] : e.check(config, newConnectors);
-    const base = e.runs.buildFromSample(cur.id, was.version);
-    const edited = !base || versionKey(base) !== versionKey(cur);
     const view = {
       id: cur.id,
       name: cur.name,
@@ -648,7 +671,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       title: sample.title,
       from: was.version,
       to: sample.version,
-      edited,
+      edited: merge.choices.length > 0,
+      baseKnown: !!base,
+      choices: merge.choices,
+      notes: merge.notes,
       before: stringifyYaml(cur),
       after: stringifyYaml(config),
       answerErrors,
@@ -658,7 +684,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       problems,
       newConnectors: newConnectors.map((c) => ({ id: c.id as string, name: c.name as string })),
     };
-    return { view, config, newConnectors };
+    return { view, config, newConnectors, sampleBase };
   };
 
   /** The current build of a pipeline, for the canvas and lists. */
@@ -687,9 +713,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         .slice(0, 56)
         .replace(/-+$/, "") || "pipeline";
     let id = base;
-    // An id that has version history is taken too, so a copy never inherits an old pipeline's history.
-    const used = (x: string) => !!s.getConfig("pipeline", x) || e.runs.listVersions(x).length > 0;
-    for (let n = 2; used(id); n++) id = `${base}-${n}`;
+    for (let n = 2; pipelineTaken(id); n++) id = `${base}-${n}`;
     return id;
   };
 
@@ -902,22 +926,23 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           return { ok: r.ok, dir, setup: setup ?? null, output: r.output, ms: Date.now() - started };
         } finally {
           // A test worktree holds nobody's work: it goes even with files the setup made.
-          await run("git", ["-C", info.path, "worktree", "remove", "--force", dir], { timeoutMs: 120_000 });
+          await run("git", ["-C", info.path, "-c", "core.longpaths=true", "worktree", "remove", "--force", dir], { timeoutMs: 120_000 });
           await removeWorktree(info.path, dir);
-          fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+          await removeFolder(path.dirname(dir));
         }
       },
     },
 
     // ── providers ──
-    "provider.codexCli": {
+    "provider.program": {
       access: "read",
-      summary: "Shows the Codex CLI selected for a saved account.",
+      summary: "Shows the Claude Code or Codex program a saved account uses, and its version.",
       run: async (a: { name: string }) => {
         const provider = s.getConfig("provider", resolve("provider", a.name));
-        if (provider?.type !== "codex") throw bad("Choose a Codex account.");
+        const detect = provider?.type === "codex" ? detectCodex : provider?.type === "claude-code" ? detectClaude : null;
+        if (!provider || !detect) throw bad("Choose a Claude Code or Codex account.");
         const command = (provider.config as { command?: string[] }).command;
-        return detectCodex(command);
+        return detect(command);
       },
     },
     "provider.status": {
@@ -1239,6 +1264,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             attempts: w.attempts,
             notBefore: w.not_before,
             origin: { connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url },
+            // Worked out here because originData below is cut and may no longer parse.
+            ref: w.origin_connector ? itemRef({ connector: w.origin_connector, ref: w.origin_ref, url: w.origin_url, data: safeJson(w.origin_data) }) : null,
             originData: cut(w.origin_data, 4000),
             links: view.links,
           },
@@ -1295,7 +1322,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           ...s.view(w),
           fields: w.graph_version != null ? e.itemFields(w) : undefined,
           graphVersionLabel: e.runs.labelOf(w.pipeline, w.graph_version),
-          // What pauses its pipeline (all, project, pipeline, focus) or null: Cancel and run again is refused while one does.
+          // What pauses its pipeline (all, project, pipeline, focus) or null: cancel with again is refused while one does.
           heldBy: e.holdOf(s.getConfig("pipeline", w.pipeline)),
           reason: w.reason,
           outcome: w.outcome,
@@ -1326,10 +1353,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "work.cancel": {
       access: "write",
       summary:
-        "Cancels a work item and undoes what was done for it. With again: true, it is then run again from its source with the pipeline as it is now. With revert: true, commits it pushed to a branch other items share are reverted too (otherwise they're kept).",
-      run: (a: { id: unknown; again?: unknown; revert?: unknown }) => {
+        "Cancels a work item, undoes what was done for it, then runs the pipeline's When cancelled steps. Then, with retry: true, its trigger may take the source in again at its next check if it still matches; with never: true, this pipeline never takes that source in again; with again: true, it is run again at once from its source with the pipeline as it is now (give at most one of the three). With revert: true, commits it pushed to a branch other items share are reverted too (otherwise they're kept).",
+      run: (a: { id: unknown; again?: unknown; retry?: unknown; never?: unknown; revert?: unknown }) => {
         const plan = e.undoPlan(num(a.id));
-        e.cancel(num(a.id), { again: a.again === true, revert: a.revert === true });
+        e.cancel(num(a.id), { again: a.again === true, retry: a.retry === true, never: a.never === true, revert: a.revert === true });
         return { ok: true, ...plan };
       },
     },
@@ -1641,20 +1668,22 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "pipeline.upgrade": {
       access: "write",
       summary:
-        "Upgrades pipelines to the latest version of the sample they were made from: {ids: [...], answers?: {pipelineId: {question: answer}}, dryRun?}. Each keeps its id, name, project and running state and takes everything else from the sample, and is marked not reviewed; a running one is paused until pipeline.mark-reviewed resumes it (paused: true; one already paused by its owner stays paused and isn't resumed); a build 'Upgraded' is saved, so Versions… can roll it back. All are saved or none. A dry run returns, per pipeline, {id, name, sample, title, from, to, edited (changed since it was made from the sample), before, after (YAML), answerErrors, inputs (the questions to answer), problems, newConnectors} and saves nothing. With answerErrors nothing is saved.",
-      run: async (a: { ids?: string[]; id?: string; answers?: Record<string, Record<string, unknown>>; dryRun?: boolean }) => {
+        "Upgrades pipelines to the latest version of the sample they were made from: {ids: [...], answers?: {pipelineId: {question: answer}}, choices?: {pipelineId: {choiceId or all: mine|sample}}, dryRun?}. Each thing the owner changed since it was made from the sample is a choice to answer: keep it (mine) or take the sample's (sample). Each keeps its id, name, project and running state, takes what changed in the sample, and is marked not reviewed; a running one is paused until pipeline.mark-reviewed resumes it (paused: true; one already paused by its owner stays paused and isn't resumed); a build 'Upgraded' is saved, so Versions… can roll it back. All are saved or none. A dry run returns, per pipeline, {id, name, sample, title, from, to, edited (there are choices), baseKnown (false: not known what the owner changed, so every difference is a choice), choices ({id, title, boxes, sampleChanged, was, mine, sample, pick?}; one without a pick is drawn as kept), notes (what can't be kept), before, after (YAML), answerErrors, inputs (the questions to answer), problems, newConnectors} and saves nothing. With answerErrors, or a choice not made, nothing is saved.",
+      run: async (a: { ids?: string[]; id?: string; answers?: Record<string, Record<string, unknown>>; choices?: Record<string, Record<string, unknown>>; dryRun?: boolean }) => {
         const ids = [...new Set((a.ids ?? (a.id ? [a.id] : [])).map((x) => resolve("pipeline", x)))];
         if (!ids.length) throw bad("Which pipelines? Give their ids.");
         const plans: Awaited<ReturnType<typeof planUpgrade>>[] = [];
-        for (const id of ids) plans.push(await planUpgrade(id, a.answers?.[id] ?? {}));
+        for (const id of ids) plans.push(await planUpgrade(id, a.answers?.[id] ?? {}, a.choices?.[id] ?? {}));
         if (a.dryRun) return { dryRun: true, pipelines: plans.map(({ view }) => view) };
         const wrong = plans.filter((p) => Object.keys(p.view.answerErrors).length);
         if (wrong.length) throw bad(`Nothing was changed. Answer these first: ${wrong.map((p) => `${p.view.name}: ${Object.entries(p.view.answerErrors).map(([k, m]) => `${k} (${m})`).join(", ")}`).join("; ")}.`);
+        const open = plans.filter((p) => p.view.choices.some((c) => !c.pick));
+        if (open.length) throw bad(`Nothing was changed. You changed these since the sample; keep yours or take the sample's for each: ${open.map((p) => `${p.view.name}: ${p.view.choices.filter((c) => !c.pick).map((c) => `${c.title} [${c.id}]`).join(", ")}`).join("; ")}.`);
         const done = s.tx(() => {
           const made = new Set<string>();
           for (const p of plans) for (const c of p.newConnectors) if (!made.has(c.id as string) && !s.getConfig("connector", c.id as string)) (made.add(c.id as string), s.putConfig("connector", validate("connector", c)));
           return plans.map((p) =>
-            savePipelineSync(p.config, { source: "upgrade", note: `Upgraded from ${p.view.title} version ${p.view.from} to ${p.view.to}`, unreviewed: true, origin: p.config.origin }),
+            savePipelineSync(p.config, { source: "upgrade", note: `Upgraded from ${p.view.title} version ${p.view.from} to ${p.view.to}`, unreviewed: true, origin: p.config.origin, sampleBase: p.sampleBase }),
           );
         });
         for (const r of done) await e.gateway.resetPipeline(r.pipeline.id);
@@ -1680,6 +1709,23 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const id = resolve("pipeline", a.id);
         const v = versionArg(id, a.version);
         return { version: v.version, label: versionLabel(v), config: e.runs.graphAt(id, v.version), yaml: stringifyYaml(e.runs.graphAt(id, v.version)) };
+      },
+    },
+    "pipeline.diff": {
+      access: "read",
+      summary: "What settings differ between two saved versions of a pipeline: {id, from, to?} (labels like 1.2.17 or build numbers; without to, the pipeline as saved now). Returns old and new values, secrets removed. Cost and time are pipeline.compare's.",
+      run: (a: { id: string; from: unknown; to?: unknown }) => {
+        const id = resolve("pipeline", a.id);
+        const all = e.runs.listVersions(id);
+        const saved = s.getConfig("pipeline", id)!;
+        const side = (version: number) => {
+          const v = all.find((x) => x.version === version)!;
+          return { version: v.version, label: v.label, at: v.at, source: v.source, note: v.note ? String(scrub(v.note)).slice(0, 500) : v.note, current: v.current };
+        };
+        const from = versionArg(id, a.from).version;
+        const to = a.to === undefined || a.to === null || a.to === "" ? undefined : versionArg(id, a.to).version;
+        const diff = diffSettings(e.runs.graphAt(id, from), to === undefined ? saved : e.runs.graphAt(id, to));
+        return { pipeline: { id, name: saved.name }, from: side(from), to: side(to ?? all[0]!.version), ...diff };
       },
     },
     "pipeline.version-raise": {
@@ -1762,19 +1808,22 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         // In another project, a step whose repo isn't there moves to that project's repo when it has
         // just one. With several, it's kept: the check reports it until you pick one.
         const repos = project === from.project ? undefined : s.getConfig("project", project)?.workspace?.repos;
-        const steps = from.steps.map((st) => {
+        const move = (st: Step): Step => {
           const ws = st.workspace;
           if (!repos || (ws?.type !== "git" && ws?.type !== "repo") || !ws.repo) return st;
           const there = repos.filter((x) => x.connector === ws.connector);
           if (there.length !== 1 || there[0]!.repo.toLowerCase() === ws.repo.toLowerCase()) return st;
           return { ...st, workspace: { ...ws, repo: there[0]!.repo } };
-        });
+        };
+        const steps = from.steps.map(move);
         const copy = { ...from, steps, id, name, project, running: false, unreviewed: true as const };
         if (a.dryRun) {
           const v = validate("pipeline", copy) as PipelineConfig;
           return { dryRun: true, id, name, project, from: from.id, problems: e.check(v), pipeline: v };
         }
-        const r = await putPipeline(copy);
+        // The copy's edits are measured against the same untouched sample as the original's.
+        const base = from.origin && e.runs.buildFromSample(from.id, from.origin.version);
+        const r = await putPipeline(copy, from.origin ? { sampleBase: base ? { ...base, steps: base.steps.map(move) } : null } : {});
         return { id, name, project, from: from.id, problems: r.problems };
       },
     },
@@ -1926,7 +1975,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "example.add": {
       access: "write",
       summary:
-        "Adds a sample pipeline, with its questions answered: {id, answers: {question: answer}, project: a project id or {name}, from?: a pipeline whose setup answers prefill the ones not given (New from latest), dryRun?}. It arrives stopped and marked not reviewed, remembering the sample, its version and the answers (Pipelines shows Update available when a newer version ships), with ids that aren't taken, and a project with a boundary gets the repo and connections it needs. Returns {pipeline: {id, name, yaml}, problems, answerErrors, connectors, projectChange}. A dry run writes nothing.",
+        "Adds a sample pipeline, with its questions answered: {id, answers: {question: answer}, project: a project id or {name}, from?: a pipeline whose setup answers prefill the ones not given (New from latest), dryRun?}. It arrives stopped and marked not reviewed, remembering the sample, its version and the answers (Pipelines shows Update available when a newer version ships), with ids that aren't taken (a deleted pipeline's id isn't used again), and a project with a boundary gets the repo and connections it needs. Returns {pipeline: {id, name, yaml}, problems, answerErrors, connectors, projectChange}. A dry run writes nothing.",
       run: async (a: { id: string; answers?: Record<string, unknown>; project?: string | { name: string }; from?: string; dryRun?: boolean }): Promise<SampleAdded> => {
         const list = samplesNow();
         const sample = list.find((x) => x.id === a.id) ?? list.find((x) => x.id.startsWith(String(a.id ?? "\0")));
@@ -1954,7 +2003,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         } else projectId = resolve("project", a.project);
         const existing = newName ? undefined : all.find((p) => p.id === projectId)!;
 
-        const filled = fillSample(sample, answers, { pipelineTaken: (id) => !!s.getConfig("pipeline", id), connectorTaken: (id) => !!s.getConfig("connector", id) });
+        const filled = fillSample(sample, answers, { pipelineTaken, connectorTaken: (id) => !!s.getConfig("connector", id) });
         const answerErrors = await checkSampleAnswers(sample, answers, filled.errors);
         const given = (id: string) => (typeof answers[id] === "string" ? (answers[id] as string) : "");
 
@@ -2008,7 +2057,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
               // A sample is a starting point: it says Not reviewed until someone has been through its steps.
               const kept = Object.fromEntries(sample.inputs.map((i) => [i.id, given(i.id)] as const).filter(([, v]) => v));
               const origin = { sample: sample.id, version: sample.version, answers: kept, ...(Object.keys(filled.connectorMap).length ? { connectors: filled.connectorMap } : {}) };
-              const r = importDoc({ ...filled.doc, pipelines: [{ ...pipeline, unreviewed: true, origin }] }, { project: into, checkAs });
+              const r = importDoc({ ...filled.doc, pipelines: [{ ...pipeline, unreviewed: true, origin }] }, { project: into, checkAs, untouched: true });
               if (workspace) s.putConfig("project", validate("project", { ...planned, workspace }) as ProjectConfig);
               return r;
             });
@@ -2236,7 +2285,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "usage.summary": {
       access: "read",
-      summary: "Cost and tokens over a range {from,to} (ms): totals, a comparison, cost over time and a breakdown by pipeline, worker, model, task or provider.",
+      summary: "Cost and tokens over a range {from,to} (ms): totals, a comparison, cost over time and a breakdown by pipeline, worker, model, task or provider. providers: true adds each AI provider with its models.",
       run: (a: UsageArgs) => {
         try {
           return usageSummary(e, a);

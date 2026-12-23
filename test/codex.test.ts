@@ -121,12 +121,6 @@ const opt = (args: string[], n: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
-function retry(t: Awaited<ReturnType<typeof setup>>, id: number) {
-  const [n] = t.s.listNeeds({ open: true, workId: id });
-  expect(n?.worker).toMatch(/^error:/);
-  t.engine.answer(n!.id, { choice: "Retry" });
-}
-
 describe("Codex provider", () => {
   it("ask sends a strict schema, drops the nulls it allowed, and keeps parent API keys out of subscription runs", async () => {
     process.env.CODEX_API_KEY = "sk-parent-should-not-leak";
@@ -236,8 +230,8 @@ describe("Codex provider", () => {
     await t.until(() => !t.beating(), 5000);
 
     t.make().recover();
-    expect(t.s.work(id)!.stage).toBe("needs_you");
-    retry(t, id);
+    expect(t.s.work(id)!.stage).toBe("running");
+    expect(t.s.listNeeds({ open: true, workId: id })).toHaveLength(0);
     t.engine.tick();
     await t.engine.idle();
     const again = t.invocations().at(-1)!;
@@ -260,7 +254,6 @@ describe("Codex provider", () => {
     await t.until(() => !t.beating(), 5000);
 
     t.make().recover();
-    retry(t, id);
     t.engine.tick();
     await t.engine.idle();
     const after = t.invocations().slice(1);
@@ -274,7 +267,7 @@ describe("Codex provider", () => {
     const command = [process.execPath, "-e", "console.log('codex-cli 0.177.3')", "--"];
     const { engine, home } = await setup({ providerCfg: { command } });
     const commands = engineCommands({ engine, home, modulesDir: "", reloadModules: async () => {} });
-    expect(await dispatch(commands, "provider.codexCli", { name: "cx" }, { origin: "ui" })).toMatchObject({
+    expect(await dispatch(commands, "provider.program", { name: "cx" }, { origin: "ui" })).toMatchObject({
       ok: true, result: { file: process.execPath, version: "codex-cli 0.177.3" },
     });
   });

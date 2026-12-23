@@ -5,7 +5,7 @@ import { mergeKey, searchUnion, splitFor, uniqueRepos } from "../github/search-m
 import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type LabelEvent, type LastEdit, type PullRequest, type CommitChecks } from "../github/client.js";
 import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/pr.js";
 import type { Priority } from "../shared/priority.js";
-import { parseSearch, reposIn, scopeOf, splitList, triggerQuery } from "../shared/github-search.js";
+import { isAdvanced, parseSearch, reposIn, scopeOf, splitList, triggerQuery } from "../shared/github-search.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type LinkHost, type LinkInput } from "../codehost/links.js";
 import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, createIssues, repoArg, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
@@ -737,7 +737,7 @@ export default defineConnector({
             return (await g.listIssues(repoOf(a.repo).repo, { label: a.label, state: a.state ?? "open" })).map(issueSummary);
           case "search_issues": {
             const r = repoOf(a.repo);
-            return (await g.searchIssues(`repo:${r.repo} is:issue is:open ${a.query}`, r.repo)).filter((i) => !i.isPR).map(issueSummary);
+            return (await g.searchIssues(`repo:${r.repo} is:issue is:open ${isAdvanced(a.query) ? `(${a.query})` : a.query}`, r.repo)).filter((i) => !i.isPR).map(issueSummary);
           }
           case "get_pr": {
             const { repo, number } = refIn(a.ref);
@@ -817,10 +817,17 @@ export default defineConnector({
           case "assign":
           case "unassign": {
             const { repo, number } = refIn(a.ref);
-            const logins: string[] = a.logins?.length ? a.logins : [await viewer()];
-            if (tool === "assign") await g.addAssignees(repo, number, logins);
-            else await g.removeAssignees(repo, number, logins);
-            return { ref: refOf(repo, number), [tool === "assign" ? "assigned" : "unassigned"]: logins };
+            const logins: string[] = a.logins?.length ? await Promise.all((a.logins as string[]).map(async (l) => (l === "@me" ? viewer() : l))) : [await viewer()];
+            const ref = refOf(repo, number);
+            if (tool === "unassign") {
+              await g.removeAssignees(repo, number, logins);
+              return { ref, unassigned: logins };
+            }
+            // Only the logins this call adds are taken off again on cancel: someone already assigned stays.
+            const had = new Set((await g.getIssue(repo, number)).assignees.map((l) => l.toLowerCase()));
+            const added = logins.filter((l) => !had.has(l.toLowerCase()));
+            await g.addAssignees(repo, number, logins);
+            return { ref, assigned: logins, ...(added.length ? { undo: { tool: "unassign", input: { ref, logins: added }, summary: `Unassign ${added.join(", ")} from ${ref}` } } : {}) };
           }
           case "close_issue": {
             const { repo, number } = refIn(a.ref);

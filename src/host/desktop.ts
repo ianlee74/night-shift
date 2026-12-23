@@ -35,7 +35,7 @@ export class DesktopBridge {
 }
 
 /** Desktop commands: start at logon, opening a path with its app, notifications, and what's running (for the quit confirm). */
-export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier; store: Store; workDirs: (id: number) => string[]; filesDeps?: FilesDeps; home?: string }): CommandTable {
+export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier; store: Store; workDirs: (id: number) => string[]; running: () => { workId: number; stage: string; worker: string; title: string }[]; filesDeps?: FilesDeps; home?: string }): CommandTable {
   const shotFile = (v: unknown): string => {
     if (!validShot(v)) throw new CommandFailure("bad_args", "shot is a screenshot's file name, like 2026-01-01-ab12cd34.png.");
     return path.join(files.reports(d.home ?? ""), v);
@@ -114,8 +114,8 @@ export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier;
     },
     "engine.running": {
       access: "read",
-      summary: "Steps running right now (what quitting would interrupt; they resume on the next start).",
-      run: () => d.store.leases().map((l) => ({ workId: l.work_id, stage: l.stage, worker: l.worker, title: d.store.work(l.work_id)?.title ?? "" })),
+      summary: "Steps running right now, with each item's title and the step's name (stage) and id (worker): what quitting would interrupt. They carry on at the next start.",
+      run: () => d.running(),
     },
   };
 }
