@@ -368,7 +368,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:running }
         x: 280
-        y: 780
+        y: 809
       - id: cancel-needs
         name: Remove sdlc:needs-you
         kind: action
@@ -377,7 +377,7 @@ pipelines:
         tool: remove_label
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 560
-        y: 780
+        y: 809
       - id: cancel-unassign
         name: Unassign
         kind: action
@@ -386,7 +386,7 @@ pipelines:
         tool: unassign
         input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
         x: 840
-        y: 780
+        y: 809
     edges:
       - { from: on-cancel, to: cancel-unlock }
       - { from: cancel-unlock, output: done, to: cancel-needs }
@@ -445,4 +445,4 @@ pipelines:
     maxItems: 2
     subpipelines:
       - { id: sub, name: Error Handler, x: 0, y: 542 }
-      - { id: on-cancel, name: When cancelled, when: cancelled, x: 0, y: 780 }
+      - { id: on-cancel, name: When cancelled, when: cancelled, x: 0, y: 809 }
