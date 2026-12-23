@@ -2270,7 +2270,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "usage.summary": {
       access: "read",
-      summary: "Cost and tokens over a range {from,to} (ms): totals, a comparison, cost over time and a breakdown by pipeline, worker, model, task or provider.",
+      summary: "Cost and tokens over a range {from,to} (ms): totals, a comparison, cost over time and a breakdown by pipeline, worker, model, task or provider. providers: true adds each AI provider with its models.",
       run: (a: UsageArgs) => {
         try {
           return usageSummary(e, a);

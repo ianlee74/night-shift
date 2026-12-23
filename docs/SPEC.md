@@ -1337,7 +1337,7 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   copy in Edit and, when it went to another project, asks the Assistant (`askInAssistant`: a new
   conversation, sent once that canvas is open so the editor's pipeline is attached) to review it
   for the new project.
-- **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) AI calls (`runs.list`) and API usage (`api.usage`: connection calls from `tool_calls`, plus trigger checks and blocker lookups counted per hour in the `api_counts` table by `Runs.countApi`, recorded in `Engine.pollConnector` and `recheckBlocked`; `markBlocked` logs a `blockers` tool call).
+- **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV), AI providers (`usage.summary` with `providers: true` also returns `providers`: a cost series by provider and one row per provider with its models nested, built from the same rows as the totals, by the provider that answered; Summary's **Cost by AI provider** chart uses it too, and its link opens the tab on Summary's range), AI calls (`runs.list`) and API usage (`api.usage`: connection calls from `tool_calls`, plus trigger checks and blocker lookups counted per hour in the `api_counts` table by `Runs.countApi`, recorded in `Engine.pollConnector` and `recheckBlocked`; `markBlocked` logs a `blockers` tool call). The charts are drawn at the width measured for them, 320 to 760 units (`pages/spend/chart-size.ts`), so their text keeps its size in a narrow card.
 - **Settings:** connectors, providers, models, budgets, projects, modules, app (You, theme,
   global pause, steps at once, starting and updates, retention).
 - **Help:** the user guide ([USER-GUIDE.md](USER-GUIDE.md)) with contents and search; `/guide

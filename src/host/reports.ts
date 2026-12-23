@@ -18,6 +18,8 @@ import {
   type ApiBy,
   type ApiTotals,
   type ApiUsage,
+  type ProviderUsage,
+  type UsageFigures,
   type UsageSummary,
   type UsageTotals,
   type ProjectSummary,
@@ -346,6 +348,8 @@ export interface UsageArgs {
   tzOffsetMin?: number;
   /** Only this project: its pipelines' calls, and calls with no pipeline made for it. */
   project?: string;
+  /** `true` adds each AI provider with its models (`UsageSummary.providers`). */
+  providers?: boolean;
 }
 
 const median = (xs: number[]) => {
@@ -420,67 +424,101 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
   const size = bucket === "hour" ? HOUR : DAY;
   const tz = (Number(a.tzOffsetMin) || 0) * 60_000;
   const startOf = (t: number) => Math.floor((t + tz) / size) * size - tz;
-  const keyTotals = new Map<string, number>();
-  for (const r of rows) keyTotals.set(r[stack] ?? "(none)", (keyTotals.get(r[stack] ?? "(none)") ?? 0) + (r.cost_usd ?? 0));
-  const ranked = [...keyTotals.entries()].sort((x, y) => y[1] - x[1]).map(([k]) => k);
-  const top = new Set(ranked.slice(0, 6));
-  const keyOf = (r: UsageRow) => {
-    const k = r[stack] ?? "(none)";
-    return top.has(k) ? k : "other";
+  /** Cost per bucket and key: the six costliest keys, and the rest folded into "other". */
+  const seriesOf = (rs: UsageRow[], keyOf: (r: UsageRow) => string): UsageSummary["series"] => {
+    const keyTotals = new Map<string, number>();
+    for (const r of rs) keyTotals.set(keyOf(r), (keyTotals.get(keyOf(r)) ?? 0) + (r.cost_usd ?? 0));
+    const ranked = [...keyTotals.entries()].sort((x, y) => y[1] - x[1]).map(([k]) => k);
+    const top = new Set(ranked.slice(0, 6));
+    const keys = [...ranked.slice(0, 6), ...(ranked.length > 6 ? ["other"] : [])];
+    const points: UsageSummary["series"]["points"] = [];
+    const index = new Map<number, Record<string, number>>();
+    const maxBuckets = 400;
+    for (let t = startOf(from), i = 0; t < to && i < maxBuckets; t += size, i++) {
+      const values: Record<string, number> = {};
+      points.push({ start: t, values });
+      index.set(t, values);
+    }
+    for (const r of rs) {
+      const v = index.get(startOf(r.at));
+      if (!v || r.cost_usd === null) continue;
+      const k = top.has(keyOf(r)) ? keyOf(r) : "other";
+      v[k] = (v[k] ?? 0) + r.cost_usd;
+    }
+    return { bucket, keys, points };
   };
-  const keys = [...ranked.slice(0, 6), ...(ranked.length > 6 ? ["other"] : [])];
-  const points: UsageSummary["series"]["points"] = [];
-  const index = new Map<number, Record<string, number>>();
-  const maxBuckets = 400;
-  for (let t = startOf(from), i = 0; t < to && i < maxBuckets; t += size, i++) {
-    const values: Record<string, number> = {};
-    points.push({ start: t, values });
-    index.set(t, values);
-  }
-  for (const r of rows) {
-    const v = index.get(startOf(r.at));
-    if (!v || r.cost_usd === null) continue;
-    const k = keyOf(r);
-    v[k] = (v[k] ?? 0) + r.cost_usd;
-  }
 
   // ── breakdown ──
   // Rows are grouped the same way for the range and for the one it is compared with.
-  const groupRows = (rs0: UsageRow[]) => {
-    const groups = new Map<string, UsageRow[]>();
-    for (const r of rs0) {
-      const k = r[by] ?? (by === "project" ? "No project" : "(none)");
-      groups.set(k, [...(groups.get(k) ?? []), r]);
+  const groupBy = <K>(rs: UsageRow[], keyOf: (r: UsageRow) => K) => {
+    const groups = new Map<K, UsageRow[]>();
+    for (const r of rs) {
+      const k = keyOf(r);
+      const g = groups.get(k);
+      if (g) g.push(r);
+      else groups.set(k, [r]);
     }
     return groups;
   };
-  const figures = (rs: UsageRow[]) => {
+  /** A group's figures. `before`: the same group in the comparison range; null when not comparing. */
+  const figures = (rs: UsageRow[], before: { rows: UsageRow[] | undefined } | null): UsageFigures => {
     const known = rs.filter((r) => r.cost_usd !== null);
     const cost = known.reduce((x, r) => x + r.cost_usd!, 0);
-    return { cost, runs: rs.length, avgCost: known.length ? cost / known.length : 0, known };
+    const row: UsageFigures = {
+      cost,
+      apiEquivalent: known.filter((r) => r.cost_source === "api-equivalent").reduce((x, r) => x + r.cost_usd!, 0),
+      unknownCost: rs.length - known.length,
+      tokens: rs.reduce((x, r) => x + tokens(r), 0),
+      runs: rs.length,
+      avgCost: known.length ? cost / known.length : 0,
+    };
+    if (!before) return row;
+    if (!before.rows) return { ...row, prev: null };
+    const p = figures(before.rows, null);
+    return { ...row, prev: { cost: p.cost, runs: p.runs, avgCost: p.avgCost } };
   };
-  const prevGroups = compareRows ? groupRows(compareRows) : null;
-  const breakdown = [...groupRows(rows).entries()]
-    .map(([key, rs]) => {
-      const { cost, known, avgCost } = figures(rs);
-      const row = {
-        key,
-        cost,
-        apiEquivalent: known.filter((r) => r.cost_source === "api-equivalent").reduce((x, r) => x + r.cost_usd!, 0),
-        unknownCost: rs.length - known.length,
-        tokens: rs.reduce((x, r) => x + tokens(r), 0),
-        runs: rs.length,
-        avgCost,
-      };
-      if (!prevGroups) return row;
-      const pr = prevGroups.get(key);
-      if (!pr) return { ...row, prev: null };
-      const f = figures(pr);
-      return { ...row, prev: { cost: f.cost, runs: f.runs, avgCost: f.avgCost } };
-    })
-    .sort((x, y) => y.cost - x.cost || y.runs - x.runs);
+  const byCost = (x: UsageFigures, y: UsageFigures) => y.cost - x.cost || y.runs - x.runs;
 
-  return { from, to, totals: totalsOf(rows, from, to), compare, series: { bucket, keys, points }, breakdown };
+  // A provider's name; with its id when another has the same name, or when it's no longer configured.
+  const configured = s.listConfig("provider");
+  const providerLabel = (id: string) => {
+    const p = configured.find((x) => x.id === id);
+    if (!p) return `${id} (removed)`;
+    return configured.some((x) => x.id !== id && x.name === p.name) ? `${p.name} (${id})` : p.name;
+  };
+
+  const breakdownKey = (r: UsageRow) => r[by] ?? (by === "project" ? "No project" : "(none)");
+  const prevGroups = compareRows ? groupBy(compareRows, breakdownKey) : null;
+  const breakdown = [...groupBy(rows, breakdownKey).entries()]
+    .map(([key, rs]) => ({ key, ...(by === "provider" ? { label: providerLabel(key) } : {}), ...figures(rs, prevGroups && { rows: prevGroups.get(key) }) }))
+    .sort(byCost);
+
+  // ── AI providers, each with its models ──
+  const providerReport = (): NonNullable<UsageSummary["providers"]> => {
+    const providerOf = (r: UsageRow) => r.provider;
+    const modelOf = (r: UsageRow) => r.model || null;
+    const before = compareRows ? groupBy(compareRows, providerOf) : null;
+    const list = [...groupBy(rows, providerOf).entries()]
+      .map(([key, rs]): ProviderUsage => {
+        const beforeModels = before ? groupBy(before.get(key) ?? [], modelOf) : null;
+        const models = [...groupBy(rs, modelOf).entries()]
+          .map(([model, ms]) => ({ model, ...figures(ms, beforeModels && { rows: beforeModels.get(model) }) }))
+          .sort((x, y) => byCost(x, y) || (x.model ?? "").localeCompare(y.model ?? ""));
+        return { key, label: providerLabel(key), ...figures(rs, before && { rows: before.get(key) }), models };
+      })
+      .sort((x, y) => byCost(x, y) || x.label.localeCompare(y.label));
+    return { series: seriesOf(rows, providerOf), rows: list };
+  };
+
+  return {
+    from,
+    to,
+    totals: totalsOf(rows, from, to),
+    compare,
+    series: seriesOf(rows, (r) => r[stack] ?? "(none)"),
+    breakdown,
+    ...(a.providers === true ? { providers: providerReport() } : {}),
+  };
 }
 
 // ───────────────────────── API usage ─────────────────────────

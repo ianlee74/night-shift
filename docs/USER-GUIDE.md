@@ -3043,7 +3043,24 @@ default-model settings picked. A provider file with such a list (an import) is m
   tile shows ▲/▼ and the change against the previous range. Cost, average, median and per-item
   tiles are green when down and red when up, and counts are uncoloured. The **Breakdown** shows
   arrows on **Cost**, **AI calls** and **Average**, and **new** for a row that wasn't in the
-  previous range.
+  previous range. **Cost by AI provider** sits beside **Cost over time**, or below it when there isn't
+  room for both, and stacks the same cost by AI provider. Notes under it say how much of the cost is
+  API-equivalent (not billed) and how many calls with cost unknown the chart leaves out. **See
+  providers and models** opens the **AI providers** tab on the same range.
+- **AI providers:** what each AI provider and its models cost and used. It has the same range chips,
+  **Compare to previous**, **Refresh** and **Export CSV**; tiles for **Cost**, **Tokens** and **AI
+  calls**; the **Cost by AI provider** chart (the six costliest providers, the rest as "other"); and
+  **Providers and models**, a table with each provider in bold and its models under it, with **Cost**,
+  **API-equivalent**, **Tokens**, **AI calls**, **Average** and **Cost unknown** (how many calls have
+  no known cost). The figures add up to the tiles, and trend arrows and **new** work as in
+  **Breakdown**.
+  - A model used through two providers is listed under each, with its own figures.
+  - A failover call counts under the provider that answered.
+  - A provider that has since been removed shows its id and "(removed)"; two providers with the same
+    name show their ids too.
+  - Calls recorded without a model (such as one that failed before a model was picked) show as "(no
+    model recorded)". "—" means the cost isn't known, not that it was free.
+  - **Export CSV** has one line per provider and model, then the chart's figures.
 - **AI calls:** what is running now, and every recent call with its provider and model, **Why this
   model**, task, work item, step, tokens, cost, time and result, with an agent run's transcript.
 - **API usage:** how pipelines use their connections (GitHub, Azure DevOps, Slack, Freshdesk, folders
@@ -3061,10 +3078,11 @@ default-model settings picked. A provider file with such a list (an import) is m
 One **API call** here is one operation Night Shift asked a connection for: a tool call (by a step, an
 AI run or the Assistant), a trigger check, or a blocker lookup. It is not an HTTP request: one call
 can make several requests to the service (paging) or none (a shared or cached result), so use it to
-see where activity goes, not as a rate-limit meter. AI calls to providers are on Summary and AI
-calls, not here. Trigger checks and blocker lookups are kept as hourly counts, so they have no
-individual times: the 90th percentile covers tool calls only. Calls with no pipeline (the Assistant,
-a person acting) show as "No pipeline" and are left out when a project is chosen in the side menu.
+see where activity goes, not as a rate-limit meter. AI calls to providers are on Summary, AI
+providers and AI calls, not here. Trigger checks and blocker lookups are kept as hourly counts, so
+they have no individual times: the 90th percentile covers tool calls only. Calls with no pipeline (the
+Assistant, a person acting) show as "No pipeline" and are left out when a project is chosen in the
+side menu.
 
 Where a cost comes from: **from the vendor** (billed), **from the price list** (tokens × the model's price
 in Settings → AI → Accounts & models: yours, else the vendor's), **API-equivalent** (what a subscription's usage would cost at API prices; not
