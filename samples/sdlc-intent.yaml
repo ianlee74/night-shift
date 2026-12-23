@@ -5,7 +5,7 @@ sample:
   description: Step 1 of the SDLC set. New GitHub issues get an intent written by AI (what is asked and why), posted as a comment, an issue type, and the stage:intent-ready label for SDLC 2.
   team: development
   order: 70
-  version: 4
+  version: 5
   group: sdlc
   inputs:
     - id: github
@@ -230,9 +230,11 @@ pipelines:
         onSource: true
         outputs: [ try again, leave it ]
         question: |-
-          Night Shift's SDLC Intent stage stopped: a step failed after its retries.
+          Night Shift's SDLC Intent stage stopped: the step "{{error_step}}" failed.
 
           {{error}}
+
+          {{error_branches}}
 
           Fix the cause, then choose "try again". "leave it" ends this run and keeps `sdlc:needs-you` on the issue, so no SDLC pipeline takes it until you remove the label.
         x: 560

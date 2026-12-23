@@ -28,8 +28,8 @@
     "hash": "e259237836a8ca9b"
   },
   "sdlc-intent": {
-    "version": 4,
-    "hash": "76214f4068c59fa3"
+    "version": 5,
+    "hash": "58c3c9ad85833e20"
   },
   "sdlc-mergeable": {
     "version": 3,
@@ -40,8 +40,8 @@
     "hash": "3d60365b3fdfd1dc"
   },
   "sdlc-reset": {
-    "version": 3,
-    "hash": "c5ae867ad0215211"
+    "version": 4,
+    "hash": "c3cc2d7d6b4bf484"
   },
   "sdlc-spec": {
     "version": 7,

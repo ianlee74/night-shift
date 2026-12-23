@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { run } from "../github/exec.js";
+import { remoteError, run, runRemote } from "../github/exec.js";
 import { addWorktree, removeFolder, removeWorktree, repoDirName, safeBranch } from "../github/worktrees.js";
 import { stopStrayProcesses } from "./stray-processes.js";
 
@@ -208,17 +208,32 @@ export async function creditCoAuthor(ws: GitWorkspace, who: CoAuthor): Promise<{
 }
 
 /** Pushes the branch (never forcing). `created` is true when this push made the remote branch. */
-export async function pushBranch(ws: GitWorkspace): Promise<{ head: string; created: boolean; merged?: boolean; from?: string | null }> {
-  const ls = await run("git", ["-C", ws.dir, "ls-remote", "--heads", "origin", `refs/heads/${ws.branch}`], { timeoutMs: 60_000 });
-  const existed = ls.code !== 0 || ls.stdout.trim() !== "";
-  // The remote branch's head before this push: where this item's own commits start.
-  const from = ls.code === 0 ? (ls.stdout.trim().split(/\s+/)[0] ?? null) || null : null;
-  const push = () => run("git", ["-C", ws.dir, "push", "--quiet", "origin", `HEAD:refs/heads/${ws.branch}`], { timeoutMs: 300_000 });
+export async function pushBranch(
+  ws: GitWorkspace,
+  /** An earlier push nobody saw the end of (`tried`), and where to note this one before it goes out (`trying`). */
+  o: { tried?: PushTry; trying?(t: PushTry): void } = {},
+): Promise<{ head: string; created: boolean; merged?: boolean; from?: string | null }> {
+  const ls = await runRemote(["-C", ws.dir, "ls-remote", "--heads", "origin", `refs/heads/${ws.branch}`], 60_000);
+  if (ls.code !== 0) {
+    const e = remoteError("git push failed", ls);
+    if (e.unavailable) throw e;
+  }
+  const now = ls.code === 0 ? (ls.stdout.trim().split(/\s+/)[0] ?? null) || null : null;
+  // The remote is at exactly what an earlier try pushed: that push landed, so what it made is this item's.
+  const landed = !!now && o.tried?.head === now;
+  // The remote branch's head before this item's push: where its own commits start.
+  const from = landed ? o.tried!.from : now;
+  const existed = ls.code !== 0 || from !== null;
+  const push = async () => {
+    if (ls.code === 0) o.trying?.({ from, head: (await git(ws.dir, ["rev-parse", "HEAD"])).trim() });
+    return runRemote(["-C", ws.dir, "push", "--quiet", "origin", `HEAD:refs/heads/${ws.branch}`], 300_000);
+  };
   let p = await push();
   let merged = false;
   // Someone else pushed to a shared branch meanwhile (a reviewer's edit, another stage): merge theirs in and push again. Never force.
   if (p.code !== 0 && ws.shared && /rejected|fetch first|non-fast-forward/i.test(p.stderr)) {
-    await git(ws.dir, ["fetch", "--quiet", "origin", `+refs/heads/${ws.branch}:refs/remotes/origin/${ws.branch}`]);
+    const f = await runRemote(["-C", ws.dir, "fetch", "--quiet", "origin", `+refs/heads/${ws.branch}:refs/remotes/origin/${ws.branch}`], 180_000);
+    if (f.code !== 0) throw remoteError("git fetch failed", f);
     const m = await run("git", ["-C", ws.dir, "merge", "--no-edit", `origin/${ws.branch}`], { timeoutMs: 120_000 });
     if (m.code !== 0) {
       await run("git", ["-C", ws.dir, "merge", "--abort"], { timeoutMs: 60_000 });
@@ -227,16 +242,22 @@ export async function pushBranch(ws: GitWorkspace): Promise<{ head: string; crea
     merged = true;
     p = await push();
   }
-  if (p.code !== 0) throw new Error(`git push failed: ${p.stderr.trim().slice(0, 300)}`);
+  if (p.code !== 0) throw remoteError("git push failed", p);
   const head = (await git(ws.dir, ["rev-parse", "HEAD"])).trim();
   return { head, created: !existed, ...(ws.shared ? { merged, from } : {}) };
+}
+
+/** A push that was sent: where the remote branch was before it (null: it wasn't there), and the commit it pushed. */
+export interface PushTry {
+  from: string | null;
+  head: string;
 }
 
 /** The head of a branch on the remote, or null when the remote doesn't have it. */
 export async function remoteHead(checkout: string, branch: string): Promise<string | null> {
   if (!safeBranch(branch)) throw new Error("unsafe branch name");
-  const ls = await run("git", ["-C", checkout, "ls-remote", "--heads", "origin", `refs/heads/${branch}`], { timeoutMs: 60_000 });
-  if (ls.code !== 0) throw new Error(`git ls-remote failed in ${checkout}: ${ls.stderr.trim().slice(0, 300)}`);
+  const ls = await runRemote(["-C", checkout, "ls-remote", "--heads", "origin", `refs/heads/${branch}`], 60_000);
+  if (ls.code !== 0) throw remoteError(`git ls-remote failed in ${checkout}`, ls);
   return ls.stdout.trim().split(/\s+/)[0] || null;
 }
 

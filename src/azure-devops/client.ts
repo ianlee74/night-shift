@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { callSignal } from "../core/call-signal.js";
 import { run } from "../github/exec.js";
 
 /**
@@ -19,6 +20,8 @@ export class AzureDevOpsError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** A rate limit: when calls resume. A step that meets it waits until then, using no retry. */
+    readonly until?: Date,
   ) {
     super(message);
   }
@@ -54,6 +57,8 @@ const API_VERSION = "7.1";
 const CONCURRENCY = 4;
 const WRITE_GAP_MS = 250;
 const DEFAULT_COOLDOWN_MS = 60_000;
+/** The longest one call may take. */
+const CALL_TIMEOUT_MS = 60_000;
 
 class Slots {
   private active = 0;
@@ -99,7 +104,13 @@ export function baseOf(o: { organization?: string; serverUrl?: string }): string
 }
 
 export function createAzureDevOps(o: AdoClientOptions): AzureDevOps {
-  const f = o.fetch ?? fetch;
+  const send = o.fetch ?? fetch;
+  /** Every call has a time limit: one that hangs would hold its step for good. `status` says whether it may have been carried out (504) or not (503). */
+  const f = (url: string, init: RequestInit, status = 504): Promise<Response> =>
+    send(url, { ...init, signal: callSignal(CALL_TIMEOUT_MS) }).catch((e) => {
+      if ((e as Error)?.name === "TimeoutError") throw new AzureDevOpsError(`Azure DevOps didn't answer within ${CALL_TIMEOUT_MS / 1000} seconds`, status);
+      throw e;
+    });
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const slots = new Slots(CONCURRENCY);
@@ -121,7 +132,7 @@ export function createAzureDevOps(o: AdoClientOptions): AzureDevOps {
           method: "POST",
           headers: { "content-type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ grant_type: "client_credentials", client_id: app.clientId, client_secret: app.clientSecret, scope: "https://app.vssps.visualstudio.com/.default" }).toString(),
-        });
+        }, 503);
         const j = (await r.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error_description?: string };
         if (!r.ok || !j.access_token) throw new AzureDevOpsError(`Microsoft Entra refused the service principal: ${(j.error_description ?? `HTTP ${r.status}`).split("\n")[0]}`, 401);
         bearer = { token: j.access_token, expires: now() + (j.expires_in ?? 3600) * 1000 };
@@ -145,7 +156,7 @@ export function createAzureDevOps(o: AdoClientOptions): AzureDevOps {
     mode: o.auth.mode,
     blockedUntil: () => (cooldownUntil > now() ? new Date(cooldownUntil) : null),
     async request(method, path, body, opts = {}) {
-      if (cooldownUntil > now()) throw new AzureDevOpsError(`Azure DevOps asked Night Shift to slow down; calls resume at ${new Date(cooldownUntil).toISOString()}`, 429);
+      if (cooldownUntil > now()) throw new AzureDevOpsError(`Azure DevOps asked Night Shift to slow down; calls resume at ${new Date(cooldownUntil).toISOString()}`, 429, new Date(cooldownUntil));
       const url = new URL(path.startsWith("http") ? path : `${o.base}${path}`);
       if (!url.searchParams.has("api-version")) url.searchParams.set("api-version", opts.version ?? API_VERSION);
       const write = method !== "GET";
@@ -163,7 +174,7 @@ export function createAzureDevOps(o: AdoClientOptions): AzureDevOps {
         if (r.status === 429) {
           const after = Number(r.headers.get("retry-after"));
           cooldownUntil = now() + (Number.isFinite(after) && after > 0 ? after * 1000 : DEFAULT_COOLDOWN_MS);
-          throw new AzureDevOpsError(`Azure DevOps' rate limit: calls resume at ${new Date(cooldownUntil).toISOString()}`, 429);
+          throw new AzureDevOpsError(`Azure DevOps' rate limit: calls resume at ${new Date(cooldownUntil).toISOString()}`, 429, new Date(cooldownUntil));
         }
         if (r.status === 404 && opts.allow404) return null as never;
         const text = await r.text();

@@ -262,8 +262,11 @@ Grants on AI steps are always read-only: `access` can only be `read`, and a gran
 - **Schedule keys after a run ends:** the trigger has a `repeat` setting: `cooldown` (a key may
   fire again after N minutes) or `needs-you` (a key that matches again goes to Needs you instead).
 - **Join** has a mode: `active` (wait for the branches still running) or `all` (every incoming
-  edge must arrive). In `all` mode, when a branch can no longer arrive (it ended elsewhere or
-  failed), the Join takes its `incomplete` output.
+  edge must arrive). In `all` mode, when a branch can no longer arrive (it ended elsewhere), the Join
+  takes its `incomplete` output.
+- **A failed branch stops the others into its Join** (decided 2026-12-23, for every Join, existing
+  pipelines included), so one outage gives one error, not one per branch. `onFailure: continue` turns
+  it off for a Join. The rules are in [STEP-STANDARD.md](STEP-STANDARD.md).
 - **No parallel writes:** two branches that can run at once may not write the same field. The
   editor flags it and a pipeline with such a clash can't be started.
 - **Reply to source:** a trigger says whether its items can be replied to (`replyable`). Reply to

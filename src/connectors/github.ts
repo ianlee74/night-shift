@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { defineConnector, type CallCtx, type CallOrigin, type ConnectorImpl, type ConnectorInstanceCtx, type IntakeItem, type ToolDef, type IntakeTrust } from "../sdk/index.js";
 import { SharedStore } from "../core/shared-calls.js";
+import { shared as forAll } from "../core/call-signal.js";
 import { mergeKey, searchUnion, splitFor, uniqueRepos } from "../github/search-merge.js";
 import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type LabelEvent, type LastEdit, type PullRequest, type CommitChecks } from "../github/client.js";
 import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/pr.js";
@@ -269,7 +270,7 @@ export default defineConnector({
       return client;
     };
     const viewer = async () => {
-      login ??= gh().then((g) => g.viewerLogin());
+      login ??= forAll(() => gh().then((g) => g.viewerLogin()));
       login.catch(() => (login = null));
       return login;
     };
@@ -801,15 +802,17 @@ export default defineConnector({
             const ref = refOf(repo, number);
             if (before.isPR) throw new Error(`${ref} is a pull request: only issues have types`);
             const was = before.type ?? null;
+            const undo = { tool: "set_issue_type", input: { ref, type: was }, summary: was ? `Put back ${ref}'s type ${was}` : `Clear ${ref}'s type` };
+            cctx?.willUndo?.(undo);
             const i = await g.setIssueType(repo, number, a.type);
-            return { ref, url: i.url, type: i.type ?? a.type, previous: was, undo: { tool: "set_issue_type", input: { ref, type: was }, summary: was ? `Put back ${ref}'s type ${was}` : `Clear ${ref}'s type` } };
+            return { ref, url: i.url, type: i.type ?? a.type, previous: was, undo };
           }
           case "list_issue_links":
             return listIssueLinks(linkHost, a.ref);
           case "link_issues":
-            return linkIssues(linkHost, a as LinkInput);
+            return linkIssues(linkHost, a as LinkInput, cctx?.willUndo);
           case "unlink_issues":
-            return unlinkIssues(linkHost, a as LinkInput);
+            return unlinkIssues(linkHost, a as LinkInput, cctx?.willUndo);
           case "assign":
           case "unassign": {
             const { repo, number } = refIn(a.ref);
@@ -822,8 +825,10 @@ export default defineConnector({
             // Only the logins this call adds are taken off again on cancel: someone already assigned stays.
             const had = new Set((await g.getIssue(repo, number)).assignees.map((l) => l.toLowerCase()));
             const added = logins.filter((l) => !had.has(l.toLowerCase()));
+            const undo = added.length ? { tool: "unassign", input: { ref, logins: added }, summary: `Unassign ${added.join(", ")} from ${ref}` } : undefined;
+            if (undo) cctx?.willUndo?.(undo);
             await g.addAssignees(repo, number, logins);
-            return { ref, assigned: logins, ...(added.length ? { undo: { tool: "unassign", input: { ref, logins: added }, summary: `Unassign ${added.join(", ")} from ${ref}` } } : {}) };
+            return { ref, assigned: logins, ...(undo ? { undo } : {}) };
           }
           case "close_issue": {
             const { repo, number } = refIn(a.ref);
@@ -839,10 +844,12 @@ export default defineConnector({
           case "update_issue": {
             const { repo, number } = refIn(a.ref);
             const before = await g.getIssue(repo, number);
-            const i = await g.updateIssue(repo, number, { title: a.title, body: a.body });
             const ref = refOf(repo, number);
             const back = { ref, ...(a.title !== undefined ? { title: before.title } : {}), ...(a.body !== undefined ? { body: before.body } : {}) };
-            return { ref, url: i.url, title: i.title, undo: { tool: "update_issue", input: back, summary: `Put back ${ref}'s old ${a.title !== undefined && a.body !== undefined ? "title and body" : a.title !== undefined ? "title" : "body"}` } };
+            const undo = { tool: "update_issue", input: back, summary: `Put back ${ref}'s old ${a.title !== undefined && a.body !== undefined ? "title and body" : a.title !== undefined ? "title" : "body"}` };
+            cctx?.willUndo?.(undo);
+            const i = await g.updateIssue(repo, number, { title: a.title, body: a.body });
+            return { ref, url: i.url, title: i.title, undo };
           }
           case "reopen_issue": {
             const { repo, number } = refIn(a.ref);
@@ -874,7 +881,7 @@ export default defineConnector({
           case "create_pr": {
             const r = repoOf(a.repo);
             const existing = await g.findPR(r.repo, a.head);
-            if (existing) return { ref: refOf(r.repo, existing.number), url: existing.url, title: existing.title, number: existing.number, existing: true };
+            if (existing) return { ref: refOf(r.repo, existing.number), url: existing.url, title: existing.title, number: existing.number, existing: true, created_at: existing.createdAt };
             const p = await g.createPR(r.repo, { head: a.head, base: a.base ?? (await defaultBranch(r)), title: a.title, body: a.body ?? "", draft: !!a.draft });
             return { ref: refOf(r.repo, p.number), url: p.url, title: a.title, number: p.number, existing: false };
           }
@@ -938,6 +945,13 @@ export default defineConnector({
       async reply(this: { call(tool: string, input: unknown): Promise<unknown> }, origin: { ref: string }, text: string) {
         const r = (await this.call("comment", { ref: origin.ref, body: text })) as { id: number; ref: string; url: string };
         return { ref: `${r.ref}#comment-${r.id}`, url: r.url, undo: { tool: "delete_comment", input: { ref: r.ref, id: r.id }, summary: `Delete the reply on ${r.ref}` } };
+      },
+
+      /** The comment holding `mark`: a post whose answer was lost may be there already. */
+      async findReply(origin, mark) {
+        const { repo, number } = refIn(origin.ref);
+        const c = (await (await gh()).listComments(repo, number)).find((x) => x.body.includes(mark));
+        return c ? { ref: `${refOf(repo, number)}#comment-${c.id}`, url: `${origin.url ?? `https://github.com/${repo}/issues/${number}`}#issuecomment-${c.id}` } : null;
       },
 
       /**

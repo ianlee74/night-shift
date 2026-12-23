@@ -96,9 +96,19 @@ secrets. Settings and the setup wizard both follow them.
   undo's `input` are then filled from each entry, and each is linked and undone on its own. When the
   item is cancelled and what it made is undone, the project's open items whose source it is are
   cancelled too.
+- **Failures:** give every call a time limit, and put the HTTP `status` (or keep the `code`) on the
+  error you throw. Night Shift reads it to tell an outage from a refusal. A write that got no answer is
+  never tried again by itself, unless the tool says `repeatable: true`: it leaves the same thing behind
+  however often it runs with the same input (adding a label, closing an issue).
+- **Stop when asked:** `call(tool, input, ctx)` gets `ctx.signal` for a read: pass it to your network call
+  or process. A write gets none, so it's always known whether it happened.
 - **Undo:** set `undo` on the tool (`{ tool: "close_issue", input: { ref: "{{ref}}" }, summary:
   "Close issue" }`; default input `{ ref: "{{ref}}" }`), or return `undo` hints in the result (one,
-  or a list oldest first). Cancelling the item runs them, newest first. The folder connector returns
+  or a list oldest first). Cancelling the item runs them, newest first. A tool that returns `undo` also
+  calls `ctx.willUndo?.(hint)` just before it changes anything, so a change whose answer is lost can still
+  be undone; that undo must do no harm if the change was never made. A tool that returns the thing already
+  there (`existing: true`) gives `creates.key` (what tells one from another, `{{repo}} {{head}}`) and
+  returns `created_at`, so one made by a try with no answer is known as the item's own. The folder connector returns
   a hint for every write. A module whose `creates.ref` and `undo.input` contain no `{{` is read the
   old single-brace way (`{ref}`), so modules written before file format 3 keep working.
 
@@ -254,7 +264,17 @@ approve, and then runs the step again with the results in `ctx.answers`. Prefer 
 Ask me step in the pipeline when you can: it shows on the canvas.
 
 Throwing an error counts as a failure: the step is retried after the pipeline's delays, then the
-item takes the step's `error` output.
+item takes the step's `error` output. An error can say more (see [the step standard](STEP-STANDARD.md)):
+
+- `retry: false`: trying again can't help. It takes `error` at once.
+- `until` (a `Date`): a rate limit. The step waits until then, using no retry.
+- `unavailable: true`: the service can't be reached. The step looks again after a minute, then every 5
+  minutes, for up to 2 hours, using no retry.
+
+Errors from `ctx.connectors` calls are marked already: let them through, or keep the marks when you
+throw your own. When you call a service yourself, an error that carries its `code`, `status` or `cause`
+(as `fetch` gives it) is read the same way; on an action step a call with no answer goes straight to
+`error`, since it may have happened.
 
 ### What `ctx` gives you
 
@@ -280,6 +300,8 @@ item takes the step's `error` output.
   writes and expensive calls in `ctx.once(key, fn)` so they happen once per item. (When Night Shift
   stopped while a module function ran, a Decide or monitor step runs it again by itself; on an
   action step you're asked to Retry or stop it.)
+- **Stop when asked.** `ctx.signal` is aborted when the step is stopped: pass it to what you wait on.
+  A step that runs for 2 hours is ended.
 - **Never call an AI yourself.** Use `ctx.ai.ask` and `ctx.ai.decide`. The step's `model` setting
   (`auto`, a provider, or `provider/model`) picks the model; there's no model choice in code.
 - **Text from outside is untrusted:** tickets, chat messages, web pages and files. Say so in
@@ -346,8 +368,8 @@ export const myProvider = {
   configSchema: (z) => z.object({ baseUrl: z.string().url().default("https://api.example.com") }),
   create(ctx) {
     return {
-      async ask({ prompt, system, jsonSchema, model }) {
-        // Call the vendor; return { value, model, usage: { inputTokens, outputTokens, costSource: "unknown" } }.
+      async ask({ prompt, system, jsonSchema, model, signal }) {
+        // Call the vendor (end the call when signal is aborted); return { value, model, usage: { inputTokens, outputTokens, costSource: "unknown" } }.
       },
       canAsk: (jsonSchema) => true,   // false for schemas this backend can't answer
       async listModels() { return [{ id: "x-1", capabilities: ["ask"] }]; },  // asked at run time; never hard-code a list in the app

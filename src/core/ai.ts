@@ -864,14 +864,15 @@ export class AiGateway {
     return typeof r === "object" ? r : r ? { provider: r, only: true } : {};
   }
 
-  async askFull(route: string | undefined | RouteReq, o: { prompt: string; schema: SchemaFactory | ZodType; system?: string }, meta: CallMeta): Promise<AskResult> {
+  async askFull(route: string | undefined | RouteReq, o: { prompt: string; schema: SchemaFactory | ZodType; system?: string; signal?: AbortSignal }, meta: CallMeta): Promise<AskResult> {
     const schema: ZodType = typeof o.schema === "function" ? (o.schema as SchemaFactory)(z) : o.schema;
     const jsonSchema = z.toJSONSchema(schema);
     const task = meta.task ?? "quick";
     const { cfg, impl, model, reason, failoverFrom } = await this.route("ask", task, this.toRoute(route), meta, jsonSchema);
     const started = this.clock();
     try {
-      const r = await impl.ask({ prompt: o.prompt, system: o.system, jsonSchema, ...(model ? { model } : {}) });
+      o.signal?.throwIfAborted();
+      const r = await impl.ask({ prompt: o.prompt, system: o.system, jsonSchema, ...(model ? { model } : {}), ...(o.signal ? { signal: o.signal } : {}) });
       const parsed = schema.safeParse(r.value);
       const used = r.model ?? model;
       this.record({
@@ -891,8 +892,10 @@ export class AiGateway {
       });
       if (!parsed.success) throw new Error(`The AI's answer didn't match the expected shape: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
       return { ...r, value: parsed.data };
-    } catch (e) {
-      this.noteError(cfg.id, e);
+    } catch (err) {
+      // Stopped by us: it says nothing about the account.
+      const e = o.signal?.aborted ? Object.assign(new Error("The question was stopped."), { code: "aborted" }) : err;
+      if (e === err) this.noteError(cfg.id, e);
       served(e, cfg.id);
       if (!(e as Error).message.startsWith("The AI's answer"))
         this.record({ kind: "ask", provider: cfg.id, model, reason, failoverFrom, ...meta, durationMs: this.clock() - started, ok: false, error: (e as Error).message, request: { provider: cfg.id, model: model ?? null, system: o.system ?? null, prompt: o.prompt, schema: jsonSchema } });
@@ -900,17 +903,17 @@ export class AiGateway {
     }
   }
 
-  async ask<T>(route: string | undefined | RouteReq, o: { prompt: string; schema: SchemaFactory | ZodType; system?: string }, meta: CallMeta): Promise<T> {
+  async ask<T>(route: string | undefined | RouteReq, o: { prompt: string; schema: SchemaFactory | ZodType; system?: string; signal?: AbortSignal }, meta: CallMeta): Promise<T> {
     return (await this.askFull(route, o, meta)).value as T;
   }
 
   /** The decision maker: one choice from a list, from the summary it's given (no tools). */
-  async decide(route: RouteReq, o: { question: string; choices: string[] | Record<string, string>; context?: string }, meta: CallMeta): Promise<{ choice: string; confidence?: number }> {
+  async decide(route: RouteReq, o: { question: string; choices: string[] | Record<string, string>; context?: string; signal?: AbortSignal }, meta: CallMeta): Promise<{ choice: string; confidence?: number }> {
     const entries = Array.isArray(o.choices) ? o.choices.map((c) => [c, ""] as const) : Object.entries(o.choices);
     if (!entries.length) throw new Error("decide needs at least one choice");
     const names = entries.map(([k]) => k) as [string, ...string[]];
     const prompt = [`Question: ${o.question}`, o.context ? `Context:\n${o.context}` : "", "Choices:", ...entries.map(([k, d]) => `- ${k}${d ? `: ${d}` : ""}`)].filter(Boolean).join("\n");
-    const r = await this.askFull(route, { prompt, system: DECIDER_SYSTEM, schema: z.object({ choice: z.enum(names).describe(o.question) }) }, { ...meta, task: "decide" });
+    const r = await this.askFull(route, { prompt, system: DECIDER_SYSTEM, schema: z.object({ choice: z.enum(names).describe(o.question) }), signal: o.signal }, { ...meta, task: "decide" });
     const v = r.value as { choice: string };
     return { choice: v.choice, ...(r.confidence?.choice !== undefined ? { confidence: r.confidence.choice } : {}) };
   }

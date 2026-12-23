@@ -1,5 +1,6 @@
 import { defineConnector, type IntakeItem, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
+import { callSignal } from "../core/call-signal.js";
 
 /**
  * Freshdesk connector: one helpdesk (domain plus API key).
@@ -72,6 +73,7 @@ export function freshdeskTools(): ToolDef[] {
     {
       name: "update_ticket",
       access: "write",
+      repeatable: true,
       description: "Change a ticket's status (open, pending, resolved, closed), priority (1-4) or tags (replaces them).",
       input: (z) =>
         z.object({
@@ -148,7 +150,7 @@ export default defineConnector({
           method,
           headers: { authorization: `Basic ${Buffer.from(`${key}:X`).toString("base64")}`, "content-type": "application/json", accept: "application/json" },
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          signal: AbortSignal.timeout(30_000),
+          signal: callSignal(30_000),
         });
         if (r.status === 429 && attempt < 3) {
           const wait = Math.min(retryAfter(r.headers.get("retry-after"), 10), 120);
@@ -159,7 +161,7 @@ export default defineConnector({
         if (r.status === 401 || r.status === 403) throw new Error(`Freshdesk refused the API key (${r.status})`);
         if (!r.ok) {
           const t = await r.text().catch(() => "");
-          throw new Error(`Freshdesk ${method} ${p.split("?")[0]} answered ${r.status}${t ? `: ${t.slice(0, 300)}` : ""}`);
+          throw Object.assign(new Error(`Freshdesk ${method} ${p.split("?")[0]} answered ${r.status}${t ? `: ${t.slice(0, 300)}` : ""}`), { status: r.status });
         }
         if (r.status === 204) return undefined as T;
         return (await r.json()) as T;

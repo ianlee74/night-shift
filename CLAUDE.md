@@ -39,6 +39,7 @@ SDLC set that is `samples/docs/sdlc.md` and the process drawing, `src/shared/sdl
 `test/sample-docs.test.ts` catches steps and labels the drawing misses, but not wording that has gone stale.
 
 Other docs to keep in step: `docs/SPEC.md` (how it works, for developers),
+`docs/STEP-STANDARD.md` (the rules every pipeline step meets),
 `docs/PIPELINE-GRAPHS.md` (the graph design), `docs/GITHUB.md`, `docs/WRITING-MODULES.md`,
 `docs/ARCHITECTURE.md` (the one-page overview), `docs/tutorials/first-connector.md` (built on
 `docs/examples/notes-demo`), `docs/RELEASING.md`, `CONTRIBUTING.md` and `README.md` (the front
@@ -49,6 +50,22 @@ with any change to Install, First run or the Folder summarizer sample (`samples/
 
 `test/doc-links.test.ts` fails when a relative link between docs, or a `#anchor` in one, points at
 something that doesn't exist.
+
+## Pipeline steps follow the step standard
+
+[docs/STEP-STANDARD.md](docs/STEP-STANDARD.md) holds the rules every pipeline step must meet: retries,
+outages, never writing twice, time limits, restarts, stopping, Joins, errors, undo. **Read it before
+you add or change a step kind, a built-in function, a connector's write tool, or how the engine runs
+steps**, and check the change against each rule.
+
+- How a kind or function behaves is declared in `src/core/step-contract.ts`, which the engine reads.
+  Add or change its row there and in the standard's tables in the same change.
+- Report a step's failure with the marks in `src/core/step-errors.ts` (`cant` for what no retry can fix).
+- A change that breaks a rule on purpose changes the rule too, and says why. A gap you find and don't
+  fix goes under **Known gaps**.
+
+`test/step-standard.test.ts` fails when the standard and the code disagree, and
+`test/join-failure.test.ts` and `test/lost-answers.test.ts` run the rules on an engine. Fix the step, not the test.
 
 ## Typecheck before you push
 

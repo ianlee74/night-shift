@@ -139,6 +139,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `onSource` (On source; true or false): Ask me: also ask in a comment on the item's source (GitHub issues). It can be answered there, by anyone who can write to the repo, or in Needs you; an answer given in Needs you is posted there too.
 - `goOn` (Go on; text): Ask me: the output taken by itself, after a 5 second countdown, once every question is answered.
 - `join` (Join; one of `"active"` (active), `"all"` (all); default `"active"`): active: wait for the branches still running. all: every incoming line must arrive.
+- `onFailure` (On failure; one of `"stop"` (stop), `"continue"` (continue)): Join: when a branch on its way here fails. stop (the default): the other branches stop too, and the failed step's error output is followed once. continue: the others finish, and the Join goes on with what arrives.
 - `waitSec` (Wait sec; whole number, at least 1): (no description)
 - `until` (Until; text): Wait: a time, or a {{field}} holding one.
 - `disabled` (Disabled; true or false): Turned off: items skip this step (one output of its own) or wait in Needs you for you to pick an output.
@@ -1385,7 +1386,7 @@ sample:
   description: Step 1 of the SDLC set. New GitHub issues get an intent written by AI (what is asked and why), posted as a comment, an issue type, and the stage:intent-ready label for SDLC 2.
   team: development
   order: 70
-  version: 4
+  version: 5
   group: sdlc
   inputs:
     - id: github
@@ -1610,9 +1611,11 @@ pipelines:
         onSource: true
         outputs: [ try again, leave it ]
         question: |-
-          Night Shift's SDLC Intent stage stopped: a step failed after its retries.
+          Night Shift's SDLC Intent stage stopped: the step "{{error_step}}" failed.
 
           {{error}}
+
+          {{error_branches}}
 
           Fix the cause, then choose "try again". "leave it" ends this run and keeps `sdlc:needs-you` on the issue, so no SDLC pipeline takes it until you remove the label.
         x: 560
@@ -3214,7 +3217,7 @@ sample:
   description: "Part of the SDLC set. An issue labelled sdlc:reset starts over: its open items are cancelled, its pull request closed, its branch deleted, its stage labels cleared, you unassigned, and it goes back to SDLC 1."
   team: development
   order: 74
-  version: 3
+  version: 4
   group: sdlc
   inputs:
     - id: github
@@ -3378,9 +3381,11 @@ pipelines:
         onSource: true
         outputs: [ seen ]
         question: |-
-          Night Shift's SDLC Reset stage stopped: a step failed after its retries.
+          Night Shift's SDLC Reset stage stopped: the step "{{error_step}}" failed.
 
           {{error}}
+
+          {{error_branches}}
 
           Some of the reset may be done already. Fix the cause and answer, then start it again with **Run again** on the item in Night Shift. `sdlc:needs-you` stays on the issue until a reset finishes or you remove it.
         x: 560

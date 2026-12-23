@@ -23,6 +23,19 @@ export function textOf(r: McpCallResult): unknown {
   return parts.join("\n");
 }
 
+const NOT_REACHED = /\b(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH)\b|\b503 Service Unavailable\b|\b(?:status(?: code)?|HTTP(?:\/[\d.]+)?)[ :]+503\b/i;
+const NO_ANSWER = /\b(ETIMEDOUT|ECONNRESET)\b|\b(502 Bad Gateway|504 Gateway Time-?out)\b|\b(?:status(?: code)?|HTTP(?:\/[\d.]+)?)[ :]+50[24]\b/i;
+
+/**
+ * What a tool's own error says about the service behind the server. It's only text, so just what
+ * programs print for an outage counts. A read is then waited for. A write whose answer was lost isn't
+ * sent again; one that wasn't reached keeps the ordinary retries, since the tool may have done part of its work.
+ */
+export function statusIn(text: string, access: "read" | "write"): number | undefined {
+  if (NO_ANSWER.test(text)) return 504;
+  return access === "read" && NOT_REACHED.test(text) ? 503 : undefined;
+}
+
 export default defineConnector({
   kind: "connector",
   type: "mcp",
@@ -189,11 +202,19 @@ export default defineConnector({
           inputSchema: t.inputSchema ?? { type: "object", properties: {} },
         }));
       },
-      async call(tool, input) {
+      async call(tool, input, cctx) {
         const t = (await list()).find((x) => x.name === tool);
         if (!t) throw new Error(`${ctx.name} has no tool "${tool}"`);
-        const r = await (await connect()).callTool(tool, input, cfg.timeoutSec * 1000);
-        if (r?.isError) throw new Error(`${tool}: ${String(textOf(r)).slice(0, 2000)}`);
+        const r = await (await connect()).callTool(tool, input, cfg.timeoutSec * 1000, cctx?.signal).catch((e) => {
+          // It quit in the middle of a write: that may have happened. A read is simply tried again.
+          if ((e as { exited?: boolean }).exited && accessOf(t) === "write") throw Object.assign(new Error(`${(e as Error).message} while ${tool} ran`), { status: 504 });
+          throw e;
+        });
+        if (r?.isError) {
+          const said = String(textOf(r)).slice(0, 2000);
+          const status = statusIn(said, accessOf(t));
+          throw Object.assign(new Error(`${tool}: ${said}`), status ? { status } : {});
+        }
         return textOf(r ?? {});
       },
       async status() {

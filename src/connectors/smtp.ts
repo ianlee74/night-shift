@@ -1,3 +1,4 @@
+import { outageOf } from "../core/step-errors.js";
 import { randomUUID } from "node:crypto";
 import net from "node:net";
 import tls from "node:tls";
@@ -164,7 +165,7 @@ function connect(m: Mail, timeoutMs: number): Promise<net.Socket> {
         : net.connect({ host: m.host, port: m.port }, () => resolve(s));
     s.setTimeout(timeoutMs, () => {
       s.destroy();
-      reject(new Error(`Couldn't reach ${m.host}:${m.port}`));
+      reject(Object.assign(new Error(`Couldn't reach ${m.host}:${m.port}`), { status: 503 }));
     });
     s.once("error", reject);
   });
@@ -185,6 +186,9 @@ export async function sendMail(m: Mail): Promise<{ accepted: string[] }> {
   if (!to.length) throw new Error("No one to send to");
   const message = buildMessage({ ...m, from, to });
   const c = new Conn(await connect(m, timeoutMs), timeoutMs);
+  // Whether the message itself went out: from there on, a lost connection may mean it was delivered.
+  let sent = false;
+  let answered = false;
   try {
     expect(await c.read(), [220], "the connection");
     let ehlo = await c.cmd("EHLO night-shift.localhost", [250], "EHLO");
@@ -217,10 +221,17 @@ export async function sendMail(m: Mail): Promise<{ accepted: string[] }> {
     }
     await c.cmd("DATA", [354]);
     // Dot-stuffing: base64 lines never start with ".", but headers are checked anyway.
+    sent = true;
     c.socket.write(`${message.replace(/\r\n\./g, "\r\n..")}\r\n.\r\n`);
-    expect(await c.read(), [250], "the message");
+    const said = await c.read();
+    answered = true;
+    expect(said, [250], "the message");
     await c.cmd("QUIT", [221]).catch(() => undefined);
     return { accepted };
+  } catch (e) {
+    // 504: it may have been delivered. 503: it wasn't, the server went quiet first (step-errors.ts reads the status).
+    const lost = sent ? !answered : outageOf(e) === "no-answer" || (e as Error).message.startsWith("The mail server ");
+    throw lost ? Object.assign(e as Error, { status: sent ? 504 : 503 }) : e;
   } finally {
     c.close();
   }

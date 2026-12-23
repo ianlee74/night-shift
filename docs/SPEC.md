@@ -165,7 +165,7 @@ but doesn't start.
 | `action` | One write: a connector `tool` with `input`, the built-in `reply-to-source`, `react-to-source`, `git-push`, `open-prs`, `close-prs`, `mark-blocked`, `project-log` or `cancel-items-for-ref`, or a module `function`. `save` keeps fields from the result. | `done` (`mark-blocked`: `blocked` and `not blocked`), plus `rules` and `outputs` |
 | `monitor` | Calls a read `tool` (or a module function) every `everySec` (default 600) until a rule picks an output. | Its `rules` and `outputs` |
 | `ask` | Ask me: a `question` to the owner, with an optional `checklist`, `preview` command and the build `session` to chat with or open. `questions` names a field of type `questions` (a list of `{question, options, multiple?}` an AI step wrote); `askMe` tidies it (drops entries with fewer than 2 options, trims, dedupes; at most 10 questions of 8 options) and keeps it with `goOn` in the `ask:<branch>` step state, or logs that it couldn't be read and asks without. The card takes the `goOn` output after a 5 second countdown once every question is answered. `answer` takes `answers: string[][]` (one entry per question, checked against the saved questions) and sets the item fields `answers` and `feedback` (`<question>` newline `→ <a, b>` blocks, then the note). `onSource` also asks on the item's source (see **Asked on the source**). | Its `outputs` are your choices |
-| `join` | Waits for branches. `active`: the ones still running; `all`: every incoming edge (else `incomplete`). | `done`, `incomplete` |
+| `join` | Waits for branches. `active`: the ones still running; `all`: every incoming edge (else `incomplete`). `onFailure` (`stop`, never stored as a default, or `continue`): what a failed branch does to the others, below. | `done`, `incomplete` |
 | `wait` | Waits `waitSec`, or `until` a time or a field holding one. | `done` |
 
 **Every step also has the outputs `error` and `needs you`.** An `error` (after the retries) follows
@@ -174,7 +174,7 @@ question) always comes to Needs you; only a function or script that returns the 
 `needs you` itself follows a wired line. Unwired, both bring the item to Needs you with the reason.
 
 - **Fields:** every item has `id`, `title`, `body`, `url`, `ref`, `data`, `source` (the trigger),
-  `connector`, `pipeline`, `feedback` (your note from an Ask me) and `error`, plus `me` (the
+  `connector`, `pipeline`, `feedback` (your note from an Ask me), `error`, `error_step` and `error_branches`, plus `me` (the
   login the connection is signed in as). `me` isn't in `itemFields()`: `execute()` looks it up
   with `loginOf` (the connector instance's optional `whoami()`, cached in its `viewer()` promise)
   when `readsMe(step)` holds, and keeps it in an `AsyncLocalStorage` for that step run; `env()`
@@ -275,11 +275,14 @@ question) always comes to Needs you; only a function or script that returns the 
   runs stay under the old one.
 - **Leases:** a step takes a token on its branch. Its result is applied only if the branch still
   holds that token, so a late result after a cancel, retry or restart changes nothing.
+- **The step standard:** [STEP-STANDARD.md](STEP-STANDARD.md) has the rules every step meets.
+  `STEP_CONTRACT` (`step-contract.ts`) declares per kind whether it writes, what a restart and a failed
+  sibling do to it, and what limits it; `recoverSteps`, `stopOthers` and `execute` read it.
 - **Restarts:** `recover()` makes each `running` branch `ready` again, so the tick starts it under
   the usual stops, pauses, budgets, holds and limits; `attempts` don't change. An agent build
-  resumes its session; other steps start again. An action runs again only if its function is one of
-  `open-prs`, `mark-blocked`, `react-to-source`, `project-log` and `cancel-items-for-ref`, or its
-  tool was `read` when it ran (saved as `access` in the step run's input; missing means no). Any
+  resumes its session; other steps start again. An action runs again only if its function's row in
+  `FUNCTION_CONTRACT` says so (`open-prs`, `mark-blocked`, `react-to-source`, `project-log`,
+  `cancel-items-for-ref`), or its tool was `read` when it ran (saved as `access` in the step run's input; missing means no). Any
   other action asks Retry or Stop branch. An `ai.run` record that is `done` for the very step run
   that was interrupted goes back to `running`, so the result is given again. `shutdown()` notes open
   step runs as closed on purpose; runs without the note are crashes, counted per branch in item
@@ -295,7 +298,40 @@ question) always comes to Needs you; only a function or script that returns the 
   60, then 600) and runs again; after the last, the item takes the step's `error` output, with the
   reason in `{{error}}`.
   - An error with `retry: false` (a `GitHubError` from `create_pr` when GitHub says there are no
-    commits between base and head) skips the retries and takes `error` at once.
+    commits between base and head; `cant()` in `step-errors.ts`; a `GrantError` or `RuleError`) skips
+    the retries and takes `error` at once.
+  - `markCallError` marks a connection's error in the gateway (`logged`): `unavailable` when the
+    service wasn't reached (or, for a read or a `repeatable` write, didn't answer), `retry: false`
+    when a write got no answer. `failed` holds the branch, using no retry, until an error's `until`
+    (a rate limit), or after `OUTAGE_FIRST_MS` (1 minute) and then every `OUTAGE_RECHECK_MS` (5 minutes) while `unavailable`, for up to
+    `OUTAGE_MAX_MS` (2 hours; since when is in the step's `outage:<branch>` state).
+  - `Gateway.markError` drops `unavailable` for an `ENOTFOUND` on a connection with no working call or
+    check since its config was saved (`Runs.workedSince`). `runFunction` marks what a module function
+    throws; errors already read, and an AI provider's, are left as they are (`settleError`).
+  - Git at the remote: `runRemote` (no prompts, English messages) and `remoteError` in `github/exec.ts`.
+  - MCP: `statusIn` reads an outage from a tool's error text; a server that exits during a write counts as no answer.
+- **Stopping a call:** `Principal.signal` ends a read (`untilStopped`) and reaches the connector as
+  `CallCtx.signal` and, by async context, `callSignal()`; `SharedCalls` and sign-ins run outside it
+  (`shared()`). A write gets no signal, and none starts once the step is stopped.
+- **Writes nobody saw the end of:** `CallCtx.willUndo` keeps an undo in the item's `$writing` state until
+  the call ends; with no answer, or found there by `recover()`, it becomes a link that Cancel undoes.
+  `making()` notes each try of a `creates.key` tool, and takes an `existing` result made within `MADE_WITHIN_MS` of a try as
+  `adopted`. `pushTree` keeps each `PushTry`, which `pushBranch` compares with the remote's head.
+  - After an action's write, a failure in `recordResult` or `afterCall`, or an unlisted output, isn't
+    retried.
+  - `execute` ends a step after `STEP_LIMIT_MS` (2 hours) unless its contract says otherwise.
+- **A failed branch into a Join:** `brokenJoins` (`join-failure.ts`) finds the Joins the failed step's
+  own outputs lead to that its `error` line doesn't, leaving out `onFailure: continue`. A line back to
+  the split the branch came from starts a new round, so it doesn't count as leading on.
+  - `error` wired, or you chose Stop branch: `stopOthers` cancels every other live branch heading for
+    them (`headsFor`), with the reason. A running action is marked (`stop:<branch>` in the `$join`
+    state) and ended by `stoppedLate` once it's done. What was stopped is kept in `stopped:<branch>`,
+    and `putBack` restores it on `retry`, or `retryFrom` the failed step.
+  - `error` not wired: `joinHold` keeps those branches from starting while the question is open. It is
+    worked out at each dispatch, so nothing has to be released.
+  - `error`, `error_step` and `error_branches` are set before the line is followed: on the item, and for
+    the branch in the `$errors` state, which `startBranches` hands on and `itemFields` reads for the
+    branch whose step is executing.
   - A provider that is blocked (`usage_limit`, `signed_out`, paused, or over a budget) is not a
     failure. The step is held and tried again later.
 - **Needs you** holds one branch:
@@ -321,7 +357,8 @@ question) always comes to Needs you; only a function or script that returns the 
   throws; bots never count). Neither post has an undo, so a cancel keeps them. `ownComment` leaves out what Night Shift posted (its tool-call log, or a body starting
   with `<!--`), since `gh` sign-in acts as the owner. `replyChoice` picks the output, and `answer`
   runs as for the app with `via` (who, when, where), which is kept with the answer. An answer from the
-  app sets `source.echo`, posted on the next tick and retried every 5 minutes for a day. Replies
+  app sets `source.echo`, posted on the next tick and retried every 5 minutes for a day. `postOnce` notes
+  each post's mark (`source.posting`) before it's sent, and looks for it with `findReply` before trying again. Replies
   aren't read while the pipeline is stopped or paused.
 - **Pause before:** a step with `pauseBefore` stops items before it until you release them (`ns
   work release <branch>`, or Release in Live).

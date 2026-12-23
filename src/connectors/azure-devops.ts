@@ -1,5 +1,6 @@
 import { defineConnector, type ConnectorImpl, type ConnectorInstanceCtx, type IntakeItem } from "../sdk/index.js";
 import { SharedStore } from "../core/shared-calls.js";
+import { shared as forAll } from "../core/call-signal.js";
 import { baseOf, sharedAzureDevOps, type AzureDevOps } from "../azure-devops/client.js";
 import { planSearch, prStatus, wiqlFor, type PrFacts } from "../azure-devops/search.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type IssueLink, type LinkHost, type LinkInput } from "../codehost/links.js";
@@ -304,7 +305,7 @@ export default defineConnector({
     };
     const req = async <T = any>(method: string, path: string, body?: unknown, o?: { contentType?: string; version?: string; allow404?: boolean }) => (await ado()).request<T>(method, path, body, o);
     const viewer = () => {
-      me ??= req("GET", "/_apis/connectionData", undefined, { version: "7.1-preview.1" }).then((j: any) => {
+      me ??= forAll(() => req("GET", "/_apis/connectionData", undefined, { version: "7.1-preview.1" })).then((j: any) => {
         const u = j?.authenticatedUser ?? {};
         return { id: String(u.id ?? ""), login: String(u.properties?.Account?.$value ?? u.providerDisplayName ?? "") };
       });
@@ -698,7 +699,7 @@ export default defineConnector({
         return login;
       },
 
-      async call(tool, input) {
+      async call(tool, input, cctx) {
         const a = (input ?? {}) as Record<string, any>;
         if (NEEDS[tool]) checkAccess(tool, "ref" in a ? prRef(a.ref).repo : repoOf(a.repo).repo, cfg.access, cfg.project);
         switch (tool) {
@@ -829,15 +830,17 @@ export default defineConnector({
             if (a.type === null) throw new Error("Every Azure DevOps work item has a type: give one (list_issue_types lists them)");
             const before = await getWI(wiId(a.ref));
             const ref = wiRef(before);
+            const undo = { tool: "set_issue_type", input: { ref, type: before.type }, summary: `Put back ${ref}'s type ${before.type}` };
+            cctx?.willUndo?.(undo);
             const w = before.type.toLowerCase() === String(a.type).toLowerCase() ? before : await patchWI(before.id, [{ op: "add", path: "/fields/System.WorkItemType", value: a.type }]);
-            return { ref, url: w.url || before.url, type: w.type || a.type, previous: before.type, undo: { tool: "set_issue_type", input: { ref, type: before.type }, summary: `Put back ${ref}'s type ${before.type}` } };
+            return { ref, url: w.url || before.url, type: w.type || a.type, previous: before.type, undo };
           }
           case "list_issue_links":
             return listIssueLinks(linkHost, a.ref);
           case "link_issues":
-            return linkIssues(linkHost, a as LinkInput);
+            return linkIssues(linkHost, a as LinkInput, cctx?.willUndo);
           case "unlink_issues":
-            return unlinkIssues(linkHost, a as LinkInput);
+            return unlinkIssues(linkHost, a as LinkInput, cctx?.willUndo);
           case "assign":
           case "unassign": {
             if (isPR(a.ref)) throw new Error("Azure DevOps pull requests have reviewers, not assignees: assign the work item instead");
@@ -845,7 +848,6 @@ export default defineConnector({
             const w = await getWI(wiId(a.ref));
             if (tool === "assign") {
               if (logins.length > 1) throw new Error("An Azure DevOps work item has one assignee: give one login");
-              await patchWI(w.id, [{ op: "add", path: "/fields/System.AssignedTo", value: logins[0] }]);
               const ref = wiRef(w);
               // On cancel, puts back whoever it was assigned to before (nothing to do when that was the same person).
               const was = w.assignedTo || "";
@@ -855,6 +857,8 @@ export default defineConnector({
                   : was
                     ? { tool: "assign", input: { ref, logins: [was] }, summary: `Assign ${ref} back to ${was}` }
                     : { tool: "unassign", input: { ref, logins: [logins[0]!] }, summary: `Unassign ${logins[0]!} from ${ref}` };
+              if (undo) cctx?.willUndo?.(undo);
+              await patchWI(w.id, [{ op: "add", path: "/fields/System.AssignedTo", value: logins[0] }]);
               return { ref, assigned: logins, ...(undo ? { undo } : {}) };
             }
             const was = w.assignedTo && logins.some((l) => l.toLowerCase() === w.assignedTo!.toLowerCase());
@@ -882,19 +886,23 @@ export default defineConnector({
             if (isPR(a.ref)) {
               const { repo, number } = prRef(a.ref);
               const before = await getPR(repo, number);
-              const p = readPR(await req("PATCH", `${repoPath(repo)}/pullrequests/${number}`, { ...(a.title !== undefined ? { title: a.title } : {}), ...(a.body !== undefined ? { description: a.body } : {}) }), repo);
               const ref = prRefOf(repo, number);
               const back = { ref, ...(a.title !== undefined ? { title: before.title } : {}), ...(a.body !== undefined ? { body: before.body } : {}) };
-              return { ref, url: p.url, title: p.title, undo: { tool: "update_issue", input: back, summary: `Put back ${ref}'s old ${what}` } };
+              const undo = { tool: "update_issue", input: back, summary: `Put back ${ref}'s old ${what}` };
+              cctx?.willUndo?.(undo);
+              const p = readPR(await req("PATCH", `${repoPath(repo)}/pullrequests/${number}`, { ...(a.title !== undefined ? { title: a.title } : {}), ...(a.body !== undefined ? { description: a.body } : {}) }), repo);
+              return { ref, url: p.url, title: p.title, undo };
             }
             const before = await getWI(wiId(a.ref));
+            const ref = wiRef(before);
+            const back = { ref, ...(a.title !== undefined ? { title: before.title } : {}), ...(a.body !== undefined ? { body: /<[a-z][a-z0-9]*[\s>/]/i.test(before.html) ? before.html : `<div>${before.html}</div>` } : {}) };
+            const undo = { tool: "update_issue", input: back, summary: `Put back ${ref}'s old ${what}` };
+            cctx?.willUndo?.(undo);
             const w = await patchWI(before.id, [
               ...(a.title !== undefined ? [{ op: "add", path: "/fields/System.Title", value: a.title }] : []),
               ...(a.body !== undefined ? [{ op: "add", path: `/fields/${bodyField(before.type, before.fields)}`, value: textToHtml(a.body) }] : []),
             ]);
-            const ref = wiRef(before);
-            const back = { ref, ...(a.title !== undefined ? { title: before.title } : {}), ...(a.body !== undefined ? { body: /<[a-z][a-z0-9]*[\s>/]/i.test(before.html) ? before.html : `<div>${before.html}</div>` } : {}) };
-            return { ref, url: w.url || before.url, title: w.title, undo: { tool: "update_issue", input: back, summary: `Put back ${ref}'s old ${what}` } };
+            return { ref, url: w.url || before.url, title: w.title, undo };
           }
           case "delete_comment": {
             if (isPR(a.ref)) {
@@ -938,7 +946,7 @@ export default defineConnector({
           case "create_pr": {
             const r = repoOf(a.repo);
             const existing = (await listPRs(r.repo, "active", a.head))[0];
-            if (existing) return { ref: prRefOf(r.repo, existing.number), url: existing.url, title: existing.title, number: existing.number, existing: true };
+            if (existing) return { ref: prRefOf(r.repo, existing.number), url: existing.url, title: existing.title, number: existing.number, existing: true, created_at: existing.created_at };
             const p = readPR(
               await req("POST", `${repoPath(r.repo)}/pullrequests`, {
                 sourceRefName: `refs/heads/${a.head}`,

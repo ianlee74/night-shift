@@ -95,10 +95,11 @@ interface Change {
 }
 
 /** Makes every change or none: when one fails, those made before it are taken back. */
-async function applyAll(changes: Change[]) {
+async function applyAll(changes: Change[], willUndo?: (h: Change["undo"]) => void) {
   const done: Change[] = [];
   for (const c of changes) {
     try {
+      willUndo?.(c.undo);
       await c.apply();
       done.push(c);
     } catch (e) {
@@ -118,7 +119,7 @@ const result = <B extends { ref: string }>(base: B, changes: Change[]) => ({
 });
 
 /** `undo` comes back only for what changed, so a cancel never removes a link that was there before. */
-export async function linkIssues<T extends LinkEnd>(host: LinkHost<T>, a: LinkInput) {
+export async function linkIssues<T extends LinkEnd>(host: LinkHost<T>, a: LinkInput, willUndo?: (h: Change["undo"]) => void) {
   const { links, base } = await ends(host, a);
   if (a.relation === "parent" && links.length > 1) throw new Error(`An issue has one parent: give one, not ${links.length}`);
   const changes: Change[] = [];
@@ -136,11 +137,11 @@ export async function linkIssues<T extends LinkEnd>(host: LinkHost<T>, a: LinkIn
         : { tool: "unlink_issues", input: { ref: base.ref, relation: base.relation, to: to.ref }, summary: `Remove the ${base.relation} link from ${base.ref} to ${to.ref}` },
     });
   }
-  await applyAll(changes);
+  await applyAll(changes, willUndo);
   return result(base, changes);
 }
 
-export async function unlinkIssues<T extends LinkEnd>(host: LinkHost<T>, a: LinkInput) {
+export async function unlinkIssues<T extends LinkEnd>(host: LinkHost<T>, a: LinkInput, willUndo?: (h: Change["undo"]) => void) {
   const { links, base } = await ends(host, a);
   const changes = links
     .filter((l) => l.linked)
@@ -150,6 +151,6 @@ export async function unlinkIssues<T extends LinkEnd>(host: LinkHost<T>, a: Link
       revert: () => host.add(from, relation, other),
       undo: { tool: "link_issues", input: { ref: base.ref, relation: base.relation, to: to.ref }, summary: `Put back the ${base.relation} link from ${base.ref} to ${to.ref}` },
     }));
-  await applyAll(changes);
+  await applyAll(changes, willUndo);
   return result(base, changes);
 }

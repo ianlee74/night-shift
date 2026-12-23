@@ -292,13 +292,15 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "add_labels",
       access: "write",
+      repeatable: true,
       description: `Adds ${labels} to an ${issue} or PR.`,
       input: (z) => z.object({ ref: ref(z), labels: z.array(z.string().min(1).describe(`A label, e.g. bug.`)).min(1).describe(`The ${labels} to add, e.g. bug and needs-review.`) }),
     },
-    { name: "remove_label", access: "write", description: `Removes a label from an ${issue} or PR (no error when it isn't there).`, input: (z) => z.object({ ref: ref(z), label: z.string().min(1).describe("The label to remove, e.g. needs-review.") }) },
+    { name: "remove_label", access: "write", repeatable: true, description: `Removes a label from an ${issue} or PR (no error when it isn't there).`, input: (z) => z.object({ ref: ref(z), label: z.string().min(1).describe("The label to remove, e.g. needs-review.") }) },
     {
       name: "create_label",
       access: "write",
+      repeatable: true,
       description: `Makes a label in a repo, so ${issue}s can have it (no error when it is already there). ${host === "GitHub" ? "Never changes a label that exists." : `${host} makes a tag the first time it is used, so there is nothing to create.`}`,
       input: (z) =>
         z.object({
@@ -315,6 +317,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "set_issue_type",
       access: "write",
+      repeatable: true,
       description: `Sets an ${issue}'s type (Bug, Task, Feature…: one list_issue_types gives), or clears it with null where ${host} allows. Cancelling the item puts the old type back.`,
       input: (z) => z.object({ ref: ref(z, issue), type: z.string().min(1).nullable().describe(`The type, as list_issue_types gives it, e.g. Bug. Empty clears it where ${host} allows.`) }),
     },
@@ -327,24 +330,28 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "unlink_issues",
       access: "write",
+      repeatable: true,
       description: `Removes links link_issues makes, to one or more ${issue}s (no error when one isn't there). Cancelling the item puts them back.`,
       input: (z) => z.object(linkInput(z)),
     },
     {
       name: "assign",
       access: "write",
+      repeatable: true,
       description: `Assigns people to an ${issue} or PR (default: the connector's own login). Cancelling the item takes off the people it added (on a one-assignee host, puts back the one before).`,
       input: (z) => z.object({ ref: ref(z), logins: logins(z, "assign") }),
     },
     {
       name: "unassign",
       access: "write",
+      repeatable: true,
       description: `Removes people from an ${issue} or PR (default: the connector's own login).`,
       input: (z) => z.object({ ref: ref(z), logins: logins(z, "remove") }),
     },
     {
       name: "close_issue",
       access: "write",
+      repeatable: true,
       description: `Closes an ${issue} as completed or not planned.`,
       input: (z) => z.object({ ref: ref(z, issue), reason: z.enum(["completed", "not_planned"]).default("completed").describe(`Why it's closed: completed, or not planned (won't be done). Completed by default.`) }),
     },
@@ -394,6 +401,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "create_pr",
       access: "write",
+      repeatable: true,
       description: "Opens a pull request from a pushed branch (or returns the one already open from it).",
       input: (z) =>
         z.object({
@@ -404,7 +412,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
           body: z.string().max(60_000).describe(bodyText("The pull request's description", "Fixes #123 by …")),
           draft: z.boolean().default(false).describe("Open it as a draft, not yet ready for review."),
         }),
-      creates: {},
+      creates: { key: "{{repo}} {{head}}" },
       undo: { tool: "close_pr", summary: "Close pull request" },
     },
     { name: "approve_pr", access: "write", description: "Approves a pull request with a review.", input: (z) => z.object({ ref: pr(z), body: z.string().optional().describe(bodyText("A note with the approval", "Looks good")) }) },
@@ -417,19 +425,22 @@ export function codeHostTools(w: HostWords): ToolDef[] {
     {
       name: "mark_pr_ready",
       access: "write",
+      repeatable: true,
       description: "Marks a draft pull request ready for review (no change when it isn't a draft).",
       input: (z) => z.object({ ref: pr(z) }),
     },
     {
       name: "enable_auto_merge",
       access: "write",
+      repeatable: true,
       description: `Turns on ${host}'s auto-merge for a pull request, so ${host} merges it by itself once the checks and reviews the repo requires allow, with the connection's merge method. enabled is false when it can't: reason not_allowed (the repo doesn't allow auto-merge), clean (it can merge now: use merge_pr) or draft.`,
       input: (z) => z.object({ ref: pr(z), method: mergeMethod(z) }),
     },
-    { name: "disable_auto_merge", access: "write", description: `Turns ${host}'s auto-merge off for a pull request.`, input: (z) => z.object({ ref: pr(z) }) },
+    { name: "disable_auto_merge", access: "write", repeatable: true, description: `Turns ${host}'s auto-merge off for a pull request.`, input: (z) => z.object({ ref: pr(z) }) },
     {
       name: "update_pr_branch",
       access: "write",
+      repeatable: true,
       description: `Brings a pull request's branch up to date with its base: ${host} merges the base in, with no worktree and no force push. updated is false and conflict true when they conflict (an agent or a person has to merge them).`,
       input: (z) => z.object({ ref: pr(z) }),
     },
@@ -440,10 +451,11 @@ export function codeHostTools(w: HostWords): ToolDef[] {
       input: (z) => z.object({ repo: repo(z), ref: z.string().optional().describe("The branch, tag or commit to read the checks of, e.g. main or 4f9c2ab. Leave empty for the default branch.").meta({ title: "Branch or commit" }) }),
     },
     { name: "close_pr", access: "write", description: "Closes a pull request without merging, with an optional comment.", input: (z) => z.object({ ref: pr(z), comment: z.string().max(60_000).optional().describe(bodyText("A comment to post as it closes", "Superseded by #124")) }) },
-    { name: "reopen_issue", access: "write", description: `Reopens a closed ${issue}.`, input: (z) => z.object({ ref: ref(z, issue) }) },
+    { name: "reopen_issue", access: "write", repeatable: true, description: `Reopens a closed ${issue}.`, input: (z) => z.object({ ref: ref(z, issue) }) },
     {
       name: "update_issue",
       access: "write",
+      repeatable: true,
       description: `Changes an ${issue}'s or PR's title or body (or both). Cancelling the item puts the old ones back.`,
       input: (z) =>
         z

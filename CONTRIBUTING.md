@@ -137,6 +137,12 @@ guide, not the test. Also keep in step: the [README](README.md), [docs/QUICKSTAR
 [docs/WRITING-MODULES.md](docs/WRITING-MODULES.md) and the
 [connector tutorial](docs/tutorials/first-connector.md). The full rule is in [CLAUDE.md](CLAUDE.md).
 
+## Pipeline steps
+
+A change to a step kind, a built-in function, a connector's write tool or how the engine runs steps must
+meet [docs/STEP-STANDARD.md](docs/STEP-STANDARD.md) and keep it current. `test/step-standard.test.ts`
+enforces parts of it.
+
 ## Pull requests
 
 - Branch from `main`, one topic per pull request.
