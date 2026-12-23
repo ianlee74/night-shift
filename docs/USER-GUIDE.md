@@ -1104,6 +1104,9 @@ say "Pipeline version 1.2.17".
   on (**Retry from… As it is now** moves it to the current version), but its earlier step runs count
   under the version they ran on.
 
+To have the differences in settings between versions explained, ask the Assistant (see
+[Comparing versions of a pipeline](#comparing-versions-of-a-pipeline)).
+
 Other things to know:
 
 - **Export** adds a `versions` entry with the current label; **Import** starts a new history for the
@@ -3435,6 +3438,8 @@ with that pipeline's settings, where its items are now, its newest work items an
 calls, and which step or trigger you have selected, so you can ask "why is this step slow?" or
 "what does this pipeline do?" without naming it. With a work item open in Work, its details go
 instead. On any other page, the AI is told which page you're on. **Sent with** lists what went.
+With a pipeline open, the question also carries what your unsaved changes are (see
+[Comparing versions of a pipeline](#comparing-versions-of-a-pipeline)).
 
 The AI also remembers which pipelines the conversation has been about, and notices pipelines you
 name. Name a pipeline (by its name or id) from any page, or ask a follow-up from another page ("now
@@ -3465,7 +3470,37 @@ because the change would undo what changed; ask again, or click **Put it in anyw
 pipeline is open with unsaved changes, save or discard them first. A change the AI suggested that
 isn't a valid pipeline isn't offered; a line under the answer says why. The AI can only use
 connections that already exist; when a change needs a new one or a secret, it tells you what to
-set up first.
+set up first. Asking for a review or a comparison doesn't offer a change button unless you also ask
+for a fix ("review my changes and fix what's wrong").
+
+### Comparing versions of a pipeline
+
+The Assistant can tell you what changed in a pipeline. Night Shift works out the differences in
+settings and sends them with your question; the AI explains them. Nothing is saved, and the draft in
+the editor isn't touched.
+
+**Reviewing unsaved changes.** Open the pipeline on its canvas and ask "review my changes". The
+draft is compared with the saved version: the answer says what was added, removed and changed, with
+old and new values, then what looks likely to go wrong (including what the pipeline checker finds).
+If you haven't changed anything, it says there are no unsaved changes. A draft too large to send
+whole, or holding something shaped like a key or token, is still reviewed from its changes; the
+answer says why the whole draft couldn't be sent.
+
+**Comparing saved versions.** Name two by label ("compare 1.2.3 and 1.2.7") or by build number
+("versions 12 and 15"), with the pipeline open, or name the pipeline too from any other page. Up to
+three versions are compared in one question, oldest first. With one version named ("what changed
+since 1.2.3?"), it is compared with the saved pipeline, and with your unsaved changes if there are
+any. **Sent with** lists what went: `pipeline.diff`, `editor.changes` and
+`editor.changes-since`. You can also see a comparison yourself, without AI, with
+`/run pipeline.diff {"id":"my-pipeline","from":"1.0.1","to":"1.0.4"}` (without `to`, against the
+saved pipeline).
+
+- **Not reported:** box positions, descriptions, the order of boxes and lines, the sample record,
+  the review mark and Running. If nothing else changed, the answer says so.
+- **Limits:** long values may be shortened, and the answer then says the comparison is incomplete.
+  Anything shaped like a key or token is replaced with `[secret]`. A version that doesn't exist is
+  said not to exist. In a follow-up, name the versions again to have them compared again.
+- **Settings only:** for cost and time, use **Compare** in **Versions…**.
 
 ### Sketches of a suggested flow
 
