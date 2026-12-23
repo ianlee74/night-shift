@@ -11,7 +11,7 @@ import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import { startPipeServer } from "../src/host/pipe.js";
 import claudeCode, { CLAUDE_MD_NOTE } from "../src/providers/claude-code.js";
-import { defineConnector } from "../src/sdk/index.js";
+import { defineConnector, defineProvider } from "../src/sdk/index.js";
 import { pipeName } from "../src/shared/home.js";
 
 /**
@@ -291,12 +291,9 @@ describe("Claude Code provider", () => {
     fs.writeFileSync(stale, "{}");
     t.make().recover();
     expect(fs.existsSync(stale)).toBe(false);
-    // An interrupted build doesn't run again on its own: it asks, and Retry resumes its session.
-    expect(t.s.work(id)!.stage).toBe("needs_you");
-    t.engine.tick();
-    await t.engine.idle();
-    expect(t.invocations().filter((x) => opt(x.args, "--resume"))).toHaveLength(0);
-    retry(t, id);
+    // An interrupted build carries on by itself, without a question.
+    expect(t.s.work(id)!.stage).toBe("running");
+    expect(t.s.listNeeds({ open: true, workId: id })).toHaveLength(0);
     t.engine.tick();
     await t.engine.idle();
     const again = t.invocations().at(-1)!;
@@ -317,7 +314,6 @@ describe("Claude Code provider", () => {
     await t.engine.shutdown(3000);
 
     t.make().recover();
-    retry(t, id);
     t.engine.tick();
     await t.engine.idle();
     const after = t.invocations().slice(1);
@@ -372,12 +368,220 @@ describe("Claude Code provider", () => {
   }, 60_000);
 });
 
-/** Answers Retry on the item's open error need (an interrupted step asks before it runs again). */
-function retry(t: Awaited<ReturnType<typeof setup>>, id: number) {
-  const [n] = t.s.listNeeds({ open: true, workId: id });
-  expect(n?.worker).toMatch(/^error:/);
-  t.engine.answer(n!.id, { choice: "Retry" });
-}
+/**
+ * What an interrupted session is sent, with an in-process provider that records each run. Each run
+ * takes the next entry of `script`: a reply, a failure, or a hang until it is stopped.
+ */
+describe("messages to an interrupted session", () => {
+  type Run = { prompt: string; freshPrompt?: string; resume: boolean; sessionId: string };
+  const NUDGE = /You were interrupted/;
+  const PENDING = "This was sent to you just before that.";
+  const HANG = { hang: true } as const;
+  const FAIL = { fail: true } as const;
+  type Turn = string | typeof HANG | typeof FAIL;
+
+  function harness(step: Record<string, unknown> = {}) {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "ns-msg-"));
+    dirs.push(home);
+    const db = new DatabaseSync(path.join(home, "t.db"));
+    const runs: Run[] = [];
+    const script: Turn[] = [];
+    const fake = defineProvider({
+      kind: "provider",
+      type: "fake-run",
+      title: "Fake run",
+      create: () => ({
+        run: async (req) => {
+          runs.push({ prompt: req.prompt, ...(req.freshPrompt !== undefined ? { freshPrompt: req.freshPrompt } : {}), resume: req.resume, sessionId: req.sessionId });
+          const turn = script.shift() ?? "done";
+          if (typeof turn === "string") return { text: turn, sessionId: req.sessionId };
+          if ("fail" in turn) throw new Error("it broke");
+          return new Promise<never>((_, reject) => req.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { code: "aborted" })), { once: true }));
+        },
+        ask: async () => ({ value: {}, model: "fake-1" }),
+      }),
+    });
+    const reg = new Registry();
+    for (const m of [fake, vault]) reg.register(m);
+    let engine!: Engine;
+    const make = () => (engine = new Engine({ db, home, registry: reg, secrets: new MemorySecrets() }));
+    make();
+    cleanup.push(() => db.isOpen && db.close());
+    cleanup.unshift(() => void engine.shutdown(0));
+    const s = engine.store;
+    s.putConfig("provider", { id: "fr", name: "Fake run", type: "fake-run", config: {}, isDefault: true });
+    s.putConfig("connector", { id: "vault", name: "Vault", type: "vault", config: {}, enabled: true });
+    s.putConfig("pipeline", {
+      id: "p",
+      name: "P",
+      running: false,
+      retries: [],
+      triggers: [{ id: "in", kind: "connector", connector: "vault" }],
+      steps: [
+        { id: "b", name: "Build", kind: "build", mode: "agent", prompt: "TASK {{title}}", ...step },
+        { id: "check", name: "Check", kind: "ask", question: "Good?", outputs: ["approved", "changes"] },
+      ],
+      edges: [
+        { from: "in", to: "b" },
+        { from: "b", output: "done", to: "check" },
+        { from: "check", output: "changes", to: "b" },
+      ],
+    } as never);
+    const id = engine.testItem("p", undefined, { title: "t", body: "x" });
+    const settle = async () => {
+      for (let i = 0; i < 5; i++) {
+        engine.tick();
+        await engine.idle();
+      }
+    };
+    /** Starts the next step and waits for its AI run to begin (for a run that hangs). */
+    const startRun = async () => {
+      const n = runs.length;
+      const end = Date.now() + 15_000;
+      while (runs.length === n) {
+        if (Date.now() > end) throw new Error("no run started");
+        engine.tick();
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+    const restart = async () => {
+      await engine.shutdown(3000);
+      make().recover();
+    };
+    const answer = (a: { choice: string; text?: string }) => engine.answer(engine.store.listNeeds({ open: true, workId: id })[0]!.id, a);
+    return { db, id, runs, script, settle, startRun, restart, answer, make, get engine() { return engine; } };
+  }
+
+  const CHANGES = "asks for changes:\nmake it blue";
+
+  it("sends interrupted rework feedback again, and with the step's prompt to a fresh session", async () => {
+    const t = harness();
+    await t.settle();
+    t.answer({ choice: "changes", text: "make it blue" });
+    t.script.push(HANG);
+    await t.startRun();
+    await t.restart();
+    await t.settle();
+    const again = t.runs[2]!;
+    expect(again).toMatchObject({ resume: true, sessionId: t.runs[0]!.sessionId });
+    expect(again.prompt).toMatch(NUDGE);
+    expect(again.prompt).toContain(PENDING);
+    expect(again.prompt).toContain(CHANGES);
+    expect(again.freshPrompt).toContain("TASK [test] t");
+    expect(again.freshPrompt).toContain(CHANGES);
+    expect(t.engine.store.timeline(t.id).filter((x) => x.kind === "restart").map((x) => x.text)).toEqual(["Night Shift restarted while Build was running; it resumes its session."]);
+  }, 60_000);
+
+  it("sends an interrupted Retry from… note again", async () => {
+    const t = harness();
+    await t.settle();
+    t.engine.retryFrom(t.id, { step: "b", version: "pinned", note: "use tabs" });
+    t.script.push(HANG);
+    await t.startRun();
+    await t.restart();
+    await t.settle();
+    const again = t.runs[2]!;
+    expect(again).toMatchObject({ resume: true, sessionId: t.runs[0]!.sessionId });
+    expect(again.prompt).toContain(PENDING);
+    expect(again.prompt).toContain("The owner's note: use tabs");
+    expect(again.freshPrompt).toContain("The owner's note: use tabs");
+    expect(again.freshPrompt).toContain("TASK [test] t");
+  }, 60_000);
+
+  it("sends an interrupted reply to 'made no change' again", async () => {
+    const t = harness();
+    const branch = t.engine.runs.branches(t.id)[0]!;
+    const need = t.engine.store.addNeeds(t.id, `branch:${branch.id}`, "fn:b", "Build made no change. It said: nothing", ["Go on with no change"], []);
+    t.engine.store.resolveNeeds(need, "answered", { text: "do it anyway" });
+    t.script.push(HANG);
+    await t.startRun();
+    await t.restart();
+    await t.settle();
+    const again = t.runs[1]!;
+    expect(again.resume).toBe(true);
+    expect(again.prompt).toContain(PENDING);
+    expect(again.prompt.split("do it anyway")).toHaveLength(2); // once
+    expect(again.freshPrompt).toContain("TASK [test] t");
+    expect(again.freshPrompt).toContain("do it anyway");
+  }, 60_000);
+
+  it("keeps feedback a failed run didn't deal with, and adds newer feedback after it", async () => {
+    const t = harness();
+    await t.settle();
+    t.answer({ choice: "changes", text: "make it blue" });
+    t.script.push(FAIL);
+    await t.settle();
+    t.answer({ choice: "Retry", text: "and bigger" });
+    await t.settle();
+    const again = t.runs[2]!;
+    expect(again).toMatchObject({ resume: true, sessionId: t.runs[0]!.sessionId });
+    expect(again.prompt).toContain(CHANGES);
+    expect(again.prompt).toContain("asks for changes:\nand bigger");
+    expect(again.prompt.indexOf("make it blue")).toBeLessThan(again.prompt.indexOf("asks for changes:\nand bigger"));
+  }, 60_000);
+
+  it("doesn't send a delivered message again", async () => {
+    const t = harness();
+    await t.settle();
+    t.answer({ choice: "changes", text: "make it blue" });
+    await t.settle();
+    t.answer({ choice: "changes" });
+    t.script.push(HANG);
+    await t.startRun();
+    await t.restart();
+    await t.settle();
+    const again = t.runs[3]!;
+    expect(again.prompt).toMatch(NUDGE);
+    expect(again.prompt).not.toContain(PENDING);
+    expect(again.freshPrompt).toContain("TASK [test] t");
+    expect(again.freshPrompt).not.toContain("asks for changes");
+  }, 60_000);
+
+  it("resumes the same session when it stopped after the run ended, before its result was applied", async () => {
+    const t = harness();
+    // The result never reaches the item, as if the app stopped right after the run.
+    (t.engine as unknown as { apply: () => void }).apply = () => {};
+    t.engine.tick();
+    await t.engine.idle();
+    expect(t.runs).toHaveLength(1);
+    t.make().recover();
+    await t.settle();
+    const again = t.runs[1]!;
+    expect(again).toMatchObject({ resume: true, sessionId: t.runs[0]!.sessionId });
+    expect(again.prompt).toMatch(NUDGE);
+    expect(again.prompt).not.toContain(PENDING);
+  }, 60_000);
+
+  it("sends a rework held before any provider ran once the hold ends", async () => {
+    const t = harness();
+    await t.settle();
+    t.answer({ choice: "changes", text: "make it blue" });
+    t.engine.store.setSetting("provider.paused.fr", Date.now() + 3_600_000);
+    await t.settle();
+    expect(t.runs).toHaveLength(1);
+    t.engine.store.setSetting("provider.paused.fr", null);
+    t.db.prepare("UPDATE branches SET not_before = NULL WHERE work_id = ?").run(t.id);
+    await t.settle();
+    expect(t.runs[1]).toMatchObject({ resume: true, sessionId: t.runs[0]!.sessionId });
+    expect(t.runs[1]!.prompt).toContain(CHANGES);
+  }, 60_000);
+
+  it("doesn't save the question for only the fields as a message to send again", async () => {
+    const t = harness({ writes: { intent: "text" } });
+    t.script.push("No fields.", HANG);
+    await t.startRun();
+    const end = Date.now() + 15_000;
+    while (t.runs.length < 2 && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    expect(t.runs[1]!.prompt).toContain("fields couldn't be read");
+    await t.restart();
+    t.script.push('{"intent":"x"}');
+    await t.settle();
+    const again = t.runs[2]!;
+    expect(again.prompt).toMatch(NUDGE);
+    expect(again.prompt).not.toContain(PENDING);
+    expect(again.prompt).not.toContain("fields couldn't be read");
+  }, 60_000);
+});
 
 describe("bridge", () => {
   const grantee = (access: "read" | "write") => ({ id: "b", name: "b", grants: [{ connector: "vault", access }] });

@@ -181,8 +181,9 @@ Night Shift checks for a newer version a few seconds after it starts, then every
 When one is available, **Update Now** appears in the title bar before the Assistant
 button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
 first when steps are running, then installs and restarts Night Shift. Running steps pick up
-again after the restart. If the update fails, the button stays and you can press it again;
-its tooltip says what went wrong. Only the installed app updates, never a development build.
+again after the restart; an action that may have changed something asks you first (see
+[Errors, questions and restarts](#errors-questions-and-restarts)). If the update fails, the
+button stays and you can press it again; its tooltip says what went wrong. Only the installed app updates, never a development build.
 
 **Backups before an update.** Before any update installs (**Update Now**, the startup prompt, an
 automatic install, or on quit), Night Shift saves a copy of its database, which holds every
@@ -2019,11 +2020,20 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **Questions always come to you:** an Ask me, an AI Decide step that couldn't decide, a module
   function's question. Only a function or script that returns the output `needs you` itself
   follows a wired `needs you` line.
-- **Restarts:** when Night Shift stops while a step runs, a Decide step or a function step simply runs
-  again. An **action, monitor or AI Work step** that was running is never rerun on its own (it may already
-  have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
-  branch**. Retry of an AI Work step resumes its session; if that session was never saved (it
-  stopped before its first turn), a new one starts with the step's own prompt.
+- **Restarts:** steps that were running carry on by themselves at the next start, whether you quit,
+  Night Shift updated or it crashed. The item's history says so.
+  - An agent **AI Work** step resumes its session in the same folder or worktree, with any feedback
+    or note it was being sent. If the session can't be found, it starts again with its own prompt.
+  - A text AI Work step, a **Decide** step, a **monitor** and an action whose tool only reads run
+    again. So do **Open pull requests**, **Mark blocked**, **React to source**, **Write to the
+    project log** and **Cancel other items for this reference**.
+  - Any other action asks **Retry** or **Stop branch**, because it may already have happened. This
+    includes **Reply to source**, **Push the AI work branch**, **Close the pull requests** and
+    module functions.
+  - After three crashes in a row during the same step, it asks instead of starting it again.
+    Quitting and updating don't count.
+  - Steps that were waiting or paused, and questions in Needs you, stay as they were. A stopped or
+    paused pipeline's steps wait until you start or resume it.
 - **Retry from…** (item page, `/retry <work id> <step>`, `ns work retry-from`): after you fix the
   pipeline, a failed or stuck item carries on as the same item from the step where it stopped or an
   earlier step it ran, on the pipeline as it is now. Its worktree, AI sessions, fields, links and

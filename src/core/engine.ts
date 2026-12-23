@@ -74,6 +74,39 @@ const ASK_MARK = "<!-- night-shift:ask -->";
 const PRUNE_EVERY_MS = 6 * 3_600_000;
 const RESUME_NUDGE =
   "You were interrupted (Night Shift restarted, or this step is being retried after an error). Check the state of your work, continue from where you stopped, and then give your final answer as before.";
+/** Introduces a message an interrupted session may not have received, after {@link RESUME_NUDGE}. */
+const PENDING_INTRO = "This was sent to you just before that. If you haven't dealt with it yet, do it now:";
+/** Written on open step runs when Night Shift quits or updates: a run without it was cut off by a crash. */
+const CLOSED_NOTE = "Night Shift was closed while this step ran.";
+const CRASHED_NOTE = "Night Shift stopped while this step ran.";
+/** The item state (by branch) that counts crashes in a row during a step, and how many make it ask. */
+const RESTARTS = "$restarts";
+const CRASH_LIMIT = 3;
+/**
+ * The built-in action functions a restart runs again by itself, because a repeat changes nothing
+ * that matters. Any other function asks first: `reply-to-source` would post twice, `close-prs`
+ * comments before it closes, `git-push` on a shared branch whose push got through would see nothing
+ * to push and end the branch, and a module function may write before `ctx.once` saves.
+ */
+const SAFE_TO_REPEAT: ReadonlySet<string> = new Set([
+  "open-prs", // create_pr returns the branch's open pull request when there is one
+  "mark-blocked", // link_issues skips links that exist; the marker is overwritten
+  "react-to-source", // adding a reaction that is there (or removing one that isn't) changes nothing
+  "project-log", // local only; at worst one repeated log entry
+  "cancel-items-for-ref", // skips items already cancelled, and already runs repeatedly while it waits
+]);
+
+/** An agent run's saved session (item state `ai.run`): what a later run of the step resumes. */
+interface AiRecord {
+  sessionId: string;
+  status: "running" | "failed" | "done";
+  cwd: string;
+  /** The step run it belongs to. */
+  stepRun?: number;
+  /** Messages being delivered, when they aren't just the step's prompt; `full` when one holds that prompt. */
+  pending?: { messages: string[]; full: boolean };
+}
+
 /** The agent runs' tool for asking the Advisor job's model (Claude Code: `mcp__nightshift__ask_advisor`). */
 export const ADVISOR_TOOL = "ask_advisor";
 /** How many times one run may ask the advisor. */
@@ -603,28 +636,7 @@ export class Engine {
         } catch {}
       }
     }
-    // An action, monitor or build that was running may already have done something (a reply, an
-    // issue, half a change in its worktree): it never runs again on its own. Its branch asks you
-    // instead; Retry runs it again once you've checked (a build resumes its session).
-    const interrupted = new Set(
-      (this.d.db.prepare("SELECT branch_id FROM step_runs WHERE status = 'running' AND kind IN ('action', 'monitor', 'build') AND branch_id IS NOT NULL").all() as { branch_id: number }[]).map((r) => r.branch_id),
-    );
-    const ask: BranchRow[] = [];
-    this.store.tx(() => {
-      this.runs.closeOpenStepRuns("Night Shift stopped while this step ran.");
-      for (const b of this.runs.runningBranches()) {
-        this.runs.setBranch(b.id, { status: "ready", token: null });
-        if (interrupted.has(b.id)) ask.push(b);
-        else this.store.event(b.work_id, "restart", `Night Shift restarted while ${b.step} was running; it runs again.`);
-      }
-    });
-    for (const b of ask) {
-      const w = this.store.work(b.work_id);
-      const g = w && this.graphOf(w);
-      const step = g?.steps.find((x) => x.id === b.step);
-      if (!w || !step) continue;
-      this.toNeeds(w, this.runs.branch(b.id)!, step, "error", `${step.name} was running when Night Shift stopped, so it may or may not have happened. Check, then Retry to run it again or Stop branch.`, [RETRY, STOP]);
-    }
+    this.recoverSteps();
     // Items from the old stage engine can't run on graphs: they're closed, with their history kept.
     for (const w of this.store.listWork({ active: true, limit: 100_000 })) {
       if (w.graph_version != null) continue;
@@ -638,12 +650,91 @@ export class Engine {
     }
   }
 
+  /**
+   * Steps that were running carry on by themselves: their branch is `ready` again, and an AI Work
+   * agent step resumes its session. A step asks instead when repeating its action could do something
+   * twice, or after {@link CRASH_LIMIT} crashes in a row during it. Other branches stay as they are.
+   */
+  private recoverSteps() {
+    type Open = { id: number; branch_id: number; input: string | null; error: string | null };
+    const rows = this.d.db.prepare("SELECT id, branch_id, input, error FROM step_runs WHERE status = 'running' AND branch_id IS NOT NULL ORDER BY id").all() as unknown as Open[];
+    const open = new Map(rows.map((r) => [r.branch_id, r]));
+    this.store.tx(() => {
+      this.runs.closeOpenStepRuns(CRASHED_NOTE);
+      for (const b of this.runs.runningBranches()) {
+        this.runs.setBranch(b.id, { status: "ready", token: null });
+        const w = this.store.work(b.work_id);
+        if (!w || FINAL.has(w.stage)) continue;
+        // A step that isn't in the graph fails when the tick starts it.
+        const step = this.graphOf(w)?.steps.find((x) => x.id === b.step);
+        const run = open.get(b.id);
+        const rec = step?.kind === "build" && step.mode === "agent" ? this.state(w.id, step.id).get<AiRecord>("ai.run") : undefined;
+        // The AI run ended but its result was never applied: the session gives its answer again.
+        if (step && rec && run && rec.status === "done" && rec.stepRun === run.id) {
+          rec.status = "running";
+          this.state(w.id, step.id).set("ai.run", rec);
+        }
+        const crashes = run ? this.countCrash(b, run.id, run.error !== CLOSED_NOTE) : 0;
+        if (step && step.kind === "action" && !this.safeToRepeat(step, run?.input ?? null))
+          this.askAfterRestart(w, b, step, `${step.name} was running when Night Shift stopped, so it may or may not have happened. Check, then Retry to run it again or Stop branch.`);
+        else if (step && crashes >= CRASH_LIMIT)
+          this.askAfterRestart(w, b, step, `Night Shift stopped unexpectedly ${crashes} times in a row while ${step.name} was running, so it wasn't started again. Retry to run it again or Stop branch.`);
+        else this.store.event(w.id, "restart", `Night Shift restarted while ${step?.name ?? b.step} was running; it ${rec && rec.status !== "done" ? "resumes its session" : "runs again"}.`);
+      }
+    });
+  }
+
+  private askAfterRestart(w: WorkRow, b: BranchRow, step: Step, question: string) {
+    // Asking starts the crash count over, so Retry begins a new one.
+    this.state(w.id, RESTARTS).del(String(b.id));
+    this.toNeeds(w, this.runs.branch(b.id)!, step, "error", question, [RETRY, STOP]);
+  }
+
+  /** An action is safe to run again when its function is on the list, or its tool only reads (recorded as it ran). */
+  private safeToRepeat(step: Step, input: string | null): boolean {
+    if (step.function) return SAFE_TO_REPEAT.has(step.function);
+    try {
+      return (JSON.parse(input ?? "{}") as { access?: unknown }).access === "read";
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Crashes in a row during a branch's step, counting this restart. A quit or update keeps the count
+   * without adding to it; another step run on the branch in between starts it over.
+   */
+  private countCrash(b: BranchRow, stepRun: number, crashed: boolean): number {
+    const st = this.state(b.work_id, RESTARTS);
+    const kept = st.get<{ count: number; stepRun: number }>(String(b.id));
+    const before = (this.d.db.prepare("SELECT MAX(id) AS id FROM step_runs WHERE branch_id = ? AND id < ?").get(b.id, stepRun) as { id: number | null }).id;
+    const count = (kept && kept.stepRun === before ? kept.count : 0) + (crashed ? 1 : 0);
+    st.set(String(b.id), { count, stepRun });
+    return count;
+  }
+
+  /** The steps running right now: what quitting would interrupt. `stage` is the step's name, `worker` its id. */
+  runningSteps(): { workId: number; stage: string; worker: string; title: string }[] {
+    return this.runs.runningBranches().flatMap((b) => {
+      const w = this.store.work(b.work_id);
+      if (!w) return [];
+      const name = this.graphOf(w)?.steps.find((s) => s.id === b.step)?.name;
+      return [{ workId: w.id, stage: name ?? b.step, worker: b.step, title: w.title }];
+    });
+  }
+
   async idle() {
     while (this.inflight.size) await Promise.allSettled([...this.inflight]);
   }
 
   async shutdown(waitMs = 15_000) {
     this.stopping = true;
+    // Before anything is aborted, so the next start knows this wasn't a crash.
+    try {
+      this.runs.noteOpenStepRuns(CLOSED_NOTE);
+    } catch (e) {
+      this.log(`shutdown: ${(e as Error).message}`);
+    }
     this.backups.close();
     for (const r of this.running.values()) r.abort.abort();
     for (const c of this.chatting.values()) c.abort();
@@ -1141,7 +1232,6 @@ ${shape}`,
     const newNote = typeof feedback === "string" && !!feedback.trim() && notes !== st.get<number>("notes");
     // Set by Retry from…: the step runs again, in its saved session if it has one.
     const again = st.get<{ note?: string }>("retry");
-    if (again) st.del("retry");
     const filled = `${fillTemplate(step.prompt ?? "", env.path)}\n\n${this.untrusted(w)}`;
     const prompt = again
       ? [
@@ -1173,13 +1263,21 @@ ${shape}`,
     const goOn = answer?.choice === GO_ON;
     const reply = answer && !goOn && answer.question.includes(NO_CHANGE) ? answer.text?.trim() || answer.choice || "Try again." : undefined;
     const last = st.get<{ text: string; sessionId?: string }>("last");
-    const run = { prompt, system, cwd, rework, retry: !!again, tools: reads ? (step.tools ?? READ_REPO_TOOLS) : (step.tools ?? (ws ? GIT_BUILD_TOOLS : undefined)), ...(reads ? { scratch: root } : {}), ...(repos ? { repos } : {}), project, env: runEnvVars.env, hide: runEnvVars.hide };
+    const run = { prompt, plain: filled, notes, system, cwd, rework, retry: !!again, tools: reads ? (step.tools ?? READ_REPO_TOOLS) : (step.tools ?? (ws ? GIT_BUILD_TOOLS : undefined)), ...(reads ? { scratch: root } : {}), ...(repos ? { repos } : {}), project, env: runEnvVars.env, hide: runEnvVars.hide };
     const request =
       reply === undefined
         ? run
         : { ...run, rework: true, prompt: `You ended without changing anything, and the owner was asked about it. Their answer:\n${reply}\n\nCarry on with the work you were given, taking that into account.` };
-    st.set("notes", notes);
-    let r = answer && reply === undefined && last ? { text: last.text, sessionId: last.sessionId, toolCalls: [] as ToolCall[] } : await this.aiRun(w, step, sr, signal, request);
+    const reuse = answer && reply === undefined ? last : undefined;
+    if (reuse)
+      this.store.tx(() => {
+        // No AI run: the last reply stands, and the saved session now belongs to this step run.
+        const rec = st.get<AiRecord>("ai.run");
+        if (rec) st.set("ai.run", { sessionId: rec.sessionId, status: "done", cwd: rec.cwd, stepRun: sr } satisfies AiRecord);
+        st.set("notes", notes);
+        st.del("retry");
+      });
+    let r = reuse ? { text: reuse.text, sessionId: reuse.sessionId, toolCalls: [] as ToolCall[] } : await this.aiRun(w, step, sr, signal, request);
     let wrote: Record<string, unknown> = {};
     let said = r.text.trim();
     if (asked) {
@@ -1187,7 +1285,7 @@ ${shape}`,
       if ("problem" in got) {
         // Ask the same session once for just the fields: cheaper than doing the work again.
         this.store.event(w.id, "log", `${step.name}: asking for its fields again (${got.problem})`);
-        const again = await this.aiRun(w, step, sr, signal, { ...run, rework: true, prompt: `Your work is done, but the fields couldn't be read from your reply: ${got.problem}\n\nDon't do the work again. ${asked.note}` });
+        const again = await this.aiRun(w, step, sr, signal, { ...run, rework: true, followUp: true, prompt: `Your work is done, but the fields couldn't be read from your reply: ${got.problem}\n\nDon't do the work again. ${asked.note}` });
         // The first reply is kept: its summary, and the OUTPUT: line it may hold.
         r = { ...again, text: `${r.text.trim()}\n\n${again.text.trim()}`, toolCalls: [...r.toolCalls, ...again.toolCalls] };
         got = readAgentFields(again.text, asked.schema);
@@ -1223,30 +1321,64 @@ ${shape}`,
   /**
    * One agent run. Its session id is saved before it starts, so a step that runs again after a
    * restart or an error resumes that session; a rework (the step reached again) resumes it with the
-   * owner's notes. Read grants reach the run through the MCP bridge, with a token that ends with it.
+   * owner's notes. A message other than the step's own prompt (`plain`) is saved until the run is
+   * done, so an interrupted run sends it again; `followUp` (asking only for the fields) isn't saved.
+   * With `notes`, saving the record also clears the Retry from… marker and saves the notes count.
+   * Read grants reach the run through the MCP bridge, with a token that ends with it.
    */
   private async aiRun(
     w: WorkRow,
     step: Step,
     sr: number,
     signal: AbortSignal,
-    o: { prompt: string; system: string; cwd: string; rework: boolean; retry?: boolean; tools?: string[]; scratch?: string; repos?: RepoSet; fresh?: boolean; project?: ProjectConfig; env?: Record<string, string>; hide?: string[] },
+    o: { prompt: string; plain?: string; followUp?: boolean; notes?: number; system: string; cwd: string; rework: boolean; retry?: boolean; tools?: string[]; scratch?: string; repos?: RepoSet; fresh?: boolean; project?: ProjectConfig; env?: Record<string, string>; hide?: string[] },
   ) {
     // Before anything is saved: a missing skill fails the step without leaving a session behind.
     const skills = this.stepSkills(step);
     const st = this.state(w.id, step.id);
     const key = "ai.run";
-    const rec = st.get<{ sessionId: string; status: "running" | "failed" | "done"; cwd: string }>(key);
+    const rec = st.get<AiRecord>(key);
+    // A run cut off by a crash may have left its process working in the step's own folder. (A
+    // worktree is cleared before this, and the owner's checkout never is.) Not while another branch
+    // of the item is running this step.
+    const own = path.join(this.d.home, "workspaces", String(w.id), step.id);
+    if (rec?.status === "running" && (o.cwd === own || o.scratch === own) && this.runs.branches(w.id).filter((x) => x.step === step.id && x.status === "running").length < 2) {
+      const stopped = await stopStrayProcesses(own);
+      if (stopped) this.store.event(w.id, "log", `${step.name}: stopped ${strays(stopped)} left running in ${own}`);
+    }
     let sessionId: string;
     let resume = false;
-    let prompt = o.prompt;
+    let interrupted = false;
     let cwd = o.cwd;
-    if (o.fresh) sessionId = randomUUID();
-    else if (o.retry && rec) ((sessionId = rec.sessionId), (resume = true), (cwd = rec.cwd));
-    else if (rec && rec.status !== "done") ((sessionId = rec.sessionId), (resume = true), (cwd = rec.cwd), (prompt = RESUME_NUDGE));
-    else if (rec && o.rework) ((sessionId = rec.sessionId), (resume = true), (cwd = rec.cwd));
-    else sessionId = randomUUID();
-    st.set(key, { sessionId, status: "running", cwd });
+    if (!o.fresh && rec && (o.retry || rec.status !== "done" || o.rework)) {
+      ((sessionId = rec.sessionId), (resume = true), (cwd = rec.cwd));
+      interrupted = !o.retry && rec.status !== "done";
+    } else sessionId = randomUUID();
+
+    const plain = o.plain ?? o.prompt;
+    const message = o.followUp || o.prompt === plain ? undefined : o.prompt;
+    const before = !o.fresh && rec && rec.status !== "done" ? rec.pending : undefined;
+    let pending = before;
+    if (message !== undefined) {
+      const full = message.includes(plain);
+      // Retry from… replaces what was waiting, since it carries the item's fields.
+      pending = o.retry || !before ? { messages: [message], full } : { messages: [...new Set([...before.messages, message])], full: before.full || full };
+    }
+    // Everything a session that knows nothing needs: the step's prompt and what it was being sent.
+    const complete = !pending ? plain : [...(pending.full ? [] : [plain]), ...pending.messages].join("\n\n");
+    let prompt = o.prompt;
+    if (interrupted && !o.followUp) prompt = pending ? `${RESUME_NUDGE}\n\n${PENDING_INTRO}\n\n${pending.messages.join("\n\n")}` : RESUME_NUDGE;
+    else if (!resume && pending) prompt = complete;
+    const freshPrompt = resume && !o.followUp && complete !== prompt ? complete : undefined;
+
+    const marker = st.get<{ note?: string }>("retry");
+    const seen = st.get<number>("notes");
+    this.store.tx(() => {
+      st.set(key, { sessionId, status: "running", cwd, stepRun: sr, ...(pending ? { pending } : {}) } satisfies AiRecord);
+      if (o.notes === undefined) return;
+      st.set("notes", o.notes);
+      st.del("retry");
+    });
 
     // AI steps only ever read: their grants are read grants, whatever the file says.
     const grantee: Grantee = { id: step.id, name: step.name, grants: step.grants.map((g) => ({ connector: g.connector, access: "read" as const })) };
@@ -1300,7 +1432,7 @@ ${shape}`,
           system,
           sessionId,
           resume,
-          ...(resume && prompt !== o.prompt ? { freshPrompt: o.prompt } : {}),
+          ...(freshPrompt !== undefined ? { freshPrompt } : {}),
           tools,
           allowedTools: [...new Set(allowed)],
           ...(denied.length ? { deniedTools: [...new Set(denied)] } : {}),
@@ -1318,14 +1450,20 @@ ${shape}`,
         },
         this.meta(w, step, sr, "build"),
       );
-      st.set(key, { sessionId: r.sessionId ?? sessionId, status: "done", cwd });
+      st.set(key, { sessionId: r.sessionId ?? sessionId, status: "done", cwd, stepRun: sr } satisfies AiRecord);
       return { ...r, toolCalls: calls };
     } catch (e) {
       // Held before any provider ran (all paused, say): nothing started, so the next try runs as this one meant to.
       if ((e as { notStarted?: boolean }).notStarted) {
-        if (rec) st.set(key, rec);
-        else st.del(key);
-      } else if ((e as { code?: string }).code !== "aborted") st.set(key, { sessionId: (e as { sessionId?: string }).sessionId ?? sessionId, status: "failed", cwd });
+        this.store.tx(() => {
+          if (rec) st.set(key, rec);
+          else st.del(key);
+          if (o.notes === undefined) return;
+          if (marker) st.set("retry", marker);
+          if (seen === undefined) st.del("notes");
+          else st.set("notes", seen);
+        });
+      } else if ((e as { code?: string }).code !== "aborted") st.set(key, { sessionId: (e as { sessionId?: string }).sessionId ?? sessionId, status: "failed", cwd, stepRun: sr, ...(pending ? { pending } : {}) } satisfies AiRecord);
       throw e;
     } finally {
       if (token) this.bridges.revoke(token);
@@ -1504,7 +1642,13 @@ ${shape}`,
     if (step.function) return this.runFunction(w, b, step, sr, signal, step.function);
     if (!step.connector || !step.tool) throw new Error("An action needs a connection and a tool, or a function");
     const input = fillValue(step.input ?? {}, env.path);
-    this.runs.noteInput(sr, { tool: `${step.connector}/${step.tool}`, call: scrub(input) });
+    // Whether the tool only reads is kept for a restart: only then does it run again by itself. A
+    // failed lookup leaves it out, and the call reports the error.
+    const access = await this.gateway.tool(step.connector, step.tool, w.pipeline).then(
+      (t) => t.access,
+      () => undefined,
+    );
+    this.runs.noteInput(sr, { tool: `${step.connector}/${step.tool}`, call: scrub(input), ...(access ? { access } : {}) });
     const grantee: Grantee = { id: step.id, name: step.name, grants: [{ connector: step.connector, access: "write" }] };
     const result = await this.gateway.call({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr }, step.connector, step.tool, input);
     await this.recordResult(w, step.connector, step.tool, input, result);

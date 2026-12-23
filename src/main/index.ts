@@ -341,7 +341,8 @@ function windowReady(): Promise<BrowserWindow | null> {
 
 /**
  * Close means quit. When steps are running, ask first: they stop now and pick up again on the next
- * start (a resumed session where there is one).
+ * start (a resumed session where there is one). An action that may have changed something asks
+ * instead of running again.
  */
 async function confirmClose(w: BrowserWindow) {
   const running = await runningSteps();
@@ -354,7 +355,7 @@ async function confirmClose(w: BrowserWindow) {
       cancelId: 1,
       title: "Quit Night Shift?",
       message: running.length === 1 ? "1 step is running." : `${running.length} steps are running.`,
-      detail: `Closing Night Shift stops all work. Running steps pick up again the next time it starts.${NL}${NL}${list}`,
+      detail: `Closing Night Shift stops all work. Running steps pick up again the next time it starts. An action that may have changed something asks you first.${NL}${NL}${list}`,
     });
     if (response !== 0) return;
   }
@@ -407,7 +408,7 @@ app.whenReady().then(() => {
         cancelId: 1,
         title: "Update Night Shift?",
         message: running.length === 1 ? "1 step is running." : `${running.length} steps are running.`,
-        detail: `Updating restarts Night Shift and stops all work. Running steps pick up again after the restart.${NL}${NL}${list}`,
+        detail: `Updating restarts Night Shift and stops all work. Running steps pick up again after the restart. An action that may have changed something asks you first.${NL}${NL}${list}`,
       };
       const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
       return response === 0;
@@ -451,7 +452,7 @@ app.whenReady().then(() => {
     ask: async (version, running) => {
       const w = await windowReady();
       const { list, NL } = runningList(running);
-      const steps = running.length ? `${NL}${NL}Running steps stop now and pick up again after the restart.${NL}${NL}${list}` : "";
+      const steps = running.length ? `${NL}${NL}Running steps stop now and pick up again after the restart. An action that may have changed something asks you first.${NL}${NL}${list}` : "";
       const opts = {
         type: running.length ? ("warning" as const) : ("info" as const),
         buttons: ["Update now", "Later"],

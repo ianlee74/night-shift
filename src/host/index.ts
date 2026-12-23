@@ -121,7 +121,7 @@ async function main() {
       table: () => table,
     }),
     ...engineCommands({ engine, home, modulesDir, reloadModules }),
-    ...desktopCommands({ desktop, notifier, store: engine.store, workDirs: (id) => engine.workDirs(id), home }),
+    ...desktopCommands({ desktop, notifier, store: engine.store, workDirs: (id) => engine.workDirs(id), running: () => engine.runningSteps(), home }),
     ...designCommands(designer),
     ...workCommands({ engine }),
     ...describeCommands({ engine, describer }),
@@ -168,7 +168,7 @@ async function main() {
     clearInterval(describeSweep);
     describer.stop();
     notifier?.stop();
-    // Running steps are stopped (their AI runs killed) and keep their leases, so they resume on the next start.
+    // Running steps are stopped (their AI runs killed) and their branches stay `running`, so the next start carries them on.
     await engine.shutdown(1500).catch(() => {});
     server?.close();
     await engine.gateway.closeAll().catch(() => {});
