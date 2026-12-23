@@ -7,12 +7,12 @@ import { StepBody, StepRail, WizardNav, WizardShell } from "../settings/wizard/F
 import { ImportFields, useImport } from "./FileTab";
 import { projectFor, slugId, useProjectChoice, type ProjectChoice } from "./parts";
 import { arranged, drawable, Preview } from "./preview";
-import { allAnswered, answersFor, asked, planPages, questionKey, usersOf, type CartAnswers } from "./sample-cart";
+import { allAnswered, answersFor, asked, autofill, joinAnswers, planPages, questionKey, setOwn, setShared, splitAnswers, usersOf, type CartAnswers } from "./sample-cart";
 import type { LatestInfo } from "./sample-update";
-import { SampleChooser, type Picked } from "./SampleChooser";
-import { SampleSetup } from "./SampleSetup";
+import { SampleChooser, useNeeds, type Picked } from "./SampleChooser";
+import { SampleSetup, type RepoChoices } from "./SampleSetup";
 import type { Pipeline, Problem } from "./types";
-import type { SampleAdded, SampleGroup, SampleInfo } from "../../../shared/samples";
+import type { SampleAdded, SampleGroup, SampleInfo, SampleInput } from "../../../shared/samples";
 import type { Workspace } from "../../../shared/workspace";
 import "./new-pipeline.css";
 
@@ -149,7 +149,11 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
   const [name, setName] = useState("");
   const [from, setFrom] = useState("");
   const [copyName, setCopyName] = useState("");
-  const project = useCall<{ name: string; workspace?: Workspace }>(choice && "id" in choice ? "project.show" : null, { id: choice && "id" in choice ? choice.id : "" }, ["config.changed"]);
+  /** The chosen project's id; "" for a new one. */
+  const projectId = choice && "id" in choice ? choice.id : "";
+  const project = useCall<{ id: string; name: string; workspace?: Workspace }>(projectId ? "project.show" : null, { id: projectId }, ["config.changed"]);
+  // useCall keeps the last project's answer until the next one's arrives: that one's boundary never counts for this one.
+  const workspace = projectId && project.data?.id === projectId ? project.data.workspace : undefined;
 
   const steps = stepsFor(start);
   const step = steps[at]!;
@@ -189,6 +193,23 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
   const dryOf = (s: SampleInfo) => (dry[s.id]?.key === keyOf(s) ? dry[s.id]!.r : null);
   const toggle = (id: string) => setCart((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
   useEffect(() => setPage((p) => Math.min(p, Math.max(0, pages.length - 1))), [pages.length]);
+
+  // Set up fills in connections, repos and checkouts from the project, and works them out again when
+  // the project, the connections or an answer they follow changes. The user's answers are left alone.
+  const needs = useNeeds();
+  const asksRepo = cartSamples.some((s) => s.inputs.some((i) => asked(i) && (i.kind === "repo" || i.kind === "checkout")));
+  const choices = useCall<RepoChoices>(step === "setup" && asksRepo ? "project.repo-choices" : null, {}, ["config.changed"]);
+  const fitting = (i: SampleInput) => needs.connections.filter((c) => needs.fits(i, c)).map((c) => c.id);
+  const fittingKey = JSON.stringify(cartSamples.map((s) => s.inputs.filter((i) => i.kind === "connection").map(fitting)));
+  useEffect(() => {
+    if (step !== "setup" || !needs.loaded || !into.loaded) return;
+    const checkout = (repo: string) => {
+      const key = repo.toLowerCase();
+      return choices.data?.known[key]?.path ?? choices.data?.connections.flatMap((c) => c.repos).find((r) => r.path && r.repo.toLowerCase() === key)?.path;
+    };
+    setAnswers((a) => autofill(cartSamples, a, { project: projectId, workspace, connections: fitting, checkout }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, answers, cartSamples, projectId, workspace, needs.loaded, into.loaded, fittingKey, choices.data]);
 
   // Each sample on the page is added as a dry run 300 ms after its answers stop changing: it fills in
   // the preview, lists the pipeline's problems and says which answers are wrong. Nothing is made.
@@ -575,41 +596,18 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
             at={Math.min(page, pages.length - 1)}
             users={users}
             answers={answers}
-            setShared={(key, v) => setAnswers((a) => ({ ...a, shared: { ...a.shared, [key]: v } }))}
-            setOwn={(s, i, v) => setAnswers((a) => ({ ...a, own: { ...a.own, [s]: { ...a.own[s], [i]: v } } }))}
+            setShared={(key, v) => setAnswers((a) => setShared(a, key, v))}
+            setOwn={(s, i, v) => setAnswers((a) => setOwn(a, s, i, v))}
             split={!!split[splitKey]}
             setSplit={(on) => {
               setSplit((x) => ({ ...x, [splitKey]: on }));
-              // Back to one answer each: the page's own answers go, and the shared ones count again.
-              if (!on)
-                setAnswers((a) => {
-                  const own = { ...a.own };
-                  for (const id of pages[page]?.samples ?? []) {
-                    const s = cartSamples.find((x) => x.id === id);
-                    if (!s || !own[id]) continue;
-                    own[id] = Object.fromEntries(Object.entries(own[id]!).filter(([inp]) => {
-                      const i = s.inputs.find((x) => x.id === inp);
-                      return !i || !asked(i) || !pages[page]!.keys.includes(questionKey(s, i));
-                    }));
-                  }
-                  return { ...a, own };
-                });
-              // Split: each starts from the shared answer.
-              else
-                setAnswers((a) => {
-                  const own = { ...a.own };
-                  for (const id of pages[page]?.samples ?? []) {
-                    const s = cartSamples.find((x) => x.id === id);
-                    if (!s) continue;
-                    const now = answersFor(s, a);
-                    own[id] = { ...Object.fromEntries(s.inputs.filter((i) => asked(i) && pages[page]!.keys.includes(questionKey(s, i))).map((i) => [i.id, now[i.id] ?? ""])), ...own[id] };
-                  }
-                  return { ...a, own };
-                });
+              setAnswers((a) => (on ? splitAnswers : joinAnswers)(a, here, pages[page]?.keys ?? []));
             }}
             dry={dryNow}
             projectName={where}
-            workspace={project.data?.workspace}
+            workspace={workspace}
+            needs={needs}
+            choices={choices.data}
             onSetUp={() => (onClose(), nav.go("settings", { tab: "connectors" }))}
           />
         ) : (

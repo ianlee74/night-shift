@@ -34,6 +34,8 @@ export function useNeeds() {
   const fits = (i: SampleInput, c: Conn) => (i.codeHost ? isHost(c.type) : !!i.types?.includes(c.type));
   const typeName = (i: SampleInput) => (i.codeHost ? "GitHub or Azure DevOps" : (i.types ?? []).map((t) => modules.data?.types?.find((m) => m.name === t)?.title ?? t).join(" or "));
   return {
+    /** The connections and modules have answered (or failed), so `connections` and `fits` can be relied on. */
+    loaded: !!(conns.data || conns.error) && !!(modules.data || modules.error),
     connections: list,
     fits,
     typeName,
