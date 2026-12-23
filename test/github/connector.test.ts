@@ -209,11 +209,14 @@ describe("GitHub connector tools", () => {
     const { impl } = await connector();
     f.addIssue(A, 1, { labels: ["needs-triage"] });
     await impl.call("comment", { ref: `${A}#1`, body: "Spec" });
-    await impl.call("add_labels", { ref: `${A}#1`, labels: ["ai-ready"] });
+    // Its result says how to take off what it added, and only that: a label already there stays on cancel.
+    expect(await impl.call("add_labels", { ref: `${A}#1`, labels: ["ai-ready", "needs-triage"] })).toMatchObject({
+      undo: [{ tool: "remove_label", input: { ref: `${A}#1`, label: "ai-ready" }, summary: `Remove label ai-ready from ${A}#1` }],
+    });
     expect(await impl.call("remove_label", { ref: `${A}#1`, label: "needs-triage" })).toMatchObject({ removed: "needs-triage" });
     expect(await impl.call("remove_label", { ref: `${A}#1`, label: "absent" })).toMatchObject({ removed: null });
     await impl.call("close_issue", { ref: `${A}#1`, reason: "not_planned" });
-    expect(f.writes).toEqual([`comment ${A}#1`, `label+ ${A}#1 ai-ready`, `label- ${A}#1 needs-triage`, `close ${A}#1`]);
+    expect(f.writes).toEqual([`comment ${A}#1`, `label+ ${A}#1 ai-ready,needs-triage`, `label- ${A}#1 needs-triage`, `close ${A}#1`]);
     expect(f.issues.get(`${A}#1`)).toMatchObject({ state: "closed", labels: ["ai-ready"] });
   });
 

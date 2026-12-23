@@ -97,6 +97,12 @@ export class Gateway {
   /** Told when a write for a work item says how to undo it (the result's `undo`). */
   onUndo?: (workId: number, connector: string, tool: string, hints: UndoHint[]) => void;
 
+  /**
+   * Told when a write for a work item went through and nothing says how to reverse it: the tool has no
+   * `undo` or `creates`, and its result gave no `undo`. Cancel lists it as not undone.
+   */
+  onNoUndo?: (workId: number, connector: string, tool: string, input: unknown) => void;
+
   /** The item a call is for, as Night Shift took it in: connectors use it to hold back text from people outside a public repo. */
   originOf?: (workId: number) => CallOrigin | undefined;
 
@@ -251,19 +257,21 @@ ${pipeline}` : id);
     if (t.access === "write" && p.dryRun) throw new GrantError(`Dry run: ${tool} on "${connector}" would write, so it was not run`);
     const parsed = t.input ? t.input(z).parse(input ?? {}) : input;
     const r = await this.logged({ workId: p.workId, stepRun: p.stepRun, connector, tool, access: t.access, input: parsed }, () => this.instance(connector, p.pipeline).then((i) => i.call(tool, parsed, this.ctxFor(p.workId, p.worker.id))));
-    if (t.access === "write" && p.workId !== undefined && r && typeof r === "object" && "undo" in r) {
-      const { undo, ...rest } = r as { undo: unknown };
-      const hints = (Array.isArray(undo) ? undo : [undo]).filter((h): h is UndoHint => !!h && typeof (h as UndoHint).tool === "string" && typeof (h as UndoHint).summary === "string");
-      if (hints.length) {
-        try {
-          this.onUndo?.(p.workId, connector, tool, hints);
-        } catch (e) {
-          this.log(`couldn't record how to undo ${connector}.${tool}: ${(e as Error).message}`);
-        }
-      }
-      return rest;
+    if (t.access !== "write" || p.workId === undefined) return r;
+    let hints: UndoHint[] = [];
+    let rest = r;
+    if (r && typeof r === "object" && "undo" in r) {
+      const { undo, ...others } = r as { undo: unknown };
+      rest = others;
+      hints = (Array.isArray(undo) ? undo : [undo]).filter((h): h is UndoHint => !!h && typeof (h as UndoHint).tool === "string" && typeof (h as UndoHint).summary === "string");
     }
-    return r;
+    try {
+      if (hints.length) this.onUndo?.(p.workId, connector, tool, hints);
+      else if (!t.undo && !t.creates) this.onNoUndo?.(p.workId, connector, tool, parsed);
+    } catch (e) {
+      this.log(`couldn't record how to undo ${connector}.${tool}: ${(e as Error).message}`);
+    }
+    return rest;
   }
 
   /**

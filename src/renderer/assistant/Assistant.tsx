@@ -264,7 +264,7 @@ type NewEntry = DistOmit<Entry, "id">;
 type PlanLink = { role?: string; ref: string; url?: string; summary?: string; title?: string };
 type Pending =
   | { type: "run"; cmd: string; args: Record<string, unknown>; summary: string }
-  | { type: "cancel"; id: number; title: string; stage: string; trigger: unknown; pipeline: string; rerunHeld: string | null; plan: { undo: PlanLink[]; manual: PlanLink[] } };
+  | { type: "cancel"; id: number; title: string; stage: string; trigger: unknown; pipeline: string; rerunHeld: string | null; plan: { undo: PlanLink[]; manual: PlanLink[]; pipelineGone: boolean } };
 
 const SETTINGS_TABS = SETTINGS_TAB_LIST.map((t) => t.id as string);
 const SCREENS: { name: string; page: PageId; params?: Params }[] = [
@@ -1338,11 +1338,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         const { id } = t;
         const [w, plan] = await Promise.all([
           exec<{ title?: string; stage: string; trigger?: unknown; pipeline: string; heldBy?: string | null }>("work.show", { id }),
-          exec<{ undo: PlanLink[]; manual: PlanLink[] }>("work.undo-plan", { id }),
+          exec<{ undo: PlanLink[]; manual: PlanLink[]; pipelineGone?: boolean }>("work.undo-plan", { id }),
         ]);
         const blocked = cancelBlocked(w.stage);
         if (blocked) return note(`#${id} ${blocked}`, undefined, [openWork(id), { label: "Run it again", type: `/run work.run-again id=${id}` }]);
-        return setPending({ type: "cancel", id, title: w.title ?? "", stage: w.stage, trigger: w.trigger, pipeline: w.pipeline, rerunHeld: rerunHeldText(w.heldBy, w.pipeline), plan: { undo: plan?.undo ?? [], manual: plan?.manual ?? [] } });
+        return setPending({ type: "cancel", id, title: w.title ?? "", stage: w.stage, trigger: w.trigger, pipeline: w.pipeline, rerunHeld: rerunHeldText(w.heldBy, w.pipeline), plan: { undo: plan?.undo ?? [], manual: plan?.manual ?? [], pipelineGone: !!plan?.pipelineGone } });
       }
       case "run": {
         const r = parseRun(rest);
@@ -1603,6 +1603,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
                   </li>
                 ))}
               </ul>
+              {pending.plan.pipelineGone && (
+                <div className="small warn-text" data-testid="assistant-cancel-pipeline-gone">
+                  Its pipeline, {pending.pipeline}, has been deleted. What's listed here is still undone, but items other pipelines took in from things it made can't be found, so they aren't cancelled with it.
+                </div>
+              )}
               {pending.plan.undo.length > 0 && (
                 <>
                   <div className="small">These will be undone:</div>

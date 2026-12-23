@@ -369,8 +369,10 @@ shows **Let it go on**.
   pipeline the item runs anyway, since a paused pipeline lets its items finish.
 - **Cancel…:** stops every branch, ends the item and undoes what its steps wrote: closes the
   issue or pull request it opened, deletes the branch it pushed and the comments and replies it
-  posted, restores files it changed. The dialog lists what will be undone and what can't be (a
-  merged pull request, a sent email) so you can check those yourself. When it opened an issue or pull
+  posted, takes off the labels it added (not ones that were already there), restores files it
+  changed. The dialog lists what will be undone and what can't be (a merged pull request, a sent
+  email, a label it removed, any other write its tool can't reverse) so you can check those
+  yourself; the item's timeline lists them too, as **Not undone**. When it opened an issue or pull
   request that another pipeline of the project took in (an issue split into parts, say), cancelling
   it also cancels those items, each with its own undo, so it goes on down the chain: the issue is
   closed first, then its items are cancelled, and the cancel waits for their undo. Items that are
@@ -395,7 +397,12 @@ shows **Let it go on**.
   lists them with a **Revert my commits** box. Ticked, Night Shift pushes a revert commit for each
   of them (newest first, never forcing); merge commits are left alone, and a revert that conflicts
   with later commits is noted on the timeline for you to do by hand. `ns work cancel 42 --revert`
-  does the same.
+  does the same. An item whose pipeline was deleted can still be cancelled and undone (a deleted
+  pipeline's versions are kept), but the dialog and the `/cancel` card warn that its pipeline is
+  gone: without it Night Shift can't tell which project it belonged to, so items other pipelines
+  took in from what it made aren't found and cancelled with it, and the timeline says so. If the
+  version it ran on is no longer kept at all, the timeline names the steps whose own undo couldn't
+  run, for you to check by hand.
 - **Run again:** (refused while the pipeline, Night Shift or its project is paused) on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
@@ -870,7 +877,8 @@ The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** an
 **Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
-**Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
+**Delete…** (the pipeline goes; its items and their history stay in Work, and they can still be
+cancelled and undone: see **Cancel…** under [Work](#work)). In Live, a strip of totals sits under the bar (see [Live](#live)).
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
 next step, coming in level with the step's first output. Each box's header shows an icon for its kind in its top-right
@@ -1791,8 +1799,9 @@ An action leaves by `done` (Mark blocked: by `blocked` or `not blocked`). **Rule
 `created` or `similar exists`); list those under **Outputs**.
 
 What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
-a pull request closed, a comment deleted, a Slack reply or reaction removed, a Freshdesk note removed, a pushed
-branch deleted, a folder write restored). What can't be undone (a sent email) is listed.
+a pull request closed, a comment deleted, a label it added taken off, a Slack reply or reaction removed, a Freshdesk note removed, a pushed
+branch deleted, a folder write restored). What can't be undone (a sent email, a merged pull request, a
+label removed) is listed in the Cancel dialog and, after the cancel, on the timeline as **Not undone**.
 
 **Notices are actions.** To tell a channel or a person something, add an action that calls a
 `send` tool: `discord`, `email` (to the connector's fixed recipients), `slack` (its `channel`, picked from the same channel list as a Slack trigger's **Channels**, or

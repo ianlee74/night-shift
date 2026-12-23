@@ -99,7 +99,9 @@ secrets. Settings and the setup wizard both follow them.
 - **Undo:** set `undo` on the tool (`{ tool: "close_issue", input: { ref: "{{ref}}" }, summary:
   "Close issue" }`; default input `{ ref: "{{ref}}" }`), or return `undo` hints in the result (one,
   or a list oldest first). Cancelling the item runs them, newest first. The folder connector returns
-  a hint for every write. A module whose `creates.ref` and `undo.input` contain no `{{` is read the
+  a hint for every write; GitHub's `add_labels` returns one `remove_label` per label it added. A
+  write with neither (no `undo`, no `creates`, no hint in its result) is listed on the item as not
+  undone, so the owner knows to check it by hand. A module whose `creates.ref` and `undo.input` contain no `{{` is read the
   old single-brace way (`{ref}`), so modules written before file format 3 keep working.
 
 ### Messages to the owner

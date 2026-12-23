@@ -721,6 +721,7 @@ function RetryFromDialog({ w, onClose, onDone }: { w: Detail; onClose(): void; o
 function CancelDialog({ w, pipelineName, rerunHeld, onClose, onDone }: { w: Detail; pipelineName: string; /** Why Cancel and run again can't run now (a pause), or null. */ rerunHeld: string | null; onClose(): void; onDone(): void }) {
   const act = useAction();
   const plan = useCall<{
+    pipelineGone?: boolean;
     undo: { role?: string; ref: string; url?: string; summary: string }[];
     manual: { role?: string; ref: string; url?: string; title?: string }[];
     optional?: { role?: string; ref: string; url?: string; summary: string }[];
@@ -751,6 +752,11 @@ function CancelDialog({ w, pipelineName, rerunHeld, onClose, onDone }: { w: Deta
         <Loading />
       ) : (
         <>
+          {p.pipelineGone && (
+            <p className="warn-text" data-testid="cancel-pipeline-gone">
+              Its pipeline, {pipelineName}, has been deleted. What's listed here is still undone, but items other pipelines took in from things it made can't be found, so they aren't cancelled with it.
+            </p>
+          )}
           {p.undo.length > 0 && (
             <>
               <p>These will be undone:</p>

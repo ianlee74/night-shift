@@ -781,8 +781,12 @@ export default defineConnector({
           }
           case "add_labels": {
             const { repo, number } = refIn(a.ref);
+            // Only the labels it wasn't wearing come off again on cancel.
+            const had = new Set((await g.getIssue(repo, number)).labels.map((l) => l.toLowerCase()));
             await g.addLabels(repo, number, a.labels);
-            return { ref: refOf(repo, number), added: a.labels };
+            const ref = refOf(repo, number);
+            const fresh = (a.labels as string[]).filter((l) => !had.has(l.toLowerCase()));
+            return { ref, added: a.labels, undo: fresh.map((label) => ({ tool: "remove_label", input: { ref, label }, summary: `Remove label ${label} from ${ref}` })) };
           }
           case "create_label": {
             const r = repoOf(a.repo);

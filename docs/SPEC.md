@@ -342,7 +342,8 @@ question) always comes to Needs you; only a function or script that returns the 
     the branch and says so. `runUndo` is the one place internal and connector undos run (also for
     a late write, where optional undos are skipped);
   - a write whose result returns `undo` hints (the folder connector, keeping the earlier file in
-    `.night-shift/trash`);
+    `.night-shift/trash`; GitHub and Azure DevOps `add_labels`, one `remove_label` per label that
+    wasn't already on the issue or PR);
   - what a module function recorded with `ctx.created`.
 
   A link from a tool with `creates` (not the item's own origin) is marked `made`; `creates.each`
@@ -353,7 +354,16 @@ question) always comes to Needs you; only a function or script that returns the 
   For `UNDONE_GRACE_MS` (15 minutes) after such a cancel, `take` skips a ref an item of the same
   project made and undid (`undoneHere`), without marking it seen.
 
-  Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write that
+  Something with no way back (a sent email, a merged PR) is listed as "Not undone". A write tool
+  call for an item through `Gateway.call` whose tool has no `undo` or `creates` and whose result
+  gives no `undo` hint fires `onNoUndo`; the engine records it as a link with role `write`, no undo
+  and title `writeTitle(tool, input)` (no "created" event), so `undoPlan` lists it under `manual` and
+  the cancel writes "Not undone" for it. Deleting a pipeline removes only its `config` row: its
+  `graph_versions` stay, so its items' function undos still run. `undoPlan.pipelineGone` is true
+  when the item's pipeline config is gone; the Cancel dialog and the `/cancel` card then warn, and
+  `cancelMadeFrom` logs that it didn't look for items made from the ref (the project is unknown)
+  instead of cancelling none silently. When a version the item ran on has no `graph_versions` row,
+  `undoAllNow` logs an error naming the visited steps whose function undo couldn't run. A write that
   lands after the cancel is undone as soon as it's recorded. **Undo again** on the item, or `ns
   work undo-again <id>`, retries failed undo calls. In the Assistant, `/cancel [work id]` looks up
   `work.show` and `work.undo-plan`, then shows a transient choice card (not a saved action) with
