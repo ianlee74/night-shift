@@ -1005,27 +1005,194 @@ describe("kept from the stage engine", () => {
     expect(e2.store.work(w.id)!.stage).toBe("done");
   });
 
-  it("a monitor interrupted by a restart only reads, so it runs again by itself", async () => {
-    const steps = [{ id: "pr", name: "PR", kind: "monitor", connector: "repo", tool: "get_pr", input: { ref: "#1" }, everySec: 600, rules: [{ if: "result.state == 'merged'", then: "merged" }] }];
-    const t = setup({ steps: steps as never, edges: [{ from: "in", to: "pr" }] });
-    st.gate = new Promise(() => {}); // the check hangs, as if the app died during it
-    st.msgs = [msg("1", "x")];
+  const PR_CHECK = { id: "pr", name: "PR", kind: "monitor", connector: "repo", tool: "get_pr", input: { ref: "#1" }, everySec: 600, rules: [{ if: "result.state == 'merged'", then: "merged" }] };
+  const MONITOR = {
+    steps: [PR_CHECK] as never,
+    edges: [{ from: "in", to: "pr" }],
+  };
+
+  /** Ticks `engine` until its steps have started; with `st.gate` set, they stay running. */
+  const startSteps = async (engine: Engine) => {
     for (let i = 0; i < 3; i++) {
-      t.e.tick();
+      engine.tick();
       await new Promise((r) => setTimeout(r, 10));
     }
+  };
+  const run = async (engine: Engine) => {
+    for (let i = 0; i < 5; i++) {
+      engine.tick();
+      await engine.idle();
+    }
+  };
+  const restarts = (t: ReturnType<typeof setup>) => t.s.timeline(t.item().id).filter((x) => x.kind === "restart").map((x) => x.text);
+
+  it("a monitor interrupted by a restart checks again with no question", async () => {
+    const t = setup(MONITOR);
+    st.gate = new Promise(() => {}); // the check hangs, as if the app died during it
+    st.msgs = [msg("1", "x")];
+    await startSteps(t.e);
     expect(t.e.runs.runningBranches()).toHaveLength(1);
     st.gate = null;
     const e2 = t.reopen();
     e2.recover();
     const id = t.item().id;
     expect(e2.store.listNeeds({ open: true, workId: id })).toHaveLength(0);
+    expect(e2.runs.branches(id)[0]).toMatchObject({ status: "ready", attempts: 0 });
+    expect(restarts(t)).toEqual(["Night Shift restarted while PR was running; it runs again."]);
     st.prState = "merged";
-    for (let i = 0; i < 3; i++) {
-      e2.tick();
-      await e2.idle();
-    }
+    await run(e2);
     expect(e2.store.work(id)!.stage).toBe("done");
+  });
+
+  it("records whether an action's tool only reads, and reruns it only then", async () => {
+    for (const [tool, access] of [["get_pr", "read"], ["create_issue", "write"]] as const) {
+      const t = setup({ steps: [{ id: "a", name: "Act", kind: "action", connector: "repo", tool, input: tool === "get_pr" ? { ref: "#1" } : { title: "x" } }] as never, edges: [{ from: "in", to: "a" }] });
+      st.gate = new Promise(() => {});
+      st.msgs = [msg("1", "x")];
+      await startSteps(t.e);
+      st.gate = null;
+      const id = t.item().id;
+      expect(JSON.parse(t.e.runs.stepRuns(id)[0]!.input!).access).toBe(access);
+      const e2 = t.reopen();
+      e2.recover();
+      expect(e2.store.listNeeds({ open: true, workId: id })).toHaveLength(access === "read" ? 0 : 1);
+    }
+  });
+
+  it("asks about a reading action whose step run doesn't say so", async () => {
+    const t = setup({ steps: [{ id: "a", name: "Act", kind: "action", connector: "repo", tool: "get_pr", input: { ref: "#1" } }] as never, edges: [{ from: "in", to: "a" }] });
+    st.gate = new Promise(() => {});
+    st.msgs = [msg("1", "x")];
+    await startSteps(t.e);
+    st.gate = null;
+    t.db.prepare("UPDATE step_runs SET input = '{}'").run();
+    const e2 = t.reopen();
+    e2.recover();
+    expect(e2.store.listNeeds({ open: true, workId: t.item().id })).toHaveLength(1);
+  });
+
+  /** An item whose branch is marked running at `step`, as if the app stopped during it. */
+  const cutOff = async (step: Record<string, unknown>) => {
+    const t = setup({ steps: [{ id: "a", name: "Act", pauseBefore: true, ...step }] as never, edges: [{ from: "in", to: "a" }] });
+    st.msgs = [msg("1", "x")];
+    await run(t.e);
+    const w = t.item();
+    const b = t.e.runs.branches(w.id)[0]!;
+    t.e.runs.setBranch(b.id, { status: "running", token: "gone" });
+    t.e.runs.startStep({ workId: w.id, branchId: b.id, pipeline: w.pipeline, step: "a", kind: String(step.kind), attempt: 1, version: w.graph_version, input: {} });
+    t.e.recover();
+    return { t, id: w.id };
+  };
+
+  it("runs the functions that are safe to repeat again, and asks about the others", async () => {
+    for (const fn of ["open-prs", "mark-blocked", "react-to-source", "project-log", "cancel-items-for-ref"]) {
+      const { t, id } = await cutOff({ kind: "action", function: fn });
+      expect(t.s.listNeeds({ open: true, workId: id }), fn).toHaveLength(0);
+      expect(t.e.runs.branches(id)[0]!.status, fn).toBe("ready");
+    }
+    for (const fn of ["reply-to-source", "git-push", "close-prs", "labeler"]) {
+      const { t, id } = await cutOff({ kind: "action", function: fn });
+      const [n] = t.s.listNeeds({ open: true, workId: id });
+      expect(n?.question, fn).toMatch(/may or may not have happened/);
+    }
+  });
+
+  it("leaves waiting, paused and asking branches as they are", async () => {
+    const t = setup({ ...MONITOR, steps: [{ ...PR_CHECK, pauseBefore: true }] as never });
+    st.msgs = [msg("1", "x"), msg("2", "x"), msg("3", "x")];
+    await run(t.e);
+    const all = t.s.listWork({ limit: 10 }).map((w) => t.e.runs.branches(w.id)[0]!);
+    t.e.runs.setBranch(all[0]!.id, { status: "ready", not_before: t.clock.now + 60_000 });
+    t.e.runs.setBranch(all[1]!.id, { status: "paused" });
+    t.e.runs.setBranch(all[2]!.id, { status: "needs_you" });
+    const before = all.map((b) => t.e.runs.branch(b.id));
+    const e2 = t.reopen();
+    e2.recover();
+    expect(all.map((b) => e2.runs.branch(b.id))).toEqual(before);
+  });
+
+  /** Starts the hanging monitor on `engine`, stops it (a crash unless `clean`), and returns the next engine. */
+  const interrupt = async (t: ReturnType<typeof setup>, engine: Engine, clean = false) => {
+    st.gate = new Promise(() => {});
+    await startSteps(engine);
+    expect(engine.runs.runningBranches()).toHaveLength(1);
+    if (clean) await engine.shutdown(0);
+    st.gate = null;
+    const next = t.reopen();
+    next.recover();
+    return next;
+  };
+  const open = (t: ReturnType<typeof setup>) => t.s.listNeeds({ open: true, workId: t.item().id });
+
+  it("asks at the third crash in a row during a step, and Retry starts the count again", async () => {
+    const t = setup(MONITOR);
+    st.msgs = [msg("1", "x")];
+    let e = await interrupt(t, t.e);
+    e = await interrupt(t, e);
+    expect(open(t)).toHaveLength(0);
+    e = await interrupt(t, e);
+    expect(open(t).map((n) => n.question)).toEqual(["Night Shift stopped unexpectedly 3 times in a row while PR was running, so it wasn't started again. Retry to run it again or Stop branch."]);
+    e.answer(open(t)[0]!.id, { choice: "Retry" });
+    e = await interrupt(t, e);
+    e = await interrupt(t, e);
+    expect(open(t)).toHaveLength(0);
+  });
+
+  it("doesn't count a quit, and a finished check in between starts the count again", async () => {
+    const t = setup(MONITOR);
+    st.msgs = [msg("1", "x")];
+    let e = await interrupt(t, t.e);
+    e = await interrupt(t, e, true);
+    e = await interrupt(t, e);
+    expect(open(t)).toHaveLength(0); // two crashes and a quit
+    await run(e); // the check finishes: the pull request is still open
+    t.clock.now += 601_000;
+    e = await interrupt(t, e);
+    e = await interrupt(t, e);
+    expect(open(t)).toHaveLength(0);
+  });
+
+  it("notes whether a step run was closed by a quit or cut off", async () => {
+    const t = setup(MONITOR);
+    st.msgs = [msg("1", "x")];
+    const e = await interrupt(t, t.e, true);
+    await interrupt(t, e);
+    expect(t.e.runs.stepRuns(t.item().id).map((r) => [r.status, r.error])).toEqual([
+      ["stopped", "Night Shift was closed while this step ran."],
+      ["stopped", "Night Shift stopped while this step ran."],
+    ]);
+  });
+
+  it("doesn't run a stopped pipeline's interrupted step until the pipeline starts", async () => {
+    const t = setup(MONITOR);
+    st.msgs = [msg("1", "x")];
+    st.gate = new Promise(() => {});
+    await startSteps(t.e);
+    st.gate = null;
+    const running = (on: boolean) => t.s.putConfig("pipeline", { ...t.s.getConfig("pipeline", "p")!, running: on });
+    running(false);
+    const e2 = t.reopen();
+    e2.recover();
+    await run(e2);
+    expect(t.e.runs.stepRuns(t.item().id)).toHaveLength(1);
+    running(true);
+    await run(e2);
+    expect(t.e.runs.stepRuns(t.item().id)).toHaveLength(2);
+  });
+
+  it("never repeats an approved write that was running", async () => {
+    const t = setup({ steps: [{ id: "lab", name: "Label", kind: "action", function: "labeler", outputs: ["labeled", "skipped"] }] as never, edges: [{ from: "in", to: "lab" }] });
+    st.msgs = [msg("1", "x")];
+    await run(t.e);
+    st.gate = new Promise(() => {});
+    void t.e.approve(t.s.listNeeds({ open: true })[0]!.id).catch(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    st.gate = null;
+    const e2 = t.reopen();
+    e2.recover();
+    await run(e2);
+    expect(t.db.prepare("SELECT status FROM actions").all()).toEqual([{ status: "failed" }]);
+    expect(st.issues).toHaveLength(0);
   });
 
   it("ignores a step's late result after the item was cancelled", async () => {

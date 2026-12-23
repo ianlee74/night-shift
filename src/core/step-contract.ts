@@ -10,7 +10,7 @@ import { BUILT_IN_FUNCTIONS } from "./validate.js";
 export interface StepContract {
   /** Whether it can change something outside Night Shift's own records. */
   writes: boolean;
-  /** Night Shift stopped while it ran. `rerun`: it runs again by itself. `ask`: it may have done something, so you're asked. */
+  /** Night Shift stopped while it ran. `rerun`: it carries on by itself (a build resumes its session). `ask`: it may have done something twice, so you're asked. */
   restart: "rerun" | "ask";
   /** Another branch into its Join failed while it ran. `abort`: it's stopped now. `finish`: its write is let finish and recorded, and it goes no further. */
   stopped: "abort" | "finish";
@@ -20,7 +20,7 @@ export interface StepContract {
 
 export const STEP_CONTRACT = {
   decision: { writes: false, restart: "rerun", stopped: "abort", limit: "engine" },
-  build: { writes: true, restart: "ask", stopped: "abort", limit: "provider" },
+  build: { writes: true, restart: "rerun", stopped: "abort", limit: "provider" },
   action: { writes: true, restart: "ask", stopped: "finish", limit: "engine" },
   monitor: { writes: false, restart: "rerun", stopped: "abort", limit: "engine" },
   ask: { writes: false, restart: "rerun", stopped: "abort", limit: "none" },
@@ -28,18 +28,21 @@ export const STEP_CONTRACT = {
   wait: { writes: false, restart: "rerun", stopped: "abort", limit: "none" },
 } as const satisfies Record<StepKind, StepContract>;
 
-/** Built-in functions: whether running one again after it got part-way is harmless. */
+/**
+ * Built-in functions. `repeatable`: a call in it that got no answer may be made again. `restart`: whether
+ * the whole step may run again by itself after Night Shift stopped in the middle of it.
+ */
 export const FUNCTION_CONTRACT = {
-  "reply-to-source": { repeatable: false },
-  "react-to-source": { repeatable: true },
-  "git-push": { repeatable: true },
-  "open-prs": { repeatable: true },
-  "watch-prs": { repeatable: true },
-  "close-prs": { repeatable: true },
-  "mark-blocked": { repeatable: true },
-  "project-log": { repeatable: false },
-  "cancel-items-for-ref": { repeatable: true },
-} as const satisfies Record<keyof typeof BUILT_IN_FUNCTIONS, { repeatable: boolean }>;
+  "reply-to-source": { repeatable: false, restart: "ask" },
+  "react-to-source": { repeatable: true, restart: "rerun" },
+  "git-push": { repeatable: true, restart: "ask" },
+  "open-prs": { repeatable: true, restart: "rerun" },
+  "watch-prs": { repeatable: true, restart: "rerun" },
+  "close-prs": { repeatable: true, restart: "ask" },
+  "mark-blocked": { repeatable: true, restart: "rerun" },
+  "project-log": { repeatable: false, restart: "rerun" },
+  "cancel-items-for-ref": { repeatable: true, restart: "rerun" },
+} as const satisfies Record<keyof typeof BUILT_IN_FUNCTIONS, { repeatable: boolean; restart: StepContract["restart"] }>;
 
 /** The longest a step with the engine's limit may run. Well past any connection's own limits: it only catches a hang. */
 export const STEP_LIMIT_MS = 2 * 3_600_000;
@@ -47,7 +50,8 @@ export const STEP_LIMIT_MS = 2 * 3_600_000;
 export function contractOf(s: Pick<Step, "kind" | "function">): StepContract {
   const c: StepContract = STEP_CONTRACT[s.kind];
   // A module's monitor function runs its own code, which may do more than read.
-  if (s.kind === "monitor" && s.function && !(s.function in BUILT_IN_FUNCTIONS)) return { ...c, writes: true, restart: "ask" };
+  if (s.kind === "monitor" && s.function && !(s.function in BUILT_IN_FUNCTIONS)) return { ...c, writes: true };
+  if (s.function && s.function in FUNCTION_CONTRACT) return { ...c, restart: FUNCTION_CONTRACT[s.function as keyof typeof FUNCTION_CONTRACT].restart };
   return c;
 }
 

@@ -3,16 +3,17 @@ import type { UsageBy, UsageSummary } from "../../../shared/ui";
 import { Empty, Err, Loading } from "../../components";
 import { cls, csv, download, money, tokens, useCall, useNav, useProject } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
-import { CellTrend, Chart, DAY, RangeBar, Stat, isoDay, rangeOf, type Range } from "./shared";
+import { ProviderChart } from "./ProviderReport";
+import { CellTrend, Chart, DAY, RangeBar, Stat, isoDay, rangeOf, type Range, type RangeState } from "./shared";
 import "./spend.css";
 
 /**
  * Spend → Summary: cost and tokens over a range, compared with the range before it; cost over time
- * stacked by pipeline or model; a breakdown table; where each budget stands; CSV export. A "run"
- * is one AI call.
+ * stacked by pipeline or model, and beside it by AI provider; a breakdown table; where each budget
+ * stands; CSV export. A "run" is one AI call.
  */
 
-export function Summary({ onCalls }: { onCalls?(): void }) {
+export function Summary({ onCalls, onProviders }: { onCalls?(): void; onProviders?(r: RangeState): void }) {
   const [range, setRange] = useState<Range>("7d");
   const [custom, setCustom] = useState(() => ({ from: isoDay(Date.now() - 13 * DAY), to: isoDay(Date.now()) }));
   const [compare, setCompare] = useState(true);
@@ -22,7 +23,7 @@ export function Summary({ onCalls }: { onCalls?(): void }) {
   const [now, setNow] = useState(() => Date.now());
   const { from, to } = useMemo(() => rangeOf(range, custom, now), [range, custom, now]);
   const project = useProject();
-  const args = { from, to, by, stack, compare: compare ? "previous" : null, tzOffsetMin: -new Date().getTimezoneOffset(), project: project.id ?? undefined };
+  const args = { from, to, by, stack, providers: true, compare: compare ? "previous" : null, tzOffsetMin: -new Date().getTimezoneOffset(), project: project.id ?? undefined };
   const u = useCall<UsageSummary>("usage.summary", args, ["config.changed", "app.ready"]);
 
   const exportCsv = () => {
@@ -40,13 +41,13 @@ export function Summary({ onCalls }: { onCalls?(): void }) {
     <div className="stack spend">
       <RangeBar range={range} setRange={setRange} custom={custom} setCustom={setCustom} compare={compare} setCompare={setCompare} refresh={() => setNow(Date.now())} onExport={exportCsv} canExport={!!u.data} />
       <Err error={u.error} />
-      {!u.data ? <Loading /> : <Body d={u.data} stack={stack} setStack={setStack} by={by} setBy={setBy} onCalls={onCalls} />}
+      {!u.data ? <Loading /> : <Body d={u.data} stack={stack} setStack={setStack} by={by} setBy={setBy} onCalls={onCalls} onProviders={onProviders && (() => onProviders({ range, custom, compare, now }))} />}
       <Budgets />
     </div>
   );
 }
 
-function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; stack: "pipeline" | "model"; setStack(v: "pipeline" | "model"): void; by: UsageBy; setBy(v: UsageBy): void; onCalls?(): void }) {
+function Body({ d, stack, setStack, by, setBy, onCalls, onProviders }: { d: UsageSummary; stack: "pipeline" | "model"; setStack(v: "pipeline" | "model"): void; by: UsageBy; setBy(v: UsageBy): void; onCalls?(): void; onProviders?(): void }) {
   // Spend by project is offered once there are projects to compare (not while showing just one).
   const scope = useProject();
   const projects = scope.projects.length > 0 && (!scope.id || by === "project");
@@ -63,20 +64,23 @@ function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; sta
         <Stat label="Per completed item" value={t.costPerCompleted === null ? "—" : money(t.costPerCompleted)} cur={t.costPerCompleted ?? undefined} prev={c?.costPerCompleted ?? undefined} lowerIsBetter note={`${t.completed} completed`} />
       </div>
 
-      <section className="card">
-        <div className="row">
-          <h2 style={{ margin: 0 }}>Cost over time</h2>
-          <span className="grow" />
-          <label className="small">
-            Stack by{" "}
-            <select value={stack} onChange={(e) => setStack(e.target.value as "pipeline" | "model")}>
-              <option value="pipeline">pipeline</option>
-              <option value="model">model</option>
-            </select>
-          </label>
-        </div>
-        <Chart s={d.series} pipelines={stack === "pipeline"} format={(v, digits) => money(v, digits)} aria="Cost over time" empty="No cost recorded in this range." />
-      </section>
+      <div className="spend-charts">
+        <section className="card">
+          <div className="row">
+            <h2 style={{ margin: 0 }}>Cost over time</h2>
+            <span className="grow" />
+            <label className="small">
+              Stack by{" "}
+              <select value={stack} onChange={(e) => setStack(e.target.value as "pipeline" | "model")}>
+                <option value="pipeline">pipeline</option>
+                <option value="model">model</option>
+              </select>
+            </label>
+          </div>
+          <Chart s={d.series} pipelines={stack === "pipeline"} format={(v, digits) => money(v, digits)} aria="Cost over time" empty="No cost recorded in this range." />
+        </section>
+        {d.providers && <ProviderChart report={d.providers} onSee={onProviders} />}
+      </div>
 
       <section className="card">
         <div className="row">
@@ -112,7 +116,7 @@ function Body({ d, stack, setStack, by, setBy, onCalls }: { d: UsageSummary; sta
               {d.breakdown.map((b) => (
                 <tr key={b.key}>
                   <td className="key">
-                    {b.key || <span className="dim">(none)</span>}
+                    {(b.label ?? b.key) || <span className="dim">(none)</span>}
                     {by === "pipeline" && <ProjectTag pipeline={b.key} />}
                   </td>
                   <td className="num">

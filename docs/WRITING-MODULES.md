@@ -297,9 +297,9 @@ throw your own. When you call a service yourself, an error that carries its `cod
 ### The rules a function lives by
 
 - **Steps can run more than once.** A step reruns after a restart, a retry or an answer. Wrap
-  writes and expensive calls in `ctx.once(key, fn)` so they happen once per item. (An
-  action or build step, or a monitor on a module function, that was running when Night Shift stopped
-  isn't rerun on its own: you're asked to Retry or stop it.)
+  writes and expensive calls in `ctx.once(key, fn)` so they happen once per item. (When Night Shift
+  stopped while a module function ran, a Decide or monitor step runs it again by itself; on an
+  action step you're asked to Retry or stop it.)
 - **Stop when asked.** `ctx.signal` is aborted when the step is stopped: pass it to what you wait on.
   A step that runs for 2 hours is ended.
 - **Never call an AI yourself.** Use `ctx.ai.ask` and `ctx.ai.decide`. The step's `model` setting

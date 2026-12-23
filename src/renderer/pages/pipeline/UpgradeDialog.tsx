@@ -3,10 +3,12 @@ import { Err, Field, Modal } from "../../components";
 import { call, useAction } from "../../lib";
 import { lineDiff } from "../../../shared/diff";
 import type { SampleInput } from "../../../shared/samples";
+import type { UpgradeChoice, UpgradePick } from "../../../shared/upgrade";
 import type { Problem } from "./types";
 import { arranged, Preview } from "./preview";
 import { diffPipelines, pipelineOf, type Mark } from "./upgrade-diff";
 import { trimDiff, upgradedText } from "./sample-update";
+import { UpgradeReview } from "./UpgradeReview";
 
 /** What pipeline.upgrade's dry run says about one pipeline. */
 export interface UpgradePlan {
@@ -17,6 +19,12 @@ export interface UpgradePlan {
   from: number;
   to: number;
   edited: boolean;
+  /** False: it isn't known what the owner changed, so every difference is a choice. */
+  baseKnown: boolean;
+  /** What the owner changed since: each to keep, or give up for the sample's. */
+  choices: UpgradeChoice[];
+  /** What can't be kept, in words. */
+  notes: string[];
   before: string;
   after: string;
   answerErrors: Record<string, string>;
@@ -40,23 +48,24 @@ interface Props {
 
 /**
  * Upgrade to the sample's latest version: the changes (drawn before and after, listed in words, and the
- * YAML difference one click away), what has to be
- * answered, the problems it would have, then Upgrade. The dry run is run again whenever an answer changes.
+ * YAML difference one click away), the owner's own changes to keep or give up one at a time, what has to be
+ * answered, the problems it would have, then Upgrade. The dry run is run again whenever an answer or a pick changes.
  */
 export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Props) {
   const [extra, setExtra] = useState<Record<string, Record<string, string>>>({});
+  const [picks, setPicks] = useState<Record<string, Record<string, UpgradePick>>>({});
   const [plans, setPlans] = useState<UpgradePlan[] | null>(null);
   const [tab, setTab] = useState(0);
   const act = useAction();
   const [error, setError] = useState<string | null>(null);
-  const key = JSON.stringify([ids, extra]);
+  const key = JSON.stringify([ids, extra, picks]);
 
   useEffect(() => {
     let live = true;
     setError(null);
     const t = setTimeout(
       () =>
-        call<{ pipelines: UpgradePlan[] }>("pipeline.upgrade", { ids, answers: extra, dryRun: true }).then(
+        call<{ pipelines: UpgradePlan[] }>("pipeline.upgrade", { ids, answers: extra, choices: picks, dryRun: true }).then(
           (r) => live && setPlans(r.pipelines),
           (e) => live && setError((e as Error).message),
         ),
@@ -70,6 +79,8 @@ export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Prop
   }, [key]);
 
   const wrong = plans?.some((p) => Object.keys(p.answerErrors).length > 0) ?? true;
+  const undecided = (p: UpgradePlan) => p.choices.filter((c) => !picks[p.id]?.[c.id]).length;
+  const open = plans?.reduce((n, p) => n + undecided(p), 0) ?? 0;
   const set = ids.length > 1;
   const cur = plans?.[Math.min(tab, (plans?.length ?? 1) - 1)];
   const errors = plans?.reduce((n, p) => n + p.problems.filter((x) => x.level === "error").length, 0) ?? 0;
@@ -77,7 +88,7 @@ export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Prop
 
   const apply = () =>
     void act
-      .run(() => call<{ pipelines: { id: string; stopped: boolean; paused?: boolean }[] }>("pipeline.upgrade", { ids, answers: extra }))
+      .run(() => call<{ pipelines: { id: string; stopped: boolean; paused?: boolean }[] }>("pipeline.upgrade", { ids, answers: extra, choices: picks }))
       .then((r) => r && onDone(upgradedText(r.pipelines.length, r.pipelines.filter((x) => x.stopped).length, r.pipelines.filter((x) => x.paused).length)));
 
   return (
@@ -95,7 +106,7 @@ export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Prop
             {plans.map((p, i) => (
               <button key={p.id} role="tab" aria-selected={i === tab} className={i === tab ? "small primary" : "small"} onClick={() => setTab(i)}>
                 {p.name}
-                {Object.keys(p.answerErrors).length > 0 ? " •" : ""}
+                {Object.keys(p.answerErrors).length > 0 || undecided(p) > 0 ? " •" : ""}
               </button>
             ))}
           </div>
@@ -106,6 +117,8 @@ export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Prop
             p={cur}
             extra={extra[cur.id] ?? {}}
             setAnswer={(k, v) => setExtra((e) => ({ ...e, [cur.id]: { ...e[cur.id], [k]: v } }))}
+            picks={picks[cur.id] ?? {}}
+            onPick={(add) => setPicks((x) => ({ ...x, [cur.id]: { ...x[cur.id], ...add } }))}
           />
         )}
         <Err error={act.error} />
@@ -119,8 +132,8 @@ export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Prop
           <button onClick={onClose}>Cancel</button>
           <button
             className="primary"
-            disabled={!plans || wrong || act.busy}
-            title={wrong ? "Answer the questions first" : errors ? "It will be saved with these problems; a running pipeline is stopped." : ""}
+            disabled={!plans || wrong || open > 0 || act.busy}
+            title={wrong ? "Answer the questions first" : open ? `Decide on your changes first (${open} left)` : errors ? "It will be saved with these problems; a running pipeline is stopped." : ""}
             onClick={apply}
             data-testid="upgrade-apply"
           >
@@ -132,15 +145,10 @@ export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Prop
   );
 }
 
-function Plan({ p, extra, setAnswer }: { p: UpgradePlan; extra: Record<string, string>; setAnswer(k: string, v: string): void }) {
+function Plan({ p, extra, setAnswer, picks, onPick }: { p: UpgradePlan; extra: Record<string, string>; setAnswer(k: string, v: string): void; picks: Record<string, UpgradePick>; onPick(add: Record<string, UpgradePick>): void }) {
   const errors = p.problems.filter((x) => x.level === "error");
   return (
     <div className="stack">
-      {p.edited && (
-        <p className="np-warn" data-testid="upgrade-edited">
-          ⚠ You've changed this pipeline since it was made from the sample. Upgrading replaces your changes with the sample's. They stay in Versions…, where you can restore them. To keep both, use New from latest instead.
-        </p>
-      )}
       <p className="small">
         It keeps its name, project and connections. Afterwards it is marked Not reviewed. If it is running, it is paused until you press Mark reviewed, which resumes it: it takes in nothing new meanwhile, and items already in it finish on the version they started with. If you had paused it yourself, it stays paused.
       </p>
@@ -166,6 +174,14 @@ function Plan({ p, extra, setAnswer }: { p: UpgradePlan; extra: Record<string, s
             ))}
           </ul>
         </section>
+      )}
+      {p.choices.length > 0 && <UpgradeReview choices={p.choices} baseKnown={p.baseKnown} picks={picks} onPick={onPick} />}
+      {p.notes.length > 0 && (
+        <ul className="np-warn" data-testid="upgrade-notes">
+          {p.notes.map((x) => (
+            <li key={x}>{x}</li>
+          ))}
+        </ul>
       )}
       <Changes p={p} />
       {p.problems.length > 0 && (

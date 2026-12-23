@@ -277,15 +277,23 @@ question) always comes to Needs you; only a function or script that returns the 
   holds that token, so a late result after a cancel, retry or restart changes nothing.
 - **The step standard:** [STEP-STANDARD.md](STEP-STANDARD.md) has the rules every step meets.
   `STEP_CONTRACT` (`step-contract.ts`) declares per kind whether it writes, what a restart and a failed
-  sibling do to it, and what limits it; `recover`, `stopOthers` and `execute` read it.
-- **Restarts:** a Decide step or a monitor that was running runs again. An action, a build or a
-  monitor on a module function that was running is never rerun on its own (it may already have written, or left half a
-  change in its worktree): it asks you to Retry or Stop branch, and Retry of a build resumes its
-  session.
+  sibling do to it, and what limits it; `recoverSteps`, `stopOthers` and `execute` read it.
+- **Restarts:** `recover()` makes each `running` branch `ready` again, so the tick starts it under
+  the usual stops, pauses, budgets, holds and limits; `attempts` don't change. An agent build
+  resumes its session; other steps start again. An action runs again only if its function's row in
+  `FUNCTION_CONTRACT` says so (`open-prs`, `mark-blocked`, `react-to-source`, `project-log`,
+  `cancel-items-for-ref`), or its tool was `read` when it ran (saved as `access` in the step run's input; missing means no). Any
+  other action asks Retry or Stop branch. An `ai.run` record that is `done` for the very step run
+  that was interrupted goes back to `running`, so the result is given again. `shutdown()` notes open
+  step runs as closed on purpose; runs without the note are crashes, counted per branch in item
+  state `$restarts`, and the third in a row during a step asks, whatever its kind. A step without a
+  worktree first has leftover processes in its own workspace folder stopped. Approved writes that
+  were `executing` are marked failed and never repeated.
 - **Held before it starts:** a build whose run is held at routing (every account paused, signed out
-  or over budget) leaves its saved session record as it was, so when the hold ends it starts (or
-  resumes) exactly as it was going to. A resume of a session the provider can't find starts it
-  fresh with the step's own prompt (`freshPrompt`), never the resume nudge alone.
+  or over budget) leaves its saved session record, Retry from… marker and notes count as they were,
+  so when the hold ends it starts (or resumes) exactly as it was going to. A resume of a session the
+  provider can't find starts it fresh with the step's own prompt and any pending message
+  (`freshPrompt`), never the resume nudge alone.
 - **Retries:** each failure waits `retries[i]` seconds (the step's, else the pipeline's; default
   60, then 600) and runs again; after the last, the item takes the step's `error` output, with the
   reason in `{{error}}`.
@@ -797,8 +805,11 @@ also gets the one its provider's Default model / Model for questions / Default i
   environment. Logs show only the variable names. A worktree's setup command runs once, before
   the agent, with the same environment.
 - **Sessions:** a build's session id is saved before the run starts. After a restart or retry,
-  Night Shift resumes the same session (`--resume`; after a restart, once you answer Retry); when the build is reached again (a rework),
-  it resumes with your `{{feedback}}`. Transcripts are appended under `<home>/transcripts/`.
+  Night Shift resumes the same session (`--resume`; after a restart, by itself); when the build is reached again (a rework),
+  it resumes with your `{{feedback}}`. A message other than the step's own prompt (rework feedback,
+  a Retry from… note, the answer to "made no change") is saved with the session record (`pending`)
+  until a run is done, and sent again when an unfinished session resumes. Transcripts are appended
+  under `<home>/transcripts/`.
 - **Usage limits (display only):**
   - TypeSafe credit: the `typesafe` provider's `status()` reads `credits_remaining_usd` from its
     balance endpoint (`TYPESAFE_CREDIT_PATH`, unconfirmed) and returns a `credit` `LimitWindow` in
@@ -895,10 +906,22 @@ without an origin, a recognized sample at version 2 or more (`upgrade: false`); 
 stores the version in the setting `samples.dismissedUpdates`. `pipeline.upgrade` (`planUpgrade`) refills
 the sample from the stored answers plus the owner's (`fillSample` with `keep`: the pipeline keeps its id,
 the sample's own connections keep theirs), merges it into the pipeline (id, name, project and running are
-kept; the rest is the sample's), and saves all the pipelines asked for in one transaction as a build with
-source `upgrade`, Not reviewed. A dry run returns the before and after YAML, `edited` (the graph differs
-from the newest import or upgrade build at the same version), the questions to answer and the problems;
-`example.add --from` is New from latest. Tests: `sample-versions`, `sample-origin`, `sample-upgrade`,
+kept), and saves all the pipelines asked for in one transaction as a build with
+source `upgrade`, Not reviewed. The merge is three-way (`mergeUpgrade`, `src/core/upgrade-merge.ts`, pure):
+the untouched sample the pipeline was made from, the pipeline now, and the new version. What only the sample
+changed is taken. Each place the owner changed is an `UpgradeChoice` (`src/shared/upgrade.ts`): one per box
+setting, per entry of `tools`, `skills` and `grants`, per rewired output, and per connected set of added or
+removed boxes with their lines. Positions and descriptions don't count. `choices` (`{pipelineId: {choiceId or
+all: "mine" | "sample"}}`) answers them; a dry run draws an open one as kept, and an apply with one open saves
+nothing. The untouched sample is kept in `graph_versions.sample_base` on each build made from a sample (the
+build itself can hold kept edits, so it can't be the base of the next upgrade): NULL is a build from before,
+which is its own base; `''` is a file import, whose base isn't known, so every difference is a choice
+(`baseKnown: false`). A copy takes its original's base. A dry run returns the before and after YAML, the
+`choices`, `notes` (lines that can't be kept), `edited` (there are choices), the questions to answer and the
+problems;
+`example.add --from` is New from latest. A new pipeline never gets the id of a deleted one (`pipelineTaken`: an id with
+version history is taken), since the deleted one's items are still under it; `pipeline.import` refuses such an id
+in another project while it has unfinished items. An upgrade keeps the pipeline's project. Tests: `sample-versions`, `sample-origin`, `sample-upgrade`, `upgrade-merge`,
 `sample-update-notice`.
 `example.list` returns each sample's `codeHost` (`SampleCodeHostNeed[]`: `kind`, `name`, `connection`,
 `description`, `usedBy`, `setting?`), worked out once per sample by `sampleRequirements`
@@ -1346,14 +1369,15 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   cost and run time, each with a trend arrow (`RunStore.versionTrend`: the current build's average per finished non-test item against the newest earlier build that has finished items; ▼ green / ▲ red, none under 1% or on a first build; `trendOf` in `shared/trend.ts`). On Spend, `usage.summary` and `api.usage` breakdown rows carry `prev` (the same key in the comparison range, null when absent) while compare is on, and tiles colour their delta when lower is better. A row opens the pipeline's canvas.
 - **Work:** every item across pipelines, with search and filters, and Needs you. An item's page
   shows its fields, branches, step runs and timeline, and the Ask me card. Its header has a summary card (Stage, Cost, Run time, and Attempt when retrying) and a step bar of run time per step; Steps lists runs one per line with running totals, folding back-to-back repeats. The sums are pure helpers in `pages/work/totals.ts` (`itemCost` also feeds the AI calls tab; run time follows the ledger's `runMs` rule). `work.list` returns `ref` (an `ItemRef` from `shared/reference.ts`: `label`, `full`, `url`; null when the source has no number) and `needs.list` returns `workRef`. `work.list` and `work.ledger` take a `ref` filter, run in `Store.listWork` over the origin ref, the release tag and every link's ref (exact; a digits value matches a `#N` or `!N` suffix), so a `ref:` search on the Work page reaches past the loaded rows. Both also take `project` (its pipelines via `workScope` in `reports.ts` → `Store.listWork({ pipelines })`; a project with no pipelines returns nothing, and a `pipeline` outside the project returns nothing) and, for `work.ledger`, `active`. The Work page pages with a growing limit: `work.list`/`work.ledger` with `limit: shown + 1` (`PAGE` = 25, `pages/work/paging.ts`; the extra row says whether there is more). A sentinel below the list is watched by an `IntersectionObserver` (root `.main`, 300px margin); `wantMore`/`nextShown` grow `shown` by `PAGE`, re-checked after every load so a page can't be requested twice. The All chip has no count, and the count beside the search reads "N shown". Plus an `active: true, limit: 500` pair merged in by `mergeRows` so old active items stay under the Active, Running and Waiting chips. Opened plainly (page `work`, no params) it starts on the Needs you chip if any open need is in scope (project and pipeline), else All. This is decided once, when `needs.list` first answers (`pages/work/chips.ts`).
-- **Pipelines:** the canvas (`pipeline.live`), with **Live** (a strip of whole-pipeline totals under the top bar: `pipeline.live` returns `summary` from `RunStore.liveSummary`, counts of items not branches: active, running, waiting, needs you, done and failed in the last 24 hours; each count links to Work or Needs you; counts per step, with the items behind each count on hover: `pipeline.live` returns `items` beside `live`; items per line,
+- **Pipelines:** the canvas (`pipeline.live`), whose top bar names the pipeline's own project (the
+  draft's while editing; `pipelineProjectLabel` in `project-avatar.tsx`), with **Live** (a strip of whole-pipeline totals under the top bar: `pipeline.live` returns `summary` from `RunStore.liveSummary`, counts of items not branches: active, running, waiting, needs you, done and failed in the last 24 hours; each count links to Work or Needs you; counts per step, with the items behind each count on hover: `pipeline.live` returns `items` beside `live`; items per line,
   time and cost per step) and **Edit** (add steps from the Add panel on the left of the canvas, by click or by dragging a kind onto the canvas; draw lines, select several boxes (Shift/Ctrl/⌘-click, Shift-drag a rectangle) and drag them or a sub-pipeline's frame border as one, Auto-arrange (each sub-pipeline in a band below the main flow), an inspector per step; Save
   checks the graph). A code host trigger's search (GitHub, Azure DevOps) is built as a sentence (the search designer, widget `code-search`; Azure DevOps offers its own subset, `conditionsFor`), with
-  **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and the **New pipeline** wizard (`pipeline/NewPipeline.tsx`: Project, Start, then Choose, Set up, Review for samples or Details, Review for the rest, with a shrink-to-fit preview and the footer pinned; nothing is written until the last button; Home's first run opens it with the `new` param). Samples go in a cart (`SampleChooser.tsx`: a list by team with groups, and a sample or group page); Set up (`SampleSetup.tsx`, `sample-cart.ts`) merges the cart's questions by kind, label and what they refer to (`questionKey`), skips inputs with a default, puts samples with nothing new on the page where their questions were asked (`planPages`), and dry-runs `example.add` for each sample on the page; Create adds them one by one, dropping each from the cart once made. Its **Describe it to the Assistant** start opens the Assistant in design mode (below) and sends the optional brief (`designInAssistant(brief)`) once. **Copy a pipeline** calls `pipeline.copy`, opens the
+  **Matches now** (a preview) from `trigger.preview`, a countdown above each trigger and **Check now** on it (`trigger.check-now`) and the repo's labels from `connector.read` (`list_labels`). Also the pipeline file, Test item on a trigger, examples, and the **New pipeline** wizard (`pipeline/NewPipeline.tsx`: Project, Start, then Choose, Set up, Review for samples or Details, Review for the rest, with a shrink-to-fit preview and the footer pinned; nothing is written until the last button; Home's first run opens it with the `new` param). Samples go in a cart (`SampleChooser.tsx`: a list by team with groups, and a sample or group page); Set up (`SampleSetup.tsx`, `sample-cart.ts`) merges the cart's questions by kind, label and what they refer to (`questionKey`), skips inputs with a default, puts samples with nothing new on the page where their questions were asked (`planPages`), fills in connections, repos and checkouts from the chosen project (`autofill`: worked out again when the project changes, and never over an answer the user gave or cleared), and dry-runs `example.add` for each sample on the page; Create adds them one by one, dropping each from the cart once made. Its **Describe it to the Assistant** start opens the Assistant in design mode (below) and sends the optional brief (`designInAssistant(brief)`) once. **Copy a pipeline** calls `pipeline.copy`, opens the
   copy in Edit and, when it went to another project, asks the Assistant (`askInAssistant`: a new
   conversation, sent once that canvas is open so the editor's pipeline is attached) to review it
   for the new project.
-- **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV) AI calls (`runs.list`) and API usage (`api.usage`: connection calls from `tool_calls`, plus trigger checks and blocker lookups counted per hour in the `api_counts` table by `Runs.countApi`, recorded in `Engine.pollConnector` and `recheckBlocked`; `markBlocked` logs a `blockers` tool call).
+- **Spend:** usage (`usage.summary`: range, compare, breakdowns, CSV), AI providers (`usage.summary` with `providers: true` also returns `providers`: a cost series by provider and one row per provider with its models nested, built from the same rows as the totals, by the provider that answered; Summary's **Cost by AI provider** chart uses it too, and its link opens the tab on Summary's range), AI calls (`runs.list`) and API usage (`api.usage`: connection calls from `tool_calls`, plus trigger checks and blocker lookups counted per hour in the `api_counts` table by `Runs.countApi`, recorded in `Engine.pollConnector` and `recheckBlocked`; `markBlocked` logs a `blockers` tool call). The charts are drawn at the width measured for them, 320 to 760 units (`pages/spend/chart-size.ts`), so their text keeps its size in a narrow card.
 - **Settings:** connectors, providers, models, budgets, projects, modules, app (You, theme,
   global pause, steps at once, starting and updates, retention).
 - **Help:** the user guide ([USER-GUIDE.md](USER-GUIDE.md)) with contents and search; `/guide
@@ -1453,13 +1477,20 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   command. The renderer's `fixAction` turns a fix into a button: changes via `/run <command>` (which
   confirms), cancel via `/cancel N`, opens via navigation. The Work panel's **Research** button
   calls `researchInAssistant(id)` → `runInAssistant("/research N")` (`ns:run-in-assistant`); the shell
-  opens the panel and the Assistant starts a new conversation (or reuses an empty one) and submits.
+  opens the panel and the Assistant starts a new conversation (or reuses an empty one), closes the
+  History view and submits. Above the answer a card says which item it is about: a `research`
+  conversation entry (`ResearchSummary.tsx`), a snapshot of the item's number, title, pipeline, stage
+  and source saved with the conversation. `askAi` adds it right before the call, so a failed call
+  keeps it and a refused one leaves none. The source comes from `item.ref` in `work.research-data`
+  (`itemRef`, null without an origin connector; worked out on the host because `originData` is cut);
+  made-up refs (test and scheduled items) aren't shown, and only http(s) URLs become links.
 - **Reporting an issue** (`/report`, a skill of kind `report`) is another mode, exclusive with
-  designing. Each message is one `assistant.report-draft` call (write; one AI call, stage
-  `assistant`, task `default`, sharing `ask`'s lock) that returns a scrubbed structured draft and
-  `ready` (the AI's word, and `reportReady`). The AI still never writes: filing is
-  `assistant.report-file`, run only from the card's File issue button (it refuses any origin but
-  `ui`). It uses a `github` connection through `callAsOwner` (`list_labels`, `list_issue_types`,
+  designing. The title bar's `ReportButton` starts it with `runInAssistant("/report")`, the same path
+  as **Research**, and ignores the second click of a double-click. Each message is one
+  `assistant.report-draft` call (write; one AI call, stage `assistant`, task `default`, sharing
+  `ask`'s lock) that returns a scrubbed structured draft and `ready` (the AI's word, and
+  `reportReady`). The AI still never writes: filing is `assistant.report-file`, run only from
+  the card's File issue button (it refuses any origin but `ui`). It uses a `github` connection through `callAsOwner` (`list_labels`, `list_issue_types`,
   `create_issue` on the fixed repo `REPORT_REPO`), keeps only `ALLOWED_LABELS` (`src/shared/report.ts`),
   and uploads the screenshot with the connector's non-tool `uploadImage` (logged by the gateway as
   `upload_image`) to the `report-screenshots` branch; an upload failure doesn't stop the filing.

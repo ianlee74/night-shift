@@ -312,6 +312,26 @@
   margin: 0;
   font-size: 18px;
 }
+.pc-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 260px;
+  font-size: 14px;
+}
+.pc-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-project .proj-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 9px;
+  margin-right: 0;
+}
 .pc-body {
   display: flex;
   gap: 12px;
@@ -770,4 +790,42 @@
   font-size: 10.5px;
   font-weight: 600;
   text-transform: uppercase;
+}
+
+/* The upgrade review: the owner's changes, one at a time. */
+.up-review {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.up-review h3,
+.up-review h4 {
+  margin: 0;
+}
+.up-values {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.up-values pre,
+.up-review .vs-diff {
+  margin: 4px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.up-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 180px;
+  overflow: auto;
+}
+.up-list button {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  text-align: left;
 }

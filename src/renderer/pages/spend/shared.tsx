@@ -1,11 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { Empty, Toggle, TrendArrow } from "../../components";
 import { trendOf } from "../../../shared/trend";
 import { cls } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
+import { chartWidth, labelStep } from "./chart-size";
 import "./spend.css";
 
-/** What Spend's Summary and API usage tabs share: the range bar, a figure tile and the stacked chart. */
+/** What Spend's Summary, AI providers and API usage tabs share: the range bar, a figure tile and the stacked chart. */
 
 export type Range = "today" | "7d" | "30d" | "month" | "custom";
 export const RANGES: { id: Range; label: string }[] = [
@@ -16,6 +17,15 @@ export const RANGES: { id: Range; label: string }[] = [
   { id: "custom", label: "Custom" },
 ];
 export const DAY = 86_400_000;
+
+/** What a tab's range bar is set to, so another tab can open on the same window. */
+export interface RangeState {
+  range: Range;
+  custom: { from: string; to: string };
+  compare: boolean;
+  /** When the range was chosen: the range ends here. */
+  now: number;
+}
 
 const startOfDay = (t: number) => {
   const d = new Date(t);
@@ -160,7 +170,8 @@ export interface ChartSeries {
 /**
  * Stacked bars per bucket (inline SVG), with a hover readout and a legend. `pipelines`: the keys are
  * pipelines, so the legend names each one's project. `format` writes a value (`digits`: decimals for
- * the axis). `labelOf` names a key in the legend and readout.
+ * the axis). `labelOf` names a key in the legend and readout. It is drawn at the width it has, so
+ * the text keeps its size in a narrow card.
  */
 export function Chart({
   s,
@@ -180,7 +191,19 @@ export function Chart({
   tipExtra?: (p: ChartSeries["points"][number]) => ReactNode;
 }) {
   const [hover, setHover] = useState<number | null>(null);
-  const W = 760;
+  // The wrapper is only there once there is something to draw, so it's kept in state to be measured then.
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const [measured, setMeasured] = useState(0);
+  useLayoutEffect(() => {
+    if (!box) return;
+    const read = () => setMeasured(box.clientWidth);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(read);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [box]);
+  const W = chartWidth(measured);
   const H = 220;
   const L = 52;
   const B = 22;
@@ -194,11 +217,11 @@ export function Chart({
   const barW = Math.max(1, Math.min(36, bw - 3));
   const y = (v: number) => T + (H - T - B) * (1 - v / max);
   const fmtX = (t: number) => (s.bucket === "hour" ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric" }) : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
-  const labelEvery = Math.max(1, Math.ceil(n / 10));
+  const labelEvery = labelStep(n, W);
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
   const h = hover !== null ? s.points[hover] : null;
   return (
-    <div>
+    <div ref={setBox}>
       <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={aria} onMouseLeave={() => setHover(null)}>
         {ticks.map((v) => (
           <g key={v}>

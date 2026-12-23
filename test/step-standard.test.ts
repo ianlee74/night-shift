@@ -31,8 +31,8 @@ describe("the step standard", () => {
   });
 
   it("has a row for every built-in function", () => {
-    const got = Object.fromEntries(Object.entries(rows("Built-in functions")).map(([k, r]) => [k, r[0]]));
-    expect(got).toEqual(Object.fromEntries(Object.entries(FUNCTION_CONTRACT).map(([k, c]) => [k, c.repeatable ? "yes" : "no"])));
+    const got = Object.fromEntries(Object.entries(rows("Built-in functions")).map(([k, r]) => [k, r.slice(0, 2)]));
+    expect(got).toEqual(Object.fromEntries(Object.entries(FUNCTION_CONTRACT).map(([k, c]) => [k, [c.repeatable ? "yes" : "no", c.restart === "ask" ? "asks you" : "runs again"]])));
     expect(Object.keys(FUNCTION_CONTRACT).sort()).toEqual(Object.keys(BUILT_IN_FUNCTIONS).sort());
   });
 
@@ -49,9 +49,11 @@ describe("the step standard", () => {
     expect(fs.readFileSync("CLAUDE.md", "utf8")).toContain("docs/STEP-STANDARD.md");
   });
 
-  it("a step that may have written is never rerun by itself", () => {
-    for (const [kind, c] of Object.entries(STEP_CONTRACT)) if (c.writes) expect(c.restart, kind).toBe("ask");
-    expect(contractOf({ kind: "monitor", function: "someones-module" }).restart).toBe("ask");
+  it("an action that could do something twice is never rerun by itself", () => {
+    expect(STEP_CONTRACT.action.restart).toBe("ask");
+    expect(contractOf({ kind: "action", function: "someones-module" }).restart).toBe("ask");
+    expect(contractOf({ kind: "action", function: "reply-to-source" }).restart).toBe("ask");
+    expect(contractOf({ kind: "action", function: "open-prs" }).restart).toBe("rerun");
     expect(contractOf({ kind: "monitor", function: "watch-prs" }).restart).toBe("rerun");
     expect(repeatable({ kind: "action" })).toBe(false);
     expect(repeatable({ kind: "monitor" })).toBe(true);

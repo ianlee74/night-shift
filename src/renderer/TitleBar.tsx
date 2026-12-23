@@ -4,12 +4,15 @@ import { allPaused, clock, countdown } from "../shared/limits";
 import type { UpdateState } from "../shared/update";
 import { AssistantIcon } from "./icons";
 import { useLimits } from "./LimitsMeter";
-import { useNav, useNow } from "./lib";
+import { runInAssistant, useNav, useNow } from "./lib";
+import { ReportButton } from "./ReportButton";
 
 /**
  * The window's title bar, drawn by the page because the window has no Windows frame: the logo and
  * name on the left, the AI paused notice (only while every AI account is paused by a usage limit,
- * counting down to the first reset), the Update Now button (only while an update is available), the Assistant toggle and the minimize, maximize and close buttons on the right.
+ * counting down to the first reset), the Update Now button (only while an update is available), the report
+ * button (a bug icon that starts /report in the Assistant), the Assistant toggle and the minimize,
+ * maximize and close buttons on the right.
  * The empty part drags the window; double-clicking it maximizes.
  */
 export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolean; onAssistant: () => void }) {
@@ -29,6 +32,7 @@ export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolea
       <span className="grow" />
       <AiPauseNotice />
       <UpdateButton />
+      <ReportButton onReport={() => runInAssistant("/report")} />
       <button
         className={assistantOpen ? "tb-btn on" : "tb-btn"}
         onClick={onAssistant}

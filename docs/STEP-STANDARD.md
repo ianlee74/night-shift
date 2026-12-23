@@ -63,8 +63,10 @@ wait, use no retry, and go on by themselves. Every step now does the same.
 
 ### 5. A restart is safe
 
-- A step that only reads runs again by itself.
-- A step that may have written, or left half a change, asks you: **Retry** or **Stop branch**.
+- A step carries on by itself: one that only reads runs again, and an agent AI Work step resumes its session.
+- An action that could do something twice asks you instead: **Retry** or **Stop branch**. One runs again
+  only when its tool just reads, or its function's row below says so.
+- After three crashes in a row during the same step, it asks, whatever its kind.
 
 ### 6. A step can be stopped
 
@@ -127,31 +129,32 @@ wait, use no retry, and go on by themselves. Every step now does the same.
 | Kind | Writes | After a restart | When another branch fails | Time limit |
 |---|---|---|---|---|
 | `decision` | no | runs again | stops at once | Night Shift's |
-| `build` | yes | asks you | stops at once | the AI account's |
+| `build` | yes | runs again | stops at once | the AI account's |
 | `action` | yes | asks you | finishes first | Night Shift's |
 | `monitor` | no | runs again | stops at once | Night Shift's |
 | `ask` | no | runs again | stops at once | none: it only waits |
 | `join` | no | runs again | stops at once | none: it only waits |
 | `wait` | no | runs again | stops at once | none: it only waits |
 
-A `build` writes only in its own workspace. A `monitor` that runs a module's function asks you after a
-restart, since that code may do more than read.
+A `build` writes only in its own workspace, and an agent one resumes its session there. An `action` whose
+tool only reads runs again.
 
 ## Built-in functions
 
-**Repeatable** means running it again after it got part-way is harmless.
+**Repeatable** means a call in it that got no answer may be made again. **After a restart** is what the whole
+step does when Night Shift stopped in the middle of it.
 
-| Function | Repeatable | Why |
-|---|---|---|
-| `reply-to-source` | no | A second reply would be posted. |
-| `react-to-source` | yes | The same reaction can't be added twice. |
-| `git-push` | yes | Pushes only what the remote doesn't have. |
-| `open-prs` | yes | Finds the pull request that's already open. |
-| `watch-prs` | yes | Only reads. |
-| `close-prs` | yes | Skips what's already closed or deleted. |
-| `mark-blocked` | yes | Only Night Shift's own record changes. |
-| `project-log` | no | A second entry would be written. |
-| `cancel-items-for-ref` | yes | Items that are already cancelled are left alone. |
+| Function | Repeatable | After a restart | Why |
+|---|---|---|---|
+| `reply-to-source` | no | asks you | A second reply would be posted. |
+| `react-to-source` | yes | runs again | The same reaction can't be added twice. |
+| `git-push` | yes | asks you | Pushes only what the remote doesn't have; but run again after a push, it may find nothing to push and end the branch. |
+| `open-prs` | yes | runs again | Finds the pull request that's already open. |
+| `watch-prs` | yes | runs again | Only reads. |
+| `close-prs` | yes | asks you | Skips what's already closed or deleted; but its comment could be posted twice. |
+| `mark-blocked` | yes | runs again | Only Night Shift's own record changes. |
+| `project-log` | no | runs again | A second entry would be written. After a restart, at worst one log entry repeats. |
+| `cancel-items-for-ref` | yes | runs again | Items that are already cancelled are left alone. |
 
 ## The audit
 

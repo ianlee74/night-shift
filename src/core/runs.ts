@@ -94,12 +94,13 @@ export class Runs {
 
   /**
    * Saves a build when the pipeline's content differs from the newest build's (or `force`).
-   * A new build keeps the newest build's major and minor unless `o` sets them.
+   * A new build keeps the newest build's major and minor unless `o` sets them. `sampleBase` is the
+   * untouched sample it was made from (null: made from one, but how that looked isn't known).
    */
   saveVersion(
     p: PipelineConfig,
     source: VersionSource,
-    o: { major?: number; minor?: number; note?: string; force?: boolean } = {},
+    o: { major?: number; minor?: number; note?: string; force?: boolean; sampleBase?: PipelineConfig | null } = {},
   ): { version: number; label: string; created: boolean } {
     return this.store.tx(() => {
       const n = normalize(p);
@@ -113,8 +114,8 @@ export class Runs {
       const major = o.major ?? last?.major ?? 1;
       const minor = o.minor ?? last?.minor ?? 0;
       this.db
-        .prepare("INSERT INTO graph_versions (pipeline, version, hash, data, at, major, minor, content_hash, source, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(p.id, version, graphHash(n), JSON.stringify(n), this.now(), major, minor, hash, source, o.note?.slice(0, 200) || null);
+        .prepare("INSERT INTO graph_versions (pipeline, version, hash, data, at, major, minor, content_hash, source, note, sample_base) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(p.id, version, graphHash(n), JSON.stringify(n), this.now(), major, minor, hash, source, o.note?.slice(0, 200) || null, o.sampleBase === undefined ? null : o.sampleBase ? JSON.stringify(normalize(o.sampleBase)) : "");
       return { version, label: versionLabel({ major, minor, version }), created: true };
     });
   }
@@ -141,6 +142,11 @@ export class Runs {
     if (version == null) return undefined;
     const r = this.versionRow(pipeline, version);
     return r ? versionLabel(r) : undefined;
+  }
+
+  /** How many of a pipeline's items aren't done or cancelled (a failed one can still be retried). */
+  unfinished(pipeline: string): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM work WHERE pipeline = ? AND stage NOT IN ('done','cancelled')").get(pipeline) as { n: number }).n);
   }
 
   /** Every build, newest first, with how many real (non-test) items are pinned to it. */
@@ -226,14 +232,18 @@ export class Runs {
   }
 
   /**
-   * The newest build that Night Shift made from a sample (an import, which includes adding one, or an
-   * upgrade) while the pipeline was at that sample version: what the pipeline looked like untouched.
+   * The untouched sample a pipeline was at `sampleVersion` made from: what its own edits are measured
+   * against. Undefined when it isn't known (a file import, or a copy from before this was kept).
    */
   buildFromSample(pipeline: string, sampleVersion: number): PipelineConfig | undefined {
-    const rows = this.db.prepare("SELECT data FROM graph_versions WHERE pipeline = ? AND source IN ('import', 'upgrade') ORDER BY version DESC").all(pipeline) as { data: string }[];
+    const rows = this.db
+      .prepare("SELECT data, sample_base FROM graph_versions WHERE pipeline = ? AND (source IN ('import', 'upgrade') OR sample_base IS NOT NULL) ORDER BY version DESC")
+      .all(pipeline) as { data: string; sample_base: string | null }[];
     for (const r of rows) {
       const p = JSON.parse(r.data) as PipelineConfig;
-      if (p.origin?.version === sampleVersion) return p;
+      if (p.origin?.version !== sampleVersion) continue;
+      // Builds from before the base was kept were always the sample as it came.
+      return r.sample_base === null ? p : r.sample_base ? (JSON.parse(r.sample_base) as PipelineConfig) : undefined;
     }
     return undefined;
   }
@@ -360,9 +370,13 @@ export class Runs {
   stepRun(id: number): StepRunRow | undefined {
     return this.db.prepare("SELECT * FROM step_runs WHERE id = ?").get(id) as StepRunRow | undefined;
   }
-  /** Runs that were still open when the app stopped. */
+  /** Notes why open runs are about to be cut off, while they are still running. */
+  noteOpenStepRuns(note: string) {
+    this.db.prepare("UPDATE step_runs SET error = ? WHERE status = 'running'").run(note);
+  }
+  /** Runs that were still open when the app stopped. A note one already has is kept. */
   closeOpenStepRuns(note: string) {
-    this.db.prepare("UPDATE step_runs SET status = 'stopped', ended_at = ?, error = ? WHERE status = 'running'").run(this.now(), note);
+    this.db.prepare("UPDATE step_runs SET status = 'stopped', ended_at = ?, error = COALESCE(error, ?) WHERE status = 'running'").run(this.now(), note);
   }
 
   logTool(c: { workId?: number; stepRun?: number; connector: string; tool: string; access: string; input: unknown; result?: unknown; ok: boolean; error?: string; ms: number }) {

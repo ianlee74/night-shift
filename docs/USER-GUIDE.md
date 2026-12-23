@@ -149,7 +149,9 @@ project's Releases page or website. Updates come from the same releases (see Upd
 
 The window has no Windows frame. Its title bar shows the Night Shift logo and name on the left;
 drag the empty part to move the window, and double-click it to maximize or restore. On the right
-are an **Update Now** button (only when a newer version is available; see below), the **Show the Assistant** / **Hide the Assistant** button (a speech bubble with a sparkle,
+are an **Update Now** button (only when a newer version is available; see below), the **Report a bug or request a feature** button
+(a bug icon, which starts an issue report in the Assistant; see
+[Reporting a problem or asking for a feature](#reporting-a-problem-or-asking-for-a-feature)), the **Show the Assistant** / **Hide the Assistant** button (a speech bubble with a sparkle,
 filled in while the Assistant is open; the Assistant's own header shows the same icon), then **Minimize**, **Maximize** (**Restore** when
 maximized) and **Close**. Close quits Night Shift, and asks first when steps are running. Below
 the title bar is the side menu, a narrow rail with an icon and a small label for each section. At
@@ -178,11 +180,12 @@ time is an estimate (30 minutes); if the account is still limited then, it pause
 notice returns.
 
 Night Shift checks for a newer version a few seconds after it starts, then every hour.
-When one is available, **Update Now** appears in the title bar before the Assistant
-button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
+When one is available, **Update Now** appears in the title bar before the **Report a bug or
+request a feature** button. Pressing it downloads the update if needed (the button shows **Updating… n%**), asks
 first when steps are running, then installs and restarts Night Shift. Running steps pick up
-again after the restart. If the update fails, the button stays and you can press it again;
-its tooltip says what went wrong. Only the installed app updates, never a development build.
+again after the restart; an action that may have changed something asks you first (see
+[Errors, questions and restarts](#errors-questions-and-restarts)). If the update fails, the
+button stays and you can press it again; its tooltip says what went wrong. Only the installed app updates, never a development build.
 
 **Backups before an update.** Before any update installs (**Update Now**, the startup prompt, an
 automatic install, or on quit), Night Shift saves a copy of its database, which holds every
@@ -348,7 +351,8 @@ shows **Let it go on**.
 
 - **Research:** on every item (highlighted when it is Failed or Needs you). Opens the Assistant in a
   new conversation and runs `/research` for this item: one AI call that looks into the item and the
-  problems it ran into and says what to do (see [The Assistant](#the-assistant)).
+  problems it ran into and says what to do (see [The Assistant](#the-assistant)). The conversation
+  starts with a summary of the item that links to it and to its source.
 - **Retry:** runs a failed item's stopped branches again with the version it started with, or a step now instead of waiting for the next retry.
 - **Retry from…:** on a failed, Needs you or running item. Carries it on **as the same item** from a
   step you pick, so the work it already did isn't done (or paid for) again. In the dialog, **Start at**
@@ -592,17 +596,24 @@ The starting points:
   answers so each sample gets its own (**Use the same answers for all of them** joins them again).
   Settings that have a default, such as **Label that starts it** or a schedule, aren't asked: each
   pipeline starts as the sample has it; change it on the pipeline before you start it. The fields:
-  - a connection: a list of your connections of that type, preselected when there is only one.
-    With none it says "No Slack connection yet." and offers **Set one up in Settings →
-    Connectors**, which closes the wizard (nothing was made) and opens Connectors;
+  - a connection: a list of your connections of that type, preselected when there is only one, or
+    when the project has only one repo and it is on that connection. With none it says "No Slack
+    connection yet." and offers **Set one up in Settings → Connectors**, which closes the wizard
+    (nothing was made) and opens Connectors;
   - a channel: type a name like `#support` (or a channel id); the connection's channels are
     suggested. Its bot must be a member of the channel;
-  - a repo: `owner/name` (Azure DevOps: `project/repo`), suggested from the project's repos, or
-    from what the connection's account can reach;
+  - a repo: `owner/name` (Azure DevOps: `project/repo`), filled in when the project has only one
+    repo on that connection. Otherwise it is suggested from the project's repos, or, when the project
+    has no boundary, from what the connection's account can reach. A sample that asks for two repos
+    (**Ask the bot**) gets only the first filled in;
   - a local checkout: where the repo is checked out on this computer, filled in when Night Shift
     knows it. It must be a git checkout; the pipeline works in worktrees made from it;
   - a folder: the full path of an existing folder, e.g. `C:\Users\you\Documents\Inbox`;
   - other text.
+
+  You can change or clear anything that was filled in, and it stays as you leave it. If you go back
+  and choose another project, what was filled in is worked out again for that project; what you typed
+  stays.
 
   A wrong answer is shown on its field ("That folder doesn't exist."). **Next** waits until every
   question on the page is answered and none is wrong. Each pipeline is checked against the project
@@ -836,12 +847,31 @@ When a newer version of that sample comes with an update of Night Shift:
    **The YAML differences** opens the line-by-line difference of the pipeline's YAML (the same look as
    **Versions…** → **View**). **Cancel** leaves everything as it was.
 2. It **keeps** the pipeline's id, name, project, whether it is running (Started or Stopped) and its
-   connections. It
-   **replaces** everything else with the sample's new version: description, triggers, steps, lines,
-   retries, limits, requirements and box positions. Your own edits to those are replaced too.
-3. A warning says "You've changed this pipeline since it was made from the sample" when you have
-   (moving boxes and writing descriptions don't count). The changes stay in **Versions…**, where you
-   can restore them. To keep both, use **New from latest instead**.
+   connections. What only the sample changed is updated to its new version: triggers, steps, lines,
+   retries, limits and requirements. Descriptions and box positions are the
+   sample's too (steps you added and keep have their own).
+3. **Your changes** appears when you have changed the pipeline since it was made from the sample
+   (moving boxes and writing descriptions don't count). It goes through your changes one at a time:
+   - Each shows the **Original sample**, **Yours** and the **New version**; a long text, such as a
+     prompt, shows as a line-by-line difference from yours to the new version's. "The new version
+     changes this too" marks a place where the sample may have improved what you changed.
+   - Press **Keep mine** or **Use the sample's**; it moves on to the next one not decided. **Back**,
+     **Next** and the list below go to any of them, and you can change your mind.
+     **Keep mine for the rest** and **Use the sample's for the rest** decide all that are left.
+   - Each setting of a step is a change of its own (its prompt, its model, its settings), and so is each
+     tool, skill and permission to read you added or removed: you can keep a tool you added and still
+     take the sample's better prompt. The exception: when the step or the sample's version of it uses
+     the default tools (no list), the whole tools list is one change.
+   - Steps you added or removed that are connected are one change, with their lines. So is a step you
+     changed that the new version removes. An output you wired somewhere else is a change too.
+   - A line of yours to a step the new version doesn't have can't be kept; the dialog says which.
+   - **Upgrade** stays off until every change is decided. The drawing and the problems follow what you
+     pick; a change not decided yet is drawn as kept.
+   - What you keep is still yours at the next upgrade, and is asked about again then. What you had
+     before stays in **Versions…**. To keep both pipelines, use **New from latest instead**.
+   - It is called **Differences** for a pipeline imported from a file (or copied before Night Shift
+     kept track of this): Night Shift doesn't know which differences are yours, so all are listed, with
+     **Keep the pipeline's** in place of **Keep mine**.
 4. **Questions** appear when the new version asks something new, or an answer you gave no longer
    fits (a connection that is gone, a folder that has moved). **Upgrade** stays off until each is
    answered. Setup answers are reused, so there is nothing to type otherwise. The sample's own
@@ -859,21 +889,25 @@ When a newer version of that sample comes with an update of Night Shift:
    "Upgraded from <sample> version 1 to 2". **Restore…** on the build before it rolls the upgrade
    back, and brings the update notice back too.
 
-`ns pipeline upgrade <id> [--set name=value]… [--dry-run]` does the same: `--dry-run` prints the
-version change, the warning, the questions to answer with `--set`, the difference and the problems.
+`ns pipeline upgrade <id> [--set name=value]… [--keep <change>]… [--take <change>]… [--dry-run]` does
+the same: `--dry-run` prints the version change, your changes with their ids, the questions to answer
+with `--set`, the difference and the problems. Say `--keep <change>` to keep yours or `--take <change>`
+for the sample's; `--keep all` or `--take all` covers the rest. Nothing is saved until each is decided.
 
 **New from latest…** adds the new version as a separate pipeline and leaves the old one alone. It
 opens **New pipeline** at the sample's setup page, in the old pipeline's project, with the answers
 filled in from it. The header says "New from latest: version 2 of <sample>, beside <old name>."
 **Create pipeline** makes it Stopped and Not reviewed, as for any sample. If the old pipeline is
 running, the result says "<old name> is still running." with **Stop <old name>**. Nothing is ever
-deleted: retire the old one by stopping it (and deleting it later if you like). The command line has
+deleted: retire the old one by stopping it (and deleting it later if you like). A deleted pipeline's id
+is never given to a pipeline you add from a sample, so items it left unfinished can't move to the new
+one or its project. The command line has
 `ns example add <sample> --project <id> --from <old pipeline>`.
 
 **The whole set.** The SDLC samples are a group. When one of them has an update, **Upgrade the whole
 set (N)…** upgrades it and the other SDLC pipelines in the same project that have one, together:
 one tab per pipeline, **Upgrade all (N)**, and either all are saved or none are (an unanswered
-question on one tab stops them all). `ns pipeline upgrade <id> <id>…` takes several.
+question or an undecided change on one tab, marked •, stops them all). `ns pipeline upgrade <id> <id>…` takes several.
 
 **Pipelines made before versions were tracked.** A pipeline with no recorded sample (made before this
 existed, or restored from a build older than it) that still looks like a sample (by its steps) gets
@@ -889,11 +923,15 @@ newer one.
 
 ### The canvas
 
-The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
+The top bar has **← Pipelines**, the name, the project the pipeline belongs to (its icon or
+initials and its name, whichever project is chosen in the side menu; **No project** when it has
+none), Running or Stopped, the **Live** and **Edit** modes,
 **Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
-**Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
+**Delete…** (the pipeline goes; its items and their history stay in Work, and unfinished ones wait: cancel those you don't need. A file with a deleted pipeline's id can be imported again, but not into another project while it has unfinished items). In Live, a strip of totals sits under the bar (see [Live](#live)).
+While you edit, the project shown is the one picked in the **Project** field, even before you
+save.
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
 next step, coming in level with the step's first output. Each box's header shows an icon for its kind in its top-right
@@ -2045,11 +2083,20 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **Questions always come to you:** an Ask me, an AI Decide step that couldn't decide, a module
   function's question. Only a function or script that returns the output `needs you` itself
   follows a wired `needs you` line.
-- **Restarts:** when Night Shift stops while a step runs, a Decide step or a monitor simply runs
-  again. An **action or AI Work step**, or a monitor that runs a module's function, that was running is never rerun on its own (it may already
-  have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
-  branch**. Retry of an AI Work step resumes its session; if that session was never saved (it
-  stopped before its first turn), a new one starts with the step's own prompt.
+- **Restarts:** steps that were running carry on by themselves at the next start, whether you quit,
+  Night Shift updated or it crashed. The item's history says so.
+  - An agent **AI Work** step resumes its session in the same folder or worktree, with any feedback
+    or note it was being sent. If the session can't be found, it starts again with its own prompt.
+  - A text AI Work step, a **Decide** step, a **monitor** and an action whose tool only reads run
+    again. So do **Open pull requests**, **Mark blocked**, **React to source**, **Write to the
+    project log** and **Cancel other items for this reference**.
+  - Any other action asks **Retry** or **Stop branch**, because it may already have happened. This
+    includes **Reply to source**, **Push the AI work branch**, **Close the pull requests** and
+    module functions.
+  - After three crashes in a row during the same step, it asks instead of starting it again.
+    Quitting and updating don't count.
+  - Steps that were waiting or paused, and questions in Needs you, stay as they were. A stopped or
+    paused pipeline's steps wait until you start or resume it.
 - **Retry from…** (item page, `/retry <work id> <step>`, `ns work retry-from`): after you fix the
   pipeline, a failed or stuck item carries on as the same item from the step where it stopped or an
   earlier step it ran, on the pipeline as it is now. Its worktree, AI sessions, fields, links and
@@ -3052,7 +3099,24 @@ default-model settings picked. A provider file with such a list (an import) is m
   tile shows ▲/▼ and the change against the previous range. Cost, average, median and per-item
   tiles are green when down and red when up, and counts are uncoloured. The **Breakdown** shows
   arrows on **Cost**, **AI calls** and **Average**, and **new** for a row that wasn't in the
-  previous range.
+  previous range. **Cost by AI provider** sits beside **Cost over time**, or below it when there isn't
+  room for both, and stacks the same cost by AI provider. Notes under it say how much of the cost is
+  API-equivalent (not billed) and how many calls with cost unknown the chart leaves out. **See
+  providers and models** opens the **AI providers** tab on the same range.
+- **AI providers:** what each AI provider and its models cost and used. It has the same range chips,
+  **Compare to previous**, **Refresh** and **Export CSV**; tiles for **Cost**, **Tokens** and **AI
+  calls**; the **Cost by AI provider** chart (the six costliest providers, the rest as "other"); and
+  **Providers and models**, a table with each provider in bold and its models under it, with **Cost**,
+  **API-equivalent**, **Tokens**, **AI calls**, **Average** and **Cost unknown** (how many calls have
+  no known cost). The figures add up to the tiles, and trend arrows and **new** work as in
+  **Breakdown**.
+  - A model used through two providers is listed under each, with its own figures.
+  - A failover call counts under the provider that answered.
+  - A provider that has since been removed shows its id and "(removed)"; two providers with the same
+    name show their ids too.
+  - Calls recorded without a model (such as one that failed before a model was picked) show as "(no
+    model recorded)". "—" means the cost isn't known, not that it was free.
+  - **Export CSV** has one line per provider and model, then the chart's figures.
 - **AI calls:** what is running now, and every recent call with its provider and model, **Why this
   model**, task, work item, step, tokens, cost, time and result, with an agent run's transcript.
 - **API usage:** how pipelines use their connections (GitHub, Azure DevOps, Slack, Freshdesk, folders
@@ -3070,10 +3134,11 @@ default-model settings picked. A provider file with such a list (an import) is m
 One **API call** here is one operation Night Shift asked a connection for: a tool call (by a step, an
 AI run or the Assistant), a trigger check, or a blocker lookup. It is not an HTTP request: one call
 can make several requests to the service (paging) or none (a shared or cached result), so use it to
-see where activity goes, not as a rate-limit meter. AI calls to providers are on Summary and AI
-calls, not here. Trigger checks and blocker lookups are kept as hourly counts, so they have no
-individual times: the 90th percentile covers tool calls only. Calls with no pipeline (the Assistant,
-a person acting) show as "No pipeline" and are left out when a project is chosen in the side menu.
+see where activity goes, not as a rate-limit meter. AI calls to providers are on Summary, AI
+providers and AI calls, not here. Trigger checks and blocker lookups are kept as hourly counts, so
+they have no individual times: the 90th percentile covers tool calls only. Calls with no pipeline (the
+Assistant, a person acting) show as "No pipeline" and are left out when a project is chosen in the
+side menu.
 
 Where a cost comes from: **from the vendor** (billed), **from the price list** (tokens × the model's price
 in Settings → AI → Accounts & models: yours, else the vendor's), **API-equivalent** (what a subscription's usage would cost at API prices; not
@@ -3668,14 +3733,20 @@ the designer is given the conversation and its draft again, and may rewrite that
 
 ### Reporting a problem or asking for a feature
 
-`/report` files an issue about Night Shift itself on GitHub, in the public repo `ianlee74/night-shift`
-(it can't be pointed anywhere else). Type `/report`, optionally followed by a first description
-(`/report the canvas freezes when I drag a trigger`). It needs an AI provider.
+Click the bug icon in the title bar (**Report a bug or request a feature**), or type `/report` in the
+Assistant, optionally followed by a first description
+(`/report the canvas freezes when I drag a trigger`). Either way it files an issue about Night Shift
+itself on GitHub, in the public repo `ianlee74/night-shift` (it can't be pointed anywhere else). It
+needs an AI provider.
+
+The button opens the Assistant and starts the report in a new conversation (or the open one, if nothing
+has been typed in it). Your earlier conversation stays in **History**. Nothing is posted until you click
+**File issue**. Clicking the button again during a report starts another one.
 
 If a page fails to show, Night Shift shows "Something went wrong on this page." with the error
 (the details are folded away) and the buttons **Try again**, **Go to Home** and **Reload**. The title
 bar, the side menu and the Assistant keep working, and opening another page clears the message. Use
-`/report` and include the error text.
+the bug icon in the title bar or `/report`, and include the error text.
 
 - A line under the header says **Reporting an issue to ianlee74/night-shift**, with **Stop reporting**
   (which goes back to plain questions; starting `/design-pipeline` stops it too). Each message you send
@@ -3764,11 +3835,16 @@ model, tokens and cost; **Spend → AI calls** lists them all.
   runs, AI call errors, open questions, timeline and the end of the AI's transcript), the pipeline
   as the item ran it and, when the item's connection can read them (GitHub, Azure DevOps), the
   source issue or pull request and its comments; if those can't be read it goes on without them. The
-  answer says where the item is and why, the likely cause (the item, the pipeline, a connection, the
-  AI, or something passing) and what to change and where. For an item that is Failed or Needs you, it
-  also offers up to three fixes as buttons: Retry, Retry from a step, Start now, Let it go on, Run
-  again, Cancel, or opening the item's question or its pipeline. Night Shift checks each fix against
-  the item as it is now, and every change asks you to confirm first; the AI never acts itself.
+  conversation first shows a summary of the item: its number and title, its **Source** (the issue,
+  pull request or ticket it came from, when it has one), its **Pipeline** and its **Stage** at that
+  moment. The number opens the item in Work, and the source opens in your browser. The summary comes
+  from Night Shift, not the AI, so it shows even if the AI call fails, and it is still there when you
+  reopen the conversation from **History**. The answer says where the item is and why, the likely
+  cause (the item, the pipeline, a connection, the AI, or something passing) and what to change and
+  where. For an item that is Failed or Needs you, it also offers up to three fixes as buttons:
+  Retry, Retry from a step, Start now, Let it go on, Run again, Cancel, or opening the item's
+  question or its pipeline. Night Shift checks each fix against the item as it is now, and every
+  change asks you to confirm first; the AI never acts itself.
   Changes to pipeline settings, AI routing or secrets are only described. A running, done or
   cancelled item gets a summary. Use `/explain` for the story of the timeline and `/research` to
   diagnose and fix.
@@ -3848,7 +3924,7 @@ ns pipeline raise support minor --note "new triage prompt"   # or major
 ns pipeline restore support 1.1.12             # saves it as a new build
 ns pipeline describe support                   # AI writes the missing step descriptions (or --all)
 ns pipeline compare support --by minor         # cost and time per version (or list versions to compare)
-ns pipeline upgrade support --dry-run          # what upgrading to its sample's latest version changes (then without --dry-run; --set name=value answers new questions)
+ns pipeline upgrade support --dry-run          # what upgrading to its sample's latest version changes (then without --dry-run; --set name=value answers new questions; --keep or --take <change>|all decides on your own changes)
 ns pipeline dismiss-update support             # hide Update available until the sample has a newer version
 ns example list                                # the samples, their versions, and what each needs
 ns example add stuck-prs --project my-game --from stuck-prs   # New from latest: a new pipeline with the old one's answers

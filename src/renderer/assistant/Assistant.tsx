@@ -12,6 +12,7 @@ import { analysisReady, analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, ma
 import { diffMarks } from "../pages/pipeline/diagram-model";
 import { errorMarks, PipelineDiagram } from "./PipelineDiagram";
 import { SKETCH_LANG, sketchBlock } from "./PipelineSketch";
+import { researchSummary, ResearchSummary, type ResearchInfo, type ResearchItem } from "./ResearchSummary";
 import { discussedPipelines, mentionedPipelines, planComparison, versionTokens, type Comparison, type VersionRow } from "./context";
 import { CANCEL_QUESTION, cancelChoices, sourceLabel, type CancelChoice } from "../cancel-choices";
 import "./assistant.css";
@@ -32,7 +33,9 @@ const BLOCKS = { [SKETCH_LANG]: sketchBlock };
  *
  * /research [work id] asks the AI to look into a work item (the open one without an id) and the
  * problems it ran into; its fixes come back as buttons (checked by the host) that go through /run's
- * confirmation. Work → an item → Research opens the panel and starts it (runInAssistant).
+ * confirmation. A card above the answer (ResearchSummary, from stored data, not the AI) says which
+ * item it is about and links to it and its source. Work → an item → Research opens the panel and starts it (runInAssistant),
+ * as the title bar's report button does with /report.
  *
  * Ctrl+Enter sends, Shift+Enter starts a new line, and Enter alone does nothing. Tab completes a
  * /command.
@@ -245,6 +248,8 @@ type Entry = { id: number } & (
   | { kind: "no-provider" }
   | { kind: "thinking"; label: string; design?: boolean }
   | { kind: "ai"; answer: Answer }
+  /** /research: the item it is about, as it was then; its answer follows. */
+  | { kind: "research"; info: ResearchInfo }
   /** From here on the conversation is designing a pipeline (on), or back to questions (off). */
   | { kind: "design"; on: boolean; chat?: string }
   /** The designer's reply. */
@@ -593,13 +598,15 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     return { attach: [], context: `The owner is on the ${page} page.` };
   };
 
-  /** Sends one question to the AI and shows the answer with what was recorded for the call. */
-  const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string; editor?: { pipeline: string; config: unknown; since?: string }; item?: { id: number; pipeline: string } }) => {
+  /** Sends one question to the AI and shows the answer with what was recorded for the call. `about` shows as a card above it. */
+  const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string; editor?: { pipeline: string; config: unknown; since?: string }; item?: { id: number; pipeline: string }; about?: ResearchInfo }) => {
     if (asking) return note("The AI is still answering the last question.", "bad");
     // The answer goes to the conversation it was asked in, even if another one is open by then.
     const mine = session.current;
     asked.current = mine;
     const label = q.skill ? `/${q.skill}` : "your question";
+    // Added here, with nothing awaited since `mine`, so the card and the answer share a conversation and a failed call keeps the card.
+    if (q.about) add({ kind: "research", info: q.about });
     const waitId = add({ kind: "thinking", label: `Asking the AI about ${label}` });
     const land = (e: NewEntry) => {
       if (session.current === mine) return void add(e);
@@ -1127,6 +1134,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     let question = rest;
     let context = "";
     let item: { id: number; pipeline: string } | undefined;
+    let about: ResearchInfo | undefined;
     if (s.name === "explain") {
       // No id typed: the work item on screen, and all of what was typed is the question.
       const typedId = workId(rest.split(/\s+/)[0] ?? "");
@@ -1137,7 +1145,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     } else if (s.name === "research") {
       const t = researchTarget(rest, viewing?.work ?? null);
       if ("error" in t) return note(t.error, "bad");
-      let w: { title: string; pipeline: string; stage: string; graphVersionLabel?: string | null; origin?: { connector?: string; ref?: string } | null };
+      let w: ResearchItem & { pipeline: string; graphVersionLabel?: string | null };
       try {
         w = (await exec<{ item: typeof w }>("work.research-data", { id: t.id })).item;
       } catch (e) {
@@ -1154,6 +1162,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
       }
       question = t.words;
       item = { id: t.id, pipeline: w.pipeline };
+      about = researchSummary(t.id, w, name, Date.now());
       context = `The owner is researching work item #${t.id} ("${w.title}") in the pipeline "${name}"; it is ${STAGE_LABELS[w.stage] ?? w.stage}.${await projectContext().then((c) => (c ? ` ${c}` : ""))}`;
     } else if (s.name === "analyze") {
       const typed = analyzeTarget(rest);
@@ -1181,7 +1190,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         if (context) context += " The spend figures are already this project's.";
       }
     }
-    await handOff(await askAi({ text: question, skill: s.name, attach, context: context || undefined, item }));
+    await handOff(await askAi({ text: question, skill: s.name, attach, context: context || undefined, item, about }));
   };
 
   /** A plain question: sent straight to the AI with what the owner is looking at. */
@@ -1412,14 +1421,16 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     void submit(value);
   };
 
-  // Work → an item → Research (runInAssistant): a new conversation (or the open one if nothing was typed in
-  // it), the line sent on the next render so it goes with what the app shows now.
+  // Work → an item → Research, and the title bar's report button (runInAssistant): a new conversation (or the
+  // open one if nothing was typed in it), with History closed so it shows. The line is sent on the next render
+  // so it goes with what the app shows now.
   const [runLine, setRunLine] = useState<string | null>(null);
   useEffect(
     () =>
       onRunInAssistant((line) => {
         const s = session.current;
         if (s.entries.some((x) => x.kind === "you") || asked.current === s) show(newSession());
+        setBrowsing(null);
         setRunLine(line);
       }),
     [show],
@@ -1606,7 +1617,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
                 setDrafting(true);
                 void (what === "import" && into ? importDraft(d, into) : checkDraft(d)).catch((err) => note((err as Error).message, "bad")).finally(() => setDrafting(false));
               }}
-              onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "ai", view: "accounts" })} onCalls={() => go("runs")} onWork={(id) => go("work", { id: String(id) })} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
+              onAction={runAction} onType={(t) => (setText(t), setHidden(false), input.current?.focus())} onProviders={() => go("settings", { tab: "ai", view: "accounts" })} onCalls={() => go("runs")} onWork={(id) => runAction(openWork(id))} onFolder={() => void exec("assistant.open-skills").catch((err) => note((err as Error).message, "bad"))} />
           ))}
           {pending?.type === "cancel" && (
             <div className="as-confirm" data-testid="assistant-cancel" role="group" aria-label="Cancel the work item">
@@ -2022,6 +2033,8 @@ function EntryView({
           </div>
         </div>
       );
+    case "research":
+      return <ResearchSummary info={e.info} onWork={onWork} />;
     case "no-provider":
       return (
         <div className="as-entry" data-testid="assistant-no-provider" role="alert">

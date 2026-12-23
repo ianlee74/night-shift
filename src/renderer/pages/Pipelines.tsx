@@ -3,6 +3,7 @@ import { mergeDescriptions } from "./pipeline/merge-descriptions";
 import { Err, Field, Loading, Modal, type JsonSchema, type ModelsByProvider } from "../components";
 import { copyIds, fragmentOf, fragmentText, pasteFragment, readFragment } from "./pipeline/clipboard";
 import { askInAssistant, call, copy, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
+import { pipelineProjectLabel } from "../project-avatar";
 import { PipelineRows } from "./home/PipelineRows";
 import { ExportView } from "./pipeline/FileTab";
 import { NewPipeline } from "./pipeline/NewPipeline";
@@ -133,6 +134,7 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
   const models = useCall<ModelsByProvider>("models.list", {}, ["config.changed", "app.ready"]);
   const { querySchema, itemData, codeHost, wholeResults, trustGate, hideable, answerable } = useModules();
   const nav = useNav();
+  const scope = useProject();
   const [mode, setMode] = useState<"live" | "edit">(nav.params.mode === "edit" ? "edit" : "live");
   const [draft, setDraft] = useState<Pipeline | null>(null);
   const [sel, setSel] = useState<Sel>(null);
@@ -331,6 +333,7 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
           ← Pipelines
         </button>
         <h2>{p.name}</h2>
+        {pipelineProjectLabel(p.project, scope.projects, scope.icons)}
         <span className={saved.data?.running ? "ok small" : "dim small"} data-testid="canvas-state">
           {saved.data?.running ? "● Running" : "○ Stopped"}
         </span>

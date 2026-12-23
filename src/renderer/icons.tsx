@@ -19,6 +19,17 @@ export const AssistantIcon = ({ size, filled }: { size?: number; filled?: boolea
   </Svg>
 );
 
+/** Report a bug or request a feature: a bug seen from above. */
+export const BugIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M7 12.5a5 5 0 0 1 10 0v3a5 5 0 0 1-10 0z" />
+    <path d="M9 8.5a3 3 0 0 1 6 0" />
+    <path d="M12 7.5v13" />
+    <path d="M9.8 5.8 8 3.5M14.2 5.8 16 3.5" />
+    <path d="M7.2 11 3.5 8.5M7 14.5H3M7.6 17.5 4 20M16.8 11l3.7-2.5M17 14.5h4M16.4 17.5 20 20" />
+  </Svg>
+);
+
 export const HomeIcon = (p: P) => (
   <Svg {...p}>
     <path d="M3.5 11 12 4l8.5 7" />

@@ -140,13 +140,37 @@ export interface UsageTotals {
   costPerCompleted: number | null;
 }
 
+/** What a group of AI calls cost and used. */
+export interface UsageFigures {
+  cost: number;
+  apiEquivalent: number;
+  unknownCost: number;
+  tokens: number;
+  runs: number;
+  avgCost: number;
+  /** Same key in the comparison range (null: not there); absent when not comparing. */
+  prev?: { cost: number; runs: number; avgCost: number } | null;
+}
+
+/** One AI provider's usage, with the models used through it. */
+export interface ProviderUsage extends UsageFigures {
+  /** The provider's id. */
+  key: string;
+  label: string;
+  /** `model` is null for calls recorded without one. */
+  models: (UsageFigures & { model: string | null })[];
+}
+
 export interface UsageSummary {
   from: number;
   to: number;
   totals: UsageTotals;
   compare: { from: number; to: number; totals: UsageTotals } | null;
   series: { bucket: "hour" | "day"; keys: string[]; points: { start: number; values: Record<string, number> }[] };
-  breakdown: { key: string; cost: number; apiEquivalent: number; unknownCost: number; tokens: number; runs: number; avgCost: number; /** Same key in the comparison range (null: not there); absent when not comparing. */ prev?: { cost: number; runs: number; avgCost: number } | null }[];
+  /** `label` is the provider's name, set only when the breakdown is by provider. */
+  breakdown: (UsageFigures & { key: string; label?: string })[];
+  /** Each AI provider with its models, when asked for (`providers: true`). Built from the same calls as `totals`. */
+  providers?: { series: UsageSummary["series"]; rows: ProviderUsage[] };
 }
 
 export type ApiBy = "connection" | "type" | "tool" | "pipeline" | "step" | "project" | "kind" | "access" | "outcome";
