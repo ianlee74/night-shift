@@ -337,6 +337,11 @@ describe("AI calls with no pipeline", () => {
     expect(usageSummary(e, { ...range, project: "web" }).totals.cost).toBe(5);
     expect(usageSummary(e, { ...range, project: "ops" }).totals.cost).toBe(8);
     expect(usageSummary(e, range).totals.cost).toBe(15);
+    for (const project of ["web", "ops"]) {
+      const u = usageSummary(e, { ...range, project, providers: true });
+      expect(u.providers!.rows.reduce((x, r) => x + r.cost, 0)).toBe(u.totals.cost);
+      expect(u.providers!.rows.reduce((x, r) => x + r.runs, 0)).toBe(u.totals.runs);
+    }
     const by = Object.fromEntries(usageSummary(e, { ...range, by: "project" }).breakdown.map((b) => [b.key, b.cost]));
     expect(by).toEqual({ Website: 5, Operations: 8, "No project": 2 });
     expect(runsList(e, { project: "web" }).calls.length).toBe(2);

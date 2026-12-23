@@ -141,7 +141,7 @@ function Body({ d, stack, setStack, by, setBy }: { d: ApiUsageData; stack: "conn
           </table>
         )}
         <p className="dim small">
-          One API call is a tool call, a trigger check or a blocker lookup that Night Shift asked a connection for; one call can make several requests to the service, or none when it's shared or cached. AI calls are on Summary.
+          One API call is a tool call, a trigger check or a blocker lookup that Night Shift asked a connection for; one call can make several requests to the service, or none when it's shared or cached. AI calls are on Summary, AI providers and AI calls.
         </p>
       </section>
     </>
