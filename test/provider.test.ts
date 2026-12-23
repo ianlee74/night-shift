@@ -9,6 +9,7 @@ import { serveMcp } from "../src/bridge/mcp.js";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
+import type { Stage } from "../src/core/store.js";
 import { startPipeServer } from "../src/host/pipe.js";
 import claudeCode, { CLAUDE_MD_NOTE } from "../src/providers/claude-code.js";
 import { defineConnector, defineProvider } from "../src/sdk/index.js";
@@ -491,7 +492,7 @@ describe("messages to an interrupted session", () => {
   it("sends an interrupted reply to 'made no change' again", async () => {
     const t = harness();
     const branch = t.engine.runs.branches(t.id)[0]!;
-    const need = t.engine.store.addNeeds(t.id, `branch:${branch.id}`, "fn:b", "Build made no change. It said: nothing", ["Go on with no change"], []);
+    const need = t.engine.store.addNeeds(t.id, `branch:${branch.id}` as Stage, "fn:b", "Build made no change. It said: nothing", ["Go on with no change"], []);
     t.engine.store.resolveNeeds(need, "answered", { text: "do it anyway" });
     t.script.push(HANG);
     await t.startRun();

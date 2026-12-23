@@ -1341,10 +1341,10 @@ ${shape}`,
     // A run cut off by a crash may have left its process working in the step's own folder. (A
     // worktree is cleared before this, and the owner's checkout never is.) Not while another branch
     // of the item is running this step.
-    const own = path.join(this.d.home, "workspaces", String(w.id), step.id);
-    if (rec?.status === "running" && (o.cwd === own || o.scratch === own) && this.runs.branches(w.id).filter((x) => x.step === step.id && x.status === "running").length < 2) {
-      const stopped = await stopStrayProcesses(own);
-      if (stopped) this.store.event(w.id, "log", `${step.name}: stopped ${strays(stopped)} left running in ${own}`);
+    const stepDir = path.join(this.d.home, "workspaces", String(w.id), step.id);
+    if (rec?.status === "running" && (o.cwd === stepDir || o.scratch === stepDir) && this.runs.branches(w.id).filter((x) => x.step === step.id && x.status === "running").length < 2) {
+      const stopped = await stopStrayProcesses(stepDir);
+      if (stopped) this.store.event(w.id, "log", `${step.name}: stopped ${strays(stopped)} left running in ${stepDir}`);
     }
     let sessionId: string;
     let resume = false;
