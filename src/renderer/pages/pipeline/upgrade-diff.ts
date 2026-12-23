@@ -1,4 +1,5 @@
 import { parse } from "yaml";
+import { fieldLabel } from "../../../shared/field-words.js";
 import { outOf, type Edge, type Pipeline } from "./types.js";
 
 /** How a box or a line differs between two versions of a pipeline. */
@@ -31,41 +32,6 @@ const PLACE = new Set(["x", "y", "description"]);
 /** Pipeline fields that stay the same in an upgrade, or are drawn as boxes and lines. */
 const NOT_SETTINGS = new Set(["id", "name", "description", "project", "running", "unreviewed", "origin", "triggers", "steps", "edges", "subpipelines"]);
 
-/** Field names in words, for "Changed: …". Others show as they are. */
-const LABELS: Record<string, string> = {
-  prompt: "prompt",
-  model: "model",
-  outputs: "outputs",
-  description: "description",
-  name: "name",
-  kind: "kind",
-  connector: "connection",
-  query: "what it watches",
-  intervalSec: "how often it checks",
-  everySec: "how often",
-  at: "times",
-  days: "days",
-  function: "function",
-  tool: "action",
-  input: "input",
-  config: "settings",
-  grants: "permissions",
-  workspace: "workspace",
-  tools: "tools",
-  skills: "skills",
-  question: "question",
-  checklist: "checklist",
-  retries: "retries",
-  maxItems: "most items at once",
-  requirements: "code host requirements",
-  writes: "fields it writes",
-  save: "fields it saves",
-  until: "until",
-  waitSec: "wait",
-  disabled: "turned off",
-  color: "color",
-};
-const label = (k: string) => LABELS[k] ?? k;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -104,7 +70,7 @@ export function diffPipelines(before: Pipeline, after: Pipeline): PipelineDiff {
       if (!f.length) continue;
       a.boxes[n.id] = b.boxes[n.id] = "changed";
       const was = o.name && n.name && o.name !== n.name ? ` (was ${o.name})` : "";
-      changes.push({ mark: "changed", text: `Changed ${what}: ${n.name || n.id}${was}: ${f.map(label).join(", ")}` });
+      changes.push({ mark: "changed", text: `Changed ${what}: ${n.name || n.id}${was}: ${f.map(fieldLabel).join(", ")}` });
     }
     for (const o of olds)
       if (!newById.has(o.id)) {
@@ -133,7 +99,7 @@ export function diffPipelines(before: Pipeline, after: Pipeline): PipelineDiff {
     }
 
   const settings = changedFields(before as unknown as Record<string, unknown>, after as unknown as Record<string, unknown>, NOT_SETTINGS);
-  if (settings.length) changes.push({ mark: "changed", text: `Changed pipeline settings: ${settings.map(label).join(", ")}` });
+  if (settings.length) changes.push({ mark: "changed", text: `Changed pipeline settings: ${settings.map(fieldLabel).join(", ")}` });
 
   // New things first, then changes, then what goes, as a reader takes them in.
   const order: Record<Mark, number> = { added: 0, changed: 1, removed: 2 };
