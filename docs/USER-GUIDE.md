@@ -923,11 +923,15 @@ newer one.
 
 ### The canvas
 
-The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** and **Edit** modes,
+The top bar has **← Pipelines**, the name, the project the pipeline belongs to (its icon or
+initials and its name, whichever project is chosen in the side menu; **No project** when it has
+none), Running or Stopped, the **Live** and **Edit** modes,
 **Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
 **Delete…** (the pipeline goes; its items and their history stay in Work, and unfinished ones wait: cancel those you don't need. A file with a deleted pipeline's id can be imported again, but not into another project while it has unfinished items). In Live, a strip of totals sits under the bar (see [Live](#live)).
+While you edit, the project shown is the one picked in the **Project** field, even before you
+save.
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
 next step, coming in level with the step's first output. Each box's header shows an icon for its kind in its top-right
