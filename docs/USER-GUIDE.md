@@ -351,7 +351,8 @@ shows **Let it go on**.
 
 - **Research:** on every item (highlighted when it is Failed or Needs you). Opens the Assistant in a
   new conversation and runs `/research` for this item: one AI call that looks into the item and the
-  problems it ran into and says what to do (see [The Assistant](#the-assistant)).
+  problems it ran into and says what to do (see [The Assistant](#the-assistant)). The conversation
+  starts with a summary of the item that links to it and to its source.
 - **Retry:** runs a failed item's stopped branches again with the version it started with, or a step now instead of waiting for the next retry.
 - **Retry from…:** on a failed, Needs you or running item. Carries it on **as the same item** from a
   step you pick, so the work it already did isn't done (or paid for) again. In the dialog, **Start at**
@@ -3783,11 +3784,16 @@ model, tokens and cost; **Spend → AI calls** lists them all.
   runs, AI call errors, open questions, timeline and the end of the AI's transcript), the pipeline
   as the item ran it and, when the item's connection can read them (GitHub, Azure DevOps), the
   source issue or pull request and its comments; if those can't be read it goes on without them. The
-  answer says where the item is and why, the likely cause (the item, the pipeline, a connection, the
-  AI, or something passing) and what to change and where. For an item that is Failed or Needs you, it
-  also offers up to three fixes as buttons: Retry, Retry from a step, Start now, Let it go on, Run
-  again, Cancel, or opening the item's question or its pipeline. Night Shift checks each fix against
-  the item as it is now, and every change asks you to confirm first; the AI never acts itself.
+  conversation first shows a summary of the item: its number and title, its **Source** (the issue,
+  pull request or ticket it came from, when it has one), its **Pipeline** and its **Stage** at that
+  moment. The number opens the item in Work, and the source opens in your browser. The summary comes
+  from Night Shift, not the AI, so it shows even if the AI call fails, and it is still there when you
+  reopen the conversation from **History**. The answer says where the item is and why, the likely
+  cause (the item, the pipeline, a connection, the AI, or something passing) and what to change and
+  where. For an item that is Failed or Needs you, it also offers up to three fixes as buttons:
+  Retry, Retry from a step, Start now, Let it go on, Run again, Cancel, or opening the item's
+  question or its pipeline. Night Shift checks each fix against the item as it is now, and every
+  change asks you to confirm first; the AI never acts itself.
   Changes to pipeline settings, AI routing or secrets are only described. A running, done or
   cancelled item gets a summary. Use `/explain` for the story of the timeline and `/research` to
   diagnose and fix.

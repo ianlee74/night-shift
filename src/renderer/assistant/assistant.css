@@ -237,6 +237,9 @@ table.as-table td {
   grid-template-columns: minmax(80px, max-content) 1fr;
   font-size: 13px;
 }
+.as-research {
+  row-gap: 3px;
+}
 .as-pair {
   display: contents;
 }

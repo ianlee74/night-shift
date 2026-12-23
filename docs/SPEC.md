@@ -1440,7 +1440,12 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   confirms), cancel via `/cancel N`, opens via navigation. The Work panel's **Research** button
   calls `researchInAssistant(id)` → `runInAssistant("/research N")` (`ns:run-in-assistant`); the shell
   opens the panel and the Assistant starts a new conversation (or reuses an empty one), closes the
-  History view and submits.
+  History view and submits. Above the answer a card says which item it is about: a `research`
+  conversation entry (`ResearchSummary.tsx`), a snapshot of the item's number, title, pipeline, stage
+  and source saved with the conversation. `askAi` adds it right before the call, so a failed call
+  keeps it and a refused one leaves none. The source comes from `item.ref` in `work.research-data`
+  (`itemRef`, null without an origin connector; worked out on the host because `originData` is cut);
+  made-up refs (test and scheduled items) aren't shown, and only http(s) URLs become links.
 - **Reporting an issue** (`/report`, a skill of kind `report`) is another mode, exclusive with
   designing. The title bar's `ReportButton` starts it with `runInAssistant("/report")`, the same path
   as **Research**, and ignores the second click of a double-click. Each message is one
