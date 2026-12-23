@@ -275,14 +275,22 @@ question) always comes to Needs you; only a function or script that returns the 
   runs stay under the old one.
 - **Leases:** a step takes a token on its branch. Its result is applied only if the branch still
   holds that token, so a late result after a cancel, retry or restart changes nothing.
-- **Restarts:** a Decide step or a function step that was running runs again. An action, monitor or
-  build that was running is never rerun on its own (it may already have written, or left half a
-  change in its worktree): it asks you to Retry or Stop branch, and Retry of a build resumes its
-  session.
+- **Restarts:** `recover()` makes each `running` branch `ready` again, so the tick starts it under
+  the usual stops, pauses, budgets, holds and limits; `attempts` don't change. An agent build
+  resumes its session; other steps start again. An action runs again only if its function is one of
+  `open-prs`, `mark-blocked`, `react-to-source`, `project-log` and `cancel-items-for-ref`, or its
+  tool was `read` when it ran (saved as `access` in the step run's input; missing means no). Any
+  other action asks Retry or Stop branch. An `ai.run` record that is `done` for the very step run
+  that was interrupted goes back to `running`, so the result is given again. `shutdown()` notes open
+  step runs as closed on purpose; runs without the note are crashes, counted per branch in item
+  state `$restarts`, and the third in a row during a step asks, whatever its kind. A step without a
+  worktree first has leftover processes in its own workspace folder stopped. Approved writes that
+  were `executing` are marked failed and never repeated.
 - **Held before it starts:** a build whose run is held at routing (every account paused, signed out
-  or over budget) leaves its saved session record as it was, so when the hold ends it starts (or
-  resumes) exactly as it was going to. A resume of a session the provider can't find starts it
-  fresh with the step's own prompt (`freshPrompt`), never the resume nudge alone.
+  or over budget) leaves its saved session record, Retry from… marker and notes count as they were,
+  so when the hold ends it starts (or resumes) exactly as it was going to. A resume of a session the
+  provider can't find starts it fresh with the step's own prompt and any pending message
+  (`freshPrompt`), never the resume nudge alone.
 - **Retries:** each failure waits `retries[i]` seconds (the step's, else the pipeline's; default
   60, then 600) and runs again; after the last, the item takes the step's `error` output, with the
   reason in `{{error}}`.
@@ -760,8 +768,11 @@ also gets the one its provider's Default model / Model for questions / Default i
   environment. Logs show only the variable names. A worktree's setup command runs once, before
   the agent, with the same environment.
 - **Sessions:** a build's session id is saved before the run starts. After a restart or retry,
-  Night Shift resumes the same session (`--resume`; after a restart, once you answer Retry); when the build is reached again (a rework),
-  it resumes with your `{{feedback}}`. Transcripts are appended under `<home>/transcripts/`.
+  Night Shift resumes the same session (`--resume`; after a restart, by itself); when the build is reached again (a rework),
+  it resumes with your `{{feedback}}`. A message other than the step's own prompt (rework feedback,
+  a Retry from… note, the answer to "made no change") is saved with the session record (`pending`)
+  until a run is done, and sent again when an unfinished session resumes. Transcripts are appended
+  under `<home>/transcripts/`.
 - **Usage limits (display only):**
   - TypeSafe credit: the `typesafe` provider's `status()` reads `credits_remaining_usd` from its
     balance endpoint (`TYPESAFE_CREDIT_PATH`, unconfirmed) and returns a `credit` `LimitWindow` in

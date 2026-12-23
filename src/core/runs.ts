@@ -365,9 +365,13 @@ export class Runs {
   stepRun(id: number): StepRunRow | undefined {
     return this.db.prepare("SELECT * FROM step_runs WHERE id = ?").get(id) as StepRunRow | undefined;
   }
-  /** Runs that were still open when the app stopped. */
+  /** Notes why open runs are about to be cut off, while they are still running. */
+  noteOpenStepRuns(note: string) {
+    this.db.prepare("UPDATE step_runs SET error = ? WHERE status = 'running'").run(note);
+  }
+  /** Runs that were still open when the app stopped. A note one already has is kept. */
   closeOpenStepRuns(note: string) {
-    this.db.prepare("UPDATE step_runs SET status = 'stopped', ended_at = ?, error = ? WHERE status = 'running'").run(this.now(), note);
+    this.db.prepare("UPDATE step_runs SET status = 'stopped', ended_at = ?, error = COALESCE(error, ?) WHERE status = 'running'").run(this.now(), note);
   }
 
   logTool(c: { workId?: number; stepRun?: number; connector: string; tool: string; access: string; input: unknown; result?: unknown; ok: boolean; error?: string; ms: number }) {

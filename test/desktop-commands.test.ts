@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Engine } from "../src/core/engine.js";
+import { MemorySecrets } from "../src/core/gateway.js";
+import { Registry } from "../src/core/modules.js";
 import { attachProblem } from "../src/host/assistant.js";
 import { DesktopBridge, desktopCommands } from "../src/host/desktop.js";
 import type { HostMessage } from "../src/shared/protocol.js";
@@ -24,6 +28,7 @@ function setup(reply: { ok: boolean; error?: string } = { ok: true }) {
     notifier: {} as never,
     store: {} as never,
     workDirs: () => [dir],
+    running: () => [],
     filesDeps: { platform: "win32", execFile: (f, a) => void execs.push([f, ...a]) },
   });
   return { posted, execs, table };
@@ -38,7 +43,7 @@ describe("/report screenshots", () => {
       posted.push(m);
       if (m.type === "desktop") queueMicrotask(() => bridge.reply({ type: "desktopReply", id: m.id, ok: true, result: { shot: "2026-01-01-abcd1234.png", width: 10, height: 5 } }));
     });
-    const table = desktopCommands({ desktop: bridge, notifier: {} as never, store: {} as never, workDirs: () => [], home: dir });
+    const table = desktopCommands({ desktop: bridge, notifier: {} as never, store: {} as never, workDirs: () => [], running: () => [], home: dir });
     const rect = { x: 0, y: 0, width: 10, height: 5 };
     expect(await table["desktop.capture"]!.run({ rect }, ui)).toEqual({ shot: "2026-01-01-abcd1234.png", width: 10, height: 5 });
     expect(posted).toEqual([{ type: "desktop", id: 1, op: "window.capture", args: { rect } }]);
@@ -48,6 +53,31 @@ describe("/report screenshots", () => {
     const t = setup();
     for (const cmd of ["desktop.copy-shot", "desktop.reveal-shot"]) {
       for (const shot of ["../x.png", "a/b.png", "a.b.png", "x"]) await expect(t.table[cmd]!.run({ shot }, ui)).rejects.toThrow(/screenshot's file name/);
+    }
+  });
+});
+
+describe("engine.running", () => {
+  it("lists a running step by its name, and leaves out ready, paused and waiting ones", async () => {
+    const db = new DatabaseSync(path.join(dir, "t.db"));
+    const engine = new Engine({ db, home: dir, registry: new Registry(), secrets: new MemorySecrets() });
+    try {
+      engine.store.putConfig("pipeline", { id: "p", name: "P", running: false, triggers: [], steps: [{ id: "b", name: "Build", kind: "build", mode: "agent", prompt: "x" }], edges: [] } as never);
+      const version = engine.runs.versionOf(engine.store.getConfig("pipeline", "p")!);
+      const item = (title: string, status: "running" | "ready" | "paused" | "needs_you") => {
+        const id = engine.runs.createItem({ pipeline: "p", version, trigger: "in", connector: "", ref: title, title, fields: {}, first: [{ step: "b", via: "" }] });
+        engine.runs.setBranch(engine.runs.branches(id)[0]!.id, { status, ...(status === "ready" ? { not_before: Date.now() + 60_000 } : {}) });
+        return id;
+      };
+      const id = item("one", "running");
+      item("two", "ready");
+      item("three", "paused");
+      item("four", "needs_you");
+      const table = desktopCommands({ desktop: {} as never, notifier: {} as never, store: engine.store, workDirs: () => [], running: () => engine.runningSteps() });
+      expect(await table["engine.running"]!.run({}, {} as never)).toEqual([{ workId: id, stage: "Build", worker: "b", title: "one" }]);
+    } finally {
+      await engine.shutdown(0);
+      db.close();
     }
   });
 });
