@@ -898,7 +898,9 @@ opens **New pipeline** at the sample's setup page, in the old pipeline's project
 filled in from it. The header says "New from latest: version 2 of <sample>, beside <old name>."
 **Create pipeline** makes it Stopped and Not reviewed, as for any sample. If the old pipeline is
 running, the result says "<old name> is still running." with **Stop <old name>**. Nothing is ever
-deleted: retire the old one by stopping it (and deleting it later if you like). The command line has
+deleted: retire the old one by stopping it (and deleting it later if you like). A deleted pipeline's id
+is never given to a pipeline you add from a sample, so items it left unfinished can't move to the new
+one or its project. The command line has
 `ns example add <sample> --project <id> --from <old pipeline>`.
 
 **The whole set.** The SDLC samples are a group. When one of them has an update, **Upgrade the whole
@@ -924,7 +926,7 @@ The top bar has **← Pipelines**, the name, Running or Stopped, the **Live** an
 **Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
 [AI Analysis](#ai-analysis)), **File…** and
-**Delete…** (the pipeline goes; its items and their history stay in Work). In Live, a strip of totals sits under the bar (see [Live](#live)).
+**Delete…** (the pipeline goes; its items and their history stay in Work, and unfinished ones wait: cancel those you don't need. A file with a deleted pipeline's id can be imported again, but not into another project while it has unfinished items). In Live, a strip of totals sits under the bar (see [Live](#live)).
 
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
 next step, coming in level with the step's first output. Each box's header shows an icon for its kind in its top-right

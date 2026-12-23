@@ -271,4 +271,23 @@ describe("New from latest", () => {
     expect(made).toMatchObject({ running: false, unreviewed: true, origin: { sample: "folder-summarizer", version: 2, answers: { folder: t.watched } } });
     expect(t.s.getConfig("pipeline", "folder-summarizer")).toEqual(old);
   });
+
+  it("never takes a deleted pipeline's id, so its items stay out of the new pipeline's project", async () => {
+    const t = await added();
+    t.s.putConfig("project", { id: "q", name: "Q" });
+    const { yaml } = await t.call("pipeline.export", { id: "folder-summarizer" });
+    const { id: item } = await t.call("pipeline.test-item", { id: "folder-summarizer", title: "left over" });
+    await t.call("pipeline.remove", { id: "folder-summarizer" });
+    const add = { id: "folder-summarizer", answers: t.answers("folder-summarizer"), project: "q" };
+    expect((await t.call("example.add", { ...add, dryRun: true })).pipeline.id).toBe("folder-summarizer-2");
+    const r = await t.call("example.add", add);
+    expect(r.pipeline.id).toBe("folder-summarizer-2");
+    expect(t.s.getConfig("pipeline", "folder-summarizer-2")!.project).toBe("q");
+    expect(t.s.work(item)!.pipeline).toBe("folder-summarizer");
+    expect(t.s.getConfig("pipeline", "folder-summarizer")).toBeUndefined();
+    // A file with the old id: not into another project while the item is unfinished, but back into its own.
+    await expect(t.call("pipeline.import", { yaml, project: "q" })).rejects.toThrow(/project P .*1 unfinished item,/);
+    await t.call("pipeline.import", { yaml, project: "p" });
+    expect(t.s.getConfig("pipeline", "folder-summarizer")!.project).toBe("p");
+  });
 });
