@@ -48,6 +48,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
   - `id` (Id; text; required): (no description)
   - `name` (Name; text; required): The marker's name, shown on its entry and on every output that goes to it.
   - `color` (Color; text): Its color on the canvas (marker, frame and tags), as #rrggbb. Left out: one from the suggested colors.
+  - `when` (When; text): cancelled: a When cancelled path. Nothing leads into it; when you cancel an item, after its undo, the action steps it leads to run one after another (e.g. take off a lock label, unassign).
   - `x` (X; number): (no description)
   - `y` (Y; number): (no description)
 - `retries` (Retries; list of integer; default `[60,600]`): (no description)
@@ -1700,7 +1701,7 @@ sample:
   description: Step 2 of the SDLC set. Issues at stage:intent-ready that no one else is assigned to are assigned to the person in Assign to (you, by default), then closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
   team: development
   order: 71
-  version: 5
+  version: 6
   group: sdlc
   inputs:
     - id: github
@@ -2139,7 +2140,37 @@ pipelines:
         description: Waits until the PR is labeled sdlc, the issue has stage:spec-ready, and stage:intent-ready is removed, then hands off to clear sdlc:running and notify you.
         x: 2960
         y: 188
+      - id: cancel-unlock
+        name: Remove sdlc:running
+        kind: action
+        description: When you cancel the spec, removes sdlc:running so the issue isn't left locked.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:running }
+        x: 280
+        y: 1240
+      - id: cancel-needs
+        name: Remove sdlc:needs-you
+        kind: action
+        description: When you cancel the spec, removes sdlc:needs-you if a question had put it there.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 560
+        y: 1240
+      - id: cancel-unassign
+        name: Unassign
+        kind: action
+        description: When you cancel the spec, unassigns the person in Assign to from the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 840
+        y: 1240
     edges:
+      - { from: on-cancel, to: cancel-unlock }
+      - { from: cancel-unlock, output: done, to: cancel-needs }
+      - { from: cancel-needs, output: done, to: cancel-unassign }
       - { from: issues, to: lock }
       - { from: lock, output: done, to: assign }
       - { from: assign, output: done, to: assess }
@@ -2207,6 +2238,7 @@ pipelines:
     maxItems: 2
     subpipelines:
       - { id: sub, name: Error Handler, x: 0, y: 987 }
+      - { id: on-cancel, name: When cancelled, when: cancelled, x: 0, y: 1240 }
 ```
 
 ### `sdlc-build`: SDLC 3 Build
@@ -2229,7 +2261,7 @@ sample:
   description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer). Once built, it unassigns you (SDLC 2 assigned you).
   team: development
   order: 72
-  version: 4
+  version: 5
   group: sdlc
   inputs:
     - id: github
@@ -2584,7 +2616,37 @@ pipelines:
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 1620
         y: 0
+      - id: cancel-unlock
+        name: Remove sdlc:running
+        kind: action
+        description: When you cancel the build, removes sdlc:running so the issue isn't left locked.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:running }
+        x: 280
+        y: 780
+      - id: cancel-needs
+        name: Remove sdlc:needs-you
+        kind: action
+        description: When you cancel the build, removes sdlc:needs-you if a question had put it there.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 560
+        y: 780
+      - id: cancel-unassign
+        name: Unassign
+        kind: action
+        description: When you cancel the build, unassigns the person in Assign to from the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 840
+        y: 780
     edges:
+      - { from: on-cancel, to: cancel-unlock }
+      - { from: cancel-unlock, output: done, to: cancel-needs }
+      - { from: cancel-needs, output: done, to: cancel-unassign }
       - { from: issues, to: lock }
       - { from: lock, output: done, to: find-pr }
       - { from: find-pr, output: done, to: build }
@@ -2639,6 +2701,7 @@ pipelines:
     maxItems: 2
     subpipelines:
       - { id: sub, name: Error Handler, x: 0, y: 542 }
+      - { id: on-cancel, name: When cancelled, when: cancelled, x: 0, y: 780 }
 ```
 
 ### `sdlc-mergeable`: SDLC 4 Keep PRs mergeable

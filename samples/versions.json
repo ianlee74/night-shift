@@ -20,8 +20,8 @@
     "hash": "6b4a4f1de5caf921"
   },
   "sdlc-build": {
-    "version": 4,
-    "hash": "5cc84c2e5f01d3f4"
+    "version": 5,
+    "hash": "e2b61d91c2c95a65"
   },
   "sdlc-close-split": {
     "version": 1,
@@ -44,8 +44,8 @@
     "hash": "c5ae867ad0215211"
   },
   "sdlc-spec": {
-    "version": 5,
-    "hash": "11106abb39502f71"
+    "version": 6,
+    "hash": "79d2e8e3560bf16e"
   },
   "stuck-prs": {
     "version": 1,

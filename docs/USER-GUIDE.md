@@ -378,21 +378,33 @@ shows **Let it go on**.
   items came from what it made, and are cancelled with it** and **These items came from what it made
   but are done, so they're kept**. For 15 minutes after the cancel, a trigger that still finds such an
   issue (its search ran just before the issue was closed) doesn't take it in; one you reopen later on
-  purpose is taken as usual. Its own pipeline doesn't pick a cancelled item up from its source
-  again (unless it leaves its trigger's search and comes back: see **When an item comes back**),
-  but other pipelines still can: each pipeline keeps its own record of what it has taken in. The
-  dialog lists what each choice does under the question: **Cancel and undo** leaves it at that in
-  this pipeline (another pipeline whose trigger finds its source still takes it in), **Cancel and
-  run again** undoes it and then starts it over as a new item in the same pipeline (see **Run
-  again**), and **Keep it** changes nothing. You can cancel an item while its pipeline, its project
-  or Night Shift is paused: **Cancel and undo** works as usual, so you can move an item to another
-  pipeline without resuming the paused one. **Cancel and run again** is off then, with the reason
-  shown, because the new item would start in the paused pipeline; use **Run again** after you
-  Resume. Typing `/cancel <work id>` in the Assistant (or just `/cancel` with the item open) offers
-  the same choices, with the same help, in a card; Esc keeps it, and Ctrl+Enter picks neither,
-  because both choices undo work. When the item pushed commits to a **shared branch** that
+  purpose is taken as usual. Then, if its pipeline has a **When cancelled** path (see
+  [Sub-pipelines](#sub-pipelines)), its actions run, one after another: taking a lock label off the
+  issue, say, or unassigning you. What they do isn't undone.
+
+  The dialog's title is **Cancel #**_id_**?**, with the source (the issue's type and number, such as
+  **Feature #331**), the item's title and its pipeline under it. It asks one question, **Should
+  Night Shift pick it up again later?**:
+  - **Yes, it can be picked up again** (the default): once the undo and When cancelled are
+    through, its pipeline takes the source in again at its trigger's next check, if it still
+    matches, as a new item run by the pipeline as it is now. Night Shift notes on the timeline that
+    it can be taken in again. This works while the pipeline is paused too: it's taken in once you
+    Resume.
+  - **No, never run it again here:** its pipeline leaves that source alone from now on, even if it
+    still matches, or leaves the search and comes back. Other pipelines can still take it: each
+    pipeline keeps its own record of what it has taken in.
+
+  Under the question, **What cancelling does** lists the steps in order: stopping the running
+  step, what will be undone, the items cancelled with it, and the When cancelled actions. Below
+  that are **Check these yourself** (what can't be reversed automatically) and the kept items.
+  **Keep running** closes the dialog and changes nothing; **Cancel #**_id_ cancels it. Typing
+  `/cancel <work id>` in the Assistant (or just `/cancel` with the item open) shows the same
+  question and plan in a card, with **Keep running** and **Cancel #**_id_; Esc keeps it, and
+  Ctrl+Enter doesn't cancel, so you click. `ns work cancel 42 --retry` or `--never` answers the
+  question from the command line; with neither, it isn't taken in again while its source is
+  unchanged, and `--again` runs it again at once (see **Run again**). When the item pushed commits to a **shared branch** that  because both choices undo work. When the item pushed commits to a **shared branch** that
   another item made (see [Shared branches](#shared-branches)), those commits are kept: the dialog
-  lists them with a **Revert my commits** box. Ticked, Night Shift pushes a revert commit for each
+  shows them folded away, with a **Revert them** box. Ticked, Night Shift pushes a revert commit for each
   of them (newest first, never forcing); merge commits are left alone, and a revert that conflicts
   with later commits is noted on the timeline for you to do by hand. `ns work cancel 42 --revert`
   does the same.
@@ -693,7 +705,8 @@ The starting points:
       SDLC 3 and SDLC Reset). Issues at `stage:intent-ready` that no one, or only that login, is
       assigned to (`(no:assignee OR assignee:<login>)` in its search). It assigns the issue to that
       login (**Assign to you**), which stays assigned until SDLC 3 has built it; closing, blocking or splitting the issue, or **leave it** after a failure, unassigns it, and
-      cancelling the item unassigns it with the rest of the undo. An AI decides to spec
+      cancelling the item unassigns it with the rest of the undo. Its **When cancelled** path also
+      removes `sdlc:running` and `sdlc:needs-you` and unassigns that login. An AI decides to spec
       it, close it (no change needed: it says why and closes it), ask you (not sure: an Ask me, **close
       it** or **spec it**), wait (blocked: it links the blocking issues), or split it (as SDLC 1 does,
       but its parts get the starting label and go through SDLC 1, since a pipeline never takes in what
@@ -709,7 +722,8 @@ The starting points:
       `docs/decisions/` and removes the spec. It pushes, comments the build summary, marks the pull
       request ready, moves the issue to `stage:built` and turns on auto-merge, unless the issue has
       `review:code` (then it says it waits for a review), and unassigns the **Assign to** login
-      (as does **leave it** after a failure or when it finds no pull request). If the change needs other repos of the project, it
+      (as does **leave it** after a failure or when it finds no pull request, and its **When cancelled**
+      path, which also removes `sdlc:running` and `sdlc:needs-you`). If the change needs other repos of the project, it
       opens a pull request in each and leaves auto-merge off, so SDLC 4 merges them in order. The build agent reads the issue's and pull
       request's comments for your answers; if the spec still waits on a decision of yours, it builds
       only what doesn't depend on it (such as mockups), pushes that to the draft pull request, adds
@@ -1044,6 +1058,15 @@ a **Remind me** sub-pipeline, for example.
   below it: the marker at the left edge, its steps to the right, and space round its frame. A
   step in two sub-pipelines goes in the first one's band.
 - A sub-pipeline belongs to one pipeline: there's no sending items to another pipeline's.
+- **When cancelled:** tick **When cancelled** in a sub-pipeline's inspector to make it the path
+  that runs when you cancel an item, after the undo. Nothing is sent to it (the box is off while
+  outputs are). Its steps run one after another, following each step's output; they must all be
+  Actions (a tool call or a function), since there's no one to ask after a cancel. An error ends
+  the path and goes on the item's timeline, and nothing it makes is undone. A pipeline has at most
+  one. The Cancel dialog lists its steps under **What cancelling does**, and each run shows on the
+  timeline as **When cancelled:** *step* **→** *output*. It runs with the pipeline as it is now, so
+  one you add also covers items already running. The SDLC samples use it to take off
+  `sdlc:running` and `sdlc:needs-you` and unassign you.
 
 ### Versions
 
@@ -2132,7 +2155,7 @@ with fields, such as `sdlc/issue-{{data.number}}`:
 - **Cancelling:** the item that first pushed the branch (it made it) deletes it when cancelled,
   but only while the branch is still at that item's own last push. If anyone else pushed to it
   since, it's kept, and the timeline says so. Any other item keeps its commits unless you tick
-  **Revert my commits** (see **Cancel…** under [An item's page](#an-items-page)).
+  **Revert them** (see **Cancel…** under [An item's page](#an-items-page)).
 - **Which worktree `git-push` pushes:** the item's worktree that's still there, so a later AI Work
   step that took the branch again pushes its own work (and the worktrees of any repos its agents
   added).
@@ -3636,7 +3659,7 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline (stop also lifts its own pause). |
 | `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
 | `/retry <work id> [step]` | Runs a failed item's step again; with a step, carries the item on from that step with the pipeline as it is now (see **Retry from…**). |
-| `/cancel [work id]` | Cancels a work item (the open one if you give no id). Shows what will be undone, then you pick **Cancel and undo**, **Cancel and run again** or **Keep it** (Esc). Ctrl+Enter picks neither. |
+| `/cancel [work id]` | Cancels a work item (the open one if you give no id). Asks **Should Night Shift pick it up again later?**, shows what will be undone and the When cancelled steps, then **Cancel #**_id_ or **Keep running** (Esc). Ctrl+Enter doesn't cancel. |
 | `/run <command> [json]` | Runs any engine command (the same as `ns call`). One that changes something asks you first. |
 | `/help [name]` | Lists the commands and skills, or explains one. |
 | `/skills` | Shows the AI skills and where your skills folder is. |
@@ -3704,6 +3727,8 @@ ns work list --ref 1234          # work for issue or PR 1234 (or a release tag),
 ns work show 42
 ns work step 310                 # one step run in full
 ns work release 77               # let a paused branch go on
+ns work cancel 42 --retry        # cancel and undo; its trigger may take it in again
+ns work cancel 42 --never        # cancel and undo; this pipeline never takes it again
 ns work cancel 42 --again        # cancel, undo, then run it again with the pipeline as it is now
 ns work cancel 42 --revert       # also revert the commits it pushed to a shared branch
 ns work list --ref 1234 --group-ref   # an issue's items across pipelines, grouped

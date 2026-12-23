@@ -13,7 +13,7 @@ import { diffMarks } from "../pages/pipeline/diagram-model";
 import { errorMarks, PipelineDiagram } from "./PipelineDiagram";
 import { SKETCH_LANG, sketchBlock } from "./PipelineSketch";
 import { discussedPipelines, mentionedPipelines } from "./context";
-import { cancelChoices, rerunHeldText } from "../cancel-choices";
+import { CANCEL_QUESTION, cancelChoices, sourceLabel, type CancelChoice } from "../cancel-choices";
 import "./assistant.css";
 
 /** Fenced blocks the Assistant draws itself: a pipeline sketch becomes a diagram. */
@@ -264,7 +264,7 @@ type NewEntry = DistOmit<Entry, "id">;
 type PlanLink = { role?: string; ref: string; url?: string; summary?: string; title?: string };
 type Pending =
   | { type: "run"; cmd: string; args: Record<string, unknown>; summary: string }
-  | { type: "cancel"; id: number; title: string; stage: string; trigger: unknown; pipeline: string; rerunHeld: string | null; plan: { undo: PlanLink[]; manual: PlanLink[] } };
+  | { type: "cancel"; id: number; title: string; stage: string; pipeline: string; source: string | null; after: CancelChoice["id"]; plan: { undo: PlanLink[]; manual: PlanLink[]; whenCancelled?: { name: string; steps: { name: string }[] } | null } };
 
 const SETTINGS_TABS = SETTINGS_TAB_LIST.map((t) => t.id as string);
 const SCREENS: { name: string; page: PageId; params?: Params }[] = [
@@ -939,16 +939,17 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     note(pending.type === "cancel" ? `Kept #${pending.id}; nothing was cancelled.` : "Not run.");
     setPending(null);
   };
-  const chooseCancel = (again: boolean) => {
+  const chooseCancel = () => {
     const p = pending;
     if (!p || p.type !== "cancel") return;
     setPending(null);
-    exec<{ manual?: PlanLink[] }>("work.cancel", again ? { id: p.id, again: true } : { id: p.id })
+    exec<{ manual?: PlanLink[] }>("work.cancel", { id: p.id, [p.after]: true })
       .then((r) => {
         const manual = r?.manual ?? [];
-        const head = again
-          ? `Cancelled #${p.id}. Undoing what was done for it; once the undo is through it runs again as a new item, with the pipeline as it is now. The item's timeline shows whether the rerun started.`
-          : `Cancelled #${p.id}. Undoing what was done for it.`;
+        const head =
+          p.after === "retry"
+            ? `Cancelled #${p.id}. Undoing what was done for it; then ${p.pipeline} can take it in again at its next check, if its source still matches.`
+            : `Cancelled #${p.id}. Undoing what was done for it; ${p.pipeline} won't take its source in again.`;
         const rest = manual.length ? `\n\nCheck these by hand: ${manual.map((m) => `${m.role ?? "link"} ${m.title ?? m.ref}`).join("; ")}.` : "";
         note(head + rest, "ok", [openWork(p.id)]);
       })
@@ -1337,12 +1338,12 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
         if ("error" in t) return note(t.error, "bad");
         const { id } = t;
         const [w, plan] = await Promise.all([
-          exec<{ title?: string; stage: string; trigger?: unknown; pipeline: string; heldBy?: string | null }>("work.show", { id }),
-          exec<{ undo: PlanLink[]; manual: PlanLink[] }>("work.undo-plan", { id }),
+          exec<{ title?: string; stage: string; pipeline: string; origin?: { ref: string; data?: unknown } }>("work.show", { id }),
+          exec<{ undo: PlanLink[]; manual: PlanLink[]; whenCancelled?: { name: string; steps: { name: string }[] } | null }>("work.undo-plan", { id }),
         ]);
         const blocked = cancelBlocked(w.stage);
         if (blocked) return note(`#${id} ${blocked}`, undefined, [openWork(id), { label: "Run it again", type: `/run work.run-again id=${id}` }]);
-        return setPending({ type: "cancel", id, title: w.title ?? "", stage: w.stage, trigger: w.trigger, pipeline: w.pipeline, rerunHeld: rerunHeldText(w.heldBy, w.pipeline), plan: { undo: plan?.undo ?? [], manual: plan?.manual ?? [] } });
+        return setPending({ type: "cancel", id, title: w.title ?? "", stage: w.stage, pipeline: w.pipeline, source: sourceLabel(w.origin), after: "retry", plan: { undo: plan?.undo ?? [], manual: plan?.manual ?? [], whenCancelled: plan?.whenCancelled ?? null } });
       }
       case "run": {
         const r = parseRun(rest);
@@ -1446,7 +1447,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (text.trim()) send(text);
-      else if (pending?.type === "cancel") note("Pick Cancel and undo or Cancel and run again.");
+      else if (pending?.type === "cancel") note("Pick an answer and click Cancel, or press Esc to keep it.");
       else if (pending) confirm();
       return;
     }
@@ -1594,15 +1595,19 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
                 </b>{" "}
                 <span className="badge">{pending.stage}</span>
               </div>
-              <div className="small dim">Cancelling stops any running step, ends the item, undoes what was done for it and cleans up its workspace.</div>
-              <ul className="small as-plan" data-testid="assistant-cancel-help">
-                {cancelChoices(pending.pipeline, pending.rerunHeld).map((c) => (
-                  <li key={c.label}>
-                    <b>{c.label}</b>: {c.text}
-                    {c.off && <span className="warn-text"> {c.off}</span>}
-                  </li>
+              {pending.source && <div className="small dim">{pending.source} · {pending.pipeline}</div>}
+              <fieldset className="cancel-choices small" data-testid="assistant-cancel-help">
+                <legend>{CANCEL_QUESTION}</legend>
+                {cancelChoices(pending.pipeline).map((c) => (
+                  <label key={c.id} className={`cancel-choice${pending.after === c.id ? " on" : ""}`}>
+                    <input type="radio" name="as-cancel-after" checked={pending.after === c.id} onChange={() => setPending({ ...pending, after: c.id })} data-testid={`assistant-cancel-${c.id}`} />
+                    <span>
+                      <b>{c.title}</b>
+                      <span className="soft">{c.text}</span>
+                    </span>
+                  </label>
                 ))}
-              </ul>
+              </fieldset>
               {pending.plan.undo.length > 0 && (
                 <>
                   <div className="small">These will be undone:</div>
@@ -1614,6 +1619,11 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
                     ))}
                   </ul>
                 </>
+              )}
+              {pending.plan.whenCancelled && (
+                <div className="small">
+                  Then runs <b>{pending.plan.whenCancelled.name}</b>: {pending.plan.whenCancelled.steps.map((x) => x.name).join(", ")}.
+                </div>
               )}
               {pending.plan.manual.length > 0 && (
                 <>
@@ -1629,20 +1639,12 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
               )}
               <div className="row">
                 <button data-testid="assistant-cancel-keep" onClick={() => (cancel(), input.current?.focus())}>
-                  Keep it
+                  Keep running
                 </button>
-                <button
-                  data-testid="assistant-cancel-again"
-                  disabled={!pending.trigger || !!pending.rerunHeld}
-                  onClick={() => (chooseCancel(true), input.current?.focus())}
-                  title={!pending.trigger ? "This item has no trigger to start it over from" : pending.rerunHeld ? `Off while ${pending.rerunHeld}: the new item would start in ${pending.pipeline}` : `Undo it, then start it over in ${pending.pipeline} from its source, with the pipeline as it is now`}
-                >
-                  Cancel and run again
+                <button className="danger" data-testid="assistant-cancel-confirm" onClick={() => (chooseCancel(), input.current?.focus())}>
+                  Cancel #{pending.id}
                 </button>
-                <button className="primary" data-testid="assistant-cancel-undo" onClick={() => (chooseCancel(false), input.current?.focus())} title={`Undo it and leave it: ${pending.pipeline} won't take it in again, but another pipeline can`}>
-                  Cancel and undo
-                </button>
-                <span className="small dim">Pick Cancel and undo or Cancel and run again · Esc keeps it</span>
+                <span className="small dim">Esc keeps it</span>
               </div>
             </div>
           )}
@@ -1703,7 +1705,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
           rows={2}
           autoComplete="off"
           spellCheck={false}
-          placeholder={pending?.type === "cancel" ? "Pick Cancel and undo or Cancel and run again; Esc keeps it" : pending ? "Ctrl+Enter runs it, Esc cancels" : reporting ? "Describe the problem or the feature, or type /" : designing ? "Say what you want the pipeline to do, or type /" : "Ask a question, or type /"}
+          placeholder={pending?.type === "cancel" ? "Answer the question and click Cancel; Esc keeps it" : pending ? "Ctrl+Enter runs it, Esc cancels" : reporting ? "Describe the problem or the feature, or type /" : designing ? "Say what you want the pipeline to do, or type /" : "Ask a question, or type /"}
           role="combobox"
           aria-expanded={options.length > 0}
           aria-controls="assistant-options"

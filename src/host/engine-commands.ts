@@ -1296,7 +1296,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           ...s.view(w),
           fields: w.graph_version != null ? e.itemFields(w) : undefined,
           graphVersionLabel: e.runs.labelOf(w.pipeline, w.graph_version),
-          // What pauses its pipeline (all, project, pipeline, focus) or null: Cancel and run again is refused while one does.
+          // What pauses its pipeline (all, project, pipeline, focus) or null: cancel with again is refused while one does.
           heldBy: e.holdOf(s.getConfig("pipeline", w.pipeline)),
           reason: w.reason,
           outcome: w.outcome,
@@ -1327,10 +1327,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "work.cancel": {
       access: "write",
       summary:
-        "Cancels a work item and undoes what was done for it. With again: true, it is then run again from its source with the pipeline as it is now. With revert: true, commits it pushed to a branch other items share are reverted too (otherwise they're kept).",
-      run: (a: { id: unknown; again?: unknown; revert?: unknown }) => {
+        "Cancels a work item, undoes what was done for it, then runs the pipeline's When cancelled steps. Then, with retry: true, its trigger may take the source in again at its next check if it still matches; with never: true, this pipeline never takes that source in again; with again: true, it is run again at once from its source with the pipeline as it is now (give at most one of the three). With revert: true, commits it pushed to a branch other items share are reverted too (otherwise they're kept).",
+      run: (a: { id: unknown; again?: unknown; retry?: unknown; never?: unknown; revert?: unknown }) => {
         const plan = e.undoPlan(num(a.id));
-        e.cancel(num(a.id), { again: a.again === true, revert: a.revert === true });
+        e.cancel(num(a.id), { again: a.again === true, retry: a.retry === true, never: a.never === true, revert: a.revert === true });
         return { ok: true, ...plan };
       },
     },

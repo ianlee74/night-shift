@@ -5,7 +5,7 @@ sample:
   description: Step 3 of the SDLC set. Issues at stage:spec-ready are built by an AI agent on sdlc/issue-<n> following the plan, with a decision record. The draft pull request is marked ready and auto-merge is turned on, unless the issue has review:code, or the build waits on an owner decision (then it asks, in Needs you and on the issue, and carries on with the answer). Once built, it unassigns you (SDLC 2 assigned you).
   team: development
   order: 72
-  version: 4
+  version: 5
   group: sdlc
   inputs:
     - id: github
@@ -360,7 +360,37 @@ pipelines:
         input: { ref: "{{ref}}", label: sdlc:needs-you }
         x: 1620
         y: 0
+      - id: cancel-unlock
+        name: Remove sdlc:running
+        kind: action
+        description: When you cancel the build, removes sdlc:running so the issue isn't left locked.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:running }
+        x: 280
+        y: 780
+      - id: cancel-needs
+        name: Remove sdlc:needs-you
+        kind: action
+        description: When you cancel the build, removes sdlc:needs-you if a question had put it there.
+        connector: ${github}
+        tool: remove_label
+        input: { ref: "{{ref}}", label: sdlc:needs-you }
+        x: 560
+        y: 780
+      - id: cancel-unassign
+        name: Unassign
+        kind: action
+        description: When you cancel the build, unassigns the person in Assign to from the issue.
+        connector: ${github}
+        tool: unassign
+        input: { ref: "{{ref}}", logins: [ "${assignee}" ] }
+        x: 840
+        y: 780
     edges:
+      - { from: on-cancel, to: cancel-unlock }
+      - { from: cancel-unlock, output: done, to: cancel-needs }
+      - { from: cancel-needs, output: done, to: cancel-unassign }
       - { from: issues, to: lock }
       - { from: lock, output: done, to: find-pr }
       - { from: find-pr, output: done, to: build }
@@ -415,3 +445,4 @@ pipelines:
     maxItems: 2
     subpipelines:
       - { id: sub, name: Error Handler, x: 0, y: 542 }
+      - { id: on-cancel, name: When cancelled, when: cancelled, x: 0, y: 780 }
