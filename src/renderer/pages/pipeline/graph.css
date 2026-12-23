@@ -312,6 +312,26 @@
   margin: 0;
   font-size: 18px;
 }
+.pc-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 260px;
+  font-size: 14px;
+}
+.pc-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-project .proj-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 9px;
+  margin-right: 0;
+}
 .pc-body {
   display: flex;
   gap: 12px;

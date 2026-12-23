@@ -26,3 +26,31 @@ export function projectGroupIcon(project: { id: string; name: string }, icons: R
     </span>
   );
 }
+
+/**
+ * The project a pipeline belongs to, for its canvas's top bar: icon and name, "No project", or the id
+ * of a project that isn't there. Null while the projects aren't known, so a raw id never flashes up.
+ */
+export function pipelineProjectLabel(projectId: string | undefined, projects: { id: string; name: string }[], icons: Record<string, string>) {
+  if (!projectId)
+    return (
+      <span className="pc-project dim" data-testid="canvas-project" title="This pipeline isn't in a project">
+        <span className="pc-project-name">No project</span>
+      </span>
+    );
+  if (!projects.length) return null;
+  const project = projects.find((x) => x.id === projectId);
+  if (!project)
+    return (
+      <span className="pc-project dim" data-testid="canvas-project" title={`Project not found: ${projectId}`}>
+        <span className="pc-project-name">{projectId}</span>
+      </span>
+    );
+  const name = project.name.trim() || project.id;
+  return (
+    <span className="pc-project" data-testid="canvas-project" title={`Project: ${name}`}>
+      {projectGroupIcon(project, icons)}
+      <span className="pc-project-name">{name}</span>
+    </span>
+  );
+}
