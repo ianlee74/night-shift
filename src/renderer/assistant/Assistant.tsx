@@ -12,7 +12,7 @@ import { analysisReady, analyzeTarget, cancelBlocked, cancelTarget, COMMANDS, ma
 import { diffMarks } from "../pages/pipeline/diagram-model";
 import { errorMarks, PipelineDiagram } from "./PipelineDiagram";
 import { SKETCH_LANG, sketchBlock } from "./PipelineSketch";
-import { discussedPipelines, mentionedPipelines } from "./context";
+import { discussedPipelines, mentionedPipelines, planComparison, versionTokens, type Comparison, type VersionRow } from "./context";
 import { CANCEL_QUESTION, cancelChoices, sourceLabel, type CancelChoice } from "../cancel-choices";
 import "./assistant.css";
 
@@ -594,7 +594,7 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
   };
 
   /** Sends one question to the AI and shows the answer with what was recorded for the call. */
-  const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string; editor?: { pipeline: string; config: unknown }; item?: { id: number; pipeline: string } }) => {
+  const askAi = async (q: { text: string; skill?: string; attach: Attach[]; context?: string; editor?: { pipeline: string; config: unknown; since?: string }; item?: { id: number; pipeline: string } }) => {
     if (asking) return note("The AI is still answering the last question.", "bad");
     // The answer goes to the conversation it was asked in, even if another one is open by then.
     const mine = session.current;
@@ -1192,21 +1192,44 @@ export function Assistant({ open, onClose, paused, viewing = null }: { open: boo
     const here = await pageContext();
     // The pipeline open in its editor goes as it is there, unsaved changes included, instead of as saved.
     const ed = pipelineEditor();
-    const editor = ed && ed.pipeline === viewing?.pipeline && ed.current() ? { pipeline: ed.pipeline, config: ed.current() } : undefined;
-    const shown = new Set(here.attach.filter((a) => a.cmd === "work.show").map((a) => (a.args as { id: number }).id));
+    const editor: { pipeline: string; config: unknown; since?: string } | undefined = ed && ed.pipeline === viewing?.pipeline && ed.current() ? { pipeline: ed.pipeline, config: ed.current() } : undefined;
+    const shown =new Set(here.attach.filter((a) => a.cmd === "work.show").map((a) => (a.args as { id: number }).id));
     const attach: Attach[] = [...here.attach.filter((a) => !(editor && a.cmd === "pipeline.show")), { cmd: "engine.summary" }, { cmd: "engine.attention" }, ...ids.filter((id) => !shown.has(id)).map((id) => ({ cmd: "work.show", args: { id } }))];
     // Pipelines named in the question, then ones this conversation was about, that aren't on screen
-    // go too, whole, so "it" still has its settings from another page. Only ones that still exist;
-    // one place is kept for the host's editor fallback.
+    // go too, whole, so "it" still has its settings from another page. Only ones that still exist.
     const all = await pipelines().catch(() => [] as Named[]);
     const named = mentionedPipelines(q, all);
-    const earlier = [...new Set([...named, ...discussedPipelines(session.current.entries)])]
-      .filter((id) => id !== viewing?.pipeline && all.some((p) => p.id === id))
-      .slice(0, Math.max(0, Math.min(MAX_EARLIER_PIPELINES, MAX_ATTACH - 1 - attach.length)));
+    const discussed = discussedPipelines(session.current.entries);
+    const exists = (id: string) => all.some((p) => p.id === id);
+    // Versions named in the question: their differences go along, worked out by the host.
+    const tokens = versionTokens(q);
+    let comparison: Comparison = { attach: [], context: "" };
+    if (tokens.length) {
+      const ids = [...new Set([...named, ...(viewing?.pipeline ? [viewing.pipeline] : []), ...discussed])].filter(exists).slice(0, 4);
+      const candidates = await Promise.all(
+        ids.map(async (id) => {
+          const versions = await exec<VersionRow[]>("pipeline.versions", { id }).catch(() => null);
+          return versions ? { id, name: all.find((p) => p.id === id)!.name, versions } : null;
+        }),
+      );
+      comparison = planComparison({
+        tokens,
+        candidates: candidates.filter((c) => c !== null),
+        editor: editor ? { pipeline: editor.pipeline, dirty: ed!.dirty() } : undefined,
+        room: MAX_ATTACH - attach.length,
+      });
+      if (editor && comparison.since) editor.since = comparison.since;
+    }
+    const earlier = [...new Set([...named, ...discussed])]
+      .filter((id) => id !== viewing?.pipeline && exists(id))
+      .slice(0, Math.max(0, Math.min(MAX_EARLIER_PIPELINES, MAX_ATTACH - attach.length - comparison.attach.length)));
     attach.splice(here.attach.length ? 1 : 0, 0, ...earlier.map((id) => ({ cmd: "pipeline.show", args: { id }, optional: true })));
-    const label = (id: string) => `"${all.find((p) => p.id === id)?.name ?? id}" (id ${id})`;
+    // First, so the question's size limit doesn't squeeze them.
+    attach.unshift(...comparison.attach);
+    const label =(id: string) => `"${all.find((p) => p.id === id)?.name ?? id}" (id ${id})`;
     const earlierLine = earlier.length ? `The settings of ${earlier.map(label).join(" and ")}, ${earlier.every((id) => named.includes(id)) ? "named in the question" : "named in the question or discussed earlier in this conversation"}, are attached as pipeline.show.` : "";
-    const context = [here.context, editor ? "It is open in the editor; its config there, with any unsaved changes, is attached as editor.pipeline." : "", earlierLine, await projectContext()].filter(Boolean).join(" ") || undefined;
+    const editorLine = editor ? "It is open in the editor. What its unsaved changes are, if any, is attached as editor.changes; its config there is attached as editor.pipeline unless editor.changes says it was withheld." : "";
+    const context = [here.context, editorLine, comparison.context, earlierLine, await projectContext()].filter(Boolean).join(" ") || undefined;
     await handOff(await askAi({ text: q, attach, context, editor }));
   };
 

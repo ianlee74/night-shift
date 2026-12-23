@@ -12,6 +12,7 @@ const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item
 import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js";
 import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, PROJECT_LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
+import { diffSettings } from "../core/pipeline-diff.js";
 import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step, type Trigger } from "../core/graph.js";
 import { fileFormatProblem, upgradeFile } from "../core/template-upgrade.js";
 import { checkRequirements, setupRequirements } from "./requirements-check.js";
@@ -1681,6 +1682,23 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const id = resolve("pipeline", a.id);
         const v = versionArg(id, a.version);
         return { version: v.version, label: versionLabel(v), config: e.runs.graphAt(id, v.version), yaml: stringifyYaml(e.runs.graphAt(id, v.version)) };
+      },
+    },
+    "pipeline.diff": {
+      access: "read",
+      summary: "What settings differ between two saved versions of a pipeline: {id, from, to?} (labels like 1.2.17 or build numbers; without to, the pipeline as saved now). Returns old and new values, secrets removed. Cost and time are pipeline.compare's.",
+      run: (a: { id: string; from: unknown; to?: unknown }) => {
+        const id = resolve("pipeline", a.id);
+        const all = e.runs.listVersions(id);
+        const saved = s.getConfig("pipeline", id)!;
+        const side = (version: number) => {
+          const v = all.find((x) => x.version === version)!;
+          return { version: v.version, label: v.label, at: v.at, source: v.source, note: v.note ? String(scrub(v.note)).slice(0, 500) : v.note, current: v.current };
+        };
+        const from = versionArg(id, a.from).version;
+        const to = a.to === undefined || a.to === null || a.to === "" ? undefined : versionArg(id, a.to).version;
+        const diff = diffSettings(e.runs.graphAt(id, from), to === undefined ? saved : e.runs.graphAt(id, to));
+        return { pipeline: { id, name: saved.name }, from: side(from), to: side(to ?? all[0]!.version), ...diff };
       },
     },
     "pipeline.version-raise": {

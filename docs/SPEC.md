@@ -1344,6 +1344,17 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   button puts its config in the canvas's draft in Edit mode (opening the canvas if needed), after
   checking the pipeline hasn't changed since the ask (a fingerprint of the config); Save or
   Discard there decides. Both the owner's messages and the answers render as markdown.
+  **Comparisons** are worked out in code (`diffSettings`, `src/core/pipeline-diff.ts`: settings by
+  box and line with old and new values, secrets removed, at most 36,000 characters of JSON,
+  shortened and said to be `incomplete` beyond that), so the AI only explains them. A plain question
+  with an editor always carries `editor.changes` (the draft against the saved pipeline, with the
+  checker's problems), also when the draft is too big or secret-shaped to send whole
+  (`draftAttached: false`, `withheld`; the saved `pipeline.show` goes instead, outside the attach
+  limit). Versions a question names are found by `versionTokens` and `planComparison`
+  (`context.ts`): the pipeline named, on screen or discussed that knows the most of them, attached as
+  `pipeline.diff` (at most two, three versions); one version is compared with the saved pipeline
+  and, when the draft has unsaved changes, sent as `editor.since`, which the host attaches as
+  `editor.changes-since`.
   A question goes to the AI as soon as it's sent (Ctrl+Enter); there is no confirm step for AI, only for
   `/run` of a write command. Conversations are saved as they go in the `assistant_sessions` table
   (schema 8) through `assistant.session-save`, with the panel's entries (their buttons are data:
@@ -1356,7 +1367,8 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   `running`) differs from the newest; `putPipeline` and `pipeline.import` call it, and `versionOf`
   (item start, retry) is the safety net. Commands: `pipeline.versions`, `pipeline.version`,
   `pipeline.version-raise`, `pipeline.restore` (through `putPipeline`), `pipeline.compare`
-  (`Runs.compare`: item figures by the item's final version, step figures by each run's own).
+  (`Runs.compare`: item figures by the item's final version, step figures by each run's own),
+  `pipeline.diff` (read: the settings that differ between two builds, or one and the saved pipeline).
   `exportDoc` adds a top-level `versions` map; import reads major.minor from it.
 - **Trigger descriptions**: `Trigger.description` (up to 500 characters) is written by people only;
   `graphOf` leaves it out, and `boxes()` shows it as the box's hover text, or `tipOf` text made from the
