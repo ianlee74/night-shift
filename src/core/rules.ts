@@ -41,7 +41,10 @@ interface Tok {
   at: number;
 }
 
-export class RuleError extends Error {}
+export class RuleError extends Error {
+  /** The rule reads the same next time: a retry can't help. */
+  readonly retry = false;
+}
 
 const OPS = ["==", "!=", "<=", ">=", "<", ">", "(", ")", "[", "]", ",", ".", "+", "-"];
 

@@ -88,6 +88,11 @@ export class AppTokens {
     const res = await this.doFetch(`${this.apiBase}${path}`, {
       method,
       headers: { authorization: `Bearer ${appJwt(String(this.o.appId).trim(), this.key, this.now())}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "night-shift" },
+      signal: AbortSignal.timeout(60_000),
+    }).catch((e) => {
+      // 503: signing in comes before the call itself, so nothing was done yet.
+      if ((e as Error)?.name === "TimeoutError") throw new GitHubError("GitHub App sign-in got no answer within 60 seconds", 503);
+      throw e;
     });
     if (!res.ok) {
       let detail = "";

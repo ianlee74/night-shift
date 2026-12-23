@@ -1,4 +1,5 @@
 import { defineConnector, type RunTools, type ToolDef } from "../sdk/index.js";
+import { callSignal } from "../core/call-signal.js";
 
 /**
  * Web search connector: lets a pipeline search the web and read pages.
@@ -173,8 +174,8 @@ export default defineConnector({
         const u = new URL("/res/v1/web/search", cfg.baseUrl ?? "https://api.search.brave.com");
         u.searchParams.set("q", query);
         u.searchParams.set("count", String(n));
-        const r = await fetch(u, { headers: { accept: "application/json", "x-subscription-token": await key() }, signal: AbortSignal.timeout(30_000) });
-        if (!r.ok) throw new Error(`Brave search answered ${r.status}`);
+        const r = await fetch(u, { headers: { accept: "application/json", "x-subscription-token": await key() }, signal: callSignal(30_000) });
+        if (!r.ok) throw Object.assign(new Error(`Brave search answered ${r.status}`), { status: r.status });
         const j: any = await r.json();
         results = (j?.web?.results ?? []).map((x: any) => ({ title: String(x.title ?? ""), url: String(x.url ?? ""), snippet: htmlToText(String(x.description ?? "")) }));
       } else {
@@ -182,9 +183,9 @@ export default defineConnector({
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${await key()}` },
           body: JSON.stringify({ query, max_results: n, ...(cfg.allowedDomains.length ? { include_domains: cfg.allowedDomains } : {}), ...(cfg.blockedDomains.length ? { exclude_domains: cfg.blockedDomains } : {}) }),
-          signal: AbortSignal.timeout(30_000),
+          signal: callSignal(30_000),
         });
-        if (!r.ok) throw new Error(`Tavily search answered ${r.status}`);
+        if (!r.ok) throw Object.assign(new Error(`Tavily search answered ${r.status}`), { status: r.status });
         const j: any = await r.json();
         results = (j?.results ?? []).map((x: any) => ({ title: String(x.title ?? ""), url: String(x.url ?? ""), snippet: String(x.content ?? "") }));
       }
@@ -203,7 +204,7 @@ export default defineConnector({
         if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Only http and https pages can be read");
         if (isPrivateHost(u.hostname)) throw new Error(`${u.hostname} is on this machine or a private network, so it isn't read`);
         if (!domainAllowed(cfg, u.hostname)) throw new Error(`${u.hostname} isn't an allowed domain for ${ctx.name}`);
-        const r = await fetch(u, { redirect: "manual", headers: { accept: "text/html, text/plain, application/json;q=0.9, */*;q=0.5", "user-agent": "NightShift/2 (web reader)" }, signal: AbortSignal.timeout(30_000) });
+        const r = await fetch(u, { redirect: "manual", headers: { accept: "text/html, text/plain, application/json;q=0.9, */*;q=0.5", "user-agent": "NightShift/2 (web reader)" }, signal: callSignal(30_000) });
         if (r.status >= 300 && r.status < 400 && r.headers.get("location")) {
           u = new URL(r.headers.get("location")!, u);
           continue;

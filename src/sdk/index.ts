@@ -39,7 +39,23 @@ export interface ToolDef {
    * that name (e.g. `issues`) and every entry is something made: `ref` and the undo's `input` are then
    * templates over the entry (with the call's input), and each is linked and undone on its own.
    */
-  creates?: { ref?: string; each?: string };
+  creates?: {
+    ref?: string;
+    each?: string;
+    /**
+     * What tells this thing from another, as a template over the input (`{{repo}} {{head}}` for a pull
+     * request), for a tool that returns the one already there (`existing: true`). Give `created_at`
+     * with it: when an earlier try got no answer and it was made after that try began, it's this
+     * item's own, and cancelling undoes it.
+     */
+    key?: string;
+  };
+  /**
+   * This write leaves the same thing behind however often it runs with the same input (adding a
+   * label, closing an issue). When a call gets no answer, Night Shift can't tell whether it
+   * happened: a repeatable write is tried again, any other goes to the step's error output at once.
+   */
+  repeatable?: boolean;
   /**
    * How to reverse what this write made: a tool of the same connector. `input` is a template over
    * the call's input and result (default `{ref: "{{ref}}"}`). Cancelling an item runs it, e.g.
@@ -52,6 +68,17 @@ export interface ToolDef {
 export interface CallCtx {
   workId?: number;
   worker?: string;
+  /**
+   * A read's stop signal: pass it to your network call or process, so it ends when the step is
+   * stopped. A write never has one: once under way it's let finish, so it's known whether it happened.
+   */
+  signal?: AbortSignal;
+  /**
+   * A write that will return `undo` says so here first, just before it changes anything. If its
+   * answer is then lost, or Night Shift stops, cancelling the item can still put things back. The undo
+   * must do no harm when the change was never made.
+   */
+  willUndo?(hint: UndoHint): void;
   /**
    * The work item the call is for, as Night Shift took it in: what a connector needs to keep text
    * from people outside the repo away from AI steps (see `IntakeItem.trust`). Left out for calls
@@ -221,6 +248,11 @@ export interface ConnectorImpl {
    * comment on the issue, to the ticket's requester. Only connectors with `replyable` have it.
    */
   reply?(origin: { ref: string; url?: string; data?: unknown }, text: string): Promise<unknown>;
+  /**
+   * The reply holding `mark`, a piece of text no other reply has, or null. When posting a question got
+   * no answer, Night Shift looks for it before it posts again. Leave it out if replies can't be read.
+   */
+  findReply?(origin: { ref: string; url?: string; data?: unknown }, mark: string): Promise<{ ref: string; url?: string } | null>;
   /**
    * What people who may decide for the source (on GitHub: who can write to the repo) have said on it
    * since `after`, a ref `reply` returned or an earlier answer's `ref`, oldest first. Text by anyone
@@ -494,6 +526,8 @@ export interface AskRequest {
   /** JSON Schema the answer must match (Night Shift converts the module's zod schema). */
   jsonSchema: object;
   model?: string;
+  /** Aborted when the step that asks is stopped: end the request, so it costs no more. */
+  signal?: AbortSignal;
 }
 export interface AskResult {
   value: unknown;

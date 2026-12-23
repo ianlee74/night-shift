@@ -65,7 +65,7 @@ Labels are how the pipelines hand work to each other, so anyone can see on GitHu
 
 Each question waits in **Needs you** and is also a comment on the issue. Answer in either place; on the issue, only people who can write to the repo can answer. It asks when:
 
-- a step fails after its retries;
+- a step fails after its retries (when steps run side by side, as in SDLC 1 and SDLC Reset, the first failure stops the others, so you're asked once, and told which had finished);
 - the spec or the build needs you to choose between options;
 - the build can't finish without a command it isn't allowed to run (see below);
 - SDLC 2 isn't sure a change is needed (this one adds no label);

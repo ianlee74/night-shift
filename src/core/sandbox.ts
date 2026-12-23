@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { markCallError, marksOf } from "./step-errors.js";
 import RUNNER from "../sandbox/fn-runner.mjs?raw";
 
 /**
@@ -150,6 +151,7 @@ export function runSandboxed(job: SandboxJob): Promise<unknown> {
       windowsHide: true,
     });
     let err = "";
+    let failed: Error | undefined;
     let settled = false;
     const finish = (f: () => void) => {
       if (settled) return;
@@ -173,16 +175,20 @@ export function runSandboxed(job: SandboxJob): Promise<unknown> {
     child.on("exit", (code) => (child.connected ? child.once("disconnect", () => ended(code)) : ended(code)));
     child.on("message", (m: any) => {
       if (m?.type === "done") return finish(() => resolve(m.result));
-      if (m?.type === "fail") return finish(() => reject(new Error(m.message)));
+      // A call's error comes back as text: what it says about trying again is put back on it.
+      if (m?.type === "fail") return finish(() => reject(Object.assign(new Error(m.message), failed && String(m.message).includes(failed.message) ? marksOf(failed) : {})));
       if (m?.type === "tell") return job.note?.(m.op, m.args);
       if (m?.type === "call") {
         const answer = (value?: unknown, error?: string) => {
           if (!settled && child.connected) child.send({ type: "reply", id: m.id, ...(error !== undefined ? { error } : { value }) });
         };
-        const work = m.op === "fetch" ? proxyFetch(job.permissions, m.args) : job.handle ? job.handle(m.op, m.args) : Promise.reject(new Error(`"${m.op}" isn't available here`));
+        const work = m.op === "fetch" ? proxyFetch(job.permissions, m.args, job.signal) : job.handle ? job.handle(m.op, m.args) : Promise.reject(new Error(`"${m.op}" isn't available here`));
         work.then(
           (v) => answer(v),
-          (e) => answer(undefined, (e as Error).message),
+          (e) => {
+            failed = e as Error;
+            answer(undefined, (e as Error).message);
+          },
         );
       }
     });
@@ -191,14 +197,18 @@ export function runSandboxed(job: SandboxJob): Promise<unknown> {
 }
 
 /** The runner's fetch, done by the app: only to declared hosts, and nothing but the response comes back. */
-async function proxyFetch(p: Permissions, a: { url: string; method: string; headers: Record<string, string>; body: string | null }) {
+async function proxyFetch(p: Permissions, a: { url: string; method: string; headers: Record<string, string>; body: string | null }, signal?: AbortSignal) {
   let url = a.url;
   let method = a.method;
   let body: Blob | undefined = a.body == null ? undefined : new Blob([Buffer.from(a.body, "base64")]);
   let r: Response;
   for (let hops = 0; ; hops++) {
     if (!hostAllowed(p, url)) throw new Error(`This module may not reach ${safeHost(url)}; its package.json can ask for it in nightShift.permissions.network`);
-    r = await fetch(url, { method, headers: a.headers, body, redirect: "manual" });
+    const reads = method === "GET" || method === "HEAD";
+    // A read ends when the step is stopped; a write is let finish, so it's known whether it happened.
+    r = await fetch(url, { method, headers: a.headers, body, redirect: "manual", ...(signal && reads ? { signal } : {}) }).catch((e) => {
+      throw markCallError(e, { write: !reads });
+    });
     const loc = r.headers.get("location");
     if (!(r.status >= 300 && r.status < 400 && loc)) break;
     if (hops >= 5) throw new Error(`${safeHost(a.url)} redirects too many times`);

@@ -17,6 +17,8 @@ export async function callJson<T>(o: {
   body?: unknown;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /** Ends the call (and any wait before another try) when aborted. */
+  signal?: AbortSignal;
   log: (m: string) => void;
   /** Turns a vendor error body into a message and, for quota errors, a usage-limit code. */
   explain?: (status: number, body: any) => { message: string; code?: ProviderError["code"] } | undefined;
@@ -25,11 +27,12 @@ export async function callJson<T>(o: {
 }): Promise<T> {
   if (!o.key) throw perr("signed_out", `${o.name} needs its apiKey secret`);
   for (let attempt = 0; ; attempt++) {
+    o.signal?.throwIfAborted();
     const r = await fetch(o.url, {
       method: o.method ?? (o.body === undefined ? "GET" : "POST"),
       headers: { authorization: `Bearer ${o.key}`, accept: "application/json", ...(o.body !== undefined ? { "content-type": "application/json" } : {}), ...o.headers },
       ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
-      signal: AbortSignal.timeout(o.timeoutMs ?? 120_000),
+      signal: AbortSignal.any([AbortSignal.timeout(o.timeoutMs ?? 120_000), ...(o.signal ? [o.signal] : [])]),
     });
     const text = await r.text();
     let body: any = undefined;

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { run } from "./exec.js";
+import { remoteError, run, runRemote } from "./exec.js";
 
 /**
  * Git worktrees for builds in a git workspace: a worktree per item, made from the repo's checkout on
@@ -66,17 +66,17 @@ async function add(opts: AddWorktree): Promise<Worktree & { existed?: boolean }>
   for (const b of [opts.branch, opts.newBranch, opts.defaultBranch, opts.remoteBranch, opts.localBranch]) if (b !== undefined && !safeBranch(b)) throw new Error("unsafe branch name");
   const dir = path.resolve(opts.dir);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  const fetch = await run("git", ["-C", opts.checkout, "fetch", "--quiet", "origin"], { timeoutMs: 180_000 });
-  if (fetch.code !== 0) throw new Error(`git fetch failed in ${opts.checkout}: ${fetch.stderr.trim().slice(0, 300)}`);
+  const fetch = await runRemote(["-C", opts.checkout, "fetch", "--quiet", "origin"], 180_000);
+  if (fetch.code !== 0) throw remoteError(`git fetch failed in ${opts.checkout}`, fetch);
   if (opts.remoteBranch) {
     // Whether the remote has it now (a tracking ref left from before it was deleted doesn't count).
-    const ls = await run("git", ["-C", opts.checkout, "ls-remote", "--heads", "origin", `refs/heads/${opts.remoteBranch}`], { timeoutMs: 60_000 });
-    if (ls.code !== 0) throw new Error(`git ls-remote failed in ${opts.checkout}: ${ls.stderr.trim().slice(0, 300)}`);
+    const ls = await runRemote(["-C", opts.checkout, "ls-remote", "--heads", "origin", `refs/heads/${opts.remoteBranch}`], 60_000);
+    if (ls.code !== 0) throw remoteError(`git ls-remote failed in ${opts.checkout}`, ls);
     const existed = ls.stdout.trim() !== "";
     const tracking = `refs/remotes/origin/${opts.remoteBranch}`;
     if (existed) {
-      const f = await run("git", ["-C", opts.checkout, "fetch", "--quiet", "origin", `+refs/heads/${opts.remoteBranch}:${tracking}`], { timeoutMs: 180_000 });
-      if (f.code !== 0) throw new Error(`git fetch failed in ${opts.checkout}: ${f.stderr.trim().slice(0, 300)}`);
+      const f = await runRemote(["-C", opts.checkout, "fetch", "--quiet", "origin", `+refs/heads/${opts.remoteBranch}:${tracking}`], 180_000);
+      if (f.code !== 0) throw remoteError(`git fetch failed in ${opts.checkout}`, f);
     } else await run("git", ["-C", opts.checkout, "update-ref", "-d", tracking], { timeoutMs: 60_000 });
     const local = opts.localBranch ?? opts.remoteBranch;
     const add = await run("git", ["-C", opts.checkout, "worktree", "add", "--no-track", "-B", local, dir, existed ? `origin/${opts.remoteBranch}` : `origin/${opts.defaultBranch}`], { timeoutMs: 180_000 });

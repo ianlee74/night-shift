@@ -384,6 +384,15 @@ export class Runs {
       )
       .run(hour, c.connector, c.pipeline ?? "", c.trigger ?? "", c.kind, c.ok ? 0 : 1, ms, ms);
   }
+  /** Whether a tool call or a trigger's check of this connection has worked since then. */
+  workedSince(connector: string, at: number): boolean {
+    if (this.store.setting<number>(`worked:${connector}`, -1) >= at) return true;
+    return !!this.db.prepare("SELECT 1 FROM tool_calls WHERE connector = ? AND ok = 1 AND at >= ? LIMIT 1").get(connector, at);
+  }
+  /** Notes that a trigger's check worked: once for each time the connection was saved, as checks come often. */
+  noteWorked(connector: string) {
+    if (!this.workedSince(connector, this.store.configSavedAt("connector", connector))) this.store.setSetting(`worked:${connector}`, this.now());
+  }
   toolCalls(f: { workId?: number; stepRun?: number }) {
     const [col, v] = f.stepRun !== undefined ? ["step_run", f.stepRun] : ["work_id", f.workId ?? 0];
     return this.db.prepare(`SELECT * FROM tool_calls WHERE ${col} = ? ORDER BY id`).all(v);

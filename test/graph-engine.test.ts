@@ -1005,7 +1005,7 @@ describe("kept from the stage engine", () => {
     expect(e2.store.work(w.id)!.stage).toBe("done");
   });
 
-  it("a monitor interrupted by a restart asks too, instead of running again", async () => {
+  it("a monitor interrupted by a restart only reads, so it runs again by itself", async () => {
     const steps = [{ id: "pr", name: "PR", kind: "monitor", connector: "repo", tool: "get_pr", input: { ref: "#1" }, everySec: 600, rules: [{ if: "result.state == 'merged'", then: "merged" }] }];
     const t = setup({ steps: steps as never, edges: [{ from: "in", to: "pr" }] });
     st.gate = new Promise(() => {}); // the check hangs, as if the app died during it
@@ -1019,9 +1019,13 @@ describe("kept from the stage engine", () => {
     const e2 = t.reopen();
     e2.recover();
     const id = t.item().id;
-    const [n] = e2.store.listNeeds({ open: true, workId: id });
-    expect(n?.worker).toBe("error:pr");
-    expect(JSON.parse(n!.choices!)).toEqual(["Retry", "Stop branch"]);
+    expect(e2.store.listNeeds({ open: true, workId: id })).toHaveLength(0);
+    st.prState = "merged";
+    for (let i = 0; i < 3; i++) {
+      e2.tick();
+      await e2.idle();
+    }
+    expect(e2.store.work(id)!.stage).toBe("done");
   });
 
   it("ignores a step's late result after the item was cancelled", async () => {

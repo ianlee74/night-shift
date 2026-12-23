@@ -1232,7 +1232,9 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
 
 - **Always there:** `id`, `title`, `body`, `url`, `ref` (its id in the source system), `data`
   (anything else the source gave), `source` (the trigger's id), `connector`, `pipeline`, and
-  `feedback` (your note from the last Ask me) and `error` (the last failure) once set, and `me`.
+  `feedback` (your note from the last Ask me), `error` (the last failure), `error_step` (the step that
+  failed) and `error_branches` (what became of the other branches into its Join) once set, and `me`.
+  When two branches fail at once, each one's `error` path has its own three.
 - **`me`:** the login the connection is signed in as, so a shared pipeline never has your username
   typed into it: `{{me}}` in a template, `me` in a rule. In an Action or Monitor that calls a tool
   it is the login of that step's own connection; everywhere else (AI prompts, Decide questions and
@@ -1829,7 +1831,9 @@ An action leaves by `done` (Mark blocked: by `blocked` or `not blocked`). **Rule
 
 What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
 a pull request closed, a comment deleted, a Slack reply or reaction removed, a Freshdesk note removed, a pushed
-branch deleted, a folder write restored). What can't be undone (a sent email) is listed.
+branch deleted, a folder write restored). That includes a change whose answer never came back, or that
+Night Shift was stopped in the middle of: an edit, an assignment, a pull request, a pushed branch.
+What can't be undone (a sent email) is listed.
 
 **Notices are actions.** To tell a channel or a person something, add an action that calls a
 `send` tool: `discord`, `email` (to the connector's fixed recipients), `slack` (its `channel`, picked from the same channel list as a Slack trigger's **Channels**, or
@@ -1886,7 +1890,8 @@ Windows notification, and, if set in Settings → App → **Also message me**, a
   - **In Needs you:** press a choice as usual. The answer and its note are posted on the issue too, for
     the record.
   - Replies are read about once a minute for the first hour, then every 5 minutes, while the pipeline is running. If GitHub can't be reached,
-    the card and the timeline say so and it tries again every 5 minutes; you can still answer in the app.
+    the card and the timeline say so and it tries again every 5 minutes, first looking for the question so it isn't posted
+    twice; you can still answer in the app.
   - Test items ask only in the app. Cancelling an item leaves the question and answer it posted on the issue.
 - **Checklist** (`checklist`): lines for you to tick.
 - **Chat with an AI work session** (`session`): names an AI Work agent step, so the card can chat
@@ -1920,9 +1925,35 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
 
 - **Join** waits for branches and goes on as one. **Waits for** (`join`): **The branches still
   running** (`active`, the default) or **Every incoming line** (`all`); in `all` mode, when a branch
-  can no longer arrive, the Join takes its `incomplete` output instead of `done`.
+  can no longer arrive because it went another way, the Join takes its `incomplete` output instead of
+  `done`.
+- **If a branch fails** (`onFailure`): **Stop the others** (`stop`, the default) or **Let the others
+  finish** (`continue`). See [When a branch into a Join fails](#when-a-branch-into-a-join-fails).
 - **Wait** delays the item: **Wait (seconds)** (`waitSec`), or **Or until** (`until`) a time or a
   field holding one.
+
+#### When a branch into a Join fails
+
+A Join can't complete without a branch that failed. So once a step fails for good (after its retries),
+the other branches on their way to the same Join stop, and the failed step's `error` line is followed
+**once**, even when an outage makes them all fail.
+
+- **What stops:** a branch waiting for a retry, a check or an answer ends there, and one already at the
+  Join is dropped. An AI step is stopped at once. An action that's under way finishes and is kept, and
+  its branch goes no further.
+- **In the `error` path,** `{{error_step}}` is the step that failed, `{{error}}` is why, and
+  `{{error_branches}}` says what became of the others: which stopped, which had finished.
+- **With no `error` line,** the item comes to Needs you once. Until you answer, the other branches
+  start nothing new; the item says what they wait for. **Retry** lets them go on, **Stop branch** stops
+  them too.
+- **An `error` line that leads on to the same Join** has dealt with the failure, so nothing stops. Draw
+  it that way when a step may fail without spoiling the rest.
+- **Trying again:** **Retry** on the failed item, or **Retry from…** the step that failed, puts the
+  stopped branches back where they were. One that had finished doesn't run again.
+- **Let the others finish** goes on without the failed branch: the others reach the Join, and each
+  failed step follows its own `error` line.
+
+Branches that don't lead to that Join carry on either way.
 
 ### Lines, branches and loops
 
@@ -1987,8 +2018,24 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **Retries:** a failing step waits and runs again: the step's `retries` if set, else the
   pipeline's **Retries** (default 60 then 600 seconds). After the last, it takes its `error`
   output, with the reason in `{{error}}`. An empty list means no retries.
-- **Errors a retry can't fix** skip the retries and take `error` at once. Today that is a pull
-  request from a branch with no commits the base doesn't have.
+- **Errors a retry can't fix** skip the retries and take `error` at once: a setting that's missing, a
+  text that came out empty, a tool or connection that isn't there, input the tool refuses, access the
+  project doesn't give, or a pull request from a branch with no commits the base doesn't have.
+- **A rate limit or an outage is not a failure.** A step that meets a rate limit waits until the service
+  takes calls again. When a service can't be reached, the step looks again after a minute, then every 5
+  minutes, for up to 2 hours, then takes `error`. Neither uses a retry, and the item says what it's waiting for.
+  The same goes for pushing to and fetching from the git remote.
+- **An address that can't be found** uses the ordinary retries when the connection hasn't worked since you
+  last saved its settings. The error says to check its address.
+- **A write that got no answer** (a timeout, a dropped connection) may or may not have happened, so it
+  is not tried again by itself: the step takes `error` at once and says so. Check, then choose
+  **Retry**. Writes that are harmless to repeat, such as adding a label or closing an issue, are tried
+  again.
+- **Stopping a step** (Cancel, or another branch failing) ends what it's reading at once. A write that's
+  under way finishes, so it's known whether it happened.
+- **A step that hangs** is ended after 2 hours. An AI Work step has its AI account's own time limit.
+- **In the `error` path:** `{{error}}` is why the step failed, `{{error_step}}` its name, and
+  `{{error_branches}}` what became of the other branches into its Join (empty when there were none).
 - **GitHub's reason:** a failed GitHub call shows the reason GitHub gave, e.g. "Validation Failed
   (No commits between main and night-shift/12-fix)", not just "Validation Failed".
 - A provider that is out of quota, signed out, paused or held by a budget is **not** a failure:
@@ -1998,8 +2045,8 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **Questions always come to you:** an Ask me, an AI Decide step that couldn't decide, a module
   function's question. Only a function or script that returns the output `needs you` itself
   follows a wired `needs you` line.
-- **Restarts:** when Night Shift stops while a step runs, a Decide step or a function step simply runs
-  again. An **action, monitor or AI Work step** that was running is never rerun on its own (it may already
+- **Restarts:** when Night Shift stops while a step runs, a Decide step or a monitor simply runs
+  again. An **action or AI Work step**, or a monitor that runs a module's function, that was running is never rerun on its own (it may already
   have written, or left half a change in its worktree): its branch asks you **Retry** or **Stop
   branch**. Retry of an AI Work step resumes its session; if that session was never saved (it
   stopped before its first turn), a new one starts with the step's own prompt.

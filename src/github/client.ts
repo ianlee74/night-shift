@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { AppTokens } from "./app-auth.js";
+import { callSignal, shared as forAll } from "../core/call-signal.js";
 import { run } from "./exec.js";
 import { priorityOf, type Priority } from "../shared/priority.js";
 import { isAdvanced } from "../shared/github-search.js";
@@ -316,6 +317,8 @@ const DEFAULT_COOLDOWN_MS = 60_000;
 const MAX_COOLDOWN_MS = 15 * 60_000;
 /** Conditional-GET cache entries kept (bodies of unchanged reads; GitHub answers 304 for free). */
 const ETAG_CACHE_MAX = 1000;
+/** The longest one call may take. Without a limit, a call that hangs would hold its step (and one of the few slots) for good. */
+export const CALL_TIMEOUT_MS = 60_000;
 /** GitHub asks for at least a second between writes (POST, PATCH, PUT, DELETE). */
 const WRITE_GAP_MS = 1000;
 
@@ -546,7 +549,7 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       checkBlocked(bucket);
       const accept = init.accept ?? "application/vnd.github+json";
       const headers: Record<string, string> = {
-        authorization: `Bearer ${await tokenOf()}`,
+        authorization: `Bearer ${await forAll(tokenOf)}`,
         accept,
         "x-github-api-version": "2022-11-28",
         "user-agent": "night-shift",
@@ -557,12 +560,17 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       const key = method === "GET" ? `${accept} ${path}` : null;
       const cached = key ? etags.get(key) : undefined;
       if (cached) headers["if-none-match"] = cached.etag;
-      const send = () => doFetch(`${apiBase}${path}`, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body) });
+      const send = () =>
+        doFetch(`${apiBase}${path}`, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body), signal: callSignal(CALL_TIMEOUT_MS) }).catch((e) => {
+          // 504: no answer came, so a write may have happened (step-errors.ts reads the status).
+          if ((e as Error)?.name === "TimeoutError") throw new GitHubError(`GitHub didn't answer ${method} ${path.split("?")[0]} within ${CALL_TIMEOUT_MS / 1000} seconds`, 504);
+          throw e;
+        });
       let res = await send();
       // An app's installation token can be revoked or run out early: get a new one and try once more.
       if (res.status === 401 && opts.auth?.invalidate) {
         opts.auth.invalidate();
-        headers.authorization = `Bearer ${await tokenOf()}`;
+        headers.authorization = `Bearer ${await forAll(tokenOf)}`;
         res = await send();
       }
       if (res.status === 304 && cached && key) {

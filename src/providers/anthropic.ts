@@ -210,11 +210,12 @@ export default defineProvider({
      * times, after `retry-after` (at most a minute) or an exponential wait. Throws `ApiFailure`
      * (`mapError` turns it into routing codes); the key is never logged or put in a message.
      */
-    const call = async <T>(urlPath: string, o: { method: "GET" | "POST"; body?: unknown; timeoutMs: number }): Promise<T> => {
+    const call = async <T>(urlPath: string, o: { method: "GET" | "POST"; body?: unknown; timeoutMs: number; signal?: AbortSignal }): Promise<T> => {
       const key = await ctx.secret("apiKey");
       if (!key) throw perr("signed_out", `${ctx.name} needs its apiKey secret`);
       const url = `${cfg.baseUrl.replace(/\/+$/, "")}${urlPath}`;
       for (let attempt = 0; ; attempt++) {
+        o.signal?.throwIfAborted();
         const backoff = () => Math.min(0.5 * 2 ** attempt, 8) * (0.75 + Math.random() * 0.5);
         let res: Response;
         let text: string;
@@ -223,10 +224,11 @@ export default defineProvider({
             method: o.method,
             headers: { "x-api-key": key, "anthropic-version": "2023-06-01", accept: "application/json", ...(o.body !== undefined ? { "content-type": "application/json" } : {}) },
             ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
-            signal: AbortSignal.timeout(o.timeoutMs),
+            signal: AbortSignal.any([AbortSignal.timeout(o.timeoutMs), ...(o.signal ? [o.signal] : [])]),
           });
           text = await res.text();
         } catch (e) {
+          if (o.signal?.aborted) throw e;
           if (attempt < cfg.maxRetries) {
             const wait = backoff();
             ctx.log(`couldn't reach the service; trying again in ${wait.toFixed(1)}s`);
@@ -405,6 +407,7 @@ export default defineProvider({
           r = await call<MessageReply>("/v1/messages", {
             method: "POST",
             timeoutMs: 600_000,
+            signal: req.signal,
             body: {
               model,
               max_tokens: cfg.maxTokens,

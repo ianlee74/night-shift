@@ -49,6 +49,10 @@ export const ITEM_FIELDS: Fields = {
   feedback: "text",
   /** Why a step failed, on the way out of its error output. */
   error: "text",
+  /** The name of the step that failed. */
+  error_step: "text",
+  /** What became of the other branches into its Join when it failed; empty when there were none. */
+  error_branches: "text",
   /** The login the connection is signed in as; filled in when a step runs, not stored. */
   me: "text",
 };
@@ -152,6 +156,11 @@ export const Step = z
 
     // ── join / wait ──
     join: z.enum(["active", "all"]).default("active").describe("active: wait for the branches still running. all: every incoming line must arrive."),
+    /** No default, so saved pipelines (and graphHash) don't change: left out means stop. */
+    onFailure: z
+      .enum(["stop", "continue"])
+      .optional()
+      .describe("Join: when a branch on its way here fails. stop (the default): the other branches stop too, and the failed step's error output is followed once. continue: the others finish, and the Join goes on with what arrives."),
     waitSec: z.number().int().min(1).optional(),
     until: z.string().optional().describe("Wait: a time, or a {{field}} holding one."),
 

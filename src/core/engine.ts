@@ -12,7 +12,7 @@ import { BRIDGE_SERVER, Bridges, type OwnTools } from "./bridge.js";
 import type { BridgeTool } from "../bridge/mcp.js";
 import { runSandboxed } from "./sandbox.js";
 import { stopStrayProcesses } from "./stray-processes.js";
-import { aheadOfBase, branchFromTemplate, commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, hasWorktree, prepareGitWorkspace, pushBranch, remoteHead, removeGitWorkspace, revertPushed, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
+import { aheadOfBase, branchFromTemplate, commitLeftovers, creditCoAuthor, type CoAuthor, branchName, pickRepo, hasWorktree, prepareGitWorkspace, pushBranch, type PushTry, remoteHead, removeGitWorkspace, revertPushed, type GitWorkspace, type RepoInfo } from "./git-workspace.js";
 import { refStringMatches } from "../shared/reference.js";
 import { Gateway, secretName, type Grantee, type Secrets } from "./gateway.js";
 import type { ProjectConfig, RepoAccess } from "./config.js";
@@ -23,7 +23,7 @@ import { migrateLoosePipelines } from "./migrate-projects.js";
 import { reposIn } from "../shared/github-search.js";
 import { lastSlot, nextSlot } from "../shared/schedule.js";
 import { ACCESS_LABEL, atLeast, allowedProviders, providerAllowed, branchPrefixOf, connectorAllowed, connectorUse, needAccess, notAllowedMessage, repoAccess, runAccess, runEnv, scratchAccess, runSetup, setupOf, worktreeRoot } from "./projects.js";
-import { ERROR, NEEDS_YOU, flattenSubpipelines, outputsOf, scheduled, targets, type FieldType, type PipelineConfig, type Step, type Trigger } from "./graph.js";
+import { ERROR, NEEDS_YOU, flattenSubpipelines, outputsOf, scheduled, targets, type FieldType, type PipelineConfig, type Step, type StepKind, type Trigger } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { pruneTranscripts, retentionDays } from "./retention.js";
 import { closePrs, openPrs, watchPrs, workRepos, type CallTool, type ChangedRepo, type WatchState, type WorkRepo } from "./item-prs.js";
@@ -34,6 +34,9 @@ import { moduleTemplate } from "./template-upgrade.js";
 import { Runs, type BranchRow } from "./runs.js";
 import { FINAL, scrub, Store, type NeedsRow, type Stage, type WorkRow } from "./store.js";
 import { PluginCache } from "./plugins.js";
+import { brokenJoins, headsFor } from "./join-failure.js";
+import { STEP_CONTRACT, STEP_LIMIT_MS, contractOf, repeatable } from "./step-contract.js";
+import { OUTAGE_FIRST_MS, OUTAGE_MAX_MS, OUTAGE_RECHECK_MS, cant, markCallError, marksOf, outageOf, settleError } from "./step-errors.js";
 import { BUILT_IN_FUNCTIONS, LOG_LEVELS, ancestors, checkPipeline, dropUnusedWorkspaces, normalize, reach, readsMe, type CheckContext } from "./validate.js";
 
 /**
@@ -58,6 +61,8 @@ export interface EngineDeps {
   publish?: (topic: string, data: unknown) => void;
   /** How to start the MCP bridge for an AI run (command plus the pipe in env), if there is one. */
   bridge?: () => McpServer | null;
+  /** The longest a step may run before Night Shift ends it (tests set a short one). */
+  stepLimitMs?: number;
 }
 
 /** How often the source of a waiting question is read for replies: in its first hour, then after; and how long to leave it after a failure. */
@@ -69,7 +74,7 @@ const ANSWERS_RETRY_MS = 5 * 60_000;
 /** The longest reply taken as an answer. */
 const ANSWER_MAX = 20_000;
 /** Starts what Night Shift posts about a question, so it is never read as somebody's answer. */
-const ASK_MARK = "<!-- night-shift:ask -->";
+const askMark = (token: string) => `<!-- night-shift:ask ${token} -->`;
 /** How often old transcripts and logs are pruned. */
 const PRUNE_EVERY_MS = 6 * 3_600_000;
 const RESUME_NUDGE =
@@ -116,6 +121,30 @@ const RETRY = "Retry";
 /** The item state where a cancel keeps its choice ("never"). */
 const CANCEL_STATE = "cancel";
 const STOP = "Stop branch";
+/** The item state that keeps what a failed branch into a Join stopped (docs/STEP-STANDARD.md, rule 7). */
+const JOIN_STATE = "$join";
+/** The failure each branch is handling, by branch id: two at once each keep their own. */
+const ERRORS = "$errors";
+const ERROR_FIELDS = ["error", "error_step", "error_branches"] as const;
+/** Writes under way whose undo is known, kept until their end is: a restart in the middle can still undo them. */
+const WRITING = "$writing";
+/** How far a service's clock may be behind this one's. */
+const CLOCK_SLACK_MS = 2 * 60_000;
+/** How long after a try began what it made can still appear: past a connection's own time limits and its queue. */
+const MADE_WITHIN_MS = 10 * 60_000;
+/** A branch stopped because another one into its Join failed: what it was doing, so a retry can put it back. */
+interface StoppedBranch {
+  id: number;
+  was: "joined" | "ready" | "finishing" | "ran" | "failed";
+  /** It ran to its end after the stop: the output it took, or why it failed. */
+  output?: string;
+  error?: string;
+}
+interface JoinStop {
+  /** The step whose failure stopped them. */
+  step: string;
+  branches: StoppedBranch[];
+}
 
 type Running = { workId: number; token: string; abort: AbortController; step?: Promise<unknown> };
 
@@ -223,6 +252,17 @@ export class Engine {
       if (this.afterCancel.has(workId)) return;
       for (const h of hints) this.recordCreated(workId, { connector, ref: `${h.tool} ${JSON.stringify(h.input)}`, title: h.summary, role: "change", created: true, undo: { tool: h.tool, input: h.input, summary: h.summary } });
     };
+    this.gateway.onWriting = (workId, connector, hint) => {
+      if (this.afterCancel.has(workId)) return () => {};
+      const st = this.state(workId, WRITING);
+      const key = randomUUID();
+      st.set(key, { connector, hint });
+      return (lost) => {
+        st.del(key);
+        if (lost) this.gateway.onUndo?.(workId, connector, hint.tool, [hint]);
+      };
+    };
+    this.gateway.worked = (connector) => this.runs.workedSince(connector, this.store.configSavedAt("connector", connector));
     // What a tool call knows about the item it is for, so a connector can hold back text from people who can't write to a public repo.
     this.gateway.originOf = (workId) => this.originOf(workId);
     this.ai = new AiGateway(d.registry, this.store, d.secrets, this.log, this.clock, d.home);
@@ -603,11 +643,18 @@ export class Engine {
         } catch {}
       }
     }
-    // An action, monitor or build that was running may already have done something (a reply, an
-    // issue, half a change in its worktree): it never runs again on its own. Its branch asks you
-    // instead; Retry runs it again once you've checked (a build resumes its session).
+    // An action or build that was running may already have done something (a reply, an issue, half
+    // a change in its worktree): it never runs again on its own. Its branch asks you instead;
+    // Retry runs it again once you've checked (a build resumes its session). Steps that only read
+    // run again by themselves (step-contract.ts says which is which).
     const interrupted = new Set(
-      (this.d.db.prepare("SELECT branch_id FROM step_runs WHERE status = 'running' AND kind IN ('action', 'monitor', 'build') AND branch_id IS NOT NULL").all() as { branch_id: number }[]).map((r) => r.branch_id),
+      (this.d.db.prepare("SELECT branch_id, work_id, step, kind FROM step_runs WHERE status = 'running' AND branch_id IS NOT NULL").all() as { branch_id: number; work_id: number; step: string; kind: StepKind }[])
+        .filter((r) => {
+          const w = this.store.work(r.work_id);
+          const s = w && this.graphOf(w)?.steps.find((x) => x.id === r.step);
+          return (s ? contractOf(s) : STEP_CONTRACT[r.kind])?.restart === "ask";
+        })
+        .map((r) => r.branch_id),
     );
     const ask: BranchRow[] = [];
     this.store.tx(() => {
@@ -623,7 +670,17 @@ export class Engine {
       const g = w && this.graphOf(w);
       const step = g?.steps.find((x) => x.id === b.step);
       if (!w || !step) continue;
+      if (this.stoppedLate(w, b.id, step, { error: `${step.name} was running when Night Shift stopped, so it may or may not have happened` })) {
+        this.settle(w.id);
+        continue;
+      }
       this.toNeeds(w, this.runs.branch(b.id)!, step, "error", `${step.name} was running when Night Shift stopped, so it may or may not have happened. Check, then Retry to run it again or Stop branch.`, [RETRY, STOP]);
+    }
+    // Writes it stopped in the middle of: whether they happened isn't known, so cancelling puts things back either way.
+    for (const x of this.d.db.prepare("SELECT work_id, key, value FROM item_state WHERE worker = ?").all(WRITING) as { work_id: number; key: string; value: string }[]) {
+      const { connector, hint } = JSON.parse(x.value) as { connector: string; hint: { tool: string; input: unknown; summary: string } };
+      this.store.delState(x.work_id, WRITING, x.key);
+      if (this.store.work(x.work_id)) this.gateway.onUndo?.(x.work_id, connector, hint.tool, [hint] as never);
     }
     // Items from the old stage engine can't run on graphs: they're closed, with their history kept.
     for (const w of this.store.listWork({ active: true, limit: 100_000 })) {
@@ -747,6 +804,8 @@ export class Engine {
       this.runs.setBranch(b.id, { status: "failed", reason: `Step "${b.step}" isn't in the graph this item runs on.` });
       return this.settle(w.id);
     }
+    const waits = this.joinHold(w, g, b);
+    if (waits) return this.note(b, waits);
     // A step that's turned off runs nothing: it's skipped, or waits for you to pick an output. Ask me and Join ignore it.
     if (step.disabled && step.kind !== "ask" && step.kind !== "join") return this.skipOrAsk(w, b, step);
     // Test items stop before every action, so trying a pipeline never writes anywhere by surprise.
@@ -793,7 +852,7 @@ export class Engine {
     let sr = 0;
     this.store.tx(() => {
       this.runs.setBranch(b.id, { status: "running", token, reason: null });
-      sr = this.runs.startStep({ workId: w.id, branchId: b.id, pipeline: w.pipeline, step: step.id, kind: step.kind, attempt, version: w.graph_version, input: { fields: this.itemFields(w) } });
+      sr = this.runs.startStep({ workId: w.id, branchId: b.id, pipeline: w.pipeline, step: step.id, kind: step.kind, attempt, version: w.graph_version, input: { fields: this.itemFields(w, b.id) } });
       if (w.stage !== "running" && w.stage !== "needs_you") this.store.move(w.id, "running", { reason: null });
       if (!w.slot) this.store.update(w.id, { slot: 1 });
     });
@@ -818,7 +877,7 @@ export class Engine {
   }
 
   /** An item's fields: the built-in ones from where it came, then what its steps wrote. */
-  itemFields(w: WorkRow): Record<string, unknown> {
+  itemFields(w: WorkRow, branch = this.branchStore.getStore()): Record<string, unknown> {
     const data = w.origin_data ? (JSON.parse(w.origin_data) as unknown) : undefined;
     return {
       id: w.id,
@@ -831,6 +890,8 @@ export class Engine {
       connector: w.origin_connector,
       pipeline: w.pipeline,
       ...this.runs.fields(w),
+      // On the way out of an error output: that failure, not another branch's.
+      ...(branch !== undefined ? this.state(w.id, ERRORS).get<Record<string, unknown>>(String(branch)) : undefined),
     };
   }
 
@@ -870,14 +931,14 @@ export class Engine {
     try {
       impl = await this.gateway.instance(connector, pipeline);
     } catch (e) {
-      throw new Error(`{{me}} needs the login of "${connector}", but ${(e as Error).message}`);
+      throw Object.assign(new Error(`{{me}} needs the login of "${connector}", but ${(e as Error).message}`), marksOf(e));
     }
-    if (!impl.whoami) throw new Error(`{{me}} isn't available for "${connector}": its connection can't say who it's signed in as`);
+    if (!impl.whoami) throw cant(`{{me}} isn't available for "${connector}": its connection can't say who it's signed in as`);
     let login: string;
     try {
       login = await impl.whoami();
     } catch (e) {
-      throw new Error(`Couldn't find out who "${connector}" is signed in as, for {{me}}: ${(e as Error).message}`);
+      throw Object.assign(new Error(`Couldn't find out who "${connector}" is signed in as, for {{me}}: ${(e as Error).message}`), marksOf(this.gateway.markError(connector, e, { write: false })));
     }
     if (!login) throw new Error(`Couldn't find out who "${connector}" is signed in as, for {{me}}: no login came back`);
     return login;
@@ -885,8 +946,38 @@ export class Engine {
 
   /** The login kept for the step run that is executing (by async context, so parallel branches don't mix). */
   private meStore = new AsyncLocalStorage<{ me: string }>();
+  /** The branch whose step is executing, in the same way. */
+  private branchStore = new AsyncLocalStorage<number>();
 
-  private async execute(w: WorkRow, b: BranchRow, step: Step, g: PipelineConfig, sr: number, signal: AbortSignal): Promise<StepOut> {
+  /** Runs a step, and ends one that hangs: a step that never came back would hold its branch, and one of the machine's places, for good. */
+  private execute(w: WorkRow, b: BranchRow, step: Step, g: PipelineConfig, sr: number, signal: AbortSignal): Promise<StepOut> {
+    return this.branchStore.run(b.id, () => this.executeLimited(w, b, step, g, sr, signal));
+  }
+
+  private async executeLimited(w: WorkRow, b: BranchRow, step: Step, g: PipelineConfig, sr: number, signal: AbortSignal): Promise<StepOut> {
+    if (contractOf(step).limit !== "engine") return this.executeAs(w, b, step, g, sr, signal);
+    const ms = this.d.stepLimitMs ?? STEP_LIMIT_MS;
+    const over = new AbortController();
+    const run = this.executeAs(w, b, step, g, sr, AbortSignal.any([signal, over.signal]));
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        run,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            const said = `${step.name} was still running after ${fmtDelay(Math.ceil(ms / 1000))}, so it was ended`;
+            reject(repeatable(step) ? new Error(said) : cant(`${said}. It may or may not have happened, so it isn't tried again by itself: check before you retry`));
+            over.abort();
+          }, ms);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      run.catch(() => {});
+    }
+  }
+
+  private async executeAs(w: WorkRow, b: BranchRow, step: Step, g: PipelineConfig, sr: number, signal: AbortSignal): Promise<StepOut> {
     if (!readsMe(step)) return this.executeStep(w, b, step, g, sr, signal);
     const conn = step.kind !== "build" && (step.kind === "action" || step.kind === "monitor") && step.connector && step.tool && !step.function ? step.connector : w.origin_connector;
     const me = await this.loginOf(conn, w.pipeline);
@@ -928,23 +1019,23 @@ export class Engine {
     if (step.method === "rule") {
       for (const r of step.rules) if (testRule(r.if, env)) return { kind: "output", output: r.then, result: { rule: r.if } };
       if (step.else) return { kind: "output", output: step.else, result: { rule: "else" } };
-      throw new Error("No rule held and there's no else output");
+      throw cant("No rule held and there's no else output");
     }
     if (step.method === "code") {
       const c = step.code;
       if (c?.module) return this.runFunction(w, b, step, sr, signal, c.module);
-      if (c?.script) return this.runScript(w, step, sr);
-      throw new Error("A code Decide step needs a module function or a script");
+      if (c?.script) return this.runScript(w, step, sr, signal);
+      throw cant("A code Decide step needs a module function or a script");
     }
     const outs = this.ownOutputs(step);
     if (step.method === "decider") {
       // A decision maker (a classifier such as Jev): one pick-one question, the outputs as its
       // choices, the item as context. It always picks; it gives no reasons and writes no fields.
-      if (!outs.length) throw new Error("An AI Decision Maker step needs outputs to choose from");
+      if (!outs.length) throw cant("An AI Decision Maker step needs outputs to choose from");
       const question = fillTemplate(step.prompt ?? "", env.path).trim() || "Which way should this item go?";
       const context = this.untrusted(w);
       this.runs.noteInput(sr, { question, choices: outs, context });
-      const r = await this.ai.decide(this.routeOf(step, "decide"), { question, choices: outs, context }, this.meta(w, step, sr, "decide"));
+      const r = await this.ai.decide(this.routeOf(step, "decide"), { question, choices: outs, context, signal }, this.meta(w, step, sr, "decide"));
       return { kind: "output", output: r.choice, result: r, ...(r.confidence !== undefined ? { note: `Confidence ${Math.round(r.confidence * 100)}%` } : {}) };
     }
     const prompt = `${fillTemplate(step.prompt ?? "", env.path)}\n\n${this.untrusted(w)}`;
@@ -966,7 +1057,7 @@ export class Engine {
    * those connections (no files, no shell) and ends with the answer as JSON.
    */
   private async answer_(w: WorkRow, step: Step, sr: number, signal: AbortSignal, o: { prompt: string; schema: z.ZodObject; system: string; task: string }): Promise<unknown> {
-    if (!step.grants.length) return (await this.ai.askFull(this.routeOf(step, o.task), { prompt: o.prompt, schema: o.schema, system: o.system }, this.meta(w, step, sr, o.task))).value;
+    if (!step.grants.length) return (await this.ai.askFull(this.routeOf(step, o.task), { prompt: o.prompt, schema: o.schema, system: o.system, signal }, this.meta(w, step, sr, o.task))).value;
     const shape = JSON.stringify(z.toJSONSchema(o.schema));
     const cwd = path.join(this.d.home, "workspaces", String(w.id), step.id);
     fs.mkdirSync(cwd, { recursive: true });
@@ -1026,7 +1117,7 @@ ${shape}`,
     const wanted = (this.itemFields(w).data as { repo?: string } | undefined)?.repo;
     const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase() || a.toLowerCase().endsWith(`/${b.toLowerCase()}`);
     const r = (typeof wanted === "string" && pw.repos.find((x) => same(x.repo, wanted))) || pw.repos[0];
-    if (!r) throw new Error(`${project!.name} requires a worktree for every agent run, and has no repos. Add one in Projects → Settings → Code, or turn off "Every agent run works in a worktree".`);
+    if (!r) throw cant(`${project!.name} requires a worktree for every agent run, and has no repos. Add one in Projects → Settings → Code, or turn off "Every agent run works in a worktree".`);
     return { connector: r.connector, repo: r.repo, auto: true };
   }
 
@@ -1057,7 +1148,7 @@ ${shape}`,
       const all = (await this.gateway.callAsOwner(reads.connector, "repos", {}, w.id, w.pipeline, sr)) as RepoInfo[];
       const info = pickRepo(all, reads.repo ?? (this.itemFields(w).data as { repo?: string } | undefined)?.repo);
       needAccess(project, reads.connector, info.repo, "read", "read its checkout");
-      if (!info.path || !fs.existsSync(info.path)) throw new Error(`${step.name} reads the local checkout of ${info.repo}, and ${info.path ? `${info.path} doesn't exist` : "the project has none for it"}. Set it in Projects → Settings.`);
+      if (!info.path || !fs.existsSync(info.path)) throw cant(`${step.name} reads the local checkout of ${info.repo}, and ${info.path ? `${info.path} doesn't exist` : "the project has none for it"}. Set it in Projects → Settings.`);
       cwd = info.path;
       readRepo = info.repo;
       this.store.event(w.id, "log", `${step.name}: reading the checkout of ${info.repo} at ${cwd} (read only)`);
@@ -1071,7 +1162,7 @@ ${shape}`,
         // A named branch (the step's Branch) is shared with other items: one item works on it at a time.
         const named = ws?.shared ? ws.branch : git.branch ? branchFromTemplate(git.branch, (p) => this.env(w).path(p)) : undefined;
         if (named) {
-          if (named === info.defaultBranch) throw new Error(`${step.name}'s shared branch is ${named}, the default branch of ${info.repo}: agents never work on it directly. Use a branch of its own, such as sdlc/issue-{{data.number}}.`);
+          if (named === info.defaultBranch) throw cant(`${step.name}'s shared branch is ${named}, the default branch of ${info.repo}: agents never work on it directly. Use a branch of its own, such as sdlc/issue-{{data.number}}.`);
           const key = `${info.repo.toLowerCase()}@${named}`;
           const taking = this.takingBranches.get(key);
           // Only live items hold it: a failed or cancelled item's kept worktree doesn't.
@@ -1254,7 +1345,7 @@ ${shape}`,
     const advisor = this.advisorTool(w, step, sr);
     const own = joinTools([advisor, o.repos?.tool]);
     const launcher = wanted.length || own ? this.d.bridge?.() : null;
-    if (wanted.length && !launcher) throw new Error("Connections can't be used in this run: the MCP bridge isn't available");
+    if (wanted.length && !launcher) throw cant("Connections can't be used in this run: the MCP bridge isn't available");
     // A project's workspace: file changes only in the run's folder and its read-and-write folders, its folders added, its shell commands allowed.
     // A read-only run (an owner's checkout) writes only in its scratch folder, and gets none of the project's shell commands.
     // One that may span repos: the same in each of the item's worktrees.
@@ -1496,19 +1587,24 @@ ${shape}`,
     if (step.function === "reply-to-source") return this.replyToSource(w, step, sr);
     if (step.function === "react-to-source") return this.reactToSource(w, step, sr);
     if (step.function === "git-push") return this.gitPush(w, step, g, sr);
-    if (step.function === "open-prs") return this.openItemPrs(w, step, sr);
-    if (step.function === "close-prs") return this.closeItemPrs(w, step, sr);
-    if (step.function === "mark-blocked") return this.markBlocked(w, step, sr);
+    if (step.function === "open-prs") return this.openItemPrs(w, step, sr, signal);
+    if (step.function === "close-prs") return this.closeItemPrs(w, step, sr, signal);
+    if (step.function === "mark-blocked") return this.markBlocked(w, step, sr, signal);
     if (step.function === "project-log") return this.projectLog(w, step, sr);
     if (step.function === "cancel-items-for-ref") return this.cancelForRef(w, step, sr);
     if (step.function) return this.runFunction(w, b, step, sr, signal, step.function);
-    if (!step.connector || !step.tool) throw new Error("An action needs a connection and a tool, or a function");
+    if (!step.connector || !step.tool) throw cant("An action needs a connection and a tool, or a function");
     const input = fillValue(step.input ?? {}, env.path);
     this.runs.noteInput(sr, { tool: `${step.connector}/${step.tool}`, call: scrub(input) });
     const grantee: Grantee = { id: step.id, name: step.name, grants: [{ connector: step.connector, access: "write" }] };
-    const result = await this.gateway.call({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr }, step.connector, step.tool, input);
-    await this.recordResult(w, step.connector, step.tool, input, result);
-    return this.afterCall(w, step, result, "done");
+    const result = await this.making(w, step.id, step.connector, step.tool, input, () => this.gateway.call({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr, signal }, step.connector!, step.tool!, input));
+    try {
+      await this.recordResult(w, step.connector, step.tool, input, result);
+      return this.afterCall(w, step, result, "done");
+    } catch (e) {
+      // The write is done: a retry would do it twice.
+      throw cant(`${step.tool} was done, but what ${step.name} does with its result failed: ${(e as Error).message}`, e);
+    }
   }
 
   /** Saves fields from a tool result and picks the output by the step's rules. */
@@ -1522,14 +1618,40 @@ ${shape}`,
   }
 
   /**
+   * Calls a tool that opens one thing and returns the one already there. A try whose end nobody saw
+   * (no answer, or Night Shift stopped) is remembered, so when the next one finds the thing, made as
+   * that try ran, it's known to be this item's own (`adopted`). One made later is somebody else's.
+   */
+  private async making(w: WorkRow, stepId: string, connector: string, tool: string, input: unknown, call: () => Promise<unknown>): Promise<unknown> {
+    const key = (await this.gateway.tool(connector, tool, w.pipeline).catch(() => undefined))?.creates?.key;
+    if (!key) return call();
+    const st = this.state(w.id, stepId);
+    const k = `making:${connector}.${tool}:${fillTemplate(key, (p) => (input as Record<string, unknown> | null)?.[p[0]!] ?? "")}`;
+    const tries = st.get<number[]>(k) ?? [];
+    st.set(k, [...tries, this.clock()].slice(-50));
+    try {
+      const r = (await call()) as { existing?: boolean; created_at?: string } | null;
+      st.del(k);
+      const at = Date.parse(r?.created_at ?? "");
+      const ours = !!r?.existing && tries.some((t) => at >= t - CLOCK_SLACK_MS && at <= t + MADE_WITHIN_MS);
+      return ours ? { ...r, adopted: true } : r;
+    } catch (e) {
+      // A plain refusal says it isn't there. A stop before it was sent leaves an earlier try's note.
+      if ((e as { code?: string }).code === "aborted") tries.length ? st.set(k, tries) : st.del(k);
+      else if (outageOf(e) !== "no-answer") st.del(k);
+      throw e;
+    }
+  }
+
+  /**
    * What an action made, when its tool says it makes something: a link on the item (undone on cancel
    * when the tool says how), and an echo guard so this pipeline's triggers skip it.
    */
   private async recordResult(w: WorkRow, connector: string, tool: string, input: unknown, result: unknown) {
     const def = await this.gateway.tool(connector, tool, w.pipeline).catch(() => undefined);
     if (!def || (!def.creates && !def.undo)) return;
-    const res = result as { existing?: boolean } | null;
-    if (!res || typeof res !== "object" || res.existing) return;
+    const res = result as { existing?: boolean; adopted?: boolean } | null;
+    if (!res || typeof res !== "object" || (res.existing && !res.adopted)) return;
     const each = def.creates?.each;
     // With `each`, every entry of that list in the result is one thing made, read with the call's input.
     const rows = each ? (Array.isArray((res as Record<string, unknown>)[each]) ? ((res as Record<string, unknown>)[each] as unknown[]) : []) : [res];
@@ -1564,9 +1686,9 @@ ${shape}`,
     const text = String(scrub(fillTemplate(typeof inp.text === "string" ? inp.text : "", env.path))).trim().slice(0, 20_000);
     const title = typeof inp.title === "string" ? String(scrub(fillTemplate(inp.title, env.path))).trim().slice(0, 300) : "";
     const level = typeof inp.level === "string" && (LOG_LEVELS as readonly string[]).includes(inp.level) ? inp.level : "info";
-    if (!text) throw new Error("Write to the project log has nothing to write: its text came out empty");
+    if (!text) throw cant("Write to the project log has nothing to write: its text came out empty");
     const project = this.projectOf(w.pipeline)?.id;
-    if (!project) throw new Error("This pipeline has no project to log to");
+    if (!project) throw cant("This pipeline has no project to log to");
     const started = Date.now();
     this.runs.noteInput(sr, { log: { project, level, title, text } });
     const id = this.writeProjectLog({ project, level, title: title || null, text, pipeline: w.pipeline, workId: w.id, step: step.id, stepRun: sr, test: isTest(w) });
@@ -1582,7 +1704,7 @@ ${shape}`,
   private cancelForRef(w: WorkRow, step: Step, sr: number): StepOut {
     const inp = (step.input ?? {}) as { ref?: unknown };
     const ref = (typeof inp.ref === "string" && inp.ref.trim() ? fillTemplate(inp.ref, this.env(w).path).trim() : w.origin_ref) || "";
-    if (!ref) throw new Error("Cancel other items for this reference has no reference: give one, or use it on an item that came from a source");
+    if (!ref) throw cant("Cancel other items for this reference has no reference: give one, or use it on an item that came from a source");
     const project = this.projectOf(w.pipeline)?.id;
     const inProject = (pipeline: string) => this.store.getConfig("pipeline", pipeline)?.project === project;
     // Items that came from it (not ones that only link to it), in this project.
@@ -1620,7 +1742,7 @@ ${shape}`,
     const env = this.env(w);
     const tpl = (step.input as { text?: string } | undefined)?.text ?? "{{result}}";
     const text = fillTemplate(tpl, env.path).trim();
-    if (!text) throw new Error("Reply to source has nothing to say: its text came out empty");
+    if (!text) throw cant("Reply to source has nothing to say: its text came out empty");
     this.runs.noteInput(sr, { reply: { connector: w.origin_connector, ref: w.origin_ref, text } });
     return { kind: "output", output: "done", result: await this.postToSource(w, text, "reply", sr) };
   }
@@ -1632,7 +1754,7 @@ ${shape}`,
   /** Replies on the item's source, logged and recorded as something this item made. Cancelling takes a reply back, but never a question or its answer: they're the record of what was decided. */
   private async postToSource(w: WorkRow, text: string, title: string, sr?: number): Promise<unknown> {
     const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
-    if (!impl.reply) throw new Error(`Items from "${w.origin_connector}" can't be replied to`);
+    if (!impl.reply) throw cant(`Items from "${w.origin_connector}" can't be replied to`);
     const origin = this.sourceOf(w);
     const started = Date.now();
     let result: unknown;
@@ -1641,8 +1763,14 @@ ${shape}`,
       this.runs.logTool({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool: "reply", access: "write", input: { ref: w.origin_ref, text }, result: scrub(result), ok: true, ms: Date.now() - started });
     } catch (e) {
       this.runs.logTool({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool: "reply", access: "write", input: { ref: w.origin_ref, text }, ok: false, error: (e as Error).message, ms: Date.now() - started });
-      throw e;
+      throw this.gateway.markError(w.origin_connector, e, { write: true });
     }
+    this.noteReply(w, result, title);
+    return result;
+  }
+
+  /** Records a reply on the source as something this item made. */
+  private noteReply(w: WorkRow, result: unknown, title: string) {
     const r = result as { ref?: unknown; url?: string; undo?: UndoCall } | null;
     if (r && (typeof r.ref === "string" || typeof r.ref === "number")) {
       const ref = String(r.ref);
@@ -1651,7 +1779,6 @@ ${shape}`,
         this.recordCreated(w.id, { connector: w.origin_connector, ref, url: r.url, title, role: "reply", created: true, ...(r.undo && title === "reply" ? { undo: r.undo } : {}) });
       });
     }
-    return result;
   }
 
   // ───────────────────────── questions also asked on the source ─────────────────────────
@@ -1690,20 +1817,41 @@ ${shape}`,
     this.publish("needs.changed", { id, workId: n.work_id });
   }
 
+  /**
+   * Posts a question or its answer on the source, once: each carries a mark of its own, noted before
+   * it's sent, and after a try that failed or was cut off, that mark is looked for first.
+   */
+  private async postOnce(id: number, w: WorkRow, text: string, kind: "question" | "answer"): Promise<unknown> {
+    const src = this.store.needsSource(id)!;
+    const tried = src.posting?.[kind];
+    if (tried) {
+      const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
+      const found = await impl.findReply?.(this.sourceOf(w), askMark(tried));
+      if (found) {
+        this.runs.logTool({ workId: w.id, connector: w.origin_connector, tool: "reply", access: "write", input: { ref: w.origin_ref, text }, result: { ...found, existing: true }, ok: true, ms: 0 });
+        this.noteReply(w, found, kind);
+        return found;
+      }
+    }
+    const token = tried ?? randomUUID();
+    if (!tried) this.store.setNeedsSource(id, { ...src, posting: { ...src.posting, [kind]: token } });
+    return this.postToSource(w, `${askMark(token)}\n${text}`, kind);
+  }
+
   private async syncAsk(id: number) {
     const n = this.store.needs(id)!;
     const w = this.mustWork(n.work_id);
     if (!this.store.needsSource(id)!.ref) {
-      const r = (await this.postToSource(w, this.askText(n), "question")) as { ref?: unknown; url?: string } | null;
+      const r = (await this.postOnce(id, w, this.askText(n), "question")) as { ref?: unknown; url?: string } | null;
       if (typeof r?.ref !== "string") throw new Error("the question was posted, but the connection didn't say where");
       // Read again: it may have been answered here while it was being posted.
-      this.store.setNeedsSource(id, { ...this.store.needsSource(id)!, ref: r.ref, url: r.url, after: r.ref, error: undefined });
+      this.store.setNeedsSource(id, { ...this.store.needsSource(id)!, ref: r.ref, url: r.url, after: r.ref, error: undefined, posting: undefined });
       this.publish("needs.changed", { id, workId: w.id });
     }
     const src = this.store.needsSource(id)!;
     if (src.echo) {
-      await this.postToSource(w, src.echo, "answer");
-      this.store.setNeedsSource(id, { ...src, echo: undefined, error: undefined });
+      await this.postOnce(id, w, src.echo, "answer");
+      this.store.setNeedsSource(id, { ...src, echo: undefined, error: undefined, posting: undefined });
       return;
     }
     // A reply doesn't set a stopped or paused pipeline going; it's read once the pipeline runs again.
@@ -1743,7 +1891,7 @@ ${shape}`,
         ? `Start your reply with one of these, then add a note if you like:\n\n${choices.map((c) => `- **${c}**`).join("\n")}`
         : "Reply with your answer.";
     return [
-      ASK_MARK + "\n" + n.question,
+      n.question,
       ...(d?.checklist.length ? [`Check:\n\n${d.checklist.map((c) => `- ${c}`).join("\n")}`] : []),
       ...(d?.questions?.length ? [d.questions.map((q, i) => `${i + 1}. ${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`).join("\n")] : []),
       "---",
@@ -1757,11 +1905,11 @@ ${shape}`,
    * what blocks it. With an open blocker the item is marked, and ends on `blocked`: its trigger runs
    * it again as a new item once they're all closed. Without one it goes on from `not blocked`.
    */
-  private async markBlocked(w: WorkRow, step: Step, sr: number): Promise<StepOut> {
+  private async markBlocked(w: WorkRow, step: Step, sr: number, signal: AbortSignal): Promise<StepOut> {
     if (isTest(w)) return { kind: "output", output: "blocked", note: "Test item: not marked blocked" };
     const type = this.d.registry.connectors.get(this.store.getConfig("connector", w.origin_connector)?.type ?? "");
     const seen = this.store.seen(w.pipeline, w.origin_connector, w.origin_ref);
-    if (!type?.blockable || !seen || seen.work_id !== w.id || !seen.trigger) throw new Error("Mark blocked works only on items a GitHub or Azure DevOps trigger took");
+    if (!type?.blockable || !seen || seen.work_id !== w.id || !seen.trigger) throw cant("Mark blocked works only on items a GitHub or Azure DevOps trigger took");
     const env = this.env(w);
     const raw = (step.input as { on?: unknown } | undefined)?.on;
     const on = (Array.isArray(raw) ? raw : raw === undefined || raw === null || raw === "" ? [] : [raw])
@@ -1772,18 +1920,18 @@ ${shape}`,
       const input = { ref: w.origin_ref, relation: "blocked_by", to: on };
       this.runs.noteInput(sr, { tool: `${w.origin_connector}/link_issues`, call: scrub(input) });
       const grantee: Grantee = { id: step.id, name: step.name, grants: [{ connector: w.origin_connector, access: "write" }] };
-      const result = await this.gateway.call({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr }, w.origin_connector, "link_issues", input);
+      const result = await this.gateway.call({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr, signal }, w.origin_connector, "link_issues", input);
       await this.recordResult(w, w.origin_connector, "link_issues", input, result);
     }
     const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
-    if (!impl.blockers) throw new Error(`Items from "${w.origin_connector}" can't be marked blocked`);
+    if (!impl.blockers) throw cant(`Items from "${w.origin_connector}" can't be marked blocked`);
     const started = Date.now();
     let r: Awaited<ReturnType<NonNullable<typeof impl.blockers>>>;
     try {
       r = await impl.blockers(w.origin_ref);
     } catch (e) {
       this.logToolSafe({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool: "blockers", access: "read", input: { ref: w.origin_ref }, ok: false, error: (e as Error).message, ms: Date.now() - started });
-      throw e;
+      throw this.gateway.markError(w.origin_connector, e, { write: false });
     }
     this.logToolSafe({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool: "blockers", access: "read", input: { ref: w.origin_ref }, result: scrub(r), ok: true, ms: Date.now() - started });
     const open = r.by.filter((b) => b.state !== "closed").map((b) => b.ref);
@@ -1804,10 +1952,10 @@ ${shape}`,
     const emoji = fillTemplate(String(inp.emoji ?? ""), this.env(w).path)
       .trim()
       .replace(/^:+|:+$/g, "");
-    if (!emoji) throw new Error("React to source has no emoji: its emoji came out empty");
+    if (!emoji) throw cant("React to source has no emoji: its emoji came out empty");
     const remove = !!inp.remove;
     const impl = await this.gateway.instance(w.origin_connector, w.pipeline);
-    if (!impl.react) throw new Error(`Items from "${w.origin_connector}" can't take an emoji reaction`);
+    if (!impl.react) throw cant(`Items from "${w.origin_connector}" can't take an emoji reaction`);
     const origin = { ref: w.origin_ref, url: w.origin_url ?? undefined, data: w.origin_data ? JSON.parse(w.origin_data) : undefined };
     const tool = remove ? "unreact" : "react";
     this.runs.noteInput(sr, { [tool]: { connector: w.origin_connector, ref: w.origin_ref, emoji } });
@@ -1818,7 +1966,7 @@ ${shape}`,
       this.runs.logTool({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool, access: "write", input: { ref: w.origin_ref, emoji }, result: scrub(result), ok: true, ms: Date.now() - started });
     } catch (e) {
       this.runs.logTool({ workId: w.id, stepRun: sr, connector: w.origin_connector, tool, access: "write", input: { ref: w.origin_ref, emoji }, ok: false, error: (e as Error).message, ms: Date.now() - started });
-      throw e;
+      throw this.gateway.markError(w.origin_connector, e, { write: true, repeatable: true });
     }
     // A reaction is no item of its own (no echo guard), but it's recorded so Cancel can take it away.
     const r = result as { ref?: unknown; undo?: UndoCall } | null;
@@ -1836,7 +1984,7 @@ ${shape}`,
     const ws = pick?.ws;
     const holder = pick?.s;
     const conn = ws && holder ? { connector: ws.connector ?? (holder.workspace as { connector: string } | undefined)?.connector } : undefined;
-    if (!ws || !conn?.connector) throw new Error("There's no git branch to push: an AI Work step with a git workspace has to run first");
+    if (!ws || !conn?.connector) throw cant("There's no git branch to push: an AI Work step with a git workspace has to run first");
     // The repo it started in, then the others its agents added. All are checked before any is pushed.
     const all = [ws, ...this.extraTrees(w.id).filter((x) => x.dir !== ws.dir)].map((t) => ({ t, connector: t === ws ? conn.connector! : t.connector! }));
     const some: typeof all = [];
@@ -1898,7 +2046,14 @@ ${shape}`,
       if (c.reworded) this.store.event(w.id, "log", `${step.name}: credited ${co.name} as co-author on ${c.reworded} commit${c.reworded === 1 ? "" : "s"}`);
       else if (c.skipped) this.store.event(w.id, "log", `${step.name}: didn't credit ${co.name} as co-author: ${c.skipped}`);
     }
-    const r = await pushBranch(ws);
+    const st = this.state(w.id, WRITING + ":push");
+    const key = `${ws.repo}@${ws.branch}`;
+    const tried = st.get<PushTry>(key);
+    const r = await pushBranch(ws, { ...(tried ? { tried } : {}), trying: (t) => st.set(key, t) }).catch((e) => {
+      // Refused, so it isn't there. After an outage it may be: the next try compares.
+      if (!marksOf(e).unavailable) st.del(key);
+      throw e;
+    });
     const mine = ws.shared ? this.store.view(this.store.work(w.id)!).links.findIndex((l) => l.role === "branch" && l.ref === `${ws.repo}@${ws.branch}` && l.undo?.tool === DELETE_SHARED && !l.undone) : -1;
     if (r.created && ws.shared)
       // A shared branch it made: deleted on cancel only while nobody else has pushed to it since.
@@ -1925,13 +2080,15 @@ ${shape}`,
         created: true,
         undo: { tool: REVERT_PUSHED, input: { repo: ws.repo, branch: ws.branch, base: ws.base, checkout: ws.checkout, from: r.from, to: r.head }, summary: `Revert the commits it pushed to ${ws.branch}`, optional: true },
       });
+    st.del(key);
     this.store.event(w.id, "log", `${step.name}: pushed ${ws.branch}${ws.step ? ` in ${ws.repo}` : ""} at ${r.head.slice(0, 12)}${r.merged ? ` (merged what others pushed to it first)` : ""}`);
     return r;
   }
 
   /** Calls code connections as this step, on any of the project's repos. */
-  private codeHost(w: WorkRow, step: Step, sr: number, access: "read" | "write"): CallTool {
-    return (connector, tool, input) => this.gateway.call({ worker: { id: step.id, name: step.name, grants: [{ connector, access }] }, workId: w.id, pipeline: w.pipeline, stepRun: sr }, connector, tool, input);
+  private codeHost(w: WorkRow, step: Step, sr: number, access: "read" | "write", signal: AbortSignal): CallTool {
+    return (connector, tool, input) =>
+      this.making(w, step.id, connector, tool, input, () => this.gateway.call({ worker: { id: step.id, name: step.name, grants: [{ connector, access }] }, workId: w.id, pipeline: w.pipeline, stepRun: sr, repeatable: repeatable(step), signal }, connector, tool, input));
   }
 
   /** The connection a repo comes from: its project's entry, else the one the item came from. */
@@ -1940,19 +2097,19 @@ ${shape}`,
   }
 
   /** Opens a pull request in each repo the item changed (git-push's changed_repos), the one it started in last. */
-  private async openItemPrs(w: WorkRow, step: Step, sr: number): Promise<StepOut> {
+  private async openItemPrs(w: WorkRow, step: Step, sr: number, signal: AbortSignal): Promise<StepOut> {
     const f = this.itemFields(w);
     const list = Array.isArray(f.changed_repos) && f.changed_repos.length ? f.changed_repos : f.branch && f.repo ? [{ repo: f.repo, branch: f.branch, base: f.base }] : [];
     const changed: ChangedRepo[] = (list as { repo?: unknown; branch?: unknown; base?: unknown }[])
       .filter((c) => c && typeof c.repo === "string" && typeof c.branch === "string")
       .map((c) => ({ connector: this.connectorOfRepo(w, c.repo as string), repo: c.repo as string, branch: c.branch as string, ...(typeof c.base === "string" && c.base ? { base: c.base } : {}) }));
-    if (!changed.length) throw new Error("There's no pushed branch to open a pull request from: a git-push step has to run first");
+    if (!changed.length) throw cant("There's no pushed branch to open a pull request from: a git-push step has to run first");
     const project = this.projectOf(w.pipeline);
     // All are checked before any is opened.
     for (const c of changed) needAccess(project, c.connector, c.repo, "pr", "open a pull request");
     const inp = fillValue(step.input ?? {}, this.env(w).path) as { title?: unknown; body?: unknown; draft?: unknown; closes?: unknown };
     const title = String(inp.title ?? "").trim().slice(0, 256);
-    if (!title) throw new Error("Open pull requests has no title: its title came out empty");
+    if (!title) throw cant("Open pull requests has no title: its title came out empty");
     this.runs.noteInput(sr, { open: changed.map(({ repo, branch, base }) => ({ repo, branch, base })), title });
     const prs = await openPrs({
       changed,
@@ -1961,7 +2118,7 @@ ${shape}`,
       body: String(inp.body ?? "").slice(0, 59_000),
       draft: inp.draft === true || inp.draft === "true",
       ...(inp.closes ? { closes: String(inp.closes) } : {}),
-      call: this.codeHost(w, step, sr, "write"),
+      call: this.codeHost(w, step, sr, "write", signal),
       opened: (connector, input, result) => this.recordResult(w, connector, "create_pr", input, result),
       mayMerge: (connector, repo) => {
         const a = repoAccess(project, connector, repo);
@@ -1977,21 +2134,21 @@ ${shape}`,
   /** The repos work on a shared branch may have touched, from a step's `branch` and `repo` (the item's own when left out). */
   private workReposOf(w: WorkRow, inp: { repo?: unknown; branch?: unknown }): WorkRepo[] {
     const repo = String(inp.repo ?? "").trim() || ((this.itemFields(w).data as { repo?: string } | undefined)?.repo ?? "");
-    if (!repo) throw new Error("Say which repo the work started in");
+    if (!repo) throw cant("Say which repo the work started in");
     return workRepos(this.projectOf(w.pipeline), { connector: this.connectorOfRepo(w, repo), repo }, String(inp.branch).trim());
   }
 
   /** Follows all the item's pull requests as one: its result is the one to act on now (see item-prs.ts). */
-  private async watchItemPrs(w: WorkRow, step: Step, sr: number): Promise<StepOut> {
+  private async watchItemPrs(w: WorkRow, step: Step, sr: number, signal: AbortSignal): Promise<StepOut> {
     const inp = fillValue(step.input ?? {}, this.env(w).path) as { repo?: unknown; branch?: unknown; pr?: unknown };
     const opened = this.itemFields(w).prs as { repo: string; ref: string; branch: string }[] | undefined;
     const named = !!String(inp.branch ?? "").trim();
-    if (!named && !opened?.length) throw new Error("There are no pull requests to watch: set the branch they're from, or put an Open pull requests step before it");
+    if (!named && !opened?.length) throw cant("There are no pull requests to watch: set the branch they're from, or put an Open pull requests step before it");
     const repos = named ? this.workReposOf(w, inp) : opened!.map((p, i) => ({ connector: this.connectorOfRepo(w, p.repo), repo: p.repo, branch: p.branch, home: i === opened!.length - 1 }));
     const st = this.state(w.id, step.id);
     let state = st.get<WatchState>("prs");
     if (!state && !named) state = { prs: repos.map((r, i) => ({ connector: r.connector, repo: r.repo, ref: opened![i]!.ref, home: r.home })), merged: [] };
-    const r = await watchPrs({ repos, find: named, call: this.codeHost(w, step, sr, "read"), now: this.clock(), ...(state ? { state } : {}), ...(inp.pr ? { seed: String(inp.pr) } : {}) });
+    const r = await watchPrs({ repos, find: named, call: this.codeHost(w, step, sr, "read", signal), now: this.clock(), ...(state ? { state } : {}), ...(inp.pr ? { seed: String(inp.pr) } : {}) });
     const news = r.state.merged.filter((x) => !state?.merged.includes(x));
     st.set("prs", r.state);
     if (news.length && r.result.count > 1) this.store.event(w.id, "log", `${step.name}: ${r.result.progress}`);
@@ -1999,22 +2156,22 @@ ${shape}`,
   }
 
   /** Closes the pull requests of work on a shared branch, in every repo it touched, and deletes its branches. */
-  private async closeItemPrs(w: WorkRow, step: Step, sr: number): Promise<StepOut> {
+  private async closeItemPrs(w: WorkRow, step: Step, sr: number, signal: AbortSignal): Promise<StepOut> {
     const inp = fillValue(step.input ?? {}, this.env(w).path) as { repo?: unknown; branch?: unknown; comment?: unknown; deleteBranches?: unknown };
-    if (!String(inp.branch ?? "").trim()) throw new Error("Close the pull requests has no branch: it came out empty");
+    if (!String(inp.branch ?? "").trim()) throw cant("Close the pull requests has no branch: it came out empty");
     const repos = this.workReposOf(w, inp);
     this.runs.noteInput(sr, { close: repos.map(({ repo, branch }) => ({ repo, branch })) });
-    const result = await closePrs({ repos, ...(inp.comment ? { comment: String(inp.comment) } : {}), deleteBranches: inp.deleteBranches === true, call: this.codeHost(w, step, sr, "write") });
+    const result = await closePrs({ repos, ...(inp.comment ? { comment: String(inp.comment) } : {}), deleteBranches: inp.deleteBranches === true, call: this.codeHost(w, step, sr, "write", signal) });
     return { kind: "output", output: "done", result };
   }
 
   private async monitor(w: WorkRow, b: BranchRow, step: Step, sr: number, signal: AbortSignal): Promise<StepOut> {
-    if (step.function === "watch-prs") return this.watchItemPrs(w, step, sr);
+    if (step.function === "watch-prs") return this.watchItemPrs(w, step, sr, signal);
     if (step.function) return this.runFunction(w, b, step, sr, signal, step.function);
-    if (!step.connector || !step.tool) throw new Error("A monitor needs a connection and a tool to check, or a function");
+    if (!step.connector || !step.tool) throw cant("A monitor needs a connection and a tool to check, or a function");
     const input = fillValue(step.input ?? {}, this.env(w).path);
     const grantee: Grantee = { id: step.id, name: step.name, grants: [{ connector: step.connector, access: "read" }] };
-    const result = await this.gateway.call({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr }, step.connector, step.tool, input);
+    const result = await this.gateway.call({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr, signal }, step.connector, step.tool, input);
     return this.afterCall(w, step, result, null);
   }
 
@@ -2046,7 +2203,7 @@ ${shape}`,
       if (step.until) {
         const raw = fillTemplate(step.until, this.env(w).path);
         until = /^\d{2}:\d{2}$/.test(raw) ? nextAt(this.clock(), raw) : Date.parse(raw);
-        if (!Number.isFinite(until)) throw new Error(`"${raw}" isn't a time`);
+        if (!Number.isFinite(until)) throw cant(`"${raw}" isn't a time`);
       } else until = this.clock() + (step.waitSec ?? 60) * 1000;
       st.set(k, until);
     }
@@ -2058,7 +2215,7 @@ ${shape}`,
   /** Runs an installed module function. */
   private async runFunction(w: WorkRow, b: BranchRow, step: Step, sr: number, signal: AbortSignal, name: string): Promise<StepOut> {
     const fn = this.d.registry.functions.get(name);
-    if (!fn) throw new Error(`The function "${name}" isn't installed`);
+    if (!fn) throw cant(`The function "${name}" isn't installed`);
     let out: FunctionResult;
     if (this.d.registry.sandboxed.has(name)) {
       this.runs.noteInput(sr, { function: name, config: scrub(step.config ?? {}), sandboxed: true });
@@ -2066,7 +2223,12 @@ ${shape}`,
     } else {
       const ctx = this.fnCtx(w, b, step, sr, signal, fn);
       this.runs.noteInput(sr, { function: name, config: scrub(ctx.config) });
-      out = (await fn.run(ctx)) as FunctionResult;
+      try {
+        out = (await fn.run(ctx)) as FunctionResult;
+      } catch (e) {
+        // A service it called itself, not through a connection: an outage there is one too.
+        throw markCallError(e, { write: step.kind === "action" });
+      }
     }
     this.store.consumeAnswers(w.id, `branch:${b.id}` as Stage);
     if (!out || typeof out !== "object") throw new Error(`${name} returned nothing`);
@@ -2086,7 +2248,7 @@ ${shape}`,
     const access = step.kind === "action" ? "write" : "read";
     const grants = [...(step.connector ? [{ connector: step.connector, access: access as "read" | "write" }] : []), ...step.grants.map((g) => ({ connector: g.connector, access: "read" as const }))];
     const grantee: Grantee = { id: step.id, name: step.name, grants };
-    const handle = (id: string) => this.gateway.handle({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr }, id);
+    const handle = (id: string) => this.gateway.handle({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr, signal }, id);
     const workspace = path.join(this.d.home, "workspaces", String(w.id), step.id);
     fs.mkdirSync(workspace, { recursive: true });
     const st = this.state(w.id, step.id);
@@ -2115,10 +2277,10 @@ ${shape}`,
             } catch {
               schema = z.any();
             }
-            return this.ai.ask(this.routeOf(step, "understand"), { prompt: String(a.prompt), system: a.system, schema }, this.meta(w, step, sr, "understand"));
+            return this.ai.ask(this.routeOf(step, "understand"), { prompt: String(a.prompt), system: a.system, schema, signal }, this.meta(w, step, sr, "understand"));
           }
           case "ai.decide":
-            return this.ai.decide(this.routeOf(step, "decide"), a, this.meta(w, step, sr, "decide"));
+            return this.ai.decide(this.routeOf(step, "decide"), { ...a, signal }, this.meta(w, step, sr, "decide"));
           case "connector.tools":
             return (await handle(String(a.id)).tools()).map((t) => ({ name: t.name, access: t.access, description: t.description }));
           case "connector.call":
@@ -2141,16 +2303,20 @@ ${shape}`,
     const grantee: Grantee = { id: step.id, name: step.name, grants };
     const config = fn.configSchema ? fn.configSchema(z).parse(step.config ?? {}) : (step.config ?? {});
     const dir = path.join(this.d.home, "workspaces", String(w.id), step.id);
+    // An AI provider's failure has its own rules (failover, holds): it's never read as a service's.
+    const notAService = (e: unknown): never => {
+      throw settleError(e);
+    };
     return {
       item: { id: w.id, pipeline: w.pipeline, title: w.title, fields: this.itemFields(w) },
       config,
       answers: this.store.answers(w.id, `branch:${b.id}` as Stage),
       ai: {
-        ask: (o) => this.ai.ask(this.routeOf(step, "understand"), o, this.meta(w, step, sr, "understand")),
-        decide: (o) => this.ai.decide(this.routeOf(step, "decide"), o, this.meta(w, step, sr, "decide")),
+        ask: (o) => this.ai.ask(this.routeOf(step, "understand"), { ...o, signal }, this.meta(w, step, sr, "understand")).catch(notAService) as Promise<never>,
+        decide: (o) => this.ai.decide(this.routeOf(step, "decide"), { ...o, signal }, this.meta(w, step, sr, "decide")).catch(notAService),
       },
       connectors: {
-        get: (id) => this.gateway.handle({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr }, id),
+        get: (id) => this.gateway.handle({ worker: grantee, workId: w.id, pipeline: w.pipeline, stepRun: sr, signal }, id),
         list: () => grants.map((g) => ({ id: g.connector, name: this.store.getConfig("connector", g.connector)?.name ?? g.connector, type: this.store.getConfig("connector", g.connector)?.type ?? "?", access: g.access })),
       },
       state: st,
@@ -2179,9 +2345,9 @@ ${shape}`,
    * Runs a code Decide step's script sandboxed: Node's permission model with no access but reading the
    * script itself. It reads `{fields}` (only those the step `reads`) on stdin and prints `{output, fields}`.
    */
-  private runScript(w: WorkRow, step: Step, sr: number): Promise<StepOut> {
+  private runScript(w: WorkRow, step: Step, sr: number, signal: AbortSignal): Promise<StepOut> {
     const file = path.resolve(this.d.home, step.code!.script!);
-    if (!fs.existsSync(file)) throw new Error(`The script ${file} doesn't exist`);
+    if (!fs.existsSync(file)) throw cant(`The script ${file} doesn't exist`);
     const all = this.itemFields(w);
     const fields = Object.fromEntries(step.reads.map((k) => [k, all[k]]));
     this.runs.noteInput(sr, { script: file, fields });
@@ -2191,6 +2357,7 @@ ${shape}`,
         env: { ELECTRON_RUN_AS_NODE: "1", PATH: process.env.PATH ?? "" },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
+        signal,
       });
       let out = "";
       let err = "";
@@ -2209,6 +2376,8 @@ ${shape}`,
           reject(new Error(`The script's answer isn't {"output": ...} JSON: ${(e as Error).message}`));
         }
       });
+      // A script that ends without reading its input: its exit code says what went wrong.
+      child.stdin.on("error", () => {});
       child.stdin.end(JSON.stringify({ fields }));
     });
   }
@@ -2223,6 +2392,20 @@ ${shape}`,
     }
     const b = this.runs.branch(branchId)!;
     const w = this.store.work(b.work_id)!;
+    this.state(w.id, step.id).del(`outage:${branchId}`);
+    // Another branch into its Join failed while it ran: what it did is kept, and it goes no further.
+    const own = outputsOf(step);
+    const ran = out.kind === "output" && own.includes(out.output) ? { output: out.output } : {};
+    // It asked to run again later, or for an answer: that's where a retry picks it up.
+    const more = out.kind === "wait" || out.kind === "needs";
+    if (this.stopMark(w.id, branchId)) {
+      this.store.tx(() => {
+        if (out.kind === "output" && out.fields) this.saveFields(w.id, branchId, out.fields);
+        this.runs.endStep(sr, { status: "ok", ...ran, result: "result" in out ? out.result : undefined });
+        this.stoppedLate(w, branchId, step, out.kind === "output" && !ran.output ? { error: `it chose "${out.output}", which isn't one of its outputs` } : { ...ran, more });
+      });
+      return this.settle(w.id);
+    }
     if (out.kind === "end") {
       this.store.tx(() => {
         this.runs.endStep(sr, { status: "ok", result: out.result });
@@ -2248,20 +2431,31 @@ ${shape}`,
       });
       return;
     }
-    const own = outputsOf(step);
     if (!own.includes(out.output)) {
       this.runs.endStep(sr, { status: "error", result: out.result, error: `"${out.output}" isn't one of ${step.name}'s outputs` });
       this.runs.setBranch(branchId, { status: "ready", token: null });
-      return this.failed(branchId, null, null, step, this.graphOf(w)!, new Error(`${step.name} chose "${out.output}", which isn't one of its outputs (${own.join(", ")})`));
+      const wrong = `${step.name} chose "${out.output}", which isn't one of its outputs (${own.join(", ")})`;
+      // An action has done its work by now: a retry would do it twice.
+      return this.failed(branchId, null, null, step, this.graphOf(w)!, step.kind === "action" ? cant(wrong) : new Error(wrong));
     }
     this.store.tx(() => {
-      if (out.fields && Object.keys(out.fields).length) this.runs.setFields(w.id, out.fields);
+      if (out.fields) this.saveFields(w.id, branchId, out.fields);
       this.runs.endStep(sr, { status: "ok", output: out.output, result: out.result });
       this.store.event(w.id, "step", `${step.name} → ${out.output}${out.note ? `: ${out.note}` : ""}`);
       this.store.consumeAnswers(w.id, `branch:${branchId}` as Stage);
       this.route(w, b, step, out.output);
     });
     this.settle(w.id);
+  }
+
+  /** Saves what a step wrote. A step that writes `error` itself replaces the failure its branch carries. */
+  private saveFields(workId: number, branchId: number, fields: Record<string, unknown>) {
+    if (!Object.keys(fields).length) return;
+    this.runs.setFields(workId, fields);
+    const own = ERROR_FIELDS.filter((f) => f in fields);
+    if (!own.length) return;
+    const st = this.state(workId, ERRORS);
+    st.set(String(branchId), { ...st.get<Record<string, unknown>>(String(branchId)), ...Object.fromEntries(own.map((f) => [f, fields[f]])) });
   }
 
   /** Follows an output's lines: a branch for each, or the end of this path. */
@@ -2275,15 +2469,22 @@ ${shape}`,
       return;
     }
     this.runs.setBranch(b.id, { status: "done", token: null, reason: null });
-    this.startBranches(w.id, g, to, `${step.id}:${output}`);
+    this.startBranches(w.id, g, to, `${step.id}:${output}`, [b.id]);
   }
 
-  private startBranches(workId: number, g: PipelineConfig, to: string[], via: string) {
+  /** `from`: the branches it goes on from. The failure they're handling goes with it (after a Join, the last one's). */
+  private startBranches(workId: number, g: PipelineConfig, to: string[], via: string, from: number[] = []) {
+    const errors = this.state(workId, ERRORS);
+    const carried = from.map((id) => errors.get<Record<string, unknown>>(String(id))).filter(Boolean).at(-1);
     for (const t of to) {
       const s = g.steps.find((x) => x.id === t);
       if (!s) continue;
+      // Reached again: what its failure stopped last time round is history.
+      const st = this.state(workId, JOIN_STATE);
+      for (const [k, v] of Object.entries(this.store.allState(workId, JOIN_STATE))) if (k.startsWith("stopped:") && (v as JoinStop).step === t) st.del(k);
       this.runs.countVisit(workId, t);
-      this.runs.addBranch(workId, t, via, s.kind === "join" ? "joined" : "ready");
+      const id = this.runs.addBranch(workId, t, via, s.kind === "join" ? "joined" : "ready");
+      if (carried) errors.set(String(id), carried);
     }
   }
 
@@ -2330,6 +2531,8 @@ ${shape}`,
     const w = this.store.work(b.work_id)!;
     const msg = e.message || String(e);
     if (sr) this.runs.endStep(sr, { status: (e as { code?: string }).code === "aborted" ? "stopped" : "error", error: msg });
+    // Another branch into its Join failed while it ran: there's nothing left to retry or handle.
+    if (this.stoppedLate(w, branchId, step, { error: msg })) return this.settle(w.id);
     // A provider that hit its usage limit or lost its sign-in holds the step; that costs no retry.
     const held = this.heldBy(e);
     if (held) {
@@ -2339,8 +2542,25 @@ ${shape}`,
       });
       return;
     }
+    // So does a service that's rate limiting us or can't be reached.
+    const marks = marksOf(e);
+    const st = this.state(w.id, step.id);
+    const outage = `outage:${branchId}`;
+    const since = marks.unavailable ? (st.get<number>(outage) ?? this.clock()) : null;
+    const out = since !== null && this.clock() - since >= OUTAGE_MAX_MS;
+    if (marks.retry !== false && (marks.until || (since !== null && !out))) {
+      const until = marks.until ? Math.max(marks.until.getTime(), this.clock() + 30_000) : this.clock() + (st.get(outage) === undefined ? OUTAGE_FIRST_MS : OUTAGE_RECHECK_MS);
+      const reason = marks.until ? msg : `${msg}. The service can't be reached; looking again until it can.`;
+      this.store.tx(() => {
+        this.runs.setBranch(branchId, { status: "ready", token: null, not_before: until, reason });
+        if (marks.until || st.get(outage) === undefined) this.store.event(w.id, "hold", `${step.name} is waiting: ${reason}`);
+        if (since !== null) st.set(outage, since);
+      });
+      return;
+    }
+    st.del(outage);
     // An error that says trying again can't help (a pull request from a branch with no commits) comes to you at once.
-    const delays = (e as { retry?: boolean }).retry === false ? [] : (step.retries ?? g.retries ?? [60, 600]);
+    const delays = out || marks.retry === false ? [] : (step.retries ?? g.retries ?? [60, 600]);
     const attempts = b.attempts + 1;
     this.store.tx(() => {
       if (attempts <= delays.length) {
@@ -2349,12 +2569,135 @@ ${shape}`,
         this.store.event(w.id, "error", `${step.name} failed: ${msg}. Retrying in ${fmtDelay(sec)} (${attempts} of ${delays.length}).`);
       } else {
         this.runs.setBranch(branchId, { token: null, attempts, reason: msg });
-        this.runs.setFields(w.id, { error: msg });
+        // Its error line leads somewhere: the branches that can't join it any more stop first, so it runs once.
+        const handled = targets(g, step.id, ERROR).length > 0;
+        const others = handled ? this.stopOthers(w, g, this.runs.branch(branchId)!, step, false) : "";
+        const fields = { error: msg, error_step: step.name, error_branches: others };
+        this.runs.setFields(w.id, fields);
+        this.state(w.id, ERRORS).set(String(branchId), fields);
         this.store.event(w.id, "error", attempts === 1 ? `${step.name} failed: ${msg}` : `${step.name} failed after ${attempts} tries: ${msg}`);
         this.route(w, this.runs.branch(branchId)!, step, ERROR);
       }
     });
     this.settle(w.id);
+  }
+
+  // ───────────────────────── when a branch into a Join fails ─────────────────────────
+
+  /** The other live branches on their way to one of these Joins, or waiting at it. */
+  private others(workId: number, g: PipelineConfig, joins: string[], not: number) {
+    return joins.length ? this.runs.liveBranches(workId).filter((x) => x.id !== not && headsFor(g, x.step, joins)) : [];
+  }
+
+  /**
+   * A step failed for good, or you stopped its branch: the Joins it was on its way to can't
+   * complete, so the other branches into them stop. One in the middle of an action finishes that
+   * (half a write is worse than a whole one), and goes no further. Returns what became of each,
+   * for {{error_branches}}.
+   */
+  private stopOthers(w: WorkRow, g: PipelineConfig, b: BranchRow, step: Step, byYou: boolean): string {
+    const joins = brokenJoins(g, step.id, byYou);
+    const others = this.others(w.id, g, joins, b.id);
+    if (!others.length) return "";
+    const name = (id: string) => g.steps.find((s) => s.id === id)?.name ?? id;
+    const why = byYou ? `Stopped because you stopped the branch at ${step.name}.` : `Stopped because ${step.name} failed.`;
+    const st = this.state(w.id, JOIN_STATE);
+    const branches: StoppedBranch[] = [];
+    const said = { finished: [] as string[], finishing: [] as string[], stopped: [] as string[] };
+    for (const x of others) {
+      const at = g.steps.find((s) => s.id === x.step);
+      if (x.status === "running" && at && contractOf(at).stopped === "finish") {
+        st.set(`stop:${x.id}`, { by: b.id, why });
+        this.runs.setBranch(x.id, { reason: `${why} It finishes what it's doing first.` });
+        branches.push({ id: x.id, was: "finishing" });
+        said.finishing.push(at.name);
+        continue;
+      }
+      const run = this.running.get(x.id);
+      if (run) run.abort.abort();
+      if (x.status === "needs_you") this.store.withdrawBranchNeeds(w.id, x.id);
+      this.runs.setBranch(x.id, { status: "cancelled", token: null, reason: why });
+      branches.push({ id: x.id, was: x.status === "joined" ? "joined" : "ready" });
+      if (x.status === "joined") said.finished.push(name((x.via ?? "").split(":")[0]!));
+      else said.stopped.push(name(x.step));
+    }
+    st.set(`stopped:${b.id}`, { step: step.id, branches } satisfies JoinStop);
+    const parts = [
+      said.stopped.length ? `Stopped at: ${said.stopped.join(", ")}.` : "",
+      said.finishing.length ? `Finishing, then stopping: ${said.finishing.join(", ")}.` : "",
+      said.finished.length ? `Had finished: ${said.finished.join(", ")}.` : "",
+    ].filter(Boolean);
+    const text = parts.join(" ");
+    this.store.event(w.id, "stop", `${step.name} ${byYou ? "was stopped" : "failed"}, so ${joins.map(name).join(", ")} can't complete. ${text}`);
+    this.publish("needs.changed", { workId: w.id });
+    return text;
+  }
+
+  private stopMark(workId: number, branchId: number) {
+    return this.state(workId, JOIN_STATE).get<{ by: number; why: string }>(`stop:${branchId}`);
+  }
+
+  /** Ends a branch that was let finish its action after the others were stopped. False for any other branch. */
+  private stoppedLate(w: WorkRow, branchId: number, step: Step, end: { output?: string; error?: string; more?: boolean }): boolean {
+    const mark = this.stopMark(w.id, branchId);
+    if (!mark) return false;
+    const st = this.state(w.id, JOIN_STATE);
+    this.store.tx(() => {
+      st.del(`stop:${branchId}`);
+      const rec = st.get<JoinStop>(`stopped:${mark.by}`);
+      if (rec) st.set(`stopped:${mark.by}`, { ...rec, branches: rec.branches.map((x) => (x.id === branchId ? { id: x.id, was: end.error ? "failed" : end.more ? "ready" : "ran", output: end.output, error: end.error } : x)) } satisfies JoinStop);
+      this.runs.setBranch(branchId, { status: "cancelled", token: null, reason: mark.why });
+      this.store.event(w.id, end.error ? "error" : "step", end.error ? `${step.name} failed too: ${end.error}. ${mark.why}` : `${step.name} finished${end.output ? ` → ${end.output}` : ""}, and its branch goes no further. ${mark.why}`);
+    });
+    return true;
+  }
+
+  /** Puts back the branches a failure at this branch (or, after its handler ran, this step) stopped, now that it's tried again. */
+  private putBack(w: WorkRow, g: PipelineConfig, from: { branch?: number; step: string }) {
+    const st = this.state(w.id, JOIN_STATE);
+    const keys = Object.keys(this.store.allState(w.id, JOIN_STATE)).filter((k) => k.startsWith("stopped:"));
+    const own = keys.filter((k) => k === `stopped:${from.branch}`);
+    const ofStep = keys.filter((k) => st.get<JoinStop>(k)?.step === from.step).sort((a, b) => Number(b.split(":")[1]) - Number(a.split(":")[1]));
+    const key = own[0] ?? ofStep[0];
+    const rec = key && st.get<JoinStop>(key);
+    for (const k of keys) if (!from.branch || k === key) st.del(k);
+    if (!rec) return;
+    const back: string[] = [];
+    for (const x of rec.branches) {
+      const b = this.runs.branch(x.id);
+      const step = b && g.steps.find((s) => s.id === b.step);
+      if (!b || !step) continue;
+      if (x.was === "finishing") {
+        // Still in its action: it just goes on as if it had never been stopped.
+        st.del(`stop:${b.id}`);
+        if (b.status === "running") this.runs.setBranch(b.id, { reason: null });
+        else if (b.status === "cancelled") this.toNeeds(w, b, step, "error", `${step.name} was stopped while it ran, so it may or may not have happened. Check, then Retry to run it again or Stop branch.`, [RETRY, STOP]);
+      } else if (b.status !== "cancelled") continue;
+      else if (x.was === "ran") {
+        this.runs.setBranch(b.id, { status: "done" });
+        if (x.output) this.startBranches(w.id, g, targets(g, step.id, x.output), `${step.id}:${x.output}`, [b.id]);
+      } else if (x.was === "failed") this.toNeeds(w, b, step, "error", `${step.name} failed: ${x.error}`, [RETRY, STOP]);
+      else this.runs.setBranch(b.id, { status: x.was, attempts: 0, not_before: null, reason: null, token: null });
+      back.push(step.name);
+    }
+    if (back.length) this.store.event(w.id, "note", `The branches its failure had stopped go on too: ${back.join(", ")}.`);
+  }
+
+  /**
+   * Why a branch waits before its next step: another one into its Join failed and asks you what to
+   * do. Until you answer, more work here may be for nothing. Worked out afresh each time, so
+   * Retry lets it go by itself.
+   */
+  private joinHold(w: WorkRow, g: PipelineConfig, b: BranchRow): string | null {
+    for (const n of this.store.listNeeds({ open: true, workId: w.id })) {
+      const { type, branchId } = this.needsTarget(n);
+      if (type !== "error" || !branchId || branchId === b.id) continue;
+      const f = this.runs.branch(branchId);
+      // A step interrupted by a restart asks too, but it hasn't failed: only a failure leaves a reason.
+      if (f?.status !== "needs_you" || !f.reason) continue;
+      if (headsFor(g, b.step, brokenJoins(g, f.step))) return `Waiting: ${g.steps.find((s) => s.id === f.step)?.name ?? f.step} failed, and this branch joins it. Answer Retry or Stop branch there first.`;
+    }
+    return null;
   }
 
   // ───────────────────────── joins and the item's stage ─────────────────────────
@@ -2393,7 +2736,7 @@ ${shape}`,
             if (!to.length && out === "incomplete") {
               const nb = this.runs.addBranch(workId, id, null, "needs_you");
               this.toNeeds(this.store.work(workId)!, this.runs.branch(nb)!, J, "decide", `${J.name}: not every line arrived, and "incomplete" isn't wired.`, ["done", STOP]);
-            } else this.startBranches(workId, g, to, `${id}:${out}`);
+            } else this.startBranches(workId, g, to, `${id}:${out}`, here.map((b) => b.id));
           });
           fired = true;
         }
@@ -2419,7 +2762,8 @@ ${shape}`,
       return;
     }
     // Nothing can go on until the owner acts: its place (maxItems) goes to another item.
-    if (w.slot && !live.some((b) => b.status === "ready" || b.status === "running")) this.store.update(workId, { slot: 0 });
+    const g = this.graphOf(w);
+    if (w.slot && !live.some((b) => b.status === "running" || (b.status === "ready" && !(g && this.joinHold(w, g, b))))) this.store.update(workId, { slot: 0 });
     const stage: Stage = live.some((b) => b.status === "needs_you") ? "needs_you" : "running";
     const reason = live.find((b) => b.status === "paused")?.reason ?? null;
     if (w.stage !== stage) this.store.move(workId, stage, { reason });
@@ -2620,6 +2964,7 @@ ${shape}`,
   private countApiSafe(c: Parameters<Runs["countApi"]>[0]) {
     try {
       this.runs.countApi(c);
+      if (c.ok) this.runs.noteWorked(c.connector);
     } catch (e) {
       this.log(`counting an API call: ${(e as Error).message}`);
     }
@@ -3311,12 +3656,13 @@ ${shape}`,
       // Also asked on the source: an answer given here is posted there, for the record.
       const src = this.store.needsSource(needsId);
       if (src && !via) {
-        this.store.setNeedsSource(needsId, { ...src, echo: `${ASK_MARK}\nAnswered in Night Shift: **${a.choice ?? "answered"}**${feedback ? `\n\n${feedback}` : ""}` });
+        this.store.setNeedsSource(needsId, { ...src, echo: `Answered in Night Shift: **${a.choice ?? "answered"}**${feedback ? `\n\n${feedback}` : ""}` });
         this.askDue.delete(needsId);
       }
       if (a.choice === STOP) {
         this.runs.setBranch(b.id, { status: "failed", reason: "Stopped by you." });
         this.store.event(w.id, "needs", `You stopped the branch at ${step.name}.`);
+        this.stopOthers(w, g, b, step, true);
       } else if (type === "error" && a.choice === RETRY) {
         this.runs.setBranch(b.id, { status: "ready", attempts: 0, not_before: null, reason: null });
         this.store.event(w.id, "needs", `You asked ${step.name} to try again.`);
@@ -3442,8 +3788,11 @@ ${shape}`,
       return;
     }
     this.store.tx(() => {
-      for (const b of this.runs.branches(id)) if (b.status === "failed") this.runs.setBranch(b.id, { status: "ready", attempts: 0, not_before: null, reason: null });
+      const g = this.graphOf(w);
+      const stopped = this.runs.branches(id).filter((b) => b.status === "failed");
+      for (const b of stopped) this.runs.setBranch(b.id, { status: "ready", attempts: 0, not_before: null, reason: null });
       this.store.move(id, "running", { reason: null, cleaned: 0 }, "Retry requested.");
+      if (g) for (const b of stopped) this.putBack(this.mustWork(id), g, { branch: b.id, step: b.step });
     });
   }
 
@@ -3484,10 +3833,13 @@ ${shape}`,
         this.store.withdrawBranchNeeds(id, stoppedHere.id);
         this.runs.setBranch(stoppedHere.id, { status: "ready", attempts: 0, not_before: null, reason: null, token: null });
         for (const b of all) if (b.id !== stoppedHere.id && b.status === "failed") this.runs.setBranch(b.id, { status: "cancelled", reason: `Replaced by Retry from ${step.name}`, token: null });
+        this.putBack(this.mustWork(id), flattenSubpipelines(g), { branch: stoppedHere.id, step: step.id });
       } else {
         this.stopLive(id);
         this.store.withdrawNeeds(id);
         for (const b of all) if (b.status === "failed" || LIVE.includes(b.status)) this.runs.setBranch(b.id, { status: "cancelled", reason: `Replaced by Retry from ${step.name}`, token: null });
+        // Its failure had stopped the other branches into its Join: without them it would join alone.
+        this.putBack(this.mustWork(id), flattenSubpipelines(g), { step: step.id });
         this.startBranches(id, g, [step.id], "retry:");
       }
       this.state(id, step.id).set("retry", { ...(note ? { note } : {}), from: old, to: version });
