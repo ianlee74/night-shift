@@ -144,6 +144,11 @@ export class Runs {
     return r ? versionLabel(r) : undefined;
   }
 
+  /** How many of a pipeline's items aren't done or cancelled (a failed one can still be retried). */
+  unfinished(pipeline: string): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM work WHERE pipeline = ? AND stage NOT IN ('done','cancelled')").get(pipeline) as { n: number }).n);
+  }
+
   /** Every build, newest first, with how many real (non-test) items are pinned to it. */
   listVersions(pipeline: string) {
     const rows = this.db

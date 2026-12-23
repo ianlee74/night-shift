@@ -882,7 +882,9 @@ which is its own base; `''` is a file import, whose base isn't known, so every d
 (`baseKnown: false`). A copy takes its original's base. A dry run returns the before and after YAML, the
 `choices`, `notes` (lines that can't be kept), `edited` (there are choices), the questions to answer and the
 problems;
-`example.add --from` is New from latest. Tests: `sample-versions`, `sample-origin`, `sample-upgrade`, `upgrade-merge`,
+`example.add --from` is New from latest. A new pipeline never gets the id of a deleted one (`pipelineTaken`: an id with
+version history is taken), since the deleted one's items are still under it; `pipeline.import` refuses such an id
+in another project while it has unfinished items. An upgrade keeps the pipeline's project. Tests: `sample-versions`, `sample-origin`, `sample-upgrade`, `upgrade-merge`,
 `sample-update-notice`.
 `example.list` returns each sample's `codeHost` (`SampleCodeHostNeed[]`: `kind`, `name`, `connection`,
 `description`, `usedBy`, `setting?`), worked out once per sample by `sampleRequirements`

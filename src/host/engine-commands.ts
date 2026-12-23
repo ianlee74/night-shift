@@ -249,6 +249,13 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   };
 
   /**
+   * Whether a new pipeline can't have this id: one has it, or a deleted one had it (it has version
+   * history). A deleted pipeline's items stay under its id, so a new one with it would take them over,
+   * in whatever project it is in.
+   */
+  const pipelineTaken = (id: string) => !!s.getConfig("pipeline", id) || e.runs.listVersions(id).length > 0;
+
+  /**
    * Imports a parsed pipeline file: its pipelines (arriving stopped, in `project`), connections and
    * presets that aren't here yet, and versions. A dry run checks and saves nothing. `checkAs` is the
    * project the pipelines are checked against, when it isn't saved yet. `untouched`: the pipelines are
@@ -260,6 +267,14 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     if (!o.dryRun) for (const p of pipelines) needProject(p);
     const taken = pipelines.filter((p) => s.getConfig("pipeline", p.id)).map((p) => p.id);
     if (taken.length) throw bad(`Already exists: pipeline ${taken.join(", ")}. Change the ids in the file, or remove the existing ones.`);
+    // A deleted pipeline can be imported again, but not into another project while its items are unfinished: they'd run there.
+    for (const p of pipelines) {
+      const was = e.runs.listVersions(p.id)[0];
+      const from = was && e.runs.graphAt(p.id, was.version)?.project;
+      if (!from || !p.project || from === p.project) continue;
+      const left = e.runs.unfinished(p.id);
+      if (left) throw bad(`A deleted pipeline in the project ${s.getConfig("project", from)?.name ?? from} had the id ${p.id} and still has ${left} unfinished item${left === 1 ? "" : "s"}, which would run in this project. Change the id in the file, or cancel the item${left === 1 ? "" : "s"} first.`);
+    }
     const newConnectors = arr(doc.connectors).filter((c: any) => c?.id && !s.getConfig("connector", c.id)).map((c: any) => validate("connector", c));
     const presets = arr(doc.presets).filter((x: any) => x?.id && !s.getConfig("preset", x.id)).map((x: any) => validate("preset", x));
     const secrets = arr(doc.secrets).filter((x: any) => x && typeof x.scope === "string" && typeof x.id === "string" && typeof x.name === "string");
@@ -333,7 +348,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
 
   const planContext = () => ({
     projectIds: s.listConfig("project").map((p) => p.id),
-    pipelineTaken: (id: string) => !!s.getConfig("pipeline", id) || e.runs.listVersions(id).length > 0,
+    pipelineTaken,
     connectors: s.listConfig("connector").map((c) => ({ id: c.id, name: c.name, type: c.type, config: c.config })),
     installed: (type: string) => e.registry.connectors.has(type),
     providers: s.listConfig("provider").map((p) => p.id),
@@ -627,7 +642,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       if (t === "") delete answers[k];
       else answers[k] = t;
     }
-    const filled = fillSample(sample, answers, { pipelineTaken: (x) => !!s.getConfig("pipeline", x), connectorTaken: (x) => !!s.getConfig("connector", x) }, { pipelineId: cur.id, connectors: was.connectors });
+    const filled = fillSample(sample, answers, { pipelineTaken, connectorTaken: (x) => !!s.getConfig("connector", x) }, { pipelineId: cur.id, connectors: was.connectors });
     const answerErrors = await checkSampleAnswers(sample, answers, filled.errors);
     const kept = Object.fromEntries(sample.inputs.map((i) => [i.id, typeof answers[i.id] === "string" ? (answers[i.id] as string) : ""] as const).filter(([, v]) => v));
     const origin = { sample: sample.id, version: sample.version, answers: kept, ...(Object.keys(filled.connectorMap).length ? { connectors: filled.connectorMap } : {}) };
@@ -698,9 +713,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         .slice(0, 56)
         .replace(/-+$/, "") || "pipeline";
     let id = base;
-    // An id that has version history is taken too, so a copy never inherits an old pipeline's history.
-    const used = (x: string) => !!s.getConfig("pipeline", x) || e.runs.listVersions(x).length > 0;
-    for (let n = 2; used(id); n++) id = `${base}-${n}`;
+    for (let n = 2; pipelineTaken(id); n++) id = `${base}-${n}`;
     return id;
   };
 
@@ -1960,7 +1973,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "example.add": {
       access: "write",
       summary:
-        "Adds a sample pipeline, with its questions answered: {id, answers: {question: answer}, project: a project id or {name}, from?: a pipeline whose setup answers prefill the ones not given (New from latest), dryRun?}. It arrives stopped and marked not reviewed, remembering the sample, its version and the answers (Pipelines shows Update available when a newer version ships), with ids that aren't taken, and a project with a boundary gets the repo and connections it needs. Returns {pipeline: {id, name, yaml}, problems, answerErrors, connectors, projectChange}. A dry run writes nothing.",
+        "Adds a sample pipeline, with its questions answered: {id, answers: {question: answer}, project: a project id or {name}, from?: a pipeline whose setup answers prefill the ones not given (New from latest), dryRun?}. It arrives stopped and marked not reviewed, remembering the sample, its version and the answers (Pipelines shows Update available when a newer version ships), with ids that aren't taken (a deleted pipeline's id isn't used again), and a project with a boundary gets the repo and connections it needs. Returns {pipeline: {id, name, yaml}, problems, answerErrors, connectors, projectChange}. A dry run writes nothing.",
       run: async (a: { id: string; answers?: Record<string, unknown>; project?: string | { name: string }; from?: string; dryRun?: boolean }): Promise<SampleAdded> => {
         const list = samplesNow();
         const sample = list.find((x) => x.id === a.id) ?? list.find((x) => x.id.startsWith(String(a.id ?? "\0")));
@@ -1988,7 +2001,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         } else projectId = resolve("project", a.project);
         const existing = newName ? undefined : all.find((p) => p.id === projectId)!;
 
-        const filled = fillSample(sample, answers, { pipelineTaken: (id) => !!s.getConfig("pipeline", id), connectorTaken: (id) => !!s.getConfig("connector", id) });
+        const filled = fillSample(sample, answers, { pipelineTaken, connectorTaken: (id) => !!s.getConfig("connector", id) });
         const answerErrors = await checkSampleAnswers(sample, answers, filled.errors);
         const given = (id: string) => (typeof answers[id] === "string" ? (answers[id] as string) : "");
 
