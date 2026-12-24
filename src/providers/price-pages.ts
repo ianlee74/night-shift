@@ -10,6 +10,7 @@ import type { ModelInfo, Price } from "../sdk/index.js";
  */
 
 export const ANTHROPIC_PRICES_URL = "https://platform.claude.com/docs/en/about-claude/pricing.md";
+export const GEMINI_PRICES_URL = "https://aistudio.google.com/docs/pricing.md.txt";
 export const TYPESAFE_MODELS_URL = "https://docs.typesafe.ai/go/models.md";
 
 type PageFetch = (url: string) => Promise<string>;
@@ -264,5 +265,134 @@ export function withClaudePrices(models: ModelInfo[], rows: ClaudePrice[], from:
     const hit = (m.title && byName.get(m.title.toLowerCase())) || byId.get(m.id.replace(/-\d{8}$/, ""));
     const family = (m.title && claudeIdOf(m.title)?.family) || hit?.family;
     return { ...m, ...(family ? { family } : {}), ...(hit ? { price: hit.price, priceFrom: from } : {}) };
+  });
+}
+
+/** The day (YYYY-MM-DD) it is in Google's time zone, which its price changes and daily quotas follow. */
+export const pacificDay = (at: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+
+/** One amount in a price cell of Google's page, e.g. "$2.00, prompts <= 200k tokens". */
+interface GeminiAmount {
+  usd: number;
+  /** What it's for, e.g. "text / image / video" or "images". */
+  label?: string;
+  perImage?: boolean;
+  /** Set: only for prompts over this many tokens. */
+  above?: number;
+}
+
+/**
+ * The amounts in a cell that hold today: one per line, with an optional label, a "through" or
+ * "starting" date and a prompt length. Any other line (storage per hour, per minute, "Equivalent
+ * to…") is left out.
+ */
+function geminiAmounts(cell: string, today: string): GeminiAmount[] {
+  const out: GeminiAmount[] = [];
+  for (const raw of cell.replace(/&lt;/g, "<").replace(/&gt;/g, ">").split("\n")) {
+    const l = raw.replace(/\\+\s*$/, "").trim();
+    const m = /^\$([\d,]*\.?\d+)(?:\s*\(([^)]*)\))?(.*)$/.exec(l);
+    if (!m) continue;
+    const a: GeminiAmount = { usd: Number(m[1]!.replace(/,/g, "")), ...(m[2] ? { label: m[2].toLowerCase() } : {}) };
+    const rest = m[3]!.trim().replace(/[.,]$/, "");
+    const date = /^(through|starting) ([A-Z][a-z]+ \d{1,2}, \d{4})$/.exec(rest);
+    const tier = /^, prompts (<=|>) (\d+)k(?: tokens)?$/.exec(rest);
+    if (date) {
+      const t = Date.parse(`${date[2]} UTC`);
+      if (!Number.isFinite(t)) continue;
+      const day = new Date(t).toISOString().slice(0, 10);
+      if (date[1] === "through" ? today > day : today < day) continue;
+    } else if (tier) {
+      if (tier[1] === ">") a.above = Number(tier[2]) * 1000;
+    } else if (/^per image\*?$/.test(rest)) a.perImage = true;
+    else if (rest) continue;
+    if (Number.isFinite(a.usd)) out.push(a);
+  }
+  return out;
+}
+
+/**
+ * Google's price page: for each model section, the "Standard" table's paid column (not Batch, Flex
+ * or Priority). Text rates, except that an image model's output is its image rate: most of what an
+ * image call writes is image tokens. By model id; a model whose input or output can't be read is
+ * left out. `at` picks between prices that change on a date.
+ */
+export function parseGeminiPrices(md: string, at = Date.now()): Record<string, Price> {
+  const today = pacificDay(at);
+  const out: Record<string, Price> = {};
+  for (const section of md.replace(/\r/g, "").split(/^(?=## )/m).slice(1)) {
+    const std = /^Standard\s*$/m.exec(section);
+    if (!std) continue;
+    // The line of ids under the heading (in italics), not links in the text after it.
+    const named = /^\*\[`[\s\S]*?\*\s*$/m.exec(section.slice(0, std.index))?.[0] ?? "";
+    const ids = [...named.matchAll(/\[`([\w.-]+)`\]\(/g)].map((m) => m[1]!);
+    const table = /<table>[\s\S]*?<\/table>/.exec(section.slice(std.index).split(/^(?:Batch|Flex|Priority)\s*$/m)[0]!)?.[0];
+    if (!ids.length || !table) continue;
+    const rows = [...table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((r) => [...r[1]!.matchAll(/<t[hd]>([\s\S]*?)<\/t[hd]>/g)].map((c) => c[1]!.trim()));
+    const paid = (rows[0] ?? []).findIndex((c) => /^Paid Tier, per 1M tokens in USD$/i.test(c));
+    if (paid < 0) continue;
+    const amounts = (name: RegExp) => geminiAmounts(rows.find((r) => name.test(r[0] ?? ""))?.[paid] ?? "", today);
+    /** The one amount that fits, or nothing when there's none or more than one. */
+    const one = (list: GeminiAmount[], over: boolean) => {
+      const hit = list.filter((a) => !a.perImage && (a.above !== undefined) === over);
+      return hit.length === 1 ? hit[0] : undefined;
+    };
+    const text = (list: GeminiAmount[]) => list.filter((a) => !a.label || /\btext\b/.test(a.label));
+    const input = text(amounts(/^Input price/i));
+    const written = amounts(/^Output price/i);
+    const drawn = written.filter((a) => a.label === "images");
+    const output = drawn.length ? drawn : text(written);
+    const cache = text(amounts(/^Context caching price/i));
+    const rates = (over: boolean) => {
+      const r = { input: one(input, over)?.usd, output: one(output, over)?.usd, cacheRead: one(cache, over)?.usd };
+      return Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)) as Price;
+    };
+    const base = rates(false);
+    const image = written.find((a) => a.perImage)?.usd;
+    if (base.input === undefined || (base.output === undefined && image === undefined)) continue;
+    const above = one(input, true)?.above;
+    const price: Price = { ...base, ...(image !== undefined && base.output === undefined ? { image } : {}), ...(above ? { longContext: { above, ...rates(true) } } : {}) };
+    for (const id of ids) out[id] = price;
+  }
+  return out;
+}
+
+/** Gemini prices from Google's page, or null when it can't be read or has no table we know. */
+export async function readGeminiPrices(log?: (msg: string) => void): Promise<Record<string, Price> | null> {
+  const md = await readPage(GEMINI_PRICES_URL, log);
+  if (md === null) return null;
+  const prices = parseGeminiPrices(md);
+  if (!Object.keys(prices).length) {
+    log?.(`Google's price page has no price table Night Shift can read`);
+    return null;
+  }
+  return prices;
+}
+
+/**
+ * Night Shift's own copy of Google's prices (read 2026-12-24), for when its page can't be read: the
+ * current models only, with the rates that hold from January 1, 2027.
+ */
+export const GEMINI_PRICES_COPY: Record<string, Price> = {
+  "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.2 },
+  "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15 },
+  "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075 },
+  "gemini-helium": { input: 1.5, output: 7.5, cacheRead: 0.075 },
+  "gemini-3.8-flash": { input: 1.5, output: 7.5, cacheRead: 0.15 },
+  "gemini-3.6-flash": { input: 1.5, output: 7.5, cacheRead: 0.15 },
+  "gemini-3.5-flash-lite": { input: 0.3, output: 2.5, cacheRead: 0.03 },
+  "gemini-3.1-flash-lite": { input: 0.25, output: 1.5, cacheRead: 0.025 },
+  "gemini-3.1-pro-preview": { input: 2, output: 12, cacheRead: 0.2, longContext: { above: 200_000, input: 4, output: 18, cacheRead: 0.4 } },
+  "gemini-nano-banana-3": { input: 1.5, output: 30 },
+  "gemini-nano-banana-2.1": { input: 1.5, output: 30 },
+  "gemini-3.1-flash-image": { input: 0.5, output: 60 },
+  "gemini-3.1-flash-lite-image": { input: 0.25, output: 30 },
+  "gemini-3-pro-image": { input: 2, output: 120 },
+};
+
+/** Prices on listed Gemini models, by id (`gemini-x-001` also matches `gemini-x`). */
+export function withGeminiPrices(models: ModelInfo[], prices: Record<string, Price>, from: "vendor" | "built-in"): ModelInfo[] {
+  return models.map((m) => {
+    const price = m.capabilities.length ? (prices[m.id] ?? prices[m.id.replace(/-\d{3}$/, "")]) : undefined;
+    return price ? { ...m, price, priceFrom: from } : m;
   });
 }

@@ -36,7 +36,7 @@ export const HOME = {
   honesty: {
     title: "What it is, and what it costs",
     what: "A single-user Windows app. One person installs it on their Windows PC and runs it for the team. It isn't a server or a multi-user service. macOS and Linux aren't supported yet (#141).",
-    cost: "Free and open source (MIT). You bring your own AI provider: Claude Code or Codex signed in on your PC, or an Anthropic, OpenAI or TypeSafe.ai API key, which you pay that provider for.",
+    cost: "Free and open source (MIT). You bring your own AI provider: Claude Code or Codex signed in on your PC, or an Anthropic, OpenAI, Google Gemini or TypeSafe.ai API key, which you pay that provider for.",
   },
   assistant: {
     eyebrow: "The built-in Assistant",

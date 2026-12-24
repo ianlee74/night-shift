@@ -30,7 +30,7 @@ watcher to branching, looping pipelines with approvals. You can read it three wa
 | **Step** | One thing done to an item: a Decide step, an AI Work step, an action, a monitor, an Ask me, a join or a wait. Each step has named **outputs**. | On the canvas |
 | **Line** (edge) | Joins a trigger, or one output of a step, to the next step. | On the canvas |
 | **Work item** | One unit of work: an issue, a ticket, a Slack thread, a file. It carries **fields** that steps read and write, and keeps its path, step runs, AI calls, links and cost. | Work |
-| **Provider** (account) | An AI service: Claude Code, Codex, the Anthropic API, OpenAI or TypeSafe.ai. | Settings → AI → Accounts & models |
+| **Provider** (account) | An AI service: Claude Code, Codex, the Anthropic API, OpenAI, Google Gemini or TypeSafe.ai. | Settings → AI → Accounts & models |
 | **Project** | A group of pipelines and budgets, so you can look at (and pause) one at a time. Every pipeline belongs to one. It can also set a boundary: the repos, folders and connections its pipelines may use, and how their worktrees are made. Each has a Summary of the work done, a log its pipelines write to, and its settings. | Projects |
 
 Steps never talk to an AI themselves. Every AI call goes through Night Shift, which picks the
@@ -225,7 +225,7 @@ same check as `ns programs --fresh`). The three things:
 
 1. **Choose an AI provider** → **Set up a provider** (Settings → AI → Accounts & models). Claude Code or Codex
    signed in on this computer (your Claude or ChatGPT subscription), or an API key for Claude Code,
-   Codex, the Anthropic API, OpenAI or TypeSafe.ai.
+   Codex, the Anthropic API, OpenAI, Google Gemini or TypeSafe.ai.
 2. **Connect where work comes from** → **Add a connector** (Settings → Connectors). Each type has a
    guided setup that ends with a real test.
 3. **Make your first pipeline** → **Start from a sample or design one** (opens Pipelines →
@@ -3023,6 +3023,14 @@ boundary); job choices and chains stay global.
   app's own copy. After installing Claude Code, press **Check
   again** on Home (or restart Night Shift).
 - `openai` (OpenAI): by API key; structured answers and image generation; no agent runs.
+- `gemini` (Google Gemini): by API key, from aistudio.google.com → API keys; structured answers and
+  image generation; no agent runs. A job whose steps need tools (AI Work) needs another account in
+  its chain. On Google's free tier Google may use what you send to improve its products, and some
+  models aren't offered; a project with billing turned on has neither limit. When Google says the
+  daily quota or the prepaid credit is used up, the account pauses like any usage limit (a daily
+  quota until midnight Pacific time); a per-minute limit is only waited out. Images: a size such as
+  `1536x1024` becomes the nearest shape and resolution Gemini offers, there is no quality setting,
+  and the image may come back as JPEG or PNG.
 - `typesafe` (TypeSafe.ai): a classifier for yes/no and pick-one questions (the decision maker).
   It is prepaid, so it has no 5-hour or weekly limits; set **Top-off amount (USD)** (default 25) to
   how much you usually add, and Night Shift shows the credit left as a share of it (see **Usage
@@ -3059,10 +3067,10 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   and **Used by** (the jobs whose chains name it). **Edit** corrects what it can do (**Use the
   vendor's tags** undoes that) or its price (below);
 - **Refresh from** it lists the models again and reads their prices from the vendor's price page
-  (Anthropic's pricing page for `claude-code` and `anthropic`; TypeSafe's models page for
-  `typesafe`; `openai` has none, so you set its prices). The list itself comes from the provider:
+  (Anthropic's pricing page for `claude-code` and `anthropic`; Google's for `gemini`, at its
+  Standard paid rates, even if you're on the free tier; TypeSafe's models page for `typesafe`; `openai` has none, so you set its prices). The list itself comes from the provider:
   `claude-code` asks Claude Code which models your sign-in can use (the same ones its `/model`
-  picker offers), and `anthropic` asks Anthropic's API, so a new model shows up on the
+  picker offers), and `anthropic` and `gemini` ask Anthropic's and Google's APIs, so a new model shows up on the
   next refresh. Claude Code lists only the models its version knows: if a new one is missing, update
   Claude Code or the Claude desktop app (the account's page shows the version in use) and refresh
   again. Just after an update it can take a second refresh. The line under the button says what it
@@ -3082,13 +3090,13 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   question whose prompt is over a number of tokens (Claude Haiku 5.5's prompts over 100K tokens,
   for example; shown as "over 100K: …"). Agent runs add up many requests, so they're priced at the
   base rates;
-- A call is priced by the version that answered (Claude Code and TypeSafe report it). A price you
+- A call is priced by the version that answered (Claude Code, Gemini and TypeSafe report it). A price you
   set wins: on that version, else on a name pointing at it (a price set on `jev-latest` covers calls
   answered by `jev-1.14.0`). Otherwise the vendor's price for that version, else for the name;
 - **Settings** (**Id**, **Name** and the service's own settings) and **Secrets**.
 
 A service's own default-model settings (**Default model**; Claude Code's and Codex's **Model for questions**;
-OpenAI's **Default image model**) show only when it lists no models; a chain step that names no
+OpenAI's and Google Gemini's **Default image model**) show only when it lists no models; a chain step that names no
 model uses them. **Remove…** takes the account's steps out of every chain; a job left with none
 uses Most work's chain again.
 
