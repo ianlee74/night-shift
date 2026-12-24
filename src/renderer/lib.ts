@@ -268,42 +268,44 @@ export function downloadBase64(name: string, base64: string, type: string) {
   download(name, bytes, type);
 }
 
-/** A file's bytes as base64. */
-export function fileToBase64(file: Blob): Promise<string> {
+/** A file as a data: URL. */
+function fileToDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onerror = () => reject(new Error("The file couldn't be read."));
-    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+    r.onload = () => resolve(String(r.result));
     r.readAsDataURL(file);
   });
 }
 
+/** A file's bytes as base64. */
+export async function fileToBase64(file: Blob): Promise<string> {
+  return (await fileToDataUrl(file)).replace(/^data:[^,]*,/, "");
+}
+
 /** Any image the browser can decode, scaled to fit 256×256 (never enlarged) and saved as a PNG; returns base64. */
 export async function imageToIconPng(file: Blob): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const i = new Image();
-      i.onload = () => resolve(i);
-      i.onerror = () => reject(new Error("That image couldn't be read."));
-      i.src = url;
-    });
-    const w = img.naturalWidth || img.width;
-    const h = img.naturalHeight || img.height;
-    if (!w || !h) throw new Error("That image couldn't be read.");
-    const scale = Math.min(1, 256 / Math.max(w, h));
-    const dw = Math.max(1, Math.round(w * scale));
-    const dh = Math.max(1, Math.round(h * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("That image couldn't be read.");
-    ctx.drawImage(img, Math.round((256 - dw) / 2), Math.round((256 - dh) / 2), dw, dh);
-    return canvas.toDataURL("image/png").replace(/^data:[^,]*,/, "");
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  // A data: URL, not a blob: one: the page's Content-Security-Policy blocks images from blob:.
+  const url = await fileToDataUrl(file);
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const i = new Image();
+    i.onload = () => resolve(i);
+    i.onerror = () => reject(new Error("That image couldn't be read."));
+    i.src = url;
+  });
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  if (!w || !h) throw new Error("That image couldn't be read.");
+  const scale = Math.min(1, 256 / Math.max(w, h));
+  const dw = Math.max(1, Math.round(w * scale));
+  const dh = Math.max(1, Math.round(h * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("That image couldn't be read.");
+  ctx.drawImage(img, Math.round((256 - dw) / 2), Math.round((256 - dh) / 2), dw, dh);
+  return canvas.toDataURL("image/png").replace(/^data:[^,]*,/, "");
 }
 
 export function csv(rows: (string | number | null | undefined)[][]) {

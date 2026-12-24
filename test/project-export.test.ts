@@ -367,11 +367,55 @@ describe("project icons", () => {
     const src = seeded();
     const doc: any = parseYaml((await src.run("project.export", { id: "web" })).value.yaml);
     doc.project.icon = "icon.png";
-    const z = Buffer.from(writeZip([{ name: "project.yaml", data: new Uint8Array(Buffer.from(JSON.stringify(doc))) }, { name: "icon.png", data: new Uint8Array(Buffer.from("<svg/>")) }])).toString("base64");
+    const z = Buffer.from(writeZip([{ name: "project.yaml", data: new Uint8Array(Buffer.from(JSON.stringify(doc))) }, { name: "icon.png", data: new Uint8Array(Buffer.from("GIF89a...")) }])).toString("base64");
     const dst = setup();
     const plan = (await dst.run("project.import-plan", { zip: z })).value;
     expect(plan.icon).toBeNull();
-    expect(plan.notes[0]).toMatch(/isn't a PNG, JPEG or WebP/);
+    expect(plan.notes).toEqual(["The icon in the file isn't a PNG, JPEG, WebP or SVG image, so it was left out."]);
+  });
+
+  /** A project zip whose icon entry holds `icon`. */
+  const zipWithIcon = async (name: string, icon: Uint8Array) => {
+    const doc: any = parseYaml((await seeded().run("project.export", { id: "web" })).value.yaml);
+    doc.project.icon = name;
+    return b64(writeZip([{ name: "project.yaml", data: new Uint8Array(Buffer.from(JSON.stringify(doc))) }, { name, data: icon }]));
+  };
+
+  it("carries an SVG icon through an export and import unchanged", async () => {
+    const svg = '<?xml version="1.0"?>\n<!-- logo é -->\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24z"/></svg>\n';
+    const src = seeded();
+    const set = await src.run("project.icon-set", { id: "web", data: Buffer.from(svg).toString("base64") });
+    expect(set.value).toEqual({ id: "web", mime: "image/svg+xml", bytes: Buffer.byteLength(svg) });
+    const { zip } = (await src.run("project.export", { id: "web" })).value;
+    const files = readZip(new Uint8Array(Buffer.from(zip, "base64")));
+    expect([...files.keys()].sort()).toEqual(["icon.svg", "project.yaml"]);
+    expect((parseYaml(Buffer.from(files.get("project.yaml")!).toString("utf8")) as any).project.icon).toBe("icon.svg");
+    const dst = setup();
+    const folder = fs.mkdtempSync(path.join(dst.dir, "f-"));
+    expect((await dst.run("project.import", { zip, values: { "connector:inbox.config.dir": folder } })).ok).toBe(true);
+    const got = dst.s.getProjectIcon("web")!;
+    expect(got.mime).toBe("image/svg+xml");
+    expect(Buffer.from(got.bytes).toString("utf8")).toBe(svg);
+  });
+
+  it("imports the project without a malformed SVG icon, saying why", async () => {
+    const zip = await zipWithIcon("icon.svg", new Uint8Array(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg">\n<g>\n</svg>')));
+    const dst = setup();
+    const plan = (await dst.run("project.import-plan", { zip })).value;
+    expect(plan.icon).toBeNull();
+    expect(plan.notes).toEqual(["The icon in the file was left out. The SVG is damaged: it isn't valid XML (line 3). Export it again and try again."]);
+    const folder = fs.mkdtempSync(path.join(dst.dir, "f-"));
+    expect((await dst.run("project.import", { zip, values: { "connector:inbox.config.dir": folder } })).ok).toBe(true);
+    expect(dst.s.getConfig("project", "web")).toBeDefined();
+    expect(dst.s.listProjectIcons()).toEqual([]);
+  });
+
+  it("drops an icon over 256 KB, with a note", async () => {
+    const big = new Uint8Array(256 * 1024 + 1);
+    big.set(PNG);
+    const plan = (await setup().run("project.import-plan", { zip: await zipWithIcon("icon.png", big) })).value;
+    expect(plan.icon).toBeNull();
+    expect(plan.notes).toEqual(["The icon in the file is too big (the most is 256 KB), so it was left out."]);
   });
 
   it("sets and clears an icon, telling the views", async () => {

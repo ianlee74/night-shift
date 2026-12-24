@@ -220,13 +220,10 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
   const chooseIcon = (file: File | undefined) => {
     if (!file) return;
     void act.run(async () => {
-      let data: string;
-      try {
-        data = await imageToIconPng(file);
-      } catch {
-        // The browser can't decode it: send the file as it is if it is a PNG, JPEG or WebP; the host decides.
-        data = await fileToBase64(file);
-      }
+      // An SVG goes as it is, so it stays sharp. Anything else is scaled to a PNG; if the browser can't
+      // decode it, the file goes as it is too. The host checks what it gets by content.
+      const svg = file.type === "image/svg+xml" || /\.svg$/i.test(file.name);
+      const data = svg ? await fileToBase64(file) : await imageToIconPng(file).catch(() => fileToBase64(file));
       await call("project.icon-set", { id: p.id, data });
     });
   };

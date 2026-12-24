@@ -3194,9 +3194,13 @@ below with three tabs: **Summary**, **Log** and **Settings**. With no projects t
 projects yet. Everything is shown together until you add one."
 
 **Icon:** in **Settings**, the tile left of the project's name shows its icon, or its initials when it has none. The same icon shows on the project's heading in the pipeline list on **Pipelines** and Home while all projects are shown.
-**Choose icon…** picks an image (it is scaled to fit 256×256 and saved as a PNG; from the command
-line `ns project icon <id> <file>` takes a PNG, JPEG or WebP of up to 256 KB) and **Remove icon** (shown when there is one)
-takes it away. Both apply at once, without **Save**. The icon is shown on the project's card, on the
+**Choose icon…** picks an image. An SVG of up to 256 KB is kept as it is, so it stays sharp at any
+size; any other image is scaled to fit 256×256 and saved as a PNG. From the command line,
+`ns project icon <id> <file>` takes a PNG, JPEG, WebP or SVG of up to 256 KB and keeps it as it is.
+An SVG must be a standalone file saved as UTF-8. One with scripts or its own entities is refused,
+and anything it links to, such as a web font or another image, isn't loaded. The whole SVG goes
+into the project's export, including any comments or author details in it. **Remove icon** (shown
+when there is one) takes the icon away. Both apply at once, without **Save**. The icon is shown on the project's card, on the
 **Project** avatar in the side menu and beside the project in its list, is part of the project's
 export zip, and is not included in the backup to a repo.
 
@@ -3445,7 +3449,7 @@ project and never changes anything you have; to add single pipelines to a projec
 file**. A project file from an older Night Shift (`nightShift: 2`) still imports: its `{field}`
 templates are turned into `{{field}}`. The wizard's steps:
 
-1. **File**: choose the file (a `.zip`, or an older `.yml`) or paste a project file's text, then **Check the file**. A chosen zip shows "<name>: a project zip (n KB)." with **Use pasted text instead**. Notes appear when something was left out, for example an icon that isn't a PNG, JPEG or WebP image.
+1. **File**: choose the file (a `.zip`, or an older `.yml`) or paste a project file's text, then **Check the file**. A chosen zip shows "<name>: a project zip (n KB)." with **Use pasted text instead**. Notes appear when something was left out, for example an icon that isn't a PNG, JPEG, WebP or SVG image, or an SVG that is damaged.
 2. **Project**: **Project name**, **What it is**, the file's icon ("The file's icon comes with it.") and the id it will get (a taken id gets the next free one).
 3. **Pipelines**: one box per pipeline, all ticked. Unticked pipelines, and connections only they use, aren't imported. A pipeline whose id is taken gets a new id ("id taken, will be …").
 4. **Connections**: for each connection in the file, **Use my** (a list of your connections of the same type) or **Make a new one**. One that looks the same (same GitHub sign-in kind, Azure DevOps organization, Freshdesk domain, MCP address, and so on) is pre-selected and marked "looks the same"; otherwise the choice is **Make a new one**. The project and its pipelines then point at the connections you chose. Yours are never changed. A connection from a module you haven't installed can't be made: install and trust it in **Settings → Modules** and try again, or untick the pipelines that use it.
@@ -3958,7 +3962,7 @@ ns project log-write my-game "Deploy done" --title Release --level success   # a
 ns project summary my-game --days 30    # done, failed, cost and a breakdown by pipeline (all time without --days)
 ns project try-worktree my-game owner/repo
 ns project export my-game --out my-game.night-shift-project.zip   # a zip: the project, its pipelines, connections and icon; no secret values
-ns project icon my-game logo.png   # set the project's icon (PNG, JPEG or WebP, up to 256 KB); --clear removes it
+ns project icon my-game logo.png   # set the project's icon (PNG, JPEG, WebP or SVG, up to 256 KB); --clear removes it
 ns project import my-game.night-shift-project.zip --use gh=my-github --set "connector:inbox.config.dir=D:/in" --dry-run   # a new project, stopped
 ns project backup my-game               # back it up to its repo now
 ns project backup-status my-game        # the last backup, and whether one is waiting

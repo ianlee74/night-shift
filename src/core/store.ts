@@ -225,7 +225,7 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   );
   CREATE INDEX project_log_at ON project_log (project, at);
   `,
-  // 16: project icons (PNG, JPEG or WebP bytes), kept apart from the project's settings.
+  // 16: project icons (PNG, JPEG, WebP or SVG bytes), kept apart from the project's settings.
   `
   CREATE TABLE project_icons (project TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL);
   `,
