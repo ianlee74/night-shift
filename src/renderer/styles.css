@@ -522,6 +522,13 @@ h3 {
   object-fit: cover;
   flex: none;
 }
+/* A project's SVG icon is shown whole; the app saves other images as squares, which fill the area. */
+.proj-avatar-img[src^="data:image/svg+xml"],
+.proj-opt-icon[src^="data:image/svg+xml"],
+.pj-icon[src^="data:image/svg+xml"],
+.pj-icon-tile img[src^="data:image/svg+xml"] {
+  object-fit: contain;
+}
 .proj-opt-glyph {
   display: grid;
   place-items: center;

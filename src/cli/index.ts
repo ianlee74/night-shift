@@ -82,7 +82,7 @@ Usage: ns <command> [--json]
   pipeline compare <id> [version…] [--by build|minor|major]  Cost and time across versions
   project create <name> [--id <id>]  Adds a new, empty project (the id is made from the name unless given)
   project export <id> [--pipeline <id>]… [--out <file>] [--yaml]  The project, its pipelines, connections and icon as a zip (default ./<id>.night-shift-project.zip; no secret values). --yaml prints just the YAML
-  project icon <id> <image file> | <id> --clear  Set the project's icon (PNG, JPEG or WebP, up to 256 KB) or remove it
+  project icon <id> <image file> | <id> --clear  Set the project's icon (PNG, JPEG, WebP or SVG, up to 256 KB) or remove it
   project import <file.zip|p.yml> [--name "…"] [--only <pipeline id>]… [--use fileConn=myConn]… [--set at=value]… [--dry-run]  A new project from a file; everything arrives stopped
   project worktrees <id>              Its items' open git worktrees
   project log <id> [--level x] [--limit n]  Its log, newest first

@@ -1110,7 +1110,7 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
     `settings/wizard/ProjectImport.tsx`, the modal `settings/ProjectExport.tsx`.
   - **Project zip and icon.** The exported file is a zip (`src/core/zip.ts`, on `node:zlib`; host
     and core only, never imported by the renderer): `project.yaml` (the document above) plus
-    `icon.png|jpg|webp` at the root; `project.icon` in the YAML holds the entry name, never
+    `icon.png|jpg|webp|svg` at the root; `project.icon` in the YAML holds the entry name, never
     bytes. It is named `<id>.night-shift-project.zip`; the format stays `nightShift: 3`. Import
     takes a zip or bare YAML (older files); bare YAML that names an icon imports without it, with
     a note. `readZip` parses the central directory and refuses encryption, zip64, methods other
@@ -1120,8 +1120,12 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
     known name and never written to disk. The host caps the input at 25 MB. The icon lives in the
     `project_icons` table (migration 16: `project`, `mime`, `data`, `updated_at`), not in
     `ProjectConfig`, so `project.put`, `project.list` and the repo backup don't carry it. The host
-    accepts PNG, JPEG and WebP by magic bytes, up to 256 KB (`src/core/project-icon.ts`); the app
-    scales the chosen image to fit 256×256 and saves it as PNG. Commands: `project.icons` (read,
+    accepts PNG, JPEG and WebP by magic bytes, and SVG by its root element, up to 256 KB
+    (`src/core/project-icon.ts`). An SVG must also pass `src/core/svg-icon.ts`: UTF-8, well-formed,
+    in the SVG namespace, no internal DTD subset, no scripts. The app sends an SVG unchanged, and
+    scales any other image to fit 256×256 and saves it as PNG. SVG icons are shown only through
+    `<img>` with a `data:` URL, never inlined: that is what stops scripts and external loads, and the
+    host's check is not a sanitizer. Commands: `project.icons` (read,
     `{id: data URL}`), `project.icon-set` `{id, data}`, `project.icon-clear` `{id}`; `project.export`
     also returns `zip` (base64), `fileName`, `icon`; `project.import-plan` and `project.import` take
     `{zip}` or `{yaml}` and return `notes` (the plan also `icon`, a data URL). `project.import`

@@ -339,7 +339,13 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           icon = iconOf(data);
         } catch (err) {
           if (!(err instanceof IconError)) throw err;
-          notes.push(err.message.includes("KB") ? "The icon in the file is too big (the most is 256 KB), so it was left out." : "The icon in the file isn't a PNG, JPEG or WebP image, so it was left out.");
+          notes.push(
+            {
+              type: "The icon in the file isn't a PNG, JPEG, WebP or SVG image, so it was left out.",
+              size: "The icon in the file is too big (the most is 256 KB), so it was left out.",
+              svg: `The icon in the file was left out. ${err.message}`,
+            }[err.code],
+          );
         }
       }
     }
@@ -375,7 +381,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "project.icon-set": {
       access: "write",
-      summary: "Sets a project's icon: {id, data (base64 or a data: URL of a PNG, JPEG or WebP image, up to 256 KB)}. Returns {id, mime, bytes}.",
+      summary: "Sets a project's icon: {id, data (base64 or a data: URL of a PNG, JPEG, WebP or SVG image, up to 256 KB)}. Returns {id, mime, bytes}.",
       run: (a: { id: string; data: string }) => {
         const id = resolve("project", a.id);
         if (typeof a.data !== "string" || !a.data) throw bad("The image data is needed.");
