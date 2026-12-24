@@ -111,7 +111,7 @@ Afterwards, `node_modules/electron/path.txt` should exist. If the download fails
 | `src/cli` | The `ns` command. |
 | `src/core` | The engine, pipeline graph, store (SQLite), gateway, budgets, samples. |
 | `src/connectors` | Built-in connector types (folder, Slack, Freshdesk, email, MCP, web search, …). |
-| `src/providers` | AI providers (Claude Code, Codex, Anthropic API, OpenAI, TypeSafe.ai). |
+| `src/providers` | AI providers (Claude Code, Codex, Anthropic API, OpenAI, Google Gemini, TypeSafe.ai). |
 | `src/builtin` | Built-in functions such as `reply-to-source` and `git-push`. |
 | `src/sdk` | The types a module is written against. |
 | `src/sandbox` | The sandboxed function runner. |

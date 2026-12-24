@@ -696,6 +696,7 @@ The owner sets these up in the app. A pipeline file never adds a provider or pic
 - `codex`: Codex (OpenAI)
 - `anthropic`: Anthropic API
 - `openai`: OpenAI
+- `gemini`: Google Gemini
 - `typesafe`: TypeSafe.ai
 
 ## Samples

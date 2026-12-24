@@ -16,7 +16,7 @@ Night Shift coordinates work between systems. It doesn't know any system itself;
 | **Pipeline** | A graph: triggers make items, steps each do one thing, edges join a step's output to the next step. One row on the overview. | `{id, name, description?, project, running, maxItems?, triggers[], steps[], edges[], subpipelines?[], retries}` (`project` is required when saving, importing or starting; older ones are moved into "My pipelines" at start, see `migrate-projects.ts`) |
 | **Sub-pipeline** | A named marker in a pipeline (#250). A line to its id shows as a tag on the output; lines from its id lead to the step(s) it starts at. It is only drawing: `flattenSubpipelines` (`graph.ts`) replaces each line to one with lines straight to those steps, and the engine (`Engine.graphOf`, a trigger's first steps), `graphOf`/`graphHash`, the checks and step descriptions all use that flat graph. One nothing is sent to adds no lines, so its steps never run. Stored versions keep the sub-pipelines, so a restore brings them back; `normalize` drops an empty list so older pipelines' hashes don't change. `color` (`#rrggbb`) only paints its arrow, frame and tags; left out, the canvas uses a suggested color by its place in the list (`SUB_COLORS`, `subColor` in `pipeline/types.ts`). | `{id, name, color?, x?, y?}` |
 | **Preset** | A configured step saved in the library. Placing one copies it. | `{id, name, description?, step}` |
-| **Provider** | An AI backend instance: Claude Code, Codex, Anthropic API, OpenAI, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
+| **Provider** | An AI backend instance: Claude Code, Codex, Anthropic API, OpenAI, Google Gemini, TypeSafe.ai. | `{id, name, type, config, isDefault, failover}` plus secrets |
 | **Project** | Groups pipelines (every pipeline is in one; a project with pipelines can't be removed), so the app can show (and pause) one project at a time, with its own budgets. An optional workspace is its boundary: the repos (with an access level), folders and connections its pipelines may use, and what agent runs start with. | `{id, name, description?, workspace?: {repos[{connector, repo, access, path?, defaultBranch?, setup?}], folders[{path, write}], connectors[], worktrees{where, folder?, branchPrefix?, setup?, max?, keepFailedDays?, required?}, env, shell[]}}` |
 | **Work item** | One unit of work, stored in SQLite with its fields, branches, step runs, timeline, needs and AI calls. | |
 
@@ -544,7 +544,7 @@ for a day per provider (`models.list --refresh`).
   project, `ai.decide`) stay global. A removed account stays in the list (fail closed).
 
 - **Prices and versions** (`src/providers/price-pages.ts`): the vendors' model endpoints carry no
-  prices, so `listModels` also reads the vendor's price page (Anthropic's pricing page; TypeSafe's
+  prices, so `listModels` also reads the vendor's price page (Anthropic's and Google's pricing pages; TypeSafe's
   models page) and sets `price` and `priceFrom: "vendor"`. When the page can't be read (or has no
   table it knows), the module uses its own copy of the current models' prices (`"built-in"`). On
   each refresh the core stamps vendor prices with `priceAt`. A list built from the copy keeps an
@@ -718,6 +718,23 @@ for a day per provider (`models.list --refresh`).
   - `generateImage` uses the Images API (`gpt-image-*` models).
   - Models come from `/models`; capabilities are guessed from the id and can be retagged.
   - No agent runs.
+- **Google Gemini** (`gemini`): the Gemini API over plain HTTP, the key in `x-goog-api-key`.
+  - `ask` is `generateContent` with `responseJsonSchema`; `geminiSchema` keeps only the keywords
+    Gemini documents (open maps are fine, so there is no `canAsk`). Thought parts are skipped, and
+    thinking tokens count as output. The answer records the `modelVersion` that ran.
+  - `generateImage` is `generateContent` with the image modality, one request per image; the size
+    maps to an aspect ratio and a resolution (`imageConfigOf`). If some of `n` requests fail, the
+    images that were made are returned.
+  - Models come from `/models` (those that support `generateContent`); capabilities are guessed from
+    the id. Prices are the Standard paid rates on Google's page: rates with a "through" or
+    "starting" date follow Pacific time, and prompts over 200K tokens become `longContext`. An image
+    model's output is priced at its image rate, so its few text and thinking tokens cost slightly less
+    than recorded. Cache storage and cache writes aren't priced.
+  - A refused key (Google answers 400 `API_KEY_INVALID`), 401 and 403 are `signed_out`; 402 and a
+    per-day quota are `usage_limit` (the quota until midnight Pacific); other 429s wait for the
+    body's `retryDelay`, and 503 is retried too.
+  - No agent runs. `test/gemini-live.test.ts` runs against the real API when `GEMINI_LIVE_KEY` and
+    `GEMINI_LIVE_MODEL` are set.
 - **TypeSafe.ai** (`typesafe`): a classifier.
   - `ask` maps a schema of booleans, string enums and small integer ranges onto its
     `/v1/systemone` questions, and reports per-field confidence.
@@ -866,7 +883,7 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first, and a thread with replies carries `data.conversation`, its latest 50 messages with the bot's marked, so follow-ups are answered in context), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, messages without one (`notMentioned`: neither the message nor its thread's first message mentions the bot, so a mentions pipeline and a not-mentioned one split a channel), reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`) in connector settings, trigger queries and action inputs. Replyable and reactable (React to source reacts to the request the item was taken in for, `data.requestTs`; the bot's own reactions never trigger). |
 | `github` | connector | One GitHub account (repos come from the pipeline's project); issues and PRs matching a search as intake; issue and PR tools. A code host. Replyable. See [GITHUB.md](GITHUB.md). |
 | `azure-devops` | connector | One Azure DevOps organization or Server collection (repos `project/repo` come from the pipeline's project); work items (WIQL) and PRs matching the same search language as intake; the same tools as `github`. A code host. Replyable. `azure-devops.work-item-types` lists the organization's work item types (projects of its repos) for the New work item type dropdown. See [AZURE-DEVOPS.md](AZURE-DEVOPS.md). |
-| `claude-code`, `codex`, `anthropic`, `openai`, `typesafe` | providers | See §4. |
+| `claude-code`, `codex`, `anthropic`, `openai`, `gemini`, `typesafe` | providers | See §4. |
 | `reply-to-source` | action | Answers where the item came from, through the origin connector's `reply`. |
 | `react-to-source` | action | Adds (or with `remove`, takes away) an emoji reaction on the message the item came from, through the origin connector's `react`. |
 | `git-push` | action | Pushes the branch a git build made, never forcing. A branch with no commits beyond `origin/<base>` isn't pushed: the step returns `{kind: "end"}` and that branch of the item ends without following a line. On a shared branch "nothing to push" is against `origin/<branch>`, a rejected push fetches and merges `origin/<branch>` (`--no-edit`) and pushes again (a conflicting merge is aborted and fails the step), and after the push the worktree is removed when clean, releasing the lease. A worktree counts as there only when its folder holds `.git`: a folder left at its place without one is cleared before the worktree is made again. Before a worktree is removed or a leftover cleared, `stopStrayProcesses` (`src/core/stray-processes.ts`) stops process trees left running from inside it: processes whose command line names a path in it, each with its same-program parent when that parent's own parent is gone; nothing under the engine process is touched. `agentBuild` also calls it on the worktree before the setup and the run, unless another branch of the item is running. Every repo the item added with `add_repo` and changed is pushed too (`changed_repos`). |

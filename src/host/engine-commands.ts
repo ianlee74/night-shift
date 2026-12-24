@@ -1036,7 +1036,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             .filter((p) => !a.name || p.id === resolve("provider", a.name))
             .map((p) => {
               const auth = (p.config as { auth?: string } | undefined)?.auth;
-              const kind = p.type === "claude-code" || p.type === "codex" ? (auth === "api_key" ? "api" : "subscription") : p.type === "anthropic" || p.type === "openai" ? "api" : p.type === "typesafe" ? "prepaid" : "unknown";
+              const kind = p.type === "claude-code" || p.type === "codex" ? (auth === "api_key" ? "api" : "subscription") : p.type === "anthropic" || p.type === "openai" || p.type === "gemini" ? "api" : p.type === "typesafe" ? "prepaid" : "unknown";
               const lim = kind === "api" ? null : e.ai.limitsOf(p.id);
               if (lim && kind === "prepaid") {
                 const top = Number((p.config as { topOffUsd?: number } | undefined)?.topOffUsd ?? 25);
