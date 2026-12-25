@@ -56,11 +56,11 @@ const COLUMNS: Column[] = [
   {
     id: "sdlc-spec",
     boxes: [
-      { title: "Takes open issues with", body: [TAKES, "Not assigned to someone else. Held", "by a blocking issue, or by", HOLDS], steps: ["issues"] },
+      { title: "Takes open issues with", body: [TAKES, "Not assigned to someone else. Held", "by a blocking issue, or by", HOLDS], steps: ["issues", "check-blockers"] },
       { title: "Lock, assign to you", body: [ADDED, "Assigned until SDLC 3 has built it"], steps: ["lock", "assign"] },
       {
         title: "AI decides: spec, close, wait, split",
-        body: ["Close: says why, closes it", "Blocked: links blockers", "Split: parts go to SDLC 1 as", "sub-issues, original sdlc:split", "Each unassigns and unlocks"],
+        body: ["Close: says why, closes it", "Blocked: links them, waits", "Split: parts go to SDLC 1 as", "sub-issues, original sdlc:split", "Each unassigns and unlocks"],
         steps: ["assess", "ask-no-change", "say-why", "close", "link", "say-blocked", "make-parts", "link-parts", "say-split", "mark-split", "unstage-split", "unassign-split"],
         told: ["mark-split", "unstage-split"],
       },

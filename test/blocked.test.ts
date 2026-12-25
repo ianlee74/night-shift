@@ -8,6 +8,7 @@ import { MemorySecrets } from "../src/core/gateway.js";
 import { PipelineConfig } from "../src/core/graph.js";
 import { outputsOf as graphOutputs } from "../src/core/graph.js";
 import { Registry } from "../src/core/modules.js";
+import { fillPlaceholders, SAMPLES } from "../src/core/samples.js";
 import { checkPipeline } from "../src/core/validate.js";
 import { outputsOf as rendererOutputs } from "../src/renderer/pages/pipeline/types.js";
 import { defineConnector, type IntakeItem } from "../src/sdk/index.js";
@@ -256,5 +257,36 @@ describe("elsewhere", () => {
     const ok = { connectors: new Map([["gh", { type: "github", replyable: true, trigger: true, blockable: true }]]), functions: new Map() } as never;
     const q = mkp({ kind: "connector", connector: "gh", query: {} });
     expect(checkPipeline(q, ok).some((i) => i.message.includes("marks an item as blocked"))).toBe(false);
+  });
+});
+
+describe("the SDLC 2 sample", () => {
+  const sample = () => {
+    const p = SAMPLES.find((x) => x.id === "sdlc-spec")!.doc.pipelines[0]!;
+    return fillPlaceholders(p, { github: "gh", repo: "o/r", label: "needs-triage", assignee: "@me" }) as PipelineConfig;
+  };
+
+  it("waits for an issue's blockers before it does anything, and takes it again once they close though it never left the search", async () => {
+    // GitHub's search can go on returning a blocked issue for -is:blocked, so the sample can't rely on it leaving.
+    const { triggers, steps, edges, subpipelines } = sample();
+    expect(JSON.stringify(triggers)).not.toContain("is:blocked");
+    const t = setup({ triggers, steps, edges, subpipelines });
+    st.open["o/r#1"] = ["o/r#9"];
+    st.found = [issue(1)];
+    await t.later();
+    await t.later();
+    expect(t.items()).toHaveLength(1);
+    expect(t.items()[0]!.stage).toBe("done");
+    expect(Object.keys(t.e.runs.visits(t.items()[0]!))).toEqual(["check-blockers"]);
+    st.open = {};
+    await t.later();
+    expect(t.items()).toHaveLength(2);
+    expect(Object.keys(t.e.runs.visits(t.items()[1]!))).toContain("lock");
+  });
+
+  it("marks the issue blocked when the AI finds blockers, and writes the spec if they have closed", () => {
+    const { steps, edges } = sample();
+    expect(steps.find((s) => s.id === "link")).toMatchObject({ function: "mark-blocked", input: { on: "{{blockers}}" } });
+    expect(edges.filter((e) => e.from === "link").map((e) => [e.output, e.to])).toEqual(expect.arrayContaining([["blocked", "say-blocked"], ["not blocked", "spec"]]));
   });
 });
