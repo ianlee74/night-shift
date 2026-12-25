@@ -5,7 +5,7 @@ sample:
   description: Step 2 of the SDLC set. Issues at stage:intent-ready that no one else is assigned to are assigned to the person in Assign to (you, by default), then closed, held for blockers, or get a spec and plan written by AI under docs/specs/, pushed to sdlc/issue-<n> as a draft pull request.
   team: development
   order: 71
-  version: 7
+  version: 8
   group: sdlc
   inputs:
     - id: github
@@ -51,15 +51,22 @@ pipelines:
     triggers:
       - id: issues
         name: stage:intent-ready, not held, not someone else's
-        description: Takes open issues at stage:intent-ready that no one, or only the person in Assign to, is assigned to and that aren't held by review:intent, locked, marked needs-you, reset or blocked, one at a time. Issues assigned to anyone else are left to them.
+        description: Takes open issues at stage:intent-ready that no one, or only the person in Assign to, is assigned to and that aren't held by review:intent, locked, marked needs-you or reset, one at a time. One that is blocked is taken again once its blockers close. Issues assigned to anyone else are left to them.
         kind: connector
         connector: ${github}
         query:
-          search: repo:${repo} is:issue is:open label:"stage:intent-ready" -label:"review:intent" -label:"sdlc:running" -label:"sdlc:needs-you" -label:"sdlc:reset" -is:blocked (no:assignee OR assignee:${assignee})
+          search: repo:${repo} is:issue is:open label:"stage:intent-ready" -label:"review:intent" -label:"sdlc:running" -label:"sdlc:needs-you" -label:"sdlc:reset" (no:assignee OR assignee:${assignee})
           sort: priority
-        x: 0
+        x: -350
         y: 221
     steps:
+      - id: check-blockers
+        name: Still blocked?
+        kind: action
+        description: Reads the issue's blocked-by links. With an open blocker it ends here, before any AI runs, and the trigger takes the issue again once every blocker is closed.
+        function: mark-blocked
+        x: -45
+        y: 221
       - id: lock
         name: Add sdlc:running
         kind: action
@@ -311,10 +318,9 @@ pipelines:
       - id: link
         name: Link blockers
         kind: action
-        description: Links the issues that have to be done first as blocking this one. The trigger takes it again once they're closed.
-        connector: ${github}
-        tool: link_issues
-        input: { ref: "{{ref}}", relation: blocked_by, to: "{{blockers}}" }
+        description: Links the issues that have to be done first as blocking this one and marks it blocked, so the trigger takes it again once they're closed. If they are all closed already, the spec is written now.
+        function: mark-blocked
+        input: { on: "{{blockers}}" }
         x: 2570
         y: 378
       - id: say-blocked
@@ -469,7 +475,9 @@ pipelines:
       - { from: on-cancel, to: cancel-unlock }
       - { from: cancel-unlock, output: done, to: cancel-needs }
       - { from: cancel-needs, output: done, to: cancel-unassign }
-      - { from: issues, to: lock }
+      - { from: issues, to: check-blockers }
+      - { from: check-blockers, output: not blocked, to: lock }
+      - { from: check-blockers, output: error, to: sub }
       - { from: lock, output: done, to: assign }
       - { from: assign, output: done, to: assess }
       - { from: assign, output: error, to: sub }
@@ -506,7 +514,8 @@ pipelines:
       - { from: say-split, output: error, to: sub }
       - { from: mark-split, output: error, to: sub }
       - { from: unstage-split, output: error, to: sub }
-      - { from: link, output: done, to: say-blocked }
+      - { from: link, output: blocked, to: say-blocked }
+      - { from: link, output: not blocked, to: spec }
       - { from: fail-label, output: done, to: fail-ask }
       - { from: fail-ask, output: try again, to: fail-clear }
       - { from: fail-ask, output: leave it, to: fail-unassign }

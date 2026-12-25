@@ -722,12 +722,15 @@ The starting points:
     - `sdlc-spec` (**SDLC 2 Spec and plan**): asks for **Assign to** too (default `@me`, the GitHub
       connection's own account; with a GitHub App connection, give your own login; use the same in
       SDLC 3 and SDLC Reset). Issues at `stage:intent-ready` that no one, or only that login, is
-      assigned to (`(no:assignee OR assignee:<login>)` in its search). It assigns the issue to that
+      assigned to (`(no:assignee OR assignee:<login>)` in its search). **Still blocked?** ends the item
+      at once if the issue has an open blocker; it runs again once every blocker is closed (see
+      [Blocked items](#blocked-items)). Otherwise it assigns the issue to that
       login (**Assign to you**), which stays assigned until SDLC 3 has built it; closing, blocking or splitting the issue, or **leave it** after a failure, unassigns it, and
       cancelling the item unassigns it with the rest of the undo. Its **When cancelled** path also
       removes `sdlc:running` and `sdlc:needs-you` and unassigns that login. An AI decides to spec
       it, close it (no change needed: it says why and closes it), ask you (not sure: an Ask me, **close
-      it** or **spec it**), wait (blocked: it links the blocking issues), or split it (as SDLC 1 does,
+      it** or **spec it**), wait (blocked: **Link blockers** links the blocking issues and marks it blocked in the same way; if they are all
+      closed already, it writes the spec), or split it (as SDLC 1 does,
       but its parts get the starting label and go through SDLC 1, since a pipeline never takes in what
       it made itself; it asks for **Label that starts it** too, for this). A spec is written under
       `docs/specs/<n>/` (intent, spec, plan, and design for UI changes) on `sdlc/issue-<n>`, pushed and
